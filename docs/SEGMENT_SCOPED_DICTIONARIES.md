@@ -140,7 +140,7 @@ that is "the current X" is suspect when the encoder runs on a pool.
 ## CORRECTION 2: an arrival-ordered dictionary still needs a forward index — the FORMAT requires it
 
 The claim above that a segment dictionary needs no persisted forward index is wrong as the format
-stands, and the reason is not the read path but a header invariant. `ValueDictionaryHeaderNode:128`:
+stands, and the reason is not the read path but a header invariant. `ValueDictionaryHeaderNode.java#ValueDictionaryHeaderNode`:
 
 ```java
 if (forwardRootKey == 0 && entryCount != 0 && orderedPrefixCount != entryCount) {
@@ -244,12 +244,12 @@ revision over the loaded database, then a full read):
 
 The pre-pass is exonerated; the LANE is the discriminator. Any database whose document pages store
 dictionary ids refuses incremental maintenance with `Projection index 0 incremental maintenance found
-inconsistent persistent units` — `ProjectionIndexChangeListener:1842`, raised when `applyIncremental`
+inconsistent persistent units` — `ProjectionIndexChangeListener.java#applyPendingMaintenance`, raised when `applyIncremental`
 returns false. **This is a PRE-EXISTING limitation of the shipped trie lane that segment dictionaries
 inherit, not one they introduce.**
 
 **Located precisely, in two instrumentation cycles (both reverted).** `applyIncremental` fails at
-`applyColumnOnlyUpdate` (`:2382`), and inside it at **`:2862` — `extractInto(extractor, rtx, recordKey,
+`#applyColumnOnlyUpdate`, and inside it at **`extractInto(extractor, rtx, recordKey,
 …)`**, identically for BOTH lanes. That is the record EXTRACTION: the maintenance cannot read the
 record's values through the write transaction's reader, and it reports that as a `false` rather than an
 exception, which is why the symptom surfaced as "inconsistent persistent units" far from its cause.

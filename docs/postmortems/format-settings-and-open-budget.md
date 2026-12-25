@@ -5,7 +5,7 @@
 - Symptom: an unreadable derived settings file containing `binaryEncoding` as a number,
   object, array, boolean or null could authorize destructive rebuilding. Separately, a
   correct format gate could grow its cold-open I/O without failing a budget.
-- Trigger: put an unexpected field before `binaryEncoding:7` in otherwise compatible
+- Trigger: put an unexpected field before `binaryEncoding` in otherwise compatible
   derived settings, then open the source on either persistent backend. Ordinary settings
   parsing refuses numeric 7, but the fallback skipped every non-string token.
 - Root cause: two entry points applied different value validation to the same persisted

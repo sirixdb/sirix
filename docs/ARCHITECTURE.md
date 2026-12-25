@@ -3,7 +3,7 @@
 ## Table of Contents
 
 1. [Overview](#overview)
-2. [The Hard Problems](#the-hard-problems) ← Why this is non-trivial
+2. [The Hard Problems](#the-hard-problems-why-bitemporal-storage-matters) ← Why this is non-trivial
 3. [Core Design Principles](#core-design-principles)
 4. [System Architecture](#system-architecture)
 5. [Query Processing](#query-processing)

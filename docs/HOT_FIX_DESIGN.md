@@ -2,9 +2,10 @@
 
 > **Archive note (2026-09-04).** `io/sirix/access/trx/page/HOTTrieWriter.java` was removed in
 > `09a20540c`; its role now sits in `HOTTrieReader` (descent and read paths) plus
-> `io/sirix/index/hot/AbstractHOTIndexWriter` (trie mutation). The `HOTTrieWriter` file and line
-> references below are historical and are deliberately left un-anchored — this document records the
-> reasoning as it stood at the time.
+> `io/sirix/index/hot/AbstractHOTIndexWriter` (trie mutation). The `HOTTrieWriter` members named
+> below are historical: they are written `HOTTrieWriter.member`, not as a citation of code that exists
+> ([CONV-106](../spec/CONV-conventions.md#conv-106--documents-cite-code-by-symbol)) — this document
+> records the reasoning as it stood at the time.
 
 **Status:** Stage F deliverable. Per-operation preservation logic for the HOT
 strict-Binna conformance campaign. Sourced from Stage E's empirical data
@@ -35,7 +36,7 @@ Each bug gets:
 
 ## §2. Bug B1 — `addEntryWithPDep` produces non-zero smallest partial (I4)
 
-**Location**: `HOTTrieWriter.java:1430-1448`.
+**Location**: `HOTTrieWriter.addEntryWithPDep`.
 
 **Mechanism**:
 
@@ -100,7 +101,7 @@ also breaks I4).
 
 ## §3. Bug B2 — `splitParentAndRecurse` post-split parent has I8 violation
 
-**Location**: `HOTTrieWriter.java:4319-4467` + the `buildCompressedHalf` it calls.
+**Location**: `HOTTrieWriter.splitParentAndRecurse` + the `buildCompressedHalf` it calls.
 
 **Mechanism (hypothesis from Stage E)**:
 
@@ -152,7 +153,7 @@ for (final PageReference c : sortedChildren) {
 
 ## §4. Bug B3 — `splitParentAndRecurse` may produce I4-violating output
 
-**Location**: `HOTTrieWriter.java:4444` (`newRootDiscrimBit = msbPosition`) +
+**Location**: `HOTTrieWriter.splitParentAndRecurse` (`newRootDiscrimBit = msbPosition`) +
 `buildCompressedHalf` recursive partial-key generation.
 
 **Mechanism (predicted, not yet observed)**:
@@ -193,7 +194,7 @@ if (!hasZero) {
 
 ## §5. Bug B4 — `addEntryWithPDep` may produce I11-violating output
 
-**Location**: `HOTTrieWriter.java:1471-1476` (the factory calls).
+**Location**: `HOTTrieWriter.addEntryWithPDep` (the factory calls).
 
 **Mechanism**:
 
@@ -252,7 +253,7 @@ already runs as the fallback in many other cases.
 
 ## §6. Bug B5 — `splitToWithInsert` MSDB fall-back leaves leaf-insert-precondition hits
 
-**Location**: `HOTTrieWriter.java:1031-1037` (fall-back inside
+**Location**: `HOTTrieWriter.handleLeafSplitAndInsertInternal` (fall-back inside
 `handleLeafSplitAndInsertInternal`).
 
 **Mechanism**:

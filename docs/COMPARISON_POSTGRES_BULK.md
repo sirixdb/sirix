@@ -361,7 +361,7 @@ What survives scrutiny:
 1. **The largest single line item in a warm sibling walk is one dependent, record-resident byte
    load.** `ObjectNode.readDeltaField` is 48.2 % of self time — more than *every* page-resolution,
    slot-lookup and flyweight-bind frame added together (33.2 %), with a 4.2× gap to the next frame.
-   It is **not** varint decode: `readDeltaField`'s own body (`ObjectNode.java:255`) contains exactly
+   It is **not** varint decode: `readDeltaField`'s own body (`ObjectNode.java#readDeltaField`) contains exactly
    one memory access, the field-offset byte at `recordBase + 1 + fieldIndex`. The actual decoding
    (`readVarLongFromSegment` + `decodeDeltaFromSegment`) is 11.9 %, and **99.986 % of the sibling
    deltas on this corpus encode in a single byte** (3,481,728 of 3,482,208; max width 2), which the
@@ -376,7 +376,7 @@ What survives scrutiny:
    sibling read's. Once the address comes from the chain, both dependent loads pay. Roughly 3:1
    between them.
 4. **The bind is cheap because it never touches the record heap.** `ObjectNode.bind`
-   (`ObjectNode.java:197`) stores only page/recordBase/nodeKey/slotIndex; the kind comes from the
+   (`ObjectNode.java#bind`) stores only page/recordBase/nodeKey/slotIndex; the kind comes from the
    packed slot-directory entry. The `stridedMoveTo` profile contains zero `readDeltaField` samples.
    One qualifier: the two loads in `readDeltaField` are **not** "two scattered loads" — an OBJECT
    record is ~26–36 bytes and the right-sibling is field 1, so they sit ~10–13 bytes apart and share
@@ -394,7 +394,7 @@ So a faster bind cannot close this gap. What the numbers point at, in order:
 
 1. **Get the sibling pointer out of the record — and it is cheaper than it sounds.** The 8 KiB slot
    directory is **runtime-only**: `PageKind` never writes it, and rebuilds it by prefix sum over the
-   record lengths on every page load (`PageKind.java:917`). A same-page sibling *slot delta* can
+   record lengths on every page load (`PageKind.java#deserializeSlottedPage`). A same-page sibling *slot delta* can
    therefore be derived in that existing loop, with **no on-disk format change, no version bump and
    no compatibility gate** — and it fits in the ~20 spare bits of the existing 8-byte entry
    (`heapOffset` uses 18 of 32, `dataLength` 18 of 24, `nodeKindId` 7 of 8). Growing

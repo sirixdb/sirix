@@ -49,6 +49,7 @@ With [`just`](https://github.com/casey/just) installed, `just --list` shows them
 | `just build` | `./gradlew build -x test` |
 | `just test` | `./gradlew test` |
 | `just format` | `./gradlew spotlessApply` |
+| `just doc-references` | `python3 .github/scripts/doc_references.py check` — documents cite code by symbol and link to something |
 | `just bench <Class>` | `./gradlew :sirix-benchmarks:jmh -Pjmh.includes=<Class>` |
 | `just scale "<args>"` | `./gradlew :sirix-benchmarks:runScale -Pscale.args="<args>"` |
 

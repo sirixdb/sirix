@@ -692,7 +692,7 @@ and their implementation.
 - The [page-envelope contract](DISK_FORMAT.md#2-pages) owns framing, the supported binary
   version, and rejection of unsupported versions and flags.
 - Kind ids: `HOT_LEAF_PAGE = 12`, `HOT_INDIRECT_PAGE = 13`; 14 is permanently reserved
-  (`page/PageKind.java#HOT_LEAF_PAGE`, `#HOT_INDIRECT_PAGE`, `#RESERVED_PAGE_KIND_ID_14`; `docs/DISK_FORMAT.md#2-pages`).
+  (`page/PageKind.java#HOT_LEAF_PAGE`, `#HOT_INDIRECT_PAGE`; `docs/DISK_FORMAT.md#2-pages`).
 - The serialized page then passes through the resource's byte-handler pipeline (compression,
   optional encryption) as a whole (`io/filechannel/FileChannelWriter.java#bufferSerializedPage` ("pipeline.compress(byteBufferBytes.getDestination())")).
   The [leaf format contract](DISK_FORMAT.md#hot-leaves-kind-12-v0) defines the
@@ -2275,11 +2275,12 @@ Read by no `src/main` code, though documents or tests still mention them: `hot.s
 
 ### 8.1 Map
 
-The verdicts below record stale line references in the sibling documents. **This** specification used to
-cite code as hand-copied `File.java:line` ranges that aged with every commit to the cited file; it is
-now symbol-anchored (`File.java#member`, §0.1), so a citation survives edits to the file. Several of the sibling
-documents below still carry line citations and were not re-anchored here;
-resolve any of their citations by the symbol it names, not by the line.
+This specification and its sibling documents used to cite code as hand-copied `File.java:line` ranges
+that aged with every commit to the cited file. They are now symbol-anchored (`File.java#member`, §0.1),
+so a citation survives edits to the file, and the documentation check refuses a line number or a symbol
+that does not exist ([CONV-106](../spec/CONV-conventions.md#conv-106--documents-cite-code-by-symbol)).
+Code that has been removed is named as `HOTTrieWriter.member`, without the citation form. The verdicts
+below say how far a document describes the merged tree.
 
 | Document | Covers | Verdict on the merged tree |
 |---|---|---|

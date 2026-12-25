@@ -269,7 +269,7 @@ The risk of Phase 4-first: it may surface the same walls the 6 in-session attemp
   - `DiscriminativeBitsRepresentation.hpp` (`extract` template).
 - Sirix HOT entry points: `bundles/sirix-core/src/main/java/io/sirix/access/trx/page/HOTTrieWriter.java`.
 - Validator: `bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidator.java`.
-- Reproducer: `bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTFormalVerificationTest.java#diagnosticMicrobenchPatternReproducer`.
+- Reproducer: `HOTFormalVerificationTest.diagnosticMicrobenchPatternReproducer` (removed since).
 
 ---
 

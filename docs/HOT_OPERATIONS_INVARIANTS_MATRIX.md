@@ -2,9 +2,10 @@
 
 > **Archive note (2026-09-04).** `io/sirix/access/trx/page/HOTTrieWriter.java` was removed in
 > `09a20540c`; its role now sits in `HOTTrieReader` (descent and read paths) plus
-> `io/sirix/index/hot/AbstractHOTIndexWriter` (trie mutation). The `HOTTrieWriter` file and line
-> references below are historical and are deliberately left un-anchored — this document records the
-> reasoning as it stood at the time.
+> `io/sirix/index/hot/AbstractHOTIndexWriter` (trie mutation). The `HOTTrieWriter` members named
+> below are historical: they are written `HOTTrieWriter.member`, not as a citation of code that exists
+> ([CONV-106](../spec/CONV-conventions.md#conv-106--documents-cite-code-by-symbol)) — this document
+> records the reasoning as it stood at the time.
 
 **Status:** Stage B deliverable for the multi-session formal-verification effort. Sourced from
 `HOTTrieWriter.java`, `HOTLeafPage.java`, `HOTIndirectPage.java` as of commit `1815f9d2e`
@@ -61,43 +62,43 @@ The 16 invariants from `HOT_INVARIANTS_CATALOG.md`:
 
 35 mutating operations identified across 3 source files. Grouped by responsibility level.
 
-| # | Operation | File:Line | Layer |
+| # | Operation | File | Layer |
 | --- | --- | --- | --- |
-| 1 | `HOTLeafPage.put` / `putRange` | HOTLeafPage:892, 933, 1022 | leaf |
-| 2 | `HOTLeafPage.mergeWithNodeRefs` | HOTLeafPage:1631 | leaf |
-| 3 | `HOTLeafPage.splitToWithInsert` | HOTLeafPage:1808, 1828 | leaf |
-| 4 | `HOTLeafPage.splitToWithInsertOnBit` | HOTLeafPage:1977 | leaf |
-| 5 | `HOTIndirectPage.createBiNode` | HOTIndirectPage:290, 311 | factory |
-| 6 | `HOTIndirectPage.createSpanNode` (SingleMask) | HOTIndirectPage:347, 1000 | factory |
-| 7 | `HOTIndirectPage.createMultiNode` (SingleMask) | HOTIndirectPage:373, 1028 | factory |
-| 8 | `HOTIndirectPage.createSpanNodeMultiMask` | HOTIndirectPage:1060 | factory |
-| 9 | `HOTIndirectPage.createMultiNodeMultiMask` | HOTIndirectPage:1097 | factory |
-| 10 | `HOTIndirectPage.withUpdatedChild` | HOTIndirectPage:974 | factory |
-| 11 | `HOTTrieWriter.createNewLeaf` | HOTTrieWriter:870 | leaf-mgmt |
-| 12 | `handleLeafSplitAndInsertInternal` | HOTTrieWriter:998 | overflow |
-| 13 | `updateParentForSplitWithPath` | HOTTrieWriter:1127 | propagate |
-| 14 | `addEntryWithPDep` (SingleMask) | HOTTrieWriter:1354 | indirect-modify |
-| 15 | `addEntryFreshPolaritySingleMask` | HOTTrieWriter:1514 | indirect-modify |
-| 16 | `addEntryFreshPolarityMultiMask` | HOTTrieWriter:1661 | indirect-modify |
-| 17 | `addEntryMultiMask` | HOTTrieWriter:3450 | indirect-modify |
-| 18 | `upgradeToMultiMaskWithNewBit` | HOTTrieWriter:3261 | layout-upgrade |
-| 19 | `expandParentNode` | HOTTrieWriter:3893 | indirect-modify |
-| 20 | `splitParentAndRecurse` | HOTTrieWriter:4319 | propagate |
-| 21 | `splitParentHalfAndRecurse` | HOTTrieWriter:5150 | propagate-fallback |
-| 22 | `buildCompressedHalf` (SingleMask path) | HOTTrieWriter:4663 | half-builder |
-| 23 | `buildCompressedHalfMultiMask` | HOTTrieWriter:4926 | half-builder |
-| 24 | `rebuildParentAbsorbingSplit` | HOTTrieWriter:3208 | rebuild-fallback |
-| 25 | `createNodeFromChildren` / `buildFlatNonStrict` | HOTTrieWriter:5270, 5311 | rebuild-fallback |
-| 26 | `createBiNodeTraced` (intermediate-BiNode workaround) | HOTTrieWriter:5329 | fallback |
-| 27 | `rebalanceAndIntegrate` (Phase 3) | HOTTrieWriter:2352 | recovery |
-| 28 | `buildRebalancedParentWithInheritedMask` | HOTTrieWriter:2213 | recovery |
-| 29 | `splitSubtreeOnBit` / `splitLeafOnBit` / `splitIndirectOnBit` | HOTTrieWriter:1829, 2026, 2079 | recovery |
-| 30 | `buildBucketWithInheritedMask` | HOTTrieWriter:1894 | recovery |
-| 31 | `tryPhase4SubtreeMerge` | HOTTrieWriter:2470 | recovery-dispatch |
-| 32 | `subtreeMerge` (Phase 4) | HOTTrieWriter:2641 | recovery |
-| 33 | `hoistAndReroute` (Phase 4) | HOTTrieWriter:2781 | recovery |
-| 34 | `bulkInsertIntoSiblingSubtree` | HOTTrieWriter:2962 | recovery |
-| 35 | `splitLeafAndIntegrateInSiblingSubtree` | HOTTrieWriter:3097 | recovery |
+| 1 | `HOTLeafPage.put` / `putRange` | `HOTLeafPage` | leaf |
+| 2 | `HOTLeafPage.mergeWithNodeRefs` | `HOTLeafPage` | leaf |
+| 3 | `HOTLeafPage.splitToWithInsert` | `HOTLeafPage` | leaf |
+| 4 | `HOTLeafPage.splitToWithInsertOnBit` | `HOTLeafPage` | leaf |
+| 5 | `HOTIndirectPage.createBiNode` | `HOTIndirectPage` | factory |
+| 6 | `HOTIndirectPage.createSpanNode` (SingleMask) | `HOTIndirectPage` | factory |
+| 7 | `HOTIndirectPage.createMultiNode` (SingleMask) | `HOTIndirectPage` | factory |
+| 8 | `HOTIndirectPage.createSpanNodeMultiMask` | `HOTIndirectPage` | factory |
+| 9 | `HOTIndirectPage.createMultiNodeMultiMask` | `HOTIndirectPage` | factory |
+| 10 | `HOTIndirectPage.withUpdatedChild` | `HOTIndirectPage` | factory |
+| 11 | `HOTTrieWriter.createNewLeaf` | `HOTTrieWriter` | leaf-mgmt |
+| 12 | `handleLeafSplitAndInsertInternal` | `HOTTrieWriter` | overflow |
+| 13 | `updateParentForSplitWithPath` | `HOTTrieWriter` | propagate |
+| 14 | `addEntryWithPDep` (SingleMask) | `HOTTrieWriter` | indirect-modify |
+| 15 | `addEntryFreshPolaritySingleMask` | `HOTTrieWriter` | indirect-modify |
+| 16 | `addEntryFreshPolarityMultiMask` | `HOTTrieWriter` | indirect-modify |
+| 17 | `addEntryMultiMask` | `HOTTrieWriter` | indirect-modify |
+| 18 | `upgradeToMultiMaskWithNewBit` | `HOTTrieWriter` | layout-upgrade |
+| 19 | `expandParentNode` | `HOTTrieWriter` | indirect-modify |
+| 20 | `splitParentAndRecurse` | `HOTTrieWriter` | propagate |
+| 21 | `splitParentHalfAndRecurse` | `HOTTrieWriter` | propagate-fallback |
+| 22 | `buildCompressedHalf` (SingleMask path) | `HOTTrieWriter` | half-builder |
+| 23 | `buildCompressedHalfMultiMask` | `HOTTrieWriter` | half-builder |
+| 24 | `rebuildParentAbsorbingSplit` | `HOTTrieWriter` | rebuild-fallback |
+| 25 | `createNodeFromChildren` / `buildFlatNonStrict` | `HOTTrieWriter` | rebuild-fallback |
+| 26 | `createBiNodeTraced` (intermediate-BiNode workaround) | `HOTTrieWriter` | fallback |
+| 27 | `rebalanceAndIntegrate` (Phase 3) | `HOTTrieWriter` | recovery |
+| 28 | `buildRebalancedParentWithInheritedMask` | `HOTTrieWriter` | recovery |
+| 29 | `splitSubtreeOnBit` / `splitLeafOnBit` / `splitIndirectOnBit` | `HOTTrieWriter` | recovery |
+| 30 | `buildBucketWithInheritedMask` | `HOTTrieWriter` | recovery |
+| 31 | `tryPhase4SubtreeMerge` | `HOTTrieWriter` | recovery-dispatch |
+| 32 | `subtreeMerge` (Phase 4) | `HOTTrieWriter` | recovery |
+| 33 | `hoistAndReroute` (Phase 4) | `HOTTrieWriter` | recovery |
+| 34 | `bulkInsertIntoSiblingSubtree` | `HOTTrieWriter` | recovery |
+| 35 | `splitLeafAndIntegrateInSiblingSubtree` | `HOTTrieWriter` | recovery |
 
 ---
 
@@ -108,7 +109,7 @@ The 16 invariants from `HOT_INVARIANTS_CATALOG.md`:
 **Purpose.** Insert or update a single (key, value) pair in a leaf. Establishes / shrinks
 the common prefix; appends to slot heap; binary-search-sorted by key.
 
-**Code:** `HOTLeafPage:892, 933, 1022`. Calls `findEntry` (binary search), `insertAtWithKey`,
+**Code:** `HOTLeafPage.java#put`, `HOTLeafPage.java#putRange`. Calls `findEntry` (binary search), `insertAtWithKey`,
 `handlePrefixForInsert` (slotMemory rewrite if prefix narrows, which the leaf refuses — reporting
 "does not fit" and leaving itself unchanged — when the rewrite would not fit; that contract is
 specified in `HOT_INDEX_SPECIFICATION.md` §3.2.2).
@@ -145,7 +146,7 @@ ancestor disc bit.
 **Purpose.** Insert a key/value into a leaf that already has node-ref slot bookkeeping.
 Variant of `put` used during `splitToWithInsert` to populate the right half.
 
-**Code:** `HOTLeafPage:1631`.
+**Code:** `HOTLeafPage.java#mergeWithNodeRefs`.
 
 **Invariant scoring:** Identical to `put`. Same leaf-level invariants ⚠ WEAK; same I5/I-SP ❌ VIOLATES
 because the operation has no awareness of ancestor disc bits.
@@ -159,7 +160,7 @@ existing keys + the new key, partition into left/right halves on `msdb`, and rep
 the new key landed on (`newSideOut[0]` = 0 LEFT or 1 RIGHT). Phase 4b-vb.0 added the
 `newSideOut` parameter.
 
-**Code:** `HOTLeafPage:1808, 1828`.
+**Code:** `HOTLeafPage.java#splitToWithInsert`.
 
 **Invariant scoring:**
 
@@ -180,7 +181,7 @@ the new key landed on (`newSideOut[0]` = 0 LEFT or 1 RIGHT). Phase 4b-vb.0 added
 **Purpose.** Overflow split on a CALLER-supplied bit (typically an ancestor's β) instead of
 local MSDB. Phase 2 of the strict-Binna design plan.
 
-**Code:** `HOTLeafPage:1977`.
+**Code:** `HOTLeafPage.splitToWithInsertOnBit`.
 
 **Invariant scoring:**
 
@@ -201,7 +202,7 @@ ordered slots replacing splitChildIdx) violates parent.I8.
 
 **Purpose.** Build a 2-child indirect with one disc bit. The simplest layout.
 
-**Code:** `HOTIndirectPage:290, 311`.
+**Code:** `HOTIndirectPage.java#createBiNode`.
 
 **Invariant scoring:**
 
@@ -229,7 +230,7 @@ ordered slots replacing splitChildIdx) violates parent.I8.
 **Purpose.** Build a SingleMask indirect with k≤16 (Span) or k≤32 (Multi) children, mask up
 to 8 bytes wide.
 
-**Code:** `HOTIndirectPage:347, 373, 1000, 1028`.
+**Code:** `HOTIndirectPage.java#createSpanNode`, `HOTIndirectPage.java#createMultiNode`.
 
 **Invariant scoring:**
 
@@ -255,7 +256,7 @@ to 8 bytes wide.
 **Purpose.** Build a MultiMask indirect with disc bits across multiple non-contiguous bytes
 (via `extractionPositions[]` + `extractionMasks[]`).
 
-**Code:** `HOTIndirectPage:1060, 1097`.
+**Code:** `HOTIndirectPage.java#createSpanNodeMultiMask`, `HOTIndirectPage.java#createMultiNodeMultiMask`.
 
 **Invariant scoring:** Same shape as Op 6/7, with I10 N/A (MultiMask isn't constrained to 8
 bytes), and an additional weakness:
@@ -272,7 +273,7 @@ bytes), and an additional weakness:
 all other slots + all partial keys. Used pervasively by Phase 4 subtree-merge, intermediate-BiNode
 fallback, etc.
 
-**Code:** `HOTIndirectPage:974`.
+**Code:** `HOTIndirectPage.java#withUpdatedChild`.
 
 **Invariant scoring:**
 
@@ -302,7 +303,7 @@ current 1-violation reproducer baseline, attributed to the intermediate-BiNode f
 
 **Purpose.** Allocate a fresh empty leaf page, register in TIL.
 
-**Code:** `HOTTrieWriter:870`.
+**Code:** `HOTTrieWriter.createNewLeaf`.
 
 **Invariant scoring:** All ✅ or N/A. This is a simple allocator. The new leaf has no entries
 and no parent yet.
@@ -316,7 +317,7 @@ and no parent yet.
 halves in the TIL, then either creates a root BiNode (if depth=0) or calls
 `updateParentForSplitWithPath` to integrate the split.
 
-**Code:** `HOTTrieWriter:998`.
+**Code:** `HOTTrieWriter.handleLeafSplitAndInsertInternal`.
 
 **Invariant scoring:** All preservation responsibilities are delegated. ✅ for orchestration
 correctness (CoW, TIL registration); ⚠ WEAK for everything else (relies on `splitToWithInsert*`
@@ -341,7 +342,7 @@ integrate into parent:
    intermediate BiNode. Else `splitParentAndRecurse`.
 4. Else, if numChildren < 20: `rebuildParentAbsorbingSplit`. Else: `splitParentAndRecurse`.
 
-**Code:** `HOTTrieWriter:1127`.
+**Code:** `HOTTrieWriter.updateParentForSplitWithPath`.
 
 **Invariant scoring:** This is policy. Each branch's invariant preservation is the union of the
 branch target's preservation properties.
@@ -364,7 +365,7 @@ partials via `Long.expand` (PDEP), set the two split halves' partials at splitCh
 β-constancy in every non-split sibling. Mirrors Binna's
 `SingleMaskPartialKeyMapping::insert + addEntry`.
 
-**Code:** `HOTTrieWriter:1354`.
+**Code:** `HOTTrieWriter.addEntryWithPDep`.
 
 **Invariant scoring:**
 
@@ -396,7 +397,7 @@ Op 2). This is the recurring root cause documented at line 4391-4399 (post-morte
 **Purpose.** Case 2b-iv-b-β handler: β is ALREADY in parent's mask but no sibling encodes the
 inverse polarity (¬v_L). Adds a new slot whose partial = splitChild's partial XOR β-bit.
 
-**Code:** `HOTTrieWriter:1514, 1661`.
+**Code:** `HOTTrieWriter.addEntryFreshPolaritySingleMask`, `HOTTrieWriter.addEntryFreshPolarityMultiMask`.
 
 **Invariant scoring:**
 
@@ -418,7 +419,7 @@ time only.
 **Purpose.** Same as `addEntryWithPDep` but for MultiMask parents. Extends the
 `extractionPositions[] + extractionMasks[]` layout with the new β.
 
-**Code:** `HOTTrieWriter:3450`.
+**Code:** `HOTTrieWriter.addEntryMultiMask`.
 
 **Invariant scoring:** Same as Op 14. Adds `?` for I-PD: MultiMask's two-Long.compress chain
 must not overflow 32 bits — count check exists but a rare `Long.bitCount(allBits) > 32` case
@@ -431,7 +432,7 @@ would force fallback.
 **Purpose.** Triggered when the new disc bit β is OUTSIDE the SingleMask's 8-byte window.
 Promotes parent from SingleMask → MultiMask.
 
-**Code:** `HOTTrieWriter:3261`.
+**Code:** `HOTTrieWriter.upgradeToMultiMaskWithNewBit`.
 
 **Invariant scoring:**
 
@@ -449,7 +450,7 @@ Promotes parent from SingleMask → MultiMask.
 **Purpose.** Helper used by some of the legacy paths to insert a single child into parent
 (extend mask, expand partials).
 
-**Code:** `HOTTrieWriter:3893`.
+**Code:** `HOTTrieWriter.expandParentNode`.
 
 **Invariant scoring:** Subset of `addEntryWithPDep`'s scoring; relies on the same primitives.
 
@@ -461,7 +462,7 @@ Promotes parent from SingleMask → MultiMask.
 largerChildren], rebuild each half via `buildCompressedHalf`, then recurse to grandparent (or
 create new root BiNode if at root).
 
-**Code:** `HOTTrieWriter:4319`.
+**Code:** `HOTTrieWriter.splitParentAndRecurse`.
 
 **Invariant scoring:**
 
@@ -483,7 +484,7 @@ trace to this operation.
 **Purpose.** Fallback when `splitParentAndRecurse` would produce one empty half (line 4368).
 Splits at a different point.
 
-**Code:** `HOTTrieWriter:5150`.
+**Code:** `HOTTrieWriter.splitParentHalfAndRecurse`.
 
 **Invariant scoring:** Same shape as Op 20 with the same I5/I-SP gap.
 
@@ -495,7 +496,7 @@ Splits at a different point.
 - Split-product children: compute partial directly from firstKey via PEXT under newMask.
 - Inherited children: PEXT old partial via `relevant`, then PDEP into new layout.
 
-**Code:** `HOTTrieWriter:4663`.
+**Code:** `HOTTrieWriter.buildCompressedHalf`.
 
 **Invariant scoring:**
 
@@ -523,7 +524,7 @@ fix design must close this.
 
 **Purpose.** MultiMask analog of Op 22. Same algorithm, MultiMask layout.
 
-**Code:** `HOTTrieWriter:4926`.
+**Code:** `HOTTrieWriter.buildCompressedHalfMultiMask`.
 
 **Invariant scoring:** Same gaps as Op 22. Adds I-PD ⚠ for the >32-bit edge.
 
@@ -534,7 +535,7 @@ fix design must close this.
 **Purpose.** Fallback used when addEntryWithPDep returns null AND fan-out < 20. Rebuilds
 parent from scratch with the new (k+1) children via `createNodeFromChildren`.
 
-**Code:** `HOTTrieWriter:3208`.
+**Code:** `HOTTrieWriter.rebuildParentAbsorbingSplit`.
 
 **Invariant scoring:** Inherits from Op 25 (`createNodeFromChildren`).
 
@@ -545,7 +546,7 @@ parent from scratch with the new (k+1) children via `createNodeFromChildren`.
 **Purpose.** Build an indirect from a sorted list of children, computing disc bits via adjacent-pair
 XOR scan over first/last keys (`computeDiscBits`).
 
-**Code:** `HOTTrieWriter:5270, 5311`.
+**Code:** `HOTTrieWriter.createNodeFromChildren`, `HOTTrieWriter.buildFlatNonStrict`.
 
 **Invariant scoring:**
 
@@ -565,7 +566,7 @@ hard-gate it (per pending task #21 "Phase 4b.6 — Hard-gate createNodeFromChild
 **Purpose.** Wrap `createBiNode` with `probeConstancyOnBuild` for diagnostic logging.
 Used as the safety-net fallback in updateParentForSplitWithPath:1248-1260.
 
-**Code:** `HOTTrieWriter:5329`.
+**Code:** `HOTTrieWriter.createBiNodeTraced`.
 
 **Invariant scoring:** Same as `createBiNode`. The intermediate-BiNode usage adds tree height
 by 1 (non-faithful to Binna). Documented at line 1242-1246.
@@ -582,7 +583,7 @@ its successor (NOT caught — the documented marginal violation).
 sibling: if non-constant on β, split that sibling's leaves on β. Rebuild parent with constant
 children at every slot.
 
-**Code:** `HOTTrieWriter:2352`.
+**Code:** `HOTTrieWriter.rebalanceAndIntegrate`.
 
 **Invariant scoring:**
 
@@ -603,7 +604,7 @@ job.
 **Purpose.** Helper for Phase 3: build new parent from a `RebalancedSibling[]` plan, inheriting
 mask from original parent + adding β.
 
-**Code:** `HOTTrieWriter:2213`.
+**Code:** `HOTTrieWriter.buildRebalancedParentWithInheritedMask`.
 
 **Invariant scoring:** Algorithm is sound IF Phase 3's pre-check upholds. Returns null if integration
 fails (collision, etc.).
@@ -615,7 +616,7 @@ fails (collision, etc.).
 **Purpose.** Phase 3 worker: split a subtree (recursing into leaves and indirects) on β.
 Produces `(leftRef, rightRef)` where left has β=0 keys, right has β=1 keys.
 
-**Code:** `HOTTrieWriter:1829, 2026, 2079`.
+**Code:** `HOTTrieWriter.splitSubtreeOnBit`, `HOTTrieWriter.splitLeafOnBit`, `HOTTrieWriter.splitIndirectOnBit`.
 
 **Invariant scoring:** ✅ on β-constancy by construction. ⚠ WEAK on I8 if subtree had
 non-contiguous β-partition.
@@ -626,7 +627,7 @@ non-contiguous β-partition.
 
 **Purpose.** Phase 3 helper that builds a sub-bucket of the rebalanced parent.
 
-**Code:** `HOTTrieWriter:1894`.
+**Code:** `HOTTrieWriter.buildBucketWithInheritedMask`.
 
 **Invariant scoring:** Inherits from Op 28.
 
@@ -637,7 +638,7 @@ non-contiguous β-partition.
 **Purpose.** Phase 4 dispatch: gate on β-already-in-mask, find the sibling slot that already
 encodes ¬v_L, route to `subtreeMerge` or `hoistAndReroute`.
 
-**Code:** `HOTTrieWriter:2470`.
+**Code:** `HOTTrieWriter.tryPhase4SubtreeMerge`.
 
 **Invariant scoring:** Dispatcher; preservation = downstream branch.
 
@@ -648,7 +649,7 @@ encodes ¬v_L, route to `subtreeMerge` or `hoistAndReroute`.
 **Purpose.** Replace splitChildIdx's slot with `keepHalf`; bulk-insert moveHalf's keys into
 the existing β=¬v_L sibling subtree.
 
-**Code:** `HOTTrieWriter:2641`.
+**Code:** `HOTTrieWriter.subtreeMerge`.
 
 **Invariant scoring:**
 
@@ -669,7 +670,7 @@ the existing β=¬v_L sibling subtree.
 **Purpose.** When subtreeMerge has no sibling slot at parent, walk UP looking for an ancestor
 that does, with the EXACT target-partial match. Bulk-insert moveHalf there.
 
-**Code:** `HOTTrieWriter:2781`.
+**Code:** `HOTTrieWriter.hoistAndReroute`.
 
 **Invariant scoring:** ✅ on I6 by the strict criterion (line 2752-2759). Empirically does not fire.
 
@@ -680,7 +681,7 @@ that does, with the EXACT target-partial match. Bulk-insert moveHalf there.
 **Purpose.** Phase 4 worker: insert one (key, value) into a subtree, descending from
 siblingRef. May trigger leaf split → Phase 4 again (bounded recursion).
 
-**Code:** `HOTTrieWriter:2962`.
+**Code:** `HOTTrieWriter.bulkInsertIntoSiblingSubtree`.
 
 **Invariant scoring:** Recursive; preservation = sub-recursion's preservation. Same I5/I-SP
 weakness via leaf insert (Op 1).
@@ -691,7 +692,7 @@ weakness via leaf insert (Op 1).
 
 **Purpose.** Phase 4 helper to split a leaf within the sibling subtree and integrate.
 
-**Code:** `HOTTrieWriter:3097`.
+**Code:** `HOTTrieWriter.splitLeafAndIntegrateInSiblingSubtree`.
 
 **Invariant scoring:** Subset of `handleLeafSplitAndInsertInternal`. Same gaps.
 

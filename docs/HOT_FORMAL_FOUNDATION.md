@@ -68,7 +68,7 @@ This is `Long.compress` on the masked word(s) — see
 
 ### 1.4 Routing and descent
 
-At an indirect `I`, `findChildIndex(I, K)` is (`HOTIndirectPage.java:485-509`):
+At an indirect `I`, `findChildIndex(I, K)` is (`HOTIndirectPage.java#findChildIndex`):
 
 ```
 d := densePK(K, M_I)

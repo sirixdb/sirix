@@ -22,6 +22,7 @@ well they catch the characteristic failure mode of AI-generated (and, frankly, h
 | REST authorization guards | Refused mutations through query entry points (execute/evaluate/serialize/paginate) and function calls preserve revision counts, pending edits, index catalogues, projection metadata and derived aggregate headers. Database-scoped roles use the full collection name; the permission contract is in the [OpenAPI specification](../bundles/sirix-rest-api/src/main/resources/openapi.yaml) | `sirix-rest-api/src/test/kotlin/io/sirix/rest/**` (`QueryMutationAuthorizationTest`, `PermissionCheckingQueryTest`); `:sirix-rest-api:offlineTest` selects tests needing no Docker or Keycloak, and `gradle.yml`'s `TestRestApi` job gates `:sirix-rest-api:test` |
 | JUnit framework consistency | Query test classes do not mix standard JUnit 4 and Jupiter annotation markers, including inherited fixtures | `sirix-query/src/test/java/io/sirix/query/JUnitFrameworkConsistencyTest.java` (owns the guard's scope) |
 | Specification traceability | Which MUSTs no test cites, which citations lead nowhere, and which requirements only an opt-in lane verifies | [`spec_trace.py`](../spec/tools/spec_trace.py), [report-only CI job](#specification-traceability) |
+| Document references | Documents that cite code by line number, cite a symbol that does not exist, or link to nothing | [`doc_references.py`](../.github/scripts/doc_references.py), [blocking CI step](#document-references) |
 | Error Prone + NullAway | Compile-time rejection of bug patterns and nullness-contract violations in `@NullMarked` code | Main CI, release, stress and deep verification; local `-PerrorProne` |
 | SonarCloud / Checkstyle | Static analysis and style rules | [SonarCloud analysis](#sonarcloud-analysis), `checkstyle.xml` |
 
@@ -830,6 +831,27 @@ python3 -B -m unittest discover -s spec/tools/tests -p 'test_*.py'      # needs 
 
 The tool is mutation-tested with mutmut; the record is
 [`MUTATION_DISPOSITIONS.md`](../spec/tools/tests/MUTATION_DISPOSITIONS.md).
+
+## Document references
+
+The last step of the `Specification traceability` job runs
+[`doc_references.py`](../.github/scripts/doc_references.py) over every Markdown document at the root
+of the repository and below `docs/`, `spec/` and `changelog.d/`. It blocks, and it has no list of
+exceptions. It refuses:
+
+- a line number after a source file ([CONV-106](../spec/CONV-conventions.md#conv-106--documents-cite-code-by-symbol)):
+  write the symbol, `path/File.java#member`; name code that has been removed as `File.member`;
+- a cited file or symbol that does not exist, or a path that fits more than one file;
+- a link to a file or a heading that does not exist
+  ([CONV-107](../spec/CONV-conventions.md#conv-107--links-between-documents-lead-somewhere)).
+
+```bash
+python3 .github/scripts/doc_references.py check      # needs PyYAML; `just doc-references` does the same
+```
+
+The check proves that a symbol exists, not that the sentence about it is still true. The record of its
+mutation test is
+[`MUTATION_DISPOSITIONS_DOC_REFERENCES.md`](../.github/scripts/tests/MUTATION_DISPOSITIONS_DOC_REFERENCES.md).
 
 ## Evidence manifest
 

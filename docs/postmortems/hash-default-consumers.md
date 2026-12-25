@@ -79,15 +79,15 @@ The follow-up excludes those unchanged methods and retains the changed construct
 
 Focused verification: 11 statistics tests, three `GetHashTest` cases and four
 core diff tests pass. An unsampled PIT run of `SirixStatisticsProvider` kills both
-CI-reported negations (`lookupIndexInfo:178`, bytecode index 48; `matchIndexDef:216`,
+CI-reported negations (`lookupIndexInfo`, bytecode index 48; `matchIndexDef`,
 bytecode index 36), with the new positive NAME assertions as the killing tests.
 Eight of ten mutants on the PR's formatted/changed lines are killed. The two
 additional boundary survivors are justified separately:
 
 | Method / line | Mutation | Justification |
 |---|---|---|
-| `lookupIndexInfo:178` | `path.getLength() > 0` to `>= 0` | Only an empty path differs. Neither version has a NAME leaf to match; a failing empty-tail access is caught by the existing lookup boundary and yields the same `NO_INDEX` result as the NAME-only empty-path regression. Nonempty paths execute the same tail access. |
-| `matchIndexDef:216` | `currentBestPriority > 2` to `>= 2` | Equality means a NAME index was already selected. The mutant can choose another matching NAME definition of the same priority. Both are valid access paths; the public contract specifies priority among index kinds, not a stable ID among equally ranked NAME indexes. CAS and PATH priorities still exclude NAME replacement. |
+| `lookupIndexInfo` | `path.getLength() > 0` to `>= 0` | Only an empty path differs. Neither version has a NAME leaf to match; a failing empty-tail access is caught by the existing lookup boundary and yields the same `NO_INDEX` result as the NAME-only empty-path regression. Nonempty paths execute the same tail access. |
+| `matchIndexDef` | `currentBestPriority > 2` to `>= 2` | Equality means a NAME index was already selected. The mutant can choose another matching NAME definition of the same priority. Both are valid access paths; the public contract specifies priority among index kinds, not a stable ID among equally ranked NAME indexes. CAS and PATH priorities still exclude NAME replacement. |
 
 The remaining undetected mutants in this unsampled whole-class run are on
 unchanged lines (cache lifecycle, failure fallbacks and prefix matching), advisory

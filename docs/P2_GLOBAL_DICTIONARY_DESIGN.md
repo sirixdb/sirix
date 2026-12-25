@@ -40,7 +40,7 @@ before anything else, because two of the changes moved conclusions rather than w
 
 The rest, in one paragraph. Promotion to `COLUMN_KIND_STRING_GLOBAL` declines at 100 M not because the memory is
 needed but because the planner has **no cardinality estimate** and defends against `distinct == rows`
-(`ProjectionIndexBuilder:2128-2131`, `:356-364`): the reservation is `4 × rows × (avg + 52)` = **57 GB for URL
+(`ProjectionIndexBuilder.java#decideDictionaryKindsAndDrainSample`, `#projectedGlobalDictionaryBytes`): the reservation is `4 × rows × (avg + 52)` = **57 GB for URL
 alone** against `min(maxMemory/8, 2 GiB)`. Fixing it needs a **measured** cardinality and a build whose heap is
 bounded by a spill — both only reachable in a **post-pass**, because the property P2 needs, *ids that sort like
 their values*, is global and cannot be produced by a streaming mint. Rank-ordered ids turn ordering operators into
@@ -132,7 +132,7 @@ Two facts fall out, the second **as corrected**:
   the full pass was worth running, and it is why §4.1's conclusion changed.
 
 > The equivalent experiment inside the product is `-DbuildPathStatistics=true` on a rebuild — `PathNode` maintains
-> a `HyperLogLogSketch` per path (`index/path/summary/PathNode.java:669-691`). Rebuild #2 does **not** have it on
+> a `HyperLogLogSketch` per path (`index/path/summary/PathNode.java#recordLongValue`, `#recordBytesValue`). Rebuild #2 does **not** have it on
 > (`load.log:43` `pathStatistics=false`), which is why the corpus was measured directly. Turning it on for a future
 > rebuild would make the election of §10 free rather than pass-derived.
 
@@ -160,25 +160,25 @@ It came in at 69.63 GB against the pre-registered 66–70 GB, and its leaf class
 
 `ProjectionIndexBuilder.java`:
 
-- `:305` `PER_ENTRY_OVERHEAD_BYTES = 52` (offsets 8 + lengths 4 + primary hash 8 + secondary hash 8 + a half-full
+- `#PER_ENTRY_OVERHEAD_BYTES` = 52 (offsets 8 + lengths 4 + primary hash 8 + secondary hash 8 + a half-full
   open-addressed table's 2 slots × (8 + 4) = 24).
-- `:366-370` `bytesPerEntry = averageValueBytes + 52`; `:356-364` `projectedBytes = rows × bytesPerEntry` — **`rows`,
-  not an estimate of `D`** (the comment at `:2128-2131` states distinct == rows is the deliberate upper bound).
-- `:515-524` `conservativeAutoDictionaryBudget = max(MINIMUM_BUDGET_BYTES × k, projectedBytes × 2k)` with
+- `#projectedGlobalDictionaryBytesPerEntry`: `bytesPerEntry = averageValueBytes + 52`; `#projectedGlobalDictionaryBytes`: `projectedBytes = rows × bytesPerEntry` — **`rows`,
+  not an estimate of `D`** (the comment at `#decideDictionaryKindsAndDrainSample` states distinct == rows is the deliberate upper bound).
+- `#conservativeAutoDictionaryBudget` = `max(MINIMUM_BUDGET_BYTES × k, projectedBytes × 2k)` with
   `k = 2` when streaming → **`4 × rows × (avg + 52)`**.
-- `:214-224` aggregate default `min(maxMemory()/8, 2 GiB)`, split greedily across candidates (`:391-455`).
+- `#globalDictionaryBudgetBytes`: aggregate default `min(maxMemory()/8, 2 GiB)`, split greedily across candidates (`#planAutoGlobalDictionaryBudgets`).
 
 At 100 M with URL's **measured** avg of 90.46 B: `4 × 99,997,497 × 142.46` = **57.0 GB required against ≤ 2 GiB
 available**, and the four candidates split that 2 GiB between them. Solving for the crossover,
 `rows_max = 2^31 / (4 × (avg + 52))` → **3.8 M rows at avg 90, 10.3 M at avg 0** for a single candidate holding the
 whole aggregate — the plan's observed 6–18 M band is the same curve at the shorter columns' averages. A second,
-independent wall: `GlobalValueDictionaryProbeFront:61` `MAX_TABLE_CAPACITY = 2^26` slots →
+independent wall: `GlobalValueDictionaryProbeFront.java#MAX_TABLE_CAPACITY` = 2^26 slots →
 `maxEntries = 2^25 = 33.5 M`, and at a bounded budget `highestOneBit(component / 22) / 2`.
 
 The genuinely resident structure is the **probe front** — `D × (22 + avgLen)` for the whole load
-(`GlobalValueDictionaryProbeFront:66-69` `BYTES_PER_LOGICAL_SLOT = 22` plus a chunked value arena). The
+(`GlobalValueDictionaryProbeFront.java#BYTES_PER_LOGICAL_SLOT` = 22 plus a chunked value arena). The
 per-generation `GlobalValueDictionaryWriter` is *not* the problem: `MAX_DISTINCT_ENTRIES_PER_APPEND = 16,384`
-(`:72`) caps a generation at ~2.4 MB, and `ProjectionBulkLoad:648-657` records that rotating bounded writers is the
+(`GlobalValueDictionaryWriter.java#MAX_DISTINCT_ENTRIES_PER_APPEND`) caps a generation at ~2.4 MB, and `ProjectionBulkLoad.java#drain` records that rotating bounded writers is the
 only way a column exceeds that ceiling at all. So the "held twice" duplication the plan names is bounded by the
 generation, and the 4× reservation is defending against a cost that is really `D × (22 + avgLen)` once:
 **[D from M] URL 18.4 M × 112 = 2.06 GB, Referer 19.97 M × 104 = 2.07 GB, Title 9.4 M × 134 = 1.26 GB,
@@ -206,8 +206,8 @@ SearchPhrase 6.0 M × 78 = 0.47 GB — 5.86 GB for the four**: still far over th
 **absence** of the forward hash index over an ordered prefix (§3.3.2) — all three in segment 1; a NamePage registry
 (§3.4) and a new `StringRegion` encoding kind (§3.5) in segment 5. **The projection's column segments do not change
 at all** — `COLUMN_KIND_STRING_GLOBAL` already encodes as a FOR
-bit-packed long lane (`ProjectionIndexColumnSegmentCodec:780-784` → `ProjectionIndexRowGroupCodec:109-128`) with no
-DICT, no BLOOM and no DICT_HASHES (`:829`, `:853`, `:861`).
+bit-packed long lane (`ProjectionIndexColumnSegmentCodec.java#encodeClaimed` → `ProjectionIndexRowGroupCodec.java#encodeForBitPacked`) with no
+DICT, no BLOOM and no DICT_HASHES (`ProjectionIndexColumnSegmentCodec.java#encodeClaimed`).
 
 ---
 
@@ -215,11 +215,11 @@ DICT, no BLOOM and no DICT_HASHES (`:829`, `:853`, `:861`).
 
 ### 3.1 `ValueDictionaryHeaderNode` — the boundary field
 
-Today (`node/ValueDictionaryHeaderNode.java:37-82`): `nodeKey, version=0, entryCount, forwardRootKey,
+Today (`node/ValueDictionaryHeaderNode.java#VERSION` through `#ValueDictionaryHeaderNode`): `nodeKey, version=0, entryCount, forwardRootKey,
 reverseRootKey, generation`. One `int` is added, in place, no version bump (plan §6: *layouts change in place;
 affected golden pins are re-recorded by name*):
 
-The record is fixed-width (`NodeKind:1672-1703`, `VALUE_DICTIONARY_HEADER`): 28 bytes today, 32 after.
+The record is fixed-width (`NodeKind.java#VALUE_DICTIONARY_HEADER`): 28 bytes today, 32 after.
 
 ```
   ValueDictionaryHeaderNode (record at the dictionary namespace's local key 0)
@@ -239,10 +239,10 @@ The record is fixed-width (`NodeKind:1672-1703`, `VALUE_DICTIONARY_HEADER`): 28 
 final int orderedPrefixCount = source.remaining() >= Integer.BYTES ? source.readInt() : 0;
 ```
 
-**Why "absent" is decidable — the real evidence.** `NodeStorageEngineReader:697` does
+**Why "absent" is decidable — the real evidence.** `NodeStorageEngineReader.java#getDataRecord` does
 `reusableBytesIn.reset(data, 0)` with `data` the record's own slot segment, and the slot is **exactly sized**:
-`PageLayout.allocateHeap(page, size)` (`PageLayout:659`) allocates precisely `size` bytes, and
-`PageLayout.getRecordOnlyLength(page, slotIndex)` (`:857`) returns the record's byte length from the directory,
+`PageLayout.allocateHeap(page, size)` (`PageLayout.java#allocateHeap`) allocates precisely `size` bytes, and
+`PageLayout.getRecordOnlyLength(page, slotIndex)` (`#getRecordOnlyLength`) returns the record's byte length from the directory,
 minus the DeweyID trailer when one is stored. A 28-byte header therefore leaves `remaining() == 0` after its five
 fields. The sibling `VALUE_DICTIONARY_VALUE_BLOCK` arm in the same enum already depends on the same property,
 bounding a claimed size against `source.remaining()` before allocating.
@@ -260,7 +260,7 @@ only), and it is set to `entryCount` exactly once, by the rank pass, in the same
 run. One existing invariant is **relaxed** by §3.3.2: `(entryCount == 0) != (forwardRootKey == 0 && reverseRootKey
 == 0)` becomes "a zero `forwardRootKey` is legal exactly when `orderedPrefixCount == entryCount`".
 
-Serialization site: the `VALUE_DICTIONARY_HEADER` arm of `NodeKind` (`:1672-1703`). The writer emits the field
+Serialization site: the `VALUE_DICTIONARY_HEADER` arm of `NodeKind`. The writer emits the field
 **unconditionally**; the reader takes it **defensively**, per the snippet above. Those are not in tension — the
 asymmetry is the whole mechanism, and it is what lets a P2 build read a pre-P2 resource without a version bump. The
 golden pins covering a dictionary header are re-recorded by name in the same commit, under the sticky-codec reset
@@ -293,7 +293,7 @@ When it fails they either fall back to `compareIds` (correct, slower) or decline
 
 `ValueDictionaryValueBucketNode` spans 256 consecutive ids; each bucket holds as many
 `ValueDictionaryValueBlockNode`s as its values need, each ≤ `MAX_BLOCK_BYTES = 64 KiB`
-(`node/ValueDictionaryValueBlockNode.java:44`), values packed **ascending by id** behind a prefix-offset table, and
+(`node/ValueDictionaryValueBlockNode.java#MAX_BLOCK_BYTES`), values packed **ascending by id** behind a prefix-offset table, and
 a value longer than the block target spills to its own `ValueDictionaryEntryNode`. Because the reverse index is
 already id-ordered and densely packed, assigning ids in rank order makes the on-disk value store **sorted by
 value**, for free, with no layout change: a block is a run of lexicographically adjacent values.
@@ -343,7 +343,7 @@ forward pass with a running buffer and hands them to `takeOwnership` exactly as 
 `lengthTable` — do not change by a line, and no read kernel learns that the stored form moved.
 
 **A block holds at most 256 values, not ~700** [M]: `MAX_BLOCK_VALUES = ValueDictionaryValueBucketNode.VALUES_PER_BUCKET
-= 256` (`ValueDictionaryValueBlockNode:49`, `ValueDictionaryValueBucketNode:38`), and a bucket spans exactly 256
+= 256` (`ValueDictionaryValueBlockNode.java#MAX_BLOCK_VALUES`, `ValueDictionaryValueBucketNode.java#VALUES_PER_BUCKET`), and a bucket spans exactly 256
 ids. For these columns the block is therefore **value-count bound, never byte bound**: 256 URLs at 90 B is 23 KB
 against a 64 KiB cap. Consequences, both of which this design got wrong before the review caught it:
 
@@ -374,7 +374,7 @@ it.
 
 **The first draft priced the dictionary as `D × avgLen` and charged its directory nothing. That was wrong, and it
 is the finding that decides the brief.** A dictionary is four persisted structures, not one
-(`NodeKind` arms 39/41/57/58/59, `GlobalValueDictionaryRadix:25-27`):
+(`NodeKind` arms 39/41/57/58/59, `GlobalValueDictionaryRadix.java#PRIMARY_PATH_BYTES`, `#SECONDARY_PATH_BYTES`, `#REVERSE_PATH_BYTES`):
 
 | structure | per entry | per bucket / node | notes |
 |---|---|---|---|
@@ -422,7 +422,7 @@ Two obligations this creates:
 - **Probes get slower, and the slowdown is measured rather than asserted.** A literal probe costs ~16 page reads
   instead of ~5 radix decodes. That is free on the query path — `probe` is called **per literal, not per row**
   (`EXEC:8437` `globalStringPredicate`, `EXEC:13322` conditional-else literals) — but the maintenance interner
-  (`ProjectionIndexChangeListener:3183-3193`) probes **per new value**. The first draft predicted ~3×; **a
+  (`ProjectionIndexChangeListener.java#intern`) probes **per new value**. The first draft predicted ~3×; **a
   prediction is not an acceptance**, so segment 1 measures it (W18) and the figure enters §12's acceptance. If it
   lands far above 3×, the tail's forward index can be widened to cover the prefix per resource, at §4.1's byte
   cost, by measurement.
@@ -461,10 +461,10 @@ another page about which dictionary it means.
 
 The first draft took bit 3 of `tagMeta` and shifted the dictionary size into bits 4.., which silently reinterprets
 every existing kind-2 region. **The review is right that this is the wrong shape**, and the right one is already
-established in this very file: `ENC_VARINT_FRAMED = 2` (`page/pax/StringRegion.java:151`) was itself added as a new
+established in this very file: `ENC_VARINT_FRAMED = 2` (`page/pax/StringRegion.java#ENC_VARINT_FRAMED`) was itself added as a new
 encoding kind beside `ENC_DICT_BITPACKED_ZM = 0` when the framing changed. A new kind is not format-version
 machinery — it is a discriminated union whose tag byte already exists and is already dispatched on
-(`StringRegion:294`, `:381`).
+(`StringRegion.java#parseInto`, `#parseVarintFramed`).
 
 ```
   ENC_GLOBAL_ID_FRAMED = 3          // identical to kind 2, plus per-tag GLOBAL_ID lanes
@@ -500,10 +500,10 @@ Preconditions, each refused loudly at encode time: `tagKind == TAG_KIND_PATH_NOD
 §3.4's registry; `globalLane == 1` is never combined with the plain lane on the same tag (rank *is* the id, so a
 plain lane would assert a second, contradictory identity); a value the dictionary does not hold is a build error.
 
-**Slot payload.** Value-elision reinjection (`page/PageKind.java:4795-4832`) rebuilds a record's heap payload as
+**Slot payload.** Value-elision reinjection (`page/PageKind.java#injectValueElidedRecords`) rebuilds a record's heap payload as
 `[flag:1][length:varint][storedBytes]` and *deliberately copies stored bytes verbatim* because "no symbol table is
 reachable at deserialize time" — an FSST-compressed value is already handed to the record in a form it cannot
-decode alone (`node/json/StringNode.java:758-763` decodes on first access with a table it was given). The global
+decode alone (`node/json/StringNode.java#getRawValue` decodes on first access with a table it was given). The global
 lane is the same move one step further:
 
 ```
@@ -658,7 +658,7 @@ SHAPE (and it buys it exactly: **[M]** 43/43 dumps byte-identical afterwards, tw
 smaller file.
 
 The storage number therefore comes from a **fresh build**, and that path is open: `requireVirginTreeForInitialBuild`
-(`ProjectionIndexHOTStorage:205`) forbids re-running the builder over a *populated* projection tree, and a freshly
+(`ProjectionIndexHOTStorage.java#requireVirginTreeForInitialBuild`) forbids re-running the builder over a *populated* projection tree, and a freshly
 loaded database is a virgin tree. S3 and S4 are the retrofit for databases that already exist; a fresh build has
 the finished rank-ordered dictionary before it starts and writes final ids directly, superseding nothing.
 
@@ -698,7 +698,7 @@ S4 REMAP        stream row groups in physical order, consuming the matching trip
 
 ### 5.3 `intern` in rank order mints the rank — but the append path must be front-less
 
-`GlobalValueDictionaryWriter.intern` assigns ids densely from 1 in call order (`:246-259`, `nextId()` at `:479`),
+`GlobalValueDictionaryWriter.intern` assigns ids densely from 1 in call order (`GlobalValueDictionaryWriter.java#intern`, `#nextId`),
 and `GlobalValueDictionaryRadix.append` lays values into id-ordered blocks. **Feeding the sorted distinct stream to
 the existing writer therefore produces `id == rank` with no change to the minting code.** That much of the first
 draft stands.
@@ -707,9 +707,9 @@ draft stands.
 the resident probe front it builds is unchanged.)
 
 **What does not stand is reusing `flushStreamingDictionaryGeneration` verbatim.** The review is right: that method
-(`ProjectionIndexBuilder:1711-1745`) promotes a raw `GlobalValueDictionaryWriter` into a `StreamingGlobalDictionary`
+(`ProjectionIndexBuilder.flushStreamingDictionaryGeneration`) promotes a raw `GlobalValueDictionaryWriter` into a `StreamingGlobalDictionary`
 on its first call, and that constructor **builds the resident probe front and seeds it with every entry**
-(`:1779-1800`, `copyValueToProbeFront` per id). Using it would reintroduce, entry by entry, exactly the
+(`ProjectionIndexBuilder.java#StreamingGlobalDictionary`, `copyValueToProbeFront` per id). Using it would reintroduce, entry by entry, exactly the
 `D × (22 + avgLen)` structure this brief exists to remove — 5.86 GB for the four columns (§1.3).
 
 So S2 uses a **front-less append path**, which is a smaller thing than the streaming one, not a bigger one:
@@ -839,7 +839,7 @@ the plan's question (4) names does not arise there. It arises in exactly two pla
    `entryCount` and leaves `orderedPrefixCount` where it was. From that moment `B < entryCount` and §3.2's middle
    column is false: sorted scans, id-range predicates and ordering zone-map pruning stop using the integer order and
    fall back to `compareIds` / decline. Equality, grouping and count-distinct are unaffected. `MaintenanceGlobalDictionary`
-   (`ProjectionIndexChangeListener:3120-3227`) needs no change beyond preserving the field.
+   (`ProjectionIndexChangeListener.java#MaintenanceGlobalDictionary` through `#release`) needs no change beyond preserving the field.
 2. **A concurrent writer during the pass.** The pass runs in one transaction over one revision. If the resource is
    written concurrently, the remap would publish row groups against a moved revision. **The pass takes the
    resource's write transaction for its duration and refuses to start if one is open** — it is a bulk reorganisation,
@@ -949,7 +949,7 @@ Site references are `EXEC` = `bundles/sirix-query/src/main/java/io/sirix/query/s
 
 | # | operator | today [M] | P2 |
 |---|---|---|---|
-| A1 | ungrouped `COUNT(DISTINCT s)` — **q5** | `EXEC:11521` `projectionNumericDistinct` gates on `== COLUMN_KIND_NUMERIC_LONG`; `EXEC:11692` `parallelDistinctPresentStrings` gates on `== COLUMN_KIND_STRING_DICT`. Kind 5 declines both, so the projection is abandoned and the corpus rescanned. | OR every leaf's present ids into one `long[(D>>6)+1]` bitset and popcount. `D = 6.03 M` for SearchPhrase → **754 KB** [D]. Exact by construction: the id *is* the identity. **Preconditions (all three, from the review):** ① `handle.columnSparseClean(col, …)` must hold — it is `false` when the column ever saw a present-but-unrepresentable value (JSON null, object/array, kind mismatch, `ProjectionIndexRegistry:557-568`), and such a column would give a wrong count; ② the **empty-sequence contract** — `count(distinct-values(()))` is `0`, so a column with no present row must return `0`, not decline and not `1` for the absent-id 0 slot, and id 0 is never a member (`PIRGP:1537-1540` stores 0 for absent); ③ budgeted against the heap share, falling back to `GroupDistinctAccumulator`'s bounded arm above it. |
+| A1 | ungrouped `COUNT(DISTINCT s)` — **q5** | `EXEC:11521` `projectionNumericDistinct` gates on `== COLUMN_KIND_NUMERIC_LONG`; `EXEC:11692` `parallelDistinctPresentStrings` gates on `== COLUMN_KIND_STRING_DICT`. Kind 5 declines both, so the projection is abandoned and the corpus rescanned. | OR every leaf's present ids into one `long[(D>>6)+1]` bitset and popcount. `D = 6.03 M` for SearchPhrase → **754 KB** [D]. Exact by construction: the id *is* the identity. **Preconditions (all three, from the review):** ① `handle.columnSparseClean(col, …)` must hold — it is `false` when the column ever saw a present-but-unrepresentable value (JSON null, object/array, kind mismatch, `ProjectionIndexRegistry.java#columnSparseClean`), and such a column would give a wrong count; ② the **empty-sequence contract** — `count(distinct-values(()))` is `0`, so a column with no present row must return `0`, not decline and not `1` for the absent-id 0 slot, and id 0 is never a member (`PIRGP:1537-1540` stores 0 for absent); ③ budgeted against the heap share, falling back to `GroupDistinctAccumulator`'s bounded arm above it. |
 | A2 | ungrouped `MIN`/`MAX(s)` | `EXEC:3774-3776` `tryProjectionStringMinMax` gates on `== COLUMN_KIND_STRING_DICT`; the caller falls to a full typed document scan (`EXEC:3666`). | With `B == entryCount`: `min(id)` over present cells, then one `valueAsString`. Same three preconditions as A1, plus a fourth: the emitter resolves exactly one id, and if that resolution answers `GlobalValueDictionary.ID_UNKNOWN` or the `ReadView` is `null` (`GVD:143-157` refuses an incomplete or moved-revision dictionary) the arm **declines** — it must never emit an id, a null, or a guess. `fn:min(())` is the empty sequence, so a column with no present row declines to the interpreter rather than inventing a result. With `B < entryCount` the tail ids are compared with `compareIds` and the prefix with integers — one pass, two tiers. |
 | A3 | row materialisation | `EXEC:16784-16809` — the kind switch has no case 5, so `default: return null`. | **Adding `case 5` is necessary but not sufficient, and the first draft claimed it would serve q23. It would not.** `ROW_MAT_MAX_ROWS` (`EXEC:16922`, default 1,000,000) is a cap on the store's **TOTAL rows**, not on the query's `LIMIT`: its javadoc says *"Stores above this many TOTAL rows decline"*. At 100 M rows `executeRowMaterialize` declines before any column kind is examined. **So A3 is scoped to what it can honestly do — it makes `SELECT *` over a global column work on stores under the cap — and lifting the cap for `LIMIT`-bounded plans is its own step (segment 3b) with its own acceptance, because it means making the route streaming or limit-aware rather than eagerly materialising.** q23 at 100 M is that step's problem, not A3's. |
 
@@ -964,7 +964,7 @@ Site references are `EXEC` = `bundles/sirix-query/src/main/java/io/sirix/query/s
 | B5 | `EXEC:13148-13160` + `EXEC:17384-17400` `GroupOrderPlan.resolve(… keyIsNumeric = numericSingleKey && !globalSingleKey …)` | a global group key is not "numeric", so an `ORD_KEY` spec resolves to `null` | `!globalSingleKey` becomes `!(globalSingleKey && !globalIdsAreOrdered)`. **The first draft claimed this unlocks `DenseGlobalGroupAggTable`; the review is right that it does not, and the claim is withdrawn.** `EXEC:12808-12810` already sets `numericSingleKey = true` for a plain global key, and the ClickBench group-bys order by the **aggregate**, not the key (q12/q13/q33/q34 are all `ORDER BY c DESC`), so `GroupOrderPlan.resolve` already returns a plan and the dense arm at `EXEC:15156` — wrapped by `EXEC:15145 if (orderPlan != null)` — is **already reachable today**. What B5 actually changes is narrower and worth stating exactly: `ORDER BY <the global key itself>` in a group-by, `HAVING` on a query whose only order key is the group key (`EXEC:13172-13174`), and transformed keys (`EXEC:13165-13168`). **No ClickBench query is in that set** — B5 removes a general limitation, not a benchmark number. |
 | B6 | `PIBS:5706-5717` `zoneSkip` returns `false` for any predicate carrying `stringLitBytes` | correct today: an id bound says nothing about a value bound | **Unchanged.** It stays the single authority and stays right — a `contains` verdict still carries its literal. What changes is upstream: B7's ordering predicates no longer carry one. |
 | B7 | `EXEC:8331-8348` builds an `O(entryCount)` verdict for `STR_LT/LE/GT/GE` | | Two binary searches over the ordered dictionary produce `lo`/`hi` and the predicate becomes a numeric range with **no literal retained**, so it prunes exactly — the treatment `EXEC:8385-8386` already documents for translated `EQ`. |
-| B8 | `EXEC:12884-12899`; `EXEC:13245-13255` — a global deferred extremum, regex key, composite component or string-length operand forces the **whole-leaf byte arm** | the query hydrates every column of every leaf | With ordered ids the grouped extremum is a numeric min/max lane, so `anyDeferredGlobal` stops forcing `stringSlicedArm` off; `CompositeGroupIdentity:86-94` already gives a global component one exact lane. |
+| B8 | `EXEC:12884-12899`; `EXEC:13245-13255` — a global deferred extremum, regex key, composite component or string-length operand forces the **whole-leaf byte arm** | the query hydrates every column of every leaf | With ordered ids the grouped extremum is a numeric min/max lane, so `anyDeferredGlobal` stops forcing `stringSlicedArm` off; `CompositeGroupIdentity.java#lanesFor` already gives a global component one exact lane. |
 
 > **§0 correction the review required.** Capped top-k on a global column is **not** new: `EXEC:16377-16385` already
 > admits kind 5 for a sliced, `limit >= 0` scan and `PCS:549-561` `topKSortColumnsOrderable` already admits it once
@@ -988,7 +988,7 @@ Site references are `EXEC` = `bundles/sirix-query/src/main/java/io/sirix/query/s
 | `GVD:239-278` `lengthTable(mode)` — `new int[entryCount+1]` and one `sliceSlot(id)` per id; called at `EXEC:12952` for `AVG(STRLEN(URL))` (**q28**) | an `int[]` sized by `D` (**73.5 MB** at 18.36 M) plus a `D`-iteration loop, per query, per worker | The per-id work is *not* a record decode — `sliceSlot` resolves through the retained bucket and block caches (`GVD:423-473`), so a sequential sweep costs ~`D/256` block decodes (71,737 for URL) and `D` cached reads. The cost that matters is the array and the loop. Build the table by walking **blocks** (`valueOffset`/`valueLength` are O(1) off the prefix-offset table) and charge the `int[]` against the query's own accumulator (§8) so the arm **declines** rather than allocating. |
 | `EXEC:14353-14358` regex group key — `valueAsString` per distinct id (**q29**, `REGEXP_REPLACE(Referer, …)`) | **19.97 M** `String` materialisations + regex matches | Already once per *distinct value* rather than per row (100 M → 20 M, 5×). Bound it with the same accumulator and decline above it; a persistent derived-key lane is a follow-up. |
 | `EXEC:17262-17274` `globalDistinctBitmaps` sizes the bitmap from the **row count**, not the header | `rows/8` = 12.5 MB per group at 100 M | **Over-sized, not wrong** — the review's correction. `rows` is a sound upper bound on distinct values and the comment says so; sizing from `entryCount` (`D/8` = 2.3 MB for URL) makes it 5× smaller at the cost of one header read. A tidy-up P2 should make while it is here, not a defect. |
-| leaf id-lane width | rank order destroys leaf locality: 25 bits for URL where intern order might pack 14–16 | **≈ +5 B/row over four columns = 0.5 GB** [D] — priced into §4.1 and bought deliberately. A cascade encoding of the id lane (`SchemeSelector` is not applied to `encodeForBitPacked`, `ProjectionIndexRowGroupCodec:109-128`) is the measured follow-up. |
+| leaf id-lane width | rank order destroys leaf locality: 25 bits for URL where intern order might pack 14–16 | **≈ +5 B/row over four columns = 0.5 GB** [D] — priced into §4.1 and bought deliberately. A cascade encoding of the id lane (`SchemeSelector` is not applied to `encodeForBitPacked`, `ProjectionIndexRowGroupCodec.java#encodeForBitPacked`) is the measured follow-up. |
 
 ---
 
@@ -1006,7 +1006,7 @@ Three measures, in the order they should land:
 2. **Cache it — and the key matters.** The verdict is a pure function of the dictionary content and the predicate,
    so the key is **`(revision, headerNodeKey, entryCount, op, literalUtf8)`** [D]. `revision` and `entryCount` are
    both required and neither is redundant: a header key is stable across revisions while the dictionary behind it
-   grows (`flushAppend` keeps `baseHeader.getNodeKey()`, `GlobalValueDictionaryWriter:716-741`), so a cache keyed on
+   grows (`flushAppend` keeps `baseHeader.getNodeKey()`, `GlobalValueDictionaryWriter.java#flushAppend`), so a cache keyed on
    the header key alone would serve a shorter revision's bitset for a longer dictionary — a silently truncated
    verdict, which reads as "no match" for every appended value. `entryCount` also happens to be the bitset's
    length, so the key carries its own shape check.
@@ -1094,14 +1094,14 @@ Three consequences for P2:
 What is unchanged and still true:
 
 - **The dictionary read side is disk-resident and nobody pins it.** A `ReadView` retains 256 slot triples, 16
-  buckets and 16 decoded blocks — a fixed footprint whatever `D` is (`GVD:105-121`, `:160-200`) [M]. At 256 values
+  buckets and 16 decoded blocks — a fixed footprint whatever `D` is (`GlobalValueDictionary.java#ReadView`) [M]. At 256 values
   per block (§3.3.1) that is ≤ ~1 MB and covers 4,096 consecutive ids. `ProjectionResidencyScope` pins *column
-  lanes* in a `ProjectionColumnStore` (`ProjectionResidencyScope:103-145` → `store.acquirePin`) [M]; a `ReadView`
+  lanes* in a `ProjectionColumnStore` (`ProjectionResidencyScope.java#pin`, `#pinIn` → `store.acquirePin`) [M]; a `ReadView`
   is not a store lane and pinning it would be a category error — it is a cursor, not a fill.
-- **A global column is already priced correctly in the store**: `ProjectionColumnStore:1002-1004` charges
+- **A global column is already priced correctly in the store**: `ProjectionColumnStore.java#decodedColumnResidentBytes` charges
   `rows*8 + presence` for a long lane, and its javadoc says why counting it as weightless would be wrong [M]. P2
   changes none of that. It does *remove* the `STRING_DICT` arm's `dictByteLen × DICT_DECODED_EXPANSION(=4)` charge
-  (`:1010-1024`) for these columns — the residency win that comes free with the storage win.
+  (`ProjectionColumnStore.java#decodedColumnResidentBytes`) for these columns — the residency win that comes free with the storage win.
 - **P2 makes the fat columns cheaper to hold**: 8 B/row of ids instead of 4 B/row plus four times the dictionary's
   stored bytes. That is true whether or not any residency rule is on, and it is the one thing here that does not
   depend on the flag.
@@ -1141,7 +1141,7 @@ build already has or can get for free.
 ### 10.1 Candidate set
 
 A column is a candidate iff (a) its kind is `COLUMN_KIND_STRING_DICT`, (b) its summed per-leaf dictionary entries
-over the whole index exceed `MIN_GLOBAL_DICTIONARY_ENTRIES` (existing, `:160`, default 4096), and (c) the resource
+over the whole index exceed `MIN_GLOBAL_DICTIONARY_ENTRIES` (existing, `ProjectionIndexBuilder.java#MIN_GLOBAL_DICTIONARY_ENTRIES`, default 4096), and (c) the resource
 passes **§9.4's update-rate test — the same measured criterion, not a second one that resembles it.** §9.4 requires
 an analytical shape because the dictionary is append-only and dead entries accumulate under updates; the candidate
 set must use exactly that test, so "which resources may be promoted" and "which resources can afford monotonicity"
@@ -1154,9 +1154,9 @@ criterion.)
 
 - `perLeafBytes[c]` = **exact**, summed from the row-group descriptors: the BODY + DICT + BLOOM + DICT_HASHES entry
   lengths for column `c`. No estimate; the descriptor carries `byteLen` per segment
-  (`ProjectionIndexColumnSegmentCodec:875-876`).
+  (`ProjectionIndexColumnSegmentCodec.java#encodeClaimed`).
 - `D[c]` = the S1 HLL (p=14, ±0.81 %). At election time, before S1 runs, the same HLL over a **16-leaf sample**
-  (the existing `SAMPLE_LEAVES`, `:149`) gives a first cut; S1 refines it and the election is re-tested before S2
+  (the existing `ProjectionIndexBuilder.java#SAMPLE_LEAVES`) gives a first cut; S1 refines it and the election is re-tested before S2
   commits anything. A column that fails the refined test is abandoned with its spill deleted and its per-leaf form
   untouched.
 - `avgLen[c]` = summed value bytes / entries, from the same pass.
@@ -1192,7 +1192,7 @@ and a marginal byte gain does not pay for that.
 `page/PageKind.java`'s reinjection has only the region table in hand; there is no reader and no `NamePage` at page
 deserialize time. So a `GLOBAL_ID` value is left in the record heap as `[flag=2][varint id]` and resolved lazily by
 whoever materialises the value — exactly as an FSST value is left compressed and decoded on first access with a
-table it was handed (`StringNode:758-763`). The design adds:
+table it was handed (`StringNode.java#getRawValue`). The design adds:
 
 ```java
 public interface GlobalStringResolver {
@@ -1217,7 +1217,7 @@ returning the id bytes.
 are mandatory, not optional, and have moved into segment 1 — see §4.1.)*
 
 1. **Cascade the id lane.** `SchemeSelector`'s BtrBlocks cascade is not applied to `encodeForBitPacked`
-   (`ProjectionIndexRowGroupCodec:109-128`); an RLE or delta lane may recover part of the locality rank order
+   (`ProjectionIndexRowGroupCodec.java#encodeForBitPacked`); an RLE or delta lane may recover part of the locality rank order
    costs (§6.4, ~0.5 GB at stake).
 2. **Candidate-only `contains`** for small-`LIMIT` best-first plans (§7).
 3. **A persistent length lane** if `AVG(STRLEN)` stays hot after §6.4's block-walk fix.
@@ -1309,7 +1309,7 @@ is also run with the guard inverted, and each named case must then fail.
 | R2 | **This risk retired.** The cardinality was the pending unknown; it is now measured at 53.77 M distinct, **1.7× above** the prefix extrapolation, and §4.1 is priced on the measurement. | — | The residual is the ±0.81 % HLL error, which moves nothing. |
 | R3 | **The spill exceeds free disk at 100 M.** ~9.5 GB before in-run dedup for URL. **The machine now holds 75 GB free** after rebuild #2 (69.6 GB of DB), and the campaign will want rebuild #2 kept for the query legs. | medium, and immediate | The §5.5 preflight refuses and names the shortfall; columns are processed one at a time; the spill directory is configurable so it can be pointed at another device. The lead should decide, before segment 1's 100 M run, whether older campaign artefacts come off the disk. |
 | R4 | **The trie resolver hop makes point reads and reconstruction slower.** Every fat string value read becomes a dictionary lookup. | high, for segment 5 | The election's factor-4 margin (§10.4); the per-trx resolver holds a `ReadView`-shaped block cache — 16 decoded blocks covering 4,096 consecutive ids at 256 values per block (§3.3.1) — so a scan with locality pays one ~23 KB decode per 256 values, while a *random* point read pays one per lookup, which is exactly what the gate must measure; the gate measures point-lookup and full-reconstruction latency *before* the segment ships, and the plan's rule "point/row-path queries never slower" is the acceptance. |
-| R5 | **The trie depends on a structure the projection introduced.** A secondary index becoming load-bearing for primary data. | high, architectural | The dictionary already lives in the **NamePage** sub-trie (`NamePage:173`, `reserveProjectionValueDictionaryKeys:1316`), i.e. resource metadata beside the name dictionary — not in the projection's blob store. Naming values there is the same move the trie already makes for *names*. The registry of §3.4 is what makes it a resource structure rather than a projection one. If the reviewers reject the inversion, segment 5 dies and M1 needs T1-c's page schema instead (plan §7). |
+| R5 | **The trie depends on a structure the projection introduced.** A secondary index becoming load-bearing for primary data. | high, architectural | The dictionary already lives in the **NamePage** sub-trie (`NamePage.java#JSON_PROJECTION_VALUE_DICTIONARY_REFERENCE_OFFSET`, `#reserveProjectionValueDictionaryKeys`), i.e. resource metadata beside the name dictionary — not in the projection's blob store. Naming values there is the same move the trie already makes for *names*. The registry of §3.4 is what makes it a resource structure rather than a projection one. If the reviewers reject the inversion, segment 5 dies and M1 needs T1-c's page schema instead (plan §7). |
 | R6 | **`B < entryCount` after the first maintenance commit silently degrades every ordering arm.** | medium | Not silent: a `PROJ_DIAG` line and a counter; the decline reason names the boundary. The re-rank pass (§5.8) is the remedy and is cheap for an already-global column. |
 | R7 | **Rank order costs id-lane bits.** ≈ +5 B/row over four columns (25 bits for URL where intern order might pack 14–16). | low | Priced in §4.1; §11.1 is the recovery. |
 | R11 | **The dictionary's directory was priced at zero in draft 1.** Corrected in §3.3.2/§4.1: the forward hash index alone is ≈ 8.7 B/row post-codec, which on its own breaks the ≤ 30 B/row acceptance. | **high — it changed the design** | The design now drops the forward index over the ordered prefix and probes by binary search, and **segment 0's gate measures written dictionary bytes including every directory record**. If reviewers reject dropping it, the acceptance must be renegotiated (§4.1's last row). |
@@ -1353,11 +1353,11 @@ whoever picks it up should not have to reconstruct any of this.
 
 The region costs **193.1 B/row written, 296.3 raw** [M] not because string values are large but because the
 per-page dictionary has nothing to dedupe. A leaf is `NDP_NODE_COUNT = 1024` slots
-(`settings/Constants.java:131-134`), a ClickBench row is **106.2 records** [M: 10,617,283,271 records /
+(`settings/Constants.java#NDP_NODE_COUNT`), a ClickBench row is **106.2 records** [M: 10,617,283,271 records /
 99,997,497 rows], so a page holds **9.66 rows** [M: 10,351,305 document pages]. A per-tag dictionary over ~9.7
 URL values sees ~9.7 distinct values and buys nothing — B5-d's review measured exactly this in the other
 direction, finding the dictionary's `16 B/tag + 4 B/entry` framing to be pure loss at that width, which is why
-B5-c added the **plain lane for all-distinct tags** (`StringRegion:118-125`).
+B5-c added the **plain lane for all-distinct tags** (`StringRegion.java#ENC_VARINT_FRAMED`).
 
 So there are two ways to stop storing the same URL hundreds of times:
 
@@ -1375,7 +1375,7 @@ So there are two ways to stop storing the same URL hundreds of times:
 | **read path** | a **resolver bound above the page** (§10.5): `PageKind`'s reinjection has no reader, so `StringNode.getRawValue()` gains a third arm and every value materialisation goes through the dictionary | **unchanged.** This is L1's real attraction: no resolver, no new failure mode on the primary read path |
 | **revision story** | the dictionary is append-only forever; dead entries accumulate; §9.4 restricts promotion to analytical resources | unchanged — a per-leaf dictionary lives and dies with its page |
 | **blast radius** | the projection index and one region kind | `NDP_NODE_COUNT` appears in **18 source files** [M]; arena size classes; COW granularity; every page-shaped assumption |
-| **hard obstacle** | none known beyond the resolver | **`MAX_SLOTTED_PAGE_CAPACITY` is 256 KiB** (`KeyValueLeafPage:311`, the largest `FrameSlotAllocator` size class). A 1,234-row leaf carries ~320 KB of string payload alone [D: 260 B/row × 1,234] before any other region, so **L1 at this target requires raising that ceiling** — new allocator size classes, and a COW unit of ~1 MB |
+| **hard obstacle** | none known beyond the resolver | **`MAX_SLOTTED_PAGE_CAPACITY` is 256 KiB** (`KeyValueLeafPage.java#MAX_SLOTTED_PAGE_CAPACITY`, the largest `FrameSlotAllocator` size class). A 1,234-row leaf carries ~320 KB of string payload alone [D: 260 B/row × 1,234] before any other region, so **L1 at this target requires raising that ceiling** — new allocator size classes, and a COW unit of ~1 MB |
 | **cost paid by everyone** | only resources that elect a global tag | **every write, every point read, every history read** on a resource with a large exponent: COW rewrites the whole leaf, a point lookup pulls a ~1 MB page, `SLIDING_SNAPSHOT` merges bigger fragments |
 | **already scheduled?** | this brief | plan §5 "Wave 3 — L1", **parked** (plan §8) pending a measured gate |
 
@@ -1689,7 +1689,7 @@ conditions on every arm of the trie-lane gate, each of which has already been go
 codebase in some form.
 
 **1. Pin `versioningType=FULL` explicitly in every experiment loader. Never inherit.** ClickBench loads
-pin FULL (`ClickBenchLoadMain:289`) and the 63.33 GB reference DB carries ~2,418 revisions from epoch
+pin FULL (`ClickBenchLoadMain.java#main`) and the 63.33 GB reference DB carries ~2,418 revisions from epoch
 commits. The `ResourceConfiguration` default is `SLIDING_SNAPSHOT`, so a loader that simply omits the
 setting silently changes the entire storage baseline — and the resulting number would look like a
 result rather than a configuration accident. This is the same failure family as
@@ -1829,8 +1829,8 @@ lifecycle risks the installer carried were answered by the run rather than by re
 ### 2. It writes DOCUMENT pages a SCAN cannot read — ROOT CAUSE FOUND, and it is structural
 
 **The lane requires lazy chunks; whether a page is read lazily is decided by `pointLookup`, and a scan
-is not a point lookup.** `NodeStorageEngineReader:1738` is
-`lazyEligible = pointLookup && trxIntentLog == null`, and the record-page cache's loader at `:2465-2467`
+is not a point lookup.** `NodeStorageEngineReader.java#loadRecordPage` is
+`lazyEligible = pointLookup && trxIntentLog == null`, and the record-page cache's loader at `#getFromBufferManager`
 picks `readRecordPageLazily` ONLY when `pointLookup` — otherwise plain `read`, the eager path. So every
 scan read of a converted page hits `refuseGlobalTagsOnEagerPath`:
 
@@ -1867,7 +1867,7 @@ liability.
 **Revival requires BOTH of the following. Either one alone leaves it not worth shipping.**
 
 1. **Every read path that can touch a converted page must be lazy.** Today `lazyEligible = pointLookup
-   && trxIntentLog == null` (`NodeStorageEngineReader:1738`) and the cache loader at `:2465-2467`
+   && trxIntentLog == null` (`NodeStorageEngineReader.java#loadRecordPage`) and the cache loader at `#getFromBufferManager`
    chooses `readRecordPageLazily` only for point lookups, so scans, serializer walks and column fills
    are all eager. The lane is currently unreadable by anything but a point lookup.
 
@@ -1875,13 +1875,13 @@ liability.
    that predicate have different standing. `trxIntentLog == null` is a correctness rule — a write
    transaction's copy-on-write hands the page to a combine that reads every slot, and the versioned
    sweep tripped `noFragmentIsLazy` on exactly that path. **`pointLookup` is a PERFORMANCE heuristic**:
-   the javadoc at `:1683-1687` says only that *"a scan reads every slot, so laziness would buy it
+   the javadoc at `#getRecordPage` says only that *"a scan reads every slot, so laziness would buy it
    nothing and cost it a gate per record"*. So the change is plausibly
    `lazyEligible = (pointLookup || resourceUsesTheTrieLane) && trxIntentLog == null`.
 
    **Scan-side audit — done, and clean.** Every consumer that demands a materialised page:
    `ColumnarPageExtractor` (live via `ColumnarScanAxis`) asserts `isFullyMaterialized()` and reads the
-   heap directly — but it is fed by `PageScanIterator:143`, which **explicitly does not trust the load
+   heap directly — but it is fed by `PageScanIterator.java#loadAndGuard`, which **explicitly does not trust the load
    policy** and calls `ensureAllChunks()` itself, for a reason its own comment states: a page in the
    shared cache may have been put there by a point lookup on another transaction. The remaining sites
    (`VersioningType.noFragmentIsLazy`, `NodeStorageEngineReader:2822/2853/2896`) are all on the combine
@@ -2043,8 +2043,8 @@ whole of this caveat:
 - **Deferred expansion** — the body is not decoded at `deserializePage` time, so the `KeyValueLeafPage`
   object exists before its records do, which is what lets a reader install a resolver at all.
   **PRESERVED at one chunk.** This is the property the trie lane requires.
-- **Expansion granularity** — `PageKind:3575`, "a reader that wants one record can decode one chunk
-  instead of the page", and the read policy at `NodeStorageEngineReader:1685`, "expand only the chunk
+- **Expansion granularity** — `PageKind.java#writeInlineBody`, "a reader that wants one record can decode one chunk
+  instead of the page", and the read policy at `NodeStorageEngineReader.java#getRecordPage`, "expand only the chunk
   that slot lives in, which is most of a millisecond it does not spend". **LOST at one chunk**: a point
   lookup decodes the entire page again.
 
@@ -2104,7 +2104,7 @@ The degenerate-chunking caveat above said 16 KB buys storage with point-lookup d
 trade was unmeasured. Measured now, at 1M.
 
 **Not a query leg, and that matters.** Chunk granularity serves exactly one shape —
-`NodeStorageEngineReader:1683-1687`: *"A point lookup opens a page to answer for a single slot; on a
+`NodeStorageEngineReader.java#getRecordPage`: *"A point lookup opens a page to answer for a single slot; on a
 chunk-framed body the reader can stop after the page's metadata and expand only the chunk that slot
 lives in… A scan reads every slot, so laziness would buy it nothing."* And ClickBench queries are served
 from the projection index and never read DOCUMENT record pages at all, so a 43-query leg at 4 KB vs
