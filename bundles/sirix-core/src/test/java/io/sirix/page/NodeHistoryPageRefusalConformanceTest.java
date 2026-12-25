@@ -142,7 +142,11 @@ final class NodeHistoryPageRefusalConformanceTest {
       final byte[] list = {(byte) 0x8B, 0, 1, 0, 0};
       image.setLongLists(List.of(list, NodeHistoryImage.packed(ascending(2, 40))));
     }));
-    breaches.add(new Breach("7: more revisions than its bytes can hold", image -> image.longBytes[0] = 34));
+    breaches.add(new Breach("7: more revisions than its bytes can hold", image -> {
+      // Two bytes for the number, one for the first revision and one that holds 683 revisions at most.
+      final byte[] list = {(byte) (685 % 128 + 128), 685 / 128, 1, 0};
+      image.setLongLists(List.of(list, NodeHistoryImage.packed(ascending(2, 40))));
+    }));
     breaches.add(new Breach("7: a long list of 1,018 bytes",
         image -> image.setLongLists(List.of(oversized(1018), NodeHistoryImage.packed(ascending(2, 40))))));
     // Rule 8.
@@ -427,7 +431,8 @@ final class NodeHistoryPageRefusalConformanceTest {
     for (final byte[] damaged : new byte[][] {{11, 1, 0, 0}, // a byte behind the last block
         {11, 1, 1, 0}, // a lane that is cut short
         {11, (byte) 0x81, 0, 0}, // a first revision with a needless byte
-        {11, 1, 0x40}}) { // an unassigned bit of the head
+        {11, 1, (byte) 0x80}, // an unassigned bit of the head
+        {11, 1, 0x40, 1, 2}}) { // a repetition over an empty group
       final NodeHistoryImage image = image();
       image.setLongLists(List.of(damaged, NodeHistoryImage.packed(ascending(2, 40))));
       final KeyValueLeafPage page = read(UNSALTED, image.bytes());
@@ -446,7 +451,8 @@ final class NodeHistoryPageRefusalConformanceTest {
   @Test
   void aLongListAtTheBoundsOfRuleSevenIsLeftToItsLookup() {
     final byte[] sound = NodeHistoryImage.packed(ascending(2, 40));
-    for (final byte[] list : new byte[][] {{11, 1, 0x20}, {33, 1, 0x20}, {65, 1, 0, 0x20}, oversized(1017)}) {
+    for (final byte[] list : new byte[][] {{11, 1, 0x20}, {33, 1, 0x20}, {65, 1, 0, 0x20},
+        {(byte) (684 % 128 + 128), 684 / 128, 1, 0x20}, oversized(1017)}) {
       final NodeHistoryImage image = image();
       image.setLongLists(List.of(sound, list));
       final KeyValueLeafPage page = read(UNSALTED, image.bytes());

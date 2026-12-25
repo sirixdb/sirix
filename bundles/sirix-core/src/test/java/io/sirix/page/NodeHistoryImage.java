@@ -185,21 +185,67 @@ final class NodeHistoryImage {
     final ByteArrayOutputStream out = new ByteArrayOutputStream();
     plainVarint(out, list.length);
     plainVarint(out, list[0]);
-    for (int from = 1; from < list.length; from += 32) {
-      final long[] gaps = new long[Math.min(32, list.length - from)];
-      for (int i = 0; i < gaps.length; i++) {
-        gaps[i] = (long) list[from + i] - list[from + i - 1] - 1;
-      }
-      byte[] shortest = null;
-      for (int width = bits(Arrays.stream(gaps).max().orElseThrow()); width >= 0; width--) {
-        final byte[] block = block(gaps, width);
-        if (shortest == null || block.length < shortest.length) {
-          shortest = block;
+    final long[] gaps = new long[list.length - 1];
+    Arrays.setAll(gaps, i -> (long) list[i + 1] - list[i] - 1);
+    for (int from = 0; from < gaps.length;) {
+      final int rest = gaps.length - from;
+      final byte[] alone = shortestBlock(Arrays.copyOfRange(gaps, from, from + Math.min(32, rest)));
+      int groups = 0;
+      int period = 0;
+      int standsAlone = 0;
+      for (int lead = 0; lead <= (from == 0
+          ? 1
+          : 0); lead++) {
+        for (int p = 1; lead + p <= 32; p++) {
+          final int covered = groupsThatRepeat(gaps, from, lead, p);
+          if (covered > groups && Math.min(32 * covered, rest) > lead + p) {
+            groups = covered;
+            period = p;
+            standsAlone = lead;
+          }
         }
       }
-      out.writeBytes(shortest);
+      if (groups > 0) {
+        final byte[] held = shortestBlock(Arrays.copyOfRange(gaps, from, from + standsAlone + period));
+        if (held.length + 2 < alone.length + groups - 1) {
+          out.write(held[0] + 64);
+          out.write(period + 64 * standsAlone);
+          out.write(groups);
+          out.write(held, 1, held.length - 1);
+          from += 32 * groups;
+          continue;
+        }
+      }
+      out.writeBytes(alone);
+      from += 32;
     }
     return out.toByteArray();
+  }
+
+  /** Whole groups of 32 gaps, or of the rest, in which every gap equals the one a period before. */
+  private static int groupsThatRepeat(final long[] gaps, final int from, final int lead, final int period) {
+    int end = from + lead + period;
+    if (end > gaps.length) {
+      return 0;
+    }
+    while (end < gaps.length && gaps[end] == gaps[end - period]) {
+      end++;
+    }
+    final int groups = end == gaps.length
+        ? (end - from + 31) / 32
+        : (end - from) / 32;
+    return Math.min(64, groups);
+  }
+
+  private static byte[] shortestBlock(final long[] gaps) {
+    byte[] shortest = null;
+    for (int width = bits(Arrays.stream(gaps).max().orElseThrow()); width >= 0; width--) {
+      final byte[] block = block(gaps, width);
+      if (shortest == null || block.length < shortest.length) {
+        shortest = block;
+      }
+    }
+    return shortest;
   }
 
   static byte[] block(final long[] gaps, final int width) {

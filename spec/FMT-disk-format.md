@@ -1108,19 +1108,29 @@ fields below in this order and ends after the last one.
 | overflow count, slots, keys | varint, 2 each, 8 each | only with flag `0x04`: how many slots have an overflow page, 1 to 1,024; the slots in ascending order; the keys of their overflow pages in the same order. Such a slot has no entry in the runs |
 
 *Packed history.* The bytes of one long list: a varint n, the number of its revisions, a varint for the
-first revision, and then for each further 32 revisions, or for the rest, one block. A block holds
-the g gaps in front of these revisions, each a revision minus its predecessor minus 1:
+first revision, and then blocks for the gaps in front of the further revisions, each gap a revision
+minus its predecessor minus 1. The gaps are taken in groups of 32; the last group is what is left. A
+block covers one group and holds its g gaps, or it covers several groups whose gaps repeat, and holds
+the first g of them:
 
 | Field | Bytes | Meaning and limits |
 |---|---|---|
-| head | 1 | Bits 0–4: the width w. Bit 5: the block has outliers. Bits 6 and 7 are zero |
+| head | 1 | Bits 0–4: the width w. Bit 5: the block has outliers. Bit 6: its gaps repeat. Bit 7 is zero |
+| period, groups | 2 | only when gaps repeat. Bits 0–5 of the first byte: the period p, 1 to 32. Bit 6: the first gap of the block stands alone in front of the repetition, only in the first block of a list. Bit 7 is zero. The block holds g = p gaps, or p + 1 with bit 6, at most 32 and fewer than it covers. The second byte: how many groups it covers, 1 to 64, none of them empty |
 | outlier width, outlier count | 2 | only with outliers: e, 1 to 31 - w, and x, 1 to g |
 | low bits | lane, g values, width w | the lowest w bits of each gap |
 | outliers | lane, x values, width 5 + e | only with outliers, for each gap of more than w bits, in ascending order: its number in the block in the lowest 5 bits, and above them the gap without its lowest w bits |
 
-A few long gaps among short ones therefore do not widen the others. The width e MUST be the smallest
-that holds the outliers. Of all widths w the writer MUST take the one that makes the block shortest,
-and of several the largest. A record of kind 35 with more than 10 revisions, which exists in overflow
+Each further gap that a repeating block covers equals the gap p places before it.
+
+A few long gaps among short ones therefore do not widen the others, and a node that changes at regular
+intervals costs the same few bytes however often it changed. The width e MUST be the smallest that
+holds the outliers. Of all widths w the writer MUST take the one that makes the block shortest, and of
+several the largest. Of all repetitions that begin at a block the writer MUST look at the one that
+covers the most groups, among these at one without a gap standing alone if there is one, and then at
+the shortest period. It MUST write that repetition if it takes fewer bytes than the block of the first
+group alone would, plus one for each further group, and the block of one group otherwise. A repetition
+therefore never makes a list longer. A record of kind 35 with more than 10 revisions, which exists in overflow
 pages and in pages under modification, carries the same bytes behind its kind, a compression flag of
 1 and their number as an i32, so a list moves between record and page without being decoded.
 
@@ -1144,7 +1154,7 @@ values beside the lists, or an encoding of the whole page, would take one of the
 **Acceptance criteria.** Pin the bytes of an empty page, a full page of one run, a page with every
 section, and a page whose lists use width 0 and width 31. For arbitrary contents compare the page
 with a plain map after writing and reading; cover every width, 0, 1, 128, 129 and 1,024 runs, lists of 10 and
-11 revisions, blocks of 31, 32 and 33 gaps with and without outliers, revisions 0 and 2^31 - 1 and both sides of the inline limit. Require equal images
+11 revisions, blocks of 31, 32 and 33 gaps with and without outliers, gaps that repeat with every period up to 34 in front of, behind and between others, revisions 0 and 2^31 - 1 and both sides of the inline limit. Require equal images
 for equal contents whatever the order of the writes. Require the same histories under each
 versioning strategy, after deletes, reverts, a crash and a cold reopen. Require that a page of kind
 1 with index type 3 is refused.
@@ -1180,7 +1190,8 @@ field it describes, and it MUST NOT return an empty or shortened history for a r
    of a short list exceeds 2^31 - 1.
 7. *Long ends* starts at 0, ascends strictly and ends at B. A long list has at most 1,017 bytes, its
    number of revisions is a varint of minimal length and at least 11, and no more than its bytes can
-   hold: 1 plus 32 for each byte behind the number and the first revision.
+   hold: 1 plus 683 for each byte behind the number and the first revision, because the shortest
+   block that covers 64 groups has three bytes.
 8. Overflow slots ascend strictly, are below 1,024 and have no entry in the runs.
 
 The revisions inside a long list are decoded by the lookup that asks for the list. That lookup MUST

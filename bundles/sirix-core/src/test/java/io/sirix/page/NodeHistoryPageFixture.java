@@ -189,4 +189,14 @@ final class NodeHistoryPageFixture {
       page.close();
     }
   }
+
+  /** Revisions whose gaps all take 20 bits and do not repeat: 81 bytes for each group of 32. */
+  static int[] wide(final int first, final int length) {
+    final int[] list = new int[length];
+    list[0] = first;
+    for (int i = 1; i < length; i++) {
+      list[i] = list[i - 1] + (1 << 20) - i * i % 1009;
+    }
+    return list;
+  }
 }

@@ -13,7 +13,9 @@
   main; the three requirements stay partial until a paired timing has shown it. One choice was changed
   the same day because of that condition: a list of more than 10 revisions is a packed history, in
   the page and in a record of kind 35, instead of the integer encoding used before, which made a
-  commit of many such lists up to 2.8 times as large as on main. FMT-243 also says
+  commit of many such lists up to 2.8 times as large as on main. A block of a packed history can say
+  that its gaps repeat, because lists of a node that changes at regular intervals took up to 6.9
+  times the bytes of main without it. FMT-243 also says
   how a page read for modification and a merged page take the entries of their fragments: a run is
   decoded once, and a merged page has the frame of a page read from storage.
 - Add [VER-207](VER-versioning-bitemporal.md#ver-207--node-history-across-reverts),

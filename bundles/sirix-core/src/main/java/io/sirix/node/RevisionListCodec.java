@@ -12,14 +12,23 @@ import java.util.Arrays;
 
 /**
  * The packed history of FMT-241: a list of strictly ascending revisions as its length, its first
- * revision and blocks of up to {@value #BLOCK} gaps. A block has one width for the low bits of its
- * gaps; the rest of the few gaps that are wider follows as outliers. Records of kind 35 and the
+ * revision and blocks for its gaps, in groups of {@value #BLOCK}. A block has one width for the low
+ * bits of its gaps; the rest of the few gaps that are wider follows as outliers. It covers one
+ * group, or several whose gaps repeat, of which it holds the first ones. Records of kind 35 and the
  * node-history page hold the same bytes.
  */
 public final class RevisionListCodec {
 
-  /** Gaps of a full block: the number of an outlier fits {@value #POSITION_BITS} bits. */
+  /** Gaps of a full group: the number of an outlier fits {@value #POSITION_BITS} bits. */
   static final int BLOCK = 32;
+
+  private static final int BLOCK_SHIFT = 5;
+
+  /** Groups that a block covers at most when their gaps repeat. */
+  private static final int MAX_GROUPS = 64;
+
+  /** More revisions than any byte behind the first revision stands for: 64 groups take 3 bytes. */
+  private static final int REVISIONS_PER_BYTE = 683;
 
   /** Bytes behind a list that {@link #decode} may read and ignores. */
   public static final int SLACK = Long.BYTES;
@@ -27,6 +36,13 @@ public final class RevisionListCodec {
   private static final int POSITION_BITS = 5;
   private static final int WIDTH_MASK = 0x1F;
   private static final int OUTLIERS = 0x20;
+  private static final int REPEATS = 0x40;
+  private static final int UNASSIGNED = 0x80;
+
+  // A repetition: its period, whether the first gap stands alone in front of it, and its groups.
+  private static final int PERIOD_MASK = 0x3F;
+  private static final int LEAD_SHIFT = 6;
+  private static final int GROUPS_SHIFT = 8;
 
   private static final int LONGEST_VARINT = 5;
 
@@ -36,6 +52,9 @@ public final class RevisionListCodec {
   private final long[] outliers = new long[BLOCK];
   /** How many gaps of the block need so many bits. */
   private final int[] gapsOfWidth = new int[Integer.SIZE];
+  /** The width of the measured block, and of its widest gap. */
+  private int width;
+  private int widest;
   private byte[] bytes = new byte[256];
 
   private RevisionListCodec() {}
@@ -65,8 +84,22 @@ public final class RevisionListCodec {
     }
     int at = putVarint(count, 0);
     at = putVarint(revisions[0], at);
-    for (int from = 1; from < count; from += BLOCK) {
-      at = encodeBlock(revisions, from, Math.min(BLOCK, count - from), at);
+    for (int from = 1; from < count;) {
+      final int size = Math.min(BLOCK, count - from);
+      final int repetition = repetition(revisions, from);
+      final int groups = repetition >>> GROUPS_SHIFT;
+      final int alone = measureBlock(revisions, from, size);
+      if (repetition != 0) {
+        final int held = (repetition & PERIOD_MASK) + (repetition >>> LEAD_SHIFT & 1);
+        if (measureBlock(revisions, from, held) + 2 < alone + groups - 1) {
+          at = writeBlock(held, repetition, at);
+          from += groups * BLOCK;
+          continue;
+        }
+        measureBlock(revisions, from, size);
+      }
+      at = writeBlock(size, 0, at);
+      from += BLOCK;
     }
     return at;
   }
@@ -82,17 +115,65 @@ public final class RevisionListCodec {
     return at;
   }
 
-  private int encodeBlock(final int[] revisions, final int from, final int size, final int offset) {
+  /**
+   * The repetition that covers the most groups from a block on.
+   *
+   * @param from the first revision of the block
+   * @return the byte that describes its period, and above {@link #GROUPS_SHIFT} its groups; 0 when no
+   *         group repeats
+   */
+  private static int repetition(final int[] revisions, final int from) {
+    final int base = from - 1;
+    final int rest = revisions.length - from;
+    final int limit = Math.min(rest, MAX_GROUPS * BLOCK);
+    final int maxLead = from == 1
+        ? 1
+        : 0;
+    int found = 0;
+    int mostGroups = 0;
+    for (int lead = 0; lead <= maxLead; lead++) {
+      final int start = base + lead;
+      for (int period = 1; period + lead <= BLOCK && period + lead < rest; period++) {
+        // Gaps repeat with a period as long as revisions that far apart keep their distance.
+        final int distance = revisions[start + period] - revisions[start];
+        int next = start + period + 1;
+        while (next <= base + limit && revisions[next] - revisions[next - period] == distance) {
+          next++;
+        }
+        final int reach = next - 1 - base;
+        final int groups = reach == limit
+            ? limit + BLOCK - 1 >>> BLOCK_SHIFT
+            : reach >>> BLOCK_SHIFT;
+        if (groups > mostGroups && groups << BLOCK_SHIFT > period + lead) {
+          mostGroups = groups;
+          found = groups << GROUPS_SHIFT | lead << LEAD_SHIFT | period;
+        }
+        // Two periods of up to a block that share two blocks end together: no other reaches further.
+        if (reach == limit || reach >= 2 * BLOCK) {
+          return found;
+        }
+      }
+    }
+    return found;
+  }
+
+  /**
+   * Find the shortest block for some gaps and keep them, its {@link #width} and the {@link #widest}
+   * gap for {@link #writeBlock}.
+   *
+   * @return its bytes behind the head
+   */
+  private int measureBlock(final int[] revisions, final int from, final int size) {
     Arrays.fill(gapsOfWidth, 0);
-    int widest = 0;
+    widest = 0;
     for (int i = 0; i < size; i++) {
       final int gap = revisions[from + i] - revisions[from + i - 1] - 1;
       gaps[i] = gap;
-      final int width = Integer.SIZE - Integer.numberOfLeadingZeros(gap);
-      gapsOfWidth[width]++;
-      widest = Math.max(widest, width);
+      final int bits = Integer.SIZE - Integer.numberOfLeadingZeros(gap);
+      gapsOfWidth[bits]++;
+      widest = Math.max(widest, bits);
     }
-    int width = widest;
+    width = widest;
     int shortest = laneBytes(size, widest);
     int wider = 0;
     for (int candidate = widest - 1; candidate >= 0; candidate--) {
@@ -103,10 +184,20 @@ public final class RevisionListCodec {
         width = candidate;
       }
     }
+    return shortest;
+  }
 
-    int at = offset;
+  /** Write the {@code size} gaps that were measured last, as one group or as a repetition. */
+  private int writeBlock(final int size, final int repetition, final int offset) {
+    int at = offset + 1;
+    int head = width;
+    if (repetition != 0) {
+      head |= REPEATS;
+      bytes[at++] = (byte) repetition;
+      bytes[at++] = (byte) (repetition >>> GROUPS_SHIFT);
+    }
     if (width == widest) {
-      bytes[at++] = (byte) width;
+      bytes[offset] = (byte) head;
       BitUnpackSimd.pack(bytes, at, gaps, 0, size, 0, width);
       return at + laneBytes(size, width);
     }
@@ -117,7 +208,7 @@ public final class RevisionListCodec {
         outliers[count++] = high << POSITION_BITS | i;
       }
     }
-    bytes[at++] = (byte) (OUTLIERS | width);
+    bytes[offset] = (byte) (OUTLIERS | head);
     bytes[at++] = (byte) (widest - width);
     bytes[at++] = (byte) count;
     BitUnpackSimd.pack(bytes, at, gaps, 0, size, 0, width);
@@ -139,9 +230,8 @@ public final class RevisionListCodec {
    */
   public static int count(final MemorySegment source, final long from, final long end) {
     final long count = varint(source, from);
-    // Behind the number and the first revision every byte holds 32 revisions at most.
-    final long blocks = end - from - (varintBytes(count) + 1);
-    return count < 1 || count > 1 + BLOCK * blocks
+    final long behindFirst = end - from - (varintBytes(count) + 1);
+    return count < 1 || count > 1 + REVISIONS_PER_BYTE * behindFirst
         ? -1
         : (int) count;
   }
@@ -166,32 +256,62 @@ public final class RevisionListCodec {
     final int[] revisions = new int[count];
     revisions[0] = (int) first;
     long revision = first;
-    for (int block = 1; block < count; block += BLOCK) {
-      final int size = Math.min(BLOCK, count - block);
+    for (int block = 1; block < count;) {
+      final int rest = count - block;
+      int covered = Math.min(BLOCK, rest);
+      int held = covered;
+      int period = 0;
       // At the end of the list this reads the slack; the block then ends behind the end.
-      final int head = source.get(ValueLayout.JAVA_BYTE, at++) & 0xFF;
-      final int width = head & WIDTH_MASK;
+      int head = source.get(ValueLayout.JAVA_BYTE, at++) & 0xFF;
+      if (head >= REPEATS) {
+        final int repetition = source.get(ValueLayout.JAVA_BYTE, at) & 0xFF;
+        final int groups = source.get(ValueLayout.JAVA_BYTE, at + 1) & 0xFF;
+        at += 2;
+        final int maxLead = block == 1
+            ? 1
+            : 0;
+        period = repetition & PERIOD_MASK;
+        held = period + (repetition >>> LEAD_SHIFT);
+        covered = Math.min(groups << BLOCK_SHIFT, rest);
+        if (head >= UNASSIGNED || repetition >>> LEAD_SHIFT > maxLead || period == 0 || held > BLOCK || held >= covered
+            || groups > MAX_GROUPS || groups - 1 << BLOCK_SHIFT >= rest) {
+          return null;
+        }
+        head &= ~REPEATS;
+      }
       if (head >= OUTLIERS) {
-        at = decodeWithOutliers(source, at, end, head, revisions, block, size);
+        at = decodeWithOutliers(source, at, end, head, revisions, block, held);
         if (at == 0) {
           return null;
         }
-        for (int i = block; i < block + size; i++) {
+        for (int i = block; i < block + held; i++) {
           revision += revisions[i] + 1L;
           revisions[i] = (int) revision;
         }
       } else {
+        final int width = head;
         final long lane = at;
-        at += laneBytes(size, width);
+        at += laneBytes(held, width);
         if (at > end) {
           return null;
         }
         final long mask = (1L << width) - 1;
-        for (int i = 0; i < size; i++) {
+        for (int i = 0; i < held; i++) {
           revision += BitUnpackSimd.decodeOneLoad(source, lane, width, mask, i) + 1;
           revisions[block + i] = (int) revision;
         }
       }
+      if (period != 0) {
+        // Behind a revision beyond an int a difference could be negative and lead back.
+        if (revision > Integer.MAX_VALUE) {
+          return null;
+        }
+        for (int i = block + held; i < block + covered; i++) {
+          revision += revisions[i - period] - revisions[i - period - 1];
+          revisions[i] = (int) revision;
+        }
+      }
+      block += covered;
     }
     // No gap is negative, so the last revision is the largest.
     return at == end && revision <= Integer.MAX_VALUE
@@ -209,7 +329,7 @@ public final class RevisionListCodec {
     final int width = head & WIDTH_MASK;
     final int highWidth = source.get(ValueLayout.JAVA_BYTE, from) & 0xFF;
     final int count = source.get(ValueLayout.JAVA_BYTE, from + 1) & 0xFF;
-    if (head >= OUTLIERS << 1 || highWidth == 0 || width + highWidth >= Integer.SIZE || count == 0 || count > size) {
+    if (highWidth == 0 || width + highWidth >= Integer.SIZE || count == 0 || count > size) {
       return 0;
     }
     final long lane = from + 2;

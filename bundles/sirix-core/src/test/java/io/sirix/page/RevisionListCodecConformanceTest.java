@@ -180,10 +180,10 @@ final class RevisionListCodecConformanceTest {
     assertArrayEquals(new int[] {Integer.MAX_VALUE}, decode(1, 0xFF, 0xFF, 0xFF, 0xFF, 7));
     final String[] what = {"no byte", "no revision", "no first revision", "a needless byte in the number",
         "a needless byte in the first revision", "a first revision beyond an int", "a varint without end", "no block",
-        "a cut block", "a byte behind the last block", "head bit 6", "head bit 7", "no outlier width",
-        "outliers of width 0", "outliers beyond 31 bits", "no outlier", "more outliers than gaps",
-        "a cut lane of outliers", "outliers out of order", "an outlier twice", "outliers and head bit 6",
-        "outliers and head bit 7", "head bit 6 in place of outliers", "head bit 7 in place of outliers",
+        "a cut block", "a byte behind the last block", "a repetition without its bytes", "head bit 7",
+        "no outlier width", "outliers of width 0", "outliers beyond 31 bits", "no outlier", "more outliers than gaps",
+        "a cut lane of outliers", "outliers out of order", "an outlier twice", "outliers and a repetition of all",
+        "outliers and head bit 7", "a repetition of one gap in one", "head bit 7 in place of outliers",
         "an outlier behind the last gap", "a cut number", "a cut first revision", "more revisions than bytes",
         "a revision beyond an int"};
     final int[][] bytes = {{}, {0, 5}, {1}, {0x81, 0, 5}, {1, 0x85, 0}, {1, 0xFF, 0xFF, 0xFF, 0xFF, 8},
@@ -196,6 +196,95 @@ final class RevisionListCodecConformanceTest {
     assertEquals(what.length, bytes.length);
     for (int i = 0; i < what.length; i++) {
       assertNull(decode(bytes[i]), what[i]);
+    }
+  }
+
+  /** Gaps that repeat: the period, how often, and what surrounds the repetition. */
+  @Test
+  void gapsThatRepeatArePackedAndRead() {
+    final Random random = new Random(20261226);
+    for (int period = 1; period <= 34; period++) {
+      for (final int repeated : new int[] {10, 31, 32, 33, 34, 63, 64, 65, 66, 96, 97, 200}) {
+        for (int before = 0; before <= 3; before++) {
+          for (final int behind : new int[] {0, 1, 40}) {
+            final long[] gaps = new long[before + repeated + behind];
+            for (int i = 0; i < gaps.length; i++) {
+              gaps[i] = i >= before + period && i < before + repeated
+                  ? gaps[i - period]
+                  : random.nextInt(i % 7 == 0
+                      ? 3_000
+                      : 12);
+            }
+            assertPacked(list(5, gaps));
+          }
+        }
+      }
+    }
+  }
+
+  @Test
+  void bytesOfRepeatingGapsArePinned() {
+    final long[] tenth = new long[299];
+    Arrays.fill(tenth, 9);
+    // Width 4, period 1, 10 groups, the gap 9.
+    assertEquals("ac02" + "01" + "44" + "01" + "0a" + "09", hex(list(1, tenth)));
+    tenth[0] = 3;
+    // The first gap stands alone in front of the repetition: 3 | 9 << 4.
+    assertEquals("ac02" + "01" + "44" + "41" + "0a" + "93", hex(list(1, tenth)));
+
+    final long[] week = new long[64];
+    for (int i = 0; i < week.length; i++) {
+      week[i] = i % 5 == 4
+          ? 2
+          : 0;
+    }
+    // Width 2, period 5, 2 groups, the gaps 0 0 0 0 2.
+    assertEquals("41" + "01" + "42" + "05" + "02" + "0002", hex(list(1, week)));
+
+    final long[] every = new long[65 * 32];
+    // One block covers 64 groups; the last group has a block of its own.
+    assertEquals("a110" + "01" + "40" + "01" + "40" + "00", hex(list(1, every)));
+  }
+
+  /** The bytes of a list do not grow with the number of its changes when they come regularly. */
+  @Test
+  void aRegularHistoryStaysSmall() {
+    for (final int changes : new int[] {100, 1_000, 2_000}) {
+      final long[] gaps = new long[changes];
+      Arrays.fill(gaps, 6);
+      gaps[0] = 77;
+      assertTrue(NodeHistoryImage.packed(list(9, gaps)).length <= 9, changes + " changes");
+      assertPacked(list(9, gaps));
+    }
+  }
+
+  @Test
+  void whatIsNoRepetitionIsRefused() {
+    final int[] ones = new int[33];
+    Arrays.setAll(ones, i -> 5 + 2 * i);
+    assertArrayEquals(ones, decode(33, 5, 0x41, 1, 1, 1), "fixture: 32 gaps of 1");
+    assertArrayEquals(new int[] {5, 6, 8, 10}, decode(4, 5, 0x41, 0x41, 1, 2), "fixture: a gap that stands alone");
+    final int[] far = new int[66];
+    Arrays.setAll(far, i -> 5 + i);
+    assertArrayEquals(far, decode(66, 5, 0x40, 1, 3), "fixture: a last group of one gap");
+    assertArrayEquals(far, decode(66, 5, 0x40, 32, 3), "fixture: the longest period");
+    assertArrayEquals(far, decode(66, 5, 0x40, 0x40 | 31, 3), "fixture: the longest period behind a gap");
+    assertArrayEquals(new int[] {5, 7, 8, 10, 11}, decode(5, 5, 0x60, 2, 1, 1, 1, 1 << 5), "fixture: an outlier");
+    final Object[][] damaged = {{"no period", new int[] {33, 5, 0x40, 0, 1}},
+        {"period 33", new int[] {66, 5, 0x40, 33, 3}},
+        {"a gap alone in front of period 32", new int[] {66, 5, 0x40, 0x40 | 32, 3}},
+        {"bit 7 of the period", new int[] {66, 5, 0x40, 0x81, 3}}, {"no group", new int[] {33, 5, 0x40, 1, 0}},
+        {"an empty group", new int[] {33, 5, 0x40, 1, 2}}, {"an empty group behind two", new int[] {65, 5, 0x40, 1, 3}},
+        {"65 groups", new int[] {0xA1, 0x10, 5, 0x40, 1, 65}}, {"nothing repeats", new int[] {3, 5, 0x40, 2, 1}},
+        {"nothing repeats behind a gap alone", new int[] {3, 5, 0x40, 0x41, 1}},
+        {"a gap alone in a second block", new int[] {66, 5, 0, 0x40, 0x41, 2}},
+        {"head bit 7", new int[] {33, 5, 0xC0, 1, 1}}, {"a cut lane", new int[] {33, 5, 0x44, 8, 1, 0}},
+        {"a byte behind", new int[] {33, 5, 0x40, 1, 1, 0}}, {"cut in front of the groups", new int[] {33, 5, 0x40, 1}},
+        {"a repetition beyond an int", new int[] {33, 5, 0x5E, 1, 1, 0, 0, 0, 0x20}},
+        // Each repeated step of 2^31 would lead back below the limit.
+        {"held gaps beyond an int", new int[] {3, 5, 0x5F, 1, 1, 0xFF, 0xFF, 0xFF, 0x7F}}};
+    for (final Object[] entry : damaged) {
+      assertNull(decode((int[]) entry[1]), (String) entry[0]);
     }
   }
 

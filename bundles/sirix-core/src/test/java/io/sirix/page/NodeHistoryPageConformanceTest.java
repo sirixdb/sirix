@@ -329,9 +329,8 @@ final class NodeHistoryPageConformanceTest {
     return entries;
   }
 
-  /** Revisions whose gaps all take 20 bits: 81 bytes for each block of 32, 5 bytes for two more. */
   private static int[] wide(final int length) {
-    return ascending(200, length, 1 << 20);
+    return NodeHistoryPageFixture.wide(200, length);
   }
 
   @Test
@@ -821,21 +820,13 @@ final class NodeHistoryPageConformanceTest {
     final Object[] entries = new Object[SLOTS];
     for (int slot = 0; slot < SLOTS; slot++) {
       // About 20 KB in long lists, then 46 KB in lists of ten: together more than 64 KB.
-      final int[] list = new int[slot < 20
+      entries[slot] = NodeHistoryPageFixture.wide(slot, slot < 20
           ? 390
-          : 10];
-      for (int i = 0; i < list.length; i++) {
-        list[i] = slot + (i << 20);
-      }
-      entries[slot] = list;
+          : 10);
     }
     // The image of a list of ten has 46 bytes: each growth moves the end by two or three of them.
     for (int length = 300; length < 330; length++) {
-      final int[] list = new int[length];
-      for (int i = 0; i < length; i++) {
-        list[i] = i << 20;
-      }
-      entries[0] = list;
+      entries[0] = NodeHistoryPageFixture.wide(0, length);
       final KeyValueLeafPage page = read(config, NodeHistoryImage.of(pageKey, 12, 0, entries, NO_OVERFLOW).bytes());
       final KeyValueLeafPage working = workingPage(config, pageKey, 12);
       try {

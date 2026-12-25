@@ -272,10 +272,7 @@ final class NodeHistoryPagePropertyTest {
         final Object[] entries = new Object[SLOTS];
         for (int slot = 256 * fragment; slot < 256 * fragment + 230; slot++) {
           // Gaps of 20 bits: a bit less than the 1,017 bytes that a long list may have.
-          final int[] list = new int[395];
-          for (int i = 0; i < list.length; i++) {
-            list[i] = slot + (i << 20);
-          }
+          final int[] list = NodeHistoryPageFixture.wide(slot, 395);
           entries[slot] = list;
           expected[slot] = list;
         }

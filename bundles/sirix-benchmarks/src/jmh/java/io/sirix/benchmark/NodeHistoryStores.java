@@ -127,7 +127,44 @@ final class NodeHistoryStores {
           update(wtx, first, size, key -> random.nextBoolean(), random);
         }
       }
+    },
+
+    /**
+     * Every fifth number joins a group in one of the first 100 commits, and from then on changes with
+     * the whole group, in 400 of 1,000 commits at irregular distances. The lists differ in their
+     * beginnings only: main's compression finds the common ends, a list that is packed for itself does
+     * not. It has few members, because every commit writes all lists of the group.
+     */
+    SHARED {
+      @Override
+      int members(final int size) {
+        return Math.max(size / 32, 2_048);
+      }
+
+      @Override
+      void change(final JsonNodeTrx wtx, final long first, final int size, final Random random) {
+        for (int commit = 0; commit < 1_000; commit++) {
+          if (random.nextInt(5) < 2) {
+            final int now = commit;
+            update(wtx, first, size, key -> (key - first) % GROUP == 0 && (key - first) / GROUP * 37 % 100 <= now,
+                random);
+          } else {
+            setNumber(wtx, first + 1, commit);
+            wtx.commit();
+          }
+        }
+      }
+
+      @Override
+      long numberKey(final long first, final int size, final long index) {
+        return first + Math.floorMod(index * SPREAD, size / GROUP) * (long) GROUP;
+      }
     };
+
+    private static final long SPREAD = 0x9E37_79B9L;
+
+    /** One of so many members of {@link #SHARED} is in the group. */
+    private static final int GROUP = 5;
 
     /** The members of this store's array in a run with {@code size} members per store. */
     int members(final int size) {
@@ -150,7 +187,7 @@ final class NodeHistoryStores {
 
     /** The key of a number that every revision holds, for any {@code index}. */
     long numberKey(final long first, final int size, final long index) {
-      final long number = Math.floorMod(index * 0x9E37_79B9L, size);
+      final long number = Math.floorMod(index * SPREAD, size);
       return this == READINGS
           ? first + number * 5 + VALUE_FIELD
           : first + number;

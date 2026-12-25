@@ -15,8 +15,9 @@
 # earlier one is made first, and what is there is kept:
 #
 #   build    both arms, with the benchmark sources of the candidate
-#   stores   the same stores with each arm (neither reads the other's files)
-#   answers  both arms answer the same reads and queries: the outputs must have the same bytes
+#   stores   the same stores with each arm (neither reads the other's files), and its answers to the
+#            same reads and queries
+#   answers  the answers of both arms must have the same bytes
 #   count    every operation a fixed number of times under `perf stat` in user mode, and a table
 #            old against new of instructions, cycles, cache misses, allocated and written bytes.
 #            Counts resolve far less than the 4 % that timing can: run this one first
@@ -28,8 +29,10 @@
 #
 # `count`, `warm` and `commit` matter most: the page is smaller and is not expanded on a read, so a
 # cold read has the least to lose. Watch ALTERNATING and MIXED, the shapes with the most runs and
-# lists per page, HISTORIES, in which every node has a long list of its own, and commitOne, which
-# reads, unpacks and writes one page of the index.
+# lists per page, HISTORIES, in which every node has a long list of its own, SHARED, whose long lists
+# have only their ends in common, which main compresses and the candidate does not, and commitOne,
+# which reads, unpacks and writes one page of the index. documentScan reads no node history. It is the
+# control: a difference there comes from the machine or the build.
 #
 # This is a measurement, not a test: it never runs in CI or in a test suite. Run it alone on a quiet
 # machine. A pair whose machine was busy before either of its processes is recorded as rejected and
@@ -38,7 +41,7 @@
 #
 # Environment:
 #   SIZE               members of each store's array (default 300000)
-#   SHAPES             default "READINGS ALTERNATING MIXED COUNTERS HISTORIES"
+#   SHAPES             default "READINGS ALTERNATING MIXED COUNTERS HISTORIES SHARED"
 #   HEAP               heap of every measured process (default 4g)
 #   CPUS               a CPU list for `taskset`, such as the performance cores 0-11 (default: all)
 #   MAX_BUSY_PERCENT   default 5           MAX_ATTEMPTS  default 40 pairs per campaign
@@ -86,7 +89,7 @@ for stage in "${stages[@]}"; do
 done
 
 size=${SIZE:-300000}
-read -r -a shapes <<< "${SHAPES:-READINGS ALTERNATING MIXED COUNTERS HISTORIES}"
+read -r -a shapes <<< "${SHAPES:-READINGS ALTERNATING MIXED COUNTERS HISTORIES SHARED}"
 shape_list=$(IFS=,; echo "${shapes[*]}")
 heap=${HEAP:-4g}
 max_busy=${MAX_BUSY_PERCENT:-5}
