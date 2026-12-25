@@ -348,7 +348,19 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
           ? (int) pathNodeKey * 2
           : nodeCountTimes2);
     }
+    // An instance read again from its page has no name yet. Hand it over: a removal or a rename needs
+    // the old name to find the child lookup's entry, after the dictionary has dropped it.
+    if (node instanceof PathNode fresh && fresh.getName() == null
+        && pathNodeMapping[(int) pathNodeKey] instanceof PathNode mapped && haveSameNameKeys(fresh, mapped)) {
+      fresh.setName(mapped.getName());
+    }
     pathNodeMapping[(int) pathNodeKey] = node;
+  }
+
+  /** A path class an import renamed keeps its key and gets other name keys. */
+  private static boolean haveSameNameKeys(final PathNode first, final PathNode second) {
+    return first.getLocalNameKey() == second.getLocalNameKey() && first.getPrefixKey() == second.getPrefixKey()
+        && first.getURIKey() == second.getURIKey();
   }
 
   // package private, only used in writer to keep the mapping always up-to-date

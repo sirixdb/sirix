@@ -8332,7 +8332,8 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
             byte[] originalValue = fsstStringFlyweight().getRawValueWithoutDecompression();
             if (originalValue != null && originalValue.length > 0 && !fsstStringFlyweight().isCompressed()) {
               byte[] compressed = FSSTCompressor.encodeOrNull(originalValue, 0, originalValue.length, parsedSymbols);
-              if (compressed != null) {
+              if (compressed != null
+                  && hasRoomForCompressedRewrite(fsstStringFlyweight(), i, originalValue.length, compressed.length)) {
                 fsstStringFlyweight().setRawValue(compressed, true, fsstSymbolTable);
               }
             }
@@ -8360,7 +8361,8 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
             if (originalValue != null && originalValue.length > 0 && !fused.isCompressed()) {
               final byte[] compressed =
                   FSSTCompressor.encodeOrNull(originalValue, 0, originalValue.length, parsedSymbols);
-              if (compressed != null) {
+              if (compressed != null
+                  && hasRoomForCompressedRewrite(fused, i, originalValue.length, compressed.length)) {
                 fused.setRawValue(compressed, true, fsstSymbolTable);
               }
             }
@@ -8372,6 +8374,30 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       }
     }
     return encoded;
+  }
+
+  /**
+   * Whether the page can append a bound string slot's record with its value compressed.
+   *
+   * <p>
+   * A rewrite appends at the heap end, and a page at its largest frame can lack that room. The slot
+   * then keeps its raw value, which is a complete record (TXN-912). Attempting the rewrite would put
+   * the page's one reused flyweight into {@code records[]}, and the next slot's bind would overwrite
+   * it.
+   * </p>
+   *
+   * @param bound the page's reused flyweight, bound to {@code slot}, its payload parsed
+   * @param slot the slot index within the page (0-1023)
+   * @param rawLength the length of the raw value the slot holds
+   * @param compressedLength the length of the value to store instead
+   * @return whether the rewritten record has room behind the heap end
+   */
+  private boolean hasRoomForCompressedRewrite(final FlyweightNode bound, final int slot, final int rawLength,
+      final int compressedLength) {
+    final int deweyBytes =
+        PageLayout.getDirDataLength(slottedPage, slot) - PageLayout.getRecordOnlyLength(slottedPage, slot);
+    final long rewrittenSize = (long) bound.estimateSerializedSize() - rawLength + compressedLength + deweyBytes;
+    return rewrittenSize <= (long) MAX_SLOTTED_PAGE_CAPACITY - PageLayout.HEAP_START - cachedHeapEnd;
   }
 
   /**

@@ -54,7 +54,7 @@ public enum InsertPos {
       StructNode newParent =
           wtx.getStorageEngineWriter().prepareRecordForModification(toNode.getNodeKey(), IndexType.DOCUMENT, -1);
       if (fromNode.getParentKey() != toNode.getNodeKey()) {
-        newParent.incrementChildCount();
+        countMovedChild(wtx, newParent);
         persistUpdatedRecord(wtx, newParent);
       }
 
@@ -171,7 +171,7 @@ public enum InsertPos {
       if (fromNode.getParentKey() != toNode.getParentKey()) {
         final StructNode parentNode =
             wtx.getStorageEngineWriter().prepareRecordForModification(toNode.getParentKey(), IndexType.DOCUMENT, -1);
-        parentNode.incrementChildCount();
+        countMovedChild(wtx, parentNode);
         persistUpdatedRecord(wtx, parentNode);
       }
 
@@ -375,6 +375,13 @@ public enum InsertPos {
    * @throws SirixException if insertion of node fails
    */
   abstract void insertNode(final XmlNodeTrx wtx, final XmlNodeReadOnlyTrx rtx) throws SirixException;
+
+  /** Count the moved child where the resource stores child counts; elsewhere the count stays zero. */
+  private static void countMovedChild(final XmlNodeTrx wtx, final StructNode newParent) {
+    if (wtx.getResourceSession().getResourceConfig().storeChildCount()) {
+      newParent.incrementChildCount();
+    }
+  }
 
   private static void persistUpdatedRecord(final XmlNodeTrx wtx, final Node record) {
     NodeRevisions.stamp(record, wtx.getStorageEngineWriter().getRevisionNumber());

@@ -2,6 +2,10 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [TXN-912](TXN-transactions-durability.md#txn-912--a-write-takes-effect-or-is-refused). A call that
+  returns normally has taken effect, however large the value and however full the page, and a commit
+  stores what the transaction read. A change that cannot be stored is refused with an exception that
+  names the limit. Where a record is stored is not observable. No stored byte changes its form.
 - Add [VER-307](VER-versioning-bitemporal.md#ver-307--what-a-restore-window-promises). A restore window
   of n bounds how many stored pages one page is restored from, for every n from 1 on. With a window of
   1 every changed page is stored in full. A window above 256 stores pages as a window of 256 does. The

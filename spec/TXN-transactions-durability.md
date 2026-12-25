@@ -7,7 +7,7 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-Node and page writers, persistent FILE_CHANNEL/MEMORY_MAPPED resources, IN_MEMORY exceptions, recovery, async modes, lifecycle hooks, backup consistency, the maintenance of stored descendant counts by ordinary transactions and streaming imports (TXN-901 to TXN-908), and the consistency of the path summary after every write (TXN-911). Existing sample IDs TXN-101 through TXN-705 retain their subject; new decisions extend the chapter, among them TXN-405 for atomic resource replacement.
+Node and page writers, persistent FILE_CHANNEL/MEMORY_MAPPED resources, IN_MEMORY exceptions, recovery, async modes, lifecycle hooks, backup consistency, the maintenance of stored descendant counts by ordinary transactions and streaming imports (TXN-901 to TXN-908), the consistency of the path summary after every write (TXN-911), and that a write takes effect or is refused (TXN-912). Existing sample IDs TXN-101 through TXN-705 retain their subject; new decisions extend the chapter, among them TXN-405 for atomic resource replacement.
 
 ## Requirements
 
@@ -1554,7 +1554,7 @@ cover (TXN-909). On a ROLLING resource:
 - **Code:** [PathSummaryWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/PathSummaryWriter.java):`adaptPathForChangedNode`, `adaptPathForMovedSubtree`, `remapMovedPath`, `getPathNodeKey`, `remove`, `removePathSummaryNode`; [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java):`setName`, `removeName`; [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`setObjectKeyName`
 - **Verified by:** [PathSummaryRenameRemoveTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/PathSummaryRenameRemoveTest.java):`insertBelowTheOtherElementAfterRenameAndRemoval`, `insertAfterACommittedRename` (the reported crash: an insert of a child, an attribute and a namespace below an element whose path class a removal released after a rename), `renameOfASharedAttributeSplitsItsPathClass`, `renameThatSplitsOrMergesThenRemovalAndInsert` (clause 3 for an attribute, a namespace, a processing instruction, an element with a deep subtree, an element with processing instructions and attributes below it, and elements merging into an existing class), `reopenedResourceAfterRenameAndRemovalIsConsistent` (clause 4), `pathIndexAfterTheRenameOfASharedAttribute` (a path index lists each record under the class of its path), `jsonRenameAndRemovalOfASharedMember`; [PathSummaryEditScriptPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/PathSummaryEditScriptPropertyTest.java):`xmlStepsKeepThePathSummaryEqualToAFreshBuild`, `jsonStepsKeepThePathSummaryEqualToAFreshBuild` (clauses 1 to 4 on generated documents and generated scripts of inserts, renames, moves, removals, commits and reopens; the oracle is [PathSummaryOracle.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/PathSummaryOracle.java), which builds the summary afresh in a scratch resource and follows every stored link); [PathSummaryMoveTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/PathSummaryMoveTest.java) (moves and renames followed by moves against a fresh build).
 - **Evidence class:** code+test (source inspection and focused execution); writers outside the ordinary transaction are not covered
-- **Gap/note:** Found on 2026-12-23 while working on `xn:diff` ([write-up](../docs/postmortems/path-summary-shared-rename.md)). A rename of a record whose path class other records shared created a new class only for an element or a JSON member. For an attribute, a namespace or a processing instruction it created none, and the renamed record was given its parent's path node, so a path index listed the attribute under the element's path. When the record's element was removed afterwards, that path node lost one reference too many and was deleted while other elements still named it, and the next insert below one of them failed with a `ClassCastException`; a commit in between persisted the dangling link. The same branch also attached the path classes of a renamed element's grandchildren to the wrong parent and skipped its processing instructions, and a rename into an existing class merged descendants by level rather than by parent. Every rename that splits or merges classes now re-attributes the subtree as a move does. JSON was not affected: a JSON rename always renames a member, which that branch handled. The property covers the ordinary transaction's operations; the bulk page assembler, the parallel importer and diff-driven writers are not covered by it.
+- **Gap/note:** Found on 2026-12-23 while working on `xn:diff` ([write-up](../docs/postmortems/path-summary-shared-rename.md)). A rename of a record whose path class other records shared created a new class only for an element or a JSON member. For an attribute, a namespace or a processing instruction it created none, and the renamed record was given its parent's path node, so a path index listed the attribute under the element's path. When the record's element was removed afterwards, that path node lost one reference too many and was deleted while other elements still named it, and the next insert below one of them failed with a `ClassCastException`; a commit in between persisted the dangling link. The same branch also attached the path classes of a renamed element's grandchildren to the wrong parent and skipped its processing instructions, and a rename into an existing class merged descendants by level rather than by parent. Every rename that splits or merges classes now re-attributes the subtree as a move does. JSON was not affected: a JSON rename always renames a member, which that branch handled. The property covers the ordinary transaction's operations; the bulk page assembler, the parallel importer and diff-driven writers are not covered by it. Found on 2026-12-25: after an automatic commit, a path class whose record was read again had no name yet when its last member was removed, so the lookup of children by name kept its entry and the next use of the name failed with a `ClassCastException` ([PathClassLookupAfterCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/PathClassLookupAfterCommitTest.java)).
 
 A path summary holds one path class per distinct path of the document's named records, with its
 kind, its name, its level and the number of records that have this path. Every write of a node
@@ -1577,6 +1577,36 @@ keep it so:
    rename to a path that exists moves the subtree's records into the existing classes.
 4. A commit MUST persist only a path summary that meets clauses 1 to 3, so that a reopened resource
    and every reader of the revision see the same classes as the writer did.
+
+### TXN-912 — A write takes effect or is refused
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [KeyValueLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/KeyValueLeafPage.java):`resizeRecord`, `processEntries`, `compressStringValuesAndCountPendingRecords`, `hasRoomForCompressedRewrite`; [AbstractNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeReadOnlyTrx.java):`bindWritePageSlot`; [AbstractNodeHashing.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeHashing.java):`persistNode`, `walkMovePath`; [XmlNodeHashing.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeHashing.java):`applyChange`, `closeElement`; [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java):`setName`; [InsertPos.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/InsertPos.java):`processMove`; [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`setBooleanValue`, `moveSubtreeToFirstChild`, `moveSubtreeToRightSibling`
+- **Verified by:** [FullPageWriteTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/FullPageWriteTest.java) (one case per way a write was lost, and the two reported programs); [FullPageWritePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/FullPageWritePropertyTest.java):`everyWriteTakesEffect` (clauses 1, 2 and 4 on random JSON and XML documents and random changes against a plain model, with the versioning types, string compression, hashes, counts, DeweyIDs and automatic commits varied); [WriteCursorAccessorTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/WriteCursorAccessorTest.java) (clause 4: every accessor without a parameter, for every record kind at every size near a limit, answers through a write cursor what a reader of the reopened resource answers); [JsonAutoCommitMoveTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonAutoCommitMoveTest.java) (clause 1 for a move into which an automatic commit or flush falls).
+- **Evidence class:** code+test (source inspection and focused execution)
+- **Gap/note:** Found on 2026-12-25 while checking the reports [#1694](https://github.com/sirixdb/sirix/issues/1694) and [#1696](https://github.com/sirixdb/sirix/issues/1696) ([write-up](../docs/postmortems/2026-12-25-writes-lost-in-a-full-page.md)). The property does not combine DeweyIDs with string compression, and leaves the order of DeweyIDs after a move to the tests of the requirements on DeweyIDs. No value or name was refused in tests of values up to 40 MiB and names up to 5 MiB; no lower limit is known.
+
+A record is stored in its page or, when the page has no room for it or it exceeds the size of a
+record in a page, outside it. The page is an implementation detail, so:
+
+1. A call of a node transaction that changes the document and returns normally MUST have taken
+   effect: every read of the same transaction after the call, at the cursor or after a move, sees the
+   values, names and links the call asked for, the hashes, descendant counts and DeweyIDs that
+   follow from them, and every other record unchanged. This MUST hold for every size of the value or
+   name, however full the page of any record the call changes is, for every versioning type, with and
+   without string compression, hashes, counts and DeweyIDs, and however many changes and automatic
+   commits the transaction already made.
+2. A commit MUST store the state the transaction read before it, and every later reader of the
+   revision, in the same process or after a reopen, MUST see that state. An optional rewrite at
+   commit, such as string compression, that finds no room MUST leave the record as it is.
+3. A change that cannot be stored MUST be refused with an exception that names the limit. A call MUST
+   NOT return normally without its effect, and a commit MUST NOT fail because of values the
+   transaction accepted.
+4. Where a record is stored and in which of the two record layouts MUST NOT be observable. A field
+   the resource does not store, such as the child count of a resource without child counts, reads the
+   same before and after its record leaves the page, so a hash computed from it stays valid.
 
 ## Conditional write preconditions (TXN-311)
 
@@ -1765,3 +1795,4 @@ Both models remain planned. The durability workflow covers the existing crash sc
 | TXN-909 | See [TXN-909 verification](#txn-909--what-a-nodes-hash-covers). | partial |
 | TXN-910 | See [TXN-910 verification](#txn-910--hash-maintenance-of-moves-and-renames). | partial |
 | TXN-911 | See [TXN-911 verification](#txn-911--path-summary-consistency-after-every-write). | partial |
+| TXN-912 | See [TXN-912 verification](#txn-912--a-write-takes-effect-or-is-refused). | partial |
