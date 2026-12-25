@@ -12,8 +12,8 @@
 #   build    clones both commits and builds one benchmark jar per arm, with the candidate's benchmarks
 #   stores   each arm loads the same order log: 8 value indexes, path, name, valid time, projection
 #   answers  both arms answer 100 reads at the first and the last revision; stops unless they are equal
-#   count    one process per operation under `perf stat`: instructions, cycles and cache misses in user
-#            mode, bytes allocated by the calling thread; prints old against new
+#   count    COUNT_RUNS processes per operation under `perf stat`: instructions, cycles and cache misses
+#            in user mode, bytes allocated by the calling thread; prints the medians, old against new
 #   commit   pairs: commits of 1 and of 200 records, each process on a fresh copy of its store
 #   cold     pairs: every read once in a fresh process behind an eviction of the store
 #   warm     pairs: every read repeated in an open store, first and last revision
@@ -53,6 +53,9 @@
 #   COUNTER           perf (default) or valgrind, which works in a virtual machine without processor
 #                     counters: it counts instructions, simulates the caches, leaves out the JIT
 #                     compiler and is about fifty times slower; it needs gcc and valgrind.h
+#   COUNT_RUNS        processes per arm and operation of `count` (default 3). The JIT compiler inlines
+#                     differently from process to process: the instructions of one and the same point
+#                     read differed by up to a tenth
 #   PERF              the perf binary (default perf)
 #   MIN_DISK_GB, MIN_MEMORY_GB
 #                     free disk below the output directory and free memory the kit asks for
@@ -88,6 +91,7 @@ max_busy=${MAX_BUSY_PERCENT:-5}
 max_attempts=${MAX_ATTEMPTS:-40}
 counter=${COUNTER:-perf}
 perf=${PERF:-perf}
+count_runs=${COUNT_RUNS:-3}
 read -r -a reads <<< "${READS:-NUMBER TEXT ABSENT RANGE SCAN PATH NAME VALID_TIME AGGREGATE RANGE_SUM}"
 read -r -a revisions <<< "${REVISIONS:-first last}"
 read -r -a changes <<< "${CHANGES:-1 200}"
@@ -214,8 +218,17 @@ C
   esac
 }
 
-count_one() { # <arm> <subject> <operation> <repetitions> <warm-up calls>
-  local arm=$1 name=$1-$2-$3 database=$out/stores-$1/orders
+count_pair() { # <subject> <operation> <repetitions> <warm-up calls>: both arms in turn
+  local run arm
+  for ((run = 1; run <= count_runs; run++)); do
+    for arm in baseline candidate; do
+      count_one "$arm" "$@" "$run"
+    done
+  done
+}
+
+count_one() { # <arm> <subject> <operation> <repetitions> <warm-up calls> <run>
+  local arm=$1 name=$1-$2-$3-$6 database=$out/stores-$1/orders
   local command=("$java" "${flags[@]}" -XX:+UseSerialGC -Xbatch -Dsirix.hot.mergeDiag=false)
   local arguments=(io.sirix.benchmark.HotLeafCountMain "$2" "$3" "$4" "$5")
   if [[ $2 == commit ]]; then
@@ -251,48 +264,44 @@ count_one() { # <arm> <subject> <operation> <repetitions> <warm-up calls>
 }
 
 stage_count() {
-  local arm shape operation read revision number
+  local shape operation read revision number
   need_stage "$out/stores-candidate/complete" stores
+  ((count_runs > 0)) || die "COUNT_RUNS is a positive number, not $count_runs"
   prepare_counter
   count=$out/count
   rm -rf "$count"
   mkdir "$count"
   for shape in "${shapes[@]}"; do
     for operation in "${operations[@]}"; do
-      for arm in baseline candidate; do
-        case $operation in
-          SCAN | COMBINE | WRITE_ALL) count_one "$arm" "$shape" "$operation" 200 15000 ;;
-          *) count_one "$arm" "$shape" "$operation" 1000 60000 ;;
-        esac
-      done
+      case $operation in
+        SCAN | COMBINE | WRITE_ALL) count_pair "$shape" "$operation" 200 15000 ;;
+        *) count_pair "$shape" "$operation" 1000 60000 ;;
+      esac
     done
   done
   for revision in "${revisions[@]}"; do
     for read in "${reads[@]}"; do
-      for arm in baseline candidate; do
-        case $read in
-          NUMBER | TEXT | ABSENT) count_one "$arm" "$revision" "$read" 1000 40000 ;;
-          *) count_one "$arm" "$revision" "$read" 20 400 ;;
-        esac
-      done
+      case $read in
+        NUMBER | TEXT | ABSENT) count_pair "$revision" "$read" 1000 40000 ;;
+        *) count_pair "$revision" "$read" 20 400 ;;
+      esac
     done
   done
   for number in "${changes[@]}"; do
-    for arm in baseline candidate; do
-      # A commit runs so much code that its compilation takes long; `compiling` shows what is left of it.
-      case $counter-$number in
-        perf-1) count_one "$arm" commit 1 200 3000 ;;
-        perf-*) count_one "$arm" commit "$number" 40 400 ;;
-        *-1) count_one "$arm" commit 1 20 200 ;;
-        *) count_one "$arm" commit "$number" 5 30 ;;
-      esac
-    done
+    # A commit runs so much code that its compilation takes long; `compiling` shows what is left of it.
+    case $counter-$number in
+      perf-1) count_pair commit 1 200 3000 ;;
+      perf-*) count_pair commit "$number" 40 400 ;;
+      *-1) count_pair commit 1 20 200 ;;
+      *) count_pair commit "$number" 5 30 ;;
+    esac
   done
   python3 - "$count" <<'PY' | tee "$out/count.md"
 """Old against new per operation, from the lines of HotLeafCountMain and of perf."""
 import re
 import sys
 from pathlib import Path
+from statistics import median
 
 EVENTS = ["instructions", "cycles", "cache-misses", "L1-dcache-load-misses"]
 
@@ -304,15 +313,22 @@ def figures(directory, arm):
         fields = dict(field.split("=", 1) for field in line.split())
         calls = int(fields["n"])
         row = {name: float(fields[name]) for name in ("allocated", "compiling")}
-        row["check"] = fields["check"]
         for counted in log.with_suffix(".perf").read_text().splitlines():
             columns = counted.split(",")
             if len(columns) > 2 and columns[0].isdigit():
                 # A processor with two kinds of cores counts each: cpu_core/cycles/u and cpu_atom/cycles/u.
                 event = re.sub(r"^cpu_\w+/", "", columns[2]).split("/")[0].split(":")[0]
                 row[event] = row.get(event, 0) + int(columns[0]) / calls
-        rows[fields["shape"], fields["operation"]] = row
-    return rows
+        runs, checks = rows.setdefault((fields["shape"], fields["operation"]), ([], set()))
+        runs.append(row)
+        checks.add(fields["check"])
+    return {key: ({name: median(run[name] for run in runs) for name in runs[0]}, runs, checks)
+            for key, (runs, checks) in rows.items()}
+
+
+def spread(runs):
+    counts = [run["instructions"] for run in runs if "instructions" in run]
+    return f"{100 * (max(counts) / min(counts) - 1):.0f} %" if counts and min(counts) else "-"
 
 
 def pair(old, new, name):
@@ -324,17 +340,19 @@ def pair(old, new, name):
 
 directory = Path(sys.argv[1])
 old, new = figures(directory, "baseline"), figures(directory, "candidate")
-print("Per call, main → branch (ratio). The last column is the time the JIT compiler still worked during")
+print("Medians per call, main → branch (ratio). A ratio inside the spread of the instructions between the")
+print("processes of one arm says nothing. The last column is the time the JIT compiler still worked during")
 print("the whole count, which the processor's counters include.\n")
-print("| Subject | Operation | " + " | ".join(EVENTS) + " | allocated bytes | ms compiling |")
-print("|---|---|" + "---:|" * (len(EVENTS) + 2))
+print("| Subject | Operation | " + " | ".join(EVENTS) + " | allocated bytes | spread | ms compiling |")
+print("|---|---|" + "---:|" * (len(EVENTS) + 3))
 different = []
-for key, before in old.items():
-    after = new[key]
-    if before["check"] != after["check"]:
+for key, (before, runs_before, checks_before) in old.items():
+    after, runs_after, checks_after = new[key]
+    if len(checks_before | checks_after) != 1:
         different.append(key)
     print(f"| {key[0]} | {key[1]} | " + " | ".join(pair(before, after, event) for event in EVENTS)
           + " | " + pair(before, after, "allocated")
+          + f" | {spread(runs_before)}, {spread(runs_after)}"
           + f" | {before['compiling']:.0f} → {after['compiling']:.0f} |")
 if different:
     sys.exit(f"the arms gave different results for {different}")
