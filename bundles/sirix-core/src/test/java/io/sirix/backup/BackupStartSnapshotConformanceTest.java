@@ -18,6 +18,8 @@ import io.sirix.backup.BackupManager.ResourceSummary;
 import io.sirix.backup.BackupTestStore.Model;
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixPreconditionFailedException;
+import io.sirix.exception.SirixRevisionInUseException;
+import io.sirix.exception.SirixRevisionInUseException.OpenReader;
 import io.sirix.exception.SirixThreadedException;
 import io.sirix.exception.SirixUsageException;
 import io.sirix.index.IndexDef;
@@ -27,6 +29,7 @@ import io.sirix.index.aggregate.DerivedIndexTestSupport;
 import io.sirix.index.aggregate.TemporalAggregateDeclarations;
 import io.sirix.io.StorageType;
 import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.io.IOStorage;
 import io.sirix.spec.Verifies;
 
 import io.brackit.query.jdm.Type;
@@ -41,8 +44,12 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
@@ -796,39 +803,47 @@ final class BackupStartSnapshotConformanceTest {
   }
 
   @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  @DisplayName("TXN-614: a history cut below its pin never becomes a backup of the pinned revision")
-  void aTruncateBelowThePinIsRefusedOrFailsTheBackup(final boolean reissueTheRevisions) {
-    try (final BackupTestStore store = twoResources(Model.JSON)) {
+  @EnumSource(Model.class)
+  @Verifies("TXN-404")
+  @DisplayName("TXN-614, TXN-404: truncating below a pin is refused until the backup has ended")
+  void aTruncateBelowThePinIsRefused(final Model model) {
+    try (final BackupTestStore store = twoResources(model)) {
       final Map<String, List<String>> atStart = store.contents();
-      final AtomicBoolean truncated = new AtomicBoolean();
-      // Whether the truncate itself is refused belongs to TXN-404; both outcomes are legal here.
-      final BackupProgress truncate = onStart(() -> {
-        try {
-          store.truncate("two", 1);
-          truncated.set(true);
-        } catch (final RuntimeException refusedByAnOpenReader) {
-          return;
-        }
-        if (reissueTheRevisions) {
-          store.commit("two", "two-2");
-          store.commit("two", "two-3");
-        }
-      });
-      SirixIOException failure = null;
-      try {
-        BackupManager.backupDatabase(store.path(), backupDir(), truncate);
-      } catch (final SirixIOException detected) {
-        failure = detected;
-      }
-      if (truncated.get()) {
-        assertNotNull(failure, "the pinned revision is gone, so the backup must fail");
-        assertTrue(failure.getMessage().contains("two"), failure::getMessage);
-        assertFalse(Files.exists(backupDir()));
-        store.drop("two");
-      } else {
-        assertEquals(atStart, store.restoredContents(backupDir(), tempDir.resolve("restored")));
-      }
+      BackupManager.backupDatabase(store.path(), backupDir(), onStart(() -> {
+        store.commit("two", "after the start");
+        final SirixRevisionInUseException refusal =
+            assertThrows(SirixRevisionInUseException.class, () -> store.truncate("two", 2));
+        assertEquals(List.of(3), refusal.getReaders().stream().map(OpenReader::revision).toList());
+        assertTrue(refusal.getMessage().contains("backup"), refusal::getMessage);
+        assertEquals(4, store.history("two").size(), "nothing was changed");
+      }));
+      assertEquals(atStart, store.restoredContents(backupDir(), tempDir.resolve("restored")));
+      store.truncate("two", 2);
+      assertEquals(atStart.get("two").subList(0, 2), store.history("two"));
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"sirix.data", "sirix.revisions"})
+  @DisplayName("TXN-614: a history changed behind the database never becomes a backup of the pinned revision")
+  void aHistoryChangedBehindTheDatabaseFailsTheBackup(final String file) {
+    try (final BackupTestStore store = twoResources(Model.JSON)) {
+      final Path changed = store.resourcePath("two").resolve("data").resolve(file);
+      final SirixIOException failure = assertThrows(SirixIOException.class,
+          () -> BackupManager.backupDatabase(store.path(), backupDir(), onStart(() -> {
+            try (final FileChannel channel = FileChannel.open(changed, StandardOpenOption.WRITE)) {
+              if (file.equals("sirix.data")) {
+                channel.truncate(IOStorage.DATA_REGION_START);
+              } else {
+                channel.write(ByteBuffer.wrap(new byte[8]), IOStorage.revisionsFileOffset(3));
+              }
+            } catch (final IOException e) {
+              throw new UncheckedIOException(e);
+            }
+          })));
+      assertTrue(failure.getMessage().contains("two"), failure::getMessage);
+      assertFalse(Files.exists(backupDir()));
+      store.drop("two");
     }
   }
 
@@ -909,6 +924,28 @@ final class BackupStartSnapshotConformanceTest {
         assertEquals(atStart, copy.contents());
         assertEquals(derivedHead, derivedHead(copy, "records"), "the restored derived store is current, not rebuilt");
       }
+    }
+  }
+
+  @Test
+  @Verifies("TXN-404")
+  @DisplayName("TXN-614, TXN-613: rewinding the derived store after a truncate keeps its pinned head")
+  void aRewindOfTheDerivedStoreKeepsItsPinnedHead() {
+    final String derived = "records" + DerivedIndexMaintainer.SUFFIX;
+    try (final BackupTestStore store = new BackupTestStore(Model.JSON, tempDir.resolve("temporal-db"))) {
+      createTemporal(store, "records", true);
+      final Map<String, List<String>> atStart = store.contents();
+      final int derivedHead = derivedHead(store, "records");
+      final BackupSummary summary = BackupManager.backupDatabase(store.path(), backupDir(), onStart(() -> {
+        commitTemporal(store, "records");
+        assertTrue(derivedHead(store, "records") > derivedHead);
+        store.truncate("records", 2);
+        assertEquals(derivedHead, derivedHead(store, "records"));
+        commitTemporal(store, "records");
+        assertTrue(derivedHead(store, "records") > derivedHead);
+      }));
+      assertEquals(Map.of(derived, derivedHead), manifest(summary.derivedResources()));
+      assertEquals(atStart, store.restoredContents(backupDir(), tempDir.resolve("restored")));
     }
   }
 

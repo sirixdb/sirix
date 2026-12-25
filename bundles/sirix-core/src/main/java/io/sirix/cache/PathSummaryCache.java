@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiFunction;
+import java.util.function.Predicate;
 
 public class PathSummaryCache implements Cache<PathSummaryCacheKey, PathSummaryData> {
 
@@ -68,6 +69,11 @@ public class PathSummaryCache implements Cache<PathSummaryCacheKey, PathSummaryD
   @Override
   public void remove(PathSummaryCacheKey key) {
     cache.invalidate(key);
+  }
+
+  /** Remove every entry whose key {@code matches}. */
+  void removeIf(final Predicate<? super PathSummaryCacheKey> matches) {
+    cache.asMap().keySet().removeIf(matches);
   }
 
   @Override

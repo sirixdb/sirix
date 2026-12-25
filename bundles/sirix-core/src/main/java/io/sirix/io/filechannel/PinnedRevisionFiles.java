@@ -27,8 +27,9 @@ import static java.util.Objects.requireNonNull;
  * Everything from {@link IOStorage#DATA_REGION_START} to the end of that revision's root page, and
  * every revision record up to its own, is written once: later commits only append behind it. What
  * writers replace, the beacon region before it and the settings file, {@link #capture} keeps in
- * memory. A copy therefore needs no lock, only the check at its end ({@link #requireStillPresent})
- * that no truncate removed the revision meanwhile.
+ * memory. A copy therefore needs no lock, only a reader that keeps the revision from being
+ * truncated (TXN-404) and the check at its end ({@link #requireStillPresent}) that the files still
+ * hold it.
  */
 public final class PinnedRevisionFiles {
 
@@ -135,9 +136,10 @@ public final class PinnedRevisionFiles {
    * Checks that the source still holds the captured revision.
    *
    * <p>
-   * A truncate below it cuts the page store first and the revision records last, and only a later
-   * commit, whose record carries a later timestamp, writes either again. So the page store must still
-   * reach the captured end and then the record must read back unchanged.
+   * This process refuses to truncate below a pinned revision, so this finds what was changed behind
+   * it. A truncate cuts the page store first and the revision records last, and only a later commit,
+   * whose record carries a later timestamp, writes either again. So the page store must still reach
+   * the captured end and then the record must read back unchanged.
    *
    * @throws IOException if the revision was removed since the capture
    */

@@ -159,16 +159,7 @@ public final class JsonResourceSessionImpl extends AbstractResourceSession<JsonN
   @SuppressWarnings("unchecked")
   @Override
   public JsonIndexController getRtxIndexController(final int revision) {
-    return rtxIndexControllers.computeIfAbsent(revision, _ -> {
-      final JsonIndexController controller = createIndexController(revision);
-      for (final IndexDef definition : controller.getIndexes().getIndexDefs()) {
-        if (definition.hasUnsupportedValidTimeFormat()) {
-          controller.getIndexes().removeIndex(definition);
-        }
-      }
-      controller.clearChangeListeners();
-      return controller;
-    });
+    return rtxIndexController(rtxIndexControllers, revision, this::createRtxIndexController);
   }
 
   @SuppressWarnings("unchecked")
@@ -182,6 +173,17 @@ public final class JsonResourceSessionImpl extends AbstractResourceSession<JsonN
   protected void invalidateIndexControllers(final int firstRevision) {
     rtxIndexControllers.keySet().removeIf(revision -> revision >= firstRevision);
     wtxIndexControllers.keySet().removeIf(revision -> revision >= firstRevision);
+  }
+
+  private JsonIndexController createRtxIndexController(final int revision) {
+    final JsonIndexController controller = createIndexController(revision);
+    for (final IndexDef definition : controller.getIndexes().getIndexDefs()) {
+      if (definition.hasUnsupportedValidTimeFormat()) {
+        controller.getIndexes().removeIndex(definition);
+      }
+    }
+    controller.clearChangeListeners();
+    return controller;
   }
 
   private JsonIndexController createIndexController(int revision) {

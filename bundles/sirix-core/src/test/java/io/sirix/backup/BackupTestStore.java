@@ -15,6 +15,7 @@ import io.sirix.service.json.serialize.JsonSerializer;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.service.xml.serialize.XmlSerializer;
 import io.sirix.service.xml.shredder.XmlShredder;
+import io.sirix.settings.VersioningType;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -46,6 +47,9 @@ final class BackupTestStore implements AutoCloseable {
   private final Model model;
   private final Path path;
   private final Database<?> database;
+  /** What later resources are created with. */
+  private VersioningType versioning = VersioningType.SLIDING_SNAPSHOT;
+  private int restoreWindow = 3;
 
   BackupTestStore(final Model model, final Path path) {
     this.model = model;
@@ -60,6 +64,13 @@ final class BackupTestStore implements AutoCloseable {
     database = model == Model.JSON
         ? Databases.openJsonDatabase(path)
         : Databases.openXmlDatabase(path);
+  }
+
+  /** Lets later resources be created with this versioning. */
+  BackupTestStore versionedBy(final VersioningType type, final int window) {
+    versioning = type;
+    restoreWindow = window;
+    return this;
   }
 
   Path path() {
@@ -79,7 +90,11 @@ final class BackupTestStore implements AutoCloseable {
   }
 
   boolean create(final String name, final StorageType storageType) {
-    return database.createResource(ResourceConfiguration.newBuilder(name).storageType(storageType).build());
+    return database.createResource(ResourceConfiguration.newBuilder(name)
+                                                        .storageType(storageType)
+                                                        .versioningApproach(versioning)
+                                                        .maxNumberOfRevisionsToRestore(restoreWindow)
+                                                        .build());
   }
 
   /** Commits {@code value} as the whole content of the next revision and returns that revision. */

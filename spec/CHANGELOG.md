@@ -6,8 +6,15 @@
   moving its status from `designed` to `partial`. The requirement paragraph is unchanged. New clauses
   say when the start instant is, who holds the pins and for how long, what counts as a drop (removing
   or replacing the resource, removing its database), how the pinned bytes stay available while writers
-  go on, and what is not covered. Truncating below a running backup's pin is left undecided; the backup
-  detects it and fails. TXN-613 now refers to the common start instant.
+  go on, and what is not covered. A pin is an open reader, so TXN-404 refuses to truncate below it.
+  TXN-613 now refers to the common start instant.
+- Settle [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate). The entry names what
+  can hold a removed revision, the error that names the holders (`SirixRevisionInUseException`), how
+  opening a reader and the check of a truncate are coordinated without a lock on the read path, how
+  the engine's own truncations behave, and that another process is not covered. The decided rule is
+  unchanged. It also says that state a process derived from a revision is never used for another
+  revision with the same number, that the refusal names the remedy, and that a query compile chain
+  holds the readers it keeps.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every

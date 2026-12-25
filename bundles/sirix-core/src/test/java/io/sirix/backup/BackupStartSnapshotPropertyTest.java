@@ -3,6 +3,8 @@ package io.sirix.backup;
 import io.sirix.backup.BackupManager.BackupSummary;
 import io.sirix.backup.BackupManager.ResourceSummary;
 import io.sirix.backup.BackupTestStore.Model;
+import io.sirix.exception.SirixRevisionInUseException;
+import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import io.sirix.utils.SirixFiles;
 
@@ -34,9 +36,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * TXN-614 as a model: over any interleaving of create, commit, drop and the steps of up to two
- * overlapping backups, a backup holds exactly the model state at its start, and a drop is refused
- * exactly while a running backup pins the resource.
+ * TXN-614 as a model: over any interleaving of create, commit, truncate, drop and the steps of up
+ * to two overlapping backups, a backup holds exactly the model state at its start, a drop is
+ * refused exactly while a running backup pins the resource, and a truncate exactly while one pins a
+ * later revision of it (TXN-404).
  *
  * <p>
  * Each backup runs on its own thread and stops at every step it reports, so only one thread moves
@@ -47,22 +50,31 @@ final class BackupStartSnapshotPropertyTest {
   private static final List<String> NAMES = List.of("a", "b", "c");
 
   enum Operation {
-    CREATE, COMMIT, DROP, STEP_BACKUP
+    CREATE, COMMIT, TRUNCATE, DROP, STEP_BACKUP
   }
 
-  /** One operation; {@code target} selects the resource or, for a backup step, the backup. */
-  record Step(Operation operation, int target) {
+  /**
+   * One operation; {@code target} selects the resource or, for a backup step, the backup, and
+   * {@code revision} the revision to truncate to.
+   */
+  record Step(Operation operation, int target, int revision) {
   }
 
   @Provide
   Arbitrary<List<Step>> histories() {
-    final Arbitrary<Operation> operations = Arbitraries.frequency(weighted(2, Operation.CREATE),
-        weighted(4, Operation.COMMIT), weighted(3, Operation.DROP), weighted(5, Operation.STEP_BACKUP));
-    return Combinators.combine(operations, Arbitraries.integers().between(0, 5))
+    final Arbitrary<Operation> operations =
+        Arbitraries.frequency(weighted(2, Operation.CREATE), weighted(4, Operation.COMMIT),
+            weighted(2, Operation.TRUNCATE), weighted(3, Operation.DROP), weighted(5, Operation.STEP_BACKUP));
+    return Combinators.combine(operations, Arbitraries.integers().between(0, 5), Arbitraries.integers().between(0, 20))
                       .as(Step::new)
                       .list()
                       .ofMinSize(5)
                       .ofMaxSize(40);
+  }
+
+  @Provide
+  Arbitrary<Integer> windows() {
+    return Arbitraries.of(1, 3, 8);
   }
 
   private static Tuple2<Integer, Operation> weighted(final int weight, final Operation operation) {
@@ -71,10 +83,15 @@ final class BackupStartSnapshotPropertyTest {
 
   @Property(tries = 40)
   @Verifies(value = "TXN-614", kind = "property")
-  void everyBackupHoldsTheModelStateOfItsStart(@ForAll final Model model, @ForAll("histories") final List<Step> history)
-      throws Exception {
+  @Verifies(value = "TXN-404", kind = "property")
+  void everyBackupHoldsTheModelStateOfItsStart(@ForAll final Model model, @ForAll final VersioningType versioning,
+      @ForAll("windows") final int window, @ForAll("histories") final List<Step> history) throws Exception {
     final Path root = Files.createTempDirectory("sirix-backup-property-");
-    try (final BackupTestStore store = new BackupTestStore(model, root.resolve("db"));
+    try (final BackupTestStore store = new BackupTestStore(model, root.resolve("db")).versionedBy(versioning,
+        // A window of 1 fails for these two with the first commit, backup or not.
+        versioning == VersioningType.FULL || versioning == VersioningType.DIFFERENTIAL
+            ? window
+            : Math.max(2, window));
         final ExecutorService threads = Executors.newFixedThreadPool(2)) {
       final Run run = new Run(store, root, threads);
       try {
@@ -115,10 +132,37 @@ final class BackupStartSnapshotPropertyTest {
             model.get(name).add(store.history(name).getLast());
           }
         }
+        case TRUNCATE -> {
+          if (model.containsKey(name) && !model.get(name).isEmpty()) {
+            truncate(name, 1 + step.revision() % model.get(name).size());
+          }
+        }
         case DROP -> drop(name);
         case STEP_BACKUP -> stepBackup(step.target() % slots.length);
       }
       assertEquals(model.keySet(), store.contents().keySet());
+    }
+
+    /** TXN-404: refused exactly while a started backup holds a later revision. */
+    private void truncate(final String name, final int revision) {
+      final List<String> revisions = model.get(name);
+      if (isHeldAbove(name, revision)) {
+        assertThrows(SirixRevisionInUseException.class, () -> store.truncate(name, revision));
+      } else {
+        store.truncate(name, revision);
+        revisions.subList(revision, revisions.size()).clear();
+      }
+      assertEquals(revisions, store.history(name));
+    }
+
+    private boolean isHeldAbove(final String name, final int revision) {
+      for (final SteppedBackup backup : slots) {
+        if (backup != null && backup.expected != null && backup.expected.containsKey(name)
+            && backup.expected.get(name).size() > revision) {
+          return true;
+        }
+      }
+      return false;
     }
 
     private void drop(final String name) {

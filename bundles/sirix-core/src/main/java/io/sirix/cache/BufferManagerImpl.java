@@ -794,17 +794,19 @@ public final class BufferManagerImpl implements BufferManager {
   }
 
   /**
-   * Drops this resource's dictionary-derived state: verdicts, decoded records and warm markers.
+   * Drops the state of this resource that is keyed by its ids and a revision number instead of a
+   * page: names, path summaries, verdicts, decoded dictionary records and warm markers.
    *
    * <p>
-   * All three are keyed by {@code (databaseId, resourceId, ...)}, so a resource recreated with the
-   * same ids would otherwise be served its predecessor's answers -- the pollution
-   * {@code clearCachesForResource}'s own comment exists to prevent. The marker is the worst of the
-   * three: surviving alone it reports "already warm" over caches that were just swept, and the warmer
-   * never runs again for that resource.
+   * A truncation lets later commits reuse the number of a removed revision (TXN-404), and a resource
+   * can be recreated with the same ids; either would otherwise be served its predecessor's answers.
+   * The marker is the worst of them: surviving alone it reports "already warm" over caches that were
+   * just swept, and the warmer never runs again for that resource.
    * </p>
    */
-  private void clearDictionaryCachesForResource(final long databaseId, final long resourceId) {
+  private void clearRevisionStateForResource(final long databaseId, final long resourceId) {
+    namesCache.removeIf(key -> key.databaseId() == databaseId && key.resourceId() == resourceId);
+    pathSummaryCache.removeIf(key -> key.databaseId() == databaseId && key.resourceId() == resourceId);
     globalVerdictCache.asMap()
                       .keySet()
                       .removeIf(key -> key.databaseId() == databaseId && key.resourceId() == resourceId);
@@ -817,6 +819,16 @@ public final class BufferManagerImpl implements BufferManager {
     globalDictionaryWarmMarkers.asMap()
                                .keySet()
                                .removeIf(key -> key.databaseId() == databaseId && key.resourceId() == resourceId);
+  }
+
+  /** {@link #clearRevisionStateForResource} for every resource of a database. */
+  private void clearRevisionStateForDatabase(final long databaseId) {
+    namesCache.removeIf(key -> key.databaseId() == databaseId);
+    pathSummaryCache.removeIf(key -> key.databaseId() == databaseId);
+    globalVerdictCache.asMap().keySet().removeIf(key -> key.databaseId() == databaseId);
+    segmentVerdictCache.asMap().keySet().removeIf(key -> key.databaseId() == databaseId);
+    globalDictionaryRecordCache.asMap().keySet().removeIf(key -> key.databaseId() == databaseId);
+    globalDictionaryWarmMarkers.asMap().keySet().removeIf(key -> key.databaseId() == databaseId);
   }
 
   @Override
@@ -1140,6 +1152,7 @@ public final class BufferManagerImpl implements BufferManager {
 
   @Override
   public void clearCachesForDatabase(long databaseId) {
+    clearRevisionStateForDatabase(databaseId);
     // try/catch/finally around the WHOLE body, not just around the HOT page sweep. The body's
     // exception is CAPTURED rather than left to propagate on its own, because a bare finally that
     // itself throws discards it outright — not even as a suppressed cause — and the body's failure is
@@ -1248,10 +1261,10 @@ public final class BufferManagerImpl implements BufferManager {
 
   @Override
   public void clearCachesForResource(long databaseId, long resourceId) {
-    // Before anything else, and unconditionally: the dictionary-derived caches are keyed by
-    // (databaseId, resourceId, ...) and a resource recreated with the same ids would otherwise be
-    // served its predecessor's verdicts, records and warm markers.
-    clearDictionaryCachesForResource(databaseId, resourceId);
+    // Before anything else, and unconditionally: these caches are keyed by (databaseId, resourceId,
+    // revision, ...) and a reissued revision number or a resource recreated with the same ids would
+    // otherwise be served its predecessor's names, paths, verdicts, records and warm markers.
+    clearRevisionStateForResource(databaseId, resourceId);
     // try/catch/finally around the WHOLE body, not just around the HOT page sweep. The body's
     // exception is CAPTURED rather than left to propagate on its own, because a bare finally that
     // itself throws discards it outright — not even as a suppressed cause — and the body's failure is

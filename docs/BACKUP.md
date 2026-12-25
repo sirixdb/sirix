@@ -107,8 +107,10 @@ state) under TXN-615, retirement tombstones, and the runtime files listed below.
 - If a derived resource's maintenance does not become quiescent within the same ~5 s, the backup is
   **refused** with a message naming that resource, rather than copying a store that is mid-build.
   Retry once its temporal-aggregate maintenance has caught up.
-- Truncating a resource below its pinned revision during a backup destroys data the backup needs. The
-  backup notices and **fails**; it never presents a shortened history as the pinned one.
+- `truncateTo` below a pinned revision is refused while the backup runs, with a
+  `SirixRevisionInUseException` that names the backup's transaction
+  ([TXN-404](../spec/TXN-transactions-durability.md#txn-404--explicit-truncate)). Repeat it once the
+  backup has ended. Truncating to the pinned revision or above it is allowed.
 - The backup keeps one session and one read-only transaction per resource open until it ends.
 - The guarantees hold within the process that owns the database. Files changed behind its back by
   another program are not covered.

@@ -56,8 +56,8 @@ import static java.util.Objects.requireNonNull;
  * revision never change and later commits write behind them, so copying the page store and the
  * revision index up to the pinned revision ({@link PinnedRevisionFiles}) yields exactly that
  * history while writers go on. What a writer replaces in place was read at the start. The pins make
- * dropping a resource of the snapshot fail at once until the backup has finished, and a truncate
- * that removed a pinned revision fails the backup.
+ * dropping a resource of the snapshot fail at once until the backup has finished, and its open
+ * reader at each pinned revision makes a truncate below it fail (TXN-404).
  *
  * <p>
  * Operational prerequisites and caveats are documented in {@code docs/BACKUP.md}.

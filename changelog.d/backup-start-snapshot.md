@@ -8,5 +8,5 @@ section: Changed
   exactly those; later commits and later resources are not in the backup. Until it ends, dropping or
   replacing a pinned resource and `Databases.removeDatabase` fail at once with a "backup in progress"
   error and change nothing, where the removal of a database used to break the backup and the drop of a
-  resource it was not copying at that moment used to succeed. A resource truncated below its pin makes
-  the backup fail. See [`docs/BACKUP.md`](docs/BACKUP.md).
+  resource it was not copying at that moment used to succeed. `truncateTo` below
+  a pinned revision is refused like below any other open reader (TXN-404). See [`docs/BACKUP.md`](docs/BACKUP.md).

@@ -127,7 +127,7 @@ final class TemporalAggregateDerivedLagTest {
         assertEdgeQuery(borrowed, 7, false);
         resource.drain();
         assertEdgeQuery(borrowed, 7, true);
-        writer.truncateTo(2);
+        TemporalAggregateTestSupport.truncateAfterClosingQueryReaders(session, writer, 2);
       }
       resource.pause();
       try (JsonNodeTrx writer = session.beginNodeTrx()) {
