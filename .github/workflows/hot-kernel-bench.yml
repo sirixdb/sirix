@@ -7,6 +7,8 @@
 name: HOT kernel benchmark
 
 on:
+  push:
+    branches: ['claude/sirixdb-1-0-format-67o54v']
   workflow_dispatch:
     inputs:
       includes:
@@ -65,6 +67,16 @@ jobs:
             (lscpu 2> /dev/null || sysctl -n machdep.cpu.brand_string) | grep -m1 -iE 'model name|apple' || uname -m
             python3 bundles/sirix-benchmarks/scalar_ratios.py round-*.json
           } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Count instructions and bytes (temporary)
+        if: always() && runner.os == 'Linux' && matrix.jvm == ''
+        working-directory: .hot-kernel-count
+        run: |
+          jar=$(ls "$PWD"/../bundles/sirix-benchmarks/build/libs/*-jmh.jar)
+          gcc -O2 -o stepcount stepcount.c
+          mkdir -p out && javac -nowarn --enable-preview --release 25 --add-modules jdk.incubator.vector -d out -cp "$jar" KernelCount.java
+          export WIDTHS=$([ "$(uname -m)" = aarch64 ] && echo 16 || echo '32 16')
+          timeout 1200 ./run.sh "out:$jar" counts "" || true
+          python3 table.py counts "${WIDTHS// /,}" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Upload the rounds
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
