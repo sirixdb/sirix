@@ -923,7 +923,7 @@ Called by `AbstractHOTIndexWriter.cowHOTLeafForModificationUnpoisoned`
    | FULL | no chain | never |
    | never persisted (key < 0) | unchanged | — |
    | DIFFERENTIAL | cleared on a full dump; if empty, `[prior image]` (the anchor); otherwise the anchor is kept | iff `revsToRestore ≤ 1` or `currentRevision − chain[0].revision ≥ revsToRestore` |
-   | SLIDING_SNAPSHOT | `[prior] + existing`, truncated to `max(0, revsToRestore − 1)` | never |
+   | SLIDING_SNAPSHOT | `[prior] + existing`, truncated to `max(0, min(revsToRestore − 1, 255))` — a reference names at most 255 older fragments ([VER-307](../spec/VER-versioning-bitemporal.md#ver-307--what-a-restore-window-promises)) | never |
    | INCREMENTAL | `[prior] + existing`, capped; cleared when `existing.size() + 1 > cap` | when the chain is cleared |
 
 3. `modified = source.copyForRevision(currentRevision)` (`#combineHOTLeafPagesForModification`, "modifiedLeaf = hotLeaf.copyForRevision(currentRevision)").

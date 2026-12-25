@@ -34,5 +34,7 @@
 The count stops at the missing element. The log leaves the position open, as `[]`. The walk up the
 ancestors stops at a level the revision no longer holds, and leaves that position and every one above
 it open too. Positions before the missing element, below it, and in other arrays, are counted as
-before, and the paths of undamaged resources are unchanged, byte for byte. The memo is now read before
-the ingest ordinals are consulted, so one walk still settles every element behind the missing one.
+before, and the paths of undamaged resources are unchanged, byte for byte. Inside the walk the memo is
+now read before the ingest ordinals, so one walk still settles every element behind the missing one. An
+element whose own ordinal the commit hands over keeps it, and that ordinal still counts the records the
+revision does not hold ([VER-301](../../spec/VER-versioning-bitemporal.md#ver-301--versioning-strategy-equivalence)).
