@@ -49,6 +49,9 @@ abstract class TemporalAggregateOperation implements AutoCloseable {
   /** Prepares one run, outside every measurement. */
   void prepare() {}
 
+  /** Continues with the input that follows this many runs. */
+  void skip(final int runs) {}
+
   /** The measured work. The result depends on every value read. */
   abstract long run();
 
@@ -190,6 +193,11 @@ abstract class TemporalAggregateOperation implements AutoCloseable {
                                                                .anyMatch(lane -> lane.hasExtrema()))
                     .findFirst()
                     .orElseThrow();
+    }
+
+    @Override
+    void skip(final int runs) {
+      next += runs;
     }
 
     @Override

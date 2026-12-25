@@ -45,6 +45,7 @@ import java.util.SplittableRandom;
  */
 public final class TemporalAggregateKitMain {
   private static final int POINTS_PER_GROUP = 64;
+  private static final int COLD_RUNS = 32;
   /** Runs of a warm-up, however long one takes. */
   private static final int LEAST_WARM_UP = 3;
 
@@ -194,7 +195,41 @@ public final class TemporalAggregateKitMain {
           (double) allocated / runs, (double) (TemporalAggregateStorage.partChunksRead() - chunks) / runs,
           (double) (TemporalAggregateStorage.headsRead() + TemporalAggregateStorage.groupHeadsDecoded() - heads) / runs,
           (double) (operation.storedBytes() - stored) / runs, result);
+      if (writes) {
+        return;
+      }
     }
+    countCold(stores, work, name);
+  }
+
+  /**
+   * Read calls and bytes read of the first run after all caches of SirixDB were dropped. The caches
+   * of the operating system do not matter for this count.
+   */
+  private static void countCold(final Path stores, final Path work, final String name) throws IOException {
+    long bytes = 0;
+    long calls = 0;
+    for (int run = 0; run < COLD_RUNS; run++) {
+      Databases.clearGlobalCaches();
+      try (TemporalAggregateOperation operation = TemporalAggregateOperation.open(name, stores, work)) {
+        Databases.clearGlobalCaches();
+        operation.skip(run);
+        final long[] before = readCounters();
+        operation.run();
+        final long[] after = readCounters();
+        bytes += after[0] - before[0];
+        calls += after[1] - before[1];
+      }
+    }
+    System.out.printf(Locale.ROOT, "coldbytes=%.0f coldreads=%.2f%n", (double) bytes / COLD_RUNS,
+        (double) calls / COLD_RUNS);
+  }
+
+  /** Bytes and calls of all reads of this process, without the ones that read the counters. */
+  private static long[] readCounters() throws IOException {
+    final List<String> lines = Files.readAllLines(Path.of("/proc/self/io"));
+    return new long[] {Long.parseLong(lines.get(0).substring("rchar: ".length())),
+        Long.parseLong(lines.get(2).substring("syscr: ".length()))};
   }
 
   private static long counted(final ThreadMXBean threads, final PerfControl perf,

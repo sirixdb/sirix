@@ -74,6 +74,16 @@ class TableTest(unittest.TestCase):
         self.assertRegex(table, r"allocated .*\+10\.0 %  MORE")
         self.assertRegex(table, r"stored .*\+1\.0 %\n")
 
+    def test_cold_reads_have_their_own_line_and_are_marked(self) -> None:
+        for arm, cold in (("baseline", 1000), ("candidate", 1100)):
+            self.write("day-sums-last-point", arm)
+            with (self.directory / f"day-sums-last-point-{arm}.out").open("a") as file:
+                file.write(f"coldbytes={cold} coldreads=3.00\n")
+        status, table = self.table()
+        self.assertEqual(0, status)
+        self.assertRegex(table, r"coldbytes +1,000\.0 +1,100\.0 +\+10\.0 %  MORE")
+        self.assertRegex(table, r"coldreads +3\.0 +3\.0 +=\n")
+
     def test_an_empty_directory_is_no_success(self) -> None:
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(2, self.table()[0])

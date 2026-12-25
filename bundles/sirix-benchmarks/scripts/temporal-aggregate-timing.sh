@@ -7,14 +7,16 @@
 #   temporal-aggregate-timing.sh <directory> [stage...]
 #
 # Without a stage, all of them run in this order. Each one can be started alone once the stages
-# before the empty line have run; a stage whose result is there already is skipped.
+# before the empty line have run. These three skip what is there already; `count` replaces the figures
+# of the operations it runs and prints the table of all figures in <directory>/count.
 #
 #   build    both arms, from git, into <directory>/<arm>.jar
 #   stores   the same stores with each arm; the two forms cannot read each other's files
 #   answers  both arms answer every query with the same bytes, or the kit stops here
 #
 #   count    every operation once under `perf stat` (user mode), and a table old against new:
-#            instructions, cycles, cache misses, bytes allocated, chunks read, bytes stored
+#            instructions, cycles, cache misses, bytes allocated, chunks read, bytes stored, and the
+#            read calls and bytes of a cold read
 #   warm     timed pairs: reads with warm caches
 #   cold     timed pairs: reads after the page cache was evicted, in a warm process
 #   write    timed pairs: commits of 1 and 200 records, their publication, and a bulk load
@@ -121,7 +123,7 @@ capacity() {
 
 requirements() {
   local tool
-  for tool in git python3 awk taskset; do
+  for tool in git python3 awk taskset flock; do
     command -v "$tool" > /dev/null || fail "$tool is missing"
   done
   if [[ ! -f $out/commits ]]; then
@@ -251,7 +253,7 @@ runs_of() { # <operation>: counted runs, enough to drown the two marks around th
   local runs
   case $1 in
     */point) runs=2000000 ;;
-    single/*/groups) runs=1000 ;;
+    single/*/groups | sh1/extrema/*/groups) runs=1000 ;;
     */groups) runs=5000 ;;
     sh1/q[78]) runs=400 ;;
     sh1/q*) runs=40 ;;
@@ -293,7 +295,6 @@ count_one() { # <arm> <operation> <result file> [perf]
 stage_count() {
   local arm operation file with_perf=perf
   need build stores
-  rm -rf "$out/count"
   mkdir -p "$out/count" "$out/work"
   if ! "$perf" stat -x, -o "$out/count/probe" -e "$events" -- true 2> "$out/count/probe.err" ||
     grep -q '<not supported>' "$out/count/probe"; then
@@ -400,6 +401,9 @@ campaign() { # <warm|cold|write>
 }
 
 requirements
+# A second process on the same stores would fail to open them, or disturb the measurement.
+exec 9> "$out/lock"
+flock --nonblock 9 || fail "another run uses $out"
 status=0
 for stage in "${stages[@]}"; do
   capacity

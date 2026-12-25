@@ -27,13 +27,18 @@ ALLOCATION_SLACK = 1.0
 MARK = 2.0
 
 
+OWN = ("allocated", "chunks", "heads", "stored", "coldreads", "coldbytes")
+
+
 def own_counts(path: Path) -> dict[str, float]:
-    """The figures of the line `runs=<n> allocated=<bytes> ...`, per run."""
-    for line in reversed(path.read_text(encoding="utf-8").splitlines()):
-        if line.startswith("runs="):
-            fields = dict(field.split("=", 1) for field in line.split())
-            return {name: float(fields[name]) for name in ("runs", "allocated", "chunks", "heads", "stored")}
-    raise ValueError(f"{path} holds no counts")
+    """The figures of the lines `runs=<n> allocated=<bytes> ...` and, for reads, `coldbytes=...`, per run."""
+    fields: dict[str, str] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.startswith(("runs=", "coldbytes=")):
+            fields |= dict(field.split("=", 1) for field in line.split())
+    if "runs" not in fields:
+        raise ValueError(f"{path} holds no counts")
+    return {name: float(fields[name]) for name in ("runs", *OWN) if name in fields}
 
 
 def processor_counts(path: Path) -> dict[str, float]:
@@ -64,7 +69,7 @@ def figures(directory: Path, operation: str) -> dict[str, tuple[float, float]]:
     arms = []
     for arm in ARMS:
         own = own_counts(directory / f"{operation}-{arm}.out")
-        values = {name: own[name] for name in ("allocated", "chunks", "heads", "stored")}
+        values = {name: own[name] for name in OWN if name in own}
         counters = directory / f"{operation}-{arm}-counters.perf"
         if counters.exists():
             runs = own_counts(directory / f"{operation}-{arm}-counters.out")["runs"]
