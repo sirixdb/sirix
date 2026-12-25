@@ -8341,22 +8341,22 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
           final long recordBase = PageLayout.heapAbsoluteOffset(heapOff);
           final long nodeKey = (recordPageKey << Constants.NDP_NODE_COUNT_EXPONENT) + i;
 
-          final StringNode string = fsstStringFlyweight();
-          string.bind(slottedPage, recordBase, nodeKey, i);
-          string.setDeweyIDBytes(getDeweyIdAsByteArray(i)); // the rewrite replaces the slot, trailer included
-          string.setOwnerPage(this); // Enable write-through
+          fsstStringFlyweight().bind(slottedPage, recordBase, nodeKey, i);
+          // The rewrite replaces the slot, its DeweyID trailer included.
+          fsstStringFlyweight().setDeweyIDBytes(getDeweyIdAsByteArray(i));
+          fsstStringFlyweight().setOwnerPage(this); // Enable write-through
           try {
-            final byte[] originalValue = string.getRawValueWithoutDecompression();
-            if (originalValue != null && originalValue.length > 0 && !string.isCompressed()) {
-              final byte[] compressed =
-                  FSSTCompressor.encodeOrNull(originalValue, 0, originalValue.length, parsedSymbols);
-              if (compressed != null && hasRoomForCompressedCopy(string, originalValue.length, compressed.length)) {
-                string.setRawValue(compressed, true, fsstSymbolTable);
+            byte[] originalValue = fsstStringFlyweight().getRawValueWithoutDecompression();
+            if (originalValue != null && originalValue.length > 0 && !fsstStringFlyweight().isCompressed()) {
+              byte[] compressed = FSSTCompressor.encodeOrNull(originalValue, 0, originalValue.length, parsedSymbols);
+              if (compressed != null
+                  && hasRoomForCompressedCopy(fsstStringFlyweight(), originalValue.length, compressed.length)) {
+                fsstStringFlyweight().setRawValue(compressed, true, fsstSymbolTable);
               }
             }
           } finally {
-            string.setOwnerPage(null);
-            string.clearBinding();
+            fsstStringFlyweight().setOwnerPage(null);
+            fsstStringFlyweight().clearBinding();
           }
         } else if (nodeKindId == fusedStringId) {
           if (isFusedObjectNamedStringOverflowDescriptor(i)) {
@@ -8372,7 +8372,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
           final ObjectNamedStringNode fused = fsstFusedStringFlyweight();
           fused.bind(slottedPage, recordBase, nodeKey, i);
-          fused.setDeweyIDBytes(getDeweyIdAsByteArray(i)); // the rewrite replaces the slot, trailer included
+          fused.setDeweyIDBytes(getDeweyIdAsByteArray(i));
           fused.setOwnerPage(this); // Enable write-through
           try {
             final byte[] originalValue = fused.getRawValueWithoutDecompression();

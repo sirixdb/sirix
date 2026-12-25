@@ -301,7 +301,8 @@ final class JsonDiffArrayPositionWorkBudgetTest {
 
   /**
    * An array whose first element is missing, as a resource damaged by an earlier build can hold one.
-   * No position can be counted, and finding that out costs one walk over the array, not one per tuple.
+   * No position can be counted, and finding that out costs one walk over the array, not one per
+   * tuple.
    */
   @ParameterizedTest
   @EnumSource(TupleOrder.class)
@@ -327,10 +328,9 @@ final class JsonDiffArrayPositionWorkBudgetTest {
 
       final SiblingMoves moves = new SiblingMoves();
       final JsonResourceSession countedSession = countingSession(session, moves);
-      final WorkCapture.Captured<String> sidecar =
-          WorkCapture.of(moves.counters())
-                     .call(
-                         () -> new JsonDiffSerializer(database.getName(), countedSession, 2, 2, diffs).serializeSidecar());
+      final WorkCapture.Captured<String> sidecar = WorkCapture.of(moves.counters())
+                                                              .call(() -> new JsonDiffSerializer(database.getName(),
+                                                                  countedSession, 2, 2, diffs).serializeSidecar());
 
       final JsonObject document = JsonParser.parseString(sidecar.result()).getAsJsonObject();
       assertEquals(LARGE_ARRAY_LENGTH - 1, document.getAsJsonArray("diffs").size());
@@ -338,8 +338,8 @@ final class JsonDiffArrayPositionWorkBudgetTest {
         assertEquals("/[]", pathOf(document, index));
       }
       sidecar.work()
-             .assertBetween(moves.siblingMoves(), MOVE_FLOOR, AMORTIZED_MOVE_CEILING,
-                 "walking to the missing element again for each tuple, which is quadratic in the array's length");
+             .assertExactly(moves.siblingMoves(), MOVE_FLOOR,
+                 "stepping more than once from an element, as a walk to the missing one for each tuple would");
     }
   }
 

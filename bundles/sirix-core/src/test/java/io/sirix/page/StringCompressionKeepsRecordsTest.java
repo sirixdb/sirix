@@ -222,6 +222,71 @@ final class StringCompressionKeepsRecordsTest {
     }
   }
 
+  /**
+   * A string the page has not placed yet is compressed if its record then fits into a page. A longer
+   * one is stored outside the page, where no symbol table can be relied on, and stays as it is.
+   */
+  @ParameterizedTest(name = "member string {0}, {1} bytes over the longest record: compressed {2}")
+  @CsvSource({"false, 0, true", "false, 1, false", "true, 0, true", "true, 1, false"})
+  void aStringIsCompressedOnlyIfItsRecordThenFitsThePage(final boolean member, final int bytesOver,
+      final boolean compressed) {
+    final Random random = new Random(1);
+    final List<byte[]> samples = new ArrayList<>();
+    for (int i = 0; i < FSSTCompressor.MIN_SAMPLES_FOR_TABLE; i++) {
+      samples.add(text(random).getBytes(StandardCharsets.UTF_8));
+    }
+    final byte[] table = FSSTCompressor.buildSymbolTable(samples);
+    final byte[] raw = compressibleTo(table, PageConstants.MAX_RECORD_SIZE + bytesOver, member, random);
+    final var config = ResourceConfiguration.newBuilder(RESOURCE).build();
+
+    final var page = new KeyValueLeafPage(0, IndexType.DOCUMENT, config, 1, null, null, false);
+    try {
+      page.setFsstSymbolTable(table);
+      if (member) {
+        final var node = new ObjectNamedStringNode(0L, null);
+        node.setRawValue(raw);
+        page.setRecord(node);
+      } else {
+        final var node = new StringNode(0L, null);
+        node.setRawValue(raw);
+        page.setRecord(node);
+      }
+
+      page.compressStringValues();
+
+      final byte[] kept = page.getRecord(0) instanceof StringNode string
+          ? string.getRawValueWithoutDecompression()
+          : ((ObjectNamedStringNode) page.getRecord(0)).getRawValueWithoutDecompression();
+      assertArrayEquals(compressed
+          ? FSSTCompressor.encode(raw, table)
+          : raw, kept);
+    } finally {
+      page.close();
+    }
+  }
+
+  /** A text whose record takes exactly {@code recordBytes} once the text is compressed. */
+  private static byte[] compressibleTo(final byte[] table, final int recordBytes, final boolean member,
+      final Random random) {
+    for (int attempt = 0; attempt < 100; attempt++) {
+      final var text = new StringBuilder();
+      while (text.length() < 10 * PageConstants.MAX_RECORD_SIZE) {
+        text.append(text(random));
+      }
+      for (int length = text.length(); length > recordBytes; length--) {
+        final byte[] raw = text.substring(0, length).getBytes(StandardCharsets.UTF_8);
+        final int size = estimatedSize(member, raw) - raw.length + FSSTCompressor.encode(raw, table).length;
+        if (size == recordBytes) {
+          return raw;
+        }
+        if (size < recordBytes) {
+          break;
+        }
+      }
+    }
+    throw new AssertionError("no text compresses to a record of " + recordBytes + " bytes");
+  }
+
   /** Adds records of another kind until exactly {@code freeBytes} are left for a new one. */
   private static void fillUntil(final KeyValueLeafPage page, final int freeBytes) {
     final int longest = PageConstants.MAX_RECORD_SIZE;

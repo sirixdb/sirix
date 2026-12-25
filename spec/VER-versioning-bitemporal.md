@@ -164,7 +164,8 @@ that record. Writing a page MUST fail if a record it has to keep is in neither p
 
 Writing a page compresses its strings when the resource uses string compression. That MUST NOT change
 what the page holds: every record keeps its value and its DeweyID. A string for whose compressed copy
-the page has no room MUST stay in it uncompressed. A record that moves to a page with another symbol
+the page has no room MUST stay in it uncompressed, and so MUST a string whose record is too long for a
+page even then. A record that moves to a page with another symbol
 table, or with none, as a rename does, MUST NOT take along bytes that only its former table can read.
 
 A resource written before these rules were kept can lack records that their siblings still name. Its

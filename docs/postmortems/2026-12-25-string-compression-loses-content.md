@@ -22,7 +22,7 @@
      has no table, because its strings were decompressed, and kept the bytes as they were.
 - Why tests missed it: the tests of compression used pages with room, no Dewey IDs, and compared values
   before the page was written again. The renames of the existing tests used short values or none.
-- Regression test: `./gradlew :sirix-core:test --tests '*StringCompressionKeepsRecordsTest'`, 24 cases.
+- Regression test: `./gradlew :sirix-core:test --tests '*StringCompressionKeepsRecordsTest'`, 28 cases.
   21 fail before the change.
 - Lesson: see [Lessons](../LESSONS.md). A pass that only saves space may keep a record as it is, but it
   may not depend on room, and it copies every part of a record.

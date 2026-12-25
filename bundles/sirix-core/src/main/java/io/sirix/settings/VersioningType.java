@@ -941,8 +941,11 @@ public enum VersioningType {
       return false;
     }
     final MemorySegment slottedPage = target.getSlottedPage();
-    return slottedPage != null && PageLayout.isSlotPopulated(slottedPage, offset)
-        && PageLayout.getRecordOnlyLength(slottedPage, offset) > 0 && !target.isFusedOverflowDescriptor(offset);
+    if (slottedPage != null && !PageLayout.isSlotPopulated(slottedPage, offset)) {
+      return false;
+    }
+    return slottedPage != null && PageLayout.getRecordOnlyLength(slottedPage, offset) > 0
+        && !target.isFusedOverflowDescriptor(offset);
   }
 
   public static VersioningType fromString(String versioningType) {
