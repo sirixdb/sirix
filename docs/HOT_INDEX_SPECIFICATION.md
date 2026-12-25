@@ -1705,8 +1705,7 @@ generic leaf pair or the complete frontier places `K`.
 
 The one exception is a child leaf that is **certain** to store `K` in place, which introduces no bit
 at all. Certainty needs three things, and `leafTakesKeyInPlace` asks for all three: a free slot, free
-bytes for the entry (the two length fields plus the key's suffix and the value, bounded by
-`LEAF_ENTRY_SLACK`), and a common prefix that `K` keeps. The third is not a formality: a leaf stores
+bytes for the entry (the two length fields plus the key's suffix and the value), and a common prefix that `K` keeps. The third is not a formality: a leaf stores
 suffixes under one byte-granular common prefix (§3.2.2), so a key that shortens it rewrites every
 resident entry with the reclaimed bytes, needs `entryCount` times those bytes *on top of* the entry,
 and — when the grown residents no longer fit the 64 KiB frame — is refused by the leaf
