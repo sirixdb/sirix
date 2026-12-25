@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "id": "fail-before-sirix-rest-api-offlinetest-io.sirix.rest.crud.difftreeselectiontest",
+      "kind": "fail-before",
+      "commit": "2f556cbeefd89c322913da66e9963f41653327d7",
+      "base": "562c0f07fc85357fb98ca5c62d3240b1b1bdeebc",
+      "task": ":sirix-rest-api:offlineTest",
+      "filter": "io.sirix.rest.crud.DiffTreeSelectionTest",
+      "verdict": "proven",
+      "head_exit": 0,
+      "base_exit": 1,
+      "head_tests": 9,
+      "head_failed": 0,
+      "head_skipped": 0,
+      "base_tests": 9,
+      "base_failed": 8
+    },
+    {
+      "id": "fail-before-sirix-core-test-io.sirix.budget.diffreadscopedevidenceworkbudgettest",
+      "kind": "fail-before",
+      "commit": "2f556cbeefd89c322913da66e9963f41653327d7",
+      "base": "562c0f07fc85357fb98ca5c62d3240b1b1bdeebc",
+      "task": ":sirix-core:test",
+      "filter": "io.sirix.budget.DiffReadScopedEvidenceWorkBudgetTest",
+      "verdict": "proven",
+      "head_exit": 0,
+      "base_exit": 1,
+      "head_tests": 7,
+      "head_failed": 0,
+      "head_skipped": 0,
+      "base_tests": 7,
+      "base_failed": 5
+    }
+  ]
+}
