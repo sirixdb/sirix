@@ -341,7 +341,7 @@ a short reason explaining the performance cost; do not weaken allocation or work
 ## PR mutation testing
 
 `PIT changed-source mutation testing` in [gradle.yml](../.github/workflows/gradle.yml) runs
-independently of the test lanes after `Build` and the short `Python mutation tooling` job,
+independently of the test lanes after `Build` and the `Python mutation tooling` job,
 and reuses that run's compiled output. It adds no dependency to the test, Sonar or deploy lanes.
 It analyses every module except `sirix-rest-api` (`run --skip sirix-rest-api`). REST has a job of
 its own, `PIT changed-source mutation testing (REST with Keycloak)` (`run --only sirix-rest-api`):
