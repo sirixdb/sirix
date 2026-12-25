@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.ByteArrayOutputStream;
 import java.util.Arrays;
@@ -26,8 +27,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
  * Work budget for the integer forms of a projection column (FMT-240, work): which loop sums the
- * codes of a divisor lane, and how many places a writer looks at to find a dictionary entry. A
- * wrong choice gives the same sum and the same bytes, only later.
+ * codes of a lane, and how many places a writer looks at to find a dictionary entry. A wrong choice
+ * gives the same sum and the same bytes, only later.
  */
 @Isolated
 @Verifies("FMT-240")
@@ -39,7 +40,7 @@ final class ProjectionIntegerFormsWorkBudgetTest {
   private static WorkReport sum(final Column column) throws Exception {
     final Store store = Store.of(List.of(column.encoded()));
     final Captured<long[]> scan = WorkCapture
-                                             .of(EngineWorkCounters.PROJECTION_CODES_SUMMED_ROLLING,
+                                             .of(EngineWorkCounters.PROJECTION_CODES_SUMMED_BY_WORD,
                                                  EngineWorkCounters.PROJECTION_CODES_SUMMED_IN_PAIRS)
                                              .call(() -> {
                                                final long[] result = {0, 0, Long.MAX_VALUE, Long.MIN_VALUE};
@@ -53,21 +54,26 @@ final class ProjectionIntegerFormsWorkBudgetTest {
     return scan.work();
   }
 
-  @Test
-  void aSumTakesTheCheaperLoopForTheWidthOfItsCodes() throws Exception {
+  @ParameterizedTest
+  @ValueSource(longs = {1, DIVISOR})
+  void aSumTakesTheCheaperLoopForTheWidthOfItsCodes(final long scale) throws Exception {
     for (int width = 1; width <= 28; width++) {
       final long[] values = new long[ROWS];
       final long widest = (1L << width) - 1;
-      Arrays.setAll(values, row -> DIVISOR * (row * 0x9E3779B1L & widest));
-      values[1] = DIVISOR * widest;
+      Arrays.setAll(values, row -> scale * (row * 0x9E3779B1L & widest));
+      values[1] = scale * widest;
       final Column column = Column.of(values);
-      assertEquals(IntegerLaneModel.DIVISOR, column.lane()[8]);
-      assertEquals(width, column.lane()[17]);
+      if (scale == 1) {
+        assertEquals(width, column.lane()[8]);
+      } else {
+        assertEquals(IntegerLaneModel.DIVISOR, column.lane()[8]);
+        assertEquals(width, column.lane()[17]);
+      }
       final boolean paired = width > 16;
       sum(column).assertExactly(EngineWorkCounters.PROJECTION_CODES_SUMMED_IN_PAIRS, paired
           ? ROWS
           : 0, "codes of " + width + " bits summed by the loop that takes more instructions for them")
-                 .assertExactly(EngineWorkCounters.PROJECTION_CODES_SUMMED_ROLLING, paired
+                 .assertExactly(EngineWorkCounters.PROJECTION_CODES_SUMMED_BY_WORD, paired
                      ? 0
                      : ROWS, "codes of " + width + " bits summed twice or by the wrong loop");
     }

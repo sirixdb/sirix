@@ -5026,14 +5026,14 @@ public final class ProjectionColumnStore {
     return SEGMENT_DIAG;
   }
 
-  /** Codes of divisor lanes summed one after another from a running window (FMT-240). */
-  public static long codesSummedRolling() {
-    return ProjectionIntegerForms.codesSummedRolling();
+  /** Packed codes summed from words that are each loaded once (FMT-240). */
+  public static long codesSummedByWord() {
+    return ProjectionIndexRowGroupCodec.codesSummedByWord();
   }
 
-  /** Codes of divisor lanes summed two per load (FMT-240). */
+  /** Packed codes summed two per load (FMT-240). */
   public static long codesSummedInPairs() {
-    return ProjectionIntegerForms.codesSummedInPairs();
+    return ProjectionIndexRowGroupCodec.codesSummedInPairs();
   }
 
   /** Places looked at while a writer searched the dictionary entries of integer cells (FMT-240). */
