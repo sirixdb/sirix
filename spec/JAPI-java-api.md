@@ -14,12 +14,12 @@ P0 API stability manifest, typed entry points, ownership, threading, errors, hoo
 ### JAPI-101 — Small stable Java core
 
 - **Level:** MUST
-- **Status:** designed
+- **Status:** partial
 - **Since:** 1.0
 - **Code:** [Databases.java](../bundles/sirix-core/src/main/java/io/sirix/access/Databases.java); [Database.java](../bundles/sirix-core/src/main/java/io/sirix/api/Database.java); [ResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/api/ResourceSession.java); [NodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeTrx.java); [SirixQueryContext.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixQueryContext.java); [SirixCompileChain.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixCompileChain.java); [DiffFactory.java](../bundles/sirix-core/src/main/java/io/sirix/diff/DiffFactory.java)
-- **Verified by:** No existing test mapped. **Planned:** JavaApiCompatibilityConformance: compile a consumer covering every core category against the frozen jar, run against candidate jar; binary/source API comparison and transitive exposed-type closure.
-- **Evidence class:** code-only (implementation inspected); decided target has unverified implementation gaps
-- **Gap/note:** Maintainer decision 17 November 2026 fixes the small stable core and three-tier boundary. JAPI-stable-api-manifest.md now marks each inventoried type/member stable, expert or internal and includes concrete query/diff entry points. Compiled/inherited/support-type closure remains release-artifact work; no runtime compatibility certification is claimed.
+- **Verified by:** [CommittedManifestTest.java](../tools/api-manifest/src/test/java/io/sirix/apimanifest/CommittedManifestTest.java) (the inventory is the one the code gives). **Planned:** JavaApiCompatibilityConformance: compile a consumer covering every core category against the frozen jar, run against candidate jar.
+- **Evidence class:** code+test for the inventory (local execution); decided target has unverified implementation gaps
+- **Gap/note:** Maintainer decision 17 November 2026 fixes the small stable core and three-tier boundary. The [manifest](JAPI-stable-api-manifest.md) is generated from the compiled classes (JAPI-115), so inherited members and exposed types are in it. Members and exposed types that no one has classified are listed there as open questions. No external client is compiled or run against it, and no runtime compatibility certification is claimed.
 
 The 1.0 stable Java API MUST be a small user-facing core covering database/resource opening, read/write transactions, revisions and time travel, diff, history, query entry points and configuration builders. Its explicit manifest MUST classify type identities and individual public/protected signatures, including inherited signatures and exposed support types; public visibility or package membership alone MUST NOT grant stable status. Stable signature or behavioral incompatibilities after freeze MUST follow CONV-105. Low-level members exposed through a stable interface MUST retain their explicit internal classification.
 
@@ -179,24 +179,26 @@ retry MUST NOT replay completed attempts.
 ### JAPI-109 — Stable, expert and internal tiers
 
 - **Level:** MUST
-- **Status:** designed
+- **Status:** partial
 - **Since:** 1.0
 - **Code:** [NodeCursor.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeCursor.java); [StorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/api/StorageEngineReader.java); [StorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/api/StorageEngineWriter.java); [IndexController.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/IndexController.java); [PreCommitHook.java](../bundles/sirix-core/src/main/java/io/sirix/api/PreCommitHook.java); [PostCommitHook.java](../bundles/sirix-core/src/main/java/io/sirix/api/PostCommitHook.java)
-- **Verified by:** No existing test mapped. **Planned:** JavaApiTierConformance: verify exact member-tier coverage and inherited exclusions; assert storage/index/controller/cache/record access stays internal even on stable session/transaction types, and expert callbacks are visibly labelled.
+- **Verified by:** [TiersTest.java](../tools/api-manifest/src/test/java/io/sirix/apimanifest/TiersTest.java) (a member may be weaker than its type and never stronger; a line for something that does not exist is refused); [ManifestTest.java](../tools/api-manifest/src/test/java/io/sirix/apimanifest/ManifestTest.java) (a member without a line is `undecided`, an internal type passes its tier on). **Planned:** JavaApiTierConformance: assert storage/index/controller/cache/record access stays internal even on stable session/transaction types, and expert callbacks are visibly labelled in the code.
 - **Evidence class:** code-only (implementation inspected); decided target has unverified implementation gaps
 - **Gap/note:** Three-tier policy is decided. This manifest makes concrete draft declaration classifications; code annotations/Javadoc labels and exact expert deprecation/support windows are still to be completed. Existing index controllers are internal; no unsupported custom-index-hook signature is invented.
 
 The manifest MUST clearly label the stable core, an expert extension tier with weaker compatibility guarantees, and internal APIs. Low-level page, storage, index and cursor internals MUST be explicitly internal and MAY change in any release. Expert extension points, such as custom index hooks when exposed, MUST be labelled outside the stable 1.x signature guarantee; the expert label MUST NOT waive specified behavioral invariants. Basic navigation on user-facing read/write transactions remains part of their explicit stable contract; it MUST NOT stabilize backing cursor implementations. Every inventoried declaration MUST carry a tier, and a stable type MUST NOT implicitly promote an internal member or transitive implementation type.
 
+Until the 1.0 freeze a declaration that nobody has classified MUST be shown as `undecided`. That is an open question to the maintainer and not a fourth tier: it promises nothing, no tool may turn it into a tier, and the freeze MUST be refused while one is left (JAPI-116).
+
 ### JAPI-110 — Signature compatibility gate from 1.0
 
 - **Level:** MUST
-- **Status:** designed
+- **Status:** partial
 - **Since:** 1.0
-- **Code:** [build.gradle](../build.gradle); [build.gradle](../bundles/sirix-core/build.gradle); [gradle.yml](../.github/workflows/gradle.yml)
-- **Verified by:** No existing test mapped. **Planned:** JavaApiSignatureGateConformance: fixture jars with removed/changed stable members, inherited breakage and exposed-type changes fail; compatible additions and expert/internal-only changes pass; external client links and executes against the candidate. Confirm the gate runs in default CI without module-export lockdown.
-- **Evidence class:** code-only (implementation inspected); decided target has unverified implementation gaps
-- **Gap/note:** The inspected Gradle files and workflow do not provide this stable-manifest signature gate. Tool selection/configuration and compiled baseline generation remain planned implementation work; no build, workflow or JPMS descriptor is changed here.
+- **Code:** [CompatibilityGate.java](../tools/api-manifest/src/main/java/io/sirix/apimanifest/CompatibilityGate.java); [build.gradle](../tools/api-manifest/build.gradle); [gradle.yml](../.github/workflows/gradle.yml)
+- **Verified by:** [CompatibilityGateTest.java](../tools/api-manifest/src/test/java/io/sirix/apimanifest/CompatibilityGateTest.java) (fixture jars: removed, changed and inherited stable members and changed supertypes, generics and exceptions fail; compatible additions and expert or internal changes pass); [CompatibilityGatePropertyTest.java](../tools/api-manifest/src/test/java/io/sirix/apimanifest/CompatibilityGatePropertyTest.java) (random releases against a plain model). **Planned:** JavaApiSignatureGateConformance: an external client links and executes against the candidate.
+- **Evidence class:** code+test (local execution; the CI job arrives with the same change)
+- **Gap/note:** The rule and the tool are ready and run in default CI. They compare nothing until the 1.0 baseline exists, because there is no release to be compatible with (JAPI-116). japicmp does not report a changed value of a compile-time constant, a changed `permits` clause or a changed nullness annotation; the manifest diff (JAPI-115) shows them, and no check judges them.
 
 From 1.0, default CI MUST enforce the stable manifest with a signature-compatibility check of the japicmp style against the frozen supported release baselines. It MUST detect incompatible removal, signature/generic/supertype changes and relevant inherited or exposed-type changes, and MUST fail unapproved stable incompatibilities. Expert/internal changes MUST NOT be treated as stable API breaks merely because the declarations are public. The 1.0 release MUST NOT require JPMS export lockdown; documentation, the manifest and CI define the boundary. Signature checks MUST be complemented by behavioral conformance because unchanged signatures do not prove unchanged behavior.
 
@@ -262,6 +264,54 @@ or changed by that refusal. `ResourceConfiguration` and its builder MUST name th
 the name `hashKind` (CONF-102). When the implementation lands, the stable manifest MUST drop the
 POSTORDER constant before the 1.0 API is frozen.
 
+### JAPI-115 — The inventory is generated from the compiled classes
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [ApiInventory.java](../tools/api-manifest/src/main/java/io/sirix/apimanifest/ApiInventory.java); [SignatureRenderer.java](../tools/api-manifest/src/main/java/io/sirix/apimanifest/SignatureRenderer.java); [Tiers.java](../tools/api-manifest/src/main/java/io/sirix/apimanifest/Tiers.java); [Manifest.java](../tools/api-manifest/src/main/java/io/sirix/apimanifest/Manifest.java); [JAPI-api-tiers.txt](JAPI-api-tiers.txt)
+- **Verified by:** [CommittedManifestTest.java](../tools/api-manifest/src/test/java/io/sirix/apimanifest/CommittedManifestTest.java) (the committed manifest against the engine's classes); [SignatureTest.java](../tools/api-manifest/src/test/java/io/sirix/apimanifest/SignatureTest.java) (every part of a signature, from compiled fixtures); [ManifestTest.java](../tools/api-manifest/src/test/java/io/sirix/apimanifest/ManifestTest.java) (inherited members, exposed types, types in no tier, the names in a failure); [TiersTest.java](../tools/api-manifest/src/test/java/io/sirix/apimanifest/TiersTest.java); [ManifestPropertyTest.java](../tools/api-manifest/src/test/java/io/sirix/apimanifest/ManifestPropertyTest.java) (generated types against a plain model: exactly the public and protected members, in the same order whatever the declaration order).
+- **Evidence class:** code+test (local execution; the CI job arrives with the same change)
+- **Gap/note:** Until this requirement the manifest was copied from the sources by hand; 13 of its 62 checksums no longer matched and members were missing ([write-up](../docs/postmortems/2026-12-25-hand-kept-api-manifest.md)). Only `sirix-core` and `sirix-query` are read; the Kotlin, REST and MCP bundles have no Java API in the stable core.
+
+The declarations in the [manifest](JAPI-stable-api-manifest.md) MUST be generated from the compiled classes of the engine and MUST NOT be edited by hand. The text a person writes - the tier, the reason and a note of a type or a member - MUST live in [JAPI-api-tiers.txt](JAPI-api-tiers.txt) and is merged in by the generator; the generator MUST NOT write that file.
+
+For every listed type the manifest MUST show its declaration and every public and protected member: constructors, enum constants, fields and methods, also those the compiler adds without marking them synthetic, such as `valueOf` of an enum and the accessors of a record. A listed type outside the internal tier MUST also show each member it inherits from an engine type that is internal or in no tier, with the type that declares it. A public or protected type nested in a listed type is listed itself; without a line of its own it is internal when its outer type is, and `undecided` otherwise. `values()` and `valueOf(String)` of an enum have the tier of the enum: they exist exactly as long as it does.
+
+A signature MUST state the modifiers a caller can observe, type parameters with their bounds, generic types, variable arity, thrown exceptions, the value of a compile-time constant, and every annotation the class file keeps, on declarations and on types. Parameter names, `synchronized`, `native` and source-only annotations such as `@Override` are no part of it. A type is written with its simple name, and the section names its package, so a type that moves to another package changes the manifest.
+
+The manifest MUST also list:
+
+- every type that the signature of a type or member outside the internal tier exposes, and for an engine type in no tier the signatures that expose it;
+- every public type in no tier whose package holds a listed stable or expert type, or is named by a `package` line because the documentation tells users to import from it;
+- every declaration that is `undecided`.
+
+The order MUST depend on names and signatures only, never on declaration order, compiler or file system.
+
+A line of the tier file that is malformed, repeated, names a type or member that does not exist, or gives a member a stronger tier than its type MUST be refused, naming the line. When the committed manifest differs from what the classes give, the default CI lane MUST fail and MUST name each type and member that was added, removed or changed. `./gradlew :sirix-api-manifest:updateApiManifest` brings it up to date.
+
+### JAPI-116 — Freezing a release and comparing later ones with it
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [ApiBaseline.java](../tools/api-manifest/src/main/java/io/sirix/apimanifest/ApiBaseline.java); [ApiJar.java](../tools/api-manifest/src/main/java/io/sirix/apimanifest/ApiJar.java); [CompatibilityGate.java](../tools/api-manifest/src/main/java/io/sirix/apimanifest/CompatibilityGate.java)
+- **Verified by:** [ApiBaselineTest.java](../tools/api-manifest/src/test/java/io/sirix/apimanifest/ApiBaselineTest.java) (each refusal leaves nothing behind, equal input gives equal bytes); [CompatibilityGateTest.java](../tools/api-manifest/src/test/java/io/sirix/apimanifest/CompatibilityGateTest.java); [CommittedManifestTest.java](../tools/api-manifest/src/test/java/io/sirix/apimanifest/CommittedManifestTest.java) (the engine against the baselines in the repository, of which there are none yet).
+- **Evidence class:** code+test (local execution; the CI job arrives with the same change)
+- **Gap/note:** No baseline exists, so the comparison is off and nothing is promised yet. Whether an abstract method added to an interface of the stable core counts as a break is decided by the strict reading below until the maintainer names the interfaces that users may implement.
+
+`./gradlew :sirix-api-manifest:freezeApiBaseline -PapiBaseline=<major.minor.patch>` MUST freeze the API of the current build in one step. It writes `spec/api-baseline/<version>/api.jar`, which holds the declarations of the listed types and of the engine types they need, without code, and `tiers.txt`, a copy of the tier file. The same classes and tiers MUST give the same bytes. It MUST refuse, name the cause and write nothing when a declaration is `undecided`, when a stable signature exposes a public engine type in no tier, when the committed manifest is not up to date, when the version is malformed or when that baseline already exists.
+
+The baselines in the repository are the switch, and there is no other. While there is none, the check MUST pass and compare nothing. From the first one on, default CI MUST compare the current build with every baseline and MUST fail, naming baseline, type, member and kind of change, when
+
+- a type or member that the baseline lists as stable is removed, or changed in a way that japicmp reports as not binary compatible or not source compatible, including its supertypes and exceptions, and including a member it inherits from an engine type in no tier;
+- the generic signature of such a type or member changes: its type parameters with every bound, its type arguments at any depth, or the type arguments of a supertype it keeps. A renamed type variable is reported, too;
+- a type or member that the baseline lists as stable is no longer listed as stable;
+- a stable type gains a stable or undecided member that breaks existing implementations or subclasses, such as an abstract method in an interface;
+- the current manifest has an `undecided` declaration.
+
+Changes to what the baseline lists as expert or internal, and compatible additions, MUST pass. A break the maintainer approves is one line of `spec/api-baseline/<version>/approved.txt`, the reported line followed by ` -- ` and the reason. An approval that matches no reported break MUST fail, so the list cannot keep more than it needs.
+
 ### JAPI-201 — Hook API guarantees
 
 - **Level:** MUST
@@ -326,8 +376,7 @@ JSON type changes; it is a Sirix node-key/diff contract, not a claim that XDM de
 
 ## Deferred release implementation
 
-- Complete the compiled signature artifact and transitive support-type entries under the decided three-tier boundary; see
-  [candidate manifest](JAPI-stable-api-manifest.md).
+- Give every undecided declaration and every exposed type of the [manifest](JAPI-stable-api-manifest.md) a tier under the decided three-tier boundary, then freeze 1.0 (JAPI-116).
 - Revision-N success receipt, CommitOutcomeUnknownException fields and recovered-outcome API signatures; the exception name and three outcome behaviors are decided.
 - Dispatcher registration/removal/resume signatures and timeout/queue configuration keys/ranges; view ownership, replay, exception/no-retry policy and 5-second/10,000 defaults are decided.
 - Pin externally exposed query-library signatures and complete the expert support/deprecation window. Low-level page/storage/index/cursor internals are decided internal; no JPMS export lockdown is planned for 1.0.
@@ -336,7 +385,7 @@ JSON type changes; it is a Sirix node-key/diff contract, not a claim that XDM de
 
 | Requirement | Existing or planned verification | Status |
 |---|---|---|
-| JAPI-101 | No existing test mapped. **Planned:** JavaApiCompatibilityConformance: compile a consumer covering every core category against the frozen jar, run against candidate jar; binary/source API comparison and transitive exposed-type closure. | designed |
+| JAPI-101 | [CommittedManifestTest.java](../tools/api-manifest/src/test/java/io/sirix/apimanifest/CommittedManifestTest.java) (the inventory only). **Planned:** JavaApiCompatibilityConformance: compile a consumer covering every core category against the frozen jar, run against candidate jar. | partial |
 | JAPI-102 | [JsonDatabaseLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/JsonDatabaseLifecycleTest.java); [DatabaseConfigurationTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/conf/DatabaseConfigurationTest.java) **Planned:** JavaEntryPointConformance: create/open/reopen both types, wrong type, missing database/resource and valid configuration round trip. | partial |
 | JAPI-103 | [DatabaseOwnershipTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DatabaseOwnershipTest.java); [JsonDatabaseLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/JsonDatabaseLifecycleTest.java) **Planned:** JavaOwnershipConformance: two handles/two sessions, close in either order, use-after-close, dirty close, failed cleanup/retry and callbacks. | partial |
 | JAPI-104 | [JsonConcurrentAccessTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/JsonConcurrentAccessTest.java); [AutoCommitRevisionReadStressTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/AutoCommitRevisionReadStressTest.java) **Planned:** TransactionThreadingConformance: independent snapshots concurrent with writer, timer races with writer-visible index serving under runLocked. | partial |
@@ -344,11 +393,13 @@ JSON type changes; it is a Sirix node-key/diff contract, not a claim that XDM de
 | JAPI-106 | [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java); [StoreFeaturesTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/StoreFeaturesTest.java); [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java) **Planned:** JavaCommitOutcomeConformance: verify ordinary failure with rollback/retry, normal revision-N receipt after each cleanup fault, CommitOutcomeUnknownException for uncertain I/O, preserved causes, closed/fenced writer state and explicit recovered result; ensure legacy durable-failure classification is absent. | designed |
 | JAPI-107 | [MultipleCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/MultipleCommitTest.java); [XmlRevertTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlRevertTest.java); [NodeStorageEngineWriterTruncateToRevisionIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/NodeStorageEngineWriterTruncateToRevisionIntegrationTest.java) **Planned:** JavaTransactionStateConformance: compare writer/session/read-only revision numbers before/after all control operations. | partial |
 | JAPI-108 | [TransactionImplTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/TransactionImplTest.java); [TransactionFailureConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/TransactionFailureConformanceTest.java); [PostDurableCleanupFailureTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/PostDurableCleanupFailureTest.java); [TransactionCompensationPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/TransactionCompensationPropertyTest.java) **Planned:** MultiResourceBoundaryConformance: invoke beginTransaction and assert explicit unsupported failure with unchanged resource heads. | partial |
-| JAPI-109 | No existing test mapped. **Planned:** JavaApiTierConformance: verify exact member-tier coverage and inherited exclusions; assert storage/index/controller/cache/record access stays internal even on stable session/transaction types, and expert callbacks are visibly labelled. | designed |
-| JAPI-110 | No existing test mapped. **Planned:** JavaApiSignatureGateConformance: fixture jars with removed/changed stable members, inherited breakage and exposed-type changes fail; compatible additions and expert/internal-only changes pass; external client links and executes against the candidate. Confirm the gate runs in default CI without module-export lockdown. | designed |
+| JAPI-109 | [TiersTest.java](../tools/api-manifest/src/test/java/io/sirix/apimanifest/TiersTest.java); [ManifestTest.java](../tools/api-manifest/src/test/java/io/sirix/apimanifest/ManifestTest.java) **Planned:** JavaApiTierConformance: assert storage/index/controller/cache/record access stays internal even on stable session/transaction types, and expert callbacks are visibly labelled in the code. | partial |
+| JAPI-110 | [CompatibilityGateTest.java](../tools/api-manifest/src/test/java/io/sirix/apimanifest/CompatibilityGateTest.java); [CompatibilityGatePropertyTest.java](../tools/api-manifest/src/test/java/io/sirix/apimanifest/CompatibilityGatePropertyTest.java) **Planned:** JavaApiSignatureGateConformance: an external client links and executes against the candidate. | partial |
 | JAPI-111 | [JsonConditionalWriteConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonConditionalWriteConformanceTest.java); [XmlConditionalWriteConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/xml/XmlConditionalWriteConformanceTest.java); [ConditionalWritePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/ConditionalWritePropertyTest.java) **Planned:** JavaConditionalWriteConformance remainder, see the requirement. | partial |
 | JAPI-112 | See [JAPI-112 verification](#japi-112--descendant-count-option-and-honest-refusal). | partial |
 | JAPI-113 | See [JAPI-113 verification](#japi-113--hash-kind-api-domain). | [See requirement](#japi-113--hash-kind-api-domain) |
+| JAPI-115 | See [JAPI-115 verification](#japi-115--the-inventory-is-generated-from-the-compiled-classes). | partial |
+| JAPI-116 | See [JAPI-116 verification](#japi-116--freezing-a-release-and-comparing-later-ones-with-it). | partial |
 | JAPI-201 | See [requirement mapping](#japi-201--hook-api-guarantees). | partial |
 | JAPI-301 | [BasicJsonDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffTest.java); [JsonDiffSerializerStaleTupleRegressionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerStaleTupleRegressionTest.java); [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java):`autoCommitDoesNotSplitJsonReplaceObjectRecordValue` **Planned:** JsonReplaceIdentityConformance: every scalar same-kind pair and every different JSON-kind pair, object field and array item, fused/overflow, rollback/reopen, assert node keys, REPLACEDOLD/REPLACEDNEW and exact patch result. | partial |
 | JAPI-302 | [JsonIdentityCopyIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/shredder/JsonIdentityCopyIntegrationTest.java) **Planned:** JsonReplacementCopyConformance: replace with a source object/array, compare keys and values, mutate source independently and verify replacement snapshot. | partial |

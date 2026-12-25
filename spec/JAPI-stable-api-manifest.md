@@ -1,10 +1,17 @@
 # JAPI — Classified Java API manifest
 
 Target: 1.0.0. **Draft declaration inventory with the decided three-tier boundary**,
-governed by JAPI-101, JAPI-109 and JAPI-110. Initial source baseline:
-`13f65148b117b9c8e1858a7f1510d2f65501bad9`. Classification below records the intended
-1.0 compatibility surface; compiled signatures and transitive-type closure still need
-verification before freezing the release artifact.
+governed by JAPI-101, JAPI-109 and JAPI-110. The declarations between the two markers are
+generated from the compiled classes of `sirix-core` and `sirix-query`
+([JAPI-115](JAPI-java-api.md#japi-115--the-inventory-is-generated-from-the-compiled-classes)): do
+not edit them. The tier, the reason and the notes come from
+[JAPI-api-tiers.txt](JAPI-api-tiers.txt), which people write. After a change to either side run
+`./gradlew :sirix-api-manifest:updateApiManifest`; default CI fails and names the member when this
+file differs from the code. After a merge conflict in the generated part, take either side and run it
+again.
+
+A tier is an intention until the 1.0 baseline is frozen
+([JAPI-116](JAPI-java-api.md#japi-116--freezing-a-release-and-comparing-later-ones-with-it)).
 
 ## Scope and classification (JAPI-101, JAPI-109)
 
@@ -26,118 +33,453 @@ invented custom-index-hook API, and existing index controllers remain internal.
 
 The explicit inventory includes current low-level declarations to make their exclusion
 reviewable. It is not a package wildcard. Unlisted implementation declarations are
-internal, not automatically stable because an object happens to expose them. Required
-support types in stable signatures must receive an explicit limited support entry or
-be removed from that signature before freezing; this transitive closure remains an
-artifact-completion gap. External Brackit/JDK/JSON-library signatures must be pinned
-where exposed without promising compatibility of those libraries' entire APIs.
+internal, not automatically stable because an object happens to expose them. A type that a
+stable signature exposes must receive a tier of its own, or be removed from that signature,
+before freezing; the generated part lists those that have none. External
+Brackit/JDK/JSON-library types are listed where exposed without promising compatibility of
+those libraries' entire APIs. A declaration marked `undecided` is a question to the
+maintainer and promises nothing.
 
-The release requires a CI signature-compatibility check from 1.0 (japicmp-style),
-including inherited/bridge signatures and exposed types. **No JPMS export lockdown is
+From 1.0 default CI compares every build with the frozen releases (JAPI-110, JAPI-116). **No JPMS export lockdown is
 required for 1.0**; module visibility is not the compatibility classification.
+
+<!-- BEGIN GENERATED: ./gradlew :sirix-api-manifest:updateApiManifest -->
+
+## Undecided declarations (JAPI-109)
+
+- `io.sirix.access.DatabaseConfiguration#deserializeForTool(Path)`
+- `io.sirix.access.Databases#shutdown()`
+- `io.sirix.access.ResourceConfiguration#DEFAULT_HASH_TYPE`
+- `io.sirix.access.ResourceConfiguration#HASH_TYPE_PROPERTY`
+- `io.sirix.access.ResourceConfiguration#deserializeForTool(Path)`
+- `io.sirix.api.Axis#close()`
+- `io.sirix.api.Database#beginResourceReplacement(String)`
+- `io.sirix.exception.SirixIOException#concat(String[])`
+- `io.sirix.exception.SirixPreconditionFailedException#concat(String[])`
+- `io.sirix.exception.SirixRevisionPrunedException#concat(String[])`
+- `io.sirix.exception.SirixUsageException#concat(String[])`
+- `io.sirix.query.json.BasicJsonDBStore#beginImportTrx(JsonResourceSession)`
+- `io.sirix.query.json.BasicJsonDBStore.Builder#Builder()`
+- `io.sirix.query.json.BasicJsonDBStore.Builder#descendantCounts(boolean)`
+- `io.sirix.query.json.JsonDBCollection#importResource(String, JsonReader, Object)`
+- `io.sirix.query.json.JsonDBCollection#openRevisions(String, Instant, Instant)`
+- `io.sirix.query.json.JsonDBStore#beginImportTrx(JsonResourceSession)`
+- `io.sirix.query.node.BasicXmlDBStore#create(String, Stream, XmlStoreOptions)`
+- `io.sirix.query.node.BasicXmlDBStore#create(String, String, NodeSubtreeParser, XmlStoreOptions)`
+- `io.sirix.query.node.BasicXmlDBStore.Builder#Builder()`
+- `io.sirix.query.node.BasicXmlDBStore.Builder#descendantCounts(boolean)`
+- `io.sirix.query.node.XmlDBCollection#addAll(List, XmlStoreOptions)`
+- `io.sirix.query.node.XmlDBCollection#importResource(String, NodeSubtreeParser, String, Instant)`
+- `io.sirix.query.node.XmlDBCollection#importResource(String, NodeSubtreeParser, XmlStoreOptions)`
+- `io.sirix.query.node.XmlDBCollection#releaseResourceSession(String)`
+- `io.sirix.query.node.XmlDBStore#create(String, Stream, XmlStoreOptions)`
+- `io.sirix.query.node.XmlDBStore#create(String, String, NodeSubtreeParser, XmlStoreOptions)`
 
 ## Explicit type inventory (JAPI-101, JAPI-109)
 
-Source SHA-256 pins each declaration source. The tier applies to the type identity;
-individual members below may be weaker. This is not a compiled API artifact.
-
-| Fully qualified type | Type tier | Source | Source SHA-256 |
+| Type | Tier | Source | Reason |
 |---|---|---|---|
-| `io.sirix.api.Axis` | expert | [Axis.java](../bundles/sirix-core/src/main/java/io/sirix/api/Axis.java) | `8149e295380991fecb38863dc379cef97889c6f23dced1b5253ab51a6dbc8a45` |
-| `io.sirix.api.Builder` | stable | [Builder.java](../bundles/sirix-core/src/main/java/io/sirix/api/Builder.java) | `1e8958688b8d6b5b584187161ba15b340af0c196143bd9e977f667883be5392a` |
-| `io.sirix.api.Database` | stable | [Database.java](../bundles/sirix-core/src/main/java/io/sirix/api/Database.java) | `f05ff4c4d5f33f56a0328e96950bcc184e70590d3fd53f01fe4e552038975fa7` |
-| `io.sirix.api.Expression` | internal | [Expression.java](../bundles/sirix-core/src/main/java/io/sirix/api/Expression.java) | `5a9a02afaa8819a9b44995d0bf535c2efcbaeacb6aedbaf65181df0357f8a042` |
-| `io.sirix.api.Filter` | expert | [Filter.java](../bundles/sirix-core/src/main/java/io/sirix/api/Filter.java) | `8369107bd67a9987c1b85ff38ef4e611f9e4e21eb6221ea943828c5c4f5e7ead` |
-| `io.sirix.api.ItemList` | internal | [ItemList.java](../bundles/sirix-core/src/main/java/io/sirix/api/ItemList.java) | `3970a10f05eba4504cd5cc29fd455d65f96e614b149882c72ea446802cb18b7b` |
-| `io.sirix.api.JsonDiff` | stable | [JsonDiff.java](../bundles/sirix-core/src/main/java/io/sirix/api/JsonDiff.java) | `a792593b27516d93217f3dba5565de52e057fafbab604c0ec362d3cbd660fda2` |
-| `io.sirix.api.Movement` | stable | [Movement.java](../bundles/sirix-core/src/main/java/io/sirix/api/Movement.java) | `390d33db6a09cb19c94c83563dcfc9eeef5eeafffe25e598cc847dd6375db92c` |
-| `io.sirix.api.NodeCursor` | stable | [NodeCursor.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeCursor.java) | `e1936bfb304cbf6aa933959a11abfda8b508e00a2ac0b115626bb563dc7a1805` |
-| `io.sirix.api.NodeReadOnlyTrx` | stable | [NodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeReadOnlyTrx.java) | `128a285534549135b2f5cb32702b24a81dad377a3880aa993b1317eae31968ad` |
-| `io.sirix.api.NodeTrx` | stable | [NodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeTrx.java) | `3dc218556deaf32d427a442a6265ef6ea28bcdb7fb9dfd83282282caa516c2ac` |
-| `io.sirix.api.PostCommitHook` | expert | [PostCommitHook.java](../bundles/sirix-core/src/main/java/io/sirix/api/PostCommitHook.java) | `56a830e10ceeaaff9466af87be1d404632b16653dcbd00bf2ce55cdc7f072e30` |
-| `io.sirix.api.PreCommitHook` | expert | [PreCommitHook.java](../bundles/sirix-core/src/main/java/io/sirix/api/PreCommitHook.java) | `f439321ae821118266704dfa807bc293b5f15e0c3bb29cb8e5c64d3e61210a8f` |
-| `io.sirix.api.RecordHistoryVisitor` | expert | [RecordHistoryVisitor.java](../bundles/sirix-core/src/main/java/io/sirix/api/RecordHistoryVisitor.java) | `cb1bb9de1c97472f3871a99a2d24f9b6cfcfeec213aa4b83a88925a05f468d26` |
-| `io.sirix.api.RecordRunVisitor` | expert | [RecordRunVisitor.java](../bundles/sirix-core/src/main/java/io/sirix/api/RecordRunVisitor.java) | `df3e035a2bee35a8aac3a2dcc9bfda74bfa271fc059bcdc4b3f1b0c3c333d870` |
-| `io.sirix.api.ResourceSession` | stable | [ResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/api/ResourceSession.java) | `87e6beb5cc8482741ea4728efe79095f0032ce6acfda3dd46901fe63ed25b39f` |
-| `io.sirix.api.RevisionInfo` | stable | [RevisionInfo.java](../bundles/sirix-core/src/main/java/io/sirix/api/RevisionInfo.java) | `99730608dfa0c9f220695d1857aa314ca715d8bb66a1faca138a217bbe26beaa` |
-| `io.sirix.api.SirixAxis` | expert | [SirixAxis.java](../bundles/sirix-core/src/main/java/io/sirix/api/SirixAxis.java) | `31c7981411ab28a693c301d86d0adef2ead62f6233d93aaf5e7e1a6c7801c38f` |
-| `io.sirix.api.StorageEngineReader` | internal | [StorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/api/StorageEngineReader.java) | `8ab08eb98512b7153f8e603aae7009729eccd75af302b7bedcdd3ddc1777c2d2` |
-| `io.sirix.api.StorageEngineWriter` | internal | [StorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/api/StorageEngineWriter.java) | `59877fcd868ca33437d72e01e19a1e5b64c0fd9a395e053e1132a040251ebec3` |
-| `io.sirix.api.Transaction` | internal | [Transaction.java](../bundles/sirix-core/src/main/java/io/sirix/api/Transaction.java) | `087b01babaddf7444d2cc38eb4e515362d47e884dd47e1e96b86934063496478` |
-| `io.sirix.api.TransactionManager` | internal | [TransactionManager.java](../bundles/sirix-core/src/main/java/io/sirix/api/TransactionManager.java) | `f57a11b05cd671e7f1485db5f20015a5378cde37c127d57fbf0bdf099e65b429` |
-| `io.sirix.api.WritePrecondition` | stable | [WritePrecondition.java](../bundles/sirix-core/src/main/java/io/sirix/api/WritePrecondition.java) | `766aff9047137ffa0c1d7180857f945867eb02c24e7dd92487a20522c49d67fa` |
-| `io.sirix.api.json.JsonNodeReadOnlyTrx` | stable | [JsonNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/json/JsonNodeReadOnlyTrx.java) | `d4c8c67a6147f1a90611208c97ab9d6932bb730fac253c4f9b43779e0b155951` |
-| `io.sirix.api.json.JsonNodeTrx` | stable | [JsonNodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/json/JsonNodeTrx.java) | `f8f7a449f11d93a466b5d909582cec09e2bc0432113b0107762a9c6e23f41879` |
-| `io.sirix.api.json.JsonResourceSession` | stable | [JsonResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/api/json/JsonResourceSession.java) | `0c596e4c622441b058924f1f73b09682aef8ec167ad1db992bfe72bf4ccf2fcf` |
-| `io.sirix.api.visitor.JsonNodeVisitor` | expert | [JsonNodeVisitor.java](../bundles/sirix-core/src/main/java/io/sirix/api/visitor/JsonNodeVisitor.java) | `d835da24ce9f4ce17f4b8fbeb02bacb84c6801c060a7f62b7c1d87c30b2c4856` |
-| `io.sirix.api.visitor.NodeVisitor` | expert | [NodeVisitor.java](../bundles/sirix-core/src/main/java/io/sirix/api/visitor/NodeVisitor.java) | `184a6b11382058530a3b951550f5d208daa1a11991e41e8554bd0e17a14a0910` |
-| `io.sirix.api.visitor.VisitResult` | expert | [VisitResult.java](../bundles/sirix-core/src/main/java/io/sirix/api/visitor/VisitResult.java) | `8f38a1174209b2bcfdf77555d5a1238bca42c1ed89ae42914dae1d4f12e70c8c` |
-| `io.sirix.api.visitor.VisitResultType` | expert | [VisitResultType.java](../bundles/sirix-core/src/main/java/io/sirix/api/visitor/VisitResultType.java) | `080cd417d13d2f00dbbfe0ba17a51443703bd13d81956e90026a2f0139b95d8e` |
-| `io.sirix.api.visitor.XmlNodeVisitor` | expert | [XmlNodeVisitor.java](../bundles/sirix-core/src/main/java/io/sirix/api/visitor/XmlNodeVisitor.java) | `bf2550de6bb5b838bde2cd0c93241f1f5593a568df501c9bc5a3b42181fc6f6f` |
-| `io.sirix.api.xml.XmlNodeReadOnlyTrx` | stable | [XmlNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/xml/XmlNodeReadOnlyTrx.java) | `f65aefda9abcb55c58f849cebbe19a8d84504995f17af9beb3a13644b34de1aa` |
-| `io.sirix.api.xml.XmlNodeTrx` | stable | [XmlNodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/xml/XmlNodeTrx.java) | `a4db928a4209c9210d1e3c9dbac3d18a5d98a936bb6fd20faa228600f42388ac` |
-| `io.sirix.api.xml.XmlResourceSession` | stable | [XmlResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/api/xml/XmlResourceSession.java) | `fa6715d6ca104bbfc1bd951386f07899f295ea20d728647fe8a613d60f5bbca3` |
-| `io.sirix.access.Databases` | stable | [Databases.java](../bundles/sirix-core/src/main/java/io/sirix/access/Databases.java) | `9d9e542a788d79d99fe64894c010e51beb45b324e20ca3cf589c94f6695cab21` |
-| `io.sirix.access.DatabaseConfiguration` | stable | [DatabaseConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/DatabaseConfiguration.java) | `237b09ddb88b9d0c4e2bbc1fa11af6ae19f712dbdefbdccdb04d79bc524fab3e` |
-| `io.sirix.access.ResourceConfiguration` | stable | [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java) | `c648d279ab29add6ded6a7006d79ad375e516dc4c9a976a48d843ecbfc673b37` |
-| `io.sirix.access.DatabaseType` | stable | [DatabaseType.java](../bundles/sirix-core/src/main/java/io/sirix/access/DatabaseType.java) | `18193378a90740232020c9d63a3fde32e9da3a457512ffbdeac6ecd3d4699290` |
-| `io.sirix.access.User` | stable | [User.java](../bundles/sirix-core/src/main/java/io/sirix/access/User.java) | `641eff1314d825d395e9a5e8416fa4b5e1d404297179d6575f99460a75968857` |
-| `io.sirix.access.trx.node.AfterCommitState` | stable | [AfterCommitState.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AfterCommitState.java) | `d47399134850df4088e1c3b80289ca858cb3211a6862ebb5e46c55a451c6e681` |
-| `io.sirix.settings.VersioningType` | stable | [VersioningType.java](../bundles/sirix-core/src/main/java/io/sirix/settings/VersioningType.java) | `922018c77ef96acd3ad36f365b33e935a99d53bc145ebb8c8fcc49e51af8aa84` |
-| `io.sirix.io.StorageType` | stable | [StorageType.java](../bundles/sirix-core/src/main/java/io/sirix/io/StorageType.java) | `4e7cfbef45dba75532312a2b20894de261e0e4b5f8c245de2e7786381a93bb3d` |
-| `io.sirix.access.trx.node.HashType` | stable | [HashType.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/HashType.java) | `ad2844352e3b02988aa6e108ada9f81c77b7ad3ee77ea99d49e077a945fe7137` |
-| `io.sirix.exception.SirixException` | stable | [SirixException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixException.java) | `6d11a8d0b57076a6b3bdea704a17f8ad5f0d02cfa8024f9cb5237f5473a12062` |
-| `io.sirix.exception.SirixUsageException` | stable | [SirixUsageException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixUsageException.java) | `b0eeff956e852e311e807a51aab8bbdf4c0dca1f52e493813a68a4f510a5fc15` |
-| `io.sirix.exception.SirixIOException` | stable | [SirixIOException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixIOException.java) | `b189cb7a4f0e4351821972388f8da11d09c8e3b152e4b18834f28b26b736f9d7` |
-| `io.sirix.exception.SirixRevisionPrunedException` | stable | [SirixRevisionPrunedException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixRevisionPrunedException.java) | `6c9334f9a82dde5bebc7659aa616465558342316594a0a6b66a6b941ff494265` |
-| `io.sirix.exception.SirixPreconditionFailedException` | stable | [SirixPreconditionFailedException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixPreconditionFailedException.java) | `e581df415028e2e421496fb50ac67eeb9201d98906ae16443147afdbb56784ad` |
-| `io.sirix.exception.UnsupportedStoreFeatureException` | stable | [UnsupportedStoreFeatureException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/UnsupportedStoreFeatureException.java) | `72e71d48acd6eb597490cee052fb1ee5097cb57e8b186cc1bc7791315ddb1ccb` |
-| `io.sirix.query.SirixQueryContext` | stable | [SirixQueryContext.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixQueryContext.java) | `00781b3879734a6ec48eccbba7703803343534b7f91a55b03a5ae7ed047d6c1c` |
-| `io.sirix.query.SirixCompileChain` | stable | [SirixCompileChain.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixCompileChain.java) | `28d22cfc64ca5f00e9d51e743960034bfdc28629ff739e0ea81e038ccaf887bf` |
-| `io.sirix.query.ImplicitRevisionResolver` | internal | [ImplicitRevisionResolver.java](../bundles/sirix-query/src/main/java/io/sirix/query/ImplicitRevisionResolver.java) | `d57c4f2eb923bb8e69ae86f84c009774372868e90a487cc0b84748bfcab87d3b` |
-| `io.sirix.query.json.JsonDBStore` | stable | [JsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBStore.java) | `ecc4ecc8c8962467f476e1138ab703a3dd2bbbf167174adee4d0d48b8fa2e876` |
-| `io.sirix.query.node.XmlDBStore` | stable | [XmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBStore.java) | `e790314355737032a341ebb907486641fdf53a64a00dcbc1480a97bdb347e95d` |
-| `io.sirix.query.json.BasicJsonDBStore` | stable | [BasicJsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/BasicJsonDBStore.java) | `db75837a00dddd0df110599fde9973ab45b478ac7df6558c337519f61f42d7c1` |
-| `io.sirix.query.node.BasicXmlDBStore` | stable | [BasicXmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/BasicXmlDBStore.java) | `5194bc99f78e439d6d615619716cc3f5af7c9d55d92f41bd42ac61cf4c02f30c` |
-| `io.sirix.query.json.JsonDBCollection` | stable | [JsonDBCollection.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBCollection.java) | `2a9e90c550a2db649caa7dd7d2ab5e8c6381f5e93565872397d12a992d86cfbc` |
-| `io.sirix.query.node.XmlDBCollection` | stable | [XmlDBCollection.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBCollection.java) | `60353dfdea1ca914aa94abd487c6df49f1a52258abf59cba0f8e6e4401d36f1c` |
-| `io.sirix.service.json.BasicJsonDiff` | stable | [BasicJsonDiff.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/BasicJsonDiff.java) | `fd4b95eb523d61f4cf5ad8de1a0ea6eb45c395d07045a51f42ed2495dc9bfc98` |
-| `io.sirix.diff.DiffFactory` | stable | [DiffFactory.java](../bundles/sirix-core/src/main/java/io/sirix/diff/DiffFactory.java) | `173fc5d09e19ee62bd252d478e1de518a08c24abc9df0b09504e389a44df35a7` |
-| `io.sirix.diff.DiffObserver` | stable | [DiffObserver.java](../bundles/sirix-core/src/main/java/io/sirix/diff/DiffObserver.java) | `2bf91270d9b62a6d48bec6da12f8e3099ea1492e68fc2ef757a36cfe1f961375` |
-| `io.sirix.diff.DiffDepth` | stable | [DiffDepth.java](../bundles/sirix-core/src/main/java/io/sirix/diff/DiffDepth.java) | `8759ee1718d634721faabf4673c9547af3471f8979a818468936bf03e54279fe` |
+| `io.sirix.access.DatabaseConfiguration` | stable | [DatabaseConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/DatabaseConfiguration.java) | Configuration core: a database |
+| `io.sirix.access.DatabaseConfiguration.DatabasePaths` | internal | [DatabaseConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/DatabaseConfiguration.java) | File layout of a database directory |
+| `io.sirix.access.DatabaseType` | stable | [DatabaseType.java](../bundles/sirix-core/src/main/java/io/sirix/access/DatabaseType.java) | Configuration core: JSON or XML |
+| `io.sirix.access.Databases` | stable | [Databases.java](../bundles/sirix-core/src/main/java/io/sirix/access/Databases.java) | Opening core: creates, opens and removes databases (JAPI-102) |
+| `io.sirix.access.ResourceConfiguration` | stable | [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java) | Configuration core: a resource |
+| `io.sirix.access.ResourceConfiguration.Builder` | stable | [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java) | Configuration core: the settings of a new resource |
+| `io.sirix.access.ResourceConfiguration.ResourcePaths` | internal | [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java) | File layout of a resource directory |
+| `io.sirix.access.User` | stable | [User.java](../bundles/sirix-core/src/main/java/io/sirix/access/User.java) | Support type: the author of a revision |
+| `io.sirix.access.trx.node.AfterCommitState` | stable | [AfterCommitState.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AfterCommitState.java) | Support type of ResourceSession.beginNodeTrx |
+| `io.sirix.access.trx.node.HashType` | stable | [HashType.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/HashType.java) | Configuration core: the node hashes of a resource (JAPI-113) |
+| `io.sirix.api.Axis` | expert | [Axis.java](../bundles/sirix-core/src/main/java/io/sirix/api/Axis.java) | Extension point: a traversal that users can write themselves |
+| `io.sirix.api.Builder` | stable | [Builder.java](../bundles/sirix-core/src/main/java/io/sirix/api/Builder.java) | Configuration core: what every configuration builder implements |
+| `io.sirix.api.Database` | stable | [Database.java](../bundles/sirix-core/src/main/java/io/sirix/api/Database.java) | Opening core: the handle that creates, opens and removes resources |
+| `io.sirix.api.Expression` | internal | [Expression.java](../bundles/sirix-core/src/main/java/io/sirix/api/Expression.java) | Leftover of the XPath evaluator; no entry point takes it |
+| `io.sirix.api.Filter` | expert | [Filter.java](../bundles/sirix-core/src/main/java/io/sirix/api/Filter.java) | Extension point: a predicate of a traversal |
+| `io.sirix.api.ItemList` | internal | [ItemList.java](../bundles/sirix-core/src/main/java/io/sirix/api/ItemList.java) | Backs the atomic values of the XPath evaluator |
+| `io.sirix.api.JsonDiff` | stable | [JsonDiff.java](../bundles/sirix-core/src/main/java/io/sirix/api/JsonDiff.java) | Diff core: the difference of two revisions as JSON |
+| `io.sirix.api.Movement` | stable | [Movement.java](../bundles/sirix-core/src/main/java/io/sirix/api/Movement.java) | Support type of the cursor contract |
+| `io.sirix.api.NodeCursor` | stable | [NodeCursor.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeCursor.java) | Transaction core: navigation, the same for readers and writers |
+| `io.sirix.api.NodeReadOnlyTrx` | stable | [NodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeReadOnlyTrx.java) | Transaction core: one revision, read |
+| `io.sirix.api.NodeTrx` | stable | [NodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeTrx.java) | Transaction core: commit, rollback, revert and conditional writes |
+| `io.sirix.api.PostCommitHook` | expert | [PostCommitHook.java](../bundles/sirix-core/src/main/java/io/sirix/api/PostCommitHook.java) | Extension point: a callback after a commit (JAPI-201) |
+| `io.sirix.api.PreCommitHook` | expert | [PreCommitHook.java](../bundles/sirix-core/src/main/java/io/sirix/api/PreCommitHook.java) | Extension point: a callback before a commit (JAPI-201) |
+| `io.sirix.api.RecordHistoryVisitor` | expert | [RecordHistoryVisitor.java](../bundles/sirix-core/src/main/java/io/sirix/api/RecordHistoryVisitor.java) | Extension point: receives raw records of a history scan |
+| `io.sirix.api.RecordRunVisitor` | expert | [RecordRunVisitor.java](../bundles/sirix-core/src/main/java/io/sirix/api/RecordRunVisitor.java) | Extension point: receives raw records of a history scan by runs |
+| `io.sirix.api.ResourceSession` | stable | [ResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/api/ResourceSession.java) | Transaction and history core: opens transactions on any revision and lists the revisions |
+| `io.sirix.api.RevisionInfo` | stable | [RevisionInfo.java](../bundles/sirix-core/src/main/java/io/sirix/api/RevisionInfo.java) | History core: author, time and message of a revision |
+| `io.sirix.api.SirixAxis` | expert | [SirixAxis.java](../bundles/sirix-core/src/main/java/io/sirix/api/SirixAxis.java) | Extension point: the root of the traversals |
+| `io.sirix.api.StorageEngineReader` | internal | [StorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/api/StorageEngineReader.java) | Page access below the transactions |
+| `io.sirix.api.StorageEngineReader.RecordPageGuard` | internal | [StorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/api/StorageEngineReader.java) | Page access below the transactions |
+| `io.sirix.api.StorageEngineWriter` | internal | [StorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/api/StorageEngineWriter.java) | Page access below the transactions |
+| `io.sirix.api.StorageEngineWriter.WriteSingletonBinder` | internal | [StorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/api/StorageEngineWriter.java) | Page access below the transactions |
+| `io.sirix.api.Transaction` | internal | [Transaction.java](../bundles/sirix-core/src/main/java/io/sirix/api/Transaction.java) | Coordinator without a supported entry point (JAPI-108) |
+| `io.sirix.api.TransactionManager` | internal | [TransactionManager.java](../bundles/sirix-core/src/main/java/io/sirix/api/TransactionManager.java) | Coordinator without a supported entry point (JAPI-108) |
+| `io.sirix.api.WritePrecondition` | stable | [WritePrecondition.java](../bundles/sirix-core/src/main/java/io/sirix/api/WritePrecondition.java) | Transaction core: the precondition of a conditional write (JAPI-111) |
+| `io.sirix.api.WritePrecondition.InsertionSide` | stable | [WritePrecondition.java](../bundles/sirix-core/src/main/java/io/sirix/api/WritePrecondition.java) | Support type of WritePrecondition |
+| `io.sirix.api.WritePrecondition.TargetKind` | stable | [WritePrecondition.java](../bundles/sirix-core/src/main/java/io/sirix/api/WritePrecondition.java) | Support type of WritePrecondition |
+| `io.sirix.api.json.JsonNodeReadOnlyTrx` | stable | [JsonNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/json/JsonNodeReadOnlyTrx.java) | Transaction core: one revision of a JSON resource, read |
+| `io.sirix.api.json.JsonNodeTrx` | stable | [JsonNodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/json/JsonNodeTrx.java) | Transaction core: changes to a JSON resource |
+| `io.sirix.api.json.JsonNodeTrx.CheckParentNode` | internal | [JsonNodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/json/JsonNodeTrx.java) | Option of the internal bulk inserts |
+| `io.sirix.api.json.JsonNodeTrx.Commit` | internal | [JsonNodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/json/JsonNodeTrx.java) | Option of the bulk inserts |
+| `io.sirix.api.json.JsonNodeTrx.LdjsonResult` | internal | [JsonNodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/json/JsonNodeTrx.java) | Result of the bulk insert of JSON lines |
+| `io.sirix.api.json.JsonNodeTrx.SkipRootToken` | internal | [JsonNodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/json/JsonNodeTrx.java) | Option of the internal bulk inserts |
+| `io.sirix.api.json.JsonResourceSession` | stable | [JsonResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/api/json/JsonResourceSession.java) | Transaction core: the session of a JSON resource |
+| `io.sirix.api.visitor.JsonNodeVisitor` | expert | [JsonNodeVisitor.java](../bundles/sirix-core/src/main/java/io/sirix/api/visitor/JsonNodeVisitor.java) | Extension point: a callback per JSON node kind |
+| `io.sirix.api.visitor.NodeVisitor` | expert | [NodeVisitor.java](../bundles/sirix-core/src/main/java/io/sirix/api/visitor/NodeVisitor.java) | Extension point: the root of the visitors |
+| `io.sirix.api.visitor.VisitResult` | expert | [VisitResult.java](../bundles/sirix-core/src/main/java/io/sirix/api/visitor/VisitResult.java) | Support type of the visitors |
+| `io.sirix.api.visitor.VisitResultType` | expert | [VisitResultType.java](../bundles/sirix-core/src/main/java/io/sirix/api/visitor/VisitResultType.java) | Support type of the visitors |
+| `io.sirix.api.visitor.XmlNodeVisitor` | expert | [XmlNodeVisitor.java](../bundles/sirix-core/src/main/java/io/sirix/api/visitor/XmlNodeVisitor.java) | Extension point: a callback per XML node kind |
+| `io.sirix.api.xml.XmlNodeReadOnlyTrx` | stable | [XmlNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/xml/XmlNodeReadOnlyTrx.java) | Transaction core: one revision of an XML resource, read |
+| `io.sirix.api.xml.XmlNodeTrx` | stable | [XmlNodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/xml/XmlNodeTrx.java) | Transaction core: changes to an XML resource |
+| `io.sirix.api.xml.XmlNodeTrx.Commit` | internal | [XmlNodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/xml/XmlNodeTrx.java) | Option of the bulk inserts |
+| `io.sirix.api.xml.XmlResourceSession` | stable | [XmlResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/api/xml/XmlResourceSession.java) | Transaction core: the session of an XML resource |
+| `io.sirix.diff.DiffDepth` | stable | [DiffDepth.java](../bundles/sirix-core/src/main/java/io/sirix/diff/DiffDepth.java) | Support type of DiffObserver |
+| `io.sirix.diff.DiffFactory` | stable | [DiffFactory.java](../bundles/sirix-core/src/main/java/io/sirix/diff/DiffFactory.java) | Diff core: compares two revisions node by node |
+| `io.sirix.diff.DiffFactory.Builder` | stable | [DiffFactory.java](../bundles/sirix-core/src/main/java/io/sirix/diff/DiffFactory.java) | Diff core: the settings of a comparison |
+| `io.sirix.diff.DiffFactory.DiffOptimized` | stable | [DiffFactory.java](../bundles/sirix-core/src/main/java/io/sirix/diff/DiffFactory.java) | Support type of DiffFactory: whether hashes prune the comparison |
+| `io.sirix.diff.DiffFactory.DiffType` | stable | [DiffFactory.java](../bundles/sirix-core/src/main/java/io/sirix/diff/DiffFactory.java) | Support type of DiffFactory: what happened to a node |
+| `io.sirix.diff.DiffObserver` | stable | [DiffObserver.java](../bundles/sirix-core/src/main/java/io/sirix/diff/DiffObserver.java) | Diff core: the callback users implement for a comparison |
+| `io.sirix.exception.SirixException` | stable | [SirixException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixException.java) | Error contract (JAPI-106) |
+| `io.sirix.exception.SirixIOException` | stable | [SirixIOException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixIOException.java) | Error contract (JAPI-106): input or output failed |
+| `io.sirix.exception.SirixPreconditionFailedException` | stable | [SirixPreconditionFailedException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixPreconditionFailedException.java) | Error contract (JAPI-111): a conditional write that was refused |
+| `io.sirix.exception.SirixPreconditionFailedException.Failure` | stable | [SirixPreconditionFailedException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixPreconditionFailedException.java) | Support type of SirixPreconditionFailedException |
+| `io.sirix.exception.SirixRevisionPrunedException` | stable | [SirixRevisionPrunedException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixRevisionPrunedException.java) | Error contract (JAPI-106): a revision that retention removed |
+| `io.sirix.exception.SirixUsageException` | stable | [SirixUsageException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixUsageException.java) | Error contract (JAPI-106): wrong use |
+| `io.sirix.exception.UnsupportedStoreFeatureException` | stable | [UnsupportedStoreFeatureException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/UnsupportedStoreFeatureException.java) | Error contract (JAPI-106): a store that needs an unknown feature |
+| `io.sirix.io.StorageType` | stable | [StorageType.java](../bundles/sirix-core/src/main/java/io/sirix/io/StorageType.java) | Configuration core: the storage backend of a resource |
+| `io.sirix.query.ImplicitRevisionResolver` | internal | [ImplicitRevisionResolver.java](../bundles/sirix-query/src/main/java/io/sirix/query/ImplicitRevisionResolver.java) | How a paged query pins the revisions it does not name (QRY-801) |
+| `io.sirix.query.SirixCompileChain` | stable | [SirixCompileChain.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixCompileChain.java) | Query core: compiles a query against the stores |
+| `io.sirix.query.SirixQueryContext` | stable | [SirixQueryContext.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixQueryContext.java) | Query core: the context a query runs in |
+| `io.sirix.query.SirixQueryContext.CommitStrategy` | stable | [SirixQueryContext.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixQueryContext.java) | Support type of SirixQueryContext |
+| `io.sirix.query.json.BasicJsonDBStore` | stable | [BasicJsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/BasicJsonDBStore.java) | Query core: the JSON store users build |
+| `io.sirix.query.json.BasicJsonDBStore.Builder` | stable | [BasicJsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/BasicJsonDBStore.java) | Query core: the settings of the JSON store |
+| `io.sirix.query.json.JsonDBCollection` | stable | [JsonDBCollection.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBCollection.java) | Query core: one JSON database as a collection |
+| `io.sirix.query.json.JsonDBStore` | stable | [JsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBStore.java) | Query core: the databases a JSON query sees |
+| `io.sirix.query.node.BasicXmlDBStore` | stable | [BasicXmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/BasicXmlDBStore.java) | Query core: the XML store users build |
+| `io.sirix.query.node.BasicXmlDBStore.Builder` | stable | [BasicXmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/BasicXmlDBStore.java) | Query core: the settings of the XML store |
+| `io.sirix.query.node.XmlDBCollection` | stable | [XmlDBCollection.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBCollection.java) | Query core: one XML database as a collection |
+| `io.sirix.query.node.XmlDBStore` | stable | [XmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBStore.java) | Query core: the databases an XML query sees |
+| `io.sirix.service.json.BasicJsonDiff` | stable | [BasicJsonDiff.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/BasicJsonDiff.java) | Diff core: the JsonDiff users create |
+| `io.sirix.settings.VersioningType` | stable | [VersioningType.java](../bundles/sirix-core/src/main/java/io/sirix/settings/VersioningType.java) | Configuration core: the versioning strategy of a resource |
 
-## Declared API signatures (JAPI-101)
+## Declared API signatures (JAPI-115)
 
-Parsed from declarations, grouped by owning type. `enum NAME(args)` records an enum
-constant (arguments document the current declared value); it is signature notation,
-not compilable Java. Bodies and comments are omitted. Nested public/protected types
-are separate owners. Implicit-public interface members are included; private interface
-helpers and anonymous enum-constant implementations are excluded. Record headers carry
-their component list; compiler-generated accessors/constructors and inherited members
-need the planned compiled signature artifact before freeze.
+### io.sirix.access.DatabaseConfiguration
+
+```text
+import io.sirix.access.DatabaseType;
+import io.sirix.exception.SirixIOException;
+import java.nio.file.Path;
+import org.jspecify.annotations.Nullable;
+[stable] public final class DatabaseConfiguration
+[stable] public DatabaseConfiguration(Path);
+[internal] public static final String SEGMENT_ALLOCATION_SIZE_PROPERTY = "sirix.allocator.maxSize";
+[internal] public static DatabaseConfiguration deserialize(Path);
+[undecided] public static DatabaseConfiguration deserializeForTool(Path);
+[stable] public boolean equals(@Nullable Object);
+[internal] public Path getConfigFile();
+[stable] public Path getDatabaseFile();
+[internal] public long getDatabaseId();
+[stable] public String getDatabaseName();
+[stable] public DatabaseType getDatabaseType();
+[internal] public long getMaxResourceID();
+[stable] public long getMaxSegmentAllocationSize();
+[stable] public int hashCode();
+[internal] public static void serialize(DatabaseConfiguration) throws SirixIOException;
+[internal] public DatabaseConfiguration setDatabaseId(long);
+[stable] public DatabaseConfiguration setDatabaseType(DatabaseType);
+[stable] public DatabaseConfiguration setMaxSegmentAllocationSize(long);
+[internal] public DatabaseConfiguration setMaximumResourceID(long);
+[stable] public String toString();
+```
+
+### io.sirix.access.DatabaseConfiguration.DatabasePaths
+
+```text
+import java.nio.file.Path;
+[internal] public enum DatabasePaths
+[internal] enum CONFIG_BINARY
+[internal] enum DATA
+[internal] enum KEY_SELECTOR
+[internal] enum LOCK
+[internal] public static int compareStructure(Path);
+[internal] public Path getFile();
+[internal] public boolean isFolder();
+[internal] public static DatabasePaths valueOf(String);
+[internal] public static DatabasePaths[] values();
+```
+
+### io.sirix.access.DatabaseType
+
+```text
+import io.sirix.access.DatabaseConfiguration;
+import io.sirix.access.User;
+import io.sirix.api.Database;
+import io.sirix.api.NodeReadOnlyTrx;
+import io.sirix.api.NodeTrx;
+import io.sirix.api.ResourceSession;
+import io.sirix.node.SirixDeweyID;
+import io.sirix.node.interfaces.Node;
+import java.util.Optional;
+[stable] public enum DatabaseType
+[stable] enum JSON
+[stable] enum XML
+[internal] public abstract <R extends ResourceSession<? extends NodeReadOnlyTrx, ? extends NodeTrx>> Database<R> createDatabase(DatabaseConfiguration, User);
+[internal] public static Optional<DatabaseType> fromString(String);
+[internal] public abstract Node getDocumentNode(SirixDeweyID);
+[internal] public String getStringType();
+[stable] public static DatabaseType valueOf(String);
+[stable] public static DatabaseType[] values();
+```
+
+### io.sirix.access.Databases
+
+```text
+import io.sirix.access.DatabaseConfiguration;
+import io.sirix.access.DatabaseType;
+import io.sirix.access.User;
+import io.sirix.access.trx.RevisionEpochTracker;
+import io.sirix.api.Database;
+import io.sirix.api.json.JsonResourceSession;
+import io.sirix.api.xml.XmlResourceSession;
+import io.sirix.cache.BufferManager;
+import java.nio.file.Path;
+import org.jspecify.annotations.Nullable;
+[stable] public final class Databases
+[internal] public static final String PROP_PAGE_CACHE = "sirix.cache.page";
+[internal] public static final String PROP_RECORD_PAGE_CACHE = "sirix.cache.recordPage";
+[internal] public static final String PROP_RECORD_PAGE_FRAGMENT_CACHE = "sirix.cache.recordPageFragment";
+[internal] public static final String PROP_REVISION_ROOT_CACHE_ENTRIES = "sirix.cache.revisionRoot.max.entries";
+[internal] public static void clearCachesForDatabase(long);
+[internal] public static void clearCachesForResource(long, long);
+[internal] public static void clearGlobalCaches();
+[stable] public static boolean createJsonDatabase(DatabaseConfiguration);
+[stable] public static boolean createXmlDatabase(DatabaseConfiguration);
+[stable] public static boolean existsDatabase(Path);
+[internal] public static void freeAllocatedMemory();
+[stable] public static DatabaseType getDatabaseType(Path);
+[internal] public static BufferManager getGlobalBufferManager();
+[internal] public static RevisionEpochTracker getGlobalEpochTracker();
+[stable] public static Database<JsonResourceSession> openJsonDatabase(Path);
+[stable] public static Database<JsonResourceSession> openJsonDatabase(Path, User);
+[stable] public static Database<XmlResourceSession> openXmlDatabase(Path);
+[stable] public static Database<XmlResourceSession> openXmlDatabase(Path, User);
+[internal] public static @Nullable BufferManager peekGlobalBufferManager();
+[internal] public static void reinitializeBufferManagerForTesting(long, long);
+[internal] public static void reinitializeBufferManagerForTesting(long, long, long);
+[stable] public static void removeDatabase(Path);
+[undecided] public static void shutdown();
+```
+
+### io.sirix.access.ResourceConfiguration
+
+```text
+import io.sirix.BinaryEncodingVersion;
+import io.sirix.access.ValidTimeConfig;
+import io.sirix.access.trx.node.HashType;
+import io.sirix.exception.SirixIOException;
+import io.sirix.io.HashAlgorithm;
+import io.sirix.io.StorageType;
+import io.sirix.io.bytepipe.ByteHandlerPipeline;
+import io.sirix.node.interfaces.RecordSerializer;
+import io.sirix.settings.RegionCompressionType;
+import io.sirix.settings.StringCompressionType;
+import io.sirix.settings.VersioningType;
+import java.nio.file.Path;
+import java.util.UUID;
+import net.openhft.hashing.LongHashFunction;
+[stable] public final class ResourceConfiguration
+[internal] public static final BinaryEncodingVersion BINARY_ENCODING_VERSION;
+[undecided] public static final HashType DEFAULT_HASH_TYPE;
+[undecided] public static final String HASH_TYPE_PROPERTY = "sirix.hashType";
+[internal] public static final String NODE_HASH_FUNCTION_ID = "XX3";
+[internal] public final boolean areDeweyIDsStored;
+[internal] public final ByteHandlerPipeline byteHandlePipeline;
+[internal] public final int deweyIdSiblingDistance;
+[internal] public final HashAlgorithm hashAlgorithm;
+[internal] public final HashType hashType;
+[internal] public final int maxNumberOfRevisionsToRestore;
+[internal] public final LongHashFunction nodeHashFunction;
+[internal] public final RecordSerializer recordPersister;
+[internal] public final RegionCompressionType regionCompressionType;
+[internal] public final boolean repairBulkInsertHashes;
+[internal] public Path resourcePath;
+[internal] public final UUID resourceUuid;
+[internal] public final boolean saltRecordPages;
+[internal] public final StorageType storageType;
+[internal] public final StringCompressionType stringCompressionType;
+[internal] public final boolean useTextCompression;
+[internal] public final ValidTimeConfig validTimeConfig;
+[internal] public final boolean verifyChecksumsOnRead;
+[internal] public final VersioningType versioningType;
+[internal] public final boolean withPathStatistics;
+[internal] public final boolean withPathSummary;
+[stable] public boolean aggregateKernel();
+[internal] public static String canonicalResourceName(String);
+[stable] public boolean customCommitTimestamps();
+[internal] public static ResourceConfiguration deserialize(Path) throws SirixIOException;
+[undecided] public static ResourceConfiguration deserializeForTool(Path);
+[stable] public boolean equals(Object);
+[internal] public static String formatIncarnationId(long);
+[internal] public BinaryEncodingVersion getBinaryEncodingVersion();
+[internal] public Path getConfigFile();
+[stable] public long getDatabaseId();
+[stable] public long getID();
+[internal] public long getIncarnationId();
+[stable] public String getName();
+[stable] public Path getResource();
+[stable] public StorageType getStorageType();
+[stable] public ValidTimeConfig getValidTimeConfig();
+[stable] public boolean hasDescendantCounts();
+[stable] public boolean hasValidTimeSupport();
+[stable] public int hashCode();
+[stable] public static Builder newBuilder(String);
+[internal] public void publishFreshIncarnationId();
+[internal] public static void publishFreshIncarnationId(Path);
+[stable] public static void publishRequirePreconditions(Path, boolean);
+[stable] public void publishRequirePreconditions(boolean);
+[internal] public static void requireSupportedBinaryEncoding(Path);
+[stable] public boolean requiresPreconditions();
+[internal] public static void serialize(ResourceConfiguration) throws SirixIOException;
+[internal] public ResourceConfiguration setID(long);
+[stable] public boolean storeChildCount();
+[stable] public boolean storeDiffs();
+[stable] public boolean storeNodeHistory();
+[stable] public String toString();
+```
+
+### io.sirix.access.ResourceConfiguration.Builder
+
+```text
+import io.sirix.BinaryEncodingVersion;
+import io.sirix.access.ValidTimeConfig;
+import io.sirix.access.trx.node.HashType;
+import io.sirix.io.HashAlgorithm;
+import io.sirix.io.StorageType;
+import io.sirix.io.bytepipe.ByteHandlerPipeline;
+import io.sirix.node.interfaces.RecordSerializer;
+import io.sirix.settings.RegionCompressionType;
+import io.sirix.settings.StringCompressionType;
+import io.sirix.settings.VersioningType;
+import java.util.UUID;
+[stable] public static final class Builder
+[stable] public Builder(String);
+[internal] public boolean storeDiffs;
+[internal] public Builder binaryEncodingVersion(BinaryEncodingVersion);
+[stable] public ResourceConfiguration build();
+[stable] public Builder buildPathStatistics(boolean);
+[stable] public Builder buildPathSummary(boolean);
+[internal] public Builder byteHandlerPipeline(ByteHandlerPipeline);
+[stable] public Builder customCommitTimestamps(boolean);
+[stable] public Builder descendantCounts(boolean);
+[stable] public Builder deweyIdSiblingDistance(int);
+[stable] public Builder hashAlgorithm(HashAlgorithm);
+[stable] public Builder hashType(HashType);
+[stable] public Builder maxNumberOfRevisionsToRestore(int);
+[internal] public Builder persistenter(RecordSerializer);
+[stable] public Builder regionCompressionType(RegionCompressionType);
+[internal] public Builder repairBulkInsertHashes(boolean);
+[stable] public Builder requirePreconditions(boolean);
+[internal] public Builder resourceUuid(UUID);
+[stable] public Builder saltRecordPages(boolean);
+[stable] public Builder storageType(StorageType);
+[stable] public Builder storeChildCount(boolean);
+[stable] public Builder storeDiffs(boolean);
+[stable] public Builder storeNodeHistory(boolean);
+[stable] public Builder stringCompressionType(StringCompressionType);
+[stable] public String toString();
+[stable] public Builder useConventionalValidTimePaths();
+[stable] public Builder useDeweyIDs(boolean);
+[stable] public Builder useTextCompression(boolean);
+[stable] public Builder validTimeConfig(ValidTimeConfig);
+[stable] public Builder validTimePaths(String, String);
+[stable] public Builder verifyChecksumsOnRead(boolean);
+[stable] public Builder versioningApproach(VersioningType);
+```
+
+### io.sirix.access.ResourceConfiguration.ResourcePaths
+
+```text
+import java.nio.file.Path;
+[internal] public enum ResourcePaths
+[internal] enum CONFIG_BINARY
+[internal] enum DATA
+[internal] enum ENCRYPTION_KEY
+[internal] enum INDEXES
+[internal] enum TRANSACTION_INTENT_LOG
+[internal] enum UPDATE_OPERATIONS
+[internal] public static int compareStructure(Path);
+[internal] public Path getPath();
+[internal] public boolean isFolder();
+[internal] public static ResourcePaths valueOf(String);
+[internal] public static ResourcePaths[] values();
+```
+
+### io.sirix.access.User
+
+```text
+import java.util.UUID;
+[stable] public final class User
+[stable] public User(String, UUID);
+[stable] public boolean equals(Object);
+[stable] public UUID getId();
+[stable] public String getName();
+[stable] public int hashCode();
+[stable] public String toString();
+```
+
+### io.sirix.access.trx.node.AfterCommitState
+
+```text
+[stable] public enum AfterCommitState
+[stable] enum CLOSE
+[stable] enum KEEP_OPEN
+[stable] enum KEEP_OPEN_ASYNC_COMMIT
+[stable] enum KEEP_OPEN_ASYNC_FLUSH
+[stable] public static final int MAX_ASYNC_FLUSH_NODE_COUNT;
+[stable] public static AfterCommitState valueOf(String);
+[stable] public static AfterCommitState[] values();
+```
+
+### io.sirix.access.trx.node.HashType
+
+```text
+[stable] public enum HashType
+[stable] enum NONE
+[stable] enum ROLLING
+[stable] public static HashType fromString(String);
+[stable] public static HashType valueOf(String);
+[stable] public static HashType[] values();
+```
 
 ### io.sirix.api.Axis
 
-Source: [Axis.java](../bundles/sirix-core/src/main/java/io/sirix/api/Axis.java).
-
 ```text
-[expert] public interface Axis extends LongIterable, LongIterator, SirixAxis
-[expert] NodeCursor getCursor();
-[expert] XmlNodeReadOnlyTrx asXmlNodeReadTrx();
-[expert] void foreach(XmlNodeVisitor visitor);
-[expert] long nextNode();
-[expert] void reset(long nodeKey);
-[expert] IncludeSelf includeSelf();
-[expert] long peek();
-[expert] long getStartKey();
-[expert] PathSummaryReader asPathSummary();
-[expert] <T extends NodeReadOnlyTrx & NodeCursor> T getTrx();
+import io.sirix.api.NodeCursor;
+import io.sirix.api.NodeReadOnlyTrx;
+import io.sirix.api.SirixAxis;
+import io.sirix.api.json.JsonNodeReadOnlyTrx;
+import io.sirix.api.visitor.XmlNodeVisitor;
+import io.sirix.api.xml.XmlNodeReadOnlyTrx;
+import io.sirix.axis.IncludeSelf;
+import io.sirix.index.path.summary.PathSummaryReader;
+import it.unimi.dsi.fastutil.longs.LongIterable;
+import it.unimi.dsi.fastutil.longs.LongIterator;
+[expert] public interface Axis extends LongIterable, LongIterator, SirixAxis, AutoCloseable
 [expert] JsonNodeReadOnlyTrx asJsonNodeReadTrx();
+[expert] PathSummaryReader asPathSummary();
+[expert] XmlNodeReadOnlyTrx asXmlNodeReadTrx();
+[undecided] default void close();
+[expert] void foreach(XmlNodeVisitor);
+[expert] NodeCursor getCursor();
+[expert] long getStartKey();
+[expert] <T extends NodeReadOnlyTrx & NodeCursor> T getTrx();
+[expert] IncludeSelf includeSelf();
+[expert] long nextNode();
+[expert] long peek();
+[expert] void reset(long);
 ```
 
 ### io.sirix.api.Builder
-
-Source: [Builder.java](../bundles/sirix-core/src/main/java/io/sirix/api/Builder.java).
 
 ```text
 [stable] public interface Builder<T>
@@ -146,494 +488,557 @@ Source: [Builder.java](../bundles/sirix-core/src/main/java/io/sirix/api/Builder.
 
 ### io.sirix.api.Database
 
-Source: [Database.java](../bundles/sirix-core/src/main/java/io/sirix/api/Database.java).
-
 ```text
+import io.sirix.access.DatabaseConfiguration;
+import io.sirix.access.ResourceConfiguration;
+import io.sirix.api.NodeReadOnlyTrx;
+import io.sirix.api.NodeTrx;
+import io.sirix.api.ResourceReplacement;
+import io.sirix.api.ResourceSession;
+import io.sirix.api.Transaction;
+import java.nio.file.Path;
+import java.util.List;
 [stable] public interface Database<T extends ResourceSession<? extends NodeReadOnlyTrx, ? extends NodeTrx>> extends AutoCloseable
-[stable] boolean isOpen();
-[stable] boolean createResource(ResourceConfiguration config);
-[stable] boolean existsResource(String resourceName);
-[stable] List<Path> listResources();
-[stable] T beginResourceSession(String resourceName);
-[stable] Database<T> removeResource(String resourceName);
-[stable] @Override void close();
-[stable] DatabaseConfiguration getDatabaseConfig();
+[undecided] ResourceReplacement beginResourceReplacement(String);
+[stable] T beginResourceSession(String);
 [internal] Transaction beginTransaction();
-[stable] String getResourceName(long id);
-[stable] long getResourceID(String name);
+[stable] void close();
+[stable] boolean createResource(ResourceConfiguration);
+[stable] boolean existsResource(String);
+[stable] DatabaseConfiguration getDatabaseConfig();
 [stable] String getName();
+[stable] long getResourceID(String);
+[stable] String getResourceName(long);
+[stable] boolean isOpen();
+[stable] List<Path> listResources();
+[stable] Database<T> removeResource(String);
 ```
 
 ### io.sirix.api.Expression
 
-Source: [Expression.java](../bundles/sirix-core/src/main/java/io/sirix/api/Expression.java).
-
 ```text
+import io.sirix.exception.SirixXPathException;
 [internal] @FunctionalInterface public interface Expression
 [internal] void evaluate() throws SirixXPathException;
 ```
 
 ### io.sirix.api.Filter
 
-Source: [Filter.java](../bundles/sirix-core/src/main/java/io/sirix/api/Filter.java).
-
 ```text
 [expert] public interface Filter<R>
 [expert] boolean filter();
 [expert] R getTrx();
-[expert] void setTrx(R rtx);
+[expert] void setTrx(R);
 ```
 
 ### io.sirix.api.ItemList
 
-Source: [ItemList.java](../bundles/sirix-core/src/main/java/io/sirix/api/ItemList.java).
-
 ```text
+import io.sirix.node.interfaces.Node;
 [internal] public interface ItemList<T extends Node>
-[internal] int addItem(final T pNode);
-[internal] T getItem(final long pKey);
+[internal] int addItem(T);
+[internal] T getItem(long);
 [internal] int size();
 ```
 
 ### io.sirix.api.JsonDiff
 
-Source: [JsonDiff.java](../bundles/sirix-core/src/main/java/io/sirix/api/JsonDiff.java).
-
 ```text
+import io.sirix.api.json.JsonResourceSession;
 [stable] public interface JsonDiff
-[stable] String generateDiff(JsonResourceSession resourceSession, int oldRevisionNumber, int newRevisionNumber);
-[stable] String generateDiff(JsonResourceSession resourceSession, int oldRevisionNumber, int newRevisionNumber, long startNodeKey, long maxDepth);
+[stable] String generateDiff(JsonResourceSession, int, int);
+[stable] String generateDiff(JsonResourceSession, int, int, long, long);
 ```
 
 ### io.sirix.api.Movement
 
-Source: [Movement.java](../bundles/sirix-core/src/main/java/io/sirix/api/Movement.java).
-
 ```text
 [stable] public enum Movement
-[stable] enum TOPARENT
 [stable] enum NONE
+[stable] enum TOPARENT
+[stable] public static Movement valueOf(String);
+[stable] public static Movement[] values();
 ```
 
 ### io.sirix.api.NodeCursor
 
-Source: [NodeCursor.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeCursor.java).
-
 ```text
+import io.sirix.node.NodeKind;
+import io.sirix.node.interfaces.immutable.ImmutableNode;
 [stable] public interface NodeCursor extends AutoCloseable
-[stable] boolean moveTo(long key);
-[stable] boolean moveToNextFollowing();
-[stable] boolean moveToDocumentRoot();
-[stable] boolean moveToParent();
-[stable] boolean moveToFirstChild();
-[stable] boolean moveToLastChild();
-[stable] boolean moveToLeftSibling();
-[stable] boolean moveToRightSibling();
-[stable] boolean moveToPrevious();
-[stable] boolean moveToNext();
-[stable] boolean hasNode(long key);
-[stable] boolean hasParent();
+[stable] long getFirstChildKey();
+[stable] NodeKind getFirstChildKind();
+[stable] NodeKind getKind();
+[stable] long getLastChildKey();
+[stable] NodeKind getLastChildKind();
+[stable] long getLeftSiblingKey();
+[stable] NodeKind getLeftSiblingKind();
+[internal] ImmutableNode getNode();
+[stable] long getNodeKey();
+[stable] long getParentKey();
+[stable] NodeKind getParentKind();
+[stable] long getRightSiblingKey();
+[stable] NodeKind getRightSiblingKind();
 [stable] boolean hasFirstChild();
 [stable] boolean hasLastChild();
 [stable] boolean hasLeftSibling();
+[stable] boolean hasNode(long);
+[stable] boolean hasParent();
 [stable] boolean hasRightSibling();
-[stable] long getLeftSiblingKey();
-[stable] long getRightSiblingKey();
-[stable] long getFirstChildKey();
-[stable] long getLastChildKey();
-[stable] long getParentKey();
-[internal] ImmutableNode getNode();
-[stable] long getNodeKey();
-[stable] NodeKind getRightSiblingKind();
-[stable] NodeKind getLeftSiblingKind();
-[stable] NodeKind getFirstChildKind();
-[stable] NodeKind getLastChildKind();
-[stable] NodeKind getParentKind();
-[stable] NodeKind getKind();
+[stable] boolean moveTo(long);
+[stable] boolean moveToDocumentRoot();
+[stable] boolean moveToFirstChild();
+[stable] boolean moveToLastChild();
+[stable] boolean moveToLeftSibling();
+[stable] boolean moveToNext();
+[stable] boolean moveToNextFollowing();
+[stable] boolean moveToParent();
+[stable] boolean moveToPrevious();
+[stable] boolean moveToRightSibling();
 ```
 
 ### io.sirix.api.NodeReadOnlyTrx
 
-Source: [NodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeReadOnlyTrx.java).
-
 ```text
+import io.brackit.query.atomic.QNm;
+import io.sirix.access.User;
+import io.sirix.access.trx.node.CommitCredentials;
+import io.sirix.api.NodeTrx;
+import io.sirix.api.ResourceSession;
+import io.sirix.api.StorageEngineReader;
+import io.sirix.node.NodeKind;
+import io.sirix.node.SirixDeweyID;
+import java.time.Instant;
+import java.util.Optional;
 [stable] public interface NodeReadOnlyTrx extends AutoCloseable
+[stable] void close();
+[stable] long getChildCount();
+[stable] CommitCredentials getCommitCredentials();
+[stable] long getDescendantCount();
+[internal] SirixDeweyID getDeweyID();
+[stable] long getHash();
 [stable] int getId();
+[stable] int getLastModifiedRevisionNumber();
+[stable] long getMaxNodeKey();
+[stable] QNm getName();
+[stable] long getNodeKey();
+[internal] NodeKind getPathKind();
+[internal] long getPathNodeKey();
+[stable] int getPreviousRevisionNumber();
+[stable] ResourceSession<? extends NodeReadOnlyTrx, ? extends NodeTrx> getResourceSession();
 [stable] int getRevisionNumber();
 [stable] Instant getRevisionTimestamp();
-[stable] long getMaxNodeKey();
-[stable] @Override void close();
-[stable] long getNodeKey();
-[stable] ResourceSession<? extends NodeReadOnlyTrx, ? extends NodeTrx> getResourceSession();
-[stable] CommitCredentials getCommitCredentials();
-[stable] boolean moveTo(long key);
 [internal] StorageEngineReader getStorageEngineReader();
-[internal] long getPathNodeKey();
-[internal] int keyForName(String name);
-[internal] String nameForKey(int key);
-[stable] long getDescendantCount();
-[stable] long getChildCount();
-[internal] NodeKind getPathKind();
-[stable] boolean isDocumentRoot();
-[stable] boolean isClosed();
-[stable] QNm getName();
-[stable] boolean hasChildren();
-[stable] long getHash();
+[stable] Optional<User> getUser();
 [stable] String getValue();
 [stable] default byte[] getValueBytes();
-[stable] default boolean valueEquals(final byte[] expected);
-[stable] Optional<User> getUser();
+[stable] boolean hasChildren();
+[stable] boolean isClosed();
+[stable] boolean isDocumentRoot();
+[internal] int keyForName(String);
+[stable] boolean moveTo(long);
+[internal] String nameForKey(int);
 [internal] boolean storeDeweyIDs();
-[internal] SirixDeweyID getDeweyID();
-[stable] int getPreviousRevisionNumber();
-[stable] int getLastModifiedRevisionNumber();
+[stable] default boolean valueEquals(byte[]);
 ```
 
 ### io.sirix.api.NodeTrx
 
-Source: [NodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeTrx.java).
-
 ```text
+import io.sirix.access.User;
+import io.sirix.api.NodeReadOnlyTrx;
+import io.sirix.api.PostCommitHook;
+import io.sirix.api.PreCommitHook;
+import io.sirix.api.StorageEngineWriter;
+import io.sirix.api.WritePrecondition;
+import io.sirix.index.path.summary.PathSummaryReader;
+import java.time.Instant;
+import java.util.Optional;
+import org.jspecify.annotations.Nullable;
 [stable] public interface NodeTrx extends NodeReadOnlyTrx
-[stable] default NodeTrx commit();
-[stable] default NodeTrx commit(@Nullable String commitMessage);
-[stable] NodeTrx commit(@Nullable String commitMessage, @Nullable Instant commitTimeStamp);
-[stable] NodeTrx rollback();
-[internal] void markRollbackOnly(Throwable cause);
-[stable] NodeTrx revertTo(int revision);
-[stable] void checkPrecondition(WritePrecondition precondition);
-[expert] NodeTrx addPreCommitHook(PreCommitHook hook);
-[expert] NodeTrx addPostCommitHook(PostCommitHook hook);
-[expert] default void runLocked(Runnable work);
+[expert] NodeTrx addPostCommitHook(PostCommitHook);
+[expert] NodeTrx addPreCommitHook(PreCommitHook);
 [expert] void awaitPendingAsyncCommit();
+[stable] void checkPrecondition(WritePrecondition);
+[stable] void close();
+[stable] default NodeTrx commit();
+[stable] default NodeTrx commit(@Nullable String);
+[stable] NodeTrx commit(@Nullable String, @Nullable Instant);
 [internal] long getMutationSequence();
-[internal] default long getStructuralMutationSequence();
-[stable] NodeTrx truncateTo(int revision);
 [internal] PathSummaryReader getPathSummary();
-[stable] @Override void close();
 [internal] StorageEngineWriter getStorageEngineWriter();
+[internal] default long getStructuralMutationSequence();
 [stable] Optional<User> getUserOfRevisionToRepresent();
+[internal] void markRollbackOnly(Throwable);
 [stable] NodeTrx remove();
+[stable] NodeTrx revertTo(int);
+[stable] NodeTrx rollback();
+[expert] default void runLocked(Runnable);
+[stable] NodeTrx truncateTo(int);
 ```
 
 ### io.sirix.api.PostCommitHook
 
-Source: [PostCommitHook.java](../bundles/sirix-core/src/main/java/io/sirix/api/PostCommitHook.java).
-
 ```text
+import io.sirix.api.NodeReadOnlyTrx;
 [expert] @FunctionalInterface public interface PostCommitHook
-[expert] void postCommit(NodeReadOnlyTrx rtx);
+[expert] void postCommit(NodeReadOnlyTrx);
 ```
 
 ### io.sirix.api.PreCommitHook
 
-Source: [PreCommitHook.java](../bundles/sirix-core/src/main/java/io/sirix/api/PreCommitHook.java).
-
 ```text
+import io.sirix.api.NodeReadOnlyTrx;
 [expert] @FunctionalInterface public interface PreCommitHook
-[expert] void preCommit(NodeReadOnlyTrx rtx);
+[expert] void preCommit(NodeReadOnlyTrx);
 ```
 
 ### io.sirix.api.RecordHistoryVisitor
 
-Source: [RecordHistoryVisitor.java](../bundles/sirix-core/src/main/java/io/sirix/api/RecordHistoryVisitor.java).
-
 ```text
+import io.sirix.node.interfaces.DataRecord;
 [expert] @FunctionalInterface public interface RecordHistoryVisitor
-[expert] void visit(int revision, DataRecord record);
+[expert] void visit(int, DataRecord);
 ```
 
 ### io.sirix.api.RecordRunVisitor
 
-Source: [RecordRunVisitor.java](../bundles/sirix-core/src/main/java/io/sirix/api/RecordRunVisitor.java).
-
 ```text
+import io.sirix.node.interfaces.DataRecord;
 [expert] @FunctionalInterface public interface RecordRunVisitor
-[expert] void visit(int fromRevision, int toRevision, DataRecord record);
+[expert] void visit(int, int, DataRecord);
 ```
 
 ### io.sirix.api.ResourceSession
 
-Source: [ResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/api/ResourceSession.java).
-
 ```text
+import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.User;
+import io.sirix.access.trx.node.AfterCommitState;
+import io.sirix.access.trx.node.IndexController;
+import io.sirix.api.NodeCursor;
+import io.sirix.api.NodeReadOnlyTrx;
+import io.sirix.api.NodeTrx;
+import io.sirix.api.RecordHistoryVisitor;
+import io.sirix.api.RecordRunVisitor;
+import io.sirix.api.RevisionInfo;
+import io.sirix.api.StorageEngineReader;
+import io.sirix.api.StorageEngineWriter;
+import io.sirix.index.interval.ValidTimeReadCache;
+import io.sirix.index.path.summary.PathSummaryReader;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.TimeUnit;
+import org.jspecify.annotations.Nullable;
 [stable] public interface ResourceSession<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & NodeCursor> extends AutoCloseable
-[internal] default @Nullable StorageEngineReader openDerivedIndexReader(final StorageEngineReader source);
-[internal] default @Nullable ValidTimeReadCache getValidTimeReadCache();
-[stable] Path getResourcePath();
-[stable] List<RevisionInfo> getHistory();
-[stable] List<RevisionInfo> getHistory(int revisions);
-[stable] List<RevisionInfo> getHistory(int fromRevision, int toRevision);
-[stable] long[] getHistoryTimestampsMicros();
-[stable] long[] getHistoryTimestampsMicros(int fromRevision, int toRevision);
-[stable] int[] getRecordChangeRevisions(long nodeKey);
-[expert] void scanRecordHistory(long nodeKey, RecordHistoryVisitor visitor);
-[expert] void scanValueRuns(long nodeKey, RecordRunVisitor visitor);
-[stable] Optional<W> getNodeTrx();
 [internal] int activeTrxCount();
-[internal] default StorageEngineReader beginStorageEngineReader();
-[internal] StorageEngineReader beginStorageEngineReader(int revision);
-[internal] default StorageEngineWriter beginStorageEngineWriter();
 [stable] default R beginNodeReadOnlyTrx();
-[internal] StorageEngineWriter beginStorageEngineWriter(int revision);
-[stable] R beginNodeReadOnlyTrx(int revision);
-[stable] R beginNodeReadOnlyTrx(Instant pointInTime);
-[stable] W beginNodeTrx(AfterCommitState afterCommitState);
-[stable] W beginNodeTrx(int maxNodes, AfterCommitState afterCommitState);
-[stable] W beginNodeTrx(int maxTime, TimeUnit timeUnit, AfterCommitState afterCommitState);
-[stable] W beginNodeTrx(int maxNodes, int maxTime, TimeUnit timeUnit, AfterCommitState afterCommitState);
+[stable] R beginNodeReadOnlyTrx(Instant);
+[stable] R beginNodeReadOnlyTrx(int);
 [stable] W beginNodeTrx();
-[stable] W beginNodeTrx(int maxNodes);
-[stable] W beginNodeTrx(int maxTime, TimeUnit timeUnit);
-[stable] W beginNodeTrx(int maxNodeCount, int maxTime, TimeUnit timeUnit);
-[internal] PathSummaryReader openPathSummary(int revision);
-[internal] default PathSummaryReader openPathSummary();
-[stable] int getRevisionNumber(Instant pointInTime);
-[stable] int getRevisionNumber(Instant pointInTime, int revisionCeiling);
-[stable] @Override void close();
-[stable] boolean isClosed();
+[stable] W beginNodeTrx(AfterCommitState);
+[stable] W beginNodeTrx(int);
+[stable] W beginNodeTrx(int, AfterCommitState);
+[stable] W beginNodeTrx(int, TimeUnit);
+[stable] W beginNodeTrx(int, TimeUnit, AfterCommitState);
+[stable] W beginNodeTrx(int, int, TimeUnit);
+[stable] W beginNodeTrx(int, int, TimeUnit, AfterCommitState);
+[internal] default StorageEngineReader beginStorageEngineReader();
+[internal] StorageEngineReader beginStorageEngineReader(int);
+[internal] default StorageEngineWriter beginStorageEngineWriter();
+[internal] StorageEngineWriter beginStorageEngineWriter(int);
+[stable] void close();
+[internal] void closeSharedReadOnlyTrxs(int);
+[stable] List<RevisionInfo> getHistory();
+[stable] List<RevisionInfo> getHistory(int);
+[stable] List<RevisionInfo> getHistory(int, int);
+[stable] long[] getHistoryTimestampsMicros();
+[stable] long[] getHistoryTimestampsMicros(int, int);
 [stable] int getMostRecentRevisionNumber();
+[internal] Optional<R> getNodeReadTrxByTrxId(Integer);
+[stable] Optional<W> getNodeTrx();
+[internal] R getOrCreateSharedReadOnlyTrx(int);
+[stable] int[] getRecordChangeRevisions(long);
 [stable] ResourceConfiguration getResourceConfig();
-[internal] <C extends IndexController<R, W>> C getRtxIndexController(int revision);
-[internal] <C extends IndexController<R, W>> C getWtxIndexController(int revision);
-[internal] Optional<R> getNodeReadTrxByTrxId(Integer ID);
-[internal] boolean hasRunningNodeWriteTrx();
+[stable] Path getResourcePath();
+[stable] int getRevisionNumber(Instant);
+[stable] int getRevisionNumber(Instant, int);
+[internal] <C extends IndexController<R, W>> C getRtxIndexController(int);
 [stable] Optional<User> getUser();
-[internal] R getOrCreateSharedReadOnlyTrx(int revision);
-[internal] void closeSharedReadOnlyTrxs(int revision);
+[internal] default @Nullable ValidTimeReadCache getValidTimeReadCache();
+[internal] <C extends IndexController<R, W>> C getWtxIndexController(int);
+[internal] boolean hasRunningNodeWriteTrx();
+[stable] boolean isClosed();
+[internal] default @Nullable StorageEngineReader openDerivedIndexReader(StorageEngineReader);
+[internal] default PathSummaryReader openPathSummary();
+[internal] PathSummaryReader openPathSummary(int);
+[expert] void scanRecordHistory(long, RecordHistoryVisitor);
+[expert] void scanValueRuns(long, RecordRunVisitor);
 ```
 
 ### io.sirix.api.RevisionInfo
 
-Source: [RevisionInfo.java](../bundles/sirix-core/src/main/java/io/sirix/api/RevisionInfo.java).
-
 ```text
+import io.sirix.access.User;
+import java.time.Instant;
+import java.util.Optional;
 [stable] public final class RevisionInfo
-[stable] public RevisionInfo(final User user, final int revision, final Instant revisionTimestamp, final String commitMessage);
-[stable] public User getUser();
+[stable] public RevisionInfo(User, int, Instant, String);
+[stable] public boolean equals(Object);
+[stable] public Optional<String> getCommitMessage();
 [stable] public int getRevision();
 [stable] public Instant getRevisionTimestamp();
-[stable] public Optional<String> getCommitMessage();
-[stable] @Override public int hashCode();
-[stable] @Override public boolean equals(final Object other);
-[stable] @Override public String toString();
+[stable] public User getUser();
+[stable] public int hashCode();
+[stable] public String toString();
 ```
 
 ### io.sirix.api.SirixAxis
 
-Source: [SirixAxis.java](../bundles/sirix-core/src/main/java/io/sirix/api/SirixAxis.java).
-
 ```text
 [expert] public interface SirixAxis
-
 ```
 
 ### io.sirix.api.StorageEngineReader
 
-Source: [StorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/api/StorageEngineReader.java).
-
 ```text
+import io.sirix.access.trx.node.CommitCredentials;
+import io.sirix.access.trx.page.NodeStorageEngineReader;
+import io.sirix.api.NodeReadOnlyTrx;
+import io.sirix.api.NodeTrx;
+import io.sirix.api.ResourceSession;
+import io.sirix.cache.BufferManager;
+import io.sirix.cache.IndexLogKey;
+import io.sirix.index.IndexType;
+import io.sirix.index.hot.cache.HOTMiniPageCache;
+import io.sirix.index.hot.page.HOTLeafEntry;
+import io.sirix.index.hot.page.HOTLeafPage;
+import io.sirix.index.hot.reader.HOTReadIntent;
+import io.sirix.io.Reader;
+import io.sirix.node.NodeKind;
+import io.sirix.node.interfaces.DataRecord;
+import io.sirix.page.CASPage;
+import io.sirix.page.ChangeLogIndexPage;
+import io.sirix.page.DeweyIDPage;
+import io.sirix.page.IndirectPage;
+import io.sirix.page.KeyValueLeafPage;
+import io.sirix.page.NamePage;
+import io.sirix.page.OverflowPage;
+import io.sirix.page.PageReference;
+import io.sirix.page.PathPage;
+import io.sirix.page.PathSummaryPage;
+import io.sirix.page.ProjectionIndexPage;
+import io.sirix.page.RegionsOnlyPage;
+import io.sirix.page.RevisionRootPage;
+import io.sirix.page.TemporalAggregateIndexPage;
+import io.sirix.page.UberPage;
+import io.sirix.page.ValidTimeIndexPage;
+import io.sirix.page.VectorPage;
+import io.sirix.page.interfaces.KeyValuePage;
+import io.sirix.page.interfaces.Page;
+import java.util.List;
+import org.jspecify.annotations.Nullable;
 [internal] public interface StorageEngineReader extends AutoCloseable
-[internal] default @Nullable DataRecord cachedProjectionDictionaryRecord(final long key);
-[internal] default void cacheProjectionDictionaryRecord(final long key, final DataRecord record);
-[internal] default void evictProjectionDictionaryRecord(final long key);
-[internal] BufferManager getBufferManager();
-[internal] UberPage getUberPage();
-[internal] ResourceSession<? extends NodeReadOnlyTrx, ? extends NodeTrx> getResourceSession();
-[internal] boolean hasTrxIntentLog();
-[internal] StorageEngineReader getTransactionView();
-[internal] default @Nullable StorageEngineReader getDerivedIndexReader();
-[internal] RecordPageGuard preserveRecordPageGuard();
-[internal] int getTrxId();
-[internal] long getDatabaseId();
-[internal] long getResourceId();
-[internal] CommitCredentials getCommitCredentials();
-[internal] <V extends DataRecord> V getRecord(long key, IndexType indexType, int index);
-[internal] default void ensureFsstSymbolTable(KeyValueLeafPage page);
+[internal] default void cacheProjectionDictionaryRecord(long, DataRecord);
+[internal] default @Nullable DataRecord cachedProjectionDictionaryRecord(long);
+[internal] void close();
+[internal] IndirectPage dereferenceIndirectPageReference(PageReference);
+[internal] default void ensureFsstSymbolTable(KeyValueLeafPage);
+[internal] default void evictProjectionDictionaryRecord(long);
+[internal] default byte @Nullable [] fsstSymbolTable(long);
 [internal] RevisionRootPage getActualRevisionRootPage();
-[internal] String getName(int nameKey, NodeKind recordKind);
-[internal] int getNameCount(int nameKey, NodeKind recordKind);
-[internal] byte[] getRawName(int nameKey, NodeKind recordKind);
-[internal] @Override void close();
-[internal] NodeStorageEngineReader.PageReferenceToPage getRecordPage(IndexLogKey indexLogKey);
-[internal] default @Nullable RegionsOnlyPage getRecordPageRegionsOnly(IndexLogKey indexLogKey, int regionKindMask, int regionDeferMask);
-[internal] default RegionsOnlyPage @Nullable [] getRecordPageFragmentRegions(IndexLogKey indexLogKey, int regionKindMask);
-[internal] default byte @Nullable [] fsstSymbolTable(long id);
-[internal] boolean isClosed();
-[internal] int getRevisionNumber();
-[internal] static int recordPageOffset(long key);
-[internal] long pageKey(long recordKey, IndexType indexType);
-[internal] NamePage getNamePage(RevisionRootPage revisionRoot);
-[internal] PathPage getPathPage(RevisionRootPage revisionRoot);
-[internal] CASPage getCASPage(RevisionRootPage revisionRoot);
-[internal] PathSummaryPage getPathSummaryPage(RevisionRootPage revisionRoot);
-[internal] DeweyIDPage getDeweyIDPage(RevisionRootPage revisionRoot);
-[internal] VectorPage getVectorPage(RevisionRootPage revisionRoot);
-[internal] ProjectionIndexPage getProjectionIndexPage(RevisionRootPage revisionRoot);
-[internal] ValidTimeIndexPage getValidTimeIndexPage(RevisionRootPage revisionRoot);
-[internal] TemporalAggregateIndexPage getTemporalAggregateIndexPage(RevisionRootPage revisionRoot);
-[internal] ChangeLogIndexPage getChangeLogIndexPage(RevisionRootPage revisionRoot);
-[internal] @Nullable PageReference getReferenceToLeafOfSubtree(PageReference startReference, long pageKey, int indexNumber, IndexType indexType, RevisionRootPage revisionRootPage);
+[internal] BufferManager getBufferManager();
+[internal] CASPage getCASPage(RevisionRootPage);
+[internal] ChangeLogIndexPage getChangeLogIndexPage(RevisionRootPage);
+[internal] CommitCredentials getCommitCredentials();
+[internal] int getCurrentMaxIndirectPageTreeLevel(IndexType, int, RevisionRootPage);
+[internal] long getDatabaseId();
+[internal] default @Nullable StorageEngineReader getDerivedIndexReader();
+[internal] DeweyIDPage getDeweyIDPage(RevisionRootPage);
+[internal] HOTLeafPage getHOTLeafPage(IndexType, int);
+[internal] @Nullable PageReference getLeafPageReference(long, int, IndexType);
+[internal] String getName(int, NodeKind);
+[internal] int getNameCount(int, NodeKind);
+[internal] NamePage getNamePage(RevisionRootPage);
+[internal] PathPage getPathPage(RevisionRootPage);
+[internal] PathSummaryPage getPathSummaryPage(RevisionRootPage);
+[internal] ProjectionIndexPage getProjectionIndexPage(RevisionRootPage);
+[internal] byte[] getRawName(int, NodeKind);
 [internal] Reader getReader();
-[internal] IndirectPage dereferenceIndirectPageReference(PageReference indirectPageReference);
-[internal] RevisionRootPage loadRevRoot(int lastCommitedRev);
-[internal] int getCurrentMaxIndirectPageTreeLevel(IndexType indexType, int index, RevisionRootPage revisionRootPage);
-[internal] DataRecord getValue(KeyValuePage<? extends DataRecord> page, long nodeKey);
-[internal] HOTLeafPage getHOTLeafPage(IndexType indexType, int indexNumber);
-[internal] @Nullable Page loadHOTPage(PageReference reference);
-[internal] @Nullable Page loadHOTPageAndGuard(PageReference reference);
-[internal] default @Nullable HOTLeafEntry readHOTProjectionEntry(final PageReference reference, final byte[] key, final long sideReferenceKey);
-[internal] default @Nullable HOTLeafEntry readHOTProjectionEntry(final PageReference reference, final byte[] key, final long sideReferenceKey, final HOTReadIntent intent);
-[internal] default @Nullable HOTLeafEntry readHOTProjectionEntry(final PageReference reference, final byte[] key, final long sideReferenceKey, final HOTReadIntent intent, final @Nullable ReadScope scope);
-[internal] List<HOTLeafPage> loadHOTLeafFragments(PageReference chainRef);
-[internal] void releaseHOTLeafFragments(List<HOTLeafPage> fragments, @Nullable HOTLeafPage keepOpen);
-[internal] default @Nullable OverflowPage readSideOverflowPage(PageReference reference);
-[internal] default OverflowPage @Nullable [] readSideOverflowPageBatch(long[] offsets);
-[internal] @Nullable PageReference getLeafPageReference(long recordPageKey, int indexNumber, IndexType indexType);
-[internal] default void prefetchRecordPages(final long[] recordPageKeys, final int count, final IndexType indexType);
+[internal] <V extends DataRecord> V getRecord(long, IndexType, int);
+[internal] NodeStorageEngineReader.PageReferenceToPage getRecordPage(IndexLogKey);
+[internal] default RegionsOnlyPage @Nullable [] getRecordPageFragmentRegions(IndexLogKey, int);
+[internal] default @Nullable RegionsOnlyPage getRecordPageRegionsOnly(IndexLogKey, int, int);
+[internal] @Nullable PageReference getReferenceToLeafOfSubtree(PageReference, long, int, IndexType, RevisionRootPage);
+[internal] long getResourceId();
+[internal] ResourceSession<? extends NodeReadOnlyTrx, ? extends NodeTrx> getResourceSession();
+[internal] int getRevisionNumber();
+[internal] TemporalAggregateIndexPage getTemporalAggregateIndexPage(RevisionRootPage);
+[internal] StorageEngineReader getTransactionView();
+[internal] int getTrxId();
+[internal] UberPage getUberPage();
+[internal] ValidTimeIndexPage getValidTimeIndexPage(RevisionRootPage);
+[internal] DataRecord getValue(KeyValuePage<? extends DataRecord>, long);
+[internal] VectorPage getVectorPage(RevisionRootPage);
+[internal] boolean hasTrxIntentLog();
+[internal] boolean isClosed();
+[internal] List<HOTLeafPage> loadHOTLeafFragments(PageReference);
+[internal] @Nullable Page loadHOTPage(PageReference);
+[internal] @Nullable Page loadHOTPageAndGuard(PageReference);
+[internal] RevisionRootPage loadRevRoot(int);
+[internal] long pageKey(long, IndexType);
+[internal] default void prefetchPageSpans(PageReference[], int);
+[internal] default void prefetchRecordPages(long[], int, IndexType);
+[internal] RecordPageGuard preserveRecordPageGuard();
+[internal] default @Nullable HOTLeafEntry readHOTProjectionEntry(PageReference, byte[], long);
+[internal] default @Nullable HOTLeafEntry readHOTProjectionEntry(PageReference, byte[], long, HOTReadIntent);
+[internal] default @Nullable HOTLeafEntry readHOTProjectionEntry(PageReference, byte[], long, HOTReadIntent, @Nullable HOTMiniPageCache.ReadScope);
+[internal] default @Nullable OverflowPage readSideOverflowPage(PageReference);
+[internal] default OverflowPage @Nullable [] readSideOverflowPageBatch(long[]);
+[internal] static int recordPageOffset(long);
 [internal] default int recordPagePrefetchBatch();
-[internal] default void prefetchPageSpans(final PageReference[] references, final int count);
+[internal] void releaseHOTLeafFragments(List<HOTLeafPage>, @Nullable HOTLeafPage);
 ```
 
 ### io.sirix.api.StorageEngineReader.RecordPageGuard
 
-Source: [StorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/api/StorageEngineReader.java).
-
 ```text
-[internal] interface RecordPageGuard extends AutoCloseable
-[internal] @Override void close();
+[internal] public interface RecordPageGuard extends AutoCloseable
+[internal] void close();
 ```
 
 ### io.sirix.api.StorageEngineWriter
 
-Source: [StorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/api/StorageEngineWriter.java).
-
 ```text
+import io.sirix.api.StorageEngineReader;
+import io.sirix.cache.PageContainer;
+import io.sirix.cache.PageGuard;
+import io.sirix.cache.TransactionIntentLog;
+import io.sirix.index.IndexType;
+import io.sirix.node.BytesOut;
+import io.sirix.node.NodeKind;
+import io.sirix.node.interfaces.DataRecord;
+import io.sirix.page.KeyValueLeafPage;
+import io.sirix.page.PageReference;
+import io.sirix.page.UberPage;
+import io.sirix.page.interfaces.Page;
+import io.sirix.page.pax.GlobalStringDictionaries;
+import java.time.Instant;
+import java.util.function.LongConsumer;
+import java.util.function.LongFunction;
+import org.jspecify.annotations.Nullable;
 [internal] public interface StorageEngineWriter extends StorageEngineReader
-[internal] BytesOut<?> newBufferedBytesInstance();
-[internal] StorageEngineWriter truncateTo(int revision);
-[internal] StorageEngineWriter appendLogRecord(PageReference reference, PageContainer page);
-[internal] <V extends DataRecord> V createRecord(V record, IndexType indexType, int index);
-[internal] <V extends DataRecord> V prepareRecordForModification(long key, IndexType indexType, int index);
-[internal] @SuppressWarnings("unchecked") default <V extends DataRecord> V prepareRecordForModificationDocument(final long key);
-[internal] void persistRecord(DataRecord record, IndexType indexType, int index);
-[internal] default byte[] encodeStringValueForInsert(KeyValueLeafPage page, byte[] value, int off, int len);
-[internal] default void addNameCount(int key, int delta, NodeKind nodeKind);
-[internal] default void adoptDocumentLeafPage(KeyValueLeafPage page);
-[internal] default void installDocumentStringDictionaries(@Nullable GlobalStringDictionaries dictionaries);
-[internal] default void installDocumentStringDictionaryFactory(@Nullable LongFunction<GlobalStringDictionaries> factory);
-[internal] default void installDocumentPageEncodedListener(@Nullable LongConsumer listener);
-[internal] default void installEncodePassCompleteListener(@Nullable Runnable listener);
-[internal] default void installLiveDocumentStringReadView(@Nullable GlobalStringDictionaries live);
-[internal] default void stageOverflowCarriersOfLiveLeaf(KeyValueLeafPage page);
-[internal] default KeyValueLeafPage prepareDocumentLeafForBlit(long recordPageKey);
-[internal] void removeRecord(long key, IndexType indexType, int index);
-[internal] int createNameKey(String name, NodeKind kind);
-[internal] int keyForName(String name, NodeKind kind);
-[internal] default UberPage commit();
-[internal] default UberPage commit(@Nullable String commitMessage);
-[internal] default UberPage commit(@Nullable String commitMessage, @Nullable Instant commitTimeStamp);
-[internal] default UberPage commit(@Nullable String commitMessage, @Nullable Instant commitTimeStamp, boolean isAutoCommitting);
-[internal] UberPage commit(@Nullable String commitMessage, @Nullable Instant commitTimeStamp, boolean isAutoCommitting, boolean isIntermediateCommit);
-[internal] void commit(PageReference reference);
-[internal] default boolean stageUncommittedOverflowPage(final PageReference reference);
-[internal] default boolean stageUncommittedOverflowPage(final PageReference reference, final long localityGroup);
-[internal] PageContainer dereferenceRecordPageForModification(PageReference reference);
-[internal] default void setWriteSingletonBinder(final WriteSingletonBinder binder);
-[internal] void markTransactionRollbackOnly(Throwable cause);
-[internal] void assertTransactionWritable();
-[internal] <P extends Page> P prepareSecondaryIndexPage(IndexType indexType);
+[internal] PageGuard acquireGuardForNode(long);
+[internal] default void addNameCount(int, int, NodeKind);
+[internal] default void adoptDocumentLeafPage(KeyValueLeafPage);
 [internal] default void allocateForDocumentCreation();
-[internal] default KeyValueLeafPage getAllocKvl();
-[internal] default int getAllocSlotOffset();
-[internal] default long getAllocNodeKey();
+[internal] StorageEngineWriter appendLogRecord(PageReference, PageContainer);
+[internal] void assertTransactionWritable();
 [internal] default void asyncFlush();
-[internal] default void setStorageEpochSpilling(final boolean enabled);
 [internal] default void asyncFlushStorageEpoch();
-[internal] default void captureRecordForDeferredRead(final long recordRootKey);
-[internal] default boolean isAsyncFlushLogBoundaryReached();
-[internal] default boolean isStorageEpochLogBoundaryReached();
-[internal] default void recordAsyncFlushForegroundNanos(final long elapsedNanos);
-[internal] default UberPage commitWritePages(@Nullable String commitMessage, @Nullable Instant commitTimeStamp, boolean isIntermediateCommit);
-[internal] default void hardenCommit(UberPage uberPage, boolean isIntermediateCommit);
 [internal] default void awaitPendingAsyncFlush();
-[internal] StorageEngineReader getStorageEngineReader();
-[internal] UberPage rollback();
-[internal] PageContainer getLogRecord(PageReference reference);
+[internal] default void captureRecordForDeferredRead(long);
+[internal] default UberPage commit();
+[internal] void commit(PageReference);
+[internal] default UberPage commit(@Nullable String);
+[internal] default UberPage commit(@Nullable String, @Nullable Instant);
+[internal] default UberPage commit(@Nullable String, @Nullable Instant, boolean);
+[internal] UberPage commit(@Nullable String, @Nullable Instant, boolean, boolean);
+[internal] default UberPage commitWritePages(@Nullable String, @Nullable Instant, boolean);
+[internal] int createNameKey(String, NodeKind);
+[internal] <V extends DataRecord> V createRecord(V, IndexType, int);
+[internal] PageContainer dereferenceRecordPageForModification(PageReference);
+[internal] default byte[] encodeStringValueForInsert(KeyValueLeafPage, byte[], int, int);
+[internal] default KeyValueLeafPage getAllocKvl();
+[internal] default long getAllocNodeKey();
+[internal] default int getAllocSlotOffset();
+[internal] default @Nullable DataRecord getDetachedRecordForRead(KeyValueLeafPage, long);
 [internal] TransactionIntentLog getLog();
+[internal] PageContainer getLogRecord(PageReference);
+[internal] default @Nullable KeyValueLeafPage getModifiedPageForRead(long, IndexType, int);
 [internal] int getRevisionToRepresent();
-[internal] PageGuard acquireGuardForNode(long nodeKey);
-[internal] default @Nullable KeyValueLeafPage getModifiedPageForRead(long recordPageKey, IndexType indexType, int index);
-[internal] default boolean isReadOnlyPageForRead(KeyValueLeafPage page);
-[internal] default @Nullable DataRecord getDetachedRecordForRead(KeyValueLeafPage page, long recordKey);
-[internal] default void releasePageForRead(@Nullable KeyValueLeafPage page);
+[internal] StorageEngineReader getStorageEngineReader();
+[internal] default void hardenCommit(UberPage, boolean);
+[internal] default void installDocumentPageEncodedListener(@Nullable LongConsumer);
+[internal] default void installDocumentStringDictionaries(@Nullable GlobalStringDictionaries);
+[internal] default void installDocumentStringDictionaryFactory(@Nullable LongFunction<GlobalStringDictionaries>);
+[internal] default void installEncodePassCompleteListener(@Nullable Runnable);
+[internal] default void installLiveDocumentStringReadView(@Nullable GlobalStringDictionaries);
+[internal] default boolean isAsyncFlushLogBoundaryReached();
+[internal] default boolean isReadOnlyPageForRead(KeyValueLeafPage);
+[internal] default boolean isStorageEpochLogBoundaryReached();
+[internal] int keyForName(String, NodeKind);
+[internal] void markTransactionRollbackOnly(Throwable);
+[internal] BytesOut<?> newBufferedBytesInstance();
+[internal] void persistRecord(DataRecord, IndexType, int);
+[internal] default @Nullable Throwable postCommitCleanupFailure();
+[internal] default KeyValueLeafPage prepareDocumentLeafForBlit(long);
+[internal] <V extends DataRecord> V prepareRecordForModification(long, IndexType, int);
+[internal] default <V extends DataRecord> V prepareRecordForModificationDocument(long);
+[internal] <P extends Page> P prepareSecondaryIndexPage(IndexType);
+[internal] default void recordAsyncFlushForegroundNanos(long);
+[internal] default void releasePageForRead(@Nullable KeyValueLeafPage);
+[internal] void removeRecord(long, IndexType, int);
+[internal] UberPage rollback();
+[internal] default void setStorageEpochSpilling(boolean);
+[internal] default void setWriteSingletonBinder(WriteSingletonBinder);
+[internal] default void stageOverflowCarriersOfLiveLeaf(KeyValueLeafPage);
+[internal] default boolean stageUncommittedOverflowPage(PageReference);
+[internal] default boolean stageUncommittedOverflowPage(PageReference, long);
+[internal] StorageEngineWriter truncateTo(int);
 ```
 
 ### io.sirix.api.StorageEngineWriter.WriteSingletonBinder
 
-Source: [StorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/api/StorageEngineWriter.java).
-
 ```text
-[internal] @FunctionalInterface interface WriteSingletonBinder
-[internal] DataRecord bind(KeyValueLeafPage page, int offset, long nodeKey);
+import io.sirix.node.interfaces.DataRecord;
+import io.sirix.page.KeyValueLeafPage;
+[internal] @FunctionalInterface public interface WriteSingletonBinder
+[internal] DataRecord bind(KeyValueLeafPage, int, long);
 ```
 
 ### io.sirix.api.Transaction
 
-Source: [Transaction.java](../bundles/sirix-core/src/main/java/io/sirix/api/Transaction.java).
-
 ```text
+import io.sirix.api.NodeTrx;
 [internal] public interface Transaction extends AutoCloseable
+[internal] Transaction add(NodeTrx);
+[internal] void close();
 [internal] Transaction commit();
-[internal] Transaction rollback();
 [internal] long getId();
-[internal] @Override void close();
-[internal] Transaction add(NodeTrx nodeTrx);
+[internal] Transaction rollback();
 ```
 
 ### io.sirix.api.TransactionManager
 
-Source: [TransactionManager.java](../bundles/sirix-core/src/main/java/io/sirix/api/TransactionManager.java).
-
 ```text
+import io.sirix.api.Transaction;
 [internal] public interface TransactionManager extends AutoCloseable
 [internal] Transaction beginTransaction();
-[internal] TransactionManager closeTransaction(Transaction trx);
-[internal] @Override void close();
+[internal] void close();
+[internal] TransactionManager closeTransaction(Transaction);
 ```
 
 ### io.sirix.api.WritePrecondition
 
-Source: [WritePrecondition.java](../bundles/sirix-core/src/main/java/io/sirix/api/WritePrecondition.java).
-
 ```text
+import org.jspecify.annotations.Nullable;
 [stable] public final class WritePrecondition
-[stable] public static WritePrecondition subtreeUnchanged(final long incarnationId, final int revision, final long nodeKey);
-[stable] public static WritePrecondition insertionPointUnchanged(final long incarnationId, final int revision, final long parentKey, final long anchorKey, final InsertionSide side);
-[stable] public static WritePrecondition resourceUnchanged(final long incarnationId, final int revision);
 [stable] public long incarnationId();
-[stable] public int revision();
-[stable] public TargetKind targetKind();
+[stable] public static WritePrecondition insertionPointUnchanged(long, int, long, long, InsertionSide);
 [stable] public long nodeKey();
 [stable] public long parentKey();
+[stable] public static WritePrecondition resourceUnchanged(long, int);
+[stable] public int revision();
 [stable] public @Nullable InsertionSide side();
-[stable] @Override public String toString();
-```
-
-### io.sirix.api.WritePrecondition.TargetKind
-
-Source: [WritePrecondition.java](../bundles/sirix-core/src/main/java/io/sirix/api/WritePrecondition.java).
-
-```text
-[stable] public enum TargetKind
-[stable] enum SUBTREE
-[stable] enum INSERTION_POINT
-[stable] enum RESOURCE
+[stable] public static WritePrecondition subtreeUnchanged(long, int, long);
+[stable] public TargetKind targetKind();
+[stable] public String toString();
 ```
 
 ### io.sirix.api.WritePrecondition.InsertionSide
-
-Source: [WritePrecondition.java](../bundles/sirix-core/src/main/java/io/sirix/api/WritePrecondition.java).
 
 ```text
 [stable] public enum InsertionSide
@@ -642,772 +1047,591 @@ Source: [WritePrecondition.java](../bundles/sirix-core/src/main/java/io/sirix/ap
 [stable] enum LEFT_SIBLING
 [stable] enum RIGHT_SIBLING
 [stable] public boolean isChildSide();
+[stable] public static InsertionSide valueOf(String);
+[stable] public static InsertionSide[] values();
+```
+
+### io.sirix.api.WritePrecondition.TargetKind
+
+```text
+[stable] public enum TargetKind
+[stable] enum INSERTION_POINT
+[stable] enum RESOURCE
+[stable] enum SUBTREE
+[stable] public static TargetKind valueOf(String);
+[stable] public static TargetKind[] values();
 ```
 
 ### io.sirix.api.json.JsonNodeReadOnlyTrx
 
-Source: [JsonNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/json/JsonNodeReadOnlyTrx.java).
-
 ```text
+import com.google.gson.JsonObject;
+import io.sirix.api.NodeCursor;
+import io.sirix.api.NodeReadOnlyTrx;
+import io.sirix.api.json.JsonResourceSession;
+import io.sirix.api.visitor.JsonNodeVisitor;
+import io.sirix.api.visitor.VisitResult;
+import io.sirix.node.SirixDeweyID;
+import java.util.List;
 [stable] public interface JsonNodeReadOnlyTrx extends NodeCursor, NodeReadOnlyTrx
-[stable] @Override String getValue();
+[stable] VisitResult acceptVisitor(JsonNodeVisitor);
+[stable] boolean getBooleanValue();
+[stable] default byte[] getNameBytes();
+[internal] int getNameKey();
+[stable] Number getNumberValue();
+[stable] JsonResourceSession getResourceSession();
+[stable] List<JsonObject> getUpdateOperations();
+[stable] List<JsonObject> getUpdateOperationsInSubtreeOfNode(SirixDeweyID, long);
+[stable] String getValue();
+[stable] boolean isArray();
+[stable] boolean isBooleanValue();
+[internal] boolean isFusedSyntheticChild();
+[stable] boolean isNullValue();
+[stable] boolean isNumberValue();
 [stable] boolean isObject();
 [stable] boolean isObjectKey();
-[stable] boolean isArray();
 [stable] boolean isStringValue();
-[stable] boolean isNumberValue();
-[stable] boolean isNullValue();
-[stable] boolean isBooleanValue();
-[stable] @Override boolean moveTo(long nodeKey);
-[stable] @Override boolean moveToDocumentRoot();
-[stable] @Override boolean moveToFirstChild();
-[stable] @Override boolean moveToLastChild();
-[stable] @Override boolean moveToLeftSibling();
-[stable] @Override boolean moveToParent();
-[stable] @Override boolean moveToRightSibling();
-[stable] @Override boolean moveToPrevious();
-[stable] @Override boolean moveToNext();
-[stable] @Override boolean moveToNextFollowing();
-[stable] VisitResult acceptVisitor(JsonNodeVisitor visitor);
-[stable] @Override JsonResourceSession getResourceSession();
-[stable] boolean getBooleanValue();
-[stable] Number getNumberValue();
-[internal] int getNameKey();
-[stable] default byte[] getNameBytes();
-[internal] boolean isFusedSyntheticChild();
-[stable] List<JsonObject> getUpdateOperations();
-[stable] List<JsonObject> getUpdateOperationsInSubtreeOfNode(SirixDeweyID deweyID, long maxDepth);
+[stable] boolean moveTo(long);
+[stable] boolean moveToDocumentRoot();
+[stable] boolean moveToFirstChild();
+[stable] boolean moveToLastChild();
+[stable] boolean moveToLeftSibling();
+[stable] boolean moveToNext();
+[stable] boolean moveToNextFollowing();
+[stable] boolean moveToParent();
+[stable] boolean moveToPrevious();
+[stable] boolean moveToRightSibling();
 ```
 
 ### io.sirix.api.json.JsonNodeTrx
 
-Source: [JsonNodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/json/JsonNodeTrx.java).
-
 ```text
+import com.fasterxml.jackson.core.JsonParser;
+import com.google.gson.stream.JsonReader;
+import io.brackit.query.jdm.Item;
+import io.sirix.access.trx.node.json.objectvalue.ObjectRecordValue;
+import io.sirix.api.NodeTrx;
+import io.sirix.api.json.JsonNodeReadOnlyTrx;
+import io.sirix.service.InsertPosition;
 [stable] public interface JsonNodeTrx extends JsonNodeReadOnlyTrx, NodeTrx
-[stable] JsonNodeTrx copySubtreeAsFirstChild(JsonNodeReadOnlyTrx rtx);
-[stable] JsonNodeTrx copySubtreeAsLeftSibling(JsonNodeReadOnlyTrx rtx);
-[stable] JsonNodeTrx copySubtreeAsRightSibling(JsonNodeReadOnlyTrx rtx);
-[stable] JsonNodeTrx copyNodeWithKey(JsonNodeReadOnlyTrx rtx, InsertPosition position);
-[stable] JsonNodeTrx insertObjectAsFirstChild();
-[stable] JsonNodeTrx insertObjectAsLastChild();
-[stable] JsonNodeTrx insertObjectAsLeftSibling();
-[stable] JsonNodeTrx insertObjectAsRightSibling();
-[stable] JsonNodeTrx insertObjectRecordAsFirstChild(String key, ObjectRecordValue<?> value);
-[stable] JsonNodeTrx insertObjectRecordAsLastChild(String key, ObjectRecordValue<?> value);
-[stable] JsonNodeTrx insertObjectRecordAsLeftSibling(String key, ObjectRecordValue<?> value);
-[stable] JsonNodeTrx insertObjectRecordAsRightSibling(String key, ObjectRecordValue<?> value);
-[stable] JsonNodeTrx insertObjectRecordWithPrimitiveAsFirstChild(String key, ObjectRecordValue<?> value);
-[stable] JsonNodeTrx insertObjectRecordWithPrimitiveAsRightSibling(String key, ObjectRecordValue<?> value);
+[stable] JsonNodeTrx copyNodeWithKey(JsonNodeReadOnlyTrx, InsertPosition);
+[stable] JsonNodeTrx copySubtreeAsFirstChild(JsonNodeReadOnlyTrx);
+[stable] JsonNodeTrx copySubtreeAsLeftSibling(JsonNodeReadOnlyTrx);
+[stable] JsonNodeTrx copySubtreeAsRightSibling(JsonNodeReadOnlyTrx);
 [stable] JsonNodeTrx insertArrayAsFirstChild();
 [stable] JsonNodeTrx insertArrayAsLastChild();
 [stable] JsonNodeTrx insertArrayAsLeftSibling();
 [stable] JsonNodeTrx insertArrayAsRightSibling();
-[stable] JsonNodeTrx replaceObjectRecordValue(ObjectRecordValue<?> value);
-[stable] JsonNodeTrx setObjectKeyName(String key);
-[stable] JsonNodeTrx setStringValue(String value);
-[stable] JsonNodeTrx setBooleanValue(boolean value);
-[stable] JsonNodeTrx setNumberValue(Number value);
-[stable] JsonNodeTrx remove();
-[stable] JsonNodeTrx moveSubtreeToFirstChild(long fromKey);
-[stable] JsonNodeTrx moveSubtreeToRightSibling(long fromKey);
-[stable] JsonNodeTrx moveSubtreeToLeftSibling(long fromKey);
-[stable] JsonNodeTrx insertStringValueAsFirstChild(String value);
-[stable] JsonNodeTrx insertStringValueAsLastChild(String value);
-[stable] JsonNodeTrx insertStringValueAsLeftSibling(String value);
-[stable] JsonNodeTrx insertStringValueAsRightSibling(String value);
-[stable] JsonNodeTrx insertBooleanValueAsFirstChild(boolean value);
-[stable] JsonNodeTrx insertBooleanValueAsLastChild(boolean value);
-[stable] JsonNodeTrx insertBooleanValueAsLeftSibling(boolean value);
-[stable] JsonNodeTrx insertBooleanValueAsRightSibling(boolean value);
-[stable] JsonNodeTrx insertNumberValueAsFirstChild(Number value);
-[stable] JsonNodeTrx insertNumberValueAsLastChild(Number value);
-[stable] JsonNodeTrx insertNumberValueAsLeftSibling(Number value);
-[stable] JsonNodeTrx insertNumberValueAsRightSibling(Number value);
+[stable] JsonNodeTrx insertBooleanValueAsFirstChild(boolean);
+[stable] JsonNodeTrx insertBooleanValueAsLastChild(boolean);
+[stable] JsonNodeTrx insertBooleanValueAsLeftSibling(boolean);
+[stable] JsonNodeTrx insertBooleanValueAsRightSibling(boolean);
+[stable] default LdjsonResult insertLdjsonAsFirstChild(JsonParser, Commit);
+[stable] default LdjsonResult insertLdjsonAsLastChild(JsonParser, Commit);
 [stable] JsonNodeTrx insertNullValueAsFirstChild();
 [stable] JsonNodeTrx insertNullValueAsLastChild();
 [stable] JsonNodeTrx insertNullValueAsLeftSibling();
 [stable] JsonNodeTrx insertNullValueAsRightSibling();
-[stable] JsonNodeTrx insertSubtreeAsFirstChild(JsonReader reader, Commit commit, CheckParentNode checkParentNode, SkipRootToken skipRootToken);
-[stable] default JsonNodeTrx insertSubtreeAsFirstChild(JsonReader reader);
-[stable] default JsonNodeTrx insertSubtreeAsFirstChild(JsonReader reader, Commit commit);
-[stable] default JsonNodeTrx insertSubtreeAsFirstChild(JsonReader reader, Commit commit, CheckParentNode checkParentNode);
-[stable] JsonNodeTrx insertSubtreeAsLastChild(JsonReader reader, Commit commit, CheckParentNode checkParentNode, SkipRootToken skipRootToken);
-[stable] default JsonNodeTrx insertSubtreeAsLastChild(JsonReader reader);
-[stable] default JsonNodeTrx insertSubtreeAsLastChild(JsonReader reader, Commit commit);
-[stable] default JsonNodeTrx insertSubtreeAsLastChild(JsonReader reader, Commit commit, CheckParentNode checkParentNode);
-[stable] JsonNodeTrx insertSubtreeAsLeftSibling(JsonReader reader, Commit commit, CheckParentNode checkParentNode, SkipRootToken skipRootToken);
-[stable] default JsonNodeTrx insertSubtreeAsLeftSibling(JsonReader reader);
-[stable] default JsonNodeTrx insertSubtreeAsLeftSibling(JsonReader reader, Commit commit);
-[stable] default JsonNodeTrx insertSubtreeAsLeftSibling(JsonReader reader, Commit commit, CheckParentNode checkParentNode);
-[stable] JsonNodeTrx insertSubtreeAsRightSibling(JsonReader reader, Commit commit, CheckParentNode checkParentNode, SkipRootToken skipRootToken);
-[stable] default JsonNodeTrx insertSubtreeAsRightSibling(JsonReader reader);
-[stable] default JsonNodeTrx insertSubtreeAsRightSibling(JsonReader reader, Commit commit);
-[stable] default JsonNodeTrx insertSubtreeAsRightSibling(JsonReader reader, Commit commit, CheckParentNode checkParentNode);
-[stable] JsonNodeTrx insertSubtreeAsFirstChild(Item item, Commit commit, CheckParentNode checkParentNode, SkipRootToken skipRootToken);
-[stable] default JsonNodeTrx insertSubtreeAsFirstChild(Item item);
-[stable] default JsonNodeTrx insertSubtreeAsFirstChild(Item item, Commit commit);
-[stable] default JsonNodeTrx insertSubtreeAsFirstChild(Item item, Commit commit, CheckParentNode checkParentNode);
-[stable] JsonNodeTrx insertSubtreeAsLastChild(Item item, Commit commit, CheckParentNode checkParentNode, SkipRootToken skipRootToken);
-[stable] default JsonNodeTrx insertSubtreeAsLastChild(Item item);
-[stable] default JsonNodeTrx insertSubtreeAsLastChild(Item item, Commit commit);
-[stable] default JsonNodeTrx insertSubtreeAsLastChild(Item item, Commit commit, CheckParentNode checkParentNode);
-[stable] JsonNodeTrx insertSubtreeAsLeftSibling(Item item, Commit commit, CheckParentNode checkParentNode, SkipRootToken skipRootToken);
-[stable] default JsonNodeTrx insertSubtreeAsLeftSibling(Item item);
-[stable] default JsonNodeTrx insertSubtreeAsLeftSibling(Item item, Commit commit);
-[stable] default JsonNodeTrx insertSubtreeAsLeftSibling(Item item, Commit commit, CheckParentNode checkParentNode);
-[stable] JsonNodeTrx insertSubtreeAsRightSibling(Item item, Commit commit, CheckParentNode checkParentNode, SkipRootToken skipRootToken);
-[stable] default JsonNodeTrx insertSubtreeAsRightSibling(Item item);
-[stable] default JsonNodeTrx insertSubtreeAsRightSibling(Item item, Commit commit);
-[stable] default JsonNodeTrx insertSubtreeAsRightSibling(Item item, Commit commit, CheckParentNode checkParentNode);
-[stable] default LdjsonResult insertLdjsonAsFirstChild(JsonParser parser, Commit commit);
-[stable] default LdjsonResult insertLdjsonAsLastChild(JsonParser parser, Commit commit);
-[stable] JsonNodeTrx insertSubtreeAsFirstChild(JsonParser parser, Commit commit, CheckParentNode checkParentNode, SkipRootToken skipRootToken);
-[stable] default JsonNodeTrx insertSubtreeAsFirstChild(JsonParser parser);
-[stable] default JsonNodeTrx insertSubtreeAsFirstChild(JsonParser parser, Commit commit);
-[stable] default JsonNodeTrx insertSubtreeAsFirstChild(JsonParser parser, Commit commit, CheckParentNode checkParentNode);
-[stable] JsonNodeTrx insertSubtreeAsLastChild(JsonParser parser, Commit commit, CheckParentNode checkParentNode, SkipRootToken skipRootToken);
-[stable] default JsonNodeTrx insertSubtreeAsLastChild(JsonParser parser);
-[stable] default JsonNodeTrx insertSubtreeAsLastChild(JsonParser parser, Commit commit);
-[stable] default JsonNodeTrx insertSubtreeAsLastChild(JsonParser parser, Commit commit, CheckParentNode checkParentNode);
-[stable] JsonNodeTrx insertSubtreeAsLeftSibling(JsonParser parser, Commit commit, CheckParentNode checkParentNode, SkipRootToken skipRootToken);
-[stable] default JsonNodeTrx insertSubtreeAsLeftSibling(JsonParser parser);
-[stable] default JsonNodeTrx insertSubtreeAsLeftSibling(JsonParser parser, Commit commit);
-[stable] default JsonNodeTrx insertSubtreeAsLeftSibling(JsonParser parser, Commit commit, CheckParentNode checkParentNode);
-[stable] JsonNodeTrx insertSubtreeAsRightSibling(JsonParser parser, Commit commit, CheckParentNode checkParentNode, SkipRootToken skipRootToken);
-[stable] default JsonNodeTrx insertSubtreeAsRightSibling(JsonParser parser);
-[stable] default JsonNodeTrx insertSubtreeAsRightSibling(JsonParser parser, Commit commit);
-[stable] default JsonNodeTrx insertSubtreeAsRightSibling(JsonParser parser, Commit commit, CheckParentNode checkParentNode);
-```
-
-### io.sirix.api.json.JsonNodeTrx.Commit
-
-Source: [JsonNodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/json/JsonNodeTrx.java).
-
-```text
-[internal] enum Commit
-[internal] enum IMPLICIT
-[internal] enum NO
+[stable] JsonNodeTrx insertNumberValueAsFirstChild(Number);
+[stable] JsonNodeTrx insertNumberValueAsLastChild(Number);
+[stable] JsonNodeTrx insertNumberValueAsLeftSibling(Number);
+[stable] JsonNodeTrx insertNumberValueAsRightSibling(Number);
+[stable] JsonNodeTrx insertObjectAsFirstChild();
+[stable] JsonNodeTrx insertObjectAsLastChild();
+[stable] JsonNodeTrx insertObjectAsLeftSibling();
+[stable] JsonNodeTrx insertObjectAsRightSibling();
+[stable] JsonNodeTrx insertObjectRecordAsFirstChild(String, ObjectRecordValue<?>);
+[stable] JsonNodeTrx insertObjectRecordAsLastChild(String, ObjectRecordValue<?>);
+[stable] JsonNodeTrx insertObjectRecordAsLeftSibling(String, ObjectRecordValue<?>);
+[stable] JsonNodeTrx insertObjectRecordAsRightSibling(String, ObjectRecordValue<?>);
+[stable] JsonNodeTrx insertObjectRecordWithPrimitiveAsFirstChild(String, ObjectRecordValue<?>);
+[stable] JsonNodeTrx insertObjectRecordWithPrimitiveAsRightSibling(String, ObjectRecordValue<?>);
+[stable] JsonNodeTrx insertStringValueAsFirstChild(String);
+[stable] JsonNodeTrx insertStringValueAsLastChild(String);
+[stable] JsonNodeTrx insertStringValueAsLeftSibling(String);
+[stable] JsonNodeTrx insertStringValueAsRightSibling(String);
+[stable] default JsonNodeTrx insertSubtreeAsFirstChild(Item);
+[stable] default JsonNodeTrx insertSubtreeAsFirstChild(Item, Commit);
+[stable] default JsonNodeTrx insertSubtreeAsFirstChild(Item, Commit, CheckParentNode);
+[stable] JsonNodeTrx insertSubtreeAsFirstChild(Item, Commit, CheckParentNode, SkipRootToken);
+[stable] default JsonNodeTrx insertSubtreeAsFirstChild(JsonParser);
+[stable] default JsonNodeTrx insertSubtreeAsFirstChild(JsonParser, Commit);
+[stable] default JsonNodeTrx insertSubtreeAsFirstChild(JsonParser, Commit, CheckParentNode);
+[stable] JsonNodeTrx insertSubtreeAsFirstChild(JsonParser, Commit, CheckParentNode, SkipRootToken);
+[stable] default JsonNodeTrx insertSubtreeAsFirstChild(JsonReader);
+[stable] default JsonNodeTrx insertSubtreeAsFirstChild(JsonReader, Commit);
+[stable] default JsonNodeTrx insertSubtreeAsFirstChild(JsonReader, Commit, CheckParentNode);
+[stable] JsonNodeTrx insertSubtreeAsFirstChild(JsonReader, Commit, CheckParentNode, SkipRootToken);
+[stable] default JsonNodeTrx insertSubtreeAsLastChild(Item);
+[stable] default JsonNodeTrx insertSubtreeAsLastChild(Item, Commit);
+[stable] default JsonNodeTrx insertSubtreeAsLastChild(Item, Commit, CheckParentNode);
+[stable] JsonNodeTrx insertSubtreeAsLastChild(Item, Commit, CheckParentNode, SkipRootToken);
+[stable] default JsonNodeTrx insertSubtreeAsLastChild(JsonParser);
+[stable] default JsonNodeTrx insertSubtreeAsLastChild(JsonParser, Commit);
+[stable] default JsonNodeTrx insertSubtreeAsLastChild(JsonParser, Commit, CheckParentNode);
+[stable] JsonNodeTrx insertSubtreeAsLastChild(JsonParser, Commit, CheckParentNode, SkipRootToken);
+[stable] default JsonNodeTrx insertSubtreeAsLastChild(JsonReader);
+[stable] default JsonNodeTrx insertSubtreeAsLastChild(JsonReader, Commit);
+[stable] default JsonNodeTrx insertSubtreeAsLastChild(JsonReader, Commit, CheckParentNode);
+[stable] JsonNodeTrx insertSubtreeAsLastChild(JsonReader, Commit, CheckParentNode, SkipRootToken);
+[stable] default JsonNodeTrx insertSubtreeAsLeftSibling(Item);
+[stable] default JsonNodeTrx insertSubtreeAsLeftSibling(Item, Commit);
+[stable] default JsonNodeTrx insertSubtreeAsLeftSibling(Item, Commit, CheckParentNode);
+[stable] JsonNodeTrx insertSubtreeAsLeftSibling(Item, Commit, CheckParentNode, SkipRootToken);
+[stable] default JsonNodeTrx insertSubtreeAsLeftSibling(JsonParser);
+[stable] default JsonNodeTrx insertSubtreeAsLeftSibling(JsonParser, Commit);
+[stable] default JsonNodeTrx insertSubtreeAsLeftSibling(JsonParser, Commit, CheckParentNode);
+[stable] JsonNodeTrx insertSubtreeAsLeftSibling(JsonParser, Commit, CheckParentNode, SkipRootToken);
+[stable] default JsonNodeTrx insertSubtreeAsLeftSibling(JsonReader);
+[stable] default JsonNodeTrx insertSubtreeAsLeftSibling(JsonReader, Commit);
+[stable] default JsonNodeTrx insertSubtreeAsLeftSibling(JsonReader, Commit, CheckParentNode);
+[stable] JsonNodeTrx insertSubtreeAsLeftSibling(JsonReader, Commit, CheckParentNode, SkipRootToken);
+[stable] default JsonNodeTrx insertSubtreeAsRightSibling(Item);
+[stable] default JsonNodeTrx insertSubtreeAsRightSibling(Item, Commit);
+[stable] default JsonNodeTrx insertSubtreeAsRightSibling(Item, Commit, CheckParentNode);
+[stable] JsonNodeTrx insertSubtreeAsRightSibling(Item, Commit, CheckParentNode, SkipRootToken);
+[stable] default JsonNodeTrx insertSubtreeAsRightSibling(JsonParser);
+[stable] default JsonNodeTrx insertSubtreeAsRightSibling(JsonParser, Commit);
+[stable] default JsonNodeTrx insertSubtreeAsRightSibling(JsonParser, Commit, CheckParentNode);
+[stable] JsonNodeTrx insertSubtreeAsRightSibling(JsonParser, Commit, CheckParentNode, SkipRootToken);
+[stable] default JsonNodeTrx insertSubtreeAsRightSibling(JsonReader);
+[stable] default JsonNodeTrx insertSubtreeAsRightSibling(JsonReader, Commit);
+[stable] default JsonNodeTrx insertSubtreeAsRightSibling(JsonReader, Commit, CheckParentNode);
+[stable] JsonNodeTrx insertSubtreeAsRightSibling(JsonReader, Commit, CheckParentNode, SkipRootToken);
+[stable] JsonNodeTrx moveSubtreeToFirstChild(long);
+[stable] JsonNodeTrx moveSubtreeToLeftSibling(long);
+[stable] JsonNodeTrx moveSubtreeToRightSibling(long);
+[stable] JsonNodeTrx remove();
+[stable] JsonNodeTrx replaceObjectRecordValue(ObjectRecordValue<?>);
+[stable] JsonNodeTrx setBooleanValue(boolean);
+[stable] JsonNodeTrx setNumberValue(Number);
+[stable] JsonNodeTrx setObjectKeyName(String);
+[stable] JsonNodeTrx setStringValue(String);
 ```
 
 ### io.sirix.api.json.JsonNodeTrx.CheckParentNode
 
-Source: [JsonNodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/json/JsonNodeTrx.java).
-
 ```text
-[internal] enum CheckParentNode
-[internal] enum YES
+[internal] public enum CheckParentNode
 [internal] enum NO
+[internal] enum YES
+[internal] public static CheckParentNode valueOf(String);
+[internal] public static CheckParentNode[] values();
 ```
 
-### io.sirix.api.json.JsonNodeTrx.SkipRootToken
-
-Source: [JsonNodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/json/JsonNodeTrx.java).
+### io.sirix.api.json.JsonNodeTrx.Commit
 
 ```text
-[internal] enum SkipRootToken
-[internal] enum YES
+[internal] public enum Commit
+[internal] enum IMPLICIT
 [internal] enum NO
+[internal] public static Commit valueOf(String);
+[internal] public static Commit[] values();
 ```
 
 ### io.sirix.api.json.JsonNodeTrx.LdjsonResult
 
-Source: [JsonNodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/json/JsonNodeTrx.java).
+```text
+[internal] public record LdjsonResult(long documentCount, long arrayNodeKey)
+[internal] public LdjsonResult(long, long);
+[internal] public long arrayNodeKey();
+[internal] public long documentCount();
+[internal] public final boolean equals(Object);
+[internal] public final int hashCode();
+[internal] public final String toString();
+```
+
+### io.sirix.api.json.JsonNodeTrx.SkipRootToken
 
 ```text
-[internal] record LdjsonResult(long documentCount, long arrayNodeKey)
-
+[internal] public enum SkipRootToken
+[internal] enum NO
+[internal] enum YES
+[internal] public static SkipRootToken valueOf(String);
+[internal] public static SkipRootToken[] values();
 ```
 
 ### io.sirix.api.json.JsonResourceSession
 
-Source: [JsonResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/api/json/JsonResourceSession.java).
-
 ```text
+import io.sirix.api.ResourceSession;
+import io.sirix.api.json.JsonNodeReadOnlyTrx;
+import io.sirix.api.json.JsonNodeTrx;
 [stable] public interface JsonResourceSession extends ResourceSession<JsonNodeReadOnlyTrx, JsonNodeTrx>
-
 ```
 
 ### io.sirix.api.visitor.JsonNodeVisitor
 
-Source: [JsonNodeVisitor.java](../bundles/sirix-core/src/main/java/io/sirix/api/visitor/JsonNodeVisitor.java).
-
 ```text
+import io.sirix.api.visitor.NodeVisitor;
+import io.sirix.api.visitor.VisitResult;
+import io.sirix.node.immutable.json.ImmutableArrayNode;
+import io.sirix.node.immutable.json.ImmutableBooleanNode;
+import io.sirix.node.immutable.json.ImmutableJsonDocumentRootNode;
+import io.sirix.node.immutable.json.ImmutableNullNode;
+import io.sirix.node.immutable.json.ImmutableNumberNode;
+import io.sirix.node.immutable.json.ImmutableObjectNode;
+import io.sirix.node.immutable.json.ImmutableStringNode;
+import io.sirix.node.json.ObjectNamedArrayNode;
+import io.sirix.node.json.ObjectNamedBooleanNode;
+import io.sirix.node.json.ObjectNamedNullNode;
+import io.sirix.node.json.ObjectNamedNumberNode;
+import io.sirix.node.json.ObjectNamedObjectNode;
+import io.sirix.node.json.ObjectNamedStringNode;
 [expert] public interface JsonNodeVisitor extends NodeVisitor
-[expert] default VisitResult visit(ImmutableArrayNode node);
-[expert] default VisitResult visit(ImmutableObjectNode node);
-[expert] default VisitResult visit(ImmutableBooleanNode node);
-[expert] default VisitResult visit(ImmutableStringNode node);
-[expert] default VisitResult visit(ImmutableNumberNode node);
-[expert] default VisitResult visit(ImmutableNullNode node);
-[expert] default VisitResult visit(ImmutableJsonDocumentRootNode node);
-[expert] default VisitResult visit(ObjectNamedBooleanNode node);
-[expert] default VisitResult visit(ObjectNamedNumberNode node);
-[expert] default VisitResult visit(ObjectNamedStringNode node);
-[expert] default VisitResult visit(ObjectNamedNullNode node);
-[expert] default VisitResult visit(ObjectNamedObjectNode node);
-[expert] default VisitResult visit(ObjectNamedArrayNode node);
+[expert] default VisitResult visit(ImmutableArrayNode);
+[expert] default VisitResult visit(ImmutableBooleanNode);
+[expert] default VisitResult visit(ImmutableJsonDocumentRootNode);
+[expert] default VisitResult visit(ImmutableNullNode);
+[expert] default VisitResult visit(ImmutableNumberNode);
+[expert] default VisitResult visit(ImmutableObjectNode);
+[expert] default VisitResult visit(ImmutableStringNode);
+[expert] default VisitResult visit(ObjectNamedArrayNode);
+[expert] default VisitResult visit(ObjectNamedBooleanNode);
+[expert] default VisitResult visit(ObjectNamedNullNode);
+[expert] default VisitResult visit(ObjectNamedNumberNode);
+[expert] default VisitResult visit(ObjectNamedObjectNode);
+[expert] default VisitResult visit(ObjectNamedStringNode);
 ```
 
 ### io.sirix.api.visitor.NodeVisitor
 
-Source: [NodeVisitor.java](../bundles/sirix-core/src/main/java/io/sirix/api/visitor/NodeVisitor.java).
-
 ```text
 [expert] public interface NodeVisitor
-
 ```
 
 ### io.sirix.api.visitor.VisitResult
 
-Source: [VisitResult.java](../bundles/sirix-core/src/main/java/io/sirix/api/visitor/VisitResult.java).
-
 ```text
 [expert] public interface VisitResult
-
 ```
 
 ### io.sirix.api.visitor.VisitResultType
 
-Source: [VisitResultType.java](../bundles/sirix-core/src/main/java/io/sirix/api/visitor/VisitResultType.java).
-
 ```text
+import io.sirix.api.visitor.VisitResult;
 [expert] public enum VisitResultType implements VisitResult
+[expert] enum CONTINUE
 [expert] enum SKIPSIBLINGS
 [expert] enum SKIPSUBTREE
-[expert] enum CONTINUE
 [expert] enum TERMINATE
+[expert] public static VisitResultType valueOf(String);
+[expert] public static VisitResultType[] values();
 ```
 
 ### io.sirix.api.visitor.XmlNodeVisitor
 
-Source: [XmlNodeVisitor.java](../bundles/sirix-core/src/main/java/io/sirix/api/visitor/XmlNodeVisitor.java).
-
 ```text
+import io.sirix.api.visitor.NodeVisitor;
+import io.sirix.api.visitor.VisitResult;
+import io.sirix.node.immutable.xml.ImmutableAttributeNode;
+import io.sirix.node.immutable.xml.ImmutableComment;
+import io.sirix.node.immutable.xml.ImmutableElement;
+import io.sirix.node.immutable.xml.ImmutableNamespace;
+import io.sirix.node.immutable.xml.ImmutablePI;
+import io.sirix.node.immutable.xml.ImmutableText;
+import io.sirix.node.immutable.xml.ImmutableXmlDocumentRootNode;
 [expert] public interface XmlNodeVisitor extends NodeVisitor
-[expert] default VisitResult visit(ImmutablePI node);
-[expert] default VisitResult visit(ImmutableComment node);
-[expert] default VisitResult visit(ImmutableElement node);
-[expert] default VisitResult visit(ImmutableAttributeNode node);
-[expert] default VisitResult visit(ImmutableNamespace node);
-[expert] default VisitResult visit(ImmutableText node);
-[expert] default VisitResult visit(ImmutableXmlDocumentRootNode node);
+[expert] default VisitResult visit(ImmutableAttributeNode);
+[expert] default VisitResult visit(ImmutableComment);
+[expert] default VisitResult visit(ImmutableElement);
+[expert] default VisitResult visit(ImmutableNamespace);
+[expert] default VisitResult visit(ImmutablePI);
+[expert] default VisitResult visit(ImmutableText);
+[expert] default VisitResult visit(ImmutableXmlDocumentRootNode);
 ```
 
 ### io.sirix.api.xml.XmlNodeReadOnlyTrx
 
-Source: [XmlNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/xml/XmlNodeReadOnlyTrx.java).
-
 ```text
+import io.brackit.query.atomic.QNm;
+import io.sirix.api.ItemList;
+import io.sirix.api.NodeCursor;
+import io.sirix.api.NodeReadOnlyTrx;
+import io.sirix.api.StorageEngineReader;
+import io.sirix.api.visitor.VisitResult;
+import io.sirix.api.visitor.XmlNodeVisitor;
+import io.sirix.api.xml.XmlResourceSession;
+import io.sirix.node.NodeKind;
+import io.sirix.node.SirixDeweyID;
+import io.sirix.node.interfaces.immutable.ImmutableNameNode;
+import io.sirix.node.interfaces.immutable.ImmutableValueNode;
+import io.sirix.node.interfaces.immutable.ImmutableXmlNode;
+import io.sirix.service.xml.xpath.AtomicValue;
+import java.util.List;
 [stable] public interface XmlNodeReadOnlyTrx extends NodeCursor, NodeReadOnlyTrx
-[internal] @Override StorageEngineReader getStorageEngineReader();
-[stable] VisitResult acceptVisitor(XmlNodeVisitor visitor);
-[internal] @Override ImmutableXmlNode getNode();
-[stable] boolean moveToAttribute(int index);
-[stable] boolean moveToAttributeByName(QNm name);
-[stable] boolean moveToNamespace(int index);
-[stable] @Override String getValue();
-[stable] @Override QNm getName();
-[stable] String getType();
-[internal] byte[] rawNameForKey(int key);
-[internal] ItemList<AtomicValue> getItemList();
-[stable] @Override boolean isClosed();
-[stable] @Override boolean moveToNextFollowing();
-[internal] SirixDeweyID getLeftSiblingDeweyID();
-[internal] SirixDeweyID getRightSiblingDeweyID();
-[internal] SirixDeweyID getParentDeweyID();
-[internal] SirixDeweyID getFirstChildDeweyID();
-[internal] SirixDeweyID getDeweyID();
+[stable] VisitResult acceptVisitor(XmlNodeVisitor);
 [stable] int getAttributeCount();
-[stable] int getNamespaceCount();
-[stable] boolean isNameNode();
-[internal] int getURIKey();
-[internal] int getPrefixKey();
-[internal] int getLocalNameKey();
-[internal] int getNameCount(String name, NodeKind kind);
-[internal] int getTypeKey();
-[stable] long getAttributeKey(int index);
-[stable] @Override boolean hasChildren();
-[stable] boolean hasAttributes();
-[stable] boolean hasNamespaces();
-[internal] @Override long getPathNodeKey();
-[internal] @Override NodeKind getPathKind();
-[stable] boolean isStructuralNode();
-[stable] boolean isValueNode();
-[stable] @Override long getHash();
+[stable] long getAttributeKey(int);
 [stable] List<Long> getAttributeKeys();
+[stable] long getChildCount();
+[stable] long getDescendantCount();
+[internal] SirixDeweyID getDeweyID();
+[internal] SirixDeweyID getFirstChildDeweyID();
+[stable] long getHash();
+[internal] ItemList<AtomicValue> getItemList();
+[internal] SirixDeweyID getLeftSiblingDeweyID();
+[internal] int getLocalNameKey();
+[stable] QNm getName();
+[internal] int getNameCount(String, NodeKind);
+[internal] ImmutableNameNode getNameNode();
+[stable] int getNamespaceCount();
 [stable] List<Long> getNamespaceKeys();
-[stable] byte[] getRawValue();
-[stable] @Override long getChildCount();
-[stable] @Override long getDescendantCount();
 [stable] String getNamespaceURI();
-[stable] @Override boolean moveTo(long nodeKey);
-[stable] @Override boolean moveToDocumentRoot();
-[stable] @Override boolean moveToFirstChild();
-[stable] @Override boolean moveToLastChild();
-[stable] @Override boolean moveToLeftSibling();
-[stable] @Override boolean moveToParent();
-[stable] @Override boolean moveToRightSibling();
-[stable] @Override boolean moveToPrevious();
-[stable] @Override boolean moveToNext();
-[stable] boolean isElement();
-[stable] boolean isText();
-[stable] @Override boolean isDocumentRoot();
-[stable] boolean isComment();
+[internal] ImmutableXmlNode getNode();
+[internal] SirixDeweyID getParentDeweyID();
+[internal] NodeKind getPathKind();
+[internal] long getPathNodeKey();
+[internal] int getPrefixKey();
+[stable] byte[] getRawValue();
+[stable] XmlResourceSession getResourceSession();
+[internal] SirixDeweyID getRightSiblingDeweyID();
+[internal] StorageEngineReader getStorageEngineReader();
+[stable] String getType();
+[internal] int getTypeKey();
+[internal] int getURIKey();
+[stable] String getValue();
+[internal] ImmutableValueNode getValueNode();
+[stable] boolean hasAttributes();
+[stable] boolean hasChildren();
+[stable] boolean hasNamespaces();
 [stable] boolean isAttribute();
+[stable] boolean isClosed();
+[stable] boolean isComment();
+[stable] boolean isDocumentRoot();
+[stable] boolean isElement();
+[stable] boolean isNameNode();
 [stable] boolean isNamespace();
 [stable] boolean isPI();
-[internal] ImmutableNameNode getNameNode();
-[internal] ImmutableValueNode getValueNode();
-[stable] @Override XmlResourceSession getResourceSession();
+[stable] boolean isStructuralNode();
+[stable] boolean isText();
+[stable] boolean isValueNode();
+[stable] boolean moveTo(long);
+[stable] boolean moveToAttribute(int);
+[stable] boolean moveToAttributeByName(QNm);
+[stable] boolean moveToDocumentRoot();
+[stable] boolean moveToFirstChild();
+[stable] boolean moveToLastChild();
+[stable] boolean moveToLeftSibling();
+[stable] boolean moveToNamespace(int);
+[stable] boolean moveToNext();
+[stable] boolean moveToNextFollowing();
+[stable] boolean moveToParent();
+[stable] boolean moveToPrevious();
+[stable] boolean moveToRightSibling();
+[internal] byte[] rawNameForKey(int);
 ```
 
 ### io.sirix.api.xml.XmlNodeTrx
 
-Source: [XmlNodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/xml/XmlNodeTrx.java).
-
 ```text
+import io.brackit.query.atomic.QNm;
+import io.sirix.api.Movement;
+import io.sirix.api.NodeTrx;
+import io.sirix.api.PostCommitHook;
+import io.sirix.api.PreCommitHook;
+import io.sirix.api.xml.XmlNodeReadOnlyTrx;
+import java.time.Instant;
+import javax.xml.stream.XMLEventReader;
+import org.jspecify.annotations.Nullable;
 [stable] public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx
+[expert] XmlNodeTrx addPostCommitHook(PostCommitHook);
+[expert] XmlNodeTrx addPreCommitHook(PreCommitHook);
 [internal] void beginAtomicOperation();
+[stable] void close();
+[stable] default XmlNodeTrx commit();
+[stable] default XmlNodeTrx commit(@Nullable String);
+[stable] XmlNodeTrx commit(@Nullable String, @Nullable Instant);
+[stable] XmlNodeTrx copySubtreeAsFirstChild(XmlNodeReadOnlyTrx);
+[stable] XmlNodeTrx copySubtreeAsLeftSibling(XmlNodeReadOnlyTrx);
+[stable] XmlNodeTrx copySubtreeAsRightSibling(XmlNodeReadOnlyTrx);
 [internal] void endAtomicOperation();
-[stable] XmlNodeTrx copySubtreeAsFirstChild(XmlNodeReadOnlyTrx rtx);
-[stable] XmlNodeTrx copySubtreeAsLeftSibling(XmlNodeReadOnlyTrx rtx);
-[stable] XmlNodeTrx copySubtreeAsRightSibling(XmlNodeReadOnlyTrx rtx);
-[stable] XmlNodeTrx replaceNode(XMLEventReader reader);
-[stable] XmlNodeTrx replaceNode(XmlNodeReadOnlyTrx rtx);
-[stable] XmlNodeTrx moveSubtreeToFirstChild(long fromKey);
-[stable] XmlNodeTrx moveSubtreeToRightSibling(long fromKey);
-[stable] XmlNodeTrx moveSubtreeToLeftSibling(long fromKey);
-[stable] XmlNodeTrx insertCommentAsLeftSibling(String value);
-[stable] XmlNodeTrx insertCommentAsRightSibling(String value);
-[stable] XmlNodeTrx insertCommentAsFirstChild(String value);
-[stable] XmlNodeTrx insertPIAsLeftSibling(String target, String content);
-[stable] XmlNodeTrx insertPIAsRightSibling(String target, String content);
-[stable] XmlNodeTrx insertPIAsFirstChild(String target, String content);
-[stable] XmlNodeTrx insertElementAsFirstChild(QNm name);
-[stable] XmlNodeTrx insertElementAsLeftSibling(QNm name);
-[stable] XmlNodeTrx insertElementAsRightSibling(QNm name);
-[stable] XmlNodeTrx insertTextAsFirstChild(String value);
-[stable] XmlNodeTrx insertTextAsLeftSibling(String value);
-[stable] XmlNodeTrx insertTextAsRightSibling(String value);
-[stable] XmlNodeTrx insertAttribute(QNm name, String value);
-[stable] XmlNodeTrx insertAttribute(QNm name, String value, Movement move);
-[stable] XmlNodeTrx insertNamespace(QNm name);
-[stable] XmlNodeTrx insertNamespace(QNm name, Movement move);
-[stable] XmlNodeTrx insertSubtreeAsFirstChild(XMLEventReader reader);
-[stable] XmlNodeTrx insertSubtreeAsFirstChild(XMLEventReader reader, Commit commit);
-[stable] XmlNodeTrx insertSubtreeAsRightSibling(XMLEventReader reader);
-[stable] XmlNodeTrx insertSubtreeAsRightSibling(XMLEventReader reader, Commit commit);
-[stable] XmlNodeTrx insertSubtreeAsLeftSibling(XMLEventReader reader);
-[stable] XmlNodeTrx insertSubtreeAsLeftSibling(XMLEventReader reader, Commit commit);
+[stable] XmlNodeTrx insertAttribute(QNm, String);
+[stable] XmlNodeTrx insertAttribute(QNm, String, Movement);
+[stable] XmlNodeTrx insertCommentAsFirstChild(String);
+[stable] XmlNodeTrx insertCommentAsLeftSibling(String);
+[stable] XmlNodeTrx insertCommentAsRightSibling(String);
+[stable] XmlNodeTrx insertElementAsFirstChild(QNm);
+[stable] XmlNodeTrx insertElementAsLeftSibling(QNm);
+[stable] XmlNodeTrx insertElementAsRightSibling(QNm);
+[stable] XmlNodeTrx insertNamespace(QNm);
+[stable] XmlNodeTrx insertNamespace(QNm, Movement);
+[stable] XmlNodeTrx insertPIAsFirstChild(String, String);
+[stable] XmlNodeTrx insertPIAsLeftSibling(String, String);
+[stable] XmlNodeTrx insertPIAsRightSibling(String, String);
+[stable] XmlNodeTrx insertSubtreeAsFirstChild(XMLEventReader);
+[stable] XmlNodeTrx insertSubtreeAsFirstChild(XMLEventReader, Commit);
+[stable] XmlNodeTrx insertSubtreeAsLeftSibling(XMLEventReader);
+[stable] XmlNodeTrx insertSubtreeAsLeftSibling(XMLEventReader, Commit);
+[stable] XmlNodeTrx insertSubtreeAsRightSibling(XMLEventReader);
+[stable] XmlNodeTrx insertSubtreeAsRightSibling(XMLEventReader, Commit);
+[stable] XmlNodeTrx insertTextAsFirstChild(String);
+[stable] XmlNodeTrx insertTextAsLeftSibling(String);
+[stable] XmlNodeTrx insertTextAsRightSibling(String);
+[stable] XmlNodeTrx moveSubtreeToFirstChild(long);
+[stable] XmlNodeTrx moveSubtreeToLeftSibling(long);
+[stable] XmlNodeTrx moveSubtreeToRightSibling(long);
 [stable] XmlNodeTrx remove();
-[stable] XmlNodeTrx setName(QNm name);
-[stable] XmlNodeTrx setValue(String value);
-[stable] @Override default XmlNodeTrx commit();
-[stable] @Override default XmlNodeTrx commit(@Nullable String commitMessage);
-[stable] @Override XmlNodeTrx commit(@Nullable String commitMessage, @Nullable Instant commitTimestamp);
-[stable] @Override XmlNodeTrx rollback();
-[stable] @Override XmlNodeTrx revertTo(int revision);
-[stable] @Override void close();
-[expert] @Override XmlNodeTrx addPreCommitHook(PreCommitHook hook);
-[expert] @Override XmlNodeTrx addPostCommitHook(PostCommitHook hook);
-[stable] @Override XmlNodeTrx truncateTo(int revision);
+[stable] XmlNodeTrx replaceNode(XMLEventReader);
+[stable] XmlNodeTrx replaceNode(XmlNodeReadOnlyTrx);
+[stable] XmlNodeTrx revertTo(int);
+[stable] XmlNodeTrx rollback();
+[stable] XmlNodeTrx setName(QNm);
+[stable] XmlNodeTrx setValue(String);
+[stable] XmlNodeTrx truncateTo(int);
 ```
 
 ### io.sirix.api.xml.XmlNodeTrx.Commit
 
-Source: [XmlNodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/xml/XmlNodeTrx.java).
-
 ```text
-[internal] enum Commit
+[internal] public enum Commit
 [internal] enum Implicit
 [internal] enum No
+[internal] public static Commit valueOf(String);
+[internal] public static Commit[] values();
 ```
 
 ### io.sirix.api.xml.XmlResourceSession
 
-Source: [XmlResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/api/xml/XmlResourceSession.java).
-
 ```text
+import io.sirix.api.ResourceSession;
+import io.sirix.api.xml.XmlNodeReadOnlyTrx;
+import io.sirix.api.xml.XmlNodeTrx;
 [stable] public interface XmlResourceSession extends ResourceSession<XmlNodeReadOnlyTrx, XmlNodeTrx>
-
 ```
 
-### io.sirix.access.Databases
-
-Source: [Databases.java](../bundles/sirix-core/src/main/java/io/sirix/access/Databases.java).
+### io.sirix.diff.DiffDepth
 
 ```text
-[stable] public final class Databases
-[stable] public static DatabaseType getDatabaseType(final Path file);
-[stable] public static boolean createXmlDatabase(final DatabaseConfiguration dbConfig);
-[stable] public static boolean createJsonDatabase(final DatabaseConfiguration dbConfig);
-[stable] @SuppressWarnings("ReferenceEquality") public static void removeDatabase(final Path dbFile);
-[internal] public static void freeAllocatedMemory();
-[internal] public static void clearGlobalCaches();
-[internal] public static void clearCachesForDatabase(final long databaseId);
-[internal] public static void clearCachesForResource(final long databaseId, final long resourceId);
-[stable] public static Database<XmlResourceSession> openXmlDatabase(final Path file, final User user);
-[stable] public static Database<JsonResourceSession> openJsonDatabase(final Path file, final User user);
-[stable] public static Database<JsonResourceSession> openJsonDatabase(final Path file);
-[stable] public static Database<XmlResourceSession> openXmlDatabase(final Path file);
-[stable] public static synchronized boolean existsDatabase(final Path dbPath);
-[internal] public static final String PROP_RECORD_PAGE_CACHE = "sirix.cache.recordPage";
-[internal] public static final String PROP_RECORD_PAGE_FRAGMENT_CACHE = "sirix.cache.recordPageFragment";
-[internal] public static final String PROP_PAGE_CACHE = PageCache.LEGACY_BYTES_PROPERTY;
-[internal] public static final String PROP_REVISION_ROOT_CACHE_ENTRIES = "sirix.cache.revisionRoot.max.entries";
-[internal] public static BufferManager getGlobalBufferManager();
-[internal] public static @Nullable BufferManager peekGlobalBufferManager();
-[internal] public static RevisionEpochTracker getGlobalEpochTracker();
-[internal] public static synchronized void reinitializeBufferManagerForTesting(long recordPageCacheBytes, long recordPageFragmentCacheBytes);
-[internal] public static synchronized void reinitializeBufferManagerForTesting(long recordPageCacheBytes, long recordPageFragmentCacheBytes, long pageCacheBytes);
+import java.io.Serializable;
+[stable] public final class DiffDepth implements Serializable
+[stable] public DiffDepth(int, int);
+[stable] public int getNewDepth();
+[stable] public int getOldDepth();
 ```
 
-### io.sirix.access.DatabaseConfiguration
-
-Source: [DatabaseConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/DatabaseConfiguration.java).
+### io.sirix.diff.DiffFactory
 
 ```text
-[stable] public final class DatabaseConfiguration
-[internal] public static final String SEGMENT_ALLOCATION_SIZE_PROPERTY = "sirix.allocator.maxSize";
-[stable] public DatabaseConfiguration(final Path file);
-[stable] public DatabaseConfiguration setDatabaseType(final DatabaseType type);
-[stable] public DatabaseType getDatabaseType();
-[stable] public DatabaseConfiguration setMaxSegmentAllocationSize(final long size);
-[stable] public long getMaxSegmentAllocationSize();
-[internal] public DatabaseConfiguration setMaximumResourceID(final long id);
-[internal] public long getMaxResourceID();
-[internal] public DatabaseConfiguration setDatabaseId(final long id);
-[internal] public long getDatabaseId();
-[stable] public Path getDatabaseFile();
-[stable] @Override public String toString();
-[stable] @Override public boolean equals(final @Nullable Object obj);
-[stable] @Override public int hashCode();
-[internal] public Path getConfigFile();
-[stable] public String getDatabaseName();
-[internal] public static void serialize(final DatabaseConfiguration config) throws SirixIOException;
-[internal] public static DatabaseConfiguration deserialize(final Path file);
+import io.sirix.api.json.JsonNodeReadOnlyTrx;
+import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.api.xml.XmlNodeReadOnlyTrx;
+import io.sirix.api.xml.XmlNodeTrx;
+import io.sirix.api.xml.XmlResourceSession;
+import io.sirix.diff.DiffObserver;
+import java.util.Set;
+[stable] public final class DiffFactory
+[stable] public static Builder<XmlNodeReadOnlyTrx, XmlNodeTrx> builder(XmlResourceSession, int, int, DiffOptimized, Set<DiffObserver>);
+[stable] public static void invokeFullXmlDiff(Builder<XmlNodeReadOnlyTrx, XmlNodeTrx>);
+[stable] public static void invokeJsonDiff(Builder<JsonNodeReadOnlyTrx, JsonNodeTrx>);
+[stable] public static void invokeStructuralXmlDiff(Builder<XmlNodeReadOnlyTrx, XmlNodeTrx>);
 ```
 
-### io.sirix.access.DatabaseConfiguration.DatabasePaths
-
-Source: [DatabaseConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/DatabaseConfiguration.java).
+### io.sirix.diff.DiffFactory.Builder
 
 ```text
-[internal] public enum DatabasePaths
-[internal] enum CONFIG_BINARY(Paths.get("dbsetting.obj"), false)
-[internal] enum KEY_SELECTOR(Paths.get("keyselector"), true)
-[internal] enum DATA(Paths.get("resources"), true)
-[internal] enum LOCK(Paths.get(".lock"), false)
-[internal] public Path getFile();
-[internal] public boolean isFolder();
-[internal] public static int compareStructure(final Path file);
+import io.sirix.access.trx.node.HashType;
+import io.sirix.api.NodeCursor;
+import io.sirix.api.NodeReadOnlyTrx;
+import io.sirix.api.NodeTrx;
+import io.sirix.api.ResourceSession;
+import io.sirix.diff.DiffObserver;
+import io.sirix.service.json.serialize.DiffReadWork;
+import java.util.Set;
+[stable] public static final class Builder<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & NodeCursor>
+[stable] public Builder(ResourceSession<R, W>, int, int, DiffOptimized, Set<DiffObserver>);
+[internal] public Builder<R, W> diffAlgorithm(DiffAlgorithm);
+[stable] public Builder<R, W> hashKind(HashType);
+[internal] public Builder<R, W> isGUI(boolean);
+[stable] public Builder<R, W> newDepth(int);
+[stable] public Builder<R, W> newStartKey(long);
+[stable] public Builder<R, W> oldDepth(int);
+[stable] public Builder<R, W> oldMaxDepth(long);
+[stable] public Builder<R, W> oldStartKey(long);
+[internal] public Builder<R, W> requestWork(DiffReadWork);
+[stable] public Builder<R, W> skipSubtrees(boolean);
 ```
 
-### io.sirix.access.ResourceConfiguration
-
-Source: [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java).
+### io.sirix.diff.DiffFactory.DiffOptimized
 
 ```text
-[stable] public final class ResourceConfiguration
-[internal] public static final BinaryEncodingVersion BINARY_ENCODING_VERSION = BinaryEncodingVersion.V0;
-[internal] public static final String NODE_HASH_FUNCTION_ID = "XX3";
-[internal] public final StorageType storageType;
-[internal] public final VersioningType versioningType;
-[internal] public final HashType hashType;
-[internal] public final int maxNumberOfRevisionsToRestore;
-[internal] public final ByteHandlerPipeline byteHandlePipeline;
-[internal] public Path resourcePath;
-[internal] public final boolean useTextCompression;
-[internal] public final boolean withPathSummary;
-[internal] public final boolean withPathStatistics;
-[internal] public final boolean repairBulkInsertHashes;
-[internal] public final RecordSerializer recordPersister;
-[internal] public final boolean areDeweyIDsStored;
-[internal] public final int deweyIdSiblingDistance;
-[internal] public final LongHashFunction nodeHashFunction;
-[internal] public final StringCompressionType stringCompressionType;
-[internal] public final RegionCompressionType regionCompressionType;
-[internal] public final boolean verifyChecksumsOnRead;
-[internal] public final boolean saltRecordPages;
-[internal] public final HashAlgorithm hashAlgorithm;
-[internal] public final ValidTimeConfig validTimeConfig;
-[internal] public final UUID resourceUuid;
-[stable] public static Builder newBuilder(final String resource);
-[internal] public static String canonicalResourceName(final String name);
-[internal] public long getIncarnationId();
-[internal] public static String formatIncarnationId(final long incarnationId);
-[internal] public void publishFreshIncarnationId();
-[internal] public static void publishFreshIncarnationId(final Path resourceDirectory);
-[stable] public void publishRequirePreconditions(final boolean required);
-[stable] public static void publishRequirePreconditions(final Path resourceDirectory, final boolean required);
-[internal] public BinaryEncodingVersion getBinaryEncodingVersion();
-[stable] public boolean customCommitTimestamps();
-[internal] public ResourceConfiguration setID(final long id);
-[stable] public StorageType getStorageType();
-[stable] public long getID();
-[stable] public long getDatabaseId();
-[stable] @Override public int hashCode();
-[stable] @Override public boolean equals(final Object obj);
-[stable] @Override public String toString();
-[stable] public Path getResource();
-[stable] public String getName();
-[stable] public boolean storeDiffs();
-[internal] public Path getConfigFile();
-[stable] public boolean storeChildCount();
-[stable] public boolean hasDescendantCounts();
-[stable] public boolean requiresPreconditions();
-[stable] public boolean aggregateKernel();
-[stable] public boolean storeNodeHistory();
-[stable] public ValidTimeConfig getValidTimeConfig();
-[stable] public boolean hasValidTimeSupport();
-[internal] public static void serialize(final ResourceConfiguration config) throws SirixIOException;
-[internal] public static ResourceConfiguration deserialize(final Path file) throws SirixIOException;
-[internal] public static void requireSupportedBinaryEncoding(final Path resource);
+[stable] public enum DiffOptimized
+[stable] enum HASHED
+[stable] enum NO
+[stable] public static DiffOptimized valueOf(String);
+[stable] public static DiffOptimized[] values();
 ```
 
-### io.sirix.access.ResourceConfiguration.ResourcePaths
-
-Source: [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java).
+### io.sirix.diff.DiffFactory.DiffType
 
 ```text
-[internal] public enum ResourcePaths
-[internal] enum DATA(Paths.get("data"), true)
-[internal] enum TRANSACTION_INTENT_LOG(Paths.get("log"), true)
-[internal] enum CONFIG_BINARY(Paths.get("ressetting.obj"), false)
-[internal] enum INDEXES(Paths.get("indexes"), true)
-[internal] enum ENCRYPTION_KEY(Paths.get("encryption"), true)
-[internal] enum UPDATE_OPERATIONS(Paths.get("update-operations"), true)
-[internal] public Path getPath();
-[internal] public boolean isFolder();
-[internal] public static int compareStructure(final Path file);
+[stable] public enum DiffType
+[stable] enum DELETED
+[stable] enum INSERTED
+[stable] enum MOVEDFROM
+[stable] enum MOVEDTO
+[stable] enum REPLACED
+[stable] enum REPLACEDNEW
+[stable] enum REPLACEDOLD
+[stable] enum SAME
+[stable] enum SAMEHASH
+[stable] enum UPDATED
+[stable] public static DiffType valueOf(String);
+[stable] public static DiffType[] values();
 ```
 
-### io.sirix.access.ResourceConfiguration.Builder
-
-Source: [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java).
+### io.sirix.diff.DiffObserver
 
 ```text
-[stable] public static final class Builder
-[internal] public boolean storeDiffs = true;
-[stable] public Builder(final String resource);
-[stable] public Builder storageType(final StorageType type);
-[internal] public Builder persistenter(final RecordSerializer persistenter);
-[stable] public Builder storeDiffs(final boolean storeDiffs);
-[stable] public Builder versioningApproach(final VersioningType versioning);
-[stable] public Builder hashType(final HashType hashType);
-[stable] public Builder descendantCounts(final boolean descendantCounts);
-[stable] public Builder requirePreconditions(final boolean requirePreconditions);
-[internal] public Builder byteHandlerPipeline(final ByteHandlerPipeline byteHandler);
-[stable] public Builder maxNumberOfRevisionsToRestore(final int revisionsToRestore);
-[stable] public Builder useDeweyIDs(final boolean useDeweyIDs);
-[stable] public Builder deweyIdSiblingDistance(final int distance);
-[stable] public Builder useTextCompression(final boolean useTextCompression);
-[stable] public Builder buildPathSummary(final boolean buildPathSummary);
-[stable] public Builder buildPathStatistics(final boolean buildPathStatistics);
-[internal] public Builder repairBulkInsertHashes(final boolean repair);
-[stable] public Builder storeChildCount(final boolean storeChildCount);
-[stable] public Builder customCommitTimestamps(final boolean customCommitTimestamps);
-[stable] public Builder storeNodeHistory(boolean storeNodeHistory);
-[internal] public Builder binaryEncodingVersion(BinaryEncodingVersion binaryEncodingVersion);
-[stable] public Builder regionCompressionType(RegionCompressionType regionCompressionType);
-[stable] public Builder stringCompressionType(StringCompressionType stringCompressionType);
-[stable] public Builder verifyChecksumsOnRead(boolean verify);
-[stable] public Builder saltRecordPages(final boolean enabled);
-[stable] public Builder hashAlgorithm(HashAlgorithm algorithm);
-[stable] public Builder validTimeConfig(ValidTimeConfig validTimeConfig);
-[internal] public Builder resourceUuid(final UUID resourceUuid);
-[stable] public Builder validTimePaths(String validFromPath, String validToPath);
-[stable] public Builder useConventionalValidTimePaths();
-[stable] @Override public String toString();
-[stable] public ResourceConfiguration build();
-```
-
-### io.sirix.access.DatabaseType
-
-Source: [DatabaseType.java](../bundles/sirix-core/src/main/java/io/sirix/access/DatabaseType.java).
-
-```text
-[stable] public enum DatabaseType
-[stable] enum XML("xml")
-[stable] enum JSON("json")
-[internal] public String getStringType();
-[internal] public static Optional<DatabaseType> fromString(String symbol);
-[internal] public abstract <R extends ResourceSession<? extends NodeReadOnlyTrx, ? extends NodeTrx>> Database<R> createDatabase( DatabaseConfiguration dbConfig, User user);
-[internal] public abstract Node getDocumentNode(SirixDeweyID id);
-```
-
-### io.sirix.access.User
-
-Source: [User.java](../bundles/sirix-core/src/main/java/io/sirix/access/User.java).
-
-```text
-[stable] public final class User
-[stable] public User(final String userName, final UUID userId);
-[stable] public UUID getId();
-[stable] public String getName();
-[stable] @Override public int hashCode();
-[stable] @Override public boolean equals(final Object other);
-[stable] @Override public String toString();
-```
-
-### io.sirix.access.trx.node.AfterCommitState
-
-Source: [AfterCommitState.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AfterCommitState.java).
-
-```text
-[stable] public enum AfterCommitState
-[stable] enum KEEP_OPEN
-[stable] enum KEEP_OPEN_ASYNC_FLUSH
-[stable] enum KEEP_OPEN_ASYNC_COMMIT
-[stable] enum CLOSE
-[stable] public static final int MAX_ASYNC_FLUSH_NODE_COUNT = Integer.getInteger("sirix.asyncFlush.maxNodeCount", 1 << 14);
-```
-
-### io.sirix.settings.VersioningType
-
-Source: [VersioningType.java](../bundles/sirix-core/src/main/java/io/sirix/settings/VersioningType.java).
-
-```text
-[stable] public enum VersioningType
-[stable] enum FULL
-[stable] enum DIFFERENTIAL
-[stable] enum INCREMENTAL
-[stable] enum SLIDING_SNAPSHOT
-[internal] public static VersioningType fromString(String versioningType);
-[internal] public static long combineSlotCopyNanos();
-[internal] public static long combineRegionRebuildNanos();
-[internal] public static long combineSlotsCopied();
-[internal] public static void resetCombineDiag();
-[internal] public abstract <V extends DataRecord, T extends KeyValuePage<V>> T combineRecordPages(final List<T> pages, final int revsToRestore, final StorageEngineReader storageEngineReader);
-[internal] public abstract <V extends DataRecord, T extends KeyValuePage<V>> PageContainer combineRecordPagesForModification( final List<T> pages, final int revsToRestore, final StorageEngineReader storageEngineReader, final PageReference reference, final TransactionIntentLog log);
-[internal] public abstract int[] getRevisionRoots(final int previousRevision, final int revsToRestore);
-[internal] protected static <V extends DataRecord, T extends KeyValuePage<V>> void propagateFsstSymbolTable(final T sourcePage, final T targetPage);
-[internal] protected static void copySlotPreservingMetadata(final KeyValueLeafPage src, final KeyValueLeafPage dst, final int offset, final int nodeKindId, final @Nullable FsstAwareSlotCopier copier);
-[internal] public <V extends DataRecord, T extends KeyValuePage<V>> PageContainer combineOwnedRecordPagesForModification( final List<T> pages, final int revToRestore, final StorageEngineReader storageEngineReader, final PageReference reference, final TransactionIntentLog log);
-[internal] public HOTLeafPage combineHOTLeafPages(final List<HOTLeafPage> pages, final int revToRestore, final StorageEngineReader storageEngineReader);
-[internal] public static long ownedReplaysKeepingFsstBinding();
-[internal] public static boolean hotMergeDiagEnabled();
-[internal] public static long carryForwardRotations();
-[internal] public static long carryForwardEntriesReemitted();
-[internal] public static long singleFragmentReads();
-[internal] public static long multiFragmentMerges();
-[internal] public static long fragmentsWalked();
-[internal] public static long pointLeafReads();
-[internal] public static long pointFragmentsWalked();
-[internal] public static void recordHOTPointRead(final int fragments);
-[internal] public static long completeDumpShortCircuits();
-[internal] public static long completeDumpsWalkedPast();
-[internal] public static void resetFragmentMergeCounters();
-[internal] public HOTLeafPage combineHOTLeafPagesForModification(final HOTLeafPage hotLeaf, final int revsToRestore, final StorageEngineReader storageEngineReader, final PageReference reference);
-[internal] public boolean bumpHOTPageFragmentChain(final PageReference reference, final int priorFragmentRevision, final int currentRevision, final int revToRestore, final long databaseId, final long resourceId);
-[internal] public static boolean hotSlidingSnapshotEvicts(final PageReference reference, final int revToRestore);
-[internal] public static void carryForwardAgingHOTEntries(final List<HOTLeafPage> fragmentsNewestFirst, final HOTLeafPage modifiedLeaf);
-[internal] public static void carryForwardDifferentialDelta(final HOTLeafPage priorDelta, final HOTLeafPage modifiedLeaf);
-```
-
-### io.sirix.io.StorageType
-
-Source: [StorageType.java](../bundles/sirix-core/src/main/java/io/sirix/io/StorageType.java).
-
-```text
-[stable] public enum StorageType
-[stable] enum IN_MEMORY
-[stable] enum FILE
-[stable] enum FILE_CHANNEL
-[stable] enum MEMORY_MAPPED
-[stable] enum IO_URING
-[stable] enum S3
-[internal] public static final String REVISION_FILE_DATA_CACHE_SIZE_PROPERTY = "sirix.revision.file.data.cache.size";
-[internal] public static final long DEFAULT_REVISION_FILE_DATA_CACHE_MAX_SIZE = 1_000_000L;
-[internal] public static final ConcurrentMap<Path, AsyncCache<Integer, RevisionFileData>> CACHE_REPOSITORY = new ConcurrentHashMap<>();
-[internal] public static final ConcurrentMap<Path, RevisionIndexHolder> REVISION_INDEX_REPOSITORY = new ConcurrentHashMap<>();
-[internal] public static void clearRevisionMetadataCaches();
-[internal] public static StorageType fromString(String storageType);
-[internal] public static boolean isExternalProvider(String storageType);
-[internal] public abstract IOStorage getInstance(final ResourceConfiguration resourceConf);
-[internal] public IOStorage getInstance(final ResourceConfiguration resourceConf, final @Nullable Proof compatibility);
-[internal] public static IOStorage getStorage(final ResourceConfiguration resourceConf);
-[internal] public static IOStorage getStorage(final ResourceConfiguration resourceConf, final @Nullable Proof compatibility);
-[internal] public static RevisionIndexHolder getRevisionIndexHolder(ResourceConfiguration resourceConf);
-```
-
-### io.sirix.access.trx.node.HashType
-
-Source: [HashType.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/HashType.java).
-
-```text
-[stable] public enum HashType
-[stable] enum ROLLING
-[stable] enum NONE
-[stable] public static HashType fromString(final String string);
+import io.sirix.diff.DiffDepth;
+import io.sirix.diff.DiffFactory;
+[stable] public interface DiffObserver
+[stable] void diffDone();
+[stable] void diffListener(DiffFactory.DiffType, long, long, DiffDepth);
 ```
 
 ### io.sirix.exception.SirixException
 
-Source: [SirixException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixException.java).
-
 ```text
 [stable] public class SirixException extends RuntimeException
-[stable] public SirixException(final Throwable throwable);
-[stable] public SirixException(String message, Object... args);
-[stable] public SirixException(String message);
-[stable] public SirixException(final String... message);
-[stable] public SirixException(final String message, final Throwable throwable);
-[stable] public SirixException(Throwable cause, String message, Object[] args);
-[stable] public static StringBuilder concat(final String... pMessage);
-```
-
-### io.sirix.exception.SirixUsageException
-
-Source: [SirixUsageException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixUsageException.java).
-
-```text
-[stable] public class SirixUsageException extends SirixRuntimeException
-[stable] public SirixUsageException(final String... message);
+[stable] public SirixException(String);
+[stable] public SirixException(String, Object...);
+[stable] public SirixException(String, Throwable);
+[stable] public SirixException(String...);
+[stable] public SirixException(Throwable);
+[stable] public SirixException(Throwable, String, Object[]);
+[stable] public static StringBuilder concat(String...);
 ```
 
 ### io.sirix.exception.SirixIOException
 
-Source: [SirixIOException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixIOException.java).
-
 ```text
+import io.sirix.exception.SirixRuntimeException;
 [stable] public final class SirixIOException extends SirixRuntimeException
-[stable] public SirixIOException(final String message);
-[stable] public SirixIOException(final String message, final Throwable throwable);
-[stable] public SirixIOException(final Throwable throwable);
-```
-
-### io.sirix.exception.SirixRevisionPrunedException
-
-Source: [SirixRevisionPrunedException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixRevisionPrunedException.java).
-
-```text
-[stable] public final class SirixRevisionPrunedException extends SirixRuntimeException
-[stable] public SirixRevisionPrunedException(final int revision, final Instant timestamp);
-[stable] public int getRevision();
-[stable] public Instant getTimestamp();
+[stable] public SirixIOException(String);
+[stable] public SirixIOException(String, Throwable);
+[stable] public SirixIOException(Throwable);
+[undecided] public static StringBuilder concat(String...); // from io.sirix.exception.SirixRuntimeException
 ```
 
 ### io.sirix.exception.SirixPreconditionFailedException
 
-Source: [SirixPreconditionFailedException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixPreconditionFailedException.java).
-
 ```text
+import io.sirix.api.WritePrecondition;
+import io.sirix.exception.SirixRuntimeException;
 [stable] public final class SirixPreconditionFailedException extends SirixRuntimeException
-[stable] public SirixPreconditionFailedException(final WritePrecondition precondition, final Failure failure, final long currentIncarnationId, final int headRevision);
+[stable] public SirixPreconditionFailedException(WritePrecondition, Failure, long, int);
+[undecided] public static StringBuilder concat(String...); // from io.sirix.exception.SirixRuntimeException
+[stable] public long getCurrentIncarnationId();
+[stable] public Failure getFailure();
+[stable] public int getHeadRevision();
 [stable] public WritePrecondition getPrecondition();
 [stable] public WritePrecondition.TargetKind getTargetKind();
-[stable] public Failure getFailure();
 [stable] public long getTokenIncarnationId();
 [stable] public int getTokenRevision();
-[stable] public long getCurrentIncarnationId();
-[stable] public int getHeadRevision();
 ```
 
 ### io.sirix.exception.SirixPreconditionFailedException.Failure
-
-Source: [SirixPreconditionFailedException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixPreconditionFailedException.java).
 
 ```text
 [stable] public enum Failure
@@ -1417,417 +1641,1104 @@ Source: [SirixPreconditionFailedException.java](../bundles/sirix-core/src/main/j
 [stable] enum TARGET_ABSENT
 [stable] enum TARGET_CHANGED
 [stable] public String description();
+[stable] public static Failure valueOf(String);
+[stable] public static Failure[] values();
+```
+
+### io.sirix.exception.SirixRevisionPrunedException
+
+```text
+import io.sirix.exception.SirixRuntimeException;
+import java.time.Instant;
+[stable] public final class SirixRevisionPrunedException extends SirixRuntimeException
+[stable] public SirixRevisionPrunedException(int, Instant);
+[undecided] public static StringBuilder concat(String...); // from io.sirix.exception.SirixRuntimeException
+[stable] public int getRevision();
+[stable] public Instant getTimestamp();
+```
+
+### io.sirix.exception.SirixUsageException
+
+```text
+import io.sirix.exception.SirixRuntimeException;
+[stable] public class SirixUsageException extends SirixRuntimeException
+[stable] public SirixUsageException(String...);
+[undecided] public static StringBuilder concat(String...); // from io.sirix.exception.SirixRuntimeException
 ```
 
 ### io.sirix.exception.UnsupportedStoreFeatureException
 
-Source: [UnsupportedStoreFeatureException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/UnsupportedStoreFeatureException.java).
-
 ```text
 [stable] public class UnsupportedStoreFeatureException extends UnsupportedOperationException
-[stable] public UnsupportedStoreFeatureException(final String message);
+[stable] public UnsupportedStoreFeatureException(String);
+```
+
+### io.sirix.io.StorageType
+
+```text
+import com.github.benmanes.caffeine.cache.AsyncCache;
+import io.sirix.access.ResourceConfiguration;
+import io.sirix.io.IOStorage;
+import io.sirix.io.ResourceFormatCompatibility;
+import io.sirix.io.RevisionFileData;
+import io.sirix.io.RevisionIndexHolder;
+import java.nio.file.Path;
+import java.util.concurrent.ConcurrentMap;
+import org.jspecify.annotations.Nullable;
+[stable] public enum StorageType
+[stable] enum FILE
+[stable] enum FILE_CHANNEL
+[stable] enum IN_MEMORY
+[stable] enum IO_URING
+[stable] enum MEMORY_MAPPED
+[stable] enum S3
+[internal] public static final ConcurrentMap<Path, AsyncCache<Integer, RevisionFileData>> CACHE_REPOSITORY;
+[internal] public static final long DEFAULT_REVISION_FILE_DATA_CACHE_MAX_SIZE = 1000000L;
+[internal] public static final String REVISION_FILE_DATA_CACHE_SIZE_PROPERTY = "sirix.revision.file.data.cache.size";
+[internal] public static final ConcurrentMap<Path, RevisionIndexHolder> REVISION_INDEX_REPOSITORY;
+[internal] public static void clearRevisionMetadataCaches();
+[internal] public static StorageType fromString(String);
+[internal] public abstract IOStorage getInstance(ResourceConfiguration);
+[internal] public IOStorage getInstance(ResourceConfiguration, @Nullable ResourceFormatCompatibility.Proof);
+[internal] public static RevisionIndexHolder getRevisionIndexHolder(ResourceConfiguration);
+[internal] public static IOStorage getStorage(ResourceConfiguration);
+[internal] public static IOStorage getStorage(ResourceConfiguration, @Nullable ResourceFormatCompatibility.Proof);
+[internal] public static boolean isExternalProvider(String);
+[stable] public static StorageType valueOf(String);
+[stable] public static StorageType[] values();
+```
+
+### io.sirix.query.ImplicitRevisionResolver
+
+```text
+import io.brackit.query.QueryContext;
+import io.brackit.query.jdm.Item;
+import io.sirix.api.ResourceSession;
+[internal] @FunctionalInterface public interface ImplicitRevisionResolver
+[internal] static final ImplicitRevisionResolver MOST_RECENT;
+[internal] static int forItem(QueryContext, Item);
+[internal] int revision(ResourceSession<?, ?>);
+```
+
+### io.sirix.query.SirixCompileChain
+
+```text
+import io.brackit.query.QueryException;
+import io.brackit.query.atomic.QNm;
+import io.brackit.query.atomic.Str;
+import io.brackit.query.compiler.AST;
+import io.brackit.query.compiler.CompileChain;
+import io.brackit.query.compiler.optimizer.Optimizer;
+import io.brackit.query.compiler.translator.Translator;
+import io.brackit.query.module.Module;
+import io.sirix.api.json.JsonResourceSession;
+import io.sirix.query.compiler.optimizer.mesh.Mesh;
+import io.sirix.query.json.JsonDBStore;
+import io.sirix.query.node.XmlDBStore;
+import java.util.Map;
+[stable] public final class SirixCompileChain extends CompileChain implements AutoCloseable
+[internal] public SirixCompileChain(XmlDBStore, JsonDBStore);
+[internal] public SirixCompileChain(XmlDBStore, JsonDBStore, boolean, boolean);
+[internal] public SirixCompileChain(XmlDBStore, JsonDBStore, boolean, boolean, JsonResourceSession);
+[internal] public SirixCompileChain(XmlDBStore, JsonDBStore, boolean, boolean, JsonResourceSession, int);
+[internal] public static final boolean OPTIMIZE;
+[stable] public void close();
+[internal] public void collectPendingHistograms();
+[stable] public Module compile(String) throws QueryException;
+[stable] public static SirixCompileChain create();
+[internal] public static SirixCompileChain createParallel(XmlDBStore, JsonDBStore);
+[internal] public static SirixCompileChain createParallel(XmlDBStore, JsonDBStore, boolean);
+[internal] public static SirixCompileChain createParallelWithMorsel(XmlDBStore, JsonDBStore);
+[stable] public static SirixCompileChain createWithJsonStore(JsonDBStore);
+[stable] public static SirixCompileChain createWithJsonStore(JsonDBStore, JsonResourceSession);
+[internal] public static SirixCompileChain createWithJsonStoreWithoutAutoWiring(JsonDBStore);
+[internal] public static SirixCompileChain createWithMorsel(XmlDBStore, JsonDBStore);
+[stable] public static SirixCompileChain createWithNodeAndJsonStore(XmlDBStore, JsonDBStore);
+[stable] public static SirixCompileChain createWithNodeAndJsonStore(XmlDBStore, JsonDBStore, JsonResourceSession, int);
+[stable] public static SirixCompileChain createWithNodeStore(XmlDBStore);
+[internal] public Mesh getMesh();
+[internal] protected Optimizer getOptimizer(Map<QNm, Str>);
+[internal] protected Translator getTranslator(Map<QNm, Str>);
+[internal] protected AST parse(String) throws QueryException;
 ```
 
 ### io.sirix.query.SirixQueryContext
 
-Source: [SirixQueryContext.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixQueryContext.java).
-
 ```text
+import io.brackit.query.QueryContext;
+import io.brackit.query.QueryException;
+import io.brackit.query.atomic.AnyURI;
+import io.brackit.query.atomic.DTD;
+import io.brackit.query.atomic.Date;
+import io.brackit.query.atomic.DateTime;
+import io.brackit.query.atomic.QNm;
+import io.brackit.query.atomic.Time;
+import io.brackit.query.jdm.Item;
+import io.brackit.query.jdm.Sequence;
+import io.brackit.query.jdm.json.JsonCollection;
+import io.brackit.query.jdm.node.Node;
+import io.brackit.query.jdm.node.NodeCollection;
+import io.brackit.query.jdm.node.NodeFactory;
+import io.brackit.query.jdm.type.ItemType;
+import io.brackit.query.update.UpdateList;
+import io.brackit.query.update.op.UpdateOp;
+import io.sirix.api.StorageEngineReader;
+import io.sirix.api.json.JsonResourceSession;
+import io.sirix.query.DerivedAggregateCatchUp;
+import io.sirix.query.json.JsonDBStore;
+import io.sirix.query.node.XmlDBStore;
+import java.time.Instant;
+import org.jspecify.annotations.Nullable;
 [stable] public final class SirixQueryContext implements QueryContext, AutoCloseable
-[internal] public @Nullable StorageEngineReader borrowDerivedAggregateReader(final StorageEngineReader source);
-[internal] public @Nullable DerivedAggregateCatchUp borrowDerivedAggregateCatchUp(final StorageEngineReader source);
-[internal] public synchronized int resolveRevision(final JsonResourceSession session, final Instant instant);
-[stable] public static SirixQueryContext createWithNodeStore(final XmlDBStore nodeStore);
-[stable] public static SirixQueryContext createWithNodeStoreAndCommitStrategy(final XmlDBStore nodeStore, final CommitStrategy commitStrategy);
-[stable] public static SirixQueryContext createWithJsonStore(final JsonDBStore jsonItemStore);
-[stable] public static SirixQueryContext createWithJsonStoreAndCommitStrategy(final JsonDBStore jsonItemStore, final CommitStrategy commitStrategy);
-[stable] public static SirixQueryContext createWithJsonStoreAndNodeStoreAndCommitStrategy(final XmlDBStore nodeStore, final JsonDBStore jsonItemStore, final CommitStrategy commitStrategy);
-[stable] public static SirixQueryContext createWithJsonStoreAndNodeStoreAndCommitStrategy(final XmlDBStore nodeStore, final JsonDBStore jsonItemStore, final CommitStrategy commitStrategy, final String commitMessage, final Instant commitTimestamp);
+[internal] public void addPendingUpdate(UpdateOp);
+[stable] public void applyUpdates();
+[stable] public void bind(QNm, Sequence);
+[internal] public @Nullable DerivedAggregateCatchUp borrowDerivedAggregateCatchUp(StorageEngineReader);
+[internal] public @Nullable StorageEngineReader borrowDerivedAggregateReader(StorageEngineReader);
+[stable] public void close();
 [stable] public static SirixQueryContext create();
-[stable] @Override public void setDefaultJsonCollection(JsonCollection<?> defaultJsonCollection);
-[stable] @Override public void setDefaultNodeCollection(NodeCollection<?> defaultNodeCollection);
-[stable] @Override public void applyUpdates();
-[internal] @Override public void addPendingUpdate(UpdateOp op);
-[internal] @Override public UpdateList getUpdateList();
-[internal] @Override public void setUpdateList(UpdateList updates);
-[stable] @Override public void bind(QNm name, Sequence sequence);
-[stable] @Override public Sequence resolve(QNm name) throws QueryException;
-[stable] @Override public boolean isBound(QNm name);
-[stable] @Override public void setContextItem(Item item);
-[stable] @Override public Item getContextItem();
-[stable] @Override public ItemType getItemType();
-[stable] @Override public Node<?> getDefaultDocument();
-[stable] @Override public void setDefaultDocument(Node<?> defaultDocument);
-[stable] @Override public NodeCollection<?> getDefaultNodeCollection();
-[stable] @Override public JsonCollection<?> getDefaultJsonCollection();
-[stable] @Override public DateTime getDateTime();
-[stable] @Override public Date getDate();
-[stable] @Override public Time getTime();
-[stable] @Override public DTD getImplicitTimezone();
-[stable] @Override public AnyURI getBaseUri();
-[internal] @Override public NodeFactory<?> getNodeFactory();
-[stable] @Override public XmlDBStore getNodeStore();
-[stable] @Override public JsonDBStore getJsonItemStore();
+[stable] public static SirixQueryContext createWithJsonStore(JsonDBStore);
+[stable] public static SirixQueryContext createWithJsonStoreAndCommitStrategy(JsonDBStore, CommitStrategy);
+[stable] public static SirixQueryContext createWithJsonStoreAndNodeStoreAndCommitStrategy(XmlDBStore, JsonDBStore, CommitStrategy);
+[stable] public static SirixQueryContext createWithJsonStoreAndNodeStoreAndCommitStrategy(XmlDBStore, JsonDBStore, CommitStrategy, String, Instant);
+[stable] public static SirixQueryContext createWithNodeStore(XmlDBStore);
+[stable] public static SirixQueryContext createWithNodeStoreAndCommitStrategy(XmlDBStore, CommitStrategy);
+[stable] public AnyURI getBaseUri();
 [stable] public String getCommitMessage();
-[stable] @Override public void close();
+[stable] public Item getContextItem();
+[stable] public Date getDate();
+[stable] public DateTime getDateTime();
+[stable] public Node<?> getDefaultDocument();
+[stable] public JsonCollection<?> getDefaultJsonCollection();
+[stable] public NodeCollection<?> getDefaultNodeCollection();
+[stable] public DTD getImplicitTimezone();
+[stable] public ItemType getItemType();
+[stable] public JsonDBStore getJsonItemStore();
+[internal] public NodeFactory<?> getNodeFactory();
+[stable] public XmlDBStore getNodeStore();
+[stable] public Time getTime();
+[internal] public UpdateList getUpdateList();
+[stable] public boolean isBound(QNm);
+[stable] public Sequence resolve(QNm) throws QueryException;
+[internal] public int resolveRevision(JsonResourceSession, Instant);
+[stable] public void setContextItem(Item);
+[stable] public void setDefaultDocument(Node<?>);
+[stable] public void setDefaultJsonCollection(JsonCollection<?>);
+[stable] public void setDefaultNodeCollection(NodeCollection<?>);
+[internal] public void setUpdateList(UpdateList);
 ```
 
 ### io.sirix.query.SirixQueryContext.CommitStrategy
-
-Source: [SirixQueryContext.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixQueryContext.java).
 
 ```text
 [stable] public enum CommitStrategy
 [stable] enum AUTO
 [stable] enum EXPLICIT
-```
-
-### io.sirix.query.SirixCompileChain
-
-Source: [SirixCompileChain.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixCompileChain.java).
-
-```text
-[stable] public final class SirixCompileChain extends CompileChain implements AutoCloseable
-[internal] public static final boolean OPTIMIZE = Cfg.asBool("org.sirix.xquery.optimize.indexrewrite", true);
-[stable] public static SirixCompileChain create();
-[stable] public static SirixCompileChain createWithNodeStore(final XmlDBStore nodeStore);
-[stable] public static SirixCompileChain createWithJsonStore(final JsonDBStore jsonStore);
-[internal] public static SirixCompileChain createWithJsonStoreWithoutAutoWiring(final JsonDBStore jsonStore);
-[stable] public static SirixCompileChain createWithJsonStore(final JsonDBStore jsonStore, final JsonResourceSession session);
-[stable] public static SirixCompileChain createWithNodeAndJsonStore(final XmlDBStore nodeStore, final JsonDBStore jsonStore);
-[stable] public static SirixCompileChain createWithNodeAndJsonStore(final XmlDBStore nodeStore, final JsonDBStore jsonStore, final JsonResourceSession session, final int revision);
-[internal] public static SirixCompileChain createParallel(final XmlDBStore nodeStore, final JsonDBStore jsonStore);
-[internal] public static SirixCompileChain createParallel(final XmlDBStore nodeStore, final JsonDBStore jsonStore, final boolean ordered);
-[internal] public static SirixCompileChain createParallelWithMorsel(final XmlDBStore nodeStore, final JsonDBStore jsonStore);
-[internal] public static SirixCompileChain createWithMorsel(final XmlDBStore nodeStore, final JsonDBStore jsonStore);
-[internal] public SirixCompileChain(final XmlDBStore nodeStore, final JsonDBStore jsonItemStore);
-[internal] public SirixCompileChain(final XmlDBStore nodeStore, final JsonDBStore jsonItemStore, final boolean parallel, final boolean ordered);
-[internal] public SirixCompileChain(final XmlDBStore nodeStore, final JsonDBStore jsonItemStore, final boolean parallel, final boolean ordered, final JsonResourceSession autoExecutorSession);
-[internal] public SirixCompileChain(final XmlDBStore nodeStore, final JsonDBStore jsonItemStore, final boolean parallel, final boolean ordered, final JsonResourceSession autoExecutorSession, final int autoExecutorRevision);
-[stable] @Override public Module compile(final String query) throws QueryException;
-[internal] @Override protected AST parse(final String query) throws QueryException;
-[internal] @Override protected Translator getTranslator(Map<QNm, Str> options);
-[internal] @Override protected Optimizer getOptimizer(Map<QNm, Str> options);
-[internal] public Mesh getMesh();
-[internal] public void collectPendingHistograms();
-[stable] @Override public void close();
-```
-
-### io.sirix.query.ImplicitRevisionResolver
-
-Source: [ImplicitRevisionResolver.java](../bundles/sirix-query/src/main/java/io/sirix/query/ImplicitRevisionResolver.java).
-
-The support type of the `implicitRevisions()` declarations below. It is inventoried so that its
-exclusion from the stable core is reviewable: the internal tier applies to it and to every
-member here, so no classified type promotes it through a signature (JAPI-109).
-
-```text
-[internal] @FunctionalInterface public interface ImplicitRevisionResolver
-[internal] ImplicitRevisionResolver MOST_RECENT = ResourceSession::getMostRecentRevisionNumber;
-[internal] int revision(ResourceSession<?, ?> session);
-[internal] static int forItem(final QueryContext context, final Item item);
-```
-
-### io.sirix.query.json.JsonDBStore
-
-Source: [JsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBStore.java).
-
-```text
-[stable] public interface JsonDBStore extends JsonStore, AutoCloseable
-[internal] default Path databaseDirectory(final String name);
-[internal] default ImplicitRevisionResolver implicitRevisions();
-[internal] JsonDBStore addDatabase(JsonDBCollection jsonDBCollection, Database<JsonResourceSession> database);
-[internal] JsonDBStore removeDatabase(Database<JsonResourceSession> database);
-[internal] void registerWriteSession(JsonResourceSession session);
-[stable] @Override JsonDBCollection lookup(String name);
-[stable] @Override JsonDBCollection create(String name);
-[stable] @Override JsonDBCollection create(String collName, Path path);
-[stable] JsonDBCollection create(String collName, Path path, Object options);
-[stable] @Override JsonDBCollection createFromPaths(String collName, Stream<Path> paths);
-[stable] JsonDBCollection create(String collName, String optResName, Path path);
-[stable] JsonDBCollection create(String collName, String optResName, Path path, Object options);
-[stable] @Override JsonDBCollection create(String collName, String path);
-[stable] JsonDBCollection create(String collName, String path, Object options);
-[stable] JsonDBCollection create(String collName, String optResName, String json);
-[stable] JsonDBCollection create(String collName, String optResName, String json, Object options);
-[stable] JsonDBCollection create(String collName, String optResName, JsonReader json);
-[stable] JsonDBCollection create(String collName, String optResName, JsonReader json, Object options);
-[stable] JsonDBCollection create(String collName, Set<JsonReader> json);
-[stable] JsonDBCollection create(String collName, Set<JsonReader> json, Object options);
-[stable] JsonDBCollection createFromUris(String collName, List<String> uris, Object options);
-[stable] @Override JsonDBCollection createFromJsonStrings(String collName, Stream<Str> jsons);
-[stable] default JsonDBCollection createFromJsonStrings(String collName, Stream<Str> jsons, Object options);
-[stable] @Override void drop(String name);
-[stable] void drop(String name, Path databasePath);
-[stable] @Override void makeDir(String path);
-[stable] @Override void close();
-[internal] Options options();
-```
-
-### io.sirix.query.node.XmlDBStore
-
-Source: [XmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBStore.java).
-
-```text
-[stable] public interface XmlDBStore extends NodeStore, AutoCloseable
-[internal] default ImplicitRevisionResolver implicitRevisions();
-[internal] default Path databaseDirectory(final String name);
-[stable] @Override XmlDBCollection lookup(String name);
-[stable] @Override XmlDBCollection create(String name);
-[stable] @Override XmlDBCollection create(String collName, NodeSubtreeParser parser);
-[stable] XmlDBCollection create(String collName, NodeSubtreeParser parser, String commitMessage, Instant commitTimestamp);
-[stable] XmlDBCollection create(String collName, String optionalResourceName, NodeSubtreeParser parser);
-[stable] XmlDBCollection create(String collName, String optionalResourceName, NodeSubtreeParser parser, String commitMessage, Instant commitTimestamp);
-[stable] @Override XmlDBCollection create(String collName, Stream<NodeSubtreeParser> parsers);
-[stable] @Override void drop(String name);
-[stable] @Override void makeDir(String path);
-[stable] @Override void close();
+[stable] public static CommitStrategy valueOf(String);
+[stable] public static CommitStrategy[] values();
 ```
 
 ### io.sirix.query.json.BasicJsonDBStore
 
-Source: [BasicJsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/BasicJsonDBStore.java).
-
 ```text
+import com.fasterxml.jackson.core.JsonParser;
+import com.google.gson.stream.JsonReader;
+import io.brackit.query.atomic.Str;
+import io.brackit.query.jdm.Stream;
+import io.brackit.query.jdm.json.Object;
+import io.sirix.api.Database;
+import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.api.json.JsonResourceSession;
+import io.sirix.query.ImplicitRevisionResolver;
+import io.sirix.query.json.JsonDBCollection;
+import io.sirix.query.json.JsonDBStore;
+import io.sirix.query.json.Options;
+import io.sirix.query.json.ProjectionSpec;
+import java.io.InputStream;
+import java.io.Reader;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Set;
+import org.jspecify.annotations.Nullable;
 [stable] public final class BasicJsonDBStore implements JsonDBStore
-[stable] public static Builder newBuilder();
-[internal] @Override public ImplicitRevisionResolver implicitRevisions();
+[internal] public JsonDBStore addDatabase(JsonDBCollection, Database<JsonResourceSession>);
+[undecided] public JsonNodeTrx beginImportTrx(JsonResourceSession);
+[stable] public void close();
+[stable] public JsonDBCollection create(String);
+[stable] public JsonDBCollection create(String, Path);
+[stable] public JsonDBCollection create(String, Path, Object);
+[stable] public JsonDBCollection create(String, Set<JsonReader>);
+[stable] public JsonDBCollection create(String, Set<JsonReader>, Object);
+[stable] public JsonDBCollection create(String, String);
+[stable] public JsonDBCollection create(String, String, JsonParser);
+[stable] public JsonDBCollection create(String, String, JsonParser, ProjectionSpec);
+[stable] public JsonDBCollection create(String, String, JsonParser, ProjectionSpec, boolean);
+[stable] public JsonDBCollection create(String, String, JsonParser, boolean);
+[stable] public JsonDBCollection create(String, String, JsonReader);
+[stable] public JsonDBCollection create(String, String, JsonReader, Object);
+[stable] public JsonDBCollection create(String, String, JsonReader, ProjectionSpec);
+[stable] public JsonDBCollection create(String, String, Object);
+[stable] public JsonDBCollection create(String, String, Path);
+[stable] public JsonDBCollection create(String, String, Path, Object);
+[stable] public JsonDBCollection create(String, String, String);
+[stable] public JsonDBCollection create(String, String, String, Object);
+[stable] public JsonDBCollection createFromJsonStrings(String, @Nullable Stream<Str>);
+[stable] public JsonDBCollection createFromJsonStrings(String, @Nullable Stream<Str>, Object);
+[stable] public JsonDBCollection createFromPaths(String, @Nullable Stream<Path>);
+[stable] public JsonDBCollection createFromUris(String, List<String>, Object);
+[internal] public JsonDBCollection createParallel(String, String, InputStream);
+[internal] public JsonDBCollection createParallel(String, String, InputStream, ProjectionSpec);
+[internal] public JsonDBCollection createParallel(String, String, Reader);
+[internal] public JsonDBCollection createParallel(String, String, Reader, ProjectionSpec);
+[internal] public Path databaseDirectory(String);
+[stable] public void drop(String);
+[stable] public void drop(String, Path);
+[internal] public long getCollectionClassificationCount();
 [internal] public Path getLocation();
 [internal] public boolean hasOnlyStockCollections();
-[internal] @SuppressWarnings("NullAway") public long getCollectionClassificationCount();
-[internal] @Override public Options options();
-[stable] @Override public JsonDBCollection lookup(final String name);
-[stable] @Override public JsonDBCollection create(final String name);
-[stable] @Override public JsonDBCollection create(final String collName, final Path path);
-[stable] @Override public JsonDBCollection create(String collName, Path path, Object options);
-[stable] @Override public JsonDBCollection create(String collName, String json);
-[stable] @Override public JsonDBCollection create(String collName, String json, Object options);
-[stable] @Override public JsonDBCollection create(String collName, String optResName, String json);
-[stable] @Override public JsonDBCollection create(String collName, String optResName, String json, Object options);
-[stable] @Override public JsonDBCollection create(final String collName, final String optResName, final Path path);
-[stable] @Override public JsonDBCollection create(final String collName, final String optResName, final Path path, Object options);
-[stable] @Override public JsonDBCollection create(String collName, String resourceName, JsonReader jsonReader);
-[stable] @Override public JsonDBCollection create(String collName, String resourceName, JsonReader reader, Object options);
-[stable] public JsonDBCollection create(final String collName, final String resourceName, final JsonReader reader, final ProjectionSpec projection);
-[stable] public JsonDBCollection create(final String collName, final String resourceName, final JsonParser parser, final ProjectionSpec projection);
-[stable] public JsonDBCollection create(final String collName, final String resourceName, final JsonParser parser, final ProjectionSpec projection, final boolean ldjson);
-[stable] public JsonDBCollection create(final String collName, final String resourceName, final JsonParser parser);
-[stable] public JsonDBCollection create(final String collName, final String resourceName, final JsonParser parser, final boolean ldjson);
-[internal] public JsonDBCollection createParallel(final String collName, final String resourceName, final InputStream input, final ProjectionSpec projection);
-[internal] public JsonDBCollection createParallel(final String collName, final String resourceName, final InputStream input);
-[internal] public JsonDBCollection createParallel(final String collName, final String resourceName, final Reader input, final ProjectionSpec projection);
-[internal] public JsonDBCollection createParallel(final String collName, final String resourceName, final Reader input);
-[stable] @Override public JsonDBCollection create(String collName, Set<JsonReader> jsonReaders, Object options);
-[stable] @Override public JsonDBCollection createFromUris(final String collName, final List<String> uris, final Object options);
-[stable] @Override public JsonDBCollection create(String collName, Set<JsonReader> jsonReaders);
-[internal] @Override public JsonDBStore addDatabase(JsonDBCollection jsonDBCollection, Database<JsonResourceSession> database);
-[internal] @Override public JsonDBStore removeDatabase(final Database<JsonResourceSession> database);
-[stable] @Override public JsonDBCollection createFromJsonStrings(String collName, final @Nullable Stream<Str> jsonStrings);
-[stable] @Override public JsonDBCollection createFromJsonStrings(String collName, final @Nullable Stream<Str> jsonStrings, final Object options);
-[stable] @Override public JsonDBCollection createFromPaths(final String collName, final @Nullable Stream<Path> paths);
-[internal] @Override public Path databaseDirectory(final String name);
-[stable] @Override public void drop(final String name);
-[stable] @Override public void drop(final String name, final Path databasePath);
-[stable] @Override public void makeDir(final String path);
-[internal] @Override public void registerWriteSession(final JsonResourceSession session);
-[stable] @Override public void close();
+[internal] public ImplicitRevisionResolver implicitRevisions();
+[stable] public JsonDBCollection lookup(String);
+[stable] public void makeDir(String);
+[stable] public static Builder newBuilder();
+[internal] public Options options();
+[internal] public void registerWriteSession(JsonResourceSession);
+[internal] public JsonDBStore removeDatabase(Database<JsonResourceSession>);
 ```
 
 ### io.sirix.query.json.BasicJsonDBStore.Builder
 
-Source: [BasicJsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/BasicJsonDBStore.java).
-
 ```text
-[stable] @SuppressWarnings("unused") public static class Builder
-[stable] public Builder storeNodeHistory(final boolean storeNodeHistory);
-[stable] public Builder storageType(final StorageType storageType);
-[stable] public Builder buildPathSummary(final boolean buildPathSummary);
-[stable] public Builder buildPathStatistics(final boolean buildPathStatistics);
-[stable] public Builder storeDeweyIds(final boolean storeDeweyIDs);
-[stable] public Builder location(final Path location);
-[stable] public Builder hashType(final HashType hashType);
-[stable] public Builder versioningType(final VersioningType versioningType);
-[stable] public Builder numberOfNodesBeforeAutoCommit(final int numberOfNodesBeforeAutoCommit);
-[internal] public Builder useAsyncFlushForImports(final boolean useAsyncFlushForImports);
-[internal] public Builder implicitRevisions(final ImplicitRevisionResolver implicitRevisions);
+import io.sirix.access.trx.node.HashType;
+import io.sirix.io.StorageType;
+import io.sirix.query.ImplicitRevisionResolver;
+import io.sirix.settings.VersioningType;
+import java.nio.file.Path;
+[stable] public static class Builder
+[undecided] public Builder();
 [stable] public BasicJsonDBStore build();
-```
-
-### io.sirix.query.node.BasicXmlDBStore
-
-Source: [BasicXmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/BasicXmlDBStore.java).
-
-```text
-[stable] public final class BasicXmlDBStore implements XmlDBStore
-[stable] public static Builder newBuilder();
-[internal] @Override public ImplicitRevisionResolver implicitRevisions();
-[internal] public Path getLocation();
-[stable] @Override public XmlDBCollection lookup(final String name);
-[stable] @Override public XmlDBCollection create(final String name);
-[stable] @Override public XmlDBCollection create(final String collName, final NodeSubtreeParser parser);
-[stable] @Override public XmlDBCollection create(final String collName, final NodeSubtreeParser parser, final String commitMessage, final Instant commitTimestamp);
-[stable] @Override public XmlDBCollection create(final String collName, final String optResName, final NodeSubtreeParser parser);
-[stable] @Override public XmlDBCollection create(final String collName, final @Nullable String optResName, final NodeSubtreeParser parser, final @Nullable String commitMessage, final @Nullable Instant commitTimestamp);
-[stable] @Override public XmlDBCollection create(final String collName, final @Nullable Stream<NodeSubtreeParser> parsers);
-[internal] @Override public Path databaseDirectory(final String name);
-[stable] @Override public void drop(final String name);
-[stable] @Override public void makeDir(final String path);
-[stable] @Override public void close();
-```
-
-### io.sirix.query.node.BasicXmlDBStore.Builder
-
-Source: [BasicXmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/BasicXmlDBStore.java).
-
-```text
-[stable] @SuppressWarnings("unused") public static class Builder
-[stable] public Builder storeNodeHistory(final boolean storeNodeHistory);
-[stable] public Builder storeDeweyIds(boolean storeDeweyIds);
-[stable] public Builder numberOfNodesBeforeAutoCommit(final int numberOfNodesBeforeAutoCommit);
-[stable] public Builder hashType(final HashType hashType);
-[stable] public Builder storageType(final StorageType storageType);
-[stable] public Builder buildPathSummary(final boolean buildPathSummary);
-[stable] public Builder buildPathStatistics(final boolean buildPathStatistics);
-[stable] public Builder versioningType(final VersioningType versioningType);
-[stable] public Builder location(final Path location);
-[internal] public Builder implicitRevisions(final ImplicitRevisionResolver implicitRevisions);
-[stable] public BasicXmlDBStore build();
+[stable] public Builder buildPathStatistics(boolean);
+[stable] public Builder buildPathSummary(boolean);
+[undecided] public Builder descendantCounts(boolean);
+[stable] public Builder hashType(HashType);
+[internal] public Builder implicitRevisions(ImplicitRevisionResolver);
+[stable] public Builder location(Path);
+[stable] public Builder numberOfNodesBeforeAutoCommit(int);
+[stable] public Builder storageType(StorageType);
+[stable] public Builder storeDeweyIds(boolean);
+[stable] public Builder storeNodeHistory(boolean);
+[internal] public Builder useAsyncFlushForImports(boolean);
+[stable] public Builder versioningType(VersioningType);
 ```
 
 ### io.sirix.query.json.JsonDBCollection
 
-Source: [JsonDBCollection.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBCollection.java).
-
 ```text
+import com.google.gson.stream.JsonReader;
+import io.brackit.query.jdm.Sequence;
+import io.brackit.query.jdm.json.Object;
+import io.brackit.query.jdm.json.TemporalJsonCollection;
+import io.sirix.api.Database;
+import io.sirix.api.json.JsonResourceSession;
+import io.sirix.query.json.JsonDBItem;
+import io.sirix.query.json.JsonDBStore;
+import java.time.Instant;
+import java.util.List;
+import org.jspecify.annotations.Nullable;
 [stable] public interface JsonDBCollection extends TemporalJsonCollection<JsonDBItem>, AutoCloseable
+[stable] JsonDBItem add(String, JsonReader);
+[stable] JsonDBItem add(String, JsonReader, Object);
+[internal] void addAll(List<JsonReader>, Object);
+[internal] void addAllFromUris(List<String>, Object);
+[stable] void close();
 [internal] Database<JsonResourceSession> getDatabase();
 [internal] int getID();
 [internal] JsonDBStore getJsonDBStore();
-[internal] JsonDBCollection setJsonDBStore(JsonDBStore jsonDBStore);
-[stable] JsonDBItem add(String resourceName, JsonReader reader, Object options);
-[stable] JsonDBItem add(String resourceName, JsonReader reader);
-[internal] void addAll(List<JsonReader> readers, Object options);
-[internal] void addAllFromUris(List<String> uris, Object options);
-[stable] @Override void close();
+[undecided] void importResource(String, @Nullable JsonReader, Object);
+[undecided] @Nullable Sequence openRevisions(String, Instant, Instant);
+[internal] JsonDBCollection setJsonDBStore(JsonDBStore);
+```
+
+### io.sirix.query.json.JsonDBStore
+
+```text
+import com.google.gson.stream.JsonReader;
+import io.brackit.query.atomic.Str;
+import io.brackit.query.jdm.Stream;
+import io.brackit.query.jdm.json.JsonStore;
+import io.brackit.query.jdm.json.Object;
+import io.sirix.api.Database;
+import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.api.json.JsonResourceSession;
+import io.sirix.query.ImplicitRevisionResolver;
+import io.sirix.query.json.JsonDBCollection;
+import io.sirix.query.json.Options;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Set;
+[stable] public interface JsonDBStore extends JsonStore, AutoCloseable
+[internal] JsonDBStore addDatabase(JsonDBCollection, Database<JsonResourceSession>);
+[undecided] JsonNodeTrx beginImportTrx(JsonResourceSession);
+[stable] void close();
+[stable] JsonDBCollection create(String);
+[stable] JsonDBCollection create(String, Path);
+[stable] JsonDBCollection create(String, Path, Object);
+[stable] JsonDBCollection create(String, Set<JsonReader>);
+[stable] JsonDBCollection create(String, Set<JsonReader>, Object);
+[stable] JsonDBCollection create(String, String);
+[stable] JsonDBCollection create(String, String, JsonReader);
+[stable] JsonDBCollection create(String, String, JsonReader, Object);
+[stable] JsonDBCollection create(String, String, Object);
+[stable] JsonDBCollection create(String, String, Path);
+[stable] JsonDBCollection create(String, String, Path, Object);
+[stable] JsonDBCollection create(String, String, String);
+[stable] JsonDBCollection create(String, String, String, Object);
+[stable] JsonDBCollection createFromJsonStrings(String, Stream<Str>);
+[stable] default JsonDBCollection createFromJsonStrings(String, Stream<Str>, Object);
+[stable] JsonDBCollection createFromPaths(String, Stream<Path>);
+[stable] JsonDBCollection createFromUris(String, List<String>, Object);
+[internal] default Path databaseDirectory(String);
+[stable] void drop(String);
+[stable] void drop(String, Path);
+[internal] default ImplicitRevisionResolver implicitRevisions();
+[stable] JsonDBCollection lookup(String);
+[stable] void makeDir(String);
+[internal] Options options();
+[internal] void registerWriteSession(JsonResourceSession);
+[internal] JsonDBStore removeDatabase(Database<JsonResourceSession>);
+```
+
+### io.sirix.query.node.BasicXmlDBStore
+
+```text
+import io.brackit.query.jdm.Stream;
+import io.brackit.query.node.parser.NodeSubtreeParser;
+import io.sirix.query.ImplicitRevisionResolver;
+import io.sirix.query.node.XmlDBCollection;
+import io.sirix.query.node.XmlDBStore;
+import io.sirix.query.node.XmlStoreOptions;
+import java.nio.file.Path;
+import java.time.Instant;
+import org.jspecify.annotations.Nullable;
+[stable] public final class BasicXmlDBStore implements XmlDBStore
+[stable] public void close();
+[stable] public XmlDBCollection create(String);
+[stable] public XmlDBCollection create(String, NodeSubtreeParser);
+[stable] public XmlDBCollection create(String, NodeSubtreeParser, String, Instant);
+[stable] public XmlDBCollection create(String, @Nullable Stream<NodeSubtreeParser>);
+[undecided] public XmlDBCollection create(String, @Nullable Stream<NodeSubtreeParser>, XmlStoreOptions);
+[stable] public XmlDBCollection create(String, String, NodeSubtreeParser);
+[stable] public XmlDBCollection create(String, @Nullable String, NodeSubtreeParser, @Nullable String, @Nullable Instant);
+[undecided] public XmlDBCollection create(String, @Nullable String, NodeSubtreeParser, XmlStoreOptions);
+[internal] public Path databaseDirectory(String);
+[stable] public void drop(String);
+[internal] public Path getLocation();
+[internal] public ImplicitRevisionResolver implicitRevisions();
+[stable] public XmlDBCollection lookup(String);
+[stable] public void makeDir(String);
+[stable] public static Builder newBuilder();
+```
+
+### io.sirix.query.node.BasicXmlDBStore.Builder
+
+```text
+import io.sirix.access.trx.node.HashType;
+import io.sirix.io.StorageType;
+import io.sirix.query.ImplicitRevisionResolver;
+import io.sirix.settings.VersioningType;
+import java.nio.file.Path;
+[stable] public static class Builder
+[undecided] public Builder();
+[stable] public BasicXmlDBStore build();
+[stable] public Builder buildPathStatistics(boolean);
+[stable] public Builder buildPathSummary(boolean);
+[undecided] public Builder descendantCounts(boolean);
+[stable] public Builder hashType(HashType);
+[internal] public Builder implicitRevisions(ImplicitRevisionResolver);
+[stable] public Builder location(Path);
+[stable] public Builder numberOfNodesBeforeAutoCommit(int);
+[stable] public Builder storageType(StorageType);
+[stable] public Builder storeDeweyIds(boolean);
+[stable] public Builder storeNodeHistory(boolean);
+[stable] public Builder versioningType(VersioningType);
 ```
 
 ### io.sirix.query.node.XmlDBCollection
 
-Source: [XmlDBCollection.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBCollection.java).
+```text
+import io.brackit.query.jdm.Stream;
+import io.brackit.query.jdm.node.AbstractTemporalNode;
+import io.brackit.query.jdm.node.TemporalNodeCollection;
+import io.brackit.query.node.parser.NodeSubtreeParser;
+import io.sirix.api.Database;
+import io.sirix.api.xml.XmlResourceSession;
+import io.sirix.query.node.XmlDBNode;
+import io.sirix.query.node.XmlStoreOptions;
+import java.time.Instant;
+import java.util.List;
+[stable] public interface XmlDBCollection extends TemporalNodeCollection<AbstractTemporalNode<XmlDBNode>>, AutoCloseable
+[stable] XmlDBNode add(NodeSubtreeParser);
+[stable] XmlDBNode add(String, NodeSubtreeParser);
+[stable] XmlDBNode add(String, NodeSubtreeParser, String, Instant);
+[internal] void addAll(List<NodeSubtreeParser>);
+[undecided] void addAll(List<NodeSubtreeParser>, XmlStoreOptions);
+[stable] void close();
+[internal] Database<XmlResourceSession> getDatabase();
+[stable] XmlDBNode getDocument();
+[stable] XmlDBNode getDocument(Instant);
+[stable] XmlDBNode getDocument(String);
+[stable] XmlDBNode getDocument(String, Instant);
+[stable] XmlDBNode getDocument(String, int);
+[stable] XmlDBNode getDocument(int);
+[stable] Stream<XmlDBNode> getDocuments();
+[internal] int getID();
+[undecided] void importResource(String, NodeSubtreeParser, String, Instant);
+[undecided] void importResource(String, NodeSubtreeParser, XmlStoreOptions);
+[undecided] void releaseResourceSession(String);
+```
+
+### io.sirix.query.node.XmlDBStore
 
 ```text
-[stable] public interface XmlDBCollection extends TemporalNodeCollection<AbstractTemporalNode<XmlDBNode>>, AutoCloseable
-[internal] Database<XmlResourceSession> getDatabase();
-[internal] int getID();
-[stable] XmlDBNode add(String resourceName, NodeSubtreeParser parser);
-[stable] XmlDBNode add(String resourceName, NodeSubtreeParser parser, String commitMessage, Instant commitTimestamp);
-[stable] @Override XmlDBNode getDocument();
-[stable] @Override XmlDBNode getDocument(int revision);
-[stable] @Override XmlDBNode getDocument(Instant pointInTime);
-[stable] @Override XmlDBNode getDocument(String name);
-[stable] @Override XmlDBNode getDocument(String name, int revision);
-[stable] @Override XmlDBNode getDocument(String name, Instant pointInTime);
-[stable] @Override Stream<XmlDBNode> getDocuments();
-[stable] @Override XmlDBNode add(NodeSubtreeParser parser);
-[internal] void addAll(List<NodeSubtreeParser> parsers);
-[stable] @Override void close();
+import io.brackit.query.jdm.Stream;
+import io.brackit.query.jdm.node.NodeStore;
+import io.brackit.query.node.parser.NodeSubtreeParser;
+import io.sirix.query.ImplicitRevisionResolver;
+import io.sirix.query.node.XmlDBCollection;
+import io.sirix.query.node.XmlStoreOptions;
+import java.nio.file.Path;
+import java.time.Instant;
+import org.jspecify.annotations.Nullable;
+[stable] public interface XmlDBStore extends NodeStore, AutoCloseable
+[stable] void close();
+[stable] XmlDBCollection create(String);
+[stable] XmlDBCollection create(String, NodeSubtreeParser);
+[stable] XmlDBCollection create(String, NodeSubtreeParser, String, Instant);
+[stable] XmlDBCollection create(String, Stream<NodeSubtreeParser>);
+[undecided] XmlDBCollection create(String, Stream<NodeSubtreeParser>, XmlStoreOptions);
+[stable] XmlDBCollection create(String, String, NodeSubtreeParser);
+[stable] XmlDBCollection create(String, String, NodeSubtreeParser, String, Instant);
+[undecided] XmlDBCollection create(String, @Nullable String, NodeSubtreeParser, XmlStoreOptions);
+[internal] default Path databaseDirectory(String);
+[stable] void drop(String);
+[internal] default ImplicitRevisionResolver implicitRevisions();
+[stable] XmlDBCollection lookup(String);
+[stable] void makeDir(String);
 ```
 
 ### io.sirix.service.json.BasicJsonDiff
 
-Source: [BasicJsonDiff.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/BasicJsonDiff.java).
-
 ```text
+import io.sirix.api.JsonDiff;
+import io.sirix.api.json.JsonResourceSession;
+import io.sirix.diff.DiffDepth;
+import io.sirix.diff.DiffFactory;
+import io.sirix.diff.DiffObserver;
+import io.sirix.service.json.serialize.DiffReadWork;
 [stable] public final class BasicJsonDiff implements DiffObserver, JsonDiff
-[stable] public BasicJsonDiff(final String databaseName);
-[internal] public BasicJsonDiff(final String databaseName, final DiffReadWork requestWork);
-[stable] @Override public String generateDiff(JsonResourceSession resourceSession, int oldRevisionNumber, int newRevisionNumber);
-[stable] @Override public String generateDiff(JsonResourceSession session, int oldRevisionNumber, int newRevisionNumber, long startNodeKey, long maxDepth);
-[stable] public String generateDiff(JsonResourceSession session, int oldRevisionNumber, int newRevisionNumber, long startNodeKey, long maxDepth, boolean includeData);
-[internal] public String generateDiffForReplay(final JsonResourceSession session, final int oldRevisionNumber, final int newRevisionNumber);
-[internal] @Override public void diffListener(final DiffFactory.DiffType diffType, final long newNodeKey, final long oldNodeKey, final DiffDepth depth);
-[internal] @Override public void diffDone();
+[stable] public BasicJsonDiff(String);
+[internal] public BasicJsonDiff(String, DiffReadWork);
+[internal] public void diffDone();
+[internal] public void diffListener(DiffFactory.DiffType, long, long, DiffDepth);
+[stable] public String generateDiff(JsonResourceSession, int, int);
+[stable] public String generateDiff(JsonResourceSession, int, int, long, long);
+[stable] public String generateDiff(JsonResourceSession, int, int, long, long, boolean);
+[internal] public String generateDiffForReplay(JsonResourceSession, int, int);
 ```
 
-### io.sirix.diff.DiffFactory
-
-Source: [DiffFactory.java](../bundles/sirix-core/src/main/java/io/sirix/diff/DiffFactory.java).
+### io.sirix.settings.VersioningType
 
 ```text
-[stable] public final class DiffFactory
-[stable] public static Builder<XmlNodeReadOnlyTrx, XmlNodeTrx> builder(final XmlResourceSession resourceSession, final int newRev, final int oldRev, final DiffOptimized diffKind, final Set<DiffObserver> observers);
-[stable] public static void invokeJsonDiff(final Builder<JsonNodeReadOnlyTrx, JsonNodeTrx> builder);
-[stable] public static synchronized void invokeFullXmlDiff(final Builder<XmlNodeReadOnlyTrx, XmlNodeTrx> builder);
-[stable] public static synchronized void invokeStructuralXmlDiff(final Builder<XmlNodeReadOnlyTrx, XmlNodeTrx> builder);
+import io.sirix.api.StorageEngineReader;
+import io.sirix.cache.PageContainer;
+import io.sirix.cache.TransactionIntentLog;
+import io.sirix.index.hot.page.HOTLeafPage;
+import io.sirix.node.interfaces.DataRecord;
+import io.sirix.page.FsstAwareSlotCopier;
+import io.sirix.page.KeyValueLeafPage;
+import io.sirix.page.PageReference;
+import io.sirix.page.interfaces.KeyValuePage;
+import java.util.List;
+import org.jspecify.annotations.Nullable;
+[stable] public enum VersioningType
+[stable] enum DIFFERENTIAL
+[stable] enum FULL
+[stable] enum INCREMENTAL
+[stable] enum SLIDING_SNAPSHOT
+[internal] public boolean bumpHOTPageFragmentChain(PageReference, int, int, int, long, long);
+[internal] public static void carryForwardAgingHOTEntries(List<HOTLeafPage>, HOTLeafPage);
+[internal] public static void carryForwardDifferentialDelta(HOTLeafPage, HOTLeafPage);
+[internal] public static long carryForwardEntriesReemitted();
+[internal] public static long carryForwardRotations();
+[internal] public HOTLeafPage combineHOTLeafPages(List<HOTLeafPage>, int, StorageEngineReader);
+[internal] public HOTLeafPage combineHOTLeafPagesForModification(HOTLeafPage, int, StorageEngineReader, PageReference);
+[internal] public <V extends DataRecord, T extends KeyValuePage<V>> PageContainer combineOwnedRecordPagesForModification(List<T>, int, StorageEngineReader, PageReference, TransactionIntentLog);
+[internal] public abstract <V extends DataRecord, T extends KeyValuePage<V>> T combineRecordPages(List<T>, int, StorageEngineReader);
+[internal] public abstract <V extends DataRecord, T extends KeyValuePage<V>> PageContainer combineRecordPagesForModification(List<T>, int, StorageEngineReader, PageReference, TransactionIntentLog);
+[internal] public static long combineRegionRebuildNanos();
+[internal] public static long combineSlotCopyNanos();
+[internal] public static long combineSlotsCopied();
+[internal] public static long completeDumpShortCircuits();
+[internal] public static long completeDumpsWalkedPast();
+[internal] protected static void copySlotPreservingMetadata(KeyValueLeafPage, KeyValueLeafPage, int, int, @Nullable FsstAwareSlotCopier);
+[internal] public static long fragmentsWalked();
+[internal] public static VersioningType fromString(String);
+[internal] public abstract int[] getRevisionRoots(int, int);
+[internal] public static boolean hotMergeDiagEnabled();
+[internal] public static boolean hotSlidingSnapshotEvicts(PageReference, int);
+[internal] public static long multiFragmentMerges();
+[internal] public static long ownedReplaysKeepingFsstBinding();
+[internal] public static long pointFragmentsWalked();
+[internal] public static long pointLeafReads();
+[internal] protected static <V extends DataRecord, T extends KeyValuePage<V>> void propagateFsstSymbolTable(T, T);
+[internal] public static void recordHOTPointRead(int);
+[internal] public static void resetCombineDiag();
+[internal] public static void resetFragmentMergeCounters();
+[internal] public static long singleFragmentReads();
+[stable] public static VersioningType valueOf(String);
+[stable] public static VersioningType[] values();
 ```
 
-### io.sirix.diff.DiffFactory.DiffType
+## Types exposed by the signatures (JAPI-115)
 
-Source: [DiffFactory.java](../bundles/sirix-core/src/main/java/io/sirix/diff/DiffFactory.java).
+### Engine types in no tier or in a weaker tier than a signature that exposes them
 
-```text
-[stable] public enum DiffType
-[stable] enum SAME
-[stable] enum SAMEHASH
-[stable] enum INSERTED
-[stable] enum DELETED
-[stable] enum UPDATED
-[stable] enum REPLACED
-[stable] enum REPLACEDNEW
-[stable] enum REPLACEDOLD
-[stable] enum MOVEDFROM
-[stable] enum MOVEDTO
-```
+| Type | Its tier | Strongest exposing tier | Exposed by |
+|---|---|---|---|
+| `io.sirix.access.ValidTimeConfig` | none | stable | `io.sirix.access.ResourceConfiguration#getValidTimeConfig()`, `io.sirix.access.ResourceConfiguration.Builder#validTimeConfig(ValidTimeConfig)` |
+| `io.sirix.access.trx.node.CommitCredentials` | none | stable | `io.sirix.api.NodeReadOnlyTrx#getCommitCredentials()` |
+| `io.sirix.access.trx.node.json.objectvalue.ObjectRecordValue` | none | stable | `io.sirix.api.json.JsonNodeTrx#insertObjectRecordAsFirstChild(String, ObjectRecordValue)`, `io.sirix.api.json.JsonNodeTrx#insertObjectRecordAsLastChild(String, ObjectRecordValue)`, `io.sirix.api.json.JsonNodeTrx#insertObjectRecordAsLeftSibling(String, ObjectRecordValue)`, `io.sirix.api.json.JsonNodeTrx#insertObjectRecordAsRightSibling(String, ObjectRecordValue)`, `io.sirix.api.json.JsonNodeTrx#insertObjectRecordWithPrimitiveAsFirstChild(String, ObjectRecordValue)`, `io.sirix.api.json.JsonNodeTrx#insertObjectRecordWithPrimitiveAsRightSibling(String, ObjectRecordValue)`, `io.sirix.api.json.JsonNodeTrx#replaceObjectRecordValue(ObjectRecordValue)` |
+| `io.sirix.api.ResourceReplacement` | none | undecided | `io.sirix.api.Database#beginResourceReplacement(String)` |
+| `io.sirix.api.json.JsonNodeTrx.CheckParentNode` | internal | stable | `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsFirstChild(Item, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsFirstChild(Item, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsFirstChild(JsonParser, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsFirstChild(JsonParser, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsFirstChild(JsonReader, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsFirstChild(JsonReader, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLastChild(Item, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLastChild(Item, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLastChild(JsonParser, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLastChild(JsonParser, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLastChild(JsonReader, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLastChild(JsonReader, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLeftSibling(Item, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLeftSibling(Item, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLeftSibling(JsonParser, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLeftSibling(JsonParser, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLeftSibling(JsonReader, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLeftSibling(JsonReader, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsRightSibling(Item, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsRightSibling(Item, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsRightSibling(JsonParser, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsRightSibling(JsonParser, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsRightSibling(JsonReader, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsRightSibling(JsonReader, Commit, CheckParentNode, SkipRootToken)` |
+| `io.sirix.api.json.JsonNodeTrx.Commit` | internal | stable | `io.sirix.api.json.JsonNodeTrx#insertLdjsonAsFirstChild(JsonParser, Commit)`, `io.sirix.api.json.JsonNodeTrx#insertLdjsonAsLastChild(JsonParser, Commit)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsFirstChild(Item, Commit)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsFirstChild(Item, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsFirstChild(Item, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsFirstChild(JsonParser, Commit)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsFirstChild(JsonParser, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsFirstChild(JsonParser, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsFirstChild(JsonReader, Commit)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsFirstChild(JsonReader, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsFirstChild(JsonReader, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLastChild(Item, Commit)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLastChild(Item, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLastChild(Item, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLastChild(JsonParser, Commit)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLastChild(JsonParser, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLastChild(JsonParser, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLastChild(JsonReader, Commit)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLastChild(JsonReader, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLastChild(JsonReader, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLeftSibling(Item, Commit)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLeftSibling(Item, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLeftSibling(Item, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLeftSibling(JsonParser, Commit)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLeftSibling(JsonParser, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLeftSibling(JsonParser, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLeftSibling(JsonReader, Commit)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLeftSibling(JsonReader, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLeftSibling(JsonReader, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsRightSibling(Item, Commit)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsRightSibling(Item, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsRightSibling(Item, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsRightSibling(JsonParser, Commit)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsRightSibling(JsonParser, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsRightSibling(JsonParser, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsRightSibling(JsonReader, Commit)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsRightSibling(JsonReader, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsRightSibling(JsonReader, Commit, CheckParentNode, SkipRootToken)` |
+| `io.sirix.api.json.JsonNodeTrx.LdjsonResult` | internal | stable | `io.sirix.api.json.JsonNodeTrx#insertLdjsonAsFirstChild(JsonParser, Commit)`, `io.sirix.api.json.JsonNodeTrx#insertLdjsonAsLastChild(JsonParser, Commit)` |
+| `io.sirix.api.json.JsonNodeTrx.SkipRootToken` | internal | stable | `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsFirstChild(Item, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsFirstChild(JsonParser, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsFirstChild(JsonReader, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLastChild(Item, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLastChild(JsonParser, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLastChild(JsonReader, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLeftSibling(Item, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLeftSibling(JsonParser, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLeftSibling(JsonReader, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsRightSibling(Item, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsRightSibling(JsonParser, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsRightSibling(JsonReader, Commit, CheckParentNode, SkipRootToken)` |
+| `io.sirix.api.visitor.JsonNodeVisitor` | expert | stable | `io.sirix.api.json.JsonNodeReadOnlyTrx#acceptVisitor(JsonNodeVisitor)` |
+| `io.sirix.api.visitor.VisitResult` | expert | stable | `io.sirix.api.json.JsonNodeReadOnlyTrx#acceptVisitor(JsonNodeVisitor)`, `io.sirix.api.visitor.JsonNodeVisitor#visit(ImmutableArrayNode)`, `io.sirix.api.visitor.JsonNodeVisitor#visit(ImmutableBooleanNode)`, `io.sirix.api.visitor.JsonNodeVisitor#visit(ImmutableJsonDocumentRootNode)`, `io.sirix.api.visitor.JsonNodeVisitor#visit(ImmutableNullNode)`, `io.sirix.api.visitor.JsonNodeVisitor#visit(ImmutableNumberNode)`, `io.sirix.api.visitor.JsonNodeVisitor#visit(ImmutableObjectNode)`, `io.sirix.api.visitor.JsonNodeVisitor#visit(ImmutableStringNode)`, `io.sirix.api.visitor.JsonNodeVisitor#visit(ObjectNamedArrayNode)`, `io.sirix.api.visitor.JsonNodeVisitor#visit(ObjectNamedBooleanNode)`, `io.sirix.api.visitor.JsonNodeVisitor#visit(ObjectNamedNullNode)`, `io.sirix.api.visitor.JsonNodeVisitor#visit(ObjectNamedNumberNode)`, `io.sirix.api.visitor.JsonNodeVisitor#visit(ObjectNamedObjectNode)`, `io.sirix.api.visitor.JsonNodeVisitor#visit(ObjectNamedStringNode)`, `io.sirix.api.visitor.VisitResultType`, `io.sirix.api.visitor.XmlNodeVisitor#visit(ImmutableAttributeNode)`, `io.sirix.api.visitor.XmlNodeVisitor#visit(ImmutableComment)`, `io.sirix.api.visitor.XmlNodeVisitor#visit(ImmutableElement)`, `io.sirix.api.visitor.XmlNodeVisitor#visit(ImmutableNamespace)`, `io.sirix.api.visitor.XmlNodeVisitor#visit(ImmutablePI)`, `io.sirix.api.visitor.XmlNodeVisitor#visit(ImmutableText)`, `io.sirix.api.visitor.XmlNodeVisitor#visit(ImmutableXmlDocumentRootNode)`, `io.sirix.api.xml.XmlNodeReadOnlyTrx#acceptVisitor(XmlNodeVisitor)` |
+| `io.sirix.api.visitor.XmlNodeVisitor` | expert | stable | `io.sirix.api.Axis#foreach(XmlNodeVisitor)`, `io.sirix.api.xml.XmlNodeReadOnlyTrx#acceptVisitor(XmlNodeVisitor)` |
+| `io.sirix.api.xml.XmlNodeTrx.Commit` | internal | stable | `io.sirix.api.xml.XmlNodeTrx#insertSubtreeAsFirstChild(XMLEventReader, Commit)`, `io.sirix.api.xml.XmlNodeTrx#insertSubtreeAsLeftSibling(XMLEventReader, Commit)`, `io.sirix.api.xml.XmlNodeTrx#insertSubtreeAsRightSibling(XMLEventReader, Commit)` |
+| `io.sirix.axis.IncludeSelf` | none | expert | `io.sirix.api.Axis#includeSelf()` |
+| `io.sirix.exception.SirixRuntimeException` | none | stable | `io.sirix.exception.SirixIOException`, `io.sirix.exception.SirixPreconditionFailedException`, `io.sirix.exception.SirixRevisionPrunedException`, `io.sirix.exception.SirixUsageException` |
+| `io.sirix.index.path.summary.PathSummaryReader` | none | expert | `io.sirix.api.Axis#asPathSummary()` |
+| `io.sirix.io.HashAlgorithm` | none | stable | `io.sirix.access.ResourceConfiguration.Builder#hashAlgorithm(HashAlgorithm)` |
+| `io.sirix.node.NodeKind` | none | stable | `io.sirix.api.NodeCursor#getFirstChildKind()`, `io.sirix.api.NodeCursor#getKind()`, `io.sirix.api.NodeCursor#getLastChildKind()`, `io.sirix.api.NodeCursor#getLeftSiblingKind()`, `io.sirix.api.NodeCursor#getParentKind()`, `io.sirix.api.NodeCursor#getRightSiblingKind()` |
+| `io.sirix.node.SirixDeweyID` | none | stable | `io.sirix.api.json.JsonNodeReadOnlyTrx#getUpdateOperationsInSubtreeOfNode(SirixDeweyID, long)` |
+| `io.sirix.node.immutable.json.ImmutableArrayNode` | none | expert | `io.sirix.api.visitor.JsonNodeVisitor#visit(ImmutableArrayNode)` |
+| `io.sirix.node.immutable.json.ImmutableBooleanNode` | none | expert | `io.sirix.api.visitor.JsonNodeVisitor#visit(ImmutableBooleanNode)` |
+| `io.sirix.node.immutable.json.ImmutableJsonDocumentRootNode` | none | expert | `io.sirix.api.visitor.JsonNodeVisitor#visit(ImmutableJsonDocumentRootNode)` |
+| `io.sirix.node.immutable.json.ImmutableNullNode` | none | expert | `io.sirix.api.visitor.JsonNodeVisitor#visit(ImmutableNullNode)` |
+| `io.sirix.node.immutable.json.ImmutableNumberNode` | none | expert | `io.sirix.api.visitor.JsonNodeVisitor#visit(ImmutableNumberNode)` |
+| `io.sirix.node.immutable.json.ImmutableObjectNode` | none | expert | `io.sirix.api.visitor.JsonNodeVisitor#visit(ImmutableObjectNode)` |
+| `io.sirix.node.immutable.json.ImmutableStringNode` | none | expert | `io.sirix.api.visitor.JsonNodeVisitor#visit(ImmutableStringNode)` |
+| `io.sirix.node.immutable.xml.ImmutableAttributeNode` | none | expert | `io.sirix.api.visitor.XmlNodeVisitor#visit(ImmutableAttributeNode)` |
+| `io.sirix.node.immutable.xml.ImmutableComment` | none | expert | `io.sirix.api.visitor.XmlNodeVisitor#visit(ImmutableComment)` |
+| `io.sirix.node.immutable.xml.ImmutableElement` | none | expert | `io.sirix.api.visitor.XmlNodeVisitor#visit(ImmutableElement)` |
+| `io.sirix.node.immutable.xml.ImmutableNamespace` | none | expert | `io.sirix.api.visitor.XmlNodeVisitor#visit(ImmutableNamespace)` |
+| `io.sirix.node.immutable.xml.ImmutablePI` | none | expert | `io.sirix.api.visitor.XmlNodeVisitor#visit(ImmutablePI)` |
+| `io.sirix.node.immutable.xml.ImmutableText` | none | expert | `io.sirix.api.visitor.XmlNodeVisitor#visit(ImmutableText)` |
+| `io.sirix.node.immutable.xml.ImmutableXmlDocumentRootNode` | none | expert | `io.sirix.api.visitor.XmlNodeVisitor#visit(ImmutableXmlDocumentRootNode)` |
+| `io.sirix.node.interfaces.DataRecord` | none | expert | `io.sirix.api.RecordHistoryVisitor#visit(int, DataRecord)`, `io.sirix.api.RecordRunVisitor#visit(int, int, DataRecord)` |
+| `io.sirix.node.json.ObjectNamedArrayNode` | none | expert | `io.sirix.api.visitor.JsonNodeVisitor#visit(ObjectNamedArrayNode)` |
+| `io.sirix.node.json.ObjectNamedBooleanNode` | none | expert | `io.sirix.api.visitor.JsonNodeVisitor#visit(ObjectNamedBooleanNode)` |
+| `io.sirix.node.json.ObjectNamedNullNode` | none | expert | `io.sirix.api.visitor.JsonNodeVisitor#visit(ObjectNamedNullNode)` |
+| `io.sirix.node.json.ObjectNamedNumberNode` | none | expert | `io.sirix.api.visitor.JsonNodeVisitor#visit(ObjectNamedNumberNode)` |
+| `io.sirix.node.json.ObjectNamedObjectNode` | none | expert | `io.sirix.api.visitor.JsonNodeVisitor#visit(ObjectNamedObjectNode)` |
+| `io.sirix.node.json.ObjectNamedStringNode` | none | expert | `io.sirix.api.visitor.JsonNodeVisitor#visit(ObjectNamedStringNode)` |
+| `io.sirix.query.json.JsonDBItem` | none | stable | `io.sirix.query.json.JsonDBCollection`, `io.sirix.query.json.JsonDBCollection#add(String, JsonReader)`, `io.sirix.query.json.JsonDBCollection#add(String, JsonReader, Object)` |
+| `io.sirix.query.json.ProjectionSpec` | none | stable | `io.sirix.query.json.BasicJsonDBStore#create(String, String, JsonParser, ProjectionSpec)`, `io.sirix.query.json.BasicJsonDBStore#create(String, String, JsonParser, ProjectionSpec, boolean)`, `io.sirix.query.json.BasicJsonDBStore#create(String, String, JsonReader, ProjectionSpec)` |
+| `io.sirix.query.node.XmlDBNode` | none | stable | `io.sirix.query.node.XmlDBCollection`, `io.sirix.query.node.XmlDBCollection#add(NodeSubtreeParser)`, `io.sirix.query.node.XmlDBCollection#add(String, NodeSubtreeParser)`, `io.sirix.query.node.XmlDBCollection#add(String, NodeSubtreeParser, String, Instant)`, `io.sirix.query.node.XmlDBCollection#getDocument()`, `io.sirix.query.node.XmlDBCollection#getDocument(Instant)`, `io.sirix.query.node.XmlDBCollection#getDocument(String)`, `io.sirix.query.node.XmlDBCollection#getDocument(String, Instant)`, `io.sirix.query.node.XmlDBCollection#getDocument(String, int)`, `io.sirix.query.node.XmlDBCollection#getDocument(int)`, `io.sirix.query.node.XmlDBCollection#getDocuments()` |
+| `io.sirix.query.node.XmlStoreOptions` | none | undecided | `io.sirix.query.node.BasicXmlDBStore#create(String, Stream, XmlStoreOptions)`, `io.sirix.query.node.BasicXmlDBStore#create(String, String, NodeSubtreeParser, XmlStoreOptions)`, `io.sirix.query.node.XmlDBCollection#addAll(List, XmlStoreOptions)`, `io.sirix.query.node.XmlDBCollection#importResource(String, NodeSubtreeParser, XmlStoreOptions)`, `io.sirix.query.node.XmlDBStore#create(String, Stream, XmlStoreOptions)`, `io.sirix.query.node.XmlDBStore#create(String, String, NodeSubtreeParser, XmlStoreOptions)` |
+| `io.sirix.service.InsertPosition` | none | stable | `io.sirix.api.json.JsonNodeTrx#copyNodeWithKey(JsonNodeReadOnlyTrx, InsertPosition)` |
+| `io.sirix.settings.RegionCompressionType` | none | stable | `io.sirix.access.ResourceConfiguration.Builder#regionCompressionType(RegionCompressionType)` |
+| `io.sirix.settings.StringCompressionType` | none | stable | `io.sirix.access.ResourceConfiguration.Builder#stringCompressionType(StringCompressionType)` |
 
-### io.sirix.diff.DiffFactory.DiffOptimized
+### Library types
 
-Source: [DiffFactory.java](../bundles/sirix-core/src/main/java/io/sirix/diff/DiffFactory.java).
+- `com.fasterxml.jackson.core.JsonParser`
+- `com.google.gson.JsonObject`
+- `com.google.gson.stream.JsonReader`
+- `io.brackit.query.QueryContext`
+- `io.brackit.query.QueryException`
+- `io.brackit.query.atomic.AnyURI`
+- `io.brackit.query.atomic.DTD`
+- `io.brackit.query.atomic.Date`
+- `io.brackit.query.atomic.DateTime`
+- `io.brackit.query.atomic.QNm`
+- `io.brackit.query.atomic.Str`
+- `io.brackit.query.atomic.Time`
+- `io.brackit.query.compiler.CompileChain`
+- `io.brackit.query.jdm.Item`
+- `io.brackit.query.jdm.Sequence`
+- `io.brackit.query.jdm.Stream`
+- `io.brackit.query.jdm.json.JsonCollection`
+- `io.brackit.query.jdm.json.JsonStore`
+- `io.brackit.query.jdm.json.Object`
+- `io.brackit.query.jdm.json.TemporalJsonCollection`
+- `io.brackit.query.jdm.node.AbstractTemporalNode`
+- `io.brackit.query.jdm.node.Node`
+- `io.brackit.query.jdm.node.NodeCollection`
+- `io.brackit.query.jdm.node.NodeStore`
+- `io.brackit.query.jdm.node.TemporalNodeCollection`
+- `io.brackit.query.jdm.type.ItemType`
+- `io.brackit.query.module.Module`
+- `io.brackit.query.node.parser.NodeSubtreeParser`
+- `it.unimi.dsi.fastutil.longs.LongIterable`
+- `it.unimi.dsi.fastutil.longs.LongIterator`
+- `javax.xml.stream.XMLEventReader`
 
-```text
-[stable] public enum DiffOptimized
-[stable] enum NO
-[stable] enum HASHED
-```
+### JDK types
 
-### io.sirix.diff.DiffFactory.Builder
+- `java.io.Serializable`
+- `java.lang.AutoCloseable`
+- `java.lang.Long`
+- `java.lang.Number`
+- `java.lang.Object`
+- `java.lang.Runnable`
+- `java.lang.RuntimeException`
+- `java.lang.String`
+- `java.lang.StringBuilder`
+- `java.lang.Throwable`
+- `java.lang.UnsupportedOperationException`
+- `java.nio.file.Path`
+- `java.time.Instant`
+- `java.util.List`
+- `java.util.Optional`
+- `java.util.Set`
+- `java.util.UUID`
+- `java.util.concurrent.TimeUnit`
 
-Source: [DiffFactory.java](../bundles/sirix-core/src/main/java/io/sirix/diff/DiffFactory.java).
+## Public types in no tier (JAPI-115)
 
-```text
-[stable] public static final class Builder<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & NodeCursor>
-[stable] public Builder(final ResourceSession<R, W> resMgr, final int newRev, final int oldRev, final DiffOptimized diffKind, final Set<DiffObserver> observers);
-[internal] public Builder<R, W> isGUI(final boolean isGUI);
-[stable] public Builder<R, W> oldStartKey(final long oldKey);
-[stable] public Builder<R, W> oldMaxDepth(final long oldMaxDepth);
-[stable] public Builder<R, W> newStartKey(final long newKey);
-[stable] public Builder<R, W> newDepth(final int newDepth);
-[stable] public Builder<R, W> oldDepth(final int oldDepth);
-[internal] public Builder<R, W> diffAlgorithm(final DiffAlgorithm diffAlgorithm);
-[stable] public Builder<R, W> hashKind(final HashType kind);
-[stable] public Builder<R, W> skipSubtrees(final boolean skipSubtrees);
-[internal] public Builder<R, W> requestWork(final DiffReadWork work);
-```
+### Package io.sirix.access
 
-### io.sirix.diff.DiffObserver
+Import package: holds a listed type.
 
-Source: [DiffObserver.java](../bundles/sirix-core/src/main/java/io/sirix/diff/DiffObserver.java).
+- `io.sirix.access.DatabaseManager`
+- `io.sirix.access.DatabaseManagerFactory`
+- `io.sirix.access.DatabaseNotifications`
+- `io.sirix.access.DatabaseNotifications.Retirement`
+- `io.sirix.access.DatabaseNotifications.RetirementInProgressException`
+- `io.sirix.access.DatabasesInternals`
+- `io.sirix.access.EmptyBufferManager`
+- `io.sirix.access.InMemoryResources`
+- `io.sirix.access.LocalDatabase`
+- `io.sirix.access.LocalDatabaseFactory`
+- `io.sirix.access.MutationGate`
+- `io.sirix.access.MutationGate.Handle`
+- `io.sirix.access.PathBasedPool`
+- `io.sirix.access.ReadTransactionScope`
+- `io.sirix.access.ReadTransactionScope.Participant`
+- `io.sirix.access.ReplacementNames`
+- `io.sirix.access.ResourceAccessScope`
+- `io.sirix.access.ResourceAccessScope.Policy`
+- `io.sirix.access.ResourceSessionFactory`
+- `io.sirix.access.ResourceStore`
+- `io.sirix.access.ResourceStoreImpl`
+- `io.sirix.access.Utils`
+- `io.sirix.access.ValidTimeConfig`
+- `io.sirix.access.WriteLocksRegistry`
 
-```text
-[stable] public interface DiffObserver
-[stable] void diffListener(DiffFactory.DiffType diffType, long newNodeKey, long oldNodeKey, DiffDepth depth);
-[stable] void diffDone();
-```
+### Package io.sirix.access.trx.node
 
-### io.sirix.diff.DiffDepth
+Import package: holds a listed type.
 
-Source: [DiffDepth.java](../bundles/sirix-core/src/main/java/io/sirix/diff/DiffDepth.java).
+- `io.sirix.access.trx.node.AbstractDeweyIDManager`
+- `io.sirix.access.trx.node.AbstractForwardingNodeCursor`
+- `io.sirix.access.trx.node.AbstractIndexController`
+- `io.sirix.access.trx.node.AbstractNodeHashing`
+- `io.sirix.access.trx.node.AbstractNodeReadOnlyTrx`
+- `io.sirix.access.trx.node.AbstractNodeTrxImpl`
+- `io.sirix.access.trx.node.AbstractNodeTrxImpl.PrePublicationCommitFailure`
+- `io.sirix.access.trx.node.AbstractResourceSession`
+- `io.sirix.access.trx.node.CommitCredentials`
+- `io.sirix.access.trx.node.DescendantCountDiagnostics`
+- `io.sirix.access.trx.node.DescendantCountMaintenance`
+- `io.sirix.access.trx.node.DescendantCountMaintenance.Listener`
+- `io.sirix.access.trx.node.DescendantCountSupport`
+- `io.sirix.access.trx.node.ForwardingNodeReadOnlyTrx`
+- `io.sirix.access.trx.node.IndexController`
+- `io.sirix.access.trx.node.IndexController.ChangeType`
+- `io.sirix.access.trx.node.InternalNodeReadOnlyTrx`
+- `io.sirix.access.trx.node.InternalNodeTrx`
+- `io.sirix.access.trx.node.InternalResourceSession`
+- `io.sirix.access.trx.node.InternalResourceSession.Abort`
+- `io.sirix.access.trx.node.NodeFactory`
+- `io.sirix.access.trx.node.NodeRevisions`
+- `io.sirix.access.trx.node.PotentialLock`
+- `io.sirix.access.trx.node.RecordToRevisionsIndex`
+- `io.sirix.access.trx.node.Restore`
+- `io.sirix.access.trx.node.SharedTrxKey`
+- `io.sirix.access.trx.node.TransactionExecutionLock`
 
-```text
-[stable] public final class DiffDepth implements Serializable
-[stable] public DiffDepth(final int newDepth, final int oldDepth);
-[stable] public int getNewDepth();
-[stable] public int getOldDepth();
-```
+### Package io.sirix.access.trx.node.json.objectvalue
+
+Import package: CreateVersionedJsonResource and JsonDocumentCreator in sirix-examples.
+
+- `io.sirix.access.trx.node.json.objectvalue.ArrayValue`
+- `io.sirix.access.trx.node.json.objectvalue.BooleanValue`
+- `io.sirix.access.trx.node.json.objectvalue.ByteStringValue`
+- `io.sirix.access.trx.node.json.objectvalue.NullValue`
+- `io.sirix.access.trx.node.json.objectvalue.NumberValue`
+- `io.sirix.access.trx.node.json.objectvalue.ObjectRecordValue`
+- `io.sirix.access.trx.node.json.objectvalue.ObjectValue`
+- `io.sirix.access.trx.node.json.objectvalue.PrimitiveNumberValue`
+- `io.sirix.access.trx.node.json.objectvalue.StringValue`
+
+### Package io.sirix.api
+
+Import package: holds a listed type.
+
+- `io.sirix.api.ResourceReplacement`
+
+### Package io.sirix.axis
+
+Import package: QueryXmlResourceWithConcurrentAxis in sirix-examples.
+
+- `io.sirix.axis.AbstractAxis`
+- `io.sirix.axis.AbstractTemporalAxis`
+- `io.sirix.axis.AncestorAxis`
+- `io.sirix.axis.AttributeAxis`
+- `io.sirix.axis.BatchDescendantAxis`
+- `io.sirix.axis.ChildAxis`
+- `io.sirix.axis.DescendantAxis`
+- `io.sirix.axis.FieldValueAxis`
+- `io.sirix.axis.FollowingAxis`
+- `io.sirix.axis.FollowingSiblingAxis`
+- `io.sirix.axis.ForAxis`
+- `io.sirix.axis.IncludeSelf`
+- `io.sirix.axis.JsonDescendantAxis`
+- `io.sirix.axis.JsonLimitedDescendantAxis`
+- `io.sirix.axis.JsonLimitedDescendantAxis.Builder`
+- `io.sirix.axis.LevelOrderAxis`
+- `io.sirix.axis.LevelOrderAxis.Builder`
+- `io.sirix.axis.NestedAxis`
+- `io.sirix.axis.NonStructuralWrapperAxis`
+- `io.sirix.axis.ParentAxis`
+- `io.sirix.axis.PostOrderAxis`
+- `io.sirix.axis.PrecedingAxis`
+- `io.sirix.axis.PrecedingSiblingAxis`
+- `io.sirix.axis.SelfAxis`
+
+### Package io.sirix.axis.concurrent
+
+Import package: QueryXmlResourceWithConcurrentAxis in sirix-examples.
+
+- `io.sirix.axis.concurrent.ConcurrentAxis`
+- `io.sirix.axis.concurrent.ConcurrentAxisHelper`
+- `io.sirix.axis.concurrent.ConcurrentExceptAxis`
+- `io.sirix.axis.concurrent.ConcurrentIntersectAxis`
+- `io.sirix.axis.concurrent.ConcurrentUnionAxis`
+- `io.sirix.axis.concurrent.Util`
+
+### Package io.sirix.axis.filter
+
+Import package: QueryXmlResourceWithConcurrentAxis in sirix-examples.
+
+- `io.sirix.axis.filter.AbstractFilter`
+- `io.sirix.axis.filter.FilterAxis`
+- `io.sirix.axis.filter.NestedFilter`
+- `io.sirix.axis.filter.PathKindFilter`
+- `io.sirix.axis.filter.PathLevelFilter`
+- `io.sirix.axis.filter.PathNameFilter`
+- `io.sirix.axis.filter.PredicateFilterAxis`
+
+### Package io.sirix.axis.filter.xml
+
+Import package: QueryXmlResourceWithConcurrentAxis in sirix-examples.
+
+- `io.sirix.axis.filter.xml.AttributeFilter`
+- `io.sirix.axis.filter.xml.CommentFilter`
+- `io.sirix.axis.filter.xml.DocumentRootNodeFilter`
+- `io.sirix.axis.filter.xml.ElementFilter`
+- `io.sirix.axis.filter.xml.ItemFilter`
+- `io.sirix.axis.filter.xml.NamespaceFilter`
+- `io.sirix.axis.filter.xml.NodeFilter`
+- `io.sirix.axis.filter.xml.PIFilter`
+- `io.sirix.axis.filter.xml.TemporalXmlNodeReadFilterAxis`
+- `io.sirix.axis.filter.xml.TextFilter`
+- `io.sirix.axis.filter.xml.TypeFilter`
+- `io.sirix.axis.filter.xml.ValueFilter`
+- `io.sirix.axis.filter.xml.WildcardFilter`
+- `io.sirix.axis.filter.xml.WildcardFilter.EType`
+- `io.sirix.axis.filter.xml.XmlNameFilter`
+
+### Package io.sirix.axis.temporal
+
+Import package: CreateVersionedXmlResourceAndQuery in sirix-examples.
+
+- `io.sirix.axis.temporal.AllTimeAxis`
+- `io.sirix.axis.temporal.FirstAxis`
+- `io.sirix.axis.temporal.FutureAxis`
+- `io.sirix.axis.temporal.LastAxis`
+- `io.sirix.axis.temporal.NextAxis`
+- `io.sirix.axis.temporal.PastAxis`
+- `io.sirix.axis.temporal.PrefetchedAllTimeAxis`
+- `io.sirix.axis.temporal.PrefetchedFutureAxis`
+- `io.sirix.axis.temporal.PrefetchedPastAxis`
+- `io.sirix.axis.temporal.PreviousAxis`
+- `io.sirix.axis.temporal.RecordRevisionsLookup`
+
+### Package io.sirix.axis.visitor
+
+Import package: CreateVersionedXmlResourceAndQuery in sirix-examples.
+
+- `io.sirix.axis.visitor.DeleteFMSEVisitor`
+- `io.sirix.axis.visitor.DeleteJsonFMSEVisitor`
+- `io.sirix.axis.visitor.ModificationVisitor`
+- `io.sirix.axis.visitor.VisitorDescendantAxis`
+- `io.sirix.axis.visitor.VisitorDescendantAxis.Builder`
+
+### Package io.sirix.diff
+
+Import package: holds a listed type.
+
+- `io.sirix.diff.DiagnosticDiffMap`
+- `io.sirix.diff.DiffTuple`
+- `io.sirix.diff.JsonDiffIntegrity`
+- `io.sirix.diff.JsonDiffSerializer`
+- `io.sirix.diff.JsonDiffSerializer.OperationSerializer`
+- `io.sirix.diff.JsonDiffSidecar`
+
+### Package io.sirix.exception
+
+Import package: holds a listed type.
+
+- `io.sirix.exception.SirixCorruptionException`
+- `io.sirix.exception.SirixDatabaseLockException`
+- `io.sirix.exception.SirixLeafRetiredException`
+- `io.sirix.exception.SirixRuntimeException`
+- `io.sirix.exception.SirixThreadedException`
+- `io.sirix.exception.SirixXPathException`
+- `io.sirix.exception.TransactionCommitException`
+- `io.sirix.exception.TransactionCommitException.Outcome`
+- `io.sirix.exception.UnsupportedFormatVersionException`
+
+### Package io.sirix.index
+
+Import package: QueryUsage in sirix-examples.
+
+- `io.sirix.index.AtomicUtil`
+- `io.sirix.index.ChangeListener`
+- `io.sirix.index.IndexBuildFinalizer`
+- `io.sirix.index.IndexBuilder`
+- `io.sirix.index.IndexDef`
+- `io.sirix.index.IndexDef.DbType`
+- `io.sirix.index.IndexDefs`
+- `io.sirix.index.IndexType`
+- `io.sirix.index.Indexes`
+- `io.sirix.index.InstantKeyCodec`
+- `io.sirix.index.Materializable`
+- `io.sirix.index.PathNodeKeyChangeListener`
+- `io.sirix.index.ProjectionSortedSpec`
+- `io.sirix.index.SearchMode`
+
+### Package io.sirix.io
+
+Import package: holds a listed type.
+
+- `io.sirix.io.AbstractForwardingReader`
+- `io.sirix.io.AbstractReader`
+- `io.sirix.io.DurableFiles`
+- `io.sirix.io.DurableFiles.BarrierObserver`
+- `io.sirix.io.DurableFiles.Observation`
+- `io.sirix.io.HashAccesses`
+- `io.sirix.io.HashAlgorithm`
+- `io.sirix.io.IOStorage`
+- `io.sirix.io.InterruptedFirstCommitRecovery`
+- `io.sirix.io.InterruptedFirstCommitRecovery.ReaderAndUberPage`
+- `io.sirix.io.InterruptedFirstCommitRecovery.StorageAndUberPage`
+- `io.sirix.io.Key`
+- `io.sirix.io.PageHasher`
+- `io.sirix.io.PerResourceRevisionFileDataCache`
+- `io.sirix.io.Reader`
+- `io.sirix.io.ResourceFormatCompatibility`
+- `io.sirix.io.ResourceFormatCompatibility.Proof`
+- `io.sirix.io.RevisionFileData`
+- `io.sirix.io.RevisionFileDataCacheKey`
+- `io.sirix.io.RevisionIndex`
+- `io.sirix.io.RevisionIndexHolder`
+- `io.sirix.io.RevisionRecordDurability`
+- `io.sirix.io.SharedArenas`
+- `io.sirix.io.SharedArenas.Strategy`
+- `io.sirix.io.StorageProvider`
+- `io.sirix.io.StorageProviders`
+- `io.sirix.io.Superblock`
+- `io.sirix.io.SuperblockValidator`
+- `io.sirix.io.Writer`
+
+### Package io.sirix.node.immutable.xml
+
+Import package: CreateVersionedXmlResourceAndQuery in sirix-examples.
+
+- `io.sirix.node.immutable.xml.ImmutableAttributeNode`
+- `io.sirix.node.immutable.xml.ImmutableComment`
+- `io.sirix.node.immutable.xml.ImmutableElement`
+- `io.sirix.node.immutable.xml.ImmutableNamespace`
+- `io.sirix.node.immutable.xml.ImmutablePI`
+- `io.sirix.node.immutable.xml.ImmutableText`
+- `io.sirix.node.immutable.xml.ImmutableXmlDocumentRootNode`
+
+### Package io.sirix.query
+
+Import package: holds a listed type.
+
+- `io.sirix.query.ColumnarRecordSequence`
+- `io.sirix.query.ColumnarRecordSequence.Builder`
+- `io.sirix.query.ColumnarRecordSequence.Column`
+- `io.sirix.query.ContentOnlyStore`
+- `io.sirix.query.DerivedAggregateCatchUp`
+- `io.sirix.query.FailedLookupCleanup`
+- `io.sirix.query.JsonDBSerializer`
+- `io.sirix.query.Main`
+- `io.sirix.query.MutationAuthorization`
+- `io.sirix.query.MutationAuthorizer`
+- `io.sirix.query.SirixStringSerializer`
+- `io.sirix.query.StoreDatabasePaths`
+- `io.sirix.query.StructuredDBItem`
+- `io.sirix.query.XmlDBSerializer`
+
+### Package io.sirix.query.json
+
+Import package: holds a listed type.
+
+- `io.sirix.query.json.AbstractJsonDBArray`
+- `io.sirix.query.json.AtomicBooleanJsonDBItem`
+- `io.sirix.query.json.AtomicNullJsonDBItem`
+- `io.sirix.query.json.AtomicStrJsonDBItem`
+- `io.sirix.query.json.ComputedStrJsonItem`
+- `io.sirix.query.json.CreationIndexes`
+- `io.sirix.query.json.DblNumericJsonDBItem`
+- `io.sirix.query.json.DecNumericJsonDBItem`
+- `io.sirix.query.json.FieldNameJsonDBItem`
+- `io.sirix.query.json.FltNumericJsonDBItem`
+- `io.sirix.query.json.IntNumericJsonDBItem`
+- `io.sirix.query.json.JsonDBArray`
+- `io.sirix.query.json.JsonDBArraySlice`
+- `io.sirix.query.json.JsonDBCollectionImpl`
+- `io.sirix.query.json.JsonDBDocument`
+- `io.sirix.query.json.JsonDBItem`
+- `io.sirix.query.json.JsonDBObject`
+- `io.sirix.query.json.JsonItemFactory`
+- `io.sirix.query.json.JsonItemIterator`
+- `io.sirix.query.json.JsonObjectKeyDBArray`
+- `io.sirix.query.json.JsonObjectValueDBArray`
+- `io.sirix.query.json.JsonScanAxisFactory`
+- `io.sirix.query.json.JsonScanAxisFactory.Factory`
+- `io.sirix.query.json.NameIndexes`
+- `io.sirix.query.json.NumericJsonDBItem`
+- `io.sirix.query.json.Options`
+- `io.sirix.query.json.PrefetchingChildAxis`
+- `io.sirix.query.json.ProjectionSpec`
+- `io.sirix.query.json.StoredDateTimeParser`
+- `io.sirix.query.json.TemporalJsonDBCollection`
+- `io.sirix.query.json.TemporalJsonDBItem`
+- `io.sirix.query.json.ThreadSafeJsonReadOnlyTrx`
+- `io.sirix.query.json.ThreadSafeJsonReadOnlyTrx.DetachedCursorProvider`
+- `io.sirix.query.json.ValidTimeIndexes`
+
+### Package io.sirix.query.node
+
+Import package: holds a listed type.
+
+- `io.sirix.query.node.SirixScope`
+- `io.sirix.query.node.SubtreeBuilder`
+- `io.sirix.query.node.SubtreeProcessor`
+- `io.sirix.query.node.ThreadSafeXmlReadOnlyTrx`
+- `io.sirix.query.node.XmlDBCollectionImpl`
+- `io.sirix.query.node.XmlDBNode`
+- `io.sirix.query.node.XmlStoreOptions`
+
+### Package io.sirix.service
+
+Import package: XmlDocumentCreator in sirix-examples.
+
+- `io.sirix.service.AbstractSerializer`
+- `io.sirix.service.InsertPosition`
+- `io.sirix.service.ShredderCommit`
+
+### Package io.sirix.service.json
+
+Import package: holds a listed type.
+
+- `io.sirix.service.json.JsonNumber`
+
+### Package io.sirix.service.json.serialize
+
+Import package: docs/AGENT_QUICKSTART.md and SerializeVersionedJsonResource in sirix-examples.
+
+- `io.sirix.service.json.serialize.BufferedAppendable`
+- `io.sirix.service.json.serialize.DiffReadCancelledException`
+- `io.sirix.service.json.serialize.DiffReadCandidates`
+- `io.sirix.service.json.serialize.DiffReadSerializer`
+- `io.sirix.service.json.serialize.DiffReadWork`
+- `io.sirix.service.json.serialize.DiffReadWork.Observer`
+- `io.sirix.service.json.serialize.DiffReadWork.Purpose`
+- `io.sirix.service.json.serialize.JsonLimitedSerializer`
+- `io.sirix.service.json.serialize.JsonLimitedSerializer.Builder`
+- `io.sirix.service.json.serialize.JsonMaxLevelMaxNodesMaxChildNodesVisitor`
+- `io.sirix.service.json.serialize.JsonRecordSerializer`
+- `io.sirix.service.json.serialize.JsonRecordSerializer.Builder`
+- `io.sirix.service.json.serialize.JsonSerializer`
+- `io.sirix.service.json.serialize.JsonSerializer.Builder`
+- `io.sirix.service.json.serialize.JsonSerializerProperties`
+- `io.sirix.service.json.serialize.StringValue`
+
+### Package io.sirix.service.json.shredder
+
+Import package: docs/AGENT_QUICKSTART.md and CreateJsonDatabase in sirix-examples.
+
+- `io.sirix.service.json.shredder.JacksonJsonShredder`
+- `io.sirix.service.json.shredder.JacksonJsonShredder.Builder`
+- `io.sirix.service.json.shredder.JsonItemIterator`
+- `io.sirix.service.json.shredder.JsonItemShredder`
+- `io.sirix.service.json.shredder.JsonItemShredder.Builder`
+- `io.sirix.service.json.shredder.JsonPartitioner`
+- `io.sirix.service.json.shredder.JsonPartitioner.Format`
+- `io.sirix.service.json.shredder.JsonPartitioner.Partition`
+- `io.sirix.service.json.shredder.JsonPartitioner.Plan`
+- `io.sirix.service.json.shredder.JsonResourceCopy`
+- `io.sirix.service.json.shredder.JsonResourceCopy.Builder`
+- `io.sirix.service.json.shredder.JsonShredder`
+- `io.sirix.service.json.shredder.JsonShredder.Builder`
+- `io.sirix.service.json.shredder.ParallelJsonShredder`
+
+### Package io.sirix.service.xml.serialize
+
+Import package: ResourceTransactionUsage in sirix-examples.
+
+- `io.sirix.service.xml.serialize.AbstractSerializer`
+- `io.sirix.service.xml.serialize.SAXSerializer`
+- `io.sirix.service.xml.serialize.StAXSerializer`
+- `io.sirix.service.xml.serialize.XmlMaxLevelVisitor`
+- `io.sirix.service.xml.serialize.XmlSerializer`
+- `io.sirix.service.xml.serialize.XmlSerializer.XmlSerializerBuilder`
+- `io.sirix.service.xml.serialize.XmlSerializerProperties`
+
+### Package io.sirix.service.xml.shredder
+
+Import package: ResourceTransactionUsage in sirix-examples.
+
+- `io.sirix.service.xml.shredder.AbstractShredder`
+- `io.sirix.service.xml.shredder.Import`
+- `io.sirix.service.xml.shredder.QueueEventReader`
+- `io.sirix.service.xml.shredder.Shredder`
+- `io.sirix.service.xml.shredder.WikipediaImport`
+- `io.sirix.service.xml.shredder.WikipediaImport.DateBy`
+- `io.sirix.service.xml.shredder.XMLUpdateShredder`
+- `io.sirix.service.xml.shredder.XmlShredder`
+- `io.sirix.service.xml.shredder.XmlShredder.Builder`
+
+### Package io.sirix.settings
+
+Import package: holds a listed type.
+
+- `io.sirix.settings.CharsForSerializing`
+- `io.sirix.settings.Constants`
+- `io.sirix.settings.DiagnosticSettings`
+- `io.sirix.settings.Fixed`
+- `io.sirix.settings.RegionCompressionType`
+- `io.sirix.settings.StringCompressionType`
+
+<!-- END GENERATED -->
 
 ## Required API additions not present at this baseline
 
@@ -1835,7 +2746,7 @@ JAPI-106 requires a normal revision-N success receipt, CommitOutcomeUnknownExcep
 for uncertain durability, and the recovered N-present/N-absent result. These
 are decided behavior/name requirements, not existing compiled declarations. Listener
 resume/replay APIs are deferred under [TXN-805](TXN-transactions-durability.md#txn-805--revision-token-replay-and-bounded-queue). The
-current writer-returning commit signatures below must be reconciled with the receipt
+current writer-returning commit signatures above must be reconciled with the receipt
 contract before freezing. Exact fields/method descriptors remain implementation work.
 FMT-402/VER-205 also require queryable original timestamp metadata for adjusted imported
 revisions; the exact metadata field/accessor is pending and belongs to stable history APIs.
@@ -1847,23 +2758,18 @@ and callback signatures belong to the labelled expert extension tier.
 
 ## Freeze completion and verification (JAPI-101, JAPI-110)
 
-- Produce the exact compiled stable signature artifact, including inherited methods,
-  generic/bridge signatures, enum constants, constructors and exception types. Apply
-  member-level exclusions even when a declaration is inherited by a stable subtype.
-- Complete support-type closure for the marked core signatures (for example node-kind,
-  commit credentials, JSON insertion values, query results and configuration enums).
-  Do not silently promote their storage/serialization methods or entire packages.
-- Pin external exposed dependency signatures. Reconcile the final hook signatures with
-  the decided dispatcher/read-only-view design before freezing.
-- Install the default CI comparison against the frozen 1.0 stable manifest and subsequent
-  supported baselines. Deliberate breaking fixtures must fail; changes confined to
-  expert/internal members must not be mistaken for stable compatibility failures.
+- Give every `undecided` declaration a tier, and every engine type that a stable signature
+  exposes, both listed above. Do not silently promote storage or serialization methods or
+  entire packages.
+- Reconcile the final hook signatures with the decided dispatcher/read-only-view design.
+- Freeze the release: `./gradlew :sirix-api-manifest:freezeApiBaseline -PapiBaseline=1.0.0`, and
+  commit `spec/api-baseline/1.0.0`. The command refuses while one of the first two steps is
+  open. The comparison is part of default CI and starts with that commit.
 - Compile and run an external client covering JSON/XML create/read/mutate/history,
   time travel, diff, query entry points and configuration against release candidates.
 - Specify the expert tier's exact support/deprecation window; the three-tier policy,
   internal freedom to change, CI requirement and no-JPMS-lockdown scope are decided.
 
-Acceptance mappings: JAPI-101 → JavaApiCompatibilityConformance, JAPI-109 →
-JavaApiTierConformance, JAPI-110 → JavaApiSignatureGateConformance (all planned).
-No compatibility-check plugin, module export change or runtime test is delivered by
-this documentation-only task. Source extraction is not binary compatibility verification.
+Acceptance mappings: JAPI-101 → JavaApiCompatibilityConformance (planned), JAPI-109 →
+JavaApiTierConformance (planned), JAPI-110 → `CompatibilityGateTest` and, for the external client,
+JavaApiSignatureGateConformance (planned). A signature check does not prove unchanged behaviour.

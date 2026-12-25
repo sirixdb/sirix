@@ -2,6 +2,18 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [JAPI-115](JAPI-java-api.md#japi-115--the-inventory-is-generated-from-the-compiled-classes): the
+  declarations in the API manifest are generated from the compiled classes, the tiers live in
+  [JAPI-api-tiers.txt](JAPI-api-tiers.txt), and default CI names each member in which the manifest
+  and the code differ.
+- Add [JAPI-116](JAPI-java-api.md#japi-116--freezing-a-release-and-comparing-later-ones-with-it): one
+  command freezes the API of a release, which it refuses while a declaration is undecided, and
+  default CI compares every build with each frozen release. There is none yet.
+- Amend [JAPI-101](JAPI-java-api.md#japi-101--small-stable-java-core),
+  [JAPI-109](JAPI-java-api.md#japi-109--stable-expert-and-internal-tiers) and
+  [JAPI-110](JAPI-java-api.md#japi-110--signature-compatibility-gate-from-10): they are partly
+  implemented, and a declaration that nobody has classified is shown as `undecided`.
+
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every
