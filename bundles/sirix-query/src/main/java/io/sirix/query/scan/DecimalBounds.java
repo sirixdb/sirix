@@ -8,15 +8,16 @@ import org.jspecify.annotations.Nullable;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 
 /**
  * The decimals a conjunction of comparisons admits, as inclusive bounds a decimal column can apply.
  *
  * <p>
  * Such a column stores a decimal as its unscaled integer, all of one tag at one scale. An inclusive
- * bound therefore exists only per scale, and there are few scales: all of them are converted when
- * the query is planned, so that a page costs two array reads. Immutable once a factory returned it.
+ * bound therefore exists only per scale. It is converted once per scale and query, when the first
+ * column of that scale is met, so that a page allocates nothing and a query without decimal columns
+ * converts nothing. Safe for all workers of a scan.
  */
 final class DecimalBounds {
 
@@ -27,12 +28,23 @@ final class DecimalBounds {
   /** Farther from zero than every value a column can hold, whose unscaled value is a long. */
   private static final double BEYOND_THE_COLUMN = 1.0e19;
 
-  private final long[] lo = new long[SCALES];
-  private final long[] hi = new long[SCALES];
+  /** One end of the interval; {@code null} instead of an end admits everything on its side. */
+  private record End(BigDecimal value, boolean inclusive) {
+  }
 
-  private DecimalBounds() {
-    Arrays.fill(lo, Long.MIN_VALUE);
-    Arrays.fill(hi, Long.MAX_VALUE);
+  private final @Nullable End low;
+  private final @Nullable End high;
+  /** Smallest and largest admitted unscaled value per scale, filled on first use. */
+  private final AtomicReferenceArray<long[]> unscaled = new AtomicReferenceArray<>(SCALES);
+
+  private DecimalBounds(final @Nullable End low, final @Nullable End high) {
+    this.low = low;
+    this.high = high;
+  }
+
+  /** The bounds that admit every decimal. */
+  static DecimalBounds all() {
+    return new DecimalBounds(null, null);
   }
 
   /**
@@ -42,21 +54,14 @@ final class DecimalBounds {
    * @return the bounds, or {@code null} for an operator that selects no interval
    */
   static @Nullable DecimalBounds of(final int cmpOp, final BigDecimal literal) {
-    final DecimalBounds bounds = new DecimalBounds();
-    switch (cmpOp) {
-      case SirixVectorizedExecutor.OP_GT -> bounds.raise(literal, false);
-      case SirixVectorizedExecutor.OP_GE -> bounds.raise(literal, true);
-      case SirixVectorizedExecutor.OP_LT -> bounds.lower(literal, false);
-      case SirixVectorizedExecutor.OP_LE -> bounds.lower(literal, true);
-      case SirixVectorizedExecutor.OP_EQ -> {
-        bounds.raise(literal, true);
-        bounds.lower(literal, true);
-      }
-      default -> {
-        return null;
-      }
-    }
-    return bounds;
+    return switch (cmpOp) {
+      case SirixVectorizedExecutor.OP_GT -> new DecimalBounds(new End(literal, false), null);
+      case SirixVectorizedExecutor.OP_GE -> new DecimalBounds(new End(literal, true), null);
+      case SirixVectorizedExecutor.OP_LT -> new DecimalBounds(null, new End(literal, false));
+      case SirixVectorizedExecutor.OP_LE -> new DecimalBounds(null, new End(literal, true));
+      case SirixVectorizedExecutor.OP_EQ -> new DecimalBounds(new End(literal, true), new End(literal, true));
+      default -> null;
+    };
   }
 
   /**
@@ -78,41 +83,37 @@ final class DecimalBounds {
     }
     final double t = Math.clamp(literal, -BEYOND_THE_COLUMN, BEYOND_THE_COLUMN);
     final boolean even = (Double.doubleToRawLongBits(t) & 1L) == 0L;
-    final BigDecimal below = halfway(Math.nextDown(t), t);
-    final BigDecimal above = halfway(t, Math.nextUp(t));
-    final DecimalBounds bounds = new DecimalBounds();
-    switch (cmpOp) {
-      case SirixVectorizedExecutor.OP_GT -> bounds.raise(above, !even);
-      case SirixVectorizedExecutor.OP_GE -> bounds.raise(below, even);
-      case SirixVectorizedExecutor.OP_LT -> bounds.lower(below, !even);
-      case SirixVectorizedExecutor.OP_LE -> bounds.lower(above, even);
-      case SirixVectorizedExecutor.OP_EQ -> {
-        bounds.raise(below, even);
-        bounds.lower(above, even);
-      }
-      default -> {
-        return null;
-      }
-    }
-    return bounds;
+    return switch (cmpOp) {
+      case SirixVectorizedExecutor.OP_GT -> new DecimalBounds(new End(halfwayAbove(t), !even), null);
+      case SirixVectorizedExecutor.OP_GE -> new DecimalBounds(new End(halfwayBelow(t), even), null);
+      case SirixVectorizedExecutor.OP_LT -> new DecimalBounds(null, new End(halfwayBelow(t), !even));
+      case SirixVectorizedExecutor.OP_LE -> new DecimalBounds(null, new End(halfwayAbove(t), even));
+      case SirixVectorizedExecutor.OP_EQ ->
+        new DecimalBounds(new End(halfwayBelow(t), even), new End(halfwayAbove(t), even));
+      default -> null;
+    };
   }
 
   /**
    * Negative zero orders below the double of the decimal zero, and no decimal has it as its double.
    */
   private static @Nullable DecimalBounds ofNegativeZero(final int cmpOp) {
+    final End fromZero = new End(BigDecimal.ZERO, true);
+    final End belowZero = new End(BigDecimal.ZERO, false);
     return switch (cmpOp) {
-      case SirixVectorizedExecutor.OP_GT, SirixVectorizedExecutor.OP_GE ->
-        of(SirixVectorizedExecutor.OP_GE, BigDecimal.ZERO);
-      case SirixVectorizedExecutor.OP_LT, SirixVectorizedExecutor.OP_LE ->
-        of(SirixVectorizedExecutor.OP_LT, BigDecimal.ZERO);
-      case SirixVectorizedExecutor.OP_EQ -> {
-        final DecimalBounds nothing = new DecimalBounds();
-        nothing.selectNothing();
-        yield nothing;
-      }
+      case SirixVectorizedExecutor.OP_GT, SirixVectorizedExecutor.OP_GE -> new DecimalBounds(fromZero, null);
+      case SirixVectorizedExecutor.OP_LT, SirixVectorizedExecutor.OP_LE -> new DecimalBounds(null, belowZero);
+      case SirixVectorizedExecutor.OP_EQ -> new DecimalBounds(fromZero, belowZero);
       default -> null;
     };
+  }
+
+  private static BigDecimal halfwayBelow(final double t) {
+    return halfway(Math.nextDown(t), t);
+  }
+
+  private static BigDecimal halfwayAbove(final double t) {
+    return halfway(t, Math.nextUp(t));
   }
 
   /** The number halfway between two doubles, exactly. */
@@ -121,71 +122,71 @@ final class DecimalBounds {
     return new BigDecimal(a).add(new BigDecimal(b)).multiply(HALF);
   }
 
-  /** The bounds that admit every decimal. */
-  static DecimalBounds all() {
-    return new DecimalBounds();
-  }
-
   /** The decimals that both admit, or {@code null} when either has no bounds. */
   static @Nullable DecimalBounds both(final @Nullable DecimalBounds a, final @Nullable DecimalBounds b) {
-    if (a == null || b == null) {
-      return null;
+    return a == null || b == null
+        ? null
+        : new DecimalBounds(narrower(a.low, b.low, 1), narrower(a.high, b.high, -1));
+  }
+
+  /**
+   * The end that admits less; {@code inwards} is the sign of the direction in which an end narrows.
+   */
+  private static @Nullable End narrower(final @Nullable End a, final @Nullable End b, final int inwards) {
+    if (a == null) {
+      return b;
     }
-    final DecimalBounds both = new DecimalBounds();
-    for (int scale = 0; scale < SCALES; scale++) {
-      both.lo[scale] = Math.max(a.lo[scale], b.lo[scale]);
-      both.hi[scale] = Math.min(a.hi[scale], b.hi[scale]);
+    if (b == null) {
+      return a;
     }
-    return both;
+    final int order = a.value.compareTo(b.value) * inwards;
+    return order > 0 || (order == 0 && !a.inclusive)
+        ? a
+        : b;
   }
 
   /** Smallest admitted unscaled value of a column with this scale. */
   long lo(final int scale) {
-    return lo[scale];
+    return unscaled(scale)[0];
   }
 
   /** Largest admitted unscaled value of a column with this scale; below {@link #lo} for none. */
   long hi(final int scale) {
-    return hi[scale];
+    return unscaled(scale)[1];
   }
 
-  private void raise(final BigDecimal threshold, final boolean inclusive) {
-    for (int scale = 0; scale < SCALES; scale++) {
-      final BigDecimal at = threshold.scaleByPowerOfTen(scale);
-      final BigDecimal first = inclusive
-          ? at.setScale(0, RoundingMode.CEILING)
-          : at.setScale(0, RoundingMode.FLOOR).add(BigDecimal.ONE);
-      if (first.compareTo(MAX_LONG) > 0) {
-        selectNothing(scale);
-      } else if (first.compareTo(MIN_LONG) > 0) {
-        lo[scale] = first.longValueExact();
-      }
+  /** Two workers may both convert a scale; they get equal bounds. */
+  private long[] unscaled(final int scale) {
+    long[] bounds = unscaled.get(scale);
+    if (bounds == null) {
+      bounds = convert(scale);
+      unscaled.set(scale, bounds);
     }
+    return bounds;
   }
 
-  private void lower(final BigDecimal threshold, final boolean inclusive) {
-    for (int scale = 0; scale < SCALES; scale++) {
-      final BigDecimal at = threshold.scaleByPowerOfTen(scale);
-      final BigDecimal last = inclusive
-          ? at.setScale(0, RoundingMode.FLOOR)
-          : at.setScale(0, RoundingMode.CEILING).subtract(BigDecimal.ONE);
-      if (last.compareTo(MIN_LONG) < 0) {
-        selectNothing(scale);
-      } else if (last.compareTo(MAX_LONG) < 0) {
-        hi[scale] = last.longValueExact();
-      }
-    }
-  }
-
-  private void selectNothing() {
-    for (int scale = 0; scale < SCALES; scale++) {
-      selectNothing(scale);
-    }
-  }
-
-  /** An empty interval that stays empty whatever else narrows it. */
-  private void selectNothing(final int scale) {
-    lo[scale] = Long.MAX_VALUE;
-    hi[scale] = Long.MIN_VALUE;
+  private long[] convert(final int scale) {
+    final BigDecimal first = low == null
+        ? MIN_LONG
+        : low.value.scaleByPowerOfTen(scale)
+                   .setScale(0, low.inclusive
+                       ? RoundingMode.CEILING
+                       : RoundingMode.FLOOR)
+                   .add(low.inclusive
+                       ? BigDecimal.ZERO
+                       : BigDecimal.ONE);
+    final BigDecimal last = high == null
+        ? MAX_LONG
+        : high.value.scaleByPowerOfTen(scale)
+                    .setScale(0, high.inclusive
+                        ? RoundingMode.FLOOR
+                        : RoundingMode.CEILING)
+                    .subtract(high.inclusive
+                        ? BigDecimal.ZERO
+                        : BigDecimal.ONE);
+    // Out of the column's reach on either side: no unscaled value is admitted.
+    return first.compareTo(MAX_LONG) > 0 || last.compareTo(MIN_LONG) < 0
+        ? new long[] {Long.MAX_VALUE, Long.MIN_VALUE}
+        : new long[] {first.max(MIN_LONG).longValueExact(), last.min(MAX_LONG).longValueExact()};
   }
 }
