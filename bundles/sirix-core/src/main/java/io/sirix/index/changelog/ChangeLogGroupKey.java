@@ -169,7 +169,7 @@ public final class ChangeLogGroupKey {
    * Writes the low bytes of a number, the most significant one first. Two stores that may overlap
    * cover each length without a loop: a commit writes the key of every changed row.
    */
-  private static void putNumber(final byte[] key, final int offset, final long number, final int length) {
+  public static void putNumber(final byte[] key, final int offset, final long number, final int length) {
     if (length >= Integer.BYTES) {
       INT.set(key, offset, (int) (number >>> ((length - Integer.BYTES) << 3)));
       INT.set(key, offset + length - Integer.BYTES, (int) number);
