@@ -48,12 +48,21 @@ final class RevisionListCodecConformanceTest {
 
   private static int[] decode(final int... bytes) {
     final byte[] source = new byte[bytes.length + RevisionListCodec.SLACK];
-    // What lies behind a list must not matter.
-    Arrays.fill(source, (byte) 0xFF);
-    for (int i = 0; i < bytes.length; i++) {
-      source[i] = (byte) bytes[i];
+    int[] first = null;
+    // What lies behind a list must not matter: not even bytes that continue it.
+    for (final int behind : new int[] {0xFF, 0, 1, 0x20}) {
+      Arrays.fill(source, (byte) behind);
+      for (int i = 0; i < bytes.length; i++) {
+        source[i] = (byte) bytes[i];
+      }
+      final int[] said = RevisionListCodec.decode(MemorySegment.ofArray(source), 0, bytes.length);
+      if (behind == 0xFF) {
+        first = said;
+      } else {
+        assertArrayEquals(first, said, "bytes " + behind + " behind the list");
+      }
     }
-    return RevisionListCodec.decode(MemorySegment.ofArray(source), 0, bytes.length);
+    return first;
   }
 
   /** Revisions with the given gaps between them. */
@@ -173,15 +182,15 @@ final class RevisionListCodecConformanceTest {
         "a needless byte in the first revision", "a first revision beyond an int", "a varint without end", "no block",
         "a cut block", "a byte behind the last block", "head bit 6", "head bit 7", "no outlier width",
         "outliers of width 0", "outliers beyond 31 bits", "no outlier", "more outliers than gaps",
-        "a cut lane of outliers", "outliers out of order", "an outlier twice", "outliers and head bit 6", "outliers and head bit 7",
-        "an outlier behind the last gap",
-        "more revisions than bytes", "a revision beyond an int"};
+        "a cut lane of outliers", "outliers out of order", "an outlier twice", "outliers and head bit 6",
+        "outliers and head bit 7", "head bit 6 in place of outliers", "head bit 7 in place of outliers",
+        "an outlier behind the last gap", "a cut number", "more revisions than bytes", "a revision beyond an int"};
     final int[][] bytes = {{}, {0, 5}, {1}, {0x81, 0, 5}, {1, 0x85, 0}, {1, 0xFF, 0xFF, 0xFF, 0xFF, 8},
         {1, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0}, {2, 5}, {9, 5, 2, 0}, {2, 5, 0, 0}, {2, 5, 0x40}, {2, 5, 0x80},
         {2, 5, 0x20}, {2, 5, 0x20, 0, 1, 0}, {2, 5, 0x21, 31, 1, 0, 0, 0, 0, 0, 0}, {2, 5, 0x20, 1, 0},
         {2, 5, 0x20, 1, 2, 0, 0}, {4, 5, 0x20, 4, 1, 1}, {4, 5, 0x20, 3, 2, 1 << 5 | 1, 1 << 5},
         {4, 5, 0x20, 3, 2, 1 << 5 | 1, 1 << 5 | 1}, {2, 5, 0x60, 1, 1, 1 << 5}, {2, 5, 0xA0, 1, 1, 1 << 5},
-        {2, 5, 0x20, 1, 1, 1 << 5 | 1}, {34, 5, 0}, {2, 0xFF, 0xFF, 0xFF, 0xFF, 7, 0}};
+        {2, 5, 0x40, 1, 1, 1 << 5}, {2, 5, 0x80, 1, 1, 1 << 5}, {2, 5, 0x20, 1, 1, 1 << 5 | 1}, {0x81}, {34, 5, 0}, {2, 0xFF, 0xFF, 0xFF, 0xFF, 7, 0}};
     assertEquals(what.length, bytes.length);
     for (int i = 0; i < what.length; i++) {
       assertNull(decode(bytes[i]), what[i]);

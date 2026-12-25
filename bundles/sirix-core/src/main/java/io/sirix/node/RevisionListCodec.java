@@ -138,7 +138,7 @@ public final class RevisionListCodec {
    *         {@code from} to {@code end} can hold
    */
   public static int count(final MemorySegment source, final long from, final long end) {
-    final long count = varint(source, from, end);
+    final long count = varint(source, from);
     // Behind the number and the first revision every byte holds 32 revisions at most.
     final long blocks = end - from - (varintBytes(count) + 1);
     return count < 1 || count > 1 + BLOCK * blocks
@@ -158,7 +158,7 @@ public final class RevisionListCodec {
       return null;
     }
     long at = from + varintBytes(count);
-    final long first = varint(source, at, end);
+    final long first = varint(source, at);
     if (first < 0) {
       return null;
     }
@@ -173,7 +173,7 @@ public final class RevisionListCodec {
       final int width = head & WIDTH_MASK;
       if (head >= OUTLIERS) {
         at = decodeWithOutliers(source, at, end, head, revisions, block, size);
-        if (at < 0) {
+        if (at == 0) {
           return null;
         }
         for (int i = block; i < block + size; i++) {
@@ -202,7 +202,7 @@ public final class RevisionListCodec {
   /**
    * Put the gaps of a block with outliers into {@code target}.
    *
-   * @return where the block ends, or -1 when it breaks a rule
+   * @return where the block ends, or 0 when it breaks a rule
    */
   private static long decodeWithOutliers(final MemorySegment source, final long from, final long end, final int head,
       final int[] target, final int offset, final int size) {
@@ -210,14 +210,14 @@ public final class RevisionListCodec {
     final int highWidth = source.get(ValueLayout.JAVA_BYTE, from) & 0xFF;
     final int count = source.get(ValueLayout.JAVA_BYTE, from + 1) & 0xFF;
     if (head >= OUTLIERS << 1 || highWidth == 0 || width + highWidth >= Integer.SIZE || count == 0 || count > size) {
-      return -1;
+      return 0;
     }
     final long lane = from + 2;
     final long outliersAt = lane + laneBytes(size, width);
     final int outlierWidth = POSITION_BITS + highWidth;
     final long blockEnd = outliersAt + laneBytes(count, outlierWidth);
     if (blockEnd > end) {
-      return -1;
+      return 0;
     }
     final long mask = (1L << width) - 1;
     for (int i = 0; i < size; i++) {
@@ -229,7 +229,7 @@ public final class RevisionListCodec {
       final long outlier = BitUnpackSimd.decodeOneLoad(source, outliersAt, outlierWidth, outlierMask, i);
       final int position = (int) outlier & BLOCK - 1;
       if (position <= previous || position >= size) {
-        return -1;
+        return 0;
       }
       previous = position;
       target[offset + position] |= (int) (outlier >>> POSITION_BITS) << width;
@@ -238,11 +238,12 @@ public final class RevisionListCodec {
   }
 
   /**
-   * The varint at {@code from}, or -1 when it exceeds an int, passes {@code end} or is not minimal.
+   * The varint at {@code from}, or -1 when it exceeds an int or is not minimal. One that passes the
+   * end of its list ends in the slack; the callers see that no list ends there.
    */
-  private static long varint(final MemorySegment source, final long from, final long end) {
+  private static long varint(final MemorySegment source, final long from) {
     long value = 0;
-    for (int i = 0; i < LONGEST_VARINT && from + i < end; i++) {
+    for (int i = 0; i < LONGEST_VARINT; i++) {
       final byte next = source.get(ValueLayout.JAVA_BYTE, from + i);
       value |= (long) (next & 0x7F) << 7 * i;
       if (next >= 0) {
