@@ -289,9 +289,9 @@ final class ProjectionIntegerFormsTest {
       final long widest = width == 0
           ? 0
           : -1L >>> 64 - width;
-      final long[] cells = cells(100, row -> row == 1
+      final long[] cells = cells(100, row -> (row == 1
           ? widest
-          : row * 0x9E3779B97F4A7C15L & widest);
+          : row * 0x9E3779B97F4A7C15L & widest) - 77);
       final byte[] lane = IntegerLaneModel.plain(cells);
       assertEquals(width, lane[8]);
       assertArrayEquals(cells, decode(lane, 100), "width " + width);

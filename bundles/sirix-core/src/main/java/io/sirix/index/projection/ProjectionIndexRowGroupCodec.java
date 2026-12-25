@@ -1275,14 +1275,14 @@ final class ProjectionIndexRowGroupCodec {
     if (ProjectionColumnStore.segmentDiagEnabled()) {
       CODES_READ_AT_END.add(count - i);
     }
+    // Few enough to start anew for each.
     for (; i < count; i++) {
-      long code = word >>> used;
-      used += width;
-      if (used >= Long.SIZE) {
-        bytePos += Long.BYTES;
-        word = wordAt(src, bytePos);
-        used -= Long.SIZE;
-        code |= word << (width - used);
+      final long bitPos = (long) i * width;
+      final int at = pos + (int) (bitPos >>> 6 << 3);
+      final int skipped = (int) bitPos & 63;
+      long code = wordAt(src, at) >>> skipped;
+      if (skipped + width > Long.SIZE) {
+        code |= wordAt(src, at + Long.BYTES) << (Long.SIZE - skipped);
       }
       SegmentAccess.putLong(out, outBase + ((long) i << 3), base + (code & mask));
     }
@@ -1483,13 +1483,17 @@ final class ProjectionIndexRowGroupCodec {
    */
   static final class SegmentOutput extends ByteArrayOutputStream {
 
+    private static final byte[] NO_WORD = new byte[Long.BYTES];
+
     SegmentOutput() {
       super(256);
     }
 
     private void putWord(final long word) {
       if (buf.length - count < Long.BYTES) {
-        buf = Arrays.copyOf(buf, 2 * buf.length);
+        // Grows as the inherited stream does; the word then takes the place of the zeros.
+        write(NO_WORD, 0, Long.BYTES);
+        count -= Long.BYTES;
       }
       putLongLEAt(buf, count, word);
       count += Long.BYTES;

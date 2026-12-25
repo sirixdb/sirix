@@ -171,13 +171,16 @@ final class ProjectionIntegerForms {
     return inverse;
   }
 
-  /** How many entries a dictionary can have in a segment of {@code mostBytes}, 0 to 256. */
+  /**
+   * How many entries a dictionary can have in a segment of {@code mostBytes}, or 0 if they are fewer
+   * than three: the distance of two values is their divisor, and that form is as short.
+   */
   private static int mostEntries(final int rowCount, final int segmentHead, final int mostBytes) {
     int most = 0;
-    for (int width = 1; width <= ProjectionIndexRowGroupCodec.MAX_GROUPED_WIDTH; width++) {
+    for (int width = 2; width <= ProjectionIndexRowGroupCodec.MAX_GROUPED_WIDTH; width++) {
       final int room = mostBytes - segmentHead - 1 - runBytes(rowCount, width);
-      if (room < Long.BYTES) {
-        // No second entry fits, and a wider code leaves still less room.
+      if (room < 2 * Long.BYTES) {
+        // No third entry fits behind the base, and a wider code leaves still less room.
         break;
       }
       most = Math.max(most, Math.min(1 << width, room / Long.BYTES + 1));
@@ -193,7 +196,7 @@ final class ProjectionIntegerForms {
    */
   private static int collectEntries(final Scratch scratch, final long[] values, final int rowCount,
       final int mostEntries) {
-    if (mostEntries < 2) {
+    if (mostEntries == 0) {
       return 0;
     }
     Arrays.fill(scratch.slotEntries, (short) 0);

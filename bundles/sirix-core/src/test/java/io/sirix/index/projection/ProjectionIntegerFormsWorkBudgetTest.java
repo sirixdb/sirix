@@ -247,6 +247,20 @@ final class ProjectionIntegerFormsWorkBudgetTest {
                 : 255, "a range that reads the entries once per bound");
   }
 
+  /** A sum reads the entries of a row group once, not once per block or code. */
+  @Test
+  void aSumReadsTheEntriesOnce() throws Exception {
+    final long[] values = Cells.RANDOM_IDENTIFIERS.rows();
+    final Store store = Store.of(List.of(Column.of(values).encoded()));
+    final long[] result = {0, 0, Long.MAX_VALUE, Long.MIN_VALUE};
+    WorkCapture.of(EngineWorkCounters.PROJECTION_DICTIONARY_ENTRIES).call(() -> {
+      ProjectionColumnSegmentFoldScan.conjunctiveAggregateNumeric(store.columns(), new ColumnPredicate[0], 0, result,
+          store.fetcher(), ProjectionColumnSegmentFoldScan.AGG_COUNT | ProjectionColumnSegmentFoldScan.AGG_MAX);
+      return null;
+    }).work().assertExactly(EngineWorkCounters.PROJECTION_DICTIONARY_ENTRIES, 255, "a fold that reads them again");
+    assertEquals(Arrays.stream(values).max().getAsLong(), result[3]);
+  }
+
   /** One distinct cell more than a dictionary may have ends the search, not the last cell. */
   @Test
   void aWriterStopsAtTheFirstEntryTooMany() throws Exception {
