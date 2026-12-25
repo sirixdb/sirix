@@ -55,24 +55,23 @@ internal class ValidTimeSplitRequest private constructor(
         /** Whether the body asks for a delete, which needs another role; `false` if it cannot be read. */
         fun isDelete(body: String?): Boolean =
             try {
-                operation(JSON.createParser(body.orEmpty())) == "delete"
+                isDelete(JSON.createParser(body.orEmpty()))
             } catch (_: JacksonException) {
                 // The handler reports it, after the role.
                 false
             }
 
-        /** The text of the member `operation`, or `null` if there is none or the body is no object. */
-        private fun operation(parser: JsonParser): String? {
+        private fun isDelete(parser: JsonParser): Boolean {
             parser.nextToken()
             while (parser.nextToken() == JsonToken.FIELD_NAME) {
                 val isOperation = parser.currentName() == "operation"
                 parser.nextToken()
                 if (isOperation) {
-                    return parser.text
+                    return parser.text == "delete"
                 }
                 parser.skipChildren()
             }
-            return null
+            return false
         }
 
         private fun readMembers(parser: JsonParser, body: String, members: MutableMap<String, Any?>) {
@@ -117,9 +116,8 @@ internal class ValidTimeSplitRequest private constructor(
         /** The value at the parser as it stands in the body; the parser reads a text with character offsets. */
         private fun sourceText(parser: JsonParser, body: String): String {
             val start = parser.currentTokenLocation().charOffset.toInt()
-            // A scalar is no patch. Its end is known only once it is read.
+            // The parser may not have read a string to its end; a scalar is refused as a patch anyway.
             parser.skipChildren()
-            parser.finishToken()
             return body.substring(start, parser.currentLocation().charOffset.toInt())
         }
 

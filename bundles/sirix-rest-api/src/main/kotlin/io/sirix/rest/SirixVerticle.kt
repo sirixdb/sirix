@@ -567,12 +567,7 @@ class SirixVerticle : CoroutineVerticle() {
         post("/:database/:resource/valid-time/split")
             .consumes("application/json")
             .handler(BodyHandler.create())
-            .coroutineHandler {
-                Auth(keycloak, authz, ValidTimeSplitHandler.roleOf(it)).handle(it)
-                it.next()
-            }.coroutineHandler {
-                ValidTimeSplitHandler(location).handle(it)
-            }
+            .coroutineHandler { ValidTimeSplitHandler(location, keycloak, authz).handle(it) }
 
         get("/:database/:resource/history").produces("application/json").coroutineHandler {
             Auth(keycloak, authz, AuthRole.VIEW).handle(it)

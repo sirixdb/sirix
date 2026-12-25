@@ -12,11 +12,15 @@ import io.sirix.rest.routerFailureHandler
 import io.sirix.service.json.serialize.JsonSerializer
 import io.sirix.service.json.shredder.JsonShredder
 import io.sirix.spec.Verifies
+import io.vertx.core.Future
 import io.vertx.core.Vertx
 import io.vertx.core.buffer.Buffer
 import io.vertx.core.json.JsonObject
 import io.vertx.ext.auth.User
+import io.vertx.ext.auth.authentication.Credentials
+import io.vertx.ext.auth.authorization.AuthorizationProvider
 import io.vertx.ext.auth.authorization.RoleBasedAuthorization
+import io.vertx.ext.auth.oauth2.OAuth2Auth
 import io.vertx.ext.web.Router
 import io.vertx.ext.web.client.HttpResponse
 import io.vertx.ext.web.client.WebClient
@@ -35,6 +39,7 @@ import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
+import org.mockito.Mockito
 import java.io.StringWriter
 import java.nio.file.Files
 import java.nio.file.Path
@@ -249,6 +254,24 @@ class RestValidTimeSplitTest {
         assertUnchanged()
     }
 
+    /** The provider answers over the network, so later. */
+    @Test
+    @Verifies("VTP-602")
+    fun aCallerWhoCannotBeCheckedChangesNothing() = runBlocking {
+        val unreachable = Future.failedFuture<User>("the provider is gone")
+        serveAs(unreachable, Future.succeededFuture()) { client, port ->
+            assertEquals(401, split(client, port, UPDATE).statusCode())
+        }
+        val clerk = Future.succeededFuture(userWith("modify"))
+        serveAs(clerk, Future.failedFuture("the provider is gone")) { client, port ->
+            assertEquals(500, split(client, port, UPDATE).statusCode())
+        }
+        assertUnchanged()
+        serveAs(clerk, Future.succeededFuture()) { client, port ->
+            assertEquals(200, split(client, port, UPDATE).statusCode())
+        }
+    }
+
     /** What stays open would keep the database from being replaced or removed. */
     @Test
     @Verifies("VTP-602")
@@ -316,21 +339,30 @@ class RestValidTimeSplitTest {
         client: WebClient, port: Int, path: String, body: String, ifMatch: String? = null
     ): HttpResponse<Buffer> {
         val request = client.post(port, HOST, "/$path/valid-time/split").putHeader("Content-Type", "application/json")
+            .putHeader("Authorization", "Bearer synthetic-test-token")
         if (ifMatch != null) request.putHeader("If-Match", ifMatch)
         return request.sendBuffer(Buffer.buffer(text(body))).coAwait()
     }
 
     private suspend fun serve(block: suspend (WebClient, Int) -> Unit) = OfflineRestServer.withHttp(directory, block)
 
-    /** The handler with a user of its own: the offline server knows only one that may do everything. */
-    private suspend fun serveAs(user: User, block: suspend (WebClient, Int) -> Unit) {
+    private suspend fun serveAs(user: User, block: suspend (WebClient, Int) -> Unit) =
+        serveAs(Future.succeededFuture(user), Future.succeededFuture(), block)
+
+    /** The handler with a provider of its own: the offline server knows only a user who may do everything. */
+    private suspend fun serveAs(user: Future<User>, roles: Future<Void>, block: suspend (WebClient, Int) -> Unit) {
         val vertx = Vertx.vertx()
+        val keycloak = Mockito.mock(OAuth2Auth::class.java)
+        Mockito.`when`(keycloak.authenticate(Mockito.any(Credentials::class.java)))
+            .thenAnswer { vertx.timer(1).transform { user } }
+        val authz = Mockito.mock(AuthorizationProvider::class.java)
+        Mockito.`when`(authz.getAuthorizations(Mockito.any(User::class.java)))
+            .thenAnswer { vertx.timer(1).transform { roles } }
         val client = OpenApiResponses.client(vertx)
         try {
             val router = Router.router(vertx)
             router.post("/:database/:resource/valid-time/split").handler(BodyHandler.create())
-                .handler { ctx -> ctx.put("user", user); ctx.next() }
-                .coroutineHandler(CoroutineScope(vertx.dispatcher())) { ValidTimeSplitHandler(location).handle(it) }
+                .coroutineHandler(CoroutineScope(vertx.dispatcher())) { ValidTimeSplitHandler(location, keycloak, authz).handle(it) }
             router.route().failureHandler(routerFailureHandler())
             val server = vertx.createHttpServer().requestHandler(router).listen(0).coAwait()
             try { block(client, server.actualPort()) } finally { server.close().coAwait() }

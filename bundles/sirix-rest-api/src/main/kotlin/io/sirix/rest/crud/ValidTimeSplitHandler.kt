@@ -11,31 +11,42 @@ import io.sirix.service.validtime.ValidTimeSplitError
 import io.sirix.service.validtime.ValidTimeSplitException
 import io.sirix.service.validtime.ValidTimeSplitResult
 import io.vertx.core.http.HttpHeaders
-import io.vertx.ext.auth.User
+import io.vertx.ext.auth.authorization.AuthorizationProvider
+import io.vertx.ext.auth.oauth2.OAuth2Auth
 import io.vertx.ext.web.Route
 import io.vertx.ext.web.RoutingContext
 import io.vertx.ext.web.handler.HttpException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import io.vertx.kotlin.coroutines.coAwait
 import java.nio.file.Path
+import java.util.concurrent.Callable
 
 /**
  * Changes or ends the validity of records for a part of their valid time, in one revision (VTP-602).
  * What a split does is decided by [ValidTimeSplit] alone.
  */
-class ValidTimeSplitHandler(private val location: Path) {
+class ValidTimeSplitHandler(
+    private val location: Path,
+    private val keycloak: OAuth2Auth,
+    private val authz: AuthorizationProvider
+) {
 
     suspend fun handle(ctx: RoutingContext): Route {
+        // An update of a record needs the role of a node update, a delete that of a node delete.
+        val role = if (ValidTimeSplitRequest.isDelete(ctx.body().asString())) AuthRole.DELETE else AuthRole.MODIFY
+        Auth(keycloak, authz, role).handle(ctx)
+        if (ctx.failed()) {
+            return ctx.currentRoute()!!
+        }
         val databaseName = ctx.pathParam("database")!!
         val resourceName = ctx.pathParam("resource")!!
         PathValidation.validatePathParam(databaseName, "database")
         PathValidation.validatePathParam(resourceName, "resource")
-        Auth.checkIfAuthorized(ctx.get<User>("user")!!, databaseName, roleOf(ctx))
         require(ctx.queryParams().isEmpty) { "A valid-time split takes everything from its JSON body" }
         val databasePath = location.resolve(databaseName)
         val author = SirixDBUser.create(ctx)
 
-        val (result, entityTag) = withContext(Dispatchers.IO) {
+        // ordered = false: a split waits for the writer of its resource, not for other requests.
+        val (result, entityTag) = ctx.vertx().executeBlocking(Callable {
             try {
                 val request = ValidTimeSplitRequest.parse(ctx.body().asString())
                 if (!Databases.existsDatabase(databasePath)) throw notFound("Database not found")
@@ -59,7 +70,7 @@ class ValidTimeSplitHandler(private val location: Path) {
             } catch (refusal: ValidTimeSplitException) {
                 throw HttpException(statusOf(refusal.code), refusal.message, refusal)
             }
-        }
+        }, false).coAwait()!!
         ctx.response().setStatusCode(HttpResponseStatus.OK.code())
             .putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
             .putHeader(HttpHeaders.ETAG, entityTag)
@@ -91,10 +102,6 @@ class ValidTimeSplitHandler(private val location: Path) {
     }
 
     companion object {
-        /** An update of a record needs the role of a node update, a delete that of a node delete. */
-        fun roleOf(ctx: RoutingContext): AuthRole =
-            if (ValidTimeSplitRequest.isDelete(ctx.body().asString())) AuthRole.DELETE else AuthRole.MODIFY
-
         /** The statuses of VTP-603. */
         private fun statusOf(code: ValidTimeSplitError): Int = when (code) {
             ValidTimeSplitError.VTP0001, ValidTimeSplitError.VTP0002, ValidTimeSplitError.VTP0006 ->
