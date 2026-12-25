@@ -9,6 +9,7 @@ import io.brackit.query.node.parser.NodeSubtreeHandler;
 import io.brackit.query.node.parser.NodeSubtreeParser;
 import io.brackit.query.node.stream.ArrayStream;
 import org.jspecify.annotations.Nullable;
+import io.sirix.query.FailedLookupCleanup;
 import io.sirix.query.ImplicitRevisionResolver;
 import io.sirix.access.ReadTransactionScope;
 import io.sirix.access.Databases;
@@ -180,11 +181,11 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
             }
 
             return new XmlDBNode(new ThreadSafeXmlReadOnlyTrx(trx), this);
-          } catch (final Exception e) {
+          } catch (final RuntimeException | Error failure) {
             if (trx != null) {
-              trx.close();
+              FailedLookupCleanup.closeAfter(failure, trx::close);
             }
-            throw e;
+            throw failure;
           }
         });
   }
@@ -268,13 +269,22 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
     return implicitRevisions.revision(session);
   }
 
+  /**
+   * QRY-801: a reader that cannot be opened leaves nothing behind (TXN-205), and the borrowed session
+   * stays open for everybody else who uses it.
+   */
   private XmlDBNode createXmlDBNode(final int revision, final XmlResourceSession resourceSession) {
+    final XmlNodeReadOnlyTrx reader = resourceSession.beginNodeReadOnlyTrx(revision);
+    return documentOver(reader, new ThreadSafeXmlReadOnlyTrx(reader));
+  }
+
+  /** The document {@code cursor} is at, or {@code reader} is closed: nobody else knows it yet. */
+  private XmlDBNode documentOver(final XmlNodeReadOnlyTrx reader, final XmlNodeReadOnlyTrx cursor) {
     try {
-      final XmlNodeReadOnlyTrx rtx = resourceSession.beginNodeReadOnlyTrx(revision);
-      return new XmlDBNode(new ThreadSafeXmlReadOnlyTrx(rtx), this);
-    } catch (final Exception e) {
-      closeResourceSession(resourceSession);
-      throw e;
+      return new XmlDBNode(cursor, this);
+    } catch (final RuntimeException | Error failure) {
+      FailedLookupCleanup.closeAfter(failure, reader::close);
+      throw failure;
     }
   }
 
@@ -436,27 +446,33 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
   public Stream<XmlDBNode> getDocuments() {
     final List<Path> resources = database.listResources();
     final List<XmlDBNode> documents = new ArrayList<>(resources.size());
-
-    resources.forEach(resourcePath -> {
-      final String resourceName = resourcePath.getFileName().toString();
-      final XmlResourceSession resource = database.beginResourceSession(resourceName);
-      final int resolved = implicitRevision(resource);
-      // Revision 0 is the internal empty state: the resource held no document then.
-      if (resolved == 0) {
-        return;
+    try {
+      for (final Path resourcePath : resources) {
+        final XmlResourceSession resource = database.beginResourceSession(resourcePath.getFileName().toString());
+        final int resolved = implicitRevision(resource);
+        // Revision 0 is the internal empty state: the resource held no document then.
+        if (resolved != 0) {
+          final XmlNodeReadOnlyTrx reader = beginEnumerated(resolved, resource);
+          documents.add(documentOver(reader, reader));
+        }
       }
-      try {
-        documents.add(new XmlDBNode(resource.beginNodeReadOnlyTrx(resolved), this));
-      } catch (final SirixException e) {
-        closeResourceSession(resource);
-        throw new DocumentException(e.getCause());
-      } catch (final Exception e) {
-        closeResourceSession(resource);
-        throw e;
+    } catch (final RuntimeException | Error failure) {
+      for (final XmlDBNode document : documents) {
+        FailedLookupCleanup.closeAfter(failure, document.getTrx()::close);
       }
-    });
+      throw failure;
+    }
 
     return new ArrayStream<>(documents.toArray(new XmlDBNode[0]));
+  }
+
+  /** A refusal of the resolver reaches the caller unchanged; only a failed open is translated. */
+  private XmlNodeReadOnlyTrx beginEnumerated(final int revision, final XmlResourceSession session) {
+    try {
+      return session.beginNodeReadOnlyTrx(revision);
+    } catch (final SirixException e) {
+      throw new DocumentException(e.getCause());
+    }
   }
 
   private record DocumentData(String name, int revision) {
