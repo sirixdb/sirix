@@ -18,11 +18,14 @@ import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.io.StorageType;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.io.TempDir;
@@ -147,6 +150,49 @@ final class BackupManagerInMemoryResourcesTest {
         assertEquals("kept", value(session, model, 1, key));
       }
     }
+  }
+
+  /** A cold copy taken after a crash still holds what an IN_MEMORY resource left on disk. */
+  @ParameterizedTest
+  @EnumSource(Model.class)
+  void restoreOfAColdCopyWritesNoInMemoryLeftovers(final Model model) throws IOException {
+    final Path source = directory.resolve("source");
+    final Path coldCopy = directory.resolve("cold-copy");
+    final Path restored = directory.resolve("restored");
+    if (model == Model.JSON) {
+      Databases.createJsonDatabase(new DatabaseConfiguration(source));
+    } else {
+      Databases.createXmlDatabase(new DatabaseConfiguration(source));
+    }
+    try (Database<? extends ResourceSession<?, ?>> database = open(model, source)) {
+      create(database, DURABLE, StorageType.FILE_CHANNEL);
+      create(database, VOLATILE, StorageType.IN_MEMORY);
+      try (ResourceSession<?, ?> session = database.beginResourceSession(DURABLE)) {
+        commit(session, model, -1L, "kept");
+      }
+      try (Stream<Path> files = Files.walk(source)) {
+        for (final Path file : (Iterable<Path>) files::iterator) {
+          Files.copy(file, coldCopy.resolve(source.relativize(file)));
+        }
+      }
+    }
+    final Path resources = DatabaseConfiguration.DatabasePaths.DATA.getFile();
+    assertTrue(Files.exists(coldCopy.resolve(resources).resolve(VOLATILE)), "the copy holds the leftovers");
+
+    // Looked at before the restore verifies its target: opening a database retires such leftovers.
+    final Set<String> copied = new HashSet<>();
+    BackupManager.restoreDatabase(coldCopy, restored, new BackupProgress() {
+      @Override
+      public void completing() {
+        try (Stream<Path> entries = Files.list(restored.resolve(resources))) {
+          entries.forEach(entry -> copied.add(entry.getFileName().toString()));
+        } catch (final IOException e) {
+          throw new UncheckedIOException(e);
+        }
+      }
+    });
+
+    assertEquals(Set.of(DURABLE), copied);
   }
 
   private static Database<? extends ResourceSession<?, ?>> open(final Model model, final Path path) {

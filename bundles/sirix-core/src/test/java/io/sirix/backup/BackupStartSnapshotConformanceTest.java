@@ -229,6 +229,27 @@ final class BackupStartSnapshotConformanceTest {
     }
   }
 
+  @ParameterizedTest
+  @EnumSource(Model.class)
+  @DisplayName("TXN-614: backup and restore carry the key selector of the database and count every byte")
+  void theKeySelectorIsCopiedAndEveryByteCounted(final Model model) throws IOException {
+    final Path keys = Path.of("keyselector", "keys.bin");
+    final byte[] content = {4, 8, 15, 16, 23, 42};
+    final Path restored = tempDir.resolve("restored");
+    try (final BackupTestStore store = twoResources(model)) {
+      Files.createDirectories(store.path().resolve(keys).getParent());
+      Files.write(store.path().resolve(keys), content);
+
+      final BackupSummary backup = BackupManager.backupDatabase(store.path(), backupDir());
+      assertArrayEquals(content, Files.readAllBytes(backupDir().resolve(keys)));
+      assertEquals(sizeOf(backupDir()), backup.totalBytesCopied());
+
+      final BackupSummary restore = BackupManager.restoreDatabase(backupDir(), restored);
+      assertArrayEquals(content, Files.readAllBytes(restored.resolve(keys)));
+      assertEquals(sizeOf(backupDir()), restore.totalBytesCopied());
+    }
+  }
+
   private static Set<String> filePaths(final Path directory) {
     return BackupTestStore.fileState(directory).keySet();
   }
