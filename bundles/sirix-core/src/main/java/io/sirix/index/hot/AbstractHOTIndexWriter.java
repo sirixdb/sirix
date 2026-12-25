@@ -5399,8 +5399,9 @@ public abstract class AbstractHOTIndexWriter<K> {
       final byte[] keyBuf, final int keyLen, final byte[] valueBuf, final int valueLen,
       final byte @Nullable [] projectionValue) {
     // The union with K splits as soon as it has two keys; each half then has a page of its own to fill.
+    // Of a leaf with one entry, K can only be entry 0.
     if (valueLen > HOTLeafPage.MAX_STORABLE_VALUE_LENGTH
-        || !leaf.canSplit() && (leaf.getEntryCount() == 0 || leaf.findEntry(keyBuf, keyLen) >= 0)) {
+        || !leaf.canSplit() && (leaf.getEntryCount() == 0 || leaf.findEntry(keyBuf, keyLen) == 0)) {
       throw new SirixIOException(
           "HOT leaf page cannot store the entry and cannot split — a " + "single value exceeds page capacity. index="
               + indexType + ", entries=" + leaf.getEntryCount() + ", remaining=" + leaf.getRemainingSpace());
@@ -6644,14 +6645,6 @@ public abstract class AbstractHOTIndexWriter<K> {
     }
   }
 
-  /**
-   * Bytes a leaf must have free beyond the key and value themselves for a prefix-preserving merge to
-   * stay in place: the entry's two length fields plus slack. Over-estimating only sends a sub-insert
-   * to the generic placements, under-estimating would let it split where the guard below says it
-   * cannot.
-   */
-  private static final int LEAF_ENTRY_SLACK = 32;
-
   /** {@link #subInsertKeepsTrieCondition} for the half of a split node, counting a decline. */
   private boolean subInsertKeepsHalfTrieCondition(final HOTIndirectPage half, final int affectedIdx,
       final byte[] keySlice, final byte[] valueSlice) {
@@ -6700,12 +6693,12 @@ public abstract class AbstractHOTIndexWriter<K> {
 
   /**
    * Whether {@code leaf} is certain to store {@code K} in place, by count and by bytes. An entry
-   * costs the two length fields plus the key's suffix under the leaf's common prefix and the value,
-   * which {@link #LEAF_ENTRY_SLACK} bounds — but only while that prefix covers {@code K}. A key that
-   * shortens it rewrites every resident entry with the reclaimed prefix bytes, so the leaf needs
-   * {@code entryCount} times those bytes on top of the entry and refuses the rebuild, splitting
-   * instead, when the grown residents no longer fit the frame: a per-entry estimate cannot bound
-   * that, so a key that does not keep the prefix is never taken in place here.
+   * costs the two length fields plus the key's suffix under the leaf's common prefix and the value —
+   * but only while that prefix covers {@code K}. A key that shortens it rewrites every resident entry
+   * with the reclaimed prefix bytes, so the leaf needs {@code entryCount} times those bytes on top of
+   * the entry and refuses the rebuild, splitting instead, when the grown residents no longer fit the
+   * frame: a per-entry estimate cannot bound that, so a key that does not keep the prefix is never
+   * taken in place here.
    *
    * <p>
    * The room counts from the full page, not from the leaf's memory: a stored leaf is in memory of its
@@ -6716,8 +6709,8 @@ public abstract class AbstractHOTIndexWriter<K> {
     final int prefixLength = leaf.getCommonPrefixLen();
     return leaf.getEntryCount() < HOTLeafPage.MAX_ENTRIES && keySlice.length >= prefixLength
         && Arrays.mismatch(leaf.getCommonPrefix(), 0, prefixLength, keySlice, 0, prefixLength) < 0
-        && !leaf.hasPackedBody()
-        && HOTLeafPage.DEFAULT_SIZE - leaf.getUsedSlotsSize() >= keySlice.length + valueSlice.length + LEAF_ENTRY_SLACK;
+        && !leaf.hasPackedBody() && HOTLeafPage.DEFAULT_SIZE - leaf.getUsedSlotsSize() >= 2 * Short.BYTES
+            + keySlice.length - prefixLength + valueSlice.length;
   }
 
   /**
