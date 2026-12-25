@@ -85,7 +85,9 @@ class XmlCreateUploadCleanupTest {
         val cancellation = when {
             failureAt == "allocation" -> CancelAfterTempCreation(job, allocated)
             failureAt == "request" -> CancelBeforeDispatch(job, uploadedCompletely, requestDispatcher)
-            cancelled || failureAt == "admission" || failureAt == "prepare" -> CancelBeforeDispatch(job, uploadedCompletely)
+            failureAt == "admission" || failureAt == "prepare" ->
+                CancelBeforeDispatch(job, uploadedCompletely, RequestDispatchers.writes)
+            cancelled -> CancelBeforeDispatch(job, uploadedCompletely)
             else -> EmptyCoroutineContext
         }
         val execution = requestDispatcher + job + cancellation
@@ -214,7 +216,7 @@ class XmlCreateUploadCleanupTest {
         companion object Key : CoroutineContext.Key<CancelAfterTempCreation>
 
         override fun updateThreadContext(context: CoroutineContext): MockedStatic<Files>? {
-            if (context[ContinuationInterceptor] !== Dispatchers.IO) return null
+            if (context[ContinuationInterceptor] !== RequestDispatchers.writes) return null
             return mockStatic(Files::class.java) { call ->
                 val result = call.callRealMethod()
                 if (call.method.name == "createTempFile" && result is Path) {

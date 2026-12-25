@@ -21,7 +21,6 @@ import io.vertx.ext.web.multipart.MultipartForm
 import io.vertx.kotlin.coroutines.coAwait
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ThreadContextElement
 import kotlinx.coroutines.launch
@@ -125,7 +124,7 @@ class MultipartResourceUploadTest {
             Mockito.`when`(ctx.queryParam(Mockito.anyString())).thenReturn(emptyList())
             Mockito.`when`(ctx.vertx()).thenReturn(vertx)
             Mockito.`when`(ctx.get<User>("user")).thenReturn(user)
-            val cancellation = CancelAtImportEntry()
+            val cancellation = CancelAtImportEntry(DescendantCountRestSupport.database(directory, DB))
             val failure = AtomicReference<Throwable>()
             val location = DescendantCountRestSupport.database(directory, DB).parent
             launch(cancellation) {
@@ -135,7 +134,7 @@ class MultipartResourceUploadTest {
                     failure.set(caught)
                 }
             }.join()
-            assertTrue(cancellation.entered.get(), "positive control: cancellation occurred on entry to the IO context")
+            assertTrue(cancellation.entered.get(), "positive control: cancellation occurred on entry to the import worker")
             assertTrue(failure.get() is CancellationException, "the caller must observe cancellation: ${failure.get()}")
             assertTrue(Files.exists(DescendantCountRestSupport.database(directory, DB)),
                 "positive control: database preparation completed before the import boundary")
@@ -145,14 +144,17 @@ class MultipartResourceUploadTest {
         }
     }
 
-    /** Public coroutine context hook: cancel deterministically before dispatched user code starts. */
-    private class CancelAtImportEntry : ThreadContextElement<Unit>, AbstractCoroutineContextElement(Key) {
+    /**
+     * Public coroutine context hook: cancel deterministically before dispatched user code starts. The
+     * request enters its worker twice, to create the database and to import, so the database tells which.
+     */
+    private class CancelAtImportEntry(private val database: Path) : ThreadContextElement<Unit>, AbstractCoroutineContextElement(Key) {
         companion object Key : CoroutineContext.Key<CancelAtImportEntry>
 
         val entered = AtomicBoolean()
 
         override fun updateThreadContext(context: CoroutineContext) {
-            if (context[ContinuationInterceptor] === Dispatchers.IO) {
+            if (context[ContinuationInterceptor] === RequestDispatchers.writes && Databases.existsDatabase(database)) {
                 entered.set(true)
                 context[Job]!!.cancel(CancellationException("cancelled before import entry"))
             }

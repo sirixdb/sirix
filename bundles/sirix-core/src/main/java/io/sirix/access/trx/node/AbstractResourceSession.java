@@ -1603,14 +1603,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     // The writeLock is shared across ALL ResourceSession instances for the same resource
     // (via WriteLocksRegistry), so we cannot detect orphaned locks by checking only this
     // session's transaction maps - another session may legitimately hold the lock.
-    try {
-      if (!writeLock.tryAcquire(5, TimeUnit.SECONDS)) {
-        throw new SirixUsageException(
-            "No read-write transaction available, please close the running read-write transaction first.");
-      }
-    } catch (final InterruptedException e) {
-      throw new SirixThreadedException(e);
-    }
+    awaitWriterPermit(5, "No read-write transaction available, please close the running read-write transaction first.");
 
     LOGGER.trace("Lock: lock acquired (beginNodeTrx)");
 
@@ -1669,6 +1662,33 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
         LOGGER.trace("Lock: lock released (beginNodeTrx failed)");
       }
     }
+  }
+
+  /**
+   * Wait for the resource's writer permit, which the caller then owns. Must be called without any
+   * lock: the permit's owner needs the session monitor to commit and to close (TXN-105).
+   *
+   * @param seconds how long to wait at most
+   * @param refusal the message of the refusal after that time
+   * @throws SirixUsageException if another writer still holds the permit after {@code seconds}
+   * @throws IllegalStateException if this session closed in the meantime
+   * @throws SirixThreadedException if the thread is interrupted; its interrupt status is clear then,
+   *         so that it can still close this session
+   */
+  private void awaitWriterPermit(final long seconds, final String refusal) {
+    assert !Thread.holdsLock(this);
+    try {
+      if (writeLock.tryAcquire(seconds, TimeUnit.SECONDS)) {
+        return;
+      }
+    } catch (final InterruptedException e) {
+      throw new SirixThreadedException(e);
+    }
+    synchronized (this) {
+      assertNotClosing();
+      assertNotClosed();
+    }
+    throw new SirixUsageException(refusal);
   }
 
   /**
@@ -1926,12 +1946,8 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
   @Override
   public boolean hasRunningNodeWriteTrx() {
     assertNotClosed();
-    if (writeLock.tryAcquire()) {
-      writeLock.release();
-      return false;
-    }
-
-    return true;
+    // Taking the permit to find out would delay a writer and mislead another caller of this method.
+    return writeLock.availablePermits() == 0;
   }
 
   /**
@@ -2202,13 +2218,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     }
 
     // Make sure not to exceed available number of write transactions.
-    try {
-      if (!writeLock.tryAcquire(20, TimeUnit.SECONDS)) {
-        throw new SirixUsageException("No write transaction available, please close the write transaction first.");
-      }
-    } catch (final InterruptedException e) {
-      throw new SirixThreadedException(e);
-    }
+    awaitWriterPermit(20, "No write transaction available, please close the write transaction first.");
 
     LOGGER.debug("Lock: lock acquired (beginStorageEngineWriter)");
 
