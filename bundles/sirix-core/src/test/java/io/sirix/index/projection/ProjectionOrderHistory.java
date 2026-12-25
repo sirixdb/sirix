@@ -113,6 +113,7 @@ final class ProjectionOrderHistory implements AutoCloseable {
   private long parentKey;
   private long nextScore;
   private long placedRows;
+  private int placedSiblings;
   private long relabelledRows;
   private long relabelledLoadedRows;
   private long firstScoreAfterLoad;
@@ -355,6 +356,7 @@ final class ProjectionOrderHistory implements AutoCloseable {
 
   private void placed(final int index, final Sibling sibling) {
     siblings.add(index, sibling);
+    placedSiblings++;
     placedRows += sibling.scores().length;
     for (final long score : sibling.scores()) {
       placedScores.add(score);
@@ -367,10 +369,12 @@ final class ProjectionOrderHistory implements AutoCloseable {
     final int revision = session.getMostRecentRevisionNumber();
     scoresByRevision.put(revision, scores());
     final Map<Long, SirixDeweyID> current = new HashMap<>();
+    SirixDeweyID relabelled = null;
     for (final Row row : assertRevision(revision)) {
       current.put(row.score(), row.label());
       if (!placedScores.contains(row.score()) && !row.label().equals(labels.get(row.score()))) {
         relabelledRows++;
+        relabelled = row.label();
         if (row.score() < firstScoreAfterLoad) {
           relabelledLoadedRows++;
         }
@@ -378,6 +382,46 @@ final class ProjectionOrderHistory implements AutoCloseable {
     }
     labels = current;
     placedScores.clear();
+    if (relabelled != null && placedSiblings == 1) {
+      assertOneCluster(revision, relabelled);
+    }
+    placedSiblings = 0;
+  }
+
+  /**
+   * FMT-310 clause 4 after one sibling was placed: the rows below the prefix that the relabelled
+   * siblings share are no more than its bound, and more than the bound of the next longer prefix.
+   */
+  private void assertOneCluster(final int revision, final SirixDeweyID relabelled) {
+    final int[] divisions = relabelled.getDivisionValues();
+    int first = 1;
+    for (int node = 0; node < setup.layout().depth; first++) {
+      if ((divisions[first] & 1) != 0) {
+        node++;
+      }
+    }
+    int last = first;
+    while ((divisions[last] & 1) == 0) {
+      last++;
+    }
+    final int end = last;
+    final int shared = 1 + last - first;
+    final long rows = labels.values()
+                            .stream()
+                            .map(SirixDeweyID::getDivisionValues)
+                            .filter(label -> label.length > end && Arrays.equals(label, 0, end, divisions, 0, end))
+                            .count();
+    final String cluster = "revision " + revision + " relabelled " + rows + " rows below " + shared + " divisions";
+    assertTrue(shared >= 2 && shared < MAX_LOCAL_DIVISIONS, cluster);
+    assertTrue(shared == 2 || rows <= clusterBound(shared), cluster);
+    assertTrue(shared == MAX_LOCAL_DIVISIONS - 1 || rows > clusterBound(shared + 1), cluster);
+  }
+
+  /** Rows a cluster of siblings that share so many divisions may hold (FMT-310 clause 4). */
+  static long clusterBound(final int shared) {
+    return shared == 2
+        ? Long.MAX_VALUE
+        : 32L << 3 * (7 - shared);
   }
 
   private long[] scores() {

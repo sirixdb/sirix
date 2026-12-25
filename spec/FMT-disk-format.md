@@ -1351,15 +1351,15 @@ Let a transaction add `n` values to a dictionary.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [ProjectionStructuralOrderDirectory.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionStructuralOrderDirectory.java):`Spread`, `relabelCluster`; [ProjectionIndexChangeListener.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexChangeListener.java):`maintain`
+- **Code:** [ProjectionStructuralOrderDirectory.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionStructuralOrderDirectory.java):`Spread`, `relabelCluster`; [ProjectionIndexChangeListener.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexChangeListener.java):`applyPendingMaintenance`
 - **Verified by:** [ProjectionOrderLabelTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelTest.java); [ProjectionOrderLabelPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelPropertyTest.java); [ProjectionOrderHistoryPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ProjectionOrderHistoryPropertyTest.java); [ProjectionOrderLabelWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelWorkBudgetTest.java)
 - **Evidence class:** code+test (counted relabelled rows)
-- **Gap/note:** One run of more than 2^30 new siblings between two labelled ones is refused. A projection that an earlier build published with two rows under one label is not repaired; drop it and create it again.
+- **Gap/note:** One run of more than 2^30 - 2 new siblings between two labelled ones is refused. A projection that an earlier build published with two rows under one label is not repaired; drop it and create it again.
 
 A projection keeps its rows in document order without the document's DeweyIDs. It gives each record,
 and each node on the way from the document root to a record (a **container**), a **local label**
-among its siblings. A local label is a sequence of divisions after a leading 1; the last division is
-odd, the ones before it are even. The label of a row is the local labels from the root down to its
+among its siblings. A local label is a sequence of divisions: a leading 1, which counts as one, then
+even ones, and an odd one at the end. The label of a row is the local labels from the root down to its
 record. FMT-404 applies: this requirement changes which labels are chosen and not how one is stored.
 
 1. **Order.** In every revision the rows of a projection MUST be in document order, no two rows MUST
@@ -1369,7 +1369,8 @@ record. FMT-404 applies: this requirement changes which labels are chosen and no
    deletes, or where among their siblings they are placed. This holds for records and for containers,
    as in `/orders/[]/lines/[]`, for inserts, moves and target-state imports, in JSON and XML.
 3. **Length.** At the end of a commit a local label that the transaction assigned MUST have at most 8
-   divisions.
+   divisions. `n` new siblings between two whose labels first differ in a division by at least
+   `2 * (n + 1)` MUST get labels that end in that division.
 4. **Cost.** Maintenance MUST NOT change the label of a row it neither inserted nor moved, unless a
    new local label exceeds 8 divisions. It then relabels one **cluster**: the siblings whose local
    labels start with the same `k` divisions, `2 <= k <= 7`, and which therefore have all been placed

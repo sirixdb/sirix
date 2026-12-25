@@ -13,6 +13,10 @@ import io.sirix.settings.Fixed;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import net.openhft.hashing.LongHashFunction;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
+import net.jqwik.api.ForAll;
+import net.jqwik.api.Property;
+import net.jqwik.api.ShrinkingMode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -25,8 +29,14 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
 import java.util.Random;
+import java.util.Set;
+import java.util.stream.Collectors;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -232,6 +242,94 @@ final class ProjectionOrderLabelTest {
     siblings.assertOrderedAndShort();
   }
 
+  /**
+   * Clause 3: a gap between two loaded siblings holds a run until it leaves none of them two values.
+   */
+  @Test
+  void aGapIsFilledBeforeLabelsGetLonger() {
+    final int gap = 16;
+    for (int count = 1; count <= gap; count++) {
+      final Siblings siblings = new Siblings(count + 2);
+      final long left = siblings.insertAfter(Siblings.NONE);
+      long newest = siblings.insertAfter(left);
+      siblings.label(newest);
+      final int[] before = siblings.directory.localLabel(left).getDivisionValues();
+      final int[] after = siblings.directory.localLabel(newest).getDivisionValues();
+      assertEquals(gap, after[1] - before[1], "distance of two loaded siblings");
+      newest = left;
+      for (int index = 0; index < count; index++) {
+        newest = siblings.insertAfter(newest);
+      }
+      siblings.label(newest);
+      siblings.assertOrderedAndShort();
+      if (gap >= 2 * (count + 1)) {
+        assertEquals(before.length, siblings.directory.localLabel(newest).getDivisionValues().length,
+            count + " siblings fit into the gap");
+      }
+    }
+  }
+
+  /**
+   * Clause 4 against a plain model of it: when a label gets more than eight divisions, exactly the
+   * siblings that share its longest prefix with few enough rows are relabelled, below that prefix.
+   */
+  @Property(tries = 60, shrinking = ShrinkingMode.OFF)
+  void aTooLongLabelIsShortenedWithItsCluster(@ForAll final long seed) {
+    final Random random = new Random(seed);
+    // Rows below each sibling. Large ones reach the widest cluster, and powers of two its exact bound.
+    final int[] weights = {1, 2, 4, 8, 16, 5000};
+    final long weight = weights[random.nextInt(weights.length)];
+    final Siblings siblings = new Siblings(603);
+    long left = siblings.insertAfter(Siblings.NONE);
+    siblings.label(siblings.insertAfter(siblings.insertAfter(left)));
+    int clusters = 0;
+    for (int insert = 0; insert < 600; insert++) {
+      final long placed = siblings.insertAfter(left);
+      final LongArrayList crowded = new LongArrayList();
+      siblings.label(placed, crowded);
+      if (random.nextInt(16) != 0
+          ? insert % 2 == 0
+          : random.nextBoolean()) {
+        left = placed;
+      }
+      final Map<Long, int[]> before = siblings.labels();
+      final int[] label = before.get(placed);
+      assertEquals(label.length > 8
+          ? LongArrayList.of(placed)
+          : LongArrayList.of(), crowded);
+      if (crowded.isEmpty()) {
+        continue;
+      }
+
+      clusters++;
+      int shared = 8;
+      Set<Long> cluster;
+      do {
+        final int prefix = --shared;
+        cluster = before.entrySet()
+                        .stream()
+                        .filter(entry -> entry.getValue().length > prefix
+                            && Arrays.equals(entry.getValue(), 0, prefix, label, 0, prefix))
+                        .map(Map.Entry::getKey)
+                        .collect(Collectors.toSet());
+      } while (cluster.size() * weight > ProjectionOrderHistory.clusterBound(shared));
+
+      final Set<Long> relabelled = new HashSet<>();
+      siblings.shorten(placed, relabelled, weight);
+      assertEquals(cluster, relabelled);
+      siblings.assertOrderedAndShort();
+      for (final Map.Entry<Long, int[]> entry : siblings.labels().entrySet()) {
+        if (cluster.contains(entry.getKey())) {
+          assertEquals(shared + 1, entry.getValue().length);
+          assertTrue(Arrays.equals(entry.getValue(), 0, shared, label, 0, shared));
+        } else {
+          assertArrayEquals(before.get(entry.getKey()), entry.getValue());
+        }
+      }
+    }
+    assertTrue(clusters > 0, "the place has to get crowded");
+  }
+
   /** One run that is longer than a division has room for at the usual distance. */
   @Test
   void aRunOfMoreThanAMillionSiblingsFitsBetweenTwoLabels() {
@@ -253,7 +351,7 @@ final class ProjectionOrderLabelTest {
    */
   @Test
   void aRunThatNoDivisionCanHoldIsRefused() throws ReflectiveOperationException {
-    final long longest = (1L << 30) - 4L;
+    final long longest = (1L << 30) - 2L;
     final int[] fixed = {1, 8193};
     final Class<?> spreads = Class.forName(ProjectionStructuralOrderDirectory.class.getName() + "$Spread");
     final Method between = spreads.getDeclaredMethod("between", int[].class, int[].class, long.class);
@@ -338,6 +436,39 @@ final class ProjectionOrderLabelTest {
 
     private void label(final long key) {
       directory.fullLabel(key, this::node, ProjectionStructuralOrderDirectory.RelabelSink.SEALED);
+    }
+
+    /** Label a sibling and note the ones whose labels are too long. */
+    private void label(final long key, final LongArrayList crowded) {
+      directory.fullLabel(key, this::node, sink(crowded, new HashSet<>(), 1L));
+    }
+
+    private void shorten(final long key, final Set<Long> relabelled, final long rowsPerSibling) {
+      directory.relabelCluster(key, this::node, sink(new LongArrayList(), relabelled, rowsPerSibling));
+    }
+
+    private static ProjectionStructuralOrderDirectory.RelabelSink sink(final LongArrayList crowded,
+        final Set<Long> relabelled, final long rowsPerSibling) {
+      return new ProjectionStructuralOrderDirectory.RelabelSink() {
+        @Override
+        public void crowded(final long nodeKey) {
+          crowded.add(nodeKey);
+        }
+
+        @Override
+        public long relabelled(final long nodeKey) {
+          assertTrue(relabelled.add(nodeKey), "a sibling is relabelled once");
+          return rowsPerSibling;
+        }
+      };
+    }
+
+    private Map<Long, int[]> labels() {
+      final Map<Long, int[]> labels = new HashMap<>();
+      for (long key = firstKey; key != NONE; key = right[(int) key]) {
+        labels.put(key, directory.localLabel(key).getDivisionValues());
+      }
+      return labels;
     }
 
     private ImmutableNode node(final long key) {

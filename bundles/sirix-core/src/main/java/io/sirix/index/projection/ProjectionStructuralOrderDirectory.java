@@ -60,14 +60,14 @@ final class ProjectionStructuralOrderDirectory {
    */
   private static final long CLUSTER_ROWS = 32L;
   private static final int CLUSTER_GROWTH_BITS = 3;
-  /** Odd values between two siblings that are placed next to an open end. */
-  private static final long OPEN_END_STEP = 128L;
-  /**
-   * Middle of a division no sibling uses yet: room on both sides in the encoding's four-byte range.
-   */
-  private static final long FRESH_CENTRE = (1L << 27) + 1L;
-  /** Odd values a division offers a fresh spread, from 3 to {@code Integer.MAX_VALUE - 2}. */
-  private static final long DIVISION_VALUES = (1L << 30) - 2L;
+  /** Distance of two siblings that are placed next to an open end. */
+  private static final int OPEN_END_GAP = 256;
+  /** Values of a division that the label encoding stores in at most four bytes. */
+  private static final long FOUR_BYTE_VALUES = 1L << 28;
+  /** Where a run starts in a division no sibling uses yet: with room on both sides. */
+  private static final long FRESH_START = FOUR_BYTE_VALUES >> 1;
+  /** Every value a division has, below {@code Integer.MAX_VALUE}. */
+  private static final long DIVISION_VALUES = Integer.MAX_VALUE - 1L;
   /** Odd division a carried append sequence restarts at, keeping the label's odd division LAST. */
   private static final int APPEND_CARRY_DIVISION = 17;
   /** Division the very first label under a parent takes, leaving slack on BOTH sides. */
@@ -289,7 +289,7 @@ final class ProjectionStructuralOrderDirectory {
       final SirixDeweyID recordLocal = previousRecordLocal == null
           ? firstLocalLabel()
           : nextAppendLabel(previousRecordLocal);
-      if (recordLocal.getDivisionValues().length > MAX_LOCAL_DIVISIONS) {
+      if (isCrowded(recordLocal)) {
         throw new IllegalStateException("in-order projection append label for record " + recordKey + " crossed the "
             + "limit of " + MAX_LOCAL_DIVISIONS + " divisions — unreachable for an append-only "
             + "sequence below ~10^9 records per container, and the sealed drain lane would keep the label anyway");
@@ -452,13 +452,13 @@ final class ProjectionStructuralOrderDirectory {
         long before = 0L;
         while (lower != NULL_NODE_KEY && localLabel(lower) == null) {
           lower = siblingKey(lower, true, nodeLookup);
-          guardSiblingChain(++before);
+          before++;
         }
         long upper = siblingKey(nodeKey, false, nodeLookup);
         long after = 0L;
         while (upper != NULL_NODE_KEY && localLabel(upper) == null) {
           upper = siblingKey(upper, false, nodeLookup);
-          guardSiblingChain(++after);
+          after++;
         }
         return mint(nodeKey, optionalLocalLabel(lower, "left sibling"), optionalLocalLabel(upper, "right sibling"),
             before, before + 1L + after, sink);
@@ -500,7 +500,7 @@ final class ProjectionStructuralOrderDirectory {
       final SirixDeweyID assigned = upper == null
           ? appendRun(headKey, count, lower, nodeLookup)
           : spreadRun(headKey, count, lower, upper, nodeKey, nodeLookup);
-      if (assigned.getDivisionValues().length > MAX_LOCAL_DIVISIONS) {
+      if (isCrowded(assigned)) {
         sink.crowded(nodeKey);
       }
     }
@@ -603,7 +603,7 @@ final class ProjectionStructuralOrderDirectory {
             : nextAppendLabel(left);
       }
       putLocalLabel(nodeKey, minted);
-      if (minted.getDivisionValues().length > MAX_LOCAL_DIVISIONS) {
+      if (isCrowded(minted)) {
         sink.crowded(nodeKey);
       }
       return minted;
@@ -617,11 +617,8 @@ final class ProjectionStructuralOrderDirectory {
      * relabelled rows per placed row (FMT-310 clause 4).
      */
     void relabelCluster(final long nodeKey, final LongFunction<ImmutableNode> nodeLookup, final RelabelSink sink) {
-      validateNodeKey(nodeKey, "node");
-      Objects.requireNonNull(nodeLookup);
-      Objects.requireNonNull(sink);
       final SirixDeweyID crowded = localLabel(nodeKey);
-      if (crowded == null || crowded.getDivisionValues().length <= MAX_LOCAL_DIVISIONS) {
+      if (crowded == null || !isCrowded(crowded)) {
         return;
       }
       final int[] divisions = crowded.getDivisionValues();
@@ -651,7 +648,7 @@ final class ProjectionStructuralOrderDirectory {
 
       // This place is split again and again, so its siblings get as much room as the division has.
       final Spread spread =
-          Spread.fresh(Arrays.copyOf(divisions, shared), before.size() + 1L + after.size(), Long.MAX_VALUE);
+          Spread.fresh(Arrays.copyOf(divisions, shared), before.size() + 1L + after.size(), Integer.MAX_VALUE);
       long item = 0L;
       for (int index = before.size() - 1; index >= 0; index--) {
         putLocalLabel(before.getLong(index), new SirixDeweyID(spread.at(item++)));
@@ -664,7 +661,12 @@ final class ProjectionStructuralOrderDirectory {
 
     private boolean sharesPrefix(final long siblingKey, final int[] divisions, final int shared) {
       final int[] sibling = requireLocalLabel(siblingKey, "cluster sibling").getDivisionValues();
-      return sibling.length > shared && Arrays.equals(sibling, 0, shared, divisions, 0, shared);
+      return Arrays.mismatch(sibling, divisions) >= shared;
+    }
+
+    /** Whether a local label is too long to stay as it is (FMT-310 clause 3). */
+    private static boolean isCrowded(final SirixDeweyID label) {
+      return label.getDivisionValues().length > MAX_LOCAL_DIVISIONS;
     }
 
     private @Nullable SirixDeweyID optionalLocalLabel(final long nodeKey, final String role) {
@@ -879,22 +881,25 @@ final class ProjectionStructuralOrderDirectory {
    * prefix-free. Every descent either follows a division of a given label or opens a fresh division,
    * so there are at most as many as the labels have divisions, and one more.
    */
-  private record Spread(int[] prefix, long firstOdd, long available, long count) {
+  private record Spread(int[] prefix, long low, long span, long count) {
 
-    /**
-     * A run in a division under {@code prefix} that no sibling uses yet, in its middle and at most
-     * {@code widestStep} odd values apart.
-     */
-    static Spread fresh(final int[] prefix, final long count, final long widestStep) {
-      if (count > DIVISION_VALUES - 2L) {
+    private Spread {
+      if (span < 2L * (count + 1L)) {
         throw new IllegalStateException("a projection structural-order run of " + count + " siblings is too long");
       }
-      final long step = Math.min(widestStep, (FRESH_CENTRE - 3L) / (count + 1L)) & ~1L;
-      return step < OPEN_END_STEP
-          ? new Spread(prefix, 3L, DIVISION_VALUES, count)
-          : new Spread(prefix, FRESH_CENTRE - step * (count + 1L), step * (count + 1L) + 1L, count);
     }
 
+    /**
+     * A run in a division under {@code prefix} that no sibling uses yet, its members at most
+     * {@code widestGap} apart.
+     */
+    static Spread fresh(final int[] prefix, final long count, final int widestGap) {
+      final long room = Math.max(FOUR_BYTE_VALUES, Math.min(DIVISION_VALUES, 2L * (count + 1L)));
+      final long span = Math.min(room, widestGap * (count + 1L));
+      return new Spread(prefix, Math.min(FRESH_START, room - span), span, count);
+    }
+
+    /** A run between two labels in order, of which one may be {@code null} for an open end. */
     static Spread between(final int @Nullable [] left, final int @Nullable [] right, final long count) {
       if (count <= 0L) {
         throw new IllegalArgumentException("a structural-order spread needs at least one label");
@@ -904,53 +909,37 @@ final class ProjectionStructuralOrderDirectory {
       int[] upper = right;
       int index = 1;
       for (;;) {
-        while (lower != null && upper != null && index < lower.length && index < upper.length
-            && lower[index] == upper[index]) {
+        while (lower != null && upper != null && lower[index] == upper[index]) {
           prefix = appendDivision(prefix, requireSeparatorDivision(lower[index]));
           index++;
         }
-        final boolean above = lower != null && lower.length > index;
-        final boolean below = upper != null && upper.length > index;
-        if (!above && !below) {
-          throw new IllegalStateException("projection structural-order bounds are not strictly ordered");
-        }
-        final long low = above
-            ? lower[index]
-            : 1L;
-        final long high = below
-            ? upper[index]
-            : Integer.MAX_VALUE;
-        if (high <= low) {
-          throw new IllegalStateException("projection structural-order bounds are not strictly ordered");
-        }
-
-        final long firstOdd = (low + 1L) | 1L;
-        final long lastOdd = (high - 2L) | 1L;
-        final long available = lastOdd >= firstOdd
-            ? (lastOdd - firstOdd) / 2L + 1L
-            : 0L;
-        final long stepped = OPEN_END_STEP * (count + 1L) + 1L;
-        if (above != below && available >= stepped) {
-          return new Spread(prefix, above
-              ? firstOdd
-              : lastOdd - 2L * (stepped - 1L), stepped, count);
-        }
-        if (available >= count + 2L) {
-          return new Spread(prefix, firstOdd, available, count);
+        final long low = lower == null
+            ? 1L
+            : lower[index];
+        final long high = upper == null
+            ? Integer.MAX_VALUE
+            : upper[index];
+        // Next to an open end a run takes no more than it needs, so the next one finds as much room.
+        final long span = lower == null || upper == null
+            ? Math.min(high - low, OPEN_END_GAP * (count + 1L))
+            : high - low;
+        if (span >= 2L * (count + 1L)) {
+          return new Spread(prefix, lower == null
+              ? high - span
+              : low, span, count);
         }
 
         final long separator = (low + 2L) & ~1L;
         if (separator < high) {
-          return fresh(appendDivision(prefix, (int) separator), count, OPEN_END_STEP);
+          return fresh(appendDivision(prefix, (int) separator), count, OPEN_END_GAP);
         }
-        if (above && lower.length > index + 1) {
-          prefix = appendDivision(prefix, requireSeparatorDivision(lower[index]));
+        // The two values are neighbours: one of them is even, and its label goes on below it.
+        if ((low & 1L) == 0L) {
+          prefix = appendDivision(prefix, (int) low);
           upper = null;
-        } else if (below && upper.length > index + 1) {
-          prefix = appendDivision(prefix, requireSeparatorDivision(upper[index]));
-          lower = null;
         } else {
-          throw new IllegalStateException("projection structural-order interval admits no bounded label");
+          prefix = appendDivision(prefix, requireSeparatorDivision((int) high));
+          lower = null;
         }
         index++;
       }
@@ -960,8 +949,7 @@ final class ProjectionStructuralOrderDirectory {
       if (item < 0L || item >= count) {
         throw new IndexOutOfBoundsException("structural-order spread item " + item + " of " + count);
       }
-      final long slot = (item + 1L) * (available - 1L) / (count + 1L);
-      return appendDivision(prefix, (int) (firstOdd + 2L * slot));
+      return appendDivision(prefix, (int) (low + (item + 1L) * span / (count + 1L)) | 1);
     }
   }
 
