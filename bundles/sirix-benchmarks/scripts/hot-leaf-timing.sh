@@ -22,14 +22,15 @@
 #
 # WHAT MATTERS MOST: `count` and `commit`. Encoding a leaf when it is written and unpacking it at its
 # first change are the work main does not have. Then `cold`, where an earlier packed leaf lost
-# (FMT-217), then `warm`. `page` shows single operations far above their share of a query or a
-# commit: read it to explain a result, not as a verdict on the change.
+# (FMT-217), then `warm`. `page` times single leaf operations far above their share of a query or a
+# commit, and some are known to be slower: it explains a result and is recorded without a verdict.
 #
 # This is a measurement, not a test: it never runs in CI or in a test suite. Run it alone on a quiet
 # machine. A pair whose machine was busy before either of its processes is rejected and replaced.
 # The ledger is named by SIRIX_BENCH_LEDGER and the machine needs an entry in docs/bench/CONDITIONS.md
-# (CONV-303); RUNNER, when set, is passed to the ledger as `--runner`. `build`, `stores`, `answers` and
-# `count` need neither.
+# (CONV-303). Where timed processes belong on chosen cores, start the kit itself under `taskset -c`:
+# every process inherits it. RUNNER, when set, is passed to the ledger as `--runner`. `build`,
+# `stores`, `answers` and `count` need neither ledger nor entry.
 #
 # Environment:
 #   RECORDS           records of the bulk load (default 100000)
@@ -50,7 +51,7 @@
 #   GRADLE_USER_HOME  default <output directory>/gradle; naming the usual one saves the downloads but
 #                     lets Gradle write there
 #   GRADLE_ARGS       extra arguments of the two builds
-#   JAVA_HOME         when set, the JDK the build targets: every process runs on it
+#   JAVA_HOME         the JDK 25 that every process runs on, unless `java` on the path is one
 #
 set -euo pipefail
 
@@ -253,7 +254,7 @@ stage_count() {
     for read in "${reads[@]}"; do
       for arm in baseline candidate; do
         case $read in
-          NUMBER | TEXT | ABSENT | NAME | PATH) count_one "$arm" "$revision" "$read" 1000 40000 ;;
+          NUMBER | TEXT | ABSENT) count_one "$arm" "$revision" "$read" 1000 40000 ;;
           *) count_one "$arm" "$revision" "$read" 20 400 ;;
         esac
       done
@@ -283,7 +284,9 @@ def figures(directory, arm):
         for counted in log.with_suffix(".perf").read_text().splitlines():
             columns = counted.split(",")
             if len(columns) > 2 and columns[0].isdigit():
-                row[columns[2].split(":")[0]] = int(columns[0]) / calls
+                # A processor with two kinds of cores counts each: cpu_core/cycles/u and cpu_atom/cycles/u.
+                event = re.sub(r"^cpu_\w+/", "", columns[2]).split("/")[0].split(":")[0]
+                row[event] = row.get(event, 0) + int(columns[0]) / calls
         rows[fields["shape"], fields["operation"]] = row
     return rows
 
@@ -410,7 +413,8 @@ pairs() { # <stage>
   : "${SIRIX_BENCH_LEDGER:?name the results ledger (bundles/sirix-query/bench/common/README.md)}"
   need_stage "$out/stores-candidate/complete" stores
   need_stage "$out/answers-candidate.txt" answers
-  if [[ -n ${PAIRS:-} ]]; then tier=control limit=$PAIRS; fi
+  # Single leaf operations are far above their share of the work, so no verdict is asked of them.
+  if [[ -n ${PAIRS:-} || $stage == page ]]; then tier=control limit=${PAIRS:-10}; fi
   run=$out/$stage
   [[ -e $run ]] && die "$run exists: move the results of the earlier run away first"
   mkdir "$run"
@@ -445,6 +449,7 @@ status=0
 [[ $(git -C "$root" rev-parse --verify --quiet "$old^{commit}") == "$old" ]] || die "$old is no full commit SHA of $root"
 [[ $(git -C "$root" rev-parse --verify --quiet "$new^{commit}") == "$new" ]] || die "$new is no full commit SHA of $root"
 need_cmd "$java"
+"$java" --version 2> /dev/null | grep '^openjdk 25\|^java 25' > /dev/null || die "$java is not Java 25: set JAVA_HOME"
 need_cmd python3
 for stage in "${stages[@]}"; do
   case $stage in

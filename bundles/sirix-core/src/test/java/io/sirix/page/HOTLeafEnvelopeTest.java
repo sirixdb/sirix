@@ -325,6 +325,37 @@ final class HOTLeafEnvelopeTest {
     }
   }
 
+  /** Two keys of twelve bytes that differ in one bit read back whole, wherever the bit lies. */
+  @ParameterizedTest
+  @EnumSource(Reader.class)
+  @Verifies("FMT-234")
+  void aSingleDifferingKeyBitIsReadAtEveryPosition(final Reader reader) throws Exception {
+    for (int bit = 0; bit < 12 * Byte.SIZE; bit++) {
+      final byte[] low = bytes(0x91, 0x82, 0x73, 0x64, 0x55, 0x46, 0x37, 0x28, 0x19, 0xa1, 0xb2, 0xc3);
+      final byte[] high = low.clone();
+      final byte mask = (byte) (0x80 >>> (bit & 7));
+      low[bit >>> 3] &= (byte) ~mask;
+      high[bit >>> 3] |= mask;
+      final List<Entry> entries = List.of(new Entry(low, posting(7)), new Entry(high, posting(7, 9)));
+      try (HOTLeafPage leaf = reader.read(
+          HOTLeafReferenceCodec.encode(IndexType.CAS, 7, 3, 0, entries, true, new long[0], KeyForm.CHOSEN))) {
+        HOTLeafFrames.assertReads(leaf, entries, reader + " bit " + bit);
+        assertEquals(7, leaf.firstPostingOrdinal(leaf.valueRef(1)));
+      }
+    }
+  }
+
+  /** Only a posting has a first ordinal. */
+  @Test
+  @Verifies("FMT-235")
+  void aTombstoneHasNoFirstOrdinal() throws Exception {
+    try (HOTLeafPage leaf = Reader.HEAP.read(HOTLeafReferenceCodec.encode(IndexType.CAS, 7, 3, 0,
+        List.of(new Entry(bytes(4, 1), bytes(0xfe))), true, new long[0], KeyForm.CHOSEN))) {
+      final long tombstone = leaf.valueRef(0);
+      assertThrows(IllegalArgumentException.class, () -> leaf.firstPostingOrdinal(tombstone));
+    }
+  }
+
   /**
    * Entries of an older fragment land in their place whatever order they come in, and never twice.
    */

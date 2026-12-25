@@ -1605,6 +1605,14 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     return packedBody.readOrdinals(ref, high, target, at, ordinals);
   }
 
+  /** First ordinal of a value for which {@link #postingOrdinalCount} is positive. */
+  public int firstPostingOrdinal(final long ref) {
+    if (postingOrdinalCount(ref) < 1) {
+      throw new IllegalArgumentException("not a posting with ordinals");
+    }
+    return packedBody.ordinal(ref, 0);
+  }
+
   private static void checkRefRange(long ref, int offsetInValue, int width) {
     final int valueLen = refLength(ref);
     if (offsetInValue < 0 || width < 0 || offsetInValue > valueLen - width) {

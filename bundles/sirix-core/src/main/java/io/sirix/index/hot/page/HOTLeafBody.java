@@ -110,6 +110,8 @@ public final class HOTLeafBody {
   private int keyTotal;
   private int keyColumn;
   private int keyPool;
+  /** Position of the first key byte behind the last one that differs between entries. */
+  private int constantFrom;
   // Widths and small counts are bytes: every loaded leaf keeps one of these objects.
   private byte keyWidth;
   private byte words;
@@ -286,6 +288,7 @@ public final class HOTLeafBody {
     }
     int column = keyColumn + BitUnpackSimd.packedBytes(count, keyWidth);
     groups = 0;
+    constantFrom = 0;
     for (int from = 0; from < words;) {
       int to = from;
       int bits = 0;
@@ -302,6 +305,9 @@ public final class HOTLeafBody {
           throw malformed("constant key bits");
         }
         readRuns(to, stored, constant, more);
+        if (more != 0) {
+          constantFrom = (to + 1 << 3) - (Long.numberOfTrailingZeros(stored) >>> 3);
+        }
         bits += more;
         to++;
       } while (to < words);
@@ -582,11 +588,20 @@ public final class HOTLeafBody {
     if (!bitKeys) {
       return (int) (keyTailWord(index, pos) >>> Integer.SIZE);
     }
+    final int word = pos >>> 3;
     final int inWord = pos & 7;
-    final long word = bitWord(index, pos >>> 3) << inWord * Byte.SIZE;
-    return (int) ((inWord <= Integer.BYTES
-        ? word
-        : word | bitWord(index, (pos >>> 3) + 1) >>> (Long.BYTES - inWord) * Byte.SIZE) >>> Integer.SIZE);
+    // The chunk number ends the key and is mostly the same in a whole leaf.
+    final boolean constant = pos >= constantFrom;
+    final long first = constant
+        ? wordCodes[WORD_LONGS * word + 2]
+        : bitWord(index, word);
+    if (inWord <= Integer.BYTES) {
+      return (int) (first << inWord * Byte.SIZE >>> Integer.SIZE);
+    }
+    final long second = constant
+        ? wordCodes[WORD_LONGS * (word + 1) + 2]
+        : bitWord(index, word + 1);
+    return (int) ((first << inWord * Byte.SIZE | second >>> (Long.BYTES - inWord) * Byte.SIZE) >>> Integer.SIZE);
   }
 
   /** First bit in which two key tails differ, or -1; a tail that ends first differs at its end. */

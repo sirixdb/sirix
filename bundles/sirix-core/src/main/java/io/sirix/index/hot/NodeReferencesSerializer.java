@@ -726,6 +726,10 @@ public final class NodeReferencesSerializer {
      * then unused array.
      */
     private void addOrdinals(final HOTLeafPage leaf, final long ref, final long high, final int ordinals) {
+      if (ordinals == 1) {
+        add(high | leaf.firstPostingOrdinal(ref));
+        return;
+      }
       if (bitmap == null && count + ordinals > COMPACT_LIMIT) {
         spillToBitmap();
       }
