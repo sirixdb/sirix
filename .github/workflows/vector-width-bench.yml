@@ -8,8 +8,6 @@
 name: Vector width benchmark
 
 on:
-  push:
-    branches: ['claude/512bit-vector-kernels-kejuwf']
   workflow_dispatch:
     inputs:
       cases:
@@ -37,9 +35,12 @@ jobs:
         # Several copies, because each may get another processor.
         runner: [ubuntu-22.04]
         copy: [1, 2, 3, 4]
+        include:
+          - { runner: ubuntu-24.04-arm, copy: 1 }
+          - { runner: macos-latest, copy: 1 }
     env:
-      CASES: ${{ inputs.cases || '(selectPacked12|countAlpRd)-.*' }}
-      ROUNDS: ${{ inputs.rounds || '3' }}
+      CASES: ${{ inputs.cases }}
+      ROUNDS: ${{ inputs.rounds }}
       JVM: --enable-preview --enable-native-access=ALL-UNNAMED --add-modules jdk.incubator.vector
       MAIN: io.sirix.index.projection.VectorWidthBenchmark
     steps:
