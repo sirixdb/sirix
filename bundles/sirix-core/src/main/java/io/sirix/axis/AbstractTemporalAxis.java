@@ -37,9 +37,24 @@ public abstract class AbstractTemporalAxis<R extends NodeReadOnlyTrx & NodeCurso
   public static <T extends NodeReadOnlyTrx & NodeCursor> @Nullable T openAt(final ResourceSession<T, ?> session,
       final int revision, final long nodeKey) {
     final T reader = session.beginNodeReadOnlyTrx(revision);
-    final boolean found;
+    if (movedTo(reader, nodeKey)) {
+      return reader;
+    }
+    reader.close();
+    return null;
+  }
+
+  /**
+   * Move {@code reader} to {@code nodeKey}. A move that throws closes the reader before the failure
+   * leaves, so a caller that never receives the reader has nothing left to close (QRY-804).
+   *
+   * @param reader the reader to move, which this closes when the move throws
+   * @param nodeKey the node to move to
+   * @return whether the reader now reads that node
+   */
+  private static <T extends NodeReadOnlyTrx & NodeCursor> boolean movedTo(final T reader, final long nodeKey) {
     try {
-      found = reader.moveTo(nodeKey);
+      return reader.moveTo(nodeKey);
     } catch (final RuntimeException | Error failure) {
       try {
         reader.close();
@@ -48,11 +63,6 @@ public abstract class AbstractTemporalAxis<R extends NodeReadOnlyTrx & NodeCurso
       }
       throw failure;
     }
-    if (found) {
-      return reader;
-    }
-    reader.close();
-    return null;
   }
 
   /**
