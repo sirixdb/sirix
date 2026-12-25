@@ -41,6 +41,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -133,6 +134,25 @@ final class HOTProjectionReadUnderEvictionTest {
       }
     }
     assertEquals(0, leaf.getGuardCount());
+  }
+
+  /** The answer for the reference itself: "absent" would end the descent above the stored entry. */
+  @ParameterizedTest
+  @MethodSource("reads")
+  @Verifies("MEM-303")
+  void aReferenceThatNamesAnIndirectPageIsNeverReportedAsAbsent(final VersioningType versioning,
+      final HOTReadIntent intent, final int olderFragments) {
+    PageFragments chain = PageFragments.EMPTY;
+    for (int i = 0; i < olderFragments; i++) {
+      chain = chain.append(2 - i, 32L - i);
+    }
+    reference.setPageFragments(chain);
+    try (NodeStorageEngineReader storage = reader(versioning)) {
+      assertSame(HOTLeafEntry.BELOW_INDIRECT_PAGE, storage.readHOTProjectionEntry(reference, KEY, SIDE_KEY, intent));
+      assertNotNull(reference.getPage(), "nothing was evicted");
+      assertSame(HOTLeafEntry.BELOW_INDIRECT_PAGE, storage.readHOTProjectionEntry(reference, KEY, SIDE_KEY, intent),
+          "with the page on its reference");
+    }
   }
 
   private NodeStorageEngineReader reader(final VersioningType versioning) {

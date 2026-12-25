@@ -4691,8 +4691,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
           if (selected.indirect() != null) {
             shareIndirectPage(canonicalKey, reference, selected.indirect());
             return HOTLeafEntry.BELOW_INDIRECT_PAGE;
-          }
-          if (scope != null && selected.image() != null) {
+          } else if (scope != null && selected.image() != null) {
             scope.rememberImage(this, reference, selected.image(), imageGeneration);
           }
           return selected.entry();

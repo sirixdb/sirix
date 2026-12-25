@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -55,6 +56,39 @@ final class HOTTrieReaderSwizzleTest {
     HOTTrieReader.setPrefetchParallelismForTest(1);
     final PageReference sibling = stored(3L);
     evictionReleasesThePageBeforeTheLoadReturns();
+    prefetchWhileReadingTheLeafBeside(sibling);
+    assertNull(sibling.getPage());
+  }
+
+  /** That is what the prefetch is for: the traversal goes on to the sibling without a second load. */
+  @Test
+  void aPrefetchedLeafIsNotLoadedAgain() throws Exception {
+    HOTTrieReader.setPrefetchParallelismForTest(1);
+    final PageReference sibling = stored(3L);
+    try (HOTLeafPage prefetched = new HOTLeafPage(3L, 1, IndexType.CAS)) {
+      when(storage.loadHOTPage(sibling)).thenReturn(prefetched);
+      prefetchWhileReadingTheLeafBeside(sibling);
+      try (HOTTrieReader reader = new HOTTrieReader(storage)) {
+        assertSame(prefetched, reader.resolvePage(sibling));
+      }
+      verify(storage, times(1)).loadHOTPage(sibling);
+    }
+  }
+
+  /** The pages of a writer are not shared, so nobody else points its references at them. */
+  @Test
+  void aWriterKeepsTheParentPageItLoaded() {
+    final PageReference reference = stored(3L);
+    when(storage.hasTrxIntentLog()).thenReturn(true);
+    when(storage.loadHOTPage(any())).thenReturn(indirect);
+    try (HOTTrieReader reader = new HOTTrieReader(storage)) {
+      assertSame(indirect, reader.resolvePage(reference));
+    }
+    assertSame(indirect, reference.getPage());
+  }
+
+  /** Returns when the prefetch of the sibling has ended. */
+  private void prefetchWhileReadingTheLeafBeside(final PageReference sibling) throws Exception {
     try (HOTLeafPage leaf = new HOTLeafPage(9L, 1, IndexType.CAS); HOTTrieReader reader = new HOTTrieReader(storage)) {
       final PageReference first = stored(4L);
       first.setPage(leaf);
@@ -68,19 +102,6 @@ final class HOTTrieReaderSwizzleTest {
         Thread.onSpinWait();
       }
     }
-    assertNull(sibling.getPage());
-  }
-
-  /** The pages of a writer are not shared, so nobody else points its references at them. */
-  @Test
-  void aWriterKeepsTheParentPageItLoaded() {
-    final PageReference reference = stored(3L);
-    when(storage.hasTrxIntentLog()).thenReturn(true);
-    when(storage.loadHOTPage(any())).thenReturn(indirect);
-    try (HOTTrieReader reader = new HOTTrieReader(storage)) {
-      assertSame(indirect, reader.resolvePage(reference));
-    }
-    assertSame(indirect, reference.getPage());
   }
 
   /**
