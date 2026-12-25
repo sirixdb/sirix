@@ -62,8 +62,24 @@ class DecisionTest(unittest.TestCase):
                     self.assertEqual(1, len(pinned_vectors.findings(f'x = {use};')))
                     self.assertEqual([], pinned_vectors.findings(DECIDED + f'x = {use};'))
 
+    def test_a_species_built_from_a_pinned_shape_needs_the_decision(self):
+        for bits in (64, 128, 256, 512):
+            for use in (f'VectorSpecies.of(byte.class, VectorShape.S_{bits}_BIT)', f'S_{bits}_BIT.withLanes(byte.class)',
+                        f'ByteVector.SPECIES_PREFERRED.withShape(VectorShape.S_{bits}_BIT)',
+                        f'VectorSpecies.of(byte.class, VectorShape.forBitSize( {bits} ))'):
+                with self.subTest(use):
+                    self.assertEqual(1, len(pinned_vectors.findings(f'x = {use};')))
+                    self.assertEqual([], pinned_vectors.findings(DECIDED + f'x = {use};'))
+
     def test_a_species_that_follows_the_processor_needs_none(self):
-        self.assertEqual([], pinned_vectors.findings('x = ByteVector.SPECIES_PREFERRED; y = LongVector.SPECIES_MAX;'))
+        for use in ('ByteVector.SPECIES_PREFERRED', 'LongVector.SPECIES_MAX', 'VectorShape.S_Max_BIT',
+                    'VectorSpecies.of(byte.class, VectorShape.preferredShape())',
+                    'VectorSpecies.of(byte.class, VectorShape.forBitSize(LONGS.vectorBitSize()))', 'OS.IS_64_BIT'):
+            with self.subTest(use):
+                self.assertEqual([], pinned_vectors.findings(f'x = {use};'))
+
+    def test_importing_the_decision_is_not_using_it(self):
+        self.assertEqual(1, len(pinned_vectors.findings('import io.sirix.utils.NativeVectors;\n' + PINNED)))
 
     def test_naming_the_decision_in_a_comment_is_not_using_it(self):
         self.assertEqual(1, len(pinned_vectors.findings('// NativeVectors\n' + PINNED)))
@@ -84,7 +100,7 @@ class GuardTest(unittest.TestCase):
         for operator in ('<', '<=', '>', '>=', '==', '!='):
             self.refused(f'if (BYTES.length() {operator} 32) {{')
             self.refused(f'if (32 {operator} BYTES.length()) {{')
-        for size in ('length', 'laneCount', 'vectorBitSize', 'vectorByteSize'):
+        for size in ('length', 'laneCount', 'vectorBitSize', 'vectorByteSize', 'vectorShape'):
             self.refused(f'if (BYTES.{size}() >= MAX_ENTRIES) {{')
             self.refused(f'if (Node.MAX_ENTRIES <= BYTES.{size}()) {{')
 
@@ -93,10 +109,29 @@ class GuardTest(unittest.TestCase):
             self.refused(f'if ({name}.length() >= 32) {{')
         self.refused('if (BYTES . length( ) >= 0x20L) {')
 
+    def test_a_species_under_another_name_counts(self):
+        for value in ('BYTES', 'OTHER', 'VectorSpecies.of(byte.class, VectorShape.S_256_BIT)',
+                      'VectorShape.S_256_BIT.withLanes(byte.class)', 'VectorShape.forBitSize(256).withLanes(byte.class)'):
+            self.refused(f'if (RENAMED.length() >= 32) {{}} OTHER = BYTES; RENAMED = {value};')
+
+    def test_a_size_under_another_name_counts(self):
+        self.refused('if (LANES >= 32) {} static final int LANES = BYTES.length();')
+        self.refused('if (32 > lanes) {} int lanes = ByteVector.SPECIES_256.length();')
+        self.allowed('if (n >= 32) {} int n = BYTES.length(); n = key.length;')
+        self.allowed('if (n.length() >= 32) {} int n = BYTES.length();')
+
+    def test_arithmetic_over_constants_is_a_constant(self):
+        for guard in ('BYTES.length() >= 4 * 8', '2 * MAX_ENTRIES - 1 < BYTES.length()',
+                      'wide && 32 <= BYTES.length()', 'BYTES.length() == 32 || wide'):
+            self.refused(f'if ({guard}) {{')
+
     def test_a_computed_value_may_be_compared(self):
         for guard in ('if (span > BYTES.length()) {', 'if (BYTES.length() <= key.length) {',
                       'if (BYTES.length() <= Limits.of(3)) {', 'if (BYTES.length() <= MAX.get()) {',
-                      'int n = BYTES.length();', 'i += BYTES.length();'):
+                      'int n = BYTES.length();', 'i += BYTES.length();', 'if (last - first + 1 > BYTES.length()) {',
+                      'if (key.length - BYTES.length() >= 0) {', 'if (0 <= BYTES.length() - span) {',
+                      'if (BYTES.length() >= 32 * nodes) {', 'if (n + 2 * MAX_ENTRIES > BYTES.length()) {',
+                      'if (nodes << 5 > BYTES.length()) {', 'if (1 < BYTES.length() >> shift) {'):
             self.allowed(guard)
 
     def test_the_size_of_the_processors_vectors_may_be_compared(self):
