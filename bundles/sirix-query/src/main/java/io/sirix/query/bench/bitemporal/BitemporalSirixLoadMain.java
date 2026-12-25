@@ -35,7 +35,6 @@ public final class BitemporalSirixLoadMain {
   private static final long DEFAULT_SIRIX_CAP = 6L << 30;
   private static final long DEFAULT_CAMPAIGN_CAP = 12L << 30;
   private static final long MIN_FREE_BYTES = 20L << 30;
-  private static final Path REQUIRED_ROOT = Path.of("/var/tmp/sirix-bitemporal");
 
   private BitemporalSirixLoadMain() {
     throw new AssertionError("no instances");
@@ -48,8 +47,8 @@ public final class BitemporalSirixLoadMain {
       return;
     }
     final Tier tier = Tier.parse(args[0]);
-    final Path eventsPath = requireCampaignPath(Path.of(args[1]), "event stream");
-    final Path databaseRoot = requireCampaignPath(Path.of(args[2]), "database root");
+    final Path eventsPath = BitemporalCampaign.requireInside(Path.of(args[1]), "event stream");
+    final Path databaseRoot = BitemporalCampaign.requireInside(Path.of(args[2]), "database root");
     if (!Files.isRegularFile(eventsPath)) {
       throw new IllegalArgumentException("event stream does not exist: " + eventsPath);
     }
@@ -98,14 +97,6 @@ public final class BitemporalSirixLoadMain {
         "SIRIX_LOAD tier=%s seconds=%.3f parse_io_seconds=%.6f load_excluding_parse_seconds=%.6f logical_bytes=%d allocated_bytes=%d db=%s%n",
         tier.label(), seconds, parseNanos / 1e9, seconds - parseNanos / 1e9, footprint.logicalBytes(),
         footprint.allocatedBytes(), databaseRoot);
-  }
-
-  private static Path requireCampaignPath(final Path path, final String label) throws IOException {
-    final Path normalized = path.toAbsolutePath().normalize();
-    if (!normalized.startsWith(REQUIRED_ROOT)) {
-      throw new IllegalArgumentException(label + " must be under " + REQUIRED_ROOT + ": " + normalized);
-    }
-    return normalized;
   }
 
   private static void createResources(final Database<JsonResourceSession> database) {
@@ -271,7 +262,7 @@ public final class BitemporalSirixLoadMain {
 
   private static void reportPublication(final Path root, final int epoch) throws IOException {
     final Footprint footprint = footprint(root);
-    final Footprint campaignFootprint = footprint(REQUIRED_ROOT);
+    final Footprint campaignFootprint = footprint(BitemporalCampaign.root());
     final long cap = Long.getLong("bitemporal.sirixCapBytes", DEFAULT_SIRIX_CAP);
     final long campaignCap = Long.getLong("bitemporal.campaignCapBytes", DEFAULT_CAMPAIGN_CAP);
     System.out.printf(
