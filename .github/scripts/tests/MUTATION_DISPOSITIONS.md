@@ -626,3 +626,120 @@ added to the reason of an uncovered mutant is prose for the author; the tests re
 | `x_apply_dispositions__mutmut_111` | 1314 | 'call that ends the JVM may have a killed-out-of-lane entry instead') | 'XXcall that ends the JVM may have a killed-out-of-lane entry insteadXX') |
 | `x_apply_dispositions__mutmut_112` | 1314 | 'call that ends the JVM may have a killed-out-of-lane entry instead') | 'call that ends the jvm may have a killed-out-of-lane entry instead') |
 | `x_apply_dispositions__mutmut_113` | 1314 | 'call that ends the JVM may have a killed-out-of-lane entry instead') | 'CALL THAT ENDS THE JVM MAY HAVE A KILLED-OUT-OF-LANE ENTRY INSTEAD') |
+
+## Sources outside the build round (CONV-205)
+
+Run: mutmut 3.8.1 against `test_pr_mutation*.py` (`source_paths = pr_mutation.py`) on
+`pr_mutation.py` blob `1c810a7cedca19fa44171b69acac87bc76312fc7` with
+`test_pr_mutation_not_built.py` blob `2cb4f1fdc75021d5dd89279751dafbef1f1d7699`, scoped by mutant
+name to the twelve functions this change wrote or edited: `main_source`, `built_bundles`,
+`select_sources`, `changed_sources`, `format_not_built`, `format_full_scope`, `format_summary`,
+`write_results`, `read_selection`, `run`, `full_scope` and `main`. Measured: 1002 mutants, 842 killed,
+160 survived, 0 without a covering test. 22 survivors sit on lines this change wrote and are
+recorded below; the other 138 sit on lines it did not change and remain advisory debt, as in the
+Java lane. Three survivors of `main` match a written line by text only: the `select` command's
+`selection.json` line is unchanged, and the same text now also appears in `full_scope`. Line
+numbers are of the measured blob.
+
+The first round, before the review below, measured 1005 mutants, 835 killed and 170 survived, 30
+of them on written lines. Each of the 11 that the second round no longer showed was resolved
+without a test aimed at it. The figures above are the third round's, after `built_bundles` learned to
+count a directory as built in every Gradle spelling:
+
+- Removed, no observable effect: the filter `main_source(path)[0] not in built` on the not-built
+  list (reading index 1 instead passed), because `select_sources` has already refused every outside source
+  of a built bundle; and the type check of `not_built` in `read_selection` (four mutants), whose
+  input only the lane's own `select` writes and which no requirement specifies.
+- Killed by a requirement-derived input the first tests lacked: the built module now sorts after
+  the unbuilt bundles in Git's path order, and the edit includes the bundle's `build.gradle`,
+  which Git lists before its sources (`continue` read as `break`, twice); a non-source file at
+  `bundles/<name>/src/main` (the moved length guard read with `and`); a comment between `=` and
+  `file(...)` in a `projectDir` line, which CONV-205 says is ignored (the comment replaced by
+  other text than white space; equivalent since the third round, see below); a listing exactly at the summary's limit (`>` read as `>=`); and a
+  run killed between two modules, whose interim `results.json` must already list the paths, as
+  for comment-only sources (the interim write without `not_built`).
+
+### equivalent (wording): 9
+
+CONV-205 fixes that the summary and the refusal name what they must: the listed paths, how many
+were left out, and `settings.gradle` as the cause. The explaining sentences, their letter case and
+the blank line after the list are not specified; the mutants change only those.
+
+| Mutant | Line | Original | Mutated |
+|---|---|---|---|
+| `x_built_bundles__mutmut_21` | 187 | 'source can be judged built or not built') | 'XXsource can be judged built or not builtXX') |
+| `x_built_bundles__mutmut_22` | 187 | 'source can be judged built or not built') | 'SOURCE CAN BE JUDGED BUILT OR NOT BUILT') |
+| `x_format_not_built__mutmut_3` | 1575 | 'bundle, so nothing compiles them and the lane cannot mutate them (CONV-205).', ''] | 'XXbundle, so nothing compiles them and the lane cannot mutate them (CONV-205).XX', ''] |
+| `x_format_not_built__mutmut_4` | 1575 | 'bundle, so nothing compiles them and the lane cannot mutate them (CONV-205).', ''] | 'bundle, so nothing compiles them and the lane cannot mutate them (conv-205).', ''] |
+| `x_format_not_built__mutmut_5` | 1575 | 'bundle, so nothing compiles them and the lane cannot mutate them (CONV-205).', ''] | 'BUNDLE, SO NOTHING COMPILES THEM AND THE LANE CANNOT MUTATE THEM (CONV-205).', ''] |
+| `x_format_not_built__mutmut_6` | 1575 | 'bundle, so nothing compiles them and the lane cannot mutate them (CONV-205).', ''] | 'bundle, so nothing compiles them and the lane cannot mutate them (CONV-205).', 'XXXX'] |
+| `x_format_not_built__mutmut_15` | 1579 | return lines + [''] | return lines + ['XXXX'] |
+| `x_format_summary__mutmut_64` | 1640 | return '\n'.join(lines + ['No changed main Java/Kotlin code to mutate; PIT skipped.', '']) | return '\n'.join(lines + ['XXNo changed main Java/Kotlin code to mutate; PIT skipped.XX', '']) |
+| `x_format_summary__mutmut_67` | 1640 | return '\n'.join(lines + ['No changed main Java/Kotlin code to mutate; PIT skipped.', '']) | return '\n'.join(lines + ['No changed main Java/Kotlin code to mutate; PIT skipped.', 'XXXX']) |
+
+### equivalent (comment replacement): 1
+
+A project directory's name stands in a Groovy string literal, so its quotes, not the text that
+replaces a comment, separate it from its neighbours. The replacement only has to hold no
+directory name.
+
+| Mutant | Line | Original | Mutated |
+|---|---|---|---|
+| `x_built_bundles__mutmut_15` | 184 | code = GRADLE_COMMENT.sub(lambda match: ' ' if match[1] else match[0], text) | code = GRADLE_COMMENT.sub(lambda match: 'XX XX' if match[1] else match[0], text) |
+
+### equivalent (codec alias): 1
+
+Python codec names are case-insensitive: `UTF-8` and `utf-8` name the same codec.
+
+| Mutant | Line | Original | Mutated |
+|---|---|---|---|
+| `x_built_bundles__mutmut_5` | 180 | text = (root / SETTINGS_FILE).read_text(encoding='utf-8') | text = (root / SETTINGS_FILE).read_text(encoding='UTF-8') |
+
+### equivalent (locale encoding): 1
+
+Without an explicit encoding Python reads text in the locale's encoding. The C locale is coerced to
+UTF-8 (PEP 538) and the lane's runners use a UTF-8 locale, so the same bytes decode, and the same
+bytes are refused, as with the explicit argument. The argument stays so that the requirement does
+not depend on the locale; the same reasoning is recorded for `fail_before.py`'s reading of this file
+in `MUTATION_DISPOSITIONS_EVIDENCE.md`.
+
+| Mutant | Line | Original | Mutated |
+|---|---|---|---|
+| `x_built_bundles__mutmut_2` | 180 | text = (root / SETTINGS_FILE).read_text(encoding='utf-8') | text = (root / SETTINGS_FILE).read_text(encoding=None) |
+
+### equivalent (unused default): 2
+
+The only production caller, `write_results`, always passes the output directory's name, so the
+default never reaches a summary. The line changed only because it gained a parameter.
+
+| Mutant | Line | Original | Mutated |
+|---|---|---|---|
+| `x_format_summary__mutmut_1` | 1621 | artifact='pr-mutation', comment_only=None, not_built=()): | artifact='XXpr-mutationXX', comment_only=None, not_built=()): |
+| `x_format_summary__mutmut_2` | 1621 | artifact='pr-mutation', comment_only=None, not_built=()): | artifact='PR-MUTATION', comment_only=None, not_built=()): |
+
+### equivalent (unspecified layout): 6
+
+The scheduled report's `selection.json` and `results.json` are JSON documents; their indentation is
+not specified and every reader parses them. The lines changed because the documents gained the
+`not_built` list.
+
+| Mutant | Line | Original | Mutated |
+|---|---|---|---|
+| `x_full_scope__mutmut_47` | 2234 | (output / 'selection.json').write_text(json.dumps(manifest, indent=2) + '\n') | (output / 'selection.json').write_text(json.dumps(manifest, indent=None) + '\n') |
+| `x_full_scope__mutmut_49` | 2234 | (output / 'selection.json').write_text(json.dumps(manifest, indent=2) + '\n') | (output / 'selection.json').write_text(json.dumps(manifest, ) + '\n') |
+| `x_full_scope__mutmut_50` | 2234 | (output / 'selection.json').write_text(json.dumps(manifest, indent=2) + '\n') | (output / 'selection.json').write_text(json.dumps(manifest, indent=3) + '\n') |
+| `x_full_scope__mutmut_92` | 2245 | 'associations': association_verdict, 'not_built': not_built}, indent=2) + '\n') | 'associations': association_verdict, 'not_built': not_built}, indent=None) + '\n') |
+| `x_full_scope__mutmut_94` | 2245 | 'associations': association_verdict, 'not_built': not_built}, indent=2) + '\n') | 'associations': association_verdict, 'not_built': not_built}, ) + '\n') |
+| `x_full_scope__mutmut_105` | 2245 | 'associations': association_verdict, 'not_built': not_built}, indent=2) + '\n') | 'associations': association_verdict, 'not_built': not_built}, indent=3) + '\n') |
+
+### equivalent (unread field): 2
+
+The scheduled report writes its `selection.json` and never reads it back, and no other reader
+exists; CONV-206 requires the window to be stated in the report, which `results.json` and the
+summary do (`FullScopeTest`). The key's text is unchanged; the line was rewritten to hold the
+manifest in a variable that can gain the `not_built` list.
+
+| Mutant | Line | Original | Mutated |
+|---|---|---|---|
+| `x_full_scope__mutmut_36` | 2231 | manifest = {'modules': selected, 'changed_lines': changed, 'window': window} | manifest = {'modules': selected, 'changed_lines': changed, 'XXwindowXX': window} |
+| `x_full_scope__mutmut_37` | 2231 | manifest = {'modules': selected, 'changed_lines': changed, 'window': window} | manifest = {'modules': selected, 'changed_lines': changed, 'WINDOW': window} |

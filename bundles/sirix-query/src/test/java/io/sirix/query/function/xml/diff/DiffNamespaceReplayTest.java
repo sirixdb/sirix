@@ -10,6 +10,7 @@ import io.sirix.query.SirixQueryContext;
 import io.sirix.query.node.BasicXmlDBStore;
 import io.sirix.query.node.XmlDBNode;
 import io.sirix.settings.VersioningType;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -20,6 +21,7 @@ import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+@Verifies("QRY-901")
 final class DiffNamespaceReplayTest {
   @TempDir
   Path directory;

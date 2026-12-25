@@ -24,6 +24,14 @@ MODULES = {name: name for name in ('sirix-core', 'sirix-query', 'sirix-rest-api'
                                   'sirix-benchmarks', 'sirix-mcp')}
 MODULES['sirix-examples'] = 'sirix-example'
 DIRECTORIES = {module: directory for directory, module in MODULES.items()}
+# CONV-205: the build's own list of bundles. A bundle directory it does not name is not built,
+# so its sources are listed and never mutated; there is no second list of either kind.
+SETTINGS_FILE = 'settings.gradle'
+# Groovy strings first, so a `//` inside one is not read as a comment; group 1 is a comment.
+GRADLE_COMMENT = re.compile(r'''"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|(//[^\n]*|/\*.*?\*/)''',
+                            re.S)
+# `bundles/x` in a path or `bundles:x` in a project path, which needs no `projectDir`.
+BUNDLE_DIRECTORY = re.compile(r'\bbundles[/:]\w')
 
 # PIT collects baseline coverage for every targetTests class. Bound each source's test
 # candidates so coverage collection cannot fall back to the whole module suite (CONV-205).
@@ -149,17 +157,56 @@ class Unmapped(Exception):
     """No test maps to any changed source, so PIT has no coverage baseline to collect."""
 
 
-def select_sources(paths):
+def main_source(path):
+    """`(bundle directory, path inside it)` of a main Java/Kotlin source, else None."""
+    parts = Path(path).parts
+    if (len(parts) < 6 or parts[0] != 'bundles' or parts[2:4] != ('src', 'main')
+            or parts[4] not in ('java', 'kotlin') or Path(path).suffix not in ('.java', '.kt')
+            or parts[-1] in ('package-info.java', 'module-info.java')):
+        return None
+    return parts[1], '/'.join(parts[2:])
+
+
+def built_bundles(root, directories):
+    """Those of the bundle `directories` that `settings.gradle` builds (CONV-205).
+
+    A directory whose whole name occurs outside the comments counts as built. Gradle accepts too
+    many spellings of a project directory to match them all, and a spelling this missed would
+    call built code not built; a mention that builds nothing only fails selection. A file that
+    cannot be read or names no bundle fails, so that no source is called not built on the
+    strength of a file nobody could read.
+    """
+    try:
+        text = (root / SETTINGS_FILE).read_text(encoding='utf-8')
+    except (OSError, UnicodeDecodeError) as error:
+        raise ValueError(f'Cannot read {SETTINGS_FILE}, so no changed source can be judged built '
+                         f'or not built: {error}') from None
+    code = GRADLE_COMMENT.sub(lambda match: ' ' if match[1] else match[0], text)
+    if not BUNDLE_DIRECTORY.search(code):
+        raise ValueError(f'{SETTINGS_FILE} names no directory under bundles/, so no changed '
+                         'source can be judged built or not built')
+    return {directory for directory in directories
+            if re.search(rf'(?<![\w-]){re.escape(directory)}(?![\w-])', code)}
+
+
+def select_sources(paths, built=None):
+    """The main sources to analyse, per module.
+
+    `built` holds the directories outside the module table that `settings.gradle` builds, or is
+    None when no source lies outside the table. A source of a directory in neither is not built
+    and is left out; a source of a built directory the table does not name fails (CONV-205).
+    """
     selected = {}
     for path in paths:
-        parts = Path(path).parts
-        if (len(parts) < 6 or parts[0] != 'bundles' or parts[2:4] != ('src', 'main')
-                or parts[4] not in ('java', 'kotlin') or Path(path).suffix not in ('.java', '.kt')
-                or parts[-1] in ('package-info.java', 'module-info.java')):
+        found = main_source(path)
+        if found is None:
             continue
-        if parts[1] not in MODULES:
-            raise ValueError(f'Unknown module for changed source: {path}')
-        selected.setdefault(MODULES[parts[1]], []).append('/'.join(parts[2:]))
+        directory, source = found
+        if directory not in MODULES:
+            if built is None or directory in built:
+                raise ValueError(f'Unknown module for changed source: {path}')
+            continue
+        selected.setdefault(MODULES[directory], []).append(source)
     return {module: sorted(set(sources)) for module, sources in sorted(selected.items())}
 
 
@@ -269,20 +316,28 @@ def comment_only_sources(root, base, paths):
     return found
 
 
-def changed_sources(root, base, head, exclude_comment_only=False):
+def changed_sources(root, base, head, exclude_comment_only=False, not_built=None):
     """The sources to mutate and the changed lines, both per module.
 
     `exclude_comment_only` is the pull-request lane's rule (CONV-205): a comment-only source is
     not mutated and maps no test, but it keeps its changed lines, so it stays listed and
     dispositions are judged as before. The scheduled debt report mutates every changed source
-    (CONV-206), so it leaves the rule off.
+    (CONV-206), so it leaves the rule off. `not_built`, when given, is a list that receives the
+    sorted paths of the changed main sources whose bundle the build does not include (CONV-205).
     """
     base_sha, head_sha = commit_id(base), commit_id(head)
     raw = subprocess.check_output(['git', '-C', str(root), 'diff', '--name-only', '-z',
                                    '--diff-filter=ACMRT', f'{base_sha}...{head_sha}', '--', 'bundles/'],
                                   shell=False)
     paths = [repository_path(os.fsdecode(path)) for path in raw.split(b'\0') if path]
-    selected = select_sources(paths)
+    # settings.gradle is read only when it decides something: a source outside the module table.
+    outside = sorted(path for path in paths
+                     if (found := main_source(path)) is not None and found[0] not in MODULES)
+    built = built_bundles(root, {main_source(path)[0] for path in outside}) if outside else None
+    selected = select_sources(paths, built)
+    if not_built is not None:
+        # select_sources refused every source of a built bundle outside the table.
+        not_built.extend(outside)
     sources = {f'bundles/{DIRECTORIES[module]}/{source}': (module, source)
                for module, files in selected.items() for source in files}
     lines = {module: {} for module in selected}
@@ -1530,7 +1585,19 @@ def format_comment_only(counts):
     return lines + ['']
 
 
-def format_full_scope(window, results, stale, associations):
+def format_not_built(paths):
+    """The changed sources of bundles the build does not include: never a score (CONV-205)."""
+    if not paths:
+        return []
+    lines = [f'Not built, not mutated: {len(paths)}. `{SETTINGS_FILE}` does not include their '
+             'bundle, so nothing compiles them and the lane cannot mutate them (CONV-205).', '']
+    lines.extend('- ' + escape(path) for path in paths[:SUMMARY_MUTANT_LIMIT])
+    if len(paths) > SUMMARY_MUTANT_LIMIT:
+        lines.append(f'- and {len(paths) - SUMMARY_MUTANT_LIMIT} more; see `results.json`.')
+    return lines + ['']
+
+
+def format_full_scope(window, results, stale, associations, not_built=()):
     """The scheduled debt report: what no test detects, per class, and nothing blocking."""
     lines = ['# Full-scope mutation report (scheduled)', '',
              f"Every mutant of the sources this branch changed in the last {window['days']} day(s)"
@@ -1539,6 +1606,7 @@ def format_full_scope(window, results, stale, associations):
              f"{escape(window['produced_at'])}. This report never decides an outcome (CONV-206); "
              'the pull-request lane judges the changed lines (CONV-202).', '',
              'A class nothing changed in the window is absent from this report.', '']
+    lines.extend(format_not_built(not_built))
     for result in results:
         lines.extend([f"## {escape(result['module'])}: {escape(result['state'])}", ''])
         if 'error' in result:
@@ -1568,7 +1636,7 @@ def format_full_scope(window, results, stale, associations):
 
 
 def format_summary(results, dispositions=None, associations=None, partition=None,
-                   artifact='pr-mutation', comment_only=None):
+                   artifact='pr-mutation', comment_only=None, not_built=()):
     lines = ['# Changed-source mutation testing', '',
              'Blocking criterion: undetected mutants on the lines this pull request changed, '
              'unless a reviewed disposition accepts them (CONV-202). '
@@ -1585,8 +1653,9 @@ def format_summary(results, dispositions=None, associations=None, partition=None
                       'other mutation job; the pull request needs both verdicts (CONV-204).', ''])
     lines.extend(format_dispositions(dispositions, associations))
     lines.extend(format_comment_only(comment_only or {}))
+    lines.extend(format_not_built(not_built))
     if not results:
-        return '\n'.join(lines + ['No changed main Java/Kotlin code; PIT skipped.', ''])
+        return '\n'.join(lines + ['No changed main Java/Kotlin code to mutate; PIT skipped.', ''])
     for result in results:
         lines.extend([f"## {escape(result['module'])}: {escape(result['state'])}", ''])
         if 'error' in result:
@@ -1954,15 +2023,17 @@ def analyze_module(root, output, module, sources, lines, deadline, seconds, asso
 
 
 def write_results(output, results, dispositions=None, associations=None, partition=None,
-                  comment_only=None):
+                  comment_only=None, not_built=()):
     modules = [{key: value for key, value in result.items() if not key.startswith('_')}
                for result in results]
     document = {'modules': modules, 'dispositions': dispositions, 'associations': associations,
-                'partition': partition, 'comment_only': comment_only or {}}
+                'partition': partition, 'comment_only': comment_only or {},
+                'not_built': list(not_built)}
     (output / 'results.json').write_text(json.dumps(document, indent=2) + '\n')
     # CI uploads the output directory as the job's artifact under the directory's own name.
     (output / 'summary.md').write_text(format_summary(results, dispositions, associations,
-                                                      partition, output.name, comment_only))
+                                                      partition, output.name, comment_only,
+                                                      not_built))
 
 
 def merge_base_commit(root, base):
@@ -2055,6 +2126,7 @@ def read_selection(output):
     base_text = manifest.get('dispositions_base')
     if base_text is not None and not isinstance(base_text, str):
         raise ValueError('selection.json carries a malformed dispositions_base')
+    not_built = manifest.get('not_built', [])
     missing = []
     for module, sources in selected.items():
         mapped = lines.get(module)
@@ -2064,7 +2136,7 @@ def read_selection(output):
         missing.extend(f'{module}/{source}' for source in sorted(set(sources) - set(mapped)))
     if missing:
         raise ValueError('Selection manifest has no changed lines for: ' + ', '.join(missing))
-    return selected, lines, base_text
+    return selected, lines, base_text, not_built
 
 
 def analyze_modules(root, output, selected, changed, seconds, associations, restrict,
@@ -2111,7 +2183,7 @@ def partition_of(only, skip):
 
 def run(root, output, seconds, blocking, only=(), skip=()):
     partition = partition_of(only, skip)
-    selected, changed, base_text = read_selection(output)
+    selected, changed, base_text, not_built = read_selection(output)
     comment_only = comment_only_counts(selected, changed, partition)
     if partition is not None:
         selected = {module: sources for module, sources in selected.items()
@@ -2124,9 +2196,10 @@ def run(root, output, seconds, blocking, only=(), skip=()):
         root, output, selected, changed, seconds, associations, restrict=True,
         progress=lambda interim: write_results(output, interim,
                                                associations=association_verdict,
-                                               comment_only=comment_only))
+                                               comment_only=comment_only, not_built=not_built))
     dispositions = judge_run(root, results, changed, base_text, partition)
-    write_results(output, results, dispositions, association_verdict, partition, comment_only)
+    write_results(output, results, dispositions, association_verdict, partition, comment_only,
+                  not_built)
     clean = is_clean(results) and dispositions['clean'] and not association_errors
     return int(blocking and not clean)
 
@@ -2169,11 +2242,14 @@ def full_scope(root, output, seconds, days):
     limit and no changed-line restriction, and no disposition verdict is computed.
     """
     base, head = window_base(root, days), current_commit(root)
-    selected, changed = changed_sources(root, base, head)
+    not_built = []
+    selected, changed = changed_sources(root, base, head, not_built=not_built)
     window = {'days': days, 'base': base, 'head': head,
               'produced_at': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}
-    (output / 'selection.json').write_text(json.dumps(
-        {'modules': selected, 'changed_lines': changed, 'window': window}, indent=2) + '\n')
+    manifest = {'modules': selected, 'changed_lines': changed, 'window': window}
+    if not_built:
+        manifest['not_built'] = not_built
+    (output / 'selection.json').write_text(json.dumps(manifest, indent=2) + '\n')
     associations, association_errors = load_associations(root)
     association_verdict = {'file': ASSOCIATIONS_FILE, 'errors': association_errors,
                            'count': len(associations)}
@@ -2184,9 +2260,9 @@ def full_scope(root, output, seconds, days):
                for result in results]
     (output / 'results.json').write_text(json.dumps(
         {'window': window, 'modules': modules, 'stale_entries': stale,
-         'associations': association_verdict}, indent=2) + '\n')
+         'associations': association_verdict, 'not_built': not_built}, indent=2) + '\n')
     (output / 'summary.md').write_text(
-        format_full_scope(window, results, stale, association_verdict))
+        format_full_scope(window, results, stale, association_verdict, not_built))
     # A mutation result never decides an outcome here (CONV-206); broken tooling still raises.
     return 0
 
@@ -2650,9 +2726,13 @@ def main():
     if args.command == 'select':
         if not args.base or not args.head:
             parser.error('select requires --base and --head')
-        selected, lines = changed_sources(root, args.base, args.head, exclude_comment_only=True)
+        not_built = []
+        selected, lines = changed_sources(root, args.base, args.head, exclude_comment_only=True,
+                                          not_built=not_built)
         manifest = {'modules': selected, 'changed_lines': lines,
                     'dispositions_base': merge_base_file(root, args.base, DISPOSITIONS_FILE)}
+        if not_built:  # CONV-205: listed, never mutated; absent when nothing lies outside the build
+            manifest['not_built'] = not_built
         (output / 'selection.json').write_text(json.dumps(manifest, indent=2) + '\n')
         print(json.dumps(manifest, indent=2))
         return 0

@@ -352,16 +352,25 @@ attributed through their `+++ b/<path>` header and kept only for already selecte
 that precedes any file header, an unparsable hunk header and a path Git had to quote all fail
 selection instead of silently reporting a file as untouched. `selection.json` records `modules`
 (what to mutate), `changed_lines` (what to judge, one entry per selected source and per
-comment-only source, which `modules` omits), and
-`dispositions_base` (the dispositions file at the merge base, or null when absent); `run` refuses
-a manifest that does not map every selected source rather than judging nothing.
+comment-only source, which `modules` omits), `not_built` (the changed sources of bundles the build
+does not include, absent when there are none) and `dispositions_base` (the dispositions file at the
+merge base, or null when absent); `run` refuses a manifest that does not map every selected source
+rather than judging nothing.
 
 The checkout is the PR merge revision, matching `Build`. JVM `SourceFile` attributes map source
 files to **exact compiled class names**, including nested/anonymous classes, extra top-level
 classes and Kotlin file facades. No prefix glob or whole-module fallback broadens mutation scope.
 Unmapped sources fail analysis explicitly (for example a file with no emitted bytecode); justify
 these individually in the PR. New Gradle modules need an entry in `MODULES` in
-[pr_mutation.py](../.github/scripts/pr_mutation.py).
+[pr_mutation.py](../.github/scripts/pr_mutation.py): a changed main source of a bundle that
+`settings.gradle` builds but `MODULES` does not name fails selection. A changed main source of a
+bundle that `settings.gradle` does not name outside its comments, such as `bundles/sirix-gui`, is
+never compiled. It fails nothing: `selection.json`, `results.json` and the job summary list its
+path as not built, not mutated ([CONV-205](../spec/CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope)).
+The lane reads `settings.gradle` only for a source outside `MODULES`, and fails selection when it
+cannot read the file or the file names no directory under `bundles/`. Any mention of the directory's
+whole name counts as built, whatever the spelling, so `settings.gradle` must spell each directory it
+builds and not compute its name.
 
 Test selection is resolved **per changed source** and is never widened to the module suite.
 PIT's coverage phase has to execute every class in `targetTests`, and Sirix test classes open
@@ -480,7 +489,8 @@ score - how many mutants the restriction removed, with a pointer to the
 artifact retains the full census. `results.json` holds `modules` (one
 result per module, with that split under `changed` and `unchanged`, its `generated` per-shape counts,
 `excluded_tags` and `services`), `dispositions` (with `elsewhere`, the entries the other job judges),
-`associations`, `comment_only` (changed-line counts of the sources left out, per module) and
+`associations`, `comment_only` (changed-line counts of the sources left out, per module),
+`not_built` (the changed sources of bundles the build does not include) and
 `partition` (the modules this job analyses, or null for an unsplit run); each module's `changed` lists its `failing`, `dispositioned_equivalent` and
 `dispositioned_out_of_lane` mutants. Each module's `unattributed` counts mutants whose source file
 never mapped to a changed source (normally zero, since `targetClasses` holds only changed classes).
