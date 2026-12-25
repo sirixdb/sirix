@@ -971,8 +971,11 @@ the workstation JDK, since invalid ordering prevents any test from running.
 It retains the strict raw/encoded codec
 allocation gate and checks both cached lookup overloads against unsigned key ordering
 and zero allocation for byte, short and int partial keys. It holds the routing through an indirect
-page to the same zero (`HOTNodeLookupAllocationTest`). The normal-width clean fork
-also runs those lookup cases, so narrower-vector coverage does not replace wider-vector coverage.
+page to the same zero (`HOTNodeLookupAllocationTest`) and runs the commit budgets of
+`HOTCommitAllocationBudgetTest`, whose folded graph is 64 bytes smaller at this width because the
+page owns no gather shuffle; its arguments therefore pin the object layout as both forks above do.
+The normal-width clean fork also runs those lookup cases, so narrower-vector coverage does not
+replace wider-vector coverage.
 
 A processor without 256-bit vectors runs another form of the HOT kernels
 ([CONV-310](../spec/CONV-conventions.md#conv-310--kernels-with-a-pinned-vector-width)).
