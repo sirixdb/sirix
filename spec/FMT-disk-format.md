@@ -1649,9 +1649,10 @@ that differ between the two revisions.
 
 An export MUST refuse, before the first byte of the resource and naming the resource:
 
-- a resource with a revision that was pruned, naming the oldest revision still readable: a history
+- a resource with a revision that was pruned, naming the oldest revision readable after it: a history
   that is not complete is never exported as one;
-- an XML resource, and a resource with a `VECTOR` index;
+- an XML resource, and a resource with a `VECTOR` index in any revision, whether or not its index
+  definitions name it;
 - a resource that is stored encrypted, unless the caller states that a plaintext export is wanted;
   the export holds no key and no ciphertext.
 
@@ -1692,7 +1693,8 @@ revisions than the export states, and MUST be removed before the import is repea
 The first revision that loads content into the empty document MUST be imported with a bounded number
 of nodes in memory, whatever its size. Every other revision MAY hold the nodes it changes. The links,
 kinds, counts and DeweyIDs of the imported nodes MUST be checked against each other before a revision
-is committed; a stream whose nodes form no tree is refused.
+is committed, and so MUST the links of the classes of the path summary. A stream whose nodes or
+classes form no tree is refused.
 
 ### FMT-604 — What an import carries, rebuilds and leaves out
 

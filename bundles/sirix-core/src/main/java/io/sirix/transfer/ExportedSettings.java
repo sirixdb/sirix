@@ -102,6 +102,15 @@ final class ExportedSettings {
    * @return the settings of the new resource
    */
   static ResourceConfiguration read(final ImportLines lines, final String name, final Path resourceDirectory) {
+    try {
+      return readMembers(lines, name, resourceDirectory);
+    } catch (final IllegalArgumentException | IllegalStateException e) {
+      throw lines.refuse("The settings are not valid: " + e.getMessage(), e);
+    }
+  }
+
+  private static ResourceConfiguration readMembers(final ImportLines lines, final String name,
+      final Path resourceDirectory) {
     final var builder = ResourceConfiguration.newBuilder(name);
     lines.beginObject();
     lines.required("revisioning");
@@ -155,11 +164,7 @@ final class ExportedSettings {
       builder.requirePreconditions(true);
     }
     lines.endObject();
-    try {
-      return builder.build();
-    } catch (final IllegalArgumentException | IllegalStateException e) {
-      throw lines.refuse("The settings do not fit together: " + e.getMessage(), e);
-    }
+    return builder.build();
   }
 
   private static ByteHandlerPipeline readHandlers(final ImportLines lines, final Path resourceDirectory) {

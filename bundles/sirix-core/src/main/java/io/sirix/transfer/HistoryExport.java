@@ -1,10 +1,12 @@
 package io.sirix.transfer;
 
 import io.sirix.access.DatabaseType;
+import io.sirix.access.Databases;
 import io.sirix.access.User;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.api.Database;
 import io.sirix.api.ResourceSession;
+import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.exception.SirixRevisionPrunedException;
@@ -14,6 +16,7 @@ import io.sirix.index.aggregate.DerivedIndexMaintainer;
 import io.sirix.service.json.replay.JsonReplayPathRecord;
 import io.sirix.service.json.replay.JsonReplayRecord;
 import io.sirix.service.json.replay.JsonRevisionChanges;
+import io.sirix.settings.Constants;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
@@ -104,10 +107,11 @@ public final class HistoryExport {
     }
     final var lines = new ExportLines(out);
     final List<TransferredResource> exported = new ArrayList<>(names.size());
-    try {
+    // A handle of its own: the sessions of the given one are shared with everybody who uses it.
+    try (var own = Databases.openJsonDatabase(database.getDatabaseConfig().getDatabaseFile())) {
       boolean first = true;
       for (final String name : names) {
-        try (var session = (JsonResourceSession) database.beginResourceSession(name)) {
+        try (var session = own.beginResourceSession(name)) {
           final int newest = session.getMostRecentRevisionNumber();
           requireExportable(session, name, newest);
           if (first) {
@@ -149,32 +153,35 @@ public final class HistoryExport {
       throw new SirixUsageException(
           "Resource " + name + " is encrypted, and an export is plaintext: allow plaintext to export it");
     }
-    for (int revision = 0; revision <= Math.min(1, newest); revision++) {
-      if (isPruned(session, revision)) {
-        int oldest = revision + 1;
-        while (oldest < newest && isPruned(session, oldest)) {
-          oldest++;
-        }
-        throw new SirixUsageException("Resource " + name + " has no complete history: the oldest revision after the "
-            + "pruned ones is " + oldest);
-      }
-    }
     for (int revision = 0; revision <= newest; revision++) {
-      for (final IndexDef definition : definitions(session, revision)) {
-        if (definition.isVectorIndex()) {
-          throw new SirixUsageException("Resource " + name + " has the vector index " + definition.getID()
-              + " in revision " + revision + ", which the content does not determine");
+      try (var rtx = session.beginNodeReadOnlyTrx(revision)) {
+        if (hasVectorIndex(rtx.getStorageEngineReader())) {
+          throw new SirixUsageException("Resource " + name + " has a vector index in revision " + revision
+              + ", which the content does not determine");
         }
+      } catch (final SirixRevisionPrunedException pruned) {
+        throw new SirixUsageException("Resource " + name + " has no complete history: the oldest revision after the "
+            + "pruned ones is " + oldestAfter(session, revision, newest));
       }
     }
   }
 
-  private static boolean isPruned(final JsonResourceSession session, final int revision) {
-    try (var _ = session.beginNodeReadOnlyTrx(revision)) {
-      return false;
-    } catch (final SirixRevisionPrunedException pruned) {
-      return true;
+  /** A vector index has a tree and no entry in the catalogue of definitions. */
+  private static boolean hasVectorIndex(final StorageEngineReader reader) {
+    final var root = reader.getActualRevisionRootPage();
+    return root.getVectorPageReference().getKey() != Constants.NULL_ID_LONG
+        && reader.getVectorPage(root).getMaxNodeKeySize() > 0;
+  }
+
+  private static int oldestAfter(final JsonResourceSession session, final int pruned, final int newest) {
+    for (int revision = pruned + 1; revision < newest; revision++) {
+      try (var _ = session.beginNodeReadOnlyTrx(revision)) {
+        return revision;
+      } catch (final SirixRevisionPrunedException alsoPruned) {
+        // Look at the next one.
+      }
     }
+    return newest;
   }
 
   private static List<IndexDef> definitions(final JsonResourceSession session, final int revision) {

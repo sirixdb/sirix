@@ -1,0 +1,356 @@
+package io.sirix.transfer;
+
+import io.sirix.access.DatabaseConfiguration;
+import io.sirix.access.Databases;
+import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.ValidTimeConfig;
+import io.sirix.access.trx.node.HashType;
+import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.api.json.JsonResourceSession;
+import io.sirix.exception.SirixUsageException;
+import io.sirix.io.HashAlgorithm;
+import io.sirix.io.StorageType;
+import io.sirix.io.bytepipe.ByteHandlerPipeline;
+import io.sirix.io.bytepipe.DeflateCompressor;
+import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.settings.RegionCompressionType;
+import io.sirix.settings.StringCompressionType;
+import io.sirix.settings.VersioningType;
+import io.sirix.spec.Verifies;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+
+import static io.sirix.transfer.TransferTestSupport.ADA;
+import static io.sirix.transfer.TransferTestSupport.BOB;
+import static io.sirix.transfer.TransferTestSupport.RESOURCE;
+import static io.sirix.transfer.TransferTestSupport.add;
+import static io.sirix.transfer.TransferTestSupport.insert;
+import static io.sirix.transfer.TransferTestSupport.lines;
+import static io.sirix.transfer.TransferTestSupport.load;
+import static io.sirix.transfer.TransferTestSupport.sealed;
+import static io.sirix.transfer.TransferTestSupport.settings;
+import static io.sirix.transfer.TransferTestSupport.write;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** Where an import writes to, what it carries, and that it is complete or leaves nothing. */
+class HistoryImportConformanceTest {
+
+  private static final TransferTestSupport.Edit APPEND = (writer, _) -> {
+    writer.moveTo(1);
+    writer.insertNumberValueAsLastChild(7);
+  };
+
+  @TempDir
+  Path directory;
+
+  @Test
+  @Verifies("FMT-603")
+  void aResourceIsAddedToAnExistingDatabase() throws IOException {
+    final byte[] export = export(write(directory.resolve("source"), settings(), insert("[1,2]"), APPEND));
+    final Path target = write(directory.resolve("target"), ResourceConfiguration.newBuilder("other"), insert("[3]"));
+    final byte[] other = export(target);
+
+    assertEquals(List.of(new TransferredResource(RESOURCE, 2)), load(export, target));
+
+    assertArrayEquals(export, export(target, RESOURCE));
+    assertArrayEquals(other, export(target, "other"));
+  }
+
+  @Test
+  @Verifies("FMT-603")
+  void anExistingNameIsRefusedAndItsResourceStays() throws IOException {
+    final byte[] export = export(write(directory.resolve("source"), settings(), insert("[1,2]"), APPEND));
+    final Path target = write(directory.resolve("target"), settings(), insert("[3]"));
+    final byte[] before = export(target);
+
+    final var refusal = assertThrows(SirixUsageException.class, () -> load(export, target));
+
+    assertTrue(refusal.getMessage().contains(RESOURCE), refusal.getMessage());
+    assertArrayEquals(before, export(target));
+  }
+
+  @Test
+  @Verifies("FMT-603")
+  void theOnlyResourceCanGetAnotherName() throws IOException {
+    final Path source = write(directory.resolve("source"), settings(), insert("[1,2]"), APPEND);
+    final byte[] export = export(source);
+
+    assertEquals(List.of(new TransferredResource("copy", 2)),
+        new HistoryImport(new ByteArrayInputStream(export)).resourceName("copy").into(source));
+
+    final List<String> expected = new ArrayList<>(lines(export));
+    expected.replaceAll(line -> line.replace("{\"resource\":\"" + RESOURCE + "\"", "{\"resource\":\"copy\""));
+    assertArrayEquals(sealed(expected), export(source, "copy"));
+    assertArrayEquals(export, export(source, RESOURCE));
+  }
+
+  @Test
+  @Verifies("FMT-603")
+  void aNameForSeveralResourcesOrForNoneIsRefusedAndLeavesNothing() throws IOException {
+    final Path source = write(directory.resolve("source"), ResourceConfiguration.newBuilder("a"), insert("[1]"));
+    add(source, ResourceConfiguration.newBuilder("b"), insert("[2]"));
+    final Path empty = directory.resolve("empty");
+    Databases.createJsonDatabase(new DatabaseConfiguration(empty));
+    for (final Path from : List.of(source, empty)) {
+      final byte[] export = export(from);
+      final Path target = directory.resolve("target");
+      assertThrows(SirixUsageException.class,
+          () -> new HistoryImport(new ByteArrayInputStream(export)).resourceName("c").into(target));
+      assertFalse(Files.exists(target));
+      try (var database = Databases.openJsonDatabase(from)) {
+        assertThrows(SirixUsageException.class,
+            () -> new HistoryImport(new ByteArrayInputStream(export)).resourceName("c").into(database));
+        assertFalse(database.existsResource("c"));
+      }
+      assertArrayEquals(export, export(from));
+    }
+  }
+
+  @Test
+  @Verifies("FMT-603")
+  void severalResourcesAreImportedTogetherOrNotAtAll() throws IOException {
+    final Path source = write(directory.resolve("source"), ResourceConfiguration.newBuilder("a"), insert("[1]"), APPEND);
+    add(source, ResourceConfiguration.newBuilder("b"));
+    add(source, ResourceConfiguration.newBuilder("c"), insert("{\"x\":null}"));
+    final byte[] export = export(source);
+
+    assertEquals(
+        List.of(new TransferredResource("a", 2), new TransferredResource("b", 0), new TransferredResource("c", 1)),
+        load(export, directory.resolve("copy")));
+    assertArrayEquals(export, export(directory.resolve("copy")));
+
+    // The last name exists: the resources in front of it are taken back.
+    final Path target = write(directory.resolve("target"), ResourceConfiguration.newBuilder("c"), insert("[3]"));
+    final byte[] before = export(target);
+    assertThrows(SirixUsageException.class, () -> load(export, target));
+    assertArrayEquals(before, export(target));
+  }
+
+  @Test
+  @Verifies("FMT-603")
+  void timesAuthorsAndMessagesAreThoseOfTheSourceWithoutLeaveToSetTimes() throws IOException {
+    final Path source = directory.resolve("source");
+    Databases.createJsonDatabase(new DatabaseConfiguration(source));
+    final List<Instant> times = List.of(Instant.parse("2001-02-03T04:05:06.000007Z"),
+        Instant.parse("2001-02-03T04:05:06.000008Z"), Instant.parse("2020-01-01T00:00:00Z"));
+    // Revision 0 of a resource carries the time of its creation, which no caller sets.
+    final byte[] export;
+    try (var database = Databases.openJsonDatabase(source, ADA)) {
+      database.createResource(settings().customCommitTimestamps(false).build());
+    }
+    try (var database = Databases.openJsonDatabase(source, BOB);
+        var session = database.beginResourceSession(RESOURCE);
+        var writer = session.beginNodeTrx()) {
+      insert("[]").apply(writer, session);
+      writer.commit();
+      APPEND.apply(writer, session);
+      writer.commit("second");
+      APPEND.apply(writer, session);
+      writer.commit("");
+    }
+    // The times are changed in the text, as another tool could write them.
+    final List<String> lines = new ArrayList<>(lines(export(source)));
+    int next = 0;
+    for (int i = 0; i < lines.size(); i++) {
+      if (lines.get(i).startsWith("{\"revision\":") && !lines.get(i).startsWith("{\"revision\":0,")) {
+        lines.set(i, lines.get(i)
+                          .replaceFirst("\"committed\":\"[^\"]+\"", "\"committed\":\"" + times.get(next++) + "\""));
+      } else if (lines.get(i).startsWith("{\"revision\":0,")) {
+        lines.set(i, lines.get(i).replaceFirst("\"committed\":\"[^\"]+\"", "\"committed\":\"1999-12-31T23:59:59Z\""));
+      }
+    }
+    export = sealed(lines);
+    final Path copy = directory.resolve("copy");
+    load(export, copy);
+
+    assertArrayEquals(export, export(copy));
+    try (var database = Databases.openJsonDatabase(copy); var session = database.beginResourceSession(RESOURCE)) {
+      assertFalse(session.getResourceConfig().customCommitTimestamps());
+      for (int revision = 1; revision <= 3; revision++) {
+        assertEquals(revision, session.getRevisionNumber(times.get(revision - 1)));
+      }
+      final var history = session.getHistory();
+      assertEquals(List.of(times.get(2), times.get(1), times.get(0)),
+          history.stream().map(info -> info.getRevisionTimestamp()).filter(time -> times.contains(time)).toList());
+      assertTrue(history.stream().filter(info -> info.getRevision() > 0).allMatch(info -> info.getUser().equals(BOB)));
+      try (var writer = session.beginNodeTrx()) {
+        APPEND.apply(writer, session);
+        writer.commit("now");
+        assertThrows(IllegalStateException.class, () -> writer.commit("then", Instant.now()));
+      }
+      try (var rtx = session.beginNodeReadOnlyTrx()) {
+        assertTrue(rtx.getRevisionTimestamp().isAfter(times.getLast().plusSeconds(1000)));
+      }
+    }
+  }
+
+  @Test
+  @Verifies("FMT-603")
+  void theCopyGoesOnLikeTheSource() throws IOException {
+    final Path source = write(directory.resolve("source"),
+        settings().hashType(HashType.ROLLING).useDeweyIDs(true).storeNodeHistory(true), insert("[1,{\"a\":2}]"), APPEND,
+        (writer, _) -> {
+          writer.moveTo(3);
+          writer.remove();
+        });
+    final Path copy = directory.resolve("copy");
+    load(export(source), copy);
+
+    for (final Path path : List.of(source, copy)) {
+      try (var database = Databases.openJsonDatabase(path, BOB);
+          var session = database.beginResourceSession(RESOURCE);
+          var writer = session.beginNodeTrx()) {
+        writer.moveTo(1);
+        writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"b\":[null]}"), JsonNodeTrx.Commit.NO);
+        writer.commit("more");
+        writer.revertTo(2);
+        writer.commit("back");
+      }
+    }
+
+    // Everything but the time of the commits is the same.
+    assertEquals(untimed(export(source)), untimed(export(copy)));
+  }
+
+  private static List<String> untimed(final byte[] export) {
+    return lines(export).stream()
+                        .map(line -> line.replaceAll("\"(committed|sha256)\":\"[^\"]+\"", ""))
+                        .toList();
+  }
+
+  @Test
+  @Verifies("FMT-604")
+  void everySettingIsCarriedAndTheIdentityIsNew() throws IOException {
+    final Path source = write(directory.resolve("source"),
+        settings().versioningApproach(VersioningType.DIFFERENTIAL)
+                  .maxNumberOfRevisionsToRestore(5)
+                  .byteHandlerPipeline(new ByteHandlerPipeline(new DeflateCompressor()))
+                  .storageType(StorageType.MEMORY_MAPPED)
+                  .hashType(HashType.ROLLING)
+                  .useTextCompression(true)
+                  .useDeweyIDs(true)
+                  .deweyIdSiblingDistance(34)
+                  .storeDiffs(false)
+                  .customCommitTimestamps(true)
+                  .storeNodeHistory(true)
+                  .stringCompressionType(StringCompressionType.FSST)
+                  .verifyChecksumsOnRead(false)
+                  .hashAlgorithm(HashAlgorithm.values()[HashAlgorithm.values().length - 1])
+                  .validTimeConfig(new ValidTimeConfig("/[]/from", "/[]/to"))
+                  .buildPathStatistics(true)
+                  .repairBulkInsertHashes(true)
+                  .regionCompressionType(RegionCompressionType.values()[RegionCompressionType.values().length - 1])
+                  .saltRecordPages(true)
+                  .requirePreconditions(true), insert("[{\"from\":\"2020-01-01T00:00:00Z\"}]"));
+    // The opposite of what can be switched off, too.
+    add(source, ResourceConfiguration.newBuilder("off")
+                                     .buildPathSummary(false)
+                                     .descendantCounts(false)
+                                     .storeChildCount(false)
+                                     .saltRecordPages(false)
+                                     .repairBulkInsertHashes(false)
+                                     .hashType(HashType.NONE)
+                                     .versioningApproach(VersioningType.FULL)
+                                     .byteHandlerPipeline(new ByteHandlerPipeline()), insert("[1]"));
+    final byte[] export = export(source);
+    load(export, directory.resolve("copy"));
+
+    assertArrayEquals(export, export(directory.resolve("copy")));
+    try (var from = Databases.openJsonDatabase(source); var to = Databases.openJsonDatabase(directory.resolve("copy"))) {
+      for (final String name : List.of(RESOURCE, "off")) {
+        try (var expected = from.beginResourceSession(name); var actual = to.beginResourceSession(name)) {
+          final ResourceConfiguration source1 = expected.getResourceConfig();
+          final ResourceConfiguration copy = actual.getResourceConfig();
+          assertEquals(source1.versioningType, copy.versioningType);
+          assertEquals(source1.maxNumberOfRevisionsToRestore, copy.maxNumberOfRevisionsToRestore);
+          assertEquals(source1.byteHandlePipeline.getComponents().size(), copy.byteHandlePipeline.getComponents().size());
+          assertEquals(source1.storageType, copy.storageType);
+          assertEquals(source1.hashType, copy.hashType);
+          assertEquals(source1.useTextCompression, copy.useTextCompression);
+          assertEquals(source1.withPathSummary, copy.withPathSummary);
+          assertEquals(source1.areDeweyIDsStored, copy.areDeweyIDsStored);
+          assertEquals(source1.deweyIdSiblingDistance, copy.deweyIdSiblingDistance);
+          assertEquals(source1.storeDiffs(), copy.storeDiffs());
+          assertEquals(source1.customCommitTimestamps(), copy.customCommitTimestamps());
+          assertEquals(source1.storeNodeHistory(), copy.storeNodeHistory());
+          assertEquals(source1.storeChildCount(), copy.storeChildCount());
+          assertEquals(source1.stringCompressionType, copy.stringCompressionType);
+          assertEquals(source1.verifyChecksumsOnRead, copy.verifyChecksumsOnRead);
+          assertEquals(source1.hashAlgorithm, copy.hashAlgorithm);
+          assertEquals(source1.withPathStatistics, copy.withPathStatistics);
+          assertEquals(source1.repairBulkInsertHashes, copy.repairBulkInsertHashes);
+          assertEquals(source1.regionCompressionType, copy.regionCompressionType);
+          assertEquals(source1.saltRecordPages, copy.saltRecordPages);
+          assertEquals(source1.hasDescendantCounts(), copy.hasDescendantCounts());
+          assertEquals(source1.requiresPreconditions(), copy.requiresPreconditions());
+          assertEquals(validTime(source1), validTime(copy));
+          assertNotEquals(source1.resourceUuid, copy.resourceUuid);
+          assertNotEquals(source1.getIncarnationId(), copy.getIncarnationId());
+        }
+      }
+    }
+  }
+
+  private static String validTime(final ResourceConfiguration config) {
+    final ValidTimeConfig validTime = config.getValidTimeConfig();
+    return validTime == null
+        ? "none"
+        : validTime.getValidFromPath() + " " + validTime.getValidToPath();
+  }
+
+  @Test
+  @Verifies("FMT-603")
+  void anImportReadsItsStreamOnceAndLeavesItOpen() throws IOException {
+    final byte[] export = export(write(directory.resolve("source"), settings(), insert("[1]")));
+    final var in = new ByteArrayInputStream(export) {
+      @Override
+      public void close() {
+        throw new AssertionError("the stream belongs to the caller");
+      }
+    };
+    final var transfer = new HistoryImport(in);
+    transfer.into(directory.resolve("copy"));
+    assertThrows(IllegalStateException.class, () -> transfer.into(directory.resolve("again")));
+    assertFalse(Files.exists(directory.resolve("again")));
+  }
+
+  @Test
+  @Verifies("FMT-603")
+  void theOpenDatabaseOfTheCallerStaysOpen() throws IOException {
+    final byte[] export = export(write(directory.resolve("source"), settings(), insert("[1]")));
+    final Path target = directory.resolve("target");
+    Databases.createJsonDatabase(new DatabaseConfiguration(target));
+    try (var database = Databases.openJsonDatabase(target)) {
+      new HistoryImport(new ByteArrayInputStream(export)).into(database);
+      try (JsonResourceSession session = database.beginResourceSession(RESOURCE)) {
+        assertEquals("[1]", SameAnswers.text(session, 1, false));
+      }
+    }
+  }
+
+  private static byte[] export(final Path database) throws IOException {
+    return TransferTestSupport.export(database);
+  }
+
+  private static byte[] export(final Path database, final String resource) throws IOException {
+    final var out = new ByteArrayOutputStream();
+    try (var opened = Databases.openJsonDatabase(database)) {
+      new HistoryExport(opened).resource(resource).write(out);
+    }
+    return out.toByteArray();
+  }
+}

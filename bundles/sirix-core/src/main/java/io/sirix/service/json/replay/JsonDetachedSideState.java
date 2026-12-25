@@ -12,10 +12,15 @@ import io.sirix.node.SirixDeweyID;
 import io.sirix.node.interfaces.DataRecord;
 import io.sirix.node.interfaces.StructNode;
 import io.sirix.node.json.JsonDocumentRootNode;
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import org.jspecify.annotations.Nullable;
+
+import java.util.ArrayList;
+import java.util.List;
 
 import static java.util.Objects.requireNonNull;
 
@@ -61,11 +66,16 @@ public final class JsonDetachedSideState implements JsonReplaySideState {
   @Override
   public JsonReplayPaths.Changes importPaths(final StorageEngineWriter target) {
     final var changed = new Long2ObjectOpenHashMap<@Nullable StructNode>(paths.size());
+    final var replaced = new ArrayList<StructNode>(paths.size());
     if (withPathSummary) {
       for (final var entry : paths.long2ObjectEntrySet()) {
         final long key = entry.getLongKey();
         final JsonReplayPathRecord path = entry.getValue();
         final PathNode old = existingPath(target, key);
+        final StructNode before = pathRecord(target, key);
+        if (before != null) {
+          replaced.add(before);
+        }
         if (path == null) {
           if (old == null) {
             throw new IllegalStateException("Removed path " + key + " does not exist");
@@ -85,8 +95,75 @@ public final class JsonDetachedSideState implements JsonReplaySideState {
         changed.put(key, imported);
       }
       target.getPathSummaryPage(target.getActualRevisionRootPage()).setMaxNodeKey(0, revision.maxPathKey());
+      requireTree(target, changed, replaced);
     }
     return new JsonReplayPaths.Changes(changed, logicalRoots);
+  }
+
+  /**
+   * The classes have to form one tree, because everything that reads them follows their links to the
+   * end. A class that fell out of the tree was linked by a record that changed or was removed.
+   */
+  private static void requireTree(final StorageEngineWriter target, final Long2ObjectMap<@Nullable StructNode> changed,
+      final List<StructNode> replaced) {
+    if (changed.isEmpty()) {
+      return;
+    }
+    final var visited = new LongOpenHashSet();
+    final var open = new LongArrayList();
+    long key = 0;
+    long parent = -1;
+    long left = -1;
+    while (true) {
+      final StructNode node = pathRecord(target, key);
+      if (node == null || node.getParentKey() != parent || node.getLeftSiblingKey() != left || !visited.add(key)) {
+        throw new IllegalStateException("Path " + key + " is no child of path " + parent + " behind path " + left);
+      }
+      long next = node.getFirstChildKey();
+      if (next != -1) {
+        open.add(key);
+        parent = key;
+        left = -1;
+        key = next;
+        continue;
+      }
+      next = node.getRightSiblingKey();
+      left = key;
+      while (next == -1 && !open.isEmpty()) {
+        left = open.removeLong(open.size() - 1);
+        next = requireNonNull(pathRecord(target, left)).getRightSiblingKey();
+      }
+      if (next == -1) {
+        break;
+      }
+      parent = open.isEmpty()
+          ? -1
+          : open.getLong(open.size() - 1);
+      key = next;
+    }
+    for (final var entry : changed.long2ObjectEntrySet()) {
+      if ((entry.getValue() != null) != visited.contains(entry.getLongKey())) {
+        throw new IllegalStateException("Path " + entry.getLongKey() + " is not part of the tree");
+      }
+    }
+    for (final StructNode before : replaced) {
+      requirePart(before.getFirstChildKey(), changed, visited);
+      requirePart(before.getRightSiblingKey(), changed, visited);
+    }
+  }
+
+  private static void requirePart(final long key, final Long2ObjectMap<@Nullable StructNode> changed,
+      final LongSet visited) {
+    if (key != -1 && !changed.containsKey(key) && !visited.contains(key)) {
+      throw new IllegalStateException("Path " + key + " is not part of the tree any more");
+    }
+  }
+
+  private static @Nullable StructNode pathRecord(final StorageEngineWriter target, final long key) {
+    final DataRecord record = target.getRecord(key, IndexType.PATH_SUMMARY, 0);
+    return record instanceof final StructNode node
+        ? node
+        : null;
   }
 
   private static @Nullable PathNode existingPath(final StorageEngineWriter target, final long key) {

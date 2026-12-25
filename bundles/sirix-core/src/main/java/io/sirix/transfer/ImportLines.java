@@ -105,6 +105,8 @@ final class ImportLines {
     lineLength = 0;
     while (true) {
       if (chunkPosition == chunkEnd && !fill()) {
+        // The line that is missing or incomplete is the one the export stops in.
+        lineNumber++;
         throw range("The export is cut off: it stops at byte " + nextOffset + " without its end line", null);
       }
       int end = chunkPosition;
