@@ -34,14 +34,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Several copies, because each may get another processor.
-        runner: [ubuntu-22.04]
-        copy: [1, 2, 3, 4]
-        include:
-          - { runner: ubuntu-24.04-arm, copy: 1 }
-          - { runner: macos-latest, copy: 1 }
+        # Temporary: only the processors with 128 bits, with the engine's own loop.
+        runner: [ubuntu-24.04-arm]
+        copy: [1, 2]
     env:
-      CASES: ${{ inputs.cases || '.*' }}
+      CASES: ${{ inputs.cases || '(count|sum|select|decode|compare|between|equals).*' }}
       ROUNDS: ${{ inputs.rounds || '3' }}
       JVM: --enable-preview --enable-native-access=ALL-UNNAMED --add-modules jdk.incubator.vector
       MAIN: io.sirix.index.projection.VectorWidthBenchmark
