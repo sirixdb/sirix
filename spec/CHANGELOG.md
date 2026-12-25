@@ -16,6 +16,27 @@
   requirement-derived tests: a changed main source that CONV-205 keeps out of mutation, whether its
   bundle is outside the build or its changes are only comments and white space, selects no test.
 
+- Change [QRY-801](QRY-query-execution.md#qry-801--one-resolver-answers-every-implicit-revision) and
+  [QRY-804](QRY-query-execution.md#qry-804--every-reader-a-query-opens-has-one-owner), decided by the
+  maintainer on 2026-12-24: a lookup that fails to open its reader closes only what it opened. It
+  no longer releases the shared session or any document the collection has cached, the one of the
+  revision it failed on included. The error is the same. A failed write may still close the session
+  of its resource.
+- Add [TXN-205](TXN-transactions-durability.md#txn-205--a-failed-reader-open-leaves-the-session-usable):
+  a failed open of a read transaction, a path summary or a storage reader releases everything it
+  acquired and leaves the session usable, also after an interrupted read closed a shared file
+  channel or a grown file could not be mapped.
+- Add [QRY-804](QRY-query-execution.md#qry-804--every-reader-a-query-opens-has-one-owner): in
+  sirix-query the database handle owns a resource session, and the code that opens a reader closes
+  it on success, refusal and exception unless the value it returns reads through it. Closing one
+  leaves the session and the readers of other threads open. QRY-803 stays the `jn:diff` case.
+- Amend [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact): `copySubtreeAs`
+  refuses a source on an attribute or a namespace, and every copy, refused or not, closes the read
+  transaction it opened on the source's session.
+- Add [QRY-803](QRY-query-execution.md#qry-803--jndiff-releases-the-read-transactions-it-opens):
+  `jn:diff` closes every read transaction it opens, on both routes and when it fails, and closes
+  nothing it did not open. The other functions found keeping a document's reader are named in its
+  note and not claimed.
 - Add [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
   After every write and every commit, every link a path node stores resolves in both directions,
   every record with a path names a live path node of its kind and name below its parent's, every

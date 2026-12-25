@@ -307,25 +307,18 @@ public final class MMStorage implements IOStorage {
         if (currentGeneration == null || currentDataFileSize > lastDataFileSize
             || currentRevisionsFileSize > lastRevisionsFileSize) {
 
+          // TXN-205: retire the current generation only once its successor is mapped. A generation that
+          // is retired and still current would be retired, and released, a second time.
+          final ArenaGeneration mapped =
+              mapGeneration(dataFilePath, currentDataFileSize, revisionsOffsetFilePath, currentRevisionsFileSize);
+
           // Move old generation to oldGenerations list (don't close it yet - readers may still use it)
           if (currentGeneration != null) {
             currentGeneration.markAsOld();
             oldGenerations.add(currentGeneration);
           }
 
-          // Create new shared-access arena and generation (strategy-dependent, see SharedArenas).
-          final Arena newArena = SharedArenas.newSharedArena();
-          final MemorySegment dataSegment;
-          final MemorySegment revisionsSegment;
-
-          try (final var dataFileChannel = FileChannel.open(dataFilePath);
-              final var revisionsOffsetFileChannel = FileChannel.open(revisionsOffsetFilePath)) {
-            dataSegment = dataFileChannel.map(FileChannel.MapMode.READ_ONLY, 0, currentDataFileSize, newArena);
-            revisionsSegment =
-                revisionsOffsetFileChannel.map(FileChannel.MapMode.READ_ONLY, 0, currentRevisionsFileSize, newArena);
-          }
-
-          currentGeneration = new ArenaGeneration(newArena, dataSegment, revisionsSegment);
+          currentGeneration = mapped;
           lastDataFileSize = currentDataFileSize;
           lastRevisionsFileSize = currentRevisionsFileSize;
         }
@@ -347,6 +340,21 @@ public final class MMStorage implements IOStorage {
       if (sempahoreAcquired) {
         semaphore.release();
       }
+    }
+  }
+
+  /** Map both files into a new shared-access arena, which is released again if either fails. */
+  private static ArenaGeneration mapGeneration(final Path dataFile, final long dataFileSize, final Path revisionsFile,
+      final long revisionsFileSize) throws IOException {
+    // Strategy-dependent, see SharedArenas.
+    final Arena arena = SharedArenas.newSharedArena();
+    try (final var dataFileChannel = FileChannel.open(dataFile);
+        final var revisionsFileChannel = FileChannel.open(revisionsFile)) {
+      return new ArenaGeneration(arena, dataFileChannel.map(FileChannel.MapMode.READ_ONLY, 0, dataFileSize, arena),
+          revisionsFileChannel.map(FileChannel.MapMode.READ_ONLY, 0, revisionsFileSize, arena));
+    } catch (final IOException | RuntimeException | Error failure) {
+      SharedArenas.close(arena);
+      throw failure;
     }
   }
 
