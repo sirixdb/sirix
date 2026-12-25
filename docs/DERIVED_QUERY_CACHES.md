@@ -349,10 +349,12 @@ answers with the cache disabled, tiny and roomy, and a concurrent reader joining
 packing). `SirixVectorizedExecutorLifecycleTest` pins the rule that every top-level call opens a
 residency scope. `HOTGatherPublicationTest` races first readers of shared HOT pages: the gather
 state is computed into final fields by the page constructors, one construction per deserialized
-page and none per copy or lookup. Run the full **Work budgets** block in
-[VERIFICATION.md](VERIFICATION.md) after changing admission or read paths. Timing and memory
-acceptance additionally require paired native+PGO runs; unit tests assert work and exact answers,
-never elapsed time.
+page and none per copy or lookup, and none at all on a processor without 256-bit vectors, where the
+page gathers without a shuffle
+([CONV-310](../spec/CONV-conventions.md#conv-310--kernels-with-a-pinned-vector-width)).
+Run the full **Work budgets** block in [VERIFICATION.md](VERIFICATION.md) after changing admission
+or read paths. Timing and memory acceptance additionally require paired native+PGO runs; unit tests
+assert work and exact answers, never elapsed time.
 
 The two cache fixtures carry the `native-image` tag and run in `:sirix-query:nativeSmokeTest`.
 `META-INF/native-image/io.sirix/derived-cache/reachability-metadata.json` registers the Caffeine
