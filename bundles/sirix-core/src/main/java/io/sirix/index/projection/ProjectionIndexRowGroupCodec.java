@@ -1155,23 +1155,38 @@ final class ProjectionIndexRowGroupCodec {
    * assume nothing about the array's prior contents.
    */
   static void decodeForBitPackedColumnInto(final Cursor in, final int rowCount, final long[] out) {
+    in.pos = decodeForBitPackedColumnInto(in.buf, in.pos, rowCount, out);
+  }
+
+  /**
+   * {@link #decodeForBitPackedColumnInto(Cursor, int, long[])} from position {@code pos}. A read of a
+   * segment calls this one: a cursor that it passed on would be an object for each segment whenever
+   * the JIT does not inline the decoder.
+   *
+   * @return the position behind the lane
+   */
+  static int decodeForBitPackedColumnInto(final byte[] src, final int pos, final int rowCount, final long[] out) {
     if (out.length != rowCount) {
       throw new IllegalArgumentException("values array of " + out.length + " for rowCount " + rowCount);
     }
-    final long base = in.readLong();
-    final int width = in.readByte() & 0xFF;
+    final long base = getLongLE(src, pos);
+    final int width = src[pos + Long.BYTES] & 0xFF;
+    final int body = pos + Long.BYTES + 1;
     if (width == 0) {
       Arrays.fill(out, 0, rowCount, base);
-    } else if (width <= 56 || width == Long.SIZE) {
-      ProjectionIntegerForms.requireBytes(in.buf, in.pos, ProjectionIntegerForms.runBytes(rowCount, width));
-      unpackInto(in, rowCount, width, base, out, 0);
-    } else if (width == ProjectionAlpEncoding.WIDTH_ESCAPE_ALP) {
-      ProjectionAlpEncoding.decodeInto(in, rowCount, out);
-    } else if (ProjectionIntegerForms.isForm(width)) {
-      in.pos = ProjectionIntegerForms.decodeInto(in.buf, in.pos, width, base, rowCount, out);
-    } else {
-      throw new IllegalStateException("Unassigned selector " + width + " of a numeric lane");
+      return body;
     }
+    if (width <= 56 || width == Long.SIZE) {
+      ProjectionIntegerForms.requireBytes(src, body, ProjectionIntegerForms.runBytes(rowCount, width));
+      return unpackInto(src, body, rowCount, width, base, out, 0);
+    }
+    if (width == ProjectionAlpEncoding.WIDTH_ESCAPE_ALP) {
+      return ProjectionAlpEncoding.decodeInto(src, body, rowCount, out);
+    }
+    if (ProjectionIntegerForms.isForm(width)) {
+      return ProjectionIntegerForms.decodeInto(src, body, width, base, rowCount, out);
+    }
+    throw new IllegalStateException("Unassigned selector " + width + " of a numeric lane");
   }
 
   /**
@@ -1180,31 +1195,42 @@ final class ProjectionIndexRowGroupCodec {
    */
   static void decodeForBitPackedColumnInto(final Cursor in, final int rowCount, final MemorySegment out,
       final long outBase) {
-    final long base = in.readLong();
-    final int width = in.readByte() & 0xFF;
-    if (width == 0) {
-      fill(out, outBase, rowCount, base);
-    } else if (width <= 56 || width == Long.SIZE) {
-      ProjectionIntegerForms.requireBytes(in.buf, in.pos, ProjectionIntegerForms.runBytes(rowCount, width));
-      in.pos = unpackInto(in.buf, in.pos, rowCount, width, base, out, outBase);
-    } else if (width == ProjectionAlpEncoding.WIDTH_ESCAPE_ALP) {
-      ProjectionAlpEncoding.decodeInto(in, rowCount, out, outBase);
-    } else if (ProjectionIntegerForms.isForm(width)) {
-      in.pos = ProjectionIntegerForms.decodeInto(in.buf, in.pos, width, base, rowCount, out, outBase);
-    } else {
-      throw new IllegalStateException("Unassigned selector " + width + " of a numeric lane");
-    }
+    in.pos = decodeForBitPackedColumnInto(in.buf, in.pos, rowCount, out, outBase);
   }
 
-  /** {@link #decodePlainForBitPackedInto(Cursor, int, long[])} into a segment at {@code outBase}. */
-  static void decodePlainForBitPackedInto(final Cursor in, final int rowCount, final MemorySegment out,
+  /**
+   * {@link #decodeForBitPackedColumnInto(byte[], int, int, long[])} into a segment at
+   * {@code outBase}.
+   */
+  static int decodeForBitPackedColumnInto(final byte[] src, final int pos, final int rowCount, final MemorySegment out,
       final long outBase) {
-    final long base = in.readLong();
-    final int width = in.readByte() & 0xFF;
-    if (width > 64) {
-      throw new IllegalStateException("Corrupt nested numeric-encoding escape " + width);
+    final long base = getLongLE(src, pos);
+    final int width = src[pos + Long.BYTES] & 0xFF;
+    final int body = pos + Long.BYTES + 1;
+    if (width == 0) {
+      fill(out, outBase, rowCount, base);
+      return body;
     }
-    in.pos = unpackInto(in.buf, in.pos, rowCount, width, base, out, outBase);
+    if (width <= 56 || width == Long.SIZE) {
+      ProjectionIntegerForms.requireBytes(src, body, ProjectionIntegerForms.runBytes(rowCount, width));
+      return unpackInto(src, body, rowCount, width, base, out, outBase);
+    }
+    if (width == ProjectionAlpEncoding.WIDTH_ESCAPE_ALP) {
+      return ProjectionAlpEncoding.decodeInto(src, body, rowCount, out, outBase);
+    }
+    if (ProjectionIntegerForms.isForm(width)) {
+      return ProjectionIntegerForms.decodeInto(src, body, width, base, rowCount, out, outBase);
+    }
+    throw new IllegalStateException("Unassigned selector " + width + " of a numeric lane");
+  }
+
+  /**
+   * {@link #decodePlainForBitPackedInto(byte[], int, int, long[])} into a segment at {@code outBase}.
+   */
+  static int decodePlainForBitPackedInto(final byte[] src, final int pos, final int rowCount, final MemorySegment out,
+      final long outBase) {
+    final long base = getLongLE(src, pos);
+    return unpackInto(src, pos + Long.BYTES + 1, rowCount, plainWidth(src, pos), base, out, outBase);
   }
 
   private static void fill(final MemorySegment out, final long outBase, final int count, final long cell) {
@@ -1291,22 +1317,21 @@ final class ProjectionIndexRowGroupCodec {
 
   /**
    * Plain-FOR decode with NO escape handling — ALP's digits stream decoder (an escape byte inside an
-   * ALP payload is corruption, not nesting).
+   * ALP payload is corruption, not nesting) into a caller-owned array of length {@code rowCount}.
+   *
+   * @return the position behind the lane
    */
-  static long[] decodePlainForBitPacked(final Cursor in, final int rowCount) {
-    final long[] values = new long[rowCount];
-    decodePlainForBitPackedInto(in, rowCount, values);
-    return values;
+  static int decodePlainForBitPackedInto(final byte[] src, final int pos, final int rowCount, final long[] out) {
+    final long base = getLongLE(src, pos);
+    return unpackInto(src, pos + Long.BYTES + 1, rowCount, plainWidth(src, pos), base, out, 0);
   }
 
-  /** {@link #decodePlainForBitPacked} into a caller-owned array of length {@code rowCount}. */
-  static void decodePlainForBitPackedInto(final Cursor in, final int rowCount, final long[] out) {
-    final long base = in.readLong();
-    final int width = in.readByte() & 0xFF;
+  private static int plainWidth(final byte[] src, final int pos) {
+    final int width = src[pos + Long.BYTES] & 0xFF;
     if (width > 64) {
       throw new IllegalStateException("Corrupt nested numeric-encoding escape " + width);
     }
-    unpackInto(in, rowCount, width, base, out, 0);
+    return width;
   }
 
   /** Boolean column body: packed words verbatim. */

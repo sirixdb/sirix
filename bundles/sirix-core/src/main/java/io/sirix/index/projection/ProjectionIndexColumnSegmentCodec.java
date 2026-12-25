@@ -1674,7 +1674,7 @@ public final class ProjectionIndexColumnSegmentCodec {
           ProjectionIndexRowGroupPage.COLUMN_KIND_STRING_GLOBAL, ProjectionIndexRowGroupPage.COLUMN_KIND_STRING_SEGMENT,
           ProjectionIndexRowGroupPage.COLUMN_KIND_TIMESTAMP, ProjectionIndexRowGroupPage.COLUMN_KIND_DATE -> {
         final long[] values = new long[rowCount];
-        ProjectionIndexRowGroupCodec.decodeForBitPackedColumnInto(body, rowCount, values);
+        ProjectionIndexRowGroupCodec.decodeForBitPackedColumnInto(body.buffer(), body.position(), rowCount, values);
         return new ProjectionColumnStore.ColumnSlice(rowCount, flags, min, max, presence, values, null, null, null,
             null);
       }
@@ -1760,7 +1760,7 @@ public final class ProjectionIndexColumnSegmentCodec {
     final long min = body.readLong();
     final long max = body.readLong();
     ProjectionIndexRowGroupCodec.decodePresenceInto(body, presence, presWords, rowCount);
-    ProjectionIndexRowGroupCodec.decodeForBitPackedColumnInto(body, rowCount, slab, laneBase);
+    ProjectionIndexRowGroupCodec.decodeForBitPackedColumnInto(body.buffer(), body.position(), rowCount, slab, laneBase);
     return new ProjectionColumnStore.ColumnSlice(rowCount, flags, min, max, presence,
         new NumericLane(slab, laneBase, rowCount));
   }

@@ -7,7 +7,6 @@ import io.sirix.budget.ZeroAllocationBudget;
 import io.sirix.budget.ZeroAllocationBudget.Lane;
 import io.sirix.index.projection.IntegerLaneModel.Column;
 import io.sirix.index.projection.IntegerLaneModel.Store;
-import io.sirix.index.projection.ProjectionIndexRowGroupCodec.Cursor;
 import io.sirix.index.projection.ProjectionIndexScan.ColumnPredicate;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.parallel.Isolated;
@@ -60,15 +59,13 @@ final class ProjectionIntegerFormsAllocationTest {
     assertEquals(form.selector, lane[8]);
     try (Arena arena = Arena.ofConfined()) {
       final MemorySegment slab = arena.allocate(8L * ROWS, 64);
-      // The cursor is the caller's; it is reused so that only the decoder's own work is measured.
-      final Cursor cursor = new Cursor(lane, 0);
       ZeroAllocationBudget.assertAllocatesNothing(Lane.NO_TOP_TIER, "decoding a " + form + " lane", 2_000, 3,
           (operations, plantedObjects) -> {
             long read = 0;
             for (int i = 0; i < operations; i++) {
-              cursor.skip(-cursor.position());
-              ProjectionIndexRowGroupCodec.decodeForBitPackedColumnInto(cursor, ROWS, slab, 0);
-              read++;
+              read += ProjectionIndexRowGroupCodec.decodeForBitPackedColumnInto(lane, 0, ROWS, slab, 0) == lane.length
+                  ? 1
+                  : 0;
               if (i < plantedObjects) {
                 ZeroAllocationBudget.plant();
               }

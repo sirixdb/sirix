@@ -1138,7 +1138,8 @@ alone, as it was written and read before this requirement.
   eight bytes are put together one by one, as on the JVM by default. Where one instruction loads them,
   as in a native image, a run into an array MUST load once per code. A sum, and a run decoded into a
   memory segment, MUST look for the end of the bytes only for the codes that end behind the last whole
-  word. A run that ends behind its segment MUST be refused before the first cell is written.
+  word. A run that ends behind its segment MUST be refused before the first cell is written. A decoder
+  of a lane MUST take the bytes and a position and MUST NOT need an object to give back the next one.
 - *Pruned row groups.* A scan that skips a row group by its bounds MUST read nothing else of its
   segment, and one that skips it by its presence nothing of its lane.
 - *Literals.* A filter over a dictionary MUST read the entries of a row group once, also for a range:

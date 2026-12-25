@@ -236,73 +236,71 @@ final class ProjectionAlpEncoding {
   }
 
   /**
-   * Decode the ALP payload (cursor positioned immediately AFTER the shared {@code base + width} head)
-   * back to transform-domain cells — the exact inverse of the wire form above. The digits stream
-   * decodes through the PLAIN FOR decoder (an escape byte inside it is corruption and rejects
-   * loudly).
+   * Decode the ALP payload, which starts immediately AFTER the shared {@code base + width} head at
+   * {@code pos}, back to transform-domain cells — the exact inverse of the wire form above. The
+   * digits stream decodes through the PLAIN FOR decoder (an escape byte inside it is corruption and
+   * rejects loudly).
+   *
+   * @param cells a caller-owned array of length {@code rowCount}; every cell is overwritten
+   * @return the position behind the payload
    */
-  static long[] decode(final ProjectionIndexRowGroupCodec.Cursor in, final int rowCount) {
-    final long[] cells = new long[rowCount];
-    decodeInto(in, rowCount, cells);
-    return cells;
-  }
-
-  /**
-   * {@link #decodeInto(ProjectionIndexRowGroupCodec.Cursor, int, long[])} into a segment at
-   * {@code outBase}.
-   */
-  static void decodeInto(final ProjectionIndexRowGroupCodec.Cursor in, final int rowCount, final MemorySegment out,
-      final long outBase) {
-    final int e = in.readByte() & 0xFF;
-    final int f = in.readByte() & 0xFF;
+  static int decodeInto(final byte[] src, final int pos, final int rowCount, final long[] cells) {
+    final int e = src[pos] & 0xFF;
+    final int f = src[pos + 1] & 0xFF;
     if (e > 18 || f > e) {
       throw new IllegalStateException("Corrupt ALP scale pair e=" + e + " f=" + f);
     }
-    final int exceptionCount = in.readInt();
+    final int exceptionCount = ProjectionIndexRowGroupCodec.getIntLE(src, pos + 2);
     if (exceptionCount < 0 || exceptionCount > rowCount) {
       throw new IllegalStateException("Corrupt ALP exception count " + exceptionCount + " for rowCount " + rowCount);
     }
-    ProjectionIndexRowGroupCodec.decodePlainForBitPackedInto(in, rowCount, out, outBase);
-    final double expF = EXP10[f];
-    final double expE = EXP10[e];
-    for (int i = 0; i < rowCount; i++) {
-      final long at = outBase + ((long) i << 3);
-      SegmentAccess.putLong(out, at, ProjectionDoubleEncoding.encode(SegmentAccess.getLong(out, at) * expF / expE));
-    }
-    for (int i = 0; i < exceptionCount; i++) {
-      final int row = in.readInt();
-      if (row < 0 || row >= rowCount) {
-        throw new IllegalStateException("Corrupt ALP exception row " + row);
-      }
-      SegmentAccess.putLong(out, outBase + ((long) row << 3), in.readLong());
-    }
-  }
-
-  /**
-   * {@link #decode} into a caller-owned array of length {@code rowCount}; every cell is overwritten.
-   */
-  static void decodeInto(final ProjectionIndexRowGroupCodec.Cursor in, final int rowCount, final long[] cells) {
-    final int e = in.readByte() & 0xFF;
-    final int f = in.readByte() & 0xFF;
-    if (e > 18 || f > e) {
-      throw new IllegalStateException("Corrupt ALP scale pair e=" + e + " f=" + f);
-    }
-    final int exceptionCount = in.readInt();
-    if (exceptionCount < 0 || exceptionCount > rowCount) {
-      throw new IllegalStateException("Corrupt ALP exception count " + exceptionCount + " for rowCount " + rowCount);
-    }
-    ProjectionIndexRowGroupCodec.decodePlainForBitPackedInto(in, rowCount, cells);
+    int at = ProjectionIndexRowGroupCodec.decodePlainForBitPackedInto(src, pos + 2 + Integer.BYTES, rowCount, cells);
     final double expF = EXP10[f];
     final double expE = EXP10[e];
     for (int i = 0; i < rowCount; i++) {
       cells[i] = ProjectionDoubleEncoding.encode(cells[i] * expF / expE);
     }
     for (int i = 0; i < exceptionCount; i++) {
-      final int row = in.readInt();
+      final int row = ProjectionIndexRowGroupCodec.getIntLE(src, at);
       if (row < 0 || row >= rowCount) {
         throw new IllegalStateException("Corrupt ALP exception row " + row);
       }
-      cells[row] = in.readLong();
+      final long cell = ProjectionIndexRowGroupCodec.getLongLE(src, at + Integer.BYTES);
+      cells[row] = cell;
+      at += Integer.BYTES + Long.BYTES;
     }
+    return at;
+  }
+
+  /** {@link #decodeInto(byte[], int, int, long[])} into a segment at {@code outBase}. */
+  static int decodeInto(final byte[] src, final int pos, final int rowCount, final MemorySegment out,
+      final long outBase) {
+    final int e = src[pos] & 0xFF;
+    final int f = src[pos + 1] & 0xFF;
+    if (e > 18 || f > e) {
+      throw new IllegalStateException("Corrupt ALP scale pair e=" + e + " f=" + f);
+    }
+    final int exceptionCount = ProjectionIndexRowGroupCodec.getIntLE(src, pos + 2);
+    if (exceptionCount < 0 || exceptionCount > rowCount) {
+      throw new IllegalStateException("Corrupt ALP exception count " + exceptionCount + " for rowCount " + rowCount);
+    }
+    int at =
+        ProjectionIndexRowGroupCodec.decodePlainForBitPackedInto(src, pos + 2 + Integer.BYTES, rowCount, out, outBase);
+    final double expF = EXP10[f];
+    final double expE = EXP10[e];
+    for (int i = 0; i < rowCount; i++) {
+      final long to = outBase + ((long) i << 3);
+      SegmentAccess.putLong(out, to, ProjectionDoubleEncoding.encode(SegmentAccess.getLong(out, to) * expF / expE));
+    }
+    for (int i = 0; i < exceptionCount; i++) {
+      final int row = ProjectionIndexRowGroupCodec.getIntLE(src, at);
+      if (row < 0 || row >= rowCount) {
+        throw new IllegalStateException("Corrupt ALP exception row " + row);
+      }
+      final long cell = ProjectionIndexRowGroupCodec.getLongLE(src, at + Integer.BYTES);
+      SegmentAccess.putLong(out, outBase + ((long) row << 3), cell);
+      at += Integer.BYTES + Long.BYTES;
+    }
+    return at;
   }
 }
