@@ -215,7 +215,7 @@ public final class TemporalAggregateStorage extends AbstractHOTIndexWriter<byte[
                                                                                       .unsigned(base)
                                                                                       .octet(width);
       final BitUnpackSimd.Appender packed = out.packed();
-      if (width + TIER_BITS <= Long.SIZE) {
+      if (width + TIER_BITS < Long.SIZE + 1) {
         for (int index = 0; index < parts.length; index++) {
           packed.append(parts[index] - base | (long) tiers[index] << width, width + TIER_BITS);
         }
@@ -254,8 +254,9 @@ public final class TemporalAggregateStorage extends AbstractHOTIndexWriter<byte[
       final long mask = (1L << width) - 1;
       final int step = width + TIER_BITS;
       long position = (long) at << 3;
-      if (step <= Long.SIZE - 7 && value.length >= Long.BYTES) {
-        // Eight bytes hold such a field wherever it starts. For the last ones they end with the head.
+      if (step < Long.SIZE - 6 && value.length > Long.BYTES - 1) {
+        // Eight bytes hold such a field, of up to 57 bits, wherever it starts. For the last ones they end
+        // with the head.
         final int last = value.length - Long.BYTES;
         for (int index = 0; index < count; index++, position += step) {
           final int from = Math.min((int) (position >>> 3), last);

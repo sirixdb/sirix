@@ -1162,7 +1162,7 @@ public final class TemporalAggregateParts {
       final long low = data[offset + 1];
       final long baseLow = bases[offset];
       final int width = widths[2 * lane + 1] & 0xFF;
-      if (width <= Long.SIZE) {
+      if (width < Long.SIZE + 1) {
         packed.append(low - baseLow, width);
       } else {
         packed.append(low - baseLow, Long.SIZE)
@@ -1639,8 +1639,8 @@ public final class TemporalAggregateParts {
       int from = 0;
       int to = endpointCount;
       final long lastStart = endpointsStart + (endpointCount - 1L) * coordinateWidth;
-      if (lastStart >= STRIDE_BITS) {
-        final int last = (int) (lastStart / STRIDE_BITS);
+      if (lastStart > STRIDE_BITS) {
+        final int last = (int) ((lastStart - 1) / STRIDE_BITS);
         final int chunk = chunkThrough(target, last);
         from = chunk == 0
             ? 0
@@ -1669,9 +1669,12 @@ public final class TemporalAggregateParts {
       return low;
     }
 
-    /** The first endpoint that starts in a chunk after the one where the table starts. */
+    /**
+     * The first endpoint after the start of a later chunk. One that starts with the chunk is whole in
+     * the chunk before, too, and is counted there.
+     */
     private int firstEndpoint(final int chunk) {
-      return (int) ((chunk * STRIDE_BITS - endpointsStart + coordinateWidth - 1) / coordinateWidth);
+      return (int) ((chunk * STRIDE_BITS - endpointsStart) / coordinateWidth) + 1;
     }
 
     private void addSums(final int row, final Sums target) {

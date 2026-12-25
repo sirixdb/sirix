@@ -42,7 +42,7 @@ final class TemporalAggregatePacking {
     if (first < 128) {
       return first;
     }
-    if (offset <= bytes.length - Long.BYTES) {
+    if (offset < bytes.length - Long.BYTES + 1) {
       final long word = BitUnpackSimd.decodeAt(bytes, (long) offset << 3, Long.SIZE);
       final long ends = ~word & CONTINUATIONS;
       if (ends != 0) {
@@ -57,9 +57,8 @@ final class TemporalAggregatePacking {
    * bits are moved together. Every point read decodes several such numbers for each part it opens.
    */
   private static long joined(final long word, final long ends) {
-    final long last = ends & -ends;
-    // The last byte has the lowest end mark. In the shortest form it is not zero.
-    if ((word & last - (last >>> 7)) == 0) {
+    // The word ends with the byte of the lowest end mark. In the shortest form that byte is not zero.
+    if ((word & ends - (ends >>> 7)) == 0) {
       throw new IllegalStateException(NOT_SHORTEST);
     }
     long value = word & ~CONTINUATIONS;
