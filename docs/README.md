@@ -35,6 +35,7 @@ here, so the index stays a complete map of the directory. A new document needs a
 | [operations.md](operations.md) | Guide | Running SirixDB in production: configuration, memory/JVM tuning, supported environments, and deployment guidance. |
 | [API_COMPATIBILITY.md](API_COMPATIBILITY.md) | Reference | The current REST surface and the caveats it carries, next to the 1.0 baseline that the REST specification owns. |
 | [BACKUP.md](BACKUP.md) | Guide | Backing up and restoring resources: which files to copy, what a copy taken while no writer runs preserves, and what it cannot. |
+| [EXPORT_IMPORT.md](EXPORT_IMPORT.md) | Guide | Moving a JSON history between installations as text: the `export` and `import` commands and their Java API, damage, reading the file without SirixDB, and what is not covered. |
 | [BULK_IMPORT.md](BULK_IMPORT.md) | Guide | The sequential and parallel bulk JSON loaders: API, the configurations they refuse, which index families they maintain in the load's single pass, verification guarantees, tuning knobs, and measured numbers. |
 | [ERASURE_PREPARATION.md](ERASURE_PREPARATION.md) | Guide | How to create a resource that a later erasure feature can work on, why node hashes are off by default, what a resource that keeps them remembers about deleted values, and what erasure still needs. |
 | [NATIVE_IMAGE.md](NATIVE_IMAGE.md) | Guide | The GraalVM toolchain, native benchmark executable and libsirix shared library, with build modes and native-versus-JVM measurements. |

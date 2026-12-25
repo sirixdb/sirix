@@ -16,4 +16,13 @@ public interface InternalNodeTrx<N extends NodeTrx> extends NodeTrx {
   void runStorageMaintenance(Runnable maintenance);
 
   N setBulkInsertion(boolean bulkInsertion);
+
+  /**
+   * Commit an imported revision as its source was committed (FMT-603): with that timestamp, author
+   * and message, whoever runs the import and whether or not the resource lets callers supply
+   * timestamps.
+   *
+   * @param commit how the source committed the revision
+   */
+  void commitImported(ImportedCommit commit);
 }

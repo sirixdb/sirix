@@ -225,6 +225,17 @@ public final class CASPage extends AbstractForwardingPage implements IndexRootPa
     return newKey;
   }
 
+  /**
+   * Give the tree of an index up, so that its number can name a new one. Only an import needs it: a
+   * revert freed the number in the history it replays (FMT-604).
+   *
+   * @param index the number of an index that is initialized
+   */
+  public void releaseIndex(final int index) {
+    setOrCreateReference(index, new PageReference());
+    maxHotPageKeys.remove(index);
+  }
+
   private boolean isIndexInitializedUnchecked(final int index) {
     if (maxHotPageKeys.containsKey(index)) {
       return true;

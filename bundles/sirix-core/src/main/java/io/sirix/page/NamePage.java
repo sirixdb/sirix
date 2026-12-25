@@ -1180,6 +1180,17 @@ public final class NamePage extends AbstractForwardingPage implements IndexRootP
     return secondaryNameIndexInitialized(index);
   }
 
+  /**
+   * Give the tree of a secondary NAME index up, so that its number can name a new one. Only an import
+   * needs it: a revert freed the number in the history it replays (FMT-604).
+   *
+   * @param index the number of an index that is initialized
+   */
+  public void releaseSecondaryNameIndex(final int index) {
+    setOrCreateReference(index, new PageReference());
+    maxHotPageKeys.remove(index);
+  }
+
   private boolean secondaryNameIndexInitialized(final int index) {
     if (maxHotPageKeys.containsKey(index)) {
       return true;

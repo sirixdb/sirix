@@ -2,6 +2,14 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [FMT-601](FMT-disk-format.md#fmt-601--exported-form-of-a-history) to
+  [FMT-605](FMT-disk-format.md#fmt-605--export-and-import-on-the-command-line) and amend
+  [FMT-402](FMT-disk-format.md#fmt-402--history-preserving-export-and-import): the exported form of a
+  history (JSON lines, a full first revision and the changed nodes of every later one, running
+  SHA-256 checks), what an export covers and refuses, what an import guarantees, what it carries,
+  rebuilds and leaves out, and the commands `export` and `import`. JSON resources are covered; XML
+  resources and the adjustment of tied timestamps stay open in FMT-402.
+
 - Add [CONV-310](CONV-conventions.md#conv-310--kernels-with-a-pinned-vector-width). A kernel written
   for a fixed vector width runs it only where the processor has that width. Elsewhere it takes a form
   that allocates nothing and returns the same result.

@@ -1,5 +1,6 @@
 package io.sirix.api;
 
+import io.sirix.access.User;
 import io.sirix.cache.PageContainer;
 import io.sirix.cache.PageGuard;
 import io.sirix.cache.TransactionIntentLog;
@@ -365,6 +366,17 @@ public interface StorageEngineWriter extends StorageEngineReader {
    * @throws NullPointerException if {@code kind} is {@code null}
    */
   int keyForName(String name, NodeKind kind);
+
+  /**
+   * Take the author and message of the next commit from an imported one instead of from the session
+   * and the committer (FMT-603). The commit itself checks whether this writer can still commit.
+   *
+   * @param author the author the source recorded, or {@code null} if it recorded none
+   * @param message the message the source recorded, or {@code null} if it recorded none
+   */
+  default void adoptCommitCredentials(final @Nullable User author, final @Nullable String message) {
+    throw new UnsupportedOperationException("imported commits are not supported by this writer");
+  }
 
   /**
    * Commit the transaction, that is persist changes if any and create a new revision.

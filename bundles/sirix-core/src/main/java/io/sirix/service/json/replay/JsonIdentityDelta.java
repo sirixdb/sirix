@@ -38,6 +38,28 @@ public final class JsonIdentityDelta {
     this.deletes = LongSets.unmodifiable(new LongOpenHashSet(deletes));
   }
 
+  /**
+   * Collects the node changes of a revision that comes from outside the store (FMT-603).
+   *
+   * @param manifest the epoch the revision continues
+   * @param revision the revision, after its path changes were read
+   * @return the changes of the revision
+   */
+  public static JsonIdentityDelta read(final JsonReplayManifest manifest, final JsonRevisionStream revision) {
+    Objects.requireNonNull(revision);
+    final var puts = new Long2ObjectOpenHashMap<JsonReplayRecord>();
+    final var deletes = new LongOpenHashSet();
+    while (revision.nextNode()) {
+      final JsonReplayRecord record = revision.node();
+      if (record == null) {
+        deletes.add(revision.key());
+      } else {
+        puts.put(record.key(), record);
+      }
+    }
+    return new JsonIdentityDelta(manifest, puts, deletes);
+  }
+
   public JsonReplayManifest manifest() {
     return manifest;
   }

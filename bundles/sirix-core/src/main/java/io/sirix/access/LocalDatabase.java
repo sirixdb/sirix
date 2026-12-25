@@ -14,6 +14,8 @@ import com.google.crypto.tink.TinkJsonProtoKeysetFormat;
 import com.google.crypto.tink.streamingaead.PredefinedStreamingAeadParameters;
 import io.sirix.access.trx.node.AbstractResourceSession;
 import io.sirix.access.trx.node.AfterCommitState;
+import io.sirix.access.trx.node.ImportedCommit;
+import io.sirix.access.trx.node.InternalNodeTrx;
 import io.sirix.api.Database;
 import io.sirix.api.NodeCursor;
 import io.sirix.api.NodeReadOnlyTrx;
@@ -489,13 +491,21 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
 
   boolean createResource(final ResourceConfiguration resourceConfig,
       final @Nullable ResourceStore<? extends ResourceSession<? extends NodeReadOnlyTrx, ? extends NodeTrx>> userStore) {
+    return createResource(resourceConfig, userStore, null);
+  }
+
+  /** Creates a resource whose revision 0 is committed as {@code bootstrap} says, if it is given. */
+  boolean createResource(final ResourceConfiguration resourceConfig,
+      final @Nullable ResourceStore<? extends ResourceSession<? extends NodeReadOnlyTrx, ? extends NodeTrx>> userStore,
+      final @Nullable ImportedCommit bootstrap) {
     try (var retirement = notifications.retire()) {
-      return createResourceQuiescent(resourceConfig, userStore);
+      return createResourceQuiescent(resourceConfig, userStore, bootstrap);
     }
   }
 
   private synchronized boolean createResourceQuiescent(final ResourceConfiguration resourceConfig,
-      final @Nullable ResourceStore<? extends ResourceSession<? extends NodeReadOnlyTrx, ? extends NodeTrx>> userStore) {
+      final @Nullable ResourceStore<? extends ResourceSession<? extends NodeReadOnlyTrx, ? extends NodeTrx>> userStore,
+      final @Nullable ImportedCommit bootstrap) {
     assertAcceptingResources();
     ensureInMemoryLeftoversRetired();
     ResourceAccessScope.checkResource(dbConfig.getDatabaseFile(), requireNonNull(resourceConfig).getName(), true);
@@ -538,7 +548,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
         // The settings and folder names must be durable before revision 0 commits into the resource;
         // the resource's own name becomes durable last, once it is complete (TXN-616).
         DurableFiles.syncDirectory(path);
-        returnVal = bootstrapResource(resourceConfig, userStore);
+        returnVal = bootstrapResource(resourceConfig, userStore, bootstrap);
         if (returnVal) {
           DurableFiles.syncDirectory(path.toAbsolutePath().getParent());
         }
@@ -642,14 +652,17 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
   }
 
   private boolean bootstrapResource(final ResourceConfiguration resConfig,
-      final @Nullable ResourceStore<? extends ResourceSession<? extends NodeReadOnlyTrx, ? extends NodeTrx>> userStore) {
+      final @Nullable ResourceStore<? extends ResourceSession<? extends NodeReadOnlyTrx, ? extends NodeTrx>> userStore,
+      final @Nullable ImportedCommit bootstrap) {
     final String resourceName = resConfig.getResource().getFileName().toString();
     try (final ResourceSession<? extends NodeReadOnlyTrx, ? extends NodeTrx> resourceTrxManager = userStore == null
         ? beginResourceSession(resourceName)
         : beginUserResourceSession(resourceName, userStore).session();
         final NodeTrx wtx = resourceTrxManager.beginNodeTrx(AfterCommitState.CLOSE)) {
       final var useCustomCommitTimestamps = resConfig.customCommitTimestamps();
-      if (useCustomCommitTimestamps) {
+      if (bootstrap != null) {
+        ((InternalNodeTrx<?>) wtx).commitImported(bootstrap);
+      } else if (useCustomCommitTimestamps) {
         wtx.commit(null, Instant.EPOCH);
       } else {
         wtx.commit();

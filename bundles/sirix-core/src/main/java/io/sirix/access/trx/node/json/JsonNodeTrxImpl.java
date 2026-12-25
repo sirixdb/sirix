@@ -34,6 +34,7 @@ import io.sirix.access.trx.node.AbstractNodeHashing;
 import io.sirix.access.trx.node.AbstractNodeReadOnlyTrx;
 import io.sirix.access.trx.node.AbstractNodeTrxImpl;
 import io.sirix.access.trx.node.AfterCommitState;
+import io.sirix.access.trx.node.ImportedCommit;
 import io.sirix.access.trx.node.IndexController;
 import io.sirix.access.trx.node.InternalResourceSession;
 import io.sirix.access.trx.node.RecordToRevisionsIndex;
@@ -115,13 +116,19 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.Objects;
 import java.util.function.BiConsumer;
 import io.sirix.service.json.replay.JsonIdentityDelta;
 import io.sirix.service.json.replay.JsonReplayPaths;
-import io.sirix.service.json.replay.JsonReplayHistory;
+import io.sirix.service.json.replay.JsonDetachedSideState;
+import io.sirix.service.json.replay.JsonReplayManifest;
+import io.sirix.service.json.replay.JsonReplayRecord;
+import io.sirix.service.json.replay.JsonReplaySideState;
+import io.sirix.service.json.replay.JsonRevisionStream;
+import io.sirix.service.json.replay.JsonSourceSideState;
 import io.sirix.index.projection.ProjectionIndexChangeListener;
 import io.sirix.index.path.summary.PathNode;
 import io.sirix.index.interval.json.JsonValidTimeIndexListener;
@@ -4729,9 +4736,136 @@ final class JsonNodeTrxImpl extends
     final Set<IndexDef> initialDefinitions = manifest.baseRevision() == 0
         ? Set.copyOf(indexController.getIndexes().getIndexDefs())
         : Set.of();
+    installRevision(delta, new JsonSourceSideState(source, manifest), initialDefinitions, null);
+    replaySourceResource = manifest.sourceResource();
+    replaySourceIdentity = manifest.sourceIdentity();
+    replaySourceRevision = manifest.targetRevision();
+    replayDestinationRevision = manifest.destinationRevision();
+  }
+
+  @Override
+  public void importRevision(final JsonRevisionStream revision) {
+    requireNonNull(revision);
+    runLocked(() -> {
+      requireCleanImportEpoch();
+      if (revision.revision() != getRevisionNumber()) {
+        throw new IllegalArgumentException(
+            "Revision " + revision.revision() + " is not the next one, which is " + getRevisionNumber());
+      }
+      if (getMaxNodeKey() == 0) {
+        loadRevision(revision);
+        return;
+      }
+      final List<IndexDef> definitions = revision.definitions();
+      final var side = new JsonDetachedSideState(revision, storageEngineWriter);
+      final var delta = JsonIdentityDelta.read(detachedManifest(revision), revision);
+      requireSameKinds(delta);
+      installRevision(delta, side, Set.of(), new ImportedState(revision.commit(), definitions == null
+          ? List.copyOf(indexController.getIndexes().getIndexDefs())
+          : definitions));
+    });
+  }
+
+  /** What a revision from outside the store says beside its nodes, paths and node histories. */
+  private record ImportedState(ImportedCommit commit, List<IndexDef> definitions) {
+  }
+
+  /** No operation gives a node another kind, so a comparison of revisions does not expect it. */
+  private void requireSameKinds(final JsonIdentityDelta delta) {
+    for (final var target : delta.puts().values()) {
+      if (moveTo(target.key()) && getKind() != target.kind()) {
+        throw new IllegalStateException("Node " + target.key() + " is of another kind than before");
+      }
+    }
+  }
+
+  /** The epoch of a revision from outside the store: its own revision numbers stay. */
+  private JsonReplayManifest detachedManifest(final JsonRevisionStream revision) {
+    final var config = resourceSession.getResourceConfig();
+    return new JsonReplayManifest(JsonReplayManifest.VERSION, config.getResource(), config.resourceUuid,
+        revision.revision() - 1, revision.revision(), revision.revision(), getMaxNodeKey(), revision.maxNodeKey(),
+        config.areDeweyIDsStored, config.hashType);
+  }
+
+  /**
+   * Load the first content of the empty document. The nodes arrive with all their links, so each one
+   * is written once and forgotten; storage epochs write full pages out in between. The tree is
+   * checked, and the path statistics and indexes are built, from the stored nodes.
+   */
+  private void loadRevision(final JsonRevisionStream revision) {
+    suppressUpdateDiffs = true;
+    final var controller = (JsonIndexController) indexController;
+    final List<IndexDef> stated = revision.definitions();
+    final List<IndexDef> definitions = stated == null
+        ? List.copyOf(controller.getIndexes().getIndexDefs())
+        : stated;
+    final Set<IndexDef> missing = controller.dropForImport(definitions, true, this);
+    final var side = new JsonDetachedSideState(revision, storageEngineWriter);
+    importPaths(side);
+    final JsonReplayManifest manifest = detachedManifest(revision);
+    storageEngineWriter.getActualRevisionRootPage().setMaxNodeKeyInDocumentIndex(revision.maxNodeKey());
+    long nodes = 1;
+    while (revision.nextNode()) {
+      final JsonReplayRecord record = revision.node();
+      if (record == null || record.key() > revision.maxNodeKey()) {
+        throw new IllegalStateException("Node " + revision.key() + " does not exist");
+      }
+      requirePath(record);
+      final String name = record.name();
+      if (name != null) {
+        storageEngineWriter.getNamePage(storageEngineWriter.getActualRevisionRootPage())
+                           .importJsonName(record.nameKey(), name, storageEngineWriter);
+      }
+      final StructNode node = JsonReplayNodeFactory.stage(record, manifest, hashFunction);
+      JsonReplayNodeFactory.link(node, record);
+      storageEngineWriter.persistRecord(node, IndexType.DOCUMENT, -1);
+      if (record.key() != 0) {
+        nodes++;
+      }
+      bulkAccountMutations(1);
+    }
+    while (revision.nextHistory()) {
+      JsonDetachedSideState.importHistoryEntry(storageEngineWriter, revision);
+      bulkAccountMutations(1);
+    }
+    final boolean statistics = pathSummaryWriter != null && pathSummaryWriter.isPathStatisticsEnabled();
+    JsonImportedTree.check(this, nodes, () -> {
+      if (statistics) {
+        transferPathStatForRecord(nodeReadOnlyTrx.getNode(), true);
+      }
+    });
+    moveToDocumentRoot();
+    controller.buildForImport(missing, definitions, this);
+    moveToDocumentRoot();
+    commitImported(revision.commit());
+  }
+
+  private JsonReplayPaths.Changes importPaths(final JsonReplaySideState side) {
+    final var importedPaths = side.importPaths(storageEngineWriter);
+    if (pathSummaryWriter != null) {
+      pathSummaryWriter.getPathSummary().applyImportedChanges(importedPaths.records(), importedPaths.logicalRoots());
+    }
+    return importedPaths;
+  }
+
+  private void requirePath(final JsonReplayRecord record) {
+    if (record.pathKey() > 0
+        && (pathSummaryWriter == null || !pathSummaryWriter.getPathSummary().moveTo(record.pathKey()))) {
+      throw new IllegalStateException(
+          "Node " + record.key() + " names path " + record.pathKey() + ", which does not exist");
+    }
+  }
+
+  private void installRevision(final JsonIdentityDelta delta, final JsonReplaySideState side,
+      final Set<IndexDef> initialDefinitions, final @Nullable ImportedState imported) {
+    final var manifest = delta.manifest();
     beginCompoundOperation();
     try {
       checkAccessAndCommit();
+      final var controller = (JsonIndexController) indexController;
+      final Set<IndexDef> missing = imported == null
+          ? initialDefinitions
+          : controller.dropForImport(imported.definitions(), false, this);
       if (!initialDefinitions.isEmpty()) {
         // Preflight guarantees a fresh, clean document epoch. The only uncommitted state belongs
         // to these declarations. Abort their exact load owners and retire their fresh trees;
@@ -4750,7 +4884,19 @@ final class JsonNodeTrxImpl extends
           }
         }
       }
+      final LongSet reclassified = replayReclassifiedValues(delta);
       final LongSet additionalIndexKeys = replayAdditionalIndexKeys(delta);
+      additionalIndexKeys.addAll(reclassified);
+      final boolean derivesStatistics =
+          side.derivesStatistics() && pathSummaryWriter != null && pathSummaryWriter.isPathStatisticsEnabled();
+      final LongSet recounted = derivesStatistics
+          ? replayRecountedValues(delta)
+          : LongSets.EMPTY_SET;
+      if (derivesStatistics) {
+        replayStatistics(delta.deletes(), false);
+        replayStatistics(recounted, false);
+        replayStatistics(reclassified, false);
+      }
       // Direct record import cannot truthfully emit a public mutation sidecar. Cache miss is safe.
       suppressUpdateDiffs = true;
       for (final long key : additionalIndexKeys) {
@@ -4788,10 +4934,16 @@ final class JsonNodeTrxImpl extends
       moveToDocumentRoot();
       replayCheckpoint("links-installed");
       JsonReplayTransitionValidator.validate(this, delta);
-      final var importedPaths = JsonReplayPaths.importChanges(source, storageEngineWriter, manifest);
-      JsonReplayHistory.importChanges(source, storageEngineWriter, manifest);
-      if (pathSummaryWriter != null) {
-        pathSummaryWriter.getPathSummary().applyImportedChanges(importedPaths.records(), importedPaths.logicalRoots());
+      final var importedPaths = importPaths(side);
+      side.importHistory(storageEngineWriter);
+      if (imported != null) {
+        for (final var record : delta.puts().values()) {
+          requirePath(record);
+        }
+      }
+      if (derivesStatistics) {
+        replayStatistics(recounted, true);
+        replayStatistics(reclassified, true);
       }
       for (final var listener : indexController.getChangeListenerSnapshot()) {
         listener.pathSummaryImported(importedPaths.namespaceChanged());
@@ -4811,17 +4963,19 @@ final class JsonNodeTrxImpl extends
           }
         }
       }
-      if (!initialDefinitions.isEmpty()) {
-        ((JsonIndexController) indexController).completeInitialIdentityImport(initialDefinitions, this);
+      if (imported != null) {
+        controller.buildForImport(missing, imported.definitions(), this);
+      } else {
+        controller.completeInitialIdentityImport(missing, this);
       }
       moveToDocumentRoot();
       replayCheckpoint("derived-state-finalized");
       replayCheckpoint("before-publish");
-      commit();
-      replaySourceResource = manifest.sourceResource();
-      replaySourceIdentity = manifest.sourceIdentity();
-      replaySourceRevision = manifest.targetRevision();
-      replayDestinationRevision = manifest.destinationRevision();
+      if (imported != null) {
+        commitImported(imported.commit());
+      } else {
+        commit();
+      }
     } catch (final RuntimeException | Error failure) {
       if (resourceSession.getMostRecentRevisionNumber() < manifest.destinationRevision()) {
         try {
@@ -4854,7 +5008,7 @@ final class JsonNodeTrxImpl extends
    */
   private LongSet replayAdditionalIndexKeys(final JsonIdentityDelta delta) {
     if (!hasFilteredReplayIndex()) {
-      return LongSets.emptySet();
+      return new LongOpenHashSet();
     }
     final LongSet additional = new LongOpenHashSet();
     final LongSet visited = new LongOpenHashSet();
@@ -4889,6 +5043,79 @@ final class JsonNodeTrxImpl extends
       }
     }
     return additional;
+  }
+
+  /**
+   * An array element has no path of its own: it counts, and is indexed, under the class of its array.
+   * When the array changes its class, its unchanged elements have to follow.
+   */
+  private LongSet replayReclassifiedValues(final JsonIdentityDelta delta) {
+    final LongSet values = new LongOpenHashSet();
+    if (!buildPathSummary) {
+      return values;
+    }
+    for (final var target : delta.puts().values()) {
+      if ((target.kind() != NodeKind.ARRAY && target.kind() != NodeKind.OBJECT_NAMED_ARRAY) || !moveTo(target.key())
+          || getPathNodeKey() == target.pathKey() || !moveToFirstChild()) {
+        continue;
+      }
+      do {
+        final long key = getNodeKey();
+        switch (getKind()) {
+          case STRING_VALUE, NUMBER_VALUE, BOOLEAN_VALUE, NULL_VALUE -> {
+            if (!delta.puts().containsKey(key) && !delta.deletes().contains(key)) {
+              values.add(key);
+            }
+          }
+          default -> {
+            // Every other node names its own class.
+          }
+        }
+      } while (moveToRightSibling());
+    }
+    return values;
+  }
+
+  /**
+   * The written nodes whose value, or whose path class, is another one than before. The others keep
+   * their place in the statistics: to take a value out marks the bounds it touches as unknown.
+   */
+  private LongSet replayRecountedValues(final JsonIdentityDelta delta) {
+    final LongSet recounted = new LongOpenHashSet();
+    for (final var target : delta.puts().values()) {
+      if (target.kind() != NodeKind.JSON_DOCUMENT && !(moveTo(target.key()) && holdsValueOf(target, delta))) {
+        recounted.add(target.key());
+      }
+    }
+    return recounted;
+  }
+
+  /** Whether the node under the cursor counts like the record that replaces it. */
+  private boolean holdsValueOf(final JsonReplayRecord target, final JsonIdentityDelta delta) {
+    final boolean sameValue = switch (target.kind()) {
+      case STRING_VALUE, OBJECT_NAMED_STRING -> getValue().equals(target.stringValue());
+      case NUMBER_VALUE, OBJECT_NAMED_NUMBER -> getNumberValue().equals(target.numberValue());
+      case BOOLEAN_VALUE, OBJECT_NAMED_BOOLEAN -> getBooleanValue() == target.booleanValue();
+      default -> true;
+    };
+    if (!sameValue || target.kind().playsObjectKeyRole()) {
+      return sameValue && getPathNodeKey() == target.pathKey();
+    }
+    // An array element counts under the class of its array.
+    if (getParentKey() != target.parent()) {
+      return false;
+    }
+    final JsonReplayRecord parent = delta.puts().get(target.parent());
+    return parent == null || !moveToParent() || getPathNodeKey() == parent.pathKey();
+  }
+
+  /** Subtract the values of the nodes from the statistics of their path classes, or add them. */
+  private void replayStatistics(final LongSet keys, final boolean add) {
+    for (final var iterator = keys.iterator(); iterator.hasNext();) {
+      if (moveTo(iterator.nextLong())) {
+        transferPathStatForRecord(nodeReadOnlyTrx.getNode(), add);
+      }
+    }
   }
 
   private boolean hasFilteredReplayIndex() {

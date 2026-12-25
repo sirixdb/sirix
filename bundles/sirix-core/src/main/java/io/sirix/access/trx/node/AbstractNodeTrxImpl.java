@@ -735,6 +735,16 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     return commitInternal(commitMessage, commitTimestamp, false, false);
   }
 
+  @Override
+  public final void commitImported(final ImportedCommit commit) {
+    requireNonNull(commit);
+    if (commit.reverted()) {
+      storageEngineWriter.getActualRevisionRootPage().markRevertPublished();
+    }
+    storageEngineWriter.adoptCommitCredentials(commit.author(), commit.message());
+    commitInternal(null, commit.committed(), false, false);
+  }
+
   /** Internal sequential coordinator entry point, with explicit pre-publication failure evidence. */
   public final void commitForCoordinator() {
     commitInternal(null, null, false, true);

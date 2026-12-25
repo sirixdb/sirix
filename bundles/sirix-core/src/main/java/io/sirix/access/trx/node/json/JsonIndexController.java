@@ -2,6 +2,7 @@ package io.sirix.access.trx.node.json;
 
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
+import io.sirix.access.DatabaseType;
 import io.sirix.access.ValidTimeConfig;
 import io.sirix.access.trx.node.AbstractIndexController;
 import io.sirix.api.StorageEngineReader;
@@ -38,6 +39,7 @@ import io.brackit.query.util.path.Path;
 import io.brackit.query.util.path.PathException;
 import io.brackit.query.util.path.PathParser;
 
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -337,6 +339,114 @@ public final class JsonIndexController extends AbstractIndexController<JsonNodeR
     }
     if (!projections.isEmpty()) {
       createIndexListeners(projections, transaction);
+    }
+  }
+
+  /**
+   * Drop every index the definitions of an imported revision do not name any more, and give the
+   * numbers of the missing ones free (FMT-604).
+   *
+   * @param definitions the definitions of the revision
+   * @param rebuildAll whether the kept indexes are dropped and named for a rebuild, too
+   * @param transaction the importing transaction
+   * @return the definitions whose index has to be built once the document is complete
+   */
+  Set<IndexDef> dropForImport(final Collection<IndexDef> definitions, final boolean rebuildAll,
+      final JsonNodeTrx transaction) {
+    final var dropped = new HashSet<IndexDef>();
+    for (final IndexDef current : indexes.getIndexDefs()) {
+      if (rebuildAll || !isKept(current, definitions)) {
+        dropped.add(current);
+      }
+    }
+    dropIndexes(dropped, transaction);
+    final var missing = new HashSet<IndexDef>();
+    for (final IndexDef definition : definitions) {
+      if (indexes.getIndexDef(definition.getID(), definition.getType()) == null) {
+        releaseIndex(definition, transaction.getStorageEngineWriter());
+        missing.add(definition);
+      }
+    }
+    return missing;
+  }
+
+  private static boolean isKept(final IndexDef current, final Collection<IndexDef> definitions) {
+    for (final IndexDef definition : definitions) {
+      if (current.hasSameDefinition(definition)) {
+        // An index that left values out cannot become complete by a statement of the source.
+        return (current.hasCompleteNumericCoverage() || !definition.hasCompleteNumericCoverage())
+            && (current.hasNumericValuesOnly() || !definition.hasNumericValuesOnly());
+      }
+    }
+    return false;
+  }
+
+  private static void releaseIndex(final IndexDef definition, final StorageEngineWriter writer) {
+    final int id = definition.getID();
+    final var root = writer.getActualRevisionRootPage();
+    switch (definition.getType()) {
+      case PATH -> {
+        if (writer.getPathPage(root).isIndexInitialized(id)) {
+          writer.getPathPage(root).releaseIndex(id);
+        }
+      }
+      case CAS -> {
+        if (writer.getCASPage(root).isIndexInitialized(id)) {
+          writer.getCASPage(root).releaseIndex(id);
+        }
+      }
+      case NAME -> {
+        if (writer.getNamePage(root).isSecondaryNameIndexInitialized(DatabaseType.JSON, id)) {
+          writer.getNamePage(root).releaseSecondaryNameIndex(id);
+        }
+      }
+      case PROJECTION -> {
+        if (writer.getProjectionIndexPage(root).isIndexInitialized(id)) {
+          writer.getProjectionIndexPage(root).releaseIndex(id);
+        }
+      }
+      case VALIDTIME -> {
+        if (writer.getValidTimeIndexPage(root).isIndexInitialized(id)) {
+          writer.getValidTimeIndexPage(root).releaseIndex(id);
+        }
+      }
+      default -> {
+        // The creation refuses a number it cannot use again.
+      }
+    }
+  }
+
+  /**
+   * Build the indexes an imported revision names first and take over what its definitions say about
+   * the values left out.
+   *
+   * @param missing the definitions to build, from {@link #dropForImport}
+   * @param definitions every definition of the revision
+   * @param transaction the importing transaction, whose document is complete
+   */
+  void buildForImport(final Set<IndexDef> missing, final Collection<IndexDef> definitions,
+      final JsonNodeTrx transaction) {
+    final var aggregates = new HashSet<IndexDef>();
+    final var others = new HashSet<IndexDef>();
+    for (final IndexDef definition : missing) {
+      (definition.isTemporalAggregateIndex()
+          ? aggregates
+          : others).add(definition);
+    }
+    completeInitialIdentityImport(others, transaction);
+    if (!aggregates.isEmpty()) {
+      createIndexes(aggregates, transaction);
+    }
+    for (final IndexDef definition : definitions) {
+      final IndexDef current = indexes.getIndexDef(definition.getID(), definition.getType());
+      if (current == null) {
+        continue;
+      }
+      if (!definition.hasNumericValuesOnly()) {
+        current.markNonNumericValue();
+      } else if (!definition.hasCompleteNumericCoverage()) {
+        current.markIncompleteNumericCoverage();
+      }
     }
   }
 

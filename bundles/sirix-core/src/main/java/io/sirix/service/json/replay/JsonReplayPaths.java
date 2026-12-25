@@ -127,7 +127,7 @@ public final class JsonReplayPaths {
     return node;
   }
 
-  private static QNm name(final StorageEngineReader reader, final PathNode path) {
+  static QNm name(final StorageEngineReader reader, final PathNode path) {
     return new QNm("", path.getPrefixKey() == -1
         ? ""
         : reader.getName(path.getPrefixKey(), path.getPathKind()),
