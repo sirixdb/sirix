@@ -1082,7 +1082,7 @@ public final class HOTLeafBody {
    * keys column by column behind them, and all ordinals in front of them into {@code ordinals}, which
    * has room for as many as fit a slot region. {@code slots} has a word more than a slot region.
    *
-   * @return the bytes of the slots, or -1 when they do not fit a slot region
+   * @return the bytes written to {@code slots}, whose rest stays as it is; -1 if they do not fit
    */
   int writeOrdinarySlots(final byte[] sections, final long[] ordinals, final byte[] slots, final char[] offsets) {
     if (size > HOTLeafBodyWriter.MAX_SECTION_BYTES || postings && valueTotal > ordinals.length) {
