@@ -73,6 +73,18 @@ final class PageSkipRegistryTest {
     assertEquals(1, h.size());
   }
 
+  /** The diagnostic view names no revision, so it is the last scan's, and tells "none" by null. */
+  @Test
+  void theDiagnosticViewShowsTheLastScan() {
+    PageSkipRegistry.recordCompleteScan("res/A", 7, RoaringBitmap.bitmapOf(1), INCARNATION, 3);
+    PageSkipRegistry.recordCompleteScan("res/A", 7, RoaringBitmap.bitmapOf(2, 5), INCARNATION, 4);
+    PageSkipRegistry.recordCompleteScan("res/A", 8, new RoaringBitmap(), INCARNATION, 4);
+    final PageSkipRegistry.Handle h = PageSkipRegistry.lookup("res/A");
+    assertArrayEquals(new int[] {2, 5}, h.pagesForOrNull(7));
+    assertNull(h.pagesForOrNull(8), "no page has the field");
+    assertNull(h.pagesForOrNull(9), "the field was never scanned");
+  }
+
   @Test
   void firstWriterWinsIsolation() {
     final RoaringBitmap first = new RoaringBitmap();

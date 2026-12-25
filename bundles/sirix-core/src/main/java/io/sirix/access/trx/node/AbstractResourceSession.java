@@ -920,14 +920,9 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
       final boolean exists = revision <= lastCommittedUberPage.get().getRevisionNumber();
       final C created = factory.apply(revision);
       TruncationFence.notifyTestHook("controller.created");
-      if (!exists) {
+      // One that lost to another thread's is as good for this caller: both read the same definitions.
+      if (!exists || truncationFence.publishIfCurrent(admission, () -> controllers.putIfAbsent(revision, created))) {
         return created;
-      }
-      if (truncationFence.publishIfCurrent(admission, () -> controllers.putIfAbsent(revision, created))) {
-        final C published = controllers.get(revision);
-        return published == null
-            ? created
-            : published;
       }
       admission = truncationFence.admit(revision);
     }
