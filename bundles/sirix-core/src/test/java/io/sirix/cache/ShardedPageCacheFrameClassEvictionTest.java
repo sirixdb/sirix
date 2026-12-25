@@ -3,6 +3,7 @@
  */
 package io.sirix.cache;
 
+import io.sirix.cache.CompactImagePool.Block;
 import io.sirix.index.hot.page.HOTMiniPage;
 import io.sirix.page.PageReference;
 import org.junit.jupiter.api.DisplayName;
@@ -63,6 +64,8 @@ final class ShardedPageCacheFrameClassEvictionTest {
       for (int classIndex = 0; classIndex < CompactImagePool.CLASS_COUNT; classIndex++) {
         assertFalse(cache.evictOneCompactImageOfClass(classIndex), "class " + classIndex);
       }
+      assertFalse(cache.evictOneCompactImageOfClass(CompactImagePool.CLASS_COUNT),
+          "nothing holds a block of a class past the last one");
       assertFalse(frame.isClosed());
       assertFalse(mini.isClosed());
       assertEquals(2L, cache.size());
@@ -134,6 +137,36 @@ final class ShardedPageCacheFrameClassEvictionTest {
 
     assertEquals(failuresBefore + 1L, ShardedPageCache.evictionRetirementFailureCount());
     assertEquals(0L, cache.size());
+  }
+
+  @Test
+  @DisplayName("MEM-304: an image whose teardown fails is still evicted and the failure is counted")
+  void aFailedTeardownOfACompactImageIsCounted() {
+    final FrameSlotAllocator allocator = new FrameSlotAllocator(32L * 1024L * 1024L);
+    final CompactImagePool pool = new CompactImagePool(allocator, CompactImagePool.slabUnitBytes());
+    try {
+      final ShardedPageCache<CacheablePage> cache = cache();
+      final Block block = pool.lease(SIXTY_FOUR_KIB);
+      final int classIndex = block.classIndex();
+      final CompactImagePageStub image = new CompactImagePageStub(1, SIXTY_FOUR_KIB, block, _ -> {
+      }).failingOnClose();
+      cache.put(MemCachePageStub.keyOf(1), image);
+      image.clearHot();
+      final long failuresBefore = ShardedPageCache.evictionRetirementFailureCount();
+
+      boolean evicted = false;
+      for (int blocks = pool.blocksOfClass(classIndex); blocks > 0 && !evicted; blocks--) {
+        evicted = cache.evictOneCompactImageOfClass(pool, classIndex);
+      }
+
+      assertTrue(evicted, "the refused lease gets its block although the teardown failed");
+      assertEquals(failuresBefore + 1L, ShardedPageCache.evictionRetirementFailureCount());
+      assertEquals(0L, cache.size());
+      assertEquals(0, pool.leasedBlockCount());
+    } finally {
+      pool.shutdown();
+      allocator.shutdown();
+    }
   }
 
   @Test

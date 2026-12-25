@@ -40,6 +40,8 @@ final class CompactImagePageStub implements CacheablePage {
 
   private boolean closed;
 
+  private boolean failsOnClose;
+
   private volatile @Nullable PageReference cacheKey;
 
   CompactImagePageStub(final long pageKey, final long imageBytes, final @Nullable Block block,
@@ -51,6 +53,12 @@ final class CompactImagePageStub implements CacheablePage {
     if (block != null) {
       block.heldBy(this);
     }
+  }
+
+  /** The same image, whose teardown gives its block back and then fails. */
+  CompactImagePageStub failingOnClose() {
+    failsOnClose = true;
+    return this;
   }
 
   /** The image's storage; only for an image that holds a block. */
@@ -140,6 +148,9 @@ final class CompactImagePageStub implements CacheablePage {
       closed = true;
       if (block != null) {
         block.close();
+      }
+      if (failsOnClose) {
+        throw new IllegalStateException("the teardown of image " + pageKey + " fails");
       }
     }
   }
