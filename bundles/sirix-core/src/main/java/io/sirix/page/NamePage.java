@@ -1184,11 +1184,9 @@ public final class NamePage extends AbstractForwardingPage implements IndexRootP
    * Give the tree of a secondary NAME index up, so that its number can name a new one. Only an import
    * needs it: a revert freed the number in the history it replays (FMT-604).
    *
-   * @param databaseType database type defining the secondary slot range
-   * @param index physical secondary NAME slot
+   * @param index the number of an index that is initialized
    */
-  public void releaseSecondaryNameIndex(final DatabaseType databaseType, final int index) {
-    validateSecondaryNameIndexSlot(databaseType, index);
+  public void releaseSecondaryNameIndex(final int index) {
     setOrCreateReference(index, new PageReference());
     maxHotPageKeys.remove(index);
   }

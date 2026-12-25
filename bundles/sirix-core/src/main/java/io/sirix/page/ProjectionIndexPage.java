@@ -215,10 +215,9 @@ public final class ProjectionIndexPage extends AbstractForwardingPage implements
    * Give the tree of an index up, so that its number can name a new one. Only an import needs it: a
    * revert freed the number in the history it replays (FMT-604).
    *
-   * @param index the physical index number
+   * @param index the number of an index that is initialized
    */
   public void releaseIndex(final int index) {
-    checkIndex(index);
     setOrCreateReference(index, new PageReference());
     maxHotPageKeys.remove(index);
   }

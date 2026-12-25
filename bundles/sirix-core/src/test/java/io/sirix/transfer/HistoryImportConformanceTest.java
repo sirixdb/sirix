@@ -25,7 +25,9 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.lang.reflect.Proxy;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -382,5 +384,68 @@ class HistoryImportConformanceTest {
       writer.commit();
       assertEquals("[0,1]", SameAnswers.text(session, 2, false));
     }
+  }
+
+  /** Another user of the database can take the name after the import looked for it. */
+  @Test
+  @Verifies("FMT-603")
+  void aResourceThatAppearsDuringTheImportIsLeftAlone() throws IOException {
+    final byte[] export = export(write(directory.resolve("source"), settings(), insert("[1]")));
+    final Path target = directory.resolve("target");
+    Databases.createJsonDatabase(new DatabaseConfiguration(target));
+    int settingsEnd = 0;
+    for (int line = 0; line < 2; settingsEnd++) {
+      if (export[settingsEnd] == '\n') {
+        line++;
+      }
+    }
+    final var before = new ByteArrayInputStream(export, 0, settingsEnd);
+    final var after = new ByteArrayInputStream(export, settingsEnd, export.length - settingsEnd);
+    final var in = new InputStream() {
+      private boolean created;
+
+      @Override
+      public int read() {
+        throw new AssertionError("an import reads whole buffers");
+      }
+
+      @Override
+      public int read(final byte[] bytes, final int offset, final int length) throws IOException {
+        if (before.available() > 0) {
+          return before.read(bytes, offset, length);
+        }
+        if (!created) {
+          created = true;
+          add(target, settings(), insert("[\"theirs\"]"));
+        }
+        return after.read(bytes, offset, length);
+      }
+    };
+
+    assertThrows(SirixUsageException.class, () -> new HistoryImport(in).into(target));
+
+    try (var database = Databases.openJsonDatabase(target);
+        JsonResourceSession session = database.beginResourceSession(RESOURCE)) {
+      assertEquals("[\"theirs\"]", SameAnswers.text(session, 1, false));
+    }
+  }
+
+  /** A commit that changes a node twice names itself twice in the history of the node. */
+  @Test
+  @Verifies("FMT-603")
+  void aNodeThatOneCommitChangedTwiceKeepsItsHistory() throws IOException {
+    final Path source =
+        write(directory.resolve("source"), settings().storeNodeHistory(true), insert("[1]"), (writer, _) -> {
+          writer.moveTo(2);
+          writer.setNumberValue(2);
+          writer.setNumberValue(3);
+        });
+    final byte[] export = export(source);
+    assertTrue(new String(export, StandardCharsets.UTF_8).contains("\"add\":[2,2]"), "test setup");
+    final Path copy = directory.resolve("copy");
+
+    load(export, copy);
+
+    assertArrayEquals(export, export(copy));
   }
 }

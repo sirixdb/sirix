@@ -369,7 +369,7 @@ public interface StorageEngineWriter extends StorageEngineReader {
 
   /**
    * Take the author and message of the next commit from an imported one instead of from the session
-   * and the committer (FMT-603).
+   * and the committer (FMT-603). The commit itself checks whether this writer can still commit.
    *
    * @param author the author the source recorded, or {@code null} if it recorded none
    * @param message the message the source recorded, or {@code null} if it recorded none

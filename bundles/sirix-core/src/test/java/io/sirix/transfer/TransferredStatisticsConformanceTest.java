@@ -111,6 +111,21 @@ class TransferredStatisticsConformanceTest {
     assertEquals(39, requireNonNull(known.get(A)).sum());
   }
 
+  /** A boolean counts as 0 or 1. */
+  @Test
+  void aChangedBooleanIsCountedInPlaceOfTheOldOne() throws IOException {
+    final Map<String, Known> known = afterTransfer(insert("[{\"f\":true,\"g\":true},{\"f\":true}]"), (writer, _) -> {
+      writer.moveTo(3);
+      writer.setBooleanValue(false);
+      writer.moveTo(4);
+      writer.insertObjectRecordAsRightSibling("s", new StringValue("text"));
+    });
+
+    assertEquals(2, requireNonNull(known.get("/[]/f")).count());
+    assertEquals(1, requireNonNull(known.get("/[]/f")).sum());
+    assertEquals(Known.of(1, 1, 1, 1), known.get("/[]/g"));
+  }
+
   @Test
   void theElementsOfARenamedArrayCountUnderItsNewClass() throws IOException {
     final Map<String, Known> known = afterTransfer(insert(DOCUMENT), (writer, _) -> {

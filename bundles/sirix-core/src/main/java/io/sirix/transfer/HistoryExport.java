@@ -210,23 +210,17 @@ public final class HistoryExport {
       lines.line("resource").value(name).member("settings");
       ExportedSettings.write(session.getResourceConfig(), lines);
       lines.member("revisions", newest).end();
+      // The session is the export's own: closing it closes the last reader, and what a failure leaves.
       JsonNodeReadOnlyTrx before = session.beginNodeReadOnlyTrx(0);
-      try {
-        writeRevision(before);
+      writeRevision(before);
+      lines.check();
+      for (int revision = 1; revision <= newest; revision++) {
+        final JsonNodeReadOnlyTrx after = session.beginNodeReadOnlyTrx(revision);
+        writeRevision(after);
+        writeChanges(before, after, revision);
         lines.check();
-        for (int revision = 1; revision <= newest; revision++) {
-          final JsonNodeReadOnlyTrx after = session.beginNodeReadOnlyTrx(revision);
-          try {
-            writeRevision(after);
-            writeChanges(before, after, revision);
-            lines.check();
-          } finally {
-            before.close();
-            before = after;
-          }
-        }
-      } finally {
         before.close();
+        before = after;
       }
     }
 

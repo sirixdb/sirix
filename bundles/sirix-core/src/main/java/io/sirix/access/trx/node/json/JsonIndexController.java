@@ -397,7 +397,7 @@ public final class JsonIndexController extends AbstractIndexController<JsonNodeR
       }
       case NAME -> {
         if (writer.getNamePage(root).isSecondaryNameIndexInitialized(DatabaseType.JSON, id)) {
-          writer.getNamePage(root).releaseSecondaryNameIndex(DatabaseType.JSON, id);
+          writer.getNamePage(root).releaseSecondaryNameIndex(id);
         }
       }
       case PROJECTION -> {

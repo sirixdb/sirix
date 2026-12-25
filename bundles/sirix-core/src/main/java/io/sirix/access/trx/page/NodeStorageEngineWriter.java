@@ -5234,8 +5234,6 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
 
   @Override
   public void adoptCommitCredentials(final @Nullable User author, final @Nullable String message) {
-    storageEngineReader.assertNotClosed();
-    assertTransactionWritable();
     newRevisionRootPage.setUser(author);
     newRevisionRootPage.setCommitMessage(message);
     credentialsAdopted = true;
