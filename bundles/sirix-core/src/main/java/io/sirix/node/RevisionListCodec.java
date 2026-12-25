@@ -28,8 +28,6 @@ public final class RevisionListCodec {
   private static final int WIDTH_MASK = 0x1F;
   private static final int OUTLIERS = 0x20;
 
-  /** Head, outlier width and outlier count. */
-  private static final int LONGEST_HEAD = 3;
   private static final int LONGEST_VARINT = 5;
 
   private static final ThreadLocal<RevisionListCodec> SCRATCH = ThreadLocal.withInitial(RevisionListCodec::new);
@@ -60,9 +58,8 @@ public final class RevisionListCodec {
    */
   int encode(final int[] revisions) {
     final int count = revisions.length;
-    final int blocks = (count + BLOCK - 2) / BLOCK;
-    // No block is longer than one that packs its gaps in 31 bits, without outliers.
-    final int longest = 2 * LONGEST_VARINT + blocks * (LONGEST_HEAD + BLOCK * Integer.BYTES);
+    // A block is never longer than its head and its gaps in 31 bits each: at most 5 bytes per gap.
+    final int longest = LONGEST_VARINT * (count + 1);
     if (bytes.length < longest) {
       bytes = new byte[longest];
     }
@@ -171,9 +168,7 @@ public final class RevisionListCodec {
     long revision = first;
     for (int block = 1; block < count; block += BLOCK) {
       final int size = Math.min(BLOCK, count - block);
-      if (at >= end) {
-        return null;
-      }
+      // At the end of the list this reads the slack; the block then ends behind the end.
       final int head = source.get(ValueLayout.JAVA_BYTE, at++) & 0xFF;
       final int width = head & WIDTH_MASK;
       if (head >= OUTLIERS) {
@@ -211,13 +206,10 @@ public final class RevisionListCodec {
    */
   private static long decodeWithOutliers(final MemorySegment source, final long from, final long end, final int head,
       final int[] target, final int offset, final int size) {
-    if (head >= OUTLIERS << 1 || from + 2 > end) {
-      return -1;
-    }
     final int width = head & WIDTH_MASK;
     final int highWidth = source.get(ValueLayout.JAVA_BYTE, from) & 0xFF;
     final int count = source.get(ValueLayout.JAVA_BYTE, from + 1) & 0xFF;
-    if (highWidth == 0 || width + highWidth >= Integer.SIZE || count == 0 || count > size) {
+    if (head >= OUTLIERS << 1 || highWidth == 0 || width + highWidth >= Integer.SIZE || count == 0 || count > size) {
       return -1;
     }
     final long lane = from + 2;

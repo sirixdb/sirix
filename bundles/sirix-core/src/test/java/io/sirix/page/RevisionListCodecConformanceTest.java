@@ -167,16 +167,20 @@ final class RevisionListCodecConformanceTest {
   void whatIsNoPackedHistoryIsRefused() {
     assertArrayEquals(new int[] {5}, decode(1, 5), "fixture: the shortest list");
     assertArrayEquals(new int[] {5, 7, 8, 9}, decode(4, 5, 0x20, 1, 1, 1 << 5), "fixture: an outlier");
+    assertArrayEquals(new int[] {5, 7}, decode(2, 5, 0x20, 1, 1, 1 << 5), "every gap may be an outlier");
+    assertArrayEquals(new int[] {Integer.MAX_VALUE}, decode(1, 0xFF, 0xFF, 0xFF, 0xFF, 7));
     final String[] what = {"no byte", "no revision", "no first revision", "a needless byte in the number",
         "a needless byte in the first revision", "a first revision beyond an int", "a varint without end", "no block",
         "a cut block", "a byte behind the last block", "head bit 6", "head bit 7", "no outlier width",
         "outliers of width 0", "outliers beyond 31 bits", "no outlier", "more outliers than gaps",
-        "a cut lane of outliers", "outliers out of order", "an outlier behind the last gap",
+        "a cut lane of outliers", "outliers out of order", "an outlier twice", "outliers and head bit 6", "outliers and head bit 7",
+        "an outlier behind the last gap",
         "more revisions than bytes", "a revision beyond an int"};
     final int[][] bytes = {{}, {0, 5}, {1}, {0x81, 0, 5}, {1, 0x85, 0}, {1, 0xFF, 0xFF, 0xFF, 0xFF, 8},
         {1, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0}, {2, 5}, {9, 5, 2, 0}, {2, 5, 0, 0}, {2, 5, 0x40}, {2, 5, 0x80},
         {2, 5, 0x20}, {2, 5, 0x20, 0, 1, 0}, {2, 5, 0x21, 31, 1, 0, 0, 0, 0, 0, 0}, {2, 5, 0x20, 1, 0},
         {2, 5, 0x20, 1, 2, 0, 0}, {4, 5, 0x20, 4, 1, 1}, {4, 5, 0x20, 3, 2, 1 << 5 | 1, 1 << 5},
+        {4, 5, 0x20, 3, 2, 1 << 5 | 1, 1 << 5 | 1}, {2, 5, 0x60, 1, 1, 1 << 5}, {2, 5, 0xA0, 1, 1, 1 << 5},
         {2, 5, 0x20, 1, 1, 1 << 5 | 1}, {34, 5, 0}, {2, 0xFF, 0xFF, 0xFF, 0xFF, 7, 0}};
     assertEquals(what.length, bytes.length);
     for (int i = 0; i < what.length; i++) {
