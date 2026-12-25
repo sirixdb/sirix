@@ -566,6 +566,20 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     // This follows PostgreSQL bgwriter pattern - background threads run continuously
 
     isClosed = false;
+    reportUnfinishedCommit(uberPage.getRevisionNumber());
+  }
+
+  /**
+   * Says where the open went back to when the last commit did not finish. A writer at work has its
+   * marker on disk, too, but its session shares this one, so nothing opens beside it.
+   * {@code spec: TXN-706} clause 5
+   */
+  private void reportUnfinishedCommit(final int revision) {
+    if (resourceConfig.getStorageType() != StorageType.IN_MEMORY && Files.exists(getCommitFile())) {
+      LOGGER.warn("The last commit on resource {} did not finish. The resource opens at revision {}, its newest "
+          + "complete revision; this one and all before it are kept. The next write transaction removes what the "
+          + "unfinished commit left in the files.", resourceConfig.resourcePath, revision);
+    }
   }
 
   /**
@@ -1181,6 +1195,10 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
       lastCommittedUberPage.set(durable);
       notifyRecoveryTestHook("complete");
       RECOVERY_REQUIRED.remove(marker, recoveryIdentity);
+      LOGGER.info(
+          "Recovered resource {}: revision {} is the newest complete revision; this one and all before it "
+              + "are kept, and what a later commit left in the files is removed.",
+          resourceConfig.resourcePath, revision);
       return durable;
     } catch (final RuntimeException | Error failure) {
       throw new SirixIOException("Recovery of " + marker + " failed during " + stage, failure);

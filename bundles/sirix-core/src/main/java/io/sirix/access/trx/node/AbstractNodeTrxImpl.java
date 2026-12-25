@@ -2122,8 +2122,15 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       }
     }
     if (!abort && modificationCount > 0 && !outcomeUnknown) {
-      final SirixUsageException dirty = new SirixUsageException("Must commit/rollback transaction first!");
-      ShardedPageCache.rethrowCleanupFailure(ShardedPageCache.retainCleanupFailure(cleanupFailure, dirty));
+      final SirixUsageException dirty = new SirixUsageException(postDurableFailureTerminal
+          ? "The transaction ended after a durable commit cleanup failure; its uncommitted changes are lost."
+          : "Must commit/rollback transaction first!");
+      cleanupFailure = ShardedPageCache.retainCleanupFailure(cleanupFailure, dirty);
+      // spec: TXN-307 -- a pipelined commit can end the writer when it has begun the next revision. That
+      // work can be neither committed nor rolled back, so the close reports it and releases the writer.
+      if (!postDurableFailureTerminal) {
+        ShardedPageCache.rethrowCleanupFailure(cleanupFailure);
+      }
     }
     if (cleanupFailure != null || (abort && modificationCount > 0)) {
       try {
