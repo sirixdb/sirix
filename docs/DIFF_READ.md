@@ -123,6 +123,10 @@ and 1.0.
   and subtree roots on both sides and child ranges. Changed-endpoint controls
   assert independently known old/new values and range totals. All three legal
   hash/count configurations and FILE_CHANNEL/MEMORY_MAPPED are covered.
+- `DiffReadTrieHeightWorkBudgetTest` holds a pair of revisions across which the page
+  trie grew or shrank to the same record work as one of equal height.
+- `DiffReadModelPropertyTest` checks the records and totals of all three sources
+  against a plain model of the classification rules on random edits.
 - `DiffReadWireTest` asserts ordinary lexical escaping and numeric wire boundaries in
   the ordinary and mutation lanes. `DiffReadWireAllocationBudgetTest` asserts
   zero warmed per-value writer scratch, using the CONV-306 instrument with its planted-allocation

@@ -943,6 +943,12 @@ resource copy uses the separate identity protocol described below. Public
 inserted-subtree traversal. Files without these version-1 integrity fields are not accepted by
 this build.
 
+A sidecar is a log of what the commit did, not the difference of its two revisions: it may name a
+node inside another inserted or deleted node, a move that was undone or a value that was set back.
+`getUpdateOperations()` answers the log. The flat diffs serve its net effect, which they derive from
+the two revisions when they read the file
+([JAPI-306](../spec/JAPI-java-api.md#japi-306--a-flat-json-diff-applied-to-the-first-revision-yields-the-second)).
+
 `jn:diff` uses a sidecar only for adjacent revisions with stored Dewey IDs. The REST `/diff`
 endpoint can use an adjacent-revision sidecar without Dewey IDs for an unfiltered request;
 sidecar filtering requires Dewey IDs. Other revision pairs use the computed diff.
