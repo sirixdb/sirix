@@ -228,6 +228,11 @@ cannot prove to fit a long; codes of 51 bits and 256 values were summed over fou
   1.02, 0.95, 0.99; 200 times of day 0.97, 0.78, 1.05, 1.22; 200 values in every form 1.02, 1.05, 0.98,
   0.99.
 
+The kit ran here with a small store and one pair, at 26e534e for `lane`. Of its 70 lanes 67 took less time
+than on main. Encoding one value or 256 values in 64 rows and 8 codes in 1,024 rows took 1.07 to 1.16; in
+five pairs they took 1.01, 0.79 and 0.74. Of the queries, the sum over times of day and a point read over
+a dictionary took 1.10 and 1.15; in eight pairs 0.99 and 1.01.
+
 These are no verdicts: the container has four virtual CPUs and foreign load. They found the slow sum;
 the kit decides.
 

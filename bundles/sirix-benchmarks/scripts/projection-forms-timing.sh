@@ -29,12 +29,12 @@
 #
 # How long it took for its author, in a container with 4 virtual CPUs, 16 GB of memory and no hardware
 # counters, with ROWS=20000 LOAD_ROWS=5000 HEAP=2g PAGE_MEMORY=3g and one pair (MAX_ATTEMPTS=1):
-#   build 114 s, stores 54 s, answers 6 s, count 888 s (COUNT_PROCESSES=1 COUNT_WARMUP=1), lane 745 s
+#   build 114 s, stores 54 s, answers 6 s, count 888 s (COUNT_PROCESSES=1 COUNT_WARMUP=1), lane 870 s
 #   with its allocation legs, warm 755 s, cold 80 s, commit 284 s, load 24 s
 # Tests ran beside it, and the counters of `perf` could not be tried there: `count` ran with
 # COUNT_EVENTS=task-clock:u. Iterations of `lane` and `warm` last a fixed time, so ten pairs of either
-# take about two hours on any machine; `count` starts 726 processes of about 12 seconds by default,
-# some 2.5 hours. The time of the other stages grows with ROWS and LOAD_ROWS.
+# take two to two and a half hours on any machine; `count` starts 786 processes of about 12 seconds
+# by default, some 2.5 hours. The time of the other stages grows with ROWS and LOAD_ROWS.
 #
 # The allocation that `count` shows for a load differs by some percent from process to process on
 # either arm, because only two loads warm it up. Look at the spread before believing it.
