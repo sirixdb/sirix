@@ -9,6 +9,7 @@ import io.sirix.index.projection.ProjectionColumnStore.ColumnSlice;
 import io.sirix.index.projection.ProjectionIndexColumnSegmentCodec.EncodedRowGroup;
 import io.sirix.index.projection.ProjectionIndexRowGroupCodec.Cursor;
 import io.sirix.node.SegmentAccess;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -28,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * without exceptions, and for every long-lane column kind through the body-slice decoder, the lane
  * written into a slab equals the heap array word for word, and both cursors stop at the same byte.
  */
+@Verifies("FMT-240")
 final class LaneDecoderEquivalenceTest {
 
   private static final int[] COUNTS = {1, 7, 63, 64, 65, 1000, 2047};
@@ -69,7 +71,8 @@ final class LaneDecoderEquivalenceTest {
           slab.fill((byte) 0x5A);
           final Cursor laneCursor = new Cursor(bytes, 0);
           ProjectionIndexRowGroupCodec.decodeForBitPackedColumnInto(laneCursor, count, slab, 64L);
-          assertEquals(heapCursor.position(), laneCursor.position(), "width " + width + " count " + count);
+          assertEquals(bytes.length, heapCursor.position(), "width " + width + " count " + count);
+          assertEquals(bytes.length, laneCursor.position(), "width " + width + " count " + count);
           assertLaneEquals(heap, slab, 64L, "width " + width + " count " + count);
           assertEquals(0x5A5A5A5A5A5A5A5AL, SegmentAccess.getLong(slab, 56L), "nothing written before the lane");
           assertEquals(0x5A5A5A5A5A5A5A5AL, SegmentAccess.getLong(slab, 64L + 8L * count), "nor after it");
@@ -113,7 +116,8 @@ final class LaneDecoderEquivalenceTest {
         final MemorySegment slab = arena.allocate(8L * count + 64, 64);
         final Cursor laneCursor = new Cursor(bytes, 0);
         ProjectionIndexRowGroupCodec.decodeForBitPackedColumnInto(laneCursor, count, slab, 0L);
-        assertEquals(heapCursor.position(), laneCursor.position());
+        assertEquals(bytes.length, heapCursor.position());
+        assertEquals(bytes.length, laneCursor.position());
         assertLaneEquals(heap, slab, 0L, "round " + round);
       }
     }
