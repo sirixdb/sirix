@@ -379,9 +379,9 @@ at every older one. A split MUST work without any index and MUST NOT create one.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [ValidTimeSplit.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeSplit.java); [ValidTimeSplitPlanner.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeSplitPlanner.java):`plan`
-- **Verified by:** [ValidTimeSplitAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/ValidTimeSplitAllocationBudgetTest.java) (classifying a record allocates nothing); [ValidTimeSplitWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ValidTimeSplitWorkBudgetTest.java).
+- **Verified by:** [ValidTimeSplitAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/ValidTimeSplitAllocationBudgetTest.java) (classifying a record allocates nothing); [ValidTimeSplitWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ValidTimeSplitWorkBudgetTest.java); [ValidTimeSplitAtomicityTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/ValidTimeSplitAtomicityTest.java) (a call that affects no record opens no reader).
 - **Evidence class:** code+test (local execution); decided target has unverified implementation gaps
-- **Gap/note:** The JSON update diff finds an array position by walking the elements before it, so the commit of a split near the end of a long array still depends on the array length. That cost belongs to every array update and is not hidden here. Each copy opens a reader of the base revision, as every subtree copy does. Missing: XML records.
+- **Gap/note:** The JSON update diff finds an array position by walking the elements before it, so the commit of a split near the end of a long array still depends on the array length. That cost belongs to every array update and is not hidden here. Each copy opens a reader of the base revision, as every subtree copy does, and the call one of its own. A call that affects no record opens none. Missing: XML records.
 
 For `s` selected and `m` affected records, a call MUST create at most `2m` new records. Besides the
 selected records, their pieces, their direct neighbours and their ancestors, it MUST NOT read any node of
@@ -639,7 +639,7 @@ large number, and a new piece selected again.
 | VTP-402 | ValidTimeSplitAtomicityTest; ValidTimeSplitFunctionsTest; planned: RestValidTimeSplitTest | partial |
 | VTP-403 | ValidTimeSplitAtomicityTest; ValidTimeSplitCrashConformance | partial |
 | VTP-501 | ValidTimeSplitIndexDifferentialProperty | partial |
-| VTP-502 | ValidTimeSplitAllocationBudgetTest; ValidTimeSplitWorkBudgetTest | partial |
+| VTP-502 | ValidTimeSplitAllocationBudgetTest; ValidTimeSplitWorkBudgetTest; ValidTimeSplitAtomicityTest | partial |
 | VTP-503 | ValidTimeSplitWorkBudgetTest | partial |
 | VTP-601 | JsonValidTimeSplitTest (Java service); ValidTimeSplitFunctionsTest | partial |
 | VTP-602 | RestValidTimeSplitTest | proposed |
