@@ -409,17 +409,22 @@ final class XmlRootElementQueryTest {
       handler.startElement(new QNm("s"));
       handler.endElement(new QNm("s"));
     };
-    final XmlDBNode root = store.lookup("db").getDocument("r").getFirstChild();
-    final XmlDBNode inserted = switch (call) {
-      case "prepend" -> root.prepend(content);
-      case "append" -> root.append(content);
-      default -> root.getFirstChild().replaceWith(content);
-    };
-    assertEquals(Kind.TEXT, inserted.getKind(), "the call returns the first new node");
-    try (final XmlNodeTrx writer = (XmlNodeTrx) inserted.getTrx()) {
-      writer.commit();
+    for (final boolean ownWriter : new boolean[] {false, true}) {
+      final XmlDBNode root = ownWriter
+          ? rootElement(session().beginNodeTrx())
+          : store.lookup("db").getDocument("r").getFirstChild();
+      final XmlDBNode inserted = switch (call) {
+        case "prepend" -> root.prepend(content);
+        case "append" -> root.append(content);
+        default -> root.getFirstChild().replaceWith(content);
+      };
+      assertEquals(Kind.TEXT, inserted.getKind(), "the call returns the first new node");
+      try (final XmlNodeTrx writer = (XmlNodeTrx) inserted.getTrx()) {
+        writer.commit();
+      }
+      assertEquals(expected, document());
+      restore(1);
     }
-    assertEquals(expected, document());
   }
 
   /**
