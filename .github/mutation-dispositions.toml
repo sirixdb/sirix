@@ -1542,7 +1542,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [104]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "8cbcd9690c8f4d8c26ac0a424c45a81978781e22"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
 justification = """FMT-240: a divisor of 1 is no divisor form. With the mutant it is considered with the
 plain code width, or one that the 28-bit limit refuses, so its length is the plain length plus
 nine bytes. That is above nine tenths of the plain length, so encode never writes it, and the
@@ -1557,7 +1557,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [13]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "8cbcd9690c8f4d8c26ac0a424c45a81978781e22"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
 justification = """bits takes the values 3, 6, 12, 24, 48 and 96. None of them is 64, the only value at which the
 two comparisons differ, so the loop runs five times for every divisor in both programs."""
 
@@ -1569,7 +1569,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [42]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "8cbcd9690c8f4d8c26ac0a424c45a81978781e22"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
 justification = """FMT-240, filters: the bounds differ only at quotient == BEYOND_EVERY_CODE. That value is above
 every code of at most 28 bits. The mutant then returns the quotient itself, the quotient plus
 one, or -1 for EXACT. Codes compare with the first two exactly as with BEYOND_EVERY_CODE, and
@@ -1584,7 +1584,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnVals
 indexes = [9]
 description = "replaced return value with null for io/sirix/index/projection/ProjectionColumnSegmentFoldScan::predicateNumeric"
 kind = "equivalent"
-checked_at = "8cbcd9690c8f4d8c26ac0a424c45a81978781e22"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
 justification = """The mutant replaces the shared empty array for a scan without predicates by null. Its only readers
 index it with the position of a predicate (openRowGroup and the predicate evaluation, loops over
 predicates.length), so without predicates it is never dereferenced. Results, errors, allocation
@@ -1598,7 +1598,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnVals
 indexes = [21]
 description = "replaced return value with null for io/sirix/index/projection/ProjectionColumnSegmentFoldScan::resolvePredicateBytes"
 kind = "equivalent"
-checked_at = "8cbcd9690c8f4d8c26ac0a424c45a81978781e22"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
 justification = """The mutant replaces the shared empty array for a scan without predicates by null. Its only reader
 is openRowGroup, a loop over predicates.length that indexes it with the position of a predicate,
 so without predicates it is never dereferenced. Results, errors, allocation and work are the
@@ -1612,7 +1612,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMuta
 indexes = [8]
 description = "negated conditional"
 kind = "equivalent"
-checked_at = "8cbcd9690c8f4d8c26ac0a424c45a81978781e22"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
 justification = """A row group has at most MAX_ROWS = 1024 rows (FMT chapter) and a block is BLOCK_VALUES = 1024
 values, so the only block of a row group starts at value 0. Both arms of the conditional are 0
 for valueStart 0, whatever the width. The byte position, and with it every value read, is the
@@ -1626,7 +1626,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [35]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "8cbcd9690c8f4d8c26ac0a424c45a81978781e22"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
 justification = """The mutant differs only at i == count - 8, the last whole group of a run. Eight codes of at
 most eight bits fill at most one 8-byte word and start on a byte boundary, so the tail loop
 finds all of them in the word lastWord loads and yields the same eight entries. No byte outside
@@ -1640,7 +1640,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [38]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "8cbcd9690c8f4d8c26ac0a424c45a81978781e22"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
 justification = """The mutant differs only at bytePos == safeBytes, the last position from which eight bytes lie
 inside the array. Everything the run still holds lies in these eight bytes, so the tail loop
 finds all remaining codes in the word lastWord loads from the same position and yields the same
@@ -1654,7 +1654,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [148]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "8cbcd9690c8f4d8c26ac0a424c45a81978781e22"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
 justification = """The loop before leaves i at most count, so the mutant differs only at i == count, a run that
 ends with a whole group. It then loads the last word although no code is left; lastWord reads
 only bytes inside the array and accepts the position behind the run. The loop that would use
@@ -1664,27 +1664,55 @@ most eight bytes per call."""
 [[mutant]]
 class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec"
 method = "sumPacked"
-descriptor = "([BIII)J"
+descriptor = "([BIIII)J"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [153]
+indexes = [62]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "8cbcd9690c8f4d8c26ac0a424c45a81978781e22"
-justification = """The loop before leaves i at most count, so the mutant differs only at i == count, a run of an even
-number of codes that were all taken in pairs. It then loads the last word although no code is left;
-lastWord reads only bytes inside the array and accepts the position behind the run. The loop that
-would use the word does not run. Result and errors are the same; the difference is that one load of
-at most eight bytes per call."""
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
+justification = """narrowestNotLoaded is NARROWEST_NOT_LOADED: 0 where a load is put together from bytes, 57 where it is
+one instruction. The mutant differs only at a width equal to it. Widths up to 31 returned before, so
+0 never occurs here. No writer emits 57 (rangeWidth goes from 56 to 64), and a scan refuses it
+as an unassigned selector. Were it to occur, sumLoaded would give the same sum: 57 bits that
+start at one of the bits 0 to 7 of a load end inside it, and the 56 bits behind the last load hold no
+such code."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec"
+method = "sumPacked"
+descriptor = "([BIIII)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [301]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
+justification = """The mutant differs only at left == 0, when the blocks before took every code. It then makes one pass
+more, whose block is masked with (1 << 0) - 1, so it adds 0. If that pass loads a word, wordAt accepts
+a position behind the array and reads no byte there. The sum is the same; the difference is that one
+pass per call."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec"
+method = "sumPacked"
+descriptor = "([BIIII)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [346]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
+justification = """The mutant differs only at left == codes, a last block that is full. It then masks the block with
+codes * width ones, at most 63, which are all the bits sumOfBlock takes from it. The sum is the same;
+the difference is one shift and one AND per call, as only the last block can have left == codes."""
 
 [[mutant]]
 class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec"
 method = "unpackInto"
-descriptor = "([BIIIJLjava/lang/foreign/MemorySegment;J)I"
+descriptor = "([BIIIJLjava/lang/foreign/MemorySegment;JI)I"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
 indexes = [201]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "8cbcd9690c8f4d8c26ac0a424c45a81978781e22"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
 justification = """The loop before leaves i at most count, so the mutant differs only at i == count, a run of an even
 number of codes that were all taken in pairs. It then loads the last word although no code is left;
 lastWord reads only bytes inside the array and accepts the position behind the run. The loop that
@@ -1694,17 +1722,18 @@ at most eight bytes per call."""
 [[mutant]]
 class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec"
 method = "unpackInto"
-descriptor = "([BIIIJLjava/lang/foreign/MemorySegment;J)I"
+descriptor = "([BIIIJLjava/lang/foreign/MemorySegment;JI)I"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [408]
+indexes = [264]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "8cbcd9690c8f4d8c26ac0a424c45a81978781e22"
-justification = """The mutant differs only at skipped + width == 64, a code that ends with its word. It then also
-takes the next word, shifted to the left by 64 - skipped, which is width bits: all of it lies
-above the code and mask removes it. wordAt accepts a position behind the array and reads no byte
-there. At most one code of a run ends with the last whole word, and the codes behind start inside
-the next one, so the difference is one load per call."""
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
+justification = """narrowestNotLoaded is NARROWEST_NOT_LOADED: 0 where a load is put together from bytes, 57 where it is
+one instruction. The mutant differs only at a width equal to it. Widths up to 28 returned before, so
+0 never occurs here. No writer emits 57 (rangeWidth goes from 56 to 64), and decodeForBitPackedColumnInto refuses it
+as an unassigned selector. Were it to occur, unpackLoaded would give the same cells: 57 bits that
+start at one of the bits 0 to 7 of a load end inside it, and the 56 bits behind the last load hold no
+such code."""
 
 [[mutant]]
 class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec"
@@ -1714,7 +1743,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [194]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "8cbcd9690c8f4d8c26ac0a424c45a81978781e22"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
 justification = """The loop before leaves i at most count, so the mutant differs only at i == count, a run of an even
 number of codes that were all taken in pairs. It then loads the last word although no code is left;
 lastWord reads only bytes inside the array and accepts the position behind the run. The loop that
@@ -1729,7 +1758,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [254]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "8cbcd9690c8f4d8c26ac0a424c45a81978781e22"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
 justification = """narrowestNotLoaded is NARROWEST_NOT_LOADED: 0 where a load is put together from bytes, 57 where it is
 one instruction. The mutant differs only at a width equal to it. Widths up to 28 returned before, so
 0 never occurs here. No writer emits 57 (rangeWidth goes from 56 to 64), and
@@ -1745,7 +1774,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [31]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "8cbcd9690c8f4d8c26ac0a424c45a81978781e22"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
 justification = """The mutant differs only at i == count - 8, the last whole group of a run. Eight codes of at
 most eight bits fill at most one 8-byte word and start on a byte boundary, so the tail loop
 finds all of them in the word lastWord loads and yields the same eight entries. No byte outside
@@ -1759,7 +1788,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [34]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "8cbcd9690c8f4d8c26ac0a424c45a81978781e22"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
 justification = """The mutant differs only at bytePos == safeBytes, the last position from which eight bytes lie
 inside the array. Everything the run still holds lies in these eight bytes, so the tail loop
 finds all remaining codes in the word lastWord loads from the same position and yields the same
@@ -1773,7 +1802,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [195]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "8cbcd9690c8f4d8c26ac0a424c45a81978781e22"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
 justification = """The loop before leaves i at most count, so the mutant differs only at i == count, a run that
 ends with a whole group. It then loads the last word although no code is left; lastWord reads
 only bytes inside the array and accepts the position behind the run. The loop that would use
@@ -1788,7 +1817,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [31]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "8cbcd9690c8f4d8c26ac0a424c45a81978781e22"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
 justification = """The mutant differs only at i == count - 8, the last whole group of a run. Eight codes of at
 most eight bits fill at most one 8-byte word and start on a byte boundary, so the tail loop
 finds all of them in the word lastWord loads and yields the same eight entries. No byte outside
@@ -1802,7 +1831,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [34]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "8cbcd9690c8f4d8c26ac0a424c45a81978781e22"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
 justification = """The mutant differs only at bytePos == safeBytes, the last position from which eight bytes lie
 inside the array. Everything the run still holds lies in these eight bytes, so the tail loop
 finds all remaining codes in the word lastWord loads from the same position and yields the same
@@ -1816,7 +1845,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [192]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "8cbcd9690c8f4d8c26ac0a424c45a81978781e22"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
 justification = """The loop before leaves i at most count, so the mutant differs only at i == count, a run that
 ends with a whole group. It then loads the last word although no code is left; lastWord reads
 only bytes inside the array and accepts the position behind the run. The loop that would use
@@ -1831,7 +1860,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [106]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "8cbcd9690c8f4d8c26ac0a424c45a81978781e22"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
 justification = """The loop before leaves i at most count, so the mutant differs only at i == count, a run of an even
 number of codes that were all taken in pairs. It then loads the last word although no code is left;
 lastWord reads only bytes inside the array and accepts the position behind the run. The loop that
@@ -1846,7 +1875,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [100]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "8cbcd9690c8f4d8c26ac0a424c45a81978781e22"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
 justification = """The loop before leaves i at most count, so the mutant differs only at i == count, a run of an even
 number of codes that were all taken in pairs. It then loads the last word although no code is left;
 lastWord reads only bytes inside the array and accepts the position behind the run. The loop that
@@ -1861,7 +1890,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [8]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "8cbcd9690c8f4d8c26ac0a424c45a81978781e22"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
 justification = """The mutant differs only at pos == src.length - 8, the last position from which eight bytes lie
 inside the array. lastWord returns exactly these eight bytes as the same little-endian word, so
 every value is the same. It is the last word of a run; the difference is how that one is loaded."""
@@ -1874,7 +1903,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [10]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "8cbcd9690c8f4d8c26ac0a424c45a81978781e22"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
 justification = """The mutant differs only when exactly eight bytes are free. write then stores eight zeros in them
 without growing the array, count goes back by eight, and the word replaces the zeros. Bytes and
 length of the array are the same as without the mutant; the difference is that one store of eight
@@ -1888,7 +1917,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [7]
 description = "changed conditional boundary"
 kind = "killed-out-of-lane"
-checked_at = "8cbcd9690c8f4d8c26ac0a424c45a81978781e22"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
 test = "io.sirix.index.projection.ProjectionIntegerFormsAllocationTest#foldingAColumnAllocatesNothing"
 justification = """Where a filter has as many predicates as the widest one this thread has run, none included, the
 mutant copies the array of their states in every scan: an allocation on the read path. The
