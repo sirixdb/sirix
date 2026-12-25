@@ -3,7 +3,8 @@
  *
  * <p>
  * Users name the part with {@link io.sirix.service.validtime.ValidTimeRange} and get refusals as
- * {@link io.sirix.service.validtime.ValidTimeSplitException}. Everything else is internal.
+ * {@link io.sirix.service.validtime.ValidTimeSplitException}, whose
+ * {@link io.sirix.service.validtime.ValidTimeSplitError} says why. Everything else is internal.
  */
 @NullMarked
 package io.sirix.service.validtime;

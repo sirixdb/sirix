@@ -3,8 +3,9 @@
 Specification target: **SirixDB 1.0.0**. The P0 chapters below are drafts for adoption
 before the approximately **9 December 2026** format/API freeze. They define intended
 behavior, with implementation/test gaps and open decisions recorded explicitly.
-The NATIVE design retains its existing adoption status. No new runtime conformance
-or frozen release artifact is claimed by this documentation change.
+The NATIVE design retains its existing adoption status, and the VTP chapter was
+approved on 23 December 2026 with its interface stable from 1.0. No new runtime
+conformance or frozen release artifact is claimed by this documentation change.
 
 | Chapter | Contract | Status |
 |---|---|---|
