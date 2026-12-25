@@ -5,8 +5,9 @@ import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
 /**
- * The part of a record's valid time that a split changes or deletes: the half-open range from a
- * start to an end, either of which can be unbounded (VTP-102).
+ * A half-open range of valid time from a start to an end, either of which can be unbounded: the
+ * part of a record's validity that a split changes or deletes (VTP-102), and in its result the
+ * validity of a record or a piece (VTP-305).
  *
  * <p>
  * A finite end is an instant of the years 0001 to 9999 in UTC with microsecond precision. A finer
@@ -87,6 +88,25 @@ public final class ValidTimeRange {
       throw new ValidTimeSplitException(ValidTimeSplitError.VTP0001, "the start of the portion is not before its end");
     }
     return new ValidTimeRange(hasStart, start, hasEnd, end);
+  }
+
+  /** The range between two bounds that are already checked, in microseconds. */
+  static ValidTimeRange ofBounds(final boolean hasStart, final long start, final boolean hasEnd, final long end) {
+    return new ValidTimeRange(hasStart, start, hasEnd, end);
+  }
+
+  /** The first instant of the range, or {@code null} if it has no start. */
+  public @Nullable Instant getStart() {
+    return hasStart
+        ? ValidTimeBounds.toInstant(start)
+        : null;
+  }
+
+  /** The first instant after the range, or {@code null} if it has no end. */
+  public @Nullable Instant getEnd() {
+    return hasEnd
+        ? ValidTimeBounds.toInstant(end)
+        : null;
   }
 
   boolean hasStart() {

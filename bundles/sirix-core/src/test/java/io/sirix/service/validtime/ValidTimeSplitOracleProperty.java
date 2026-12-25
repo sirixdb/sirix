@@ -1,13 +1,23 @@
 package io.sirix.service.validtime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.sirix.service.validtime.IntervalOracle.Step;
+import io.sirix.service.validtime.RandomSplits.Call;
+import io.sirix.service.validtime.ValidTimeSplitResult.AffectedRecord;
 import io.sirix.spec.Verifies;
+import io.sirix.utils.SirixFiles;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
+import java.util.Set;
+import java.util.TreeSet;
 import net.jqwik.api.Arbitraries;
 import net.jqwik.api.Arbitrary;
 import net.jqwik.api.ForAll;
@@ -21,9 +31,9 @@ import org.jspecify.annotations.Nullable;
  * small pool, so that equal and touching endpoints are common.
  *
  * <p>
- * This is the interval part of the property: it applies the plan to a list of ranges. The records
- * of a stored resource, their node keys and the independence of the selection order follow with the
- * batch service.
+ * The interval part applies the plan to a list of ranges. The stored part runs the batch service
+ * and asks after every call, at every endpoint and between them, what each record of the call
+ * before says.
  */
 @Verifies("VTP-201")
 final class ValidTimeSplitOracleProperty {
@@ -114,5 +124,128 @@ final class ValidTimeSplitOracleProperty {
       }
     }
     return result;
+  }
+
+  /**
+   * Records of a stored resource; a second one gets the same calls with the node keys in another
+   * order.
+   */
+  @Property(tries = 150)
+  @Verifies("VTP-104")
+  @Verifies("VTP-301")
+  @Verifies("VTP-302")
+  void storedRecordsSayWhatEachInstantSays(@ForAll final Random random,
+      @ForAll @IntRange(min = 1, max = 6) final int count, @ForAll @IntRange(min = 1, max = 5) final int calls)
+      throws IOException {
+    final Path directory = Files.createTempDirectory("valid-time-split-oracle");
+    final String json = RandomSplits.records(random, count);
+    try (JsonRecords records = new JsonRecords(directory.resolve("one"), json);
+        JsonRecords others = new JsonRecords(directory.resolve("other"), json)) {
+      List<StoredRow> before = StoredRow.readAll(records.wtx, 1);
+      for (int call = 0; call < calls; call++) {
+        final Call next = RandomSplits.call(random, before, call);
+        final long maxNodeKey = records.wtx.getMaxNodeKey();
+        final ValidTimeSplitResult result = next.run(records.wtx, next.nodeKeys());
+        final List<StoredRow> after = StoredRow.readAll(records.wtx, 1);
+        assertMeansTheSame(before, next, after, maxNodeKey);
+        assertDescribes(result, before, after);
+
+        final long[] ascending = next.nodeKeys().clone();
+        Arrays.sort(ascending);
+        assertEquals(result.toJson(), next.run(others.wtx, ascending).toJson());
+        assertEquals(StoredJson.readLoosely(records.wtx), StoredJson.readLoosely(others.wtx));
+        records.wtx.commit();
+        others.wtx.commit();
+        before = after;
+      }
+    } finally {
+      SirixFiles.recursiveRemove(directory);
+    }
+  }
+
+  private static void assertMeansTheSame(final List<StoredRow> before, final Call call, final List<StoredRow> after,
+      final long maxNodeKey) {
+    final List<Instant> probes = new ArrayList<>();
+    for (int month = 0; month <= 8; month++) {
+      probes.add(RandomSplits.month(month).minusSeconds(86_400));
+      probes.add(RandomSplits.month(month));
+    }
+    probes.add(RandomSplits.month(8).plusSeconds(1));
+    int position = 0;
+    final Set<Long> newKeys = new TreeSet<>();
+    for (final StoredRow row : before) {
+      final boolean isAffected =
+          call.selects(row.nodeKey()) && probes.stream().anyMatch(t -> row.covers(t) && call.covers(t));
+      // The pieces of a record are where it was, one after the other in the order of their validity.
+      final List<StoredRow> pieces = new ArrayList<>();
+      StoredRow previous = null;
+      for (final Instant t : probes) {
+        if (!row.covers(t)) {
+          continue;
+        }
+        final boolean isInPortion = isAffected && call.covers(t);
+        if (isInPortion && call.city() == null) {
+          previous = null;
+          continue;
+        }
+        final StoredRow piece =
+            after.stream().filter(each -> each.covers(t) && sameRecord(each, row)).reduce((a, b) -> {
+              throw new AssertionError(a + " and " + b + " both cover " + t);
+            }).orElseThrow(() -> new AssertionError("nothing covers " + t + " of " + row + " after " + call));
+        assertEquals(isInPortion
+            ? row.content().replaceFirst("\"city\":\"[^\"]*\"", "\"city\":\"" + call.city() + "\"")
+            : row.content(), piece.content());
+        if (!isAffected || isInPortion) {
+          assertEquals(row.nodeKey(), piece.nodeKey());
+        } else {
+          assertTrue(piece.nodeKey() > maxNodeKey);
+        }
+        if (!piece.equals(previous)) {
+          pieces.add(piece);
+        }
+        previous = piece;
+      }
+      for (final StoredRow piece : pieces) {
+        assertEquals(piece, after.get(position++));
+        if (piece.nodeKey() > maxNodeKey) {
+          assertTrue(newKeys.add(piece.nodeKey()));
+        }
+        assertTrue(!isAffected || piece.from() == null || piece.from().equals(row.from())
+            || piece.from().equals(call.from()) || piece.from().equals(call.to()));
+      }
+    }
+    assertEquals(after.size(), position, "nothing else is stored");
+  }
+
+  /** The id is the first member that is no bound, and different for each record of revision 1. */
+  private static boolean sameRecord(final StoredRow one, final StoredRow other) {
+    return one.content().split(",")[0].equals(other.content().split(",")[0]);
+  }
+
+  /** The result names the pieces by ascending original key, with the ranges that are stored. */
+  private static void assertDescribes(final ValidTimeSplitResult result, final List<StoredRow> before,
+      final List<StoredRow> after) {
+    long previousRecord = 0;
+    long previousNew = 0;
+    for (final AffectedRecord record : result.getRecords()) {
+      assertTrue(record.getNodeKey() > previousRecord);
+      previousRecord = record.getNodeKey();
+      final StoredRow original = row(before, record.getNodeKey());
+      assertEquals(original.from(), record.getValidity().getStart());
+      assertEquals(original.to(), record.getValidity().getEnd());
+      for (final ValidTimeSplitResult.Piece piece : record.getPieces()) {
+        final StoredRow stored = row(after, piece.getNodeKey());
+        assertEquals(stored.from(), piece.getValidity().getStart());
+        assertEquals(stored.to(), piece.getValidity().getEnd());
+        if (piece.getNodeKey() != record.getNodeKey()) {
+          assertTrue(piece.getNodeKey() > previousNew, "new keys follow the original keys, leading before trailing");
+          previousNew = piece.getNodeKey();
+        }
+      }
+    }
+  }
+
+  private static StoredRow row(final List<StoredRow> rows, final long nodeKey) {
+    return rows.stream().filter(row -> row.nodeKey() == nodeKey).findFirst().orElseThrow();
   }
 }

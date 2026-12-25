@@ -38,6 +38,7 @@ import io.sirix.rest.crud.AbstractCreateHandler.Companion.requireNoNameIndexes
 import io.sirix.rest.crud.CreateMultipleResources
 import io.sirix.rest.crud.DeleteHandler
 import io.sirix.rest.crud.RevertHandler
+import io.sirix.rest.crud.ValidTimeSplitHandler
 import io.sirix.rest.crud.DiffHandler
 import io.sirix.rest.crud.GetHandler
 import io.sirix.rest.crud.HistoryHandler
@@ -562,6 +563,11 @@ class SirixVerticle : CoroutineVerticle() {
             }.coroutineHandler {
                 RevertHandler(location, authz).handle(it)
             }
+
+        post("/:database/:resource/valid-time/split")
+            .consumes("application/json")
+            .handler(BodyHandler.create())
+            .coroutineHandler { ValidTimeSplitHandler(location, keycloak, authz).handle(it) }
 
         get("/:database/:resource/history").produces("application/json").coroutineHandler {
             Auth(keycloak, authz, AuthRole.VIEW).handle(it)
