@@ -2,6 +2,12 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [FMT-207](FMT-disk-format.md#fmt-207--strict-reference-decoding). A reader refuses a slot bitmap
+  with a zero byte at its end or a negative length, a slot that a full body does not have, and more
+  than four references in a four-slot body.
+- Amend [FMT-239](FMT-disk-format.md#fmt-239--change-log-leaves-as-integer-lanes). The leaf sections of
+  FMT-233 to FMT-235 meet it. Suffixes count in bit positions, not in differences, and only a leaf
+  that one stored image describes stays encoded in a cache (FMT-236).
 - Add [TXN-313](TXN-transactions-durability.md#txn-313--a-commit-stores-no-hot-page-that-did-not-change).
   A commit stores no leaf page and no indirect page of a HOT index that the transaction did not
   change; the new revision keeps the reference, with its key and its fragment chain. The

@@ -86,9 +86,13 @@ public enum SerializationType {
 
     @Override
     public DeserializedReferencesPage4Tuple deserializeReferencesPage4(BytesIn<?> in) {
-      final byte size = in.readByte();
-      final List<PageReference> pageReferences = new ArrayList<>(4);
-      final ShortList offsets = new ShortArrayList(4);
+      final int size = in.readByte() & 0xFF;
+      if (size > FOUR_REFERENCES) {
+        throw new IllegalStateException(
+            "Corrupt parent page: " + size + " references in a body of at most " + FOUR_REFERENCES);
+      }
+      final List<PageReference> pageReferences = new ArrayList<>(FOUR_REFERENCES);
+      final ShortList offsets = new ShortArrayList(FOUR_REFERENCES);
       readReferenceBlock(in, size, pageReferences);
       for (int i = 0; i < size; i++) {
         offsets.add(in.readShort());
@@ -122,6 +126,10 @@ public enum SerializationType {
     public PageReference[] deserializeFullReferencesPage(BytesIn<?> in) {
       final PageReference[] references = new PageReference[Constants.INP_REFERENCE_COUNT];
       final BitSet bitSet = deserializeBitSet(in);
+      if (bitSet.length() > references.length) {
+        throw new IllegalStateException(
+            "Corrupt parent page: slot " + (bitSet.length() - 1) + " in a body of " + references.length + " slots");
+      }
       int slot = bitSet.nextSetBit(0);
       if (slot < 0) {
         return references;
@@ -138,6 +146,9 @@ public enum SerializationType {
       return references;
     }
   };
+
+  /** The most references that a four-slot body holds. */
+  private static final int FOUR_REFERENCES = 4;
 
   /** Hash form of a page reference that carries no hash (FMT-207). */
   public static final int HASH_FORM_NONE = 0;
@@ -226,10 +237,22 @@ public enum SerializationType {
     }
   }
 
+  /**
+   * Read a bitmap that {@link #serializeBitSet} wrote. Its last byte holds the highest set bit, so a
+   * last byte of zero is not the form a writer emits (FMT-207).
+   *
+   * @throws IllegalStateException if the length is negative or the last byte is zero
+   */
   public static BitSet deserializeBitSet(BytesIn<?> in) {
     final int len = in.readShort();
+    if (len < 0) {
+      throw new IllegalStateException("Corrupt slot bitmap: a length of " + len + " bytes");
+    }
     final var bytes = new byte[len];
     in.read(bytes);
+    if (len != 0 && bytes[len - 1] == 0) {
+      throw new IllegalStateException("Corrupt slot bitmap: the last of its " + len + " bytes is zero");
+    }
     return BitSet.valueOf(bytes);
   }
 

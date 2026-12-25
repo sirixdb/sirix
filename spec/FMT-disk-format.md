@@ -224,12 +224,29 @@ A salted record page MUST persist a nonzero 64-bit salt at offset 24 of its 32-b
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`deserializeSegmentRefs`; [PagePersister.java](../bundles/sirix-core/src/main/java/io/sirix/page/PagePersister.java):`deserializePage`
-- **Verified by:** [StrictReferenceFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/StrictReferenceFormatTest.java); [CompactReferenceBlockStrictTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/CompactReferenceBlockStrictTest.java) (the reference block, FMT-229) **Planned:** StrictReaderFuzzTest: fixed-seed byte mutations, all prefix truncations and differential heap/segment decoders; no unbounded allocation from counts.
+- **Code:** [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`deserializeSegmentRefs`; [SerializationType.java](../bundles/sirix-core/src/main/java/io/sirix/page/SerializationType.java):`deserializeBitSet`, `deserializeReferencesPage4`; [PagePersister.java](../bundles/sirix-core/src/main/java/io/sirix/page/PagePersister.java):`deserializePage`
+- **Verified by:** [ParentPageSlotsStrictTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ParentPageSlotsStrictTest.java) (slots of a parent page); [StrictReferenceFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/StrictReferenceFormatTest.java); [CompactReferenceBlockStrictTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/CompactReferenceBlockStrictTest.java) (the reference block, FMT-229) **Planned:** StrictReaderFuzzTest: fixed-seed byte mutations, all prefix truncations and differential heap/segment decoders; no unbounded allocation from counts.
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Mapped source/tests inspected; runtime conformance was not executed for this documentation change.
 
 Readers MUST reject malformed persisted references, unknown reference tags, impossible counts and truncated trailers before allocating from or traversing them. A corrupt pointer MUST NOT become an empty subtree. The strict behavior MUST apply to both heap and segment input representations.
+
+*Slots of a parent page.* A bitmap body and a full body begin with a *presence bitmap*: a signed
+16-bit little-endian length in bytes, then the bytes, bit `i mod 8` of byte `i / 8` for slot `i`. A
+writer stores the bytes up to the one with the highest set bit and no byte for an empty bitmap. A
+reader MUST refuse a negative length, a bitmap whose last byte is zero, and a slot that the page
+kind does not have (FMT-225 names the reserved one; a full body has 1,024 slots). The same rule
+holds for the slot bitmaps of record pages, which have the same form. A four-slot body begins with
+its number of references as one unsigned byte. A reader MUST refuse a number above 4 before it reads
+a reference. Each refusal names the length, slot or number it read. An accepted bitmap or number is
+therefore the one its writer emits (FMT-404).
+
+**Acceptance criteria.** For bitmaps of 0, 1, 2 and 128 bytes require that the image the writer
+emits is accepted, and that the same image with one and with several zero bytes appended to the
+bitmap, and with each negative length, is refused with a message that names the length. Set slot
+1,024 in a full body and require a refusal that names it. For each number from 5 to 255 require that
+a four-slot body is refused with that number in the message and that no byte behind the number has
+been read; require 0 to 4 to read back. Repeat for heap and segment input.
 
 ### FMT-208 — Composite formats and codecs
 

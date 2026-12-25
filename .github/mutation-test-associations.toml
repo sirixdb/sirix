@@ -1323,7 +1323,7 @@ tests = ["io.sirix.page.LastRevertRevisionEntryTest", "io.sirix.access.LastRever
 
 [[association]]
 class = "io.sirix.page.SerializationType"
-tests = ["io.sirix.page.ReservedIdentifiersConformanceTest", "io.sirix.page.CompactReferenceBlockTest", "io.sirix.page.CompactReferenceBlockStrictTest", "io.sirix.page.StrictReferenceFormatTest"]
+tests = ["io.sirix.page.ParentPageSlotsStrictTest", "io.sirix.page.ReservedIdentifiersConformanceTest", "io.sirix.page.CompactReferenceBlockTest", "io.sirix.page.CompactReferenceBlockStrictTest", "io.sirix.page.StrictReferenceFormatTest"]
 
 # FMT-228/229: the block's tests are named after the requirement, not after the codec class.
 [[association]]
