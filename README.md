@@ -570,35 +570,6 @@ jn:open-bitemporal('mydb','myresource',
 `V` is included and a record ending at `V` is excluded. `jn:valid-at` and the explicit two-argument
 valid-time index scan retain closed containment.
 
-To change or delete a JSON or XML record for a part of its valid time from Java, name the records and the
-range; what they say before and after it stays, as records of its own, all in one new revision:
-
-```java
-var march = ValidTimeRange.parse("2026-03-01T00:00:00Z", "2026-06-01T00:00:00Z");
-var patch = ValidTimeSplitPatch.forJson("[{\"op\": \"replace\", \"path\": \"/city\", \"value\": \"Munich\"}]");
-var result = ValidTimeSplit.update(wtx, nodeKeys, 0, nodeKeys.length, march, patch);
-wtx.commit();
-```
-
-It works the same way for the elements of an XML resource, with `ValidTimeSplitPatch.forXml` and paths
-like `city`, `address/city` or `@status`.
-
-The same in a query, which commits by itself and returns the pieces of every record:
-
-```xquery
-let $alice := for $r in jn:doc('mydb','myresource')[] where $r.id eq 'alice' return $r
-return jn:update-valid-time-portion($alice, '2026-03-01T00:00:00Z', '2026-06-01T00:00:00Z',
-                                    [{"op": "replace", "path": "/city", "value": "Munich"}])
-```
-
-`jn:delete-valid-time-portion($records, $from, $to)` removes the records for that time; `()` leaves an
-end open. Name all records in one call: a second split of the same resource in one query is refused.
-For the elements of an XML resource the functions are `xn:update-valid-time-portion` and
-`xn:delete-valid-time-portion`.
-
-At the instant where two pieces of a record meet, `valid-at` returns both and `open-bitemporal` only the
-later one. The [specification](spec/VTP-valid-time-split.md) has the table of all cases.
-
 For lazy key slices, strict endpoint predicates, and obsolete-index handling, see
 [Valid-time key slices](docs/VALID_TIME_KEY_SLICES.md).
 
@@ -649,6 +620,25 @@ descendants' values, so a deleted value stays confirmable from the revisions in 
 see [erasure preparation](docs/ERASURE_PREPARATION.md). These hashes do not provide cryptographic
 tamper evidence; see the [storage integrity limits](docs/DISK_FORMAT.md#3-integrity). See the
 [JSONiq API documentation](https://sirix.io/docs/jsoniq-api.html) for the temporal functions.
+
+### Change a record for a part of its valid time
+
+Alice was valid as "Berlin" from January to July, and now you learn that she was in Munich from March to
+June. One call splits her record, in one new revision: Berlin, Munich, Berlin.
+
+```xquery
+let $alice := for $r in jn:doc('crm','customers')[] where $r.id eq 'alice' return $r
+return jn:update-valid-time-portion($alice, '2026-03-01T00:00:00Z', '2026-06-01T00:00:00Z',
+                                    [{"op": "replace", "path": "/city", "value": "Munich"}])
+```
+
+`jn:delete-valid-time-portion($records, $from, $to)` removes the records for that time; `()` leaves an
+end open. The same exists for XML (`xn:`), in Java (`ValidTimeSplit`) and over REST
+(`POST /{database}/{resource}/valid-time/split`).
+
+At the instant where two pieces of a record meet, `valid-at` returns both and `open-bitemporal` only the
+later one. The [guide](docs/VALID_TIME_SPLIT.md) has runnable examples for all four interfaces, the
+[specification](spec/VTP-valid-time-split.md) the table of all cases.
 
 ## Web Interface
 

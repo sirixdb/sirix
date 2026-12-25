@@ -29,6 +29,7 @@ here, so the index stays a complete map of the directory. A new document needs a
 |-----|--------|----------------|
 | [QUICKSTART.md](QUICKSTART.md) | Guide | Start the REST server, query versioned data, diff and revert an edit. |
 | [AGENT_QUICKSTART.md](AGENT_QUICKSTART.md) | Guide | Reversible JVM, REST and JSONiq workflows, timestamp selection and retention. |
+| [VALID_TIME_SPLIT.md](VALID_TIME_SPLIT.md) | Guide | Change or delete a JSON or XML record for a part of its valid time: examples for queries, Java and REST that a test runs, reading at the instant of a split, the patch and the errors. |
 | [DIFF_READ.md](DIFF_READ.md) | Guide | The diff-annotated JSON resource read: requesting two revisions at once, navigating collapsed subtrees and grouped changes, the three change sources and what this staged delivery does and does not verify. |
 | [WHY-SIRIX.md](WHY-SIRIX.md) | Guide | Why a versioned document store: history as the data model, what it buys a caller, and where the trade-offs sit. |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Guide | How SirixDB works: the node-tree encoding, copy-on-write page layout, sliding-snapshot versioning, indexes, and the bitemporal model. The best single doc for understanding the system. |
