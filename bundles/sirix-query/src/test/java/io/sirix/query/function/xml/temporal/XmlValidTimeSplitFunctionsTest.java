@@ -159,7 +159,7 @@ final class XmlValidTimeSplitFunctionsTest {
     final QueryException refusal = assertThrows(QueryException.class,
         () -> run("for $c in " + RECORDS + " return xn:update-valid-time-portion($c,'Mar','Jun'," + MUNICH + ")"));
     assertEquals(code("VTP0008"), refusal.getCode());
-    assertTrue(refusal.getMessage().contains("revision 2"), refusal.getMessage());
+    assertTrue(String.valueOf(refusal.getMessage()).contains("revision 2"), refusal.getMessage());
     assertStored(2, R1_IN_THREE + R2 + R3);
     assertNoWriter();
   }
@@ -295,7 +295,7 @@ final class XmlValidTimeSplitFunctionsTest {
   @Verifies("VTP-603")
   void aRefusalHasItsCodeAndChangesNothing(final String code, final String query, final String named) {
     final QueryException refusal = assertRefused(code, query.replace("RECORDS", RECORDS));
-    assertTrue(refusal.getMessage().contains(named), refusal.getMessage());
+    assertTrue(String.valueOf(refusal.getMessage()).contains(named), refusal.getMessage());
     assertNoWriter();
   }
 
@@ -368,7 +368,7 @@ final class XmlValidTimeSplitFunctionsTest {
     final QueryException refusal =
         assertThrows(QueryException.class, () -> serialize(new Query(chain, text(query)).evaluate(context)));
     assertEquals(new QNm(namespace, "SIRIXDBF0005"), refusal.getCode());
-    assertTrue(refusal.getMessage().contains(needed), refusal.getMessage());
+    assertTrue(String.valueOf(refusal.getMessage()).contains(needed), refusal.getMessage());
   }
 
   /** The closed read has two answers at the instant of a split, the half-open one has one. */
