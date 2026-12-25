@@ -37,6 +37,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import org.jline.reader.EndOfFileException;
 import org.jline.reader.LineReader;
@@ -91,7 +92,8 @@ final class StalledTaskReleaseTest {
 
   /** Holds the read of {@link #STALLED_REVISION} back, and what became of that read. */
   private static final class Stall {
-    private final CountDownLatch reached = new CountDownLatch(1);
+    /** One permit for each query whose look-ahead has reached the stalled revision. */
+    private final Semaphore reached = new Semaphore(0);
     private final CountDownLatch proceed = new CountDownLatch(1);
     private final CompletableFuture<Boolean> usable = new CompletableFuture<>();
     private volatile JsonNodeReadOnlyTrx firstReader;
@@ -104,7 +106,7 @@ final class StalledTaskReleaseTest {
         }
         return reader;
       }
-      reached.countDown();
+      reached.release();
       try {
         assertTrue(proceed.await(2 * HANG.toSeconds(), TimeUnit.SECONDS));
         final JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(revision);
@@ -156,7 +158,7 @@ final class StalledTaskReleaseTest {
             public Item next() {
               final Item next = stream.next();
               if (started) {
-                awaitSoon(held.reached);
+                awaitStall(held.reached);
               }
               started = true;
               return next;
@@ -365,9 +367,9 @@ final class StalledTaskReleaseTest {
     return stall.usable.orTimeout(SOON_SECONDS, TimeUnit.SECONDS).join();
   }
 
-  private static void awaitSoon(final CountDownLatch latch) {
+  private static void awaitStall(final Semaphore reached) {
     try {
-      assertTrue(latch.await(SOON_SECONDS, TimeUnit.SECONDS));
+      assertTrue(reached.tryAcquire(SOON_SECONDS, TimeUnit.SECONDS));
     } catch (final InterruptedException interrupted) {
       throw new AssertionError(interrupted);
     }
