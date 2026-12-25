@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare the vector widths of the engine's kernels within one job (CONV-311).
+"""Compare the vector widths of the engine's kernels, each ratio within one job (CONV-311).
 
     vector_width_report.py [--cases] measurements.txt [counts.txt ...]
 
@@ -19,8 +19,12 @@ the engine runs. A ratio is the time of another form divided by the reference's 
 below 1 the other form is faster. A form **beats** the reference in a case when its ratio is at most
 0.90 in every round, and **loses** when it is at least 1/0.90 in every round. No time is printed.
 
+Each file with times is a job of its own, so given the times of several jobs on one kind of processor
+the verdicts say what holds in every round of every job. The last file that counted a call holds.
+
 The first table counts these cases for each kernel. `--cases` adds a table with every case: the ratios
-as least-greatest over the rounds, the instructions of a call, and the bytes it allocates.
+as least-greatest over the rounds, the instructions of a call, and the bytes it allocates unless they
+round to none.
 """
 
 import sys
@@ -30,18 +34,20 @@ FORMS = ("loop", "width128", "width256", "width512", "pinned128", "pinned256")
 
 
 class Measurements:
-    """What the lines say: times by (case, form) and round, instructions and bytes by (case, form)."""
+    """What the lines say: times by (case, form) and (file, round), instructions and bytes by (case, form)."""
 
     def __init__(self):
         self.times, self.instructions, self.allocated, self.cases = {}, {}, {}, []
+        self.files = 0
 
     def read(self, lines):
+        self.files += 1
         windows, counted = {}, []
         for line in lines:
             fields = line.split()
             if len(fields) == 5 and fields[0] == "TIME":
                 self._see(fields[2])
-                self.times.setdefault((fields[2], fields[3]), {})[int(fields[1])] = float(fields[4])
+                self.times.setdefault((fields[2], fields[3]), {})[self.files, int(fields[1])] = float(fields[4])
             elif len(fields) == 4 and fields[0] == "BYTES":
                 self._see(fields[1])
                 self.allocated[fields[1], fields[2]] = float(fields[3])
@@ -83,6 +89,11 @@ def verdict(ratios):
     return 0
 
 
+def table(header, rows):
+    """The lines of a Markdown table."""
+    return ["| " + " | ".join(cells) + " |" for cells in (header, ["---"] * len(header), *rows)]
+
+
 def summary(data):
     """One row for each kernel: how many cases each form beats the reference in, and loses."""
     forms, reference = data.forms()
@@ -90,8 +101,8 @@ def summary(data):
     kernels = {}
     for case in data.cases:
         kernels.setdefault(case.split("-")[0], []).append(case)
-    lines = [f"| kernel | cases | " + " | ".join(f"{form} beats {reference} / loses" for form in others) + " |",
-             "| --- | --- |" + " --- |" * len(others)]
+    header = ["kernel", "cases", *(f"{form} beats {reference} / loses" for form in others)]
+    rows = []
     totals = {form: [0, 0] for form in others}
     for kernel, cases in kernels.items():
         cells = []
@@ -101,16 +112,15 @@ def summary(data):
             totals[form][0] += beats
             totals[form][1] += loses
             cells.append(f"{beats} / {loses}")
-        lines.append(f"| {kernel} | {len(cases)} | " + " | ".join(cells) + " |")
-    lines.append(f"| **all** | {len(data.cases)} | "
-                 + " | ".join(f"**{beats} / {loses}**" for beats, loses in totals.values()) + " |")
-    return lines
+        rows.append([kernel, str(len(cases)), *cells])
+    rows.append(["**all**", str(len(data.cases)), *(f"**{beats} / {loses}**" for beats, loses in totals.values())])
+    return table(header, rows)
 
 
 def every_case(data):
     """One row for each case: ratio, instructions and allocated bytes of every form."""
     forms, reference = data.forms()
-    lines = ["| case | " + " | ".join(forms) + " |", "| --- |" + " --- |" * len(forms)]
+    rows = []
     for case in data.cases:
         cells = []
         for form in forms:
@@ -120,11 +130,11 @@ def every_case(data):
                 parts.append(f"{min(ratios):.2f}-{max(ratios):.2f}")
             if (case, form) in data.instructions:
                 parts.append(f"{data.instructions[case, form]:.0f} i")
-            if data.allocated.get((case, form), 0.0) >= 0.5:
+            if data.allocated.get((case, form), 0.0) > 0.5:
                 parts.append(f"{data.allocated[case, form]:.0f} B")
             cells.append(", ".join(parts))
-        lines.append(f"| {case} | " + " | ".join(cells) + " |")
-    return lines
+        rows.append([case, *cells])
+    return table(["case", *forms], rows)
 
 
 def main(arguments):

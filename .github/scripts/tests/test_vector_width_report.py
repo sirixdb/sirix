@@ -69,6 +69,11 @@ class VerdictTest(unittest.TestCase):
         self.assertEqual(['1', '0 / 1'], row(lines, 'every'))
         self.assertEqual(['1', '0 / 0'], row(lines, 'once'))
 
+    def test_the_limits_themselves_count(self):
+        lines = report(times('fast-7-a', width128=[9], width256=[10]) + times('slow-7-a', width128=[10], width256=[9]))
+        self.assertEqual(['1', '1 / 0'], row(lines, 'fast'))
+        self.assertEqual(['1', '0 / 1'], row(lines, 'slow'))
+
     def test_a_ratio_uses_the_reference_of_the_same_round(self):
         # The machine is ten times slower in the second round; the ratio of the forms is the same.
         lines = report(times('sum-7-a', width128=[8, 80], width256=[10, 100]), cases=True)
@@ -79,12 +84,27 @@ class VerdictTest(unittest.TestCase):
                        cases=True)
         self.assertEqual(['0.80-0.80', ''], row(lines, 'sum-7-a'))
 
+    def test_a_case_the_reference_never_ran_has_no_verdict(self):
+        lines = report(times('sum-7-a', width256=[10]) + times('scan-7-a', width128=[1]), cases=True)
+        self.assertEqual(['1', '0 / 0'], row(lines, 'scan'))
+        self.assertEqual(['', ''], row(lines, 'scan-7-a'))
+
+    def test_the_rounds_of_every_file_count_and_each_file_is_a_job_of_its_own(self):
+        # Both jobs number their rounds from 1. A ratio never uses the reference of the other job.
+        first = times('both-7-a', width128=[8], width256=[10]) + times('one-7-a', width128=[8], width256=[10])
+        second = times('both-7-a', width128=[70], width256=[100]) + times('one-7-a', width128=[100], width256=[100])
+        lines = report(first, second, cases=True)
+        self.assertEqual(['1', '1 / 0'], row(lines, 'both'))
+        self.assertEqual(['1', '0 / 0'], row(lines, 'one'))
+        self.assertEqual(['0.70-0.80', ''], row(lines, 'both-7-a'))
+
     def test_the_cases_of_a_kernel_and_of_all_kernels_add_up(self):
         lines = report(times('sum-7-a', width128=[1], width256=[10]) + times('sum-8-a', width128=[1], width256=[10])
-                       + times('scan-7-a', width128=[20], width256=[10]))
+                       + times('scan-7-a', width128=[20], width256=[10])
+                       + times('find-7-a', width128=[20], width256=[10]))
         self.assertEqual(['2', '2 / 0'], row(lines, 'sum'))
         self.assertEqual(['1', '0 / 1'], row(lines, 'scan'))
-        self.assertEqual(['3', '**2 / 1**'], row(lines, '**all**'))
+        self.assertEqual(['4', '**2 / 2**'], row(lines, '**all**'))
 
 
 class CountTest(unittest.TestCase):
@@ -108,6 +128,12 @@ class CountTest(unittest.TestCase):
                 lines = report([steps, 'BYTES sum-7-a width256 0', 'CASE 3 sum-7-a width256 2'], cases=True)
                 self.assertEqual([''], row(lines, 'sum-7-a'))
 
+    def test_bytes_that_round_to_none_are_left_out(self):
+        for allocated, cell in (('0.02', ''), ('0.5', ''), ('0.6', '1 B'), ('1.0', '1 B')):
+            with self.subTest(allocated=allocated):
+                lines = report([f'BYTES sum-7-a width256 {allocated}'], cases=True)
+                self.assertEqual([cell], row(lines, 'sum-7-a'))
+
     def test_windows_of_one_file_do_not_reach_into_the_next(self):
         lines = report(['STEPS 6 100', 'STEPS 7 300', 'BYTES sum-7-a width128 0'],
                        ['CASE 3 sum-7-a width256 2', 'BYTES sum-7-a width256 0'], cases=True)
@@ -130,6 +156,26 @@ class OutputTest(unittest.TestCase):
         self.assertFalse([line for line in report(measured) if line.startswith('| case |')])
         self.assertEqual(['| case | width128 | width256 |'],
                          [line for line in report(measured, cases=True) if line.startswith('| case |')])
+
+    def test_the_output_is_two_markdown_tables(self):
+        self.assertEqual(['| kernel | cases | loop beats width256 / loses | width128 beats width256 / loses |',
+                          '| --- | --- | --- | --- |',
+                          '| sum | 1 | 1 / 0 | 0 / 1 |',
+                          '| **all** | 1 | **1 / 0** | **0 / 1** |',
+                          '',
+                          '| case | loop | width128 | width256 |',
+                          '| --- | --- | --- | --- |',
+                          '| sum-7-a | 0.50-0.50 | 2.00-2.00 |  |'],
+                         report(times('sum-7-a', loop=[5], width128=[20], width256=[10]), cases=True))
+
+    def test_output_that_is_not_text_is_ignored(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'times.txt'
+            path.write_bytes(b'\xff\xfe noise\n' + '\n'.join(times('sum-7-a', width256=[1])).encode())
+            printed = io.StringIO()
+            with contextlib.redirect_stdout(printed):
+                vector_width_report.main([str(path)])
+        self.assertEqual(['1'], row(printed.getvalue().splitlines(), 'sum'))
 
     def test_other_output_of_the_runs_is_ignored(self):
         noise = ['WARNING: TIME flies', 'PREFERRED 256', 'SINK 12', '']
