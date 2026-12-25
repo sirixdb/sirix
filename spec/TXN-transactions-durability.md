@@ -985,8 +985,11 @@ If durability cannot be determined, including an I/O error during harden/fsync, 
    hardening fails does not wait for it: until the failure is recorded it MAY fail with an error
    of its own, for example a read of bytes the failed barrier lost, which leaves the writer
    as any failed mutation does; the next operation that waits for the hardening (the rollback,
-   the close, or a commit the writer still accepts) MUST then throw the exception. The internal sequential coordinator MUST report `UNKNOWN` with that
-   exception as the cause (JAPI-108). A fatal `Error` MUST propagate unwrapped and MUST fence the
+   the close, or a commit the writer still accepts) MUST then throw the exception.
+   `awaitPendingAsyncCommit` MUST throw it on every call while the outcome is unknown, however
+   often it was reported before, because its normal return says that the commit is published and
+   durable. The internal sequential coordinator MUST report `UNKNOWN` with that exception as the
+   cause (JAPI-108). A fatal `Error` MUST propagate unwrapped and MUST fence the
    resource all the same; the operations of clause 3 then throw the exception with the `Error` as
    cause, and so does the first operation that waits for a pipelined commit which failed with one.
    A pipelined commit whose committing thread failed after the page writes hardens in that thread;
@@ -1035,10 +1038,10 @@ If durability cannot be determined, including an I/O error during harden/fsync, 
    from the failed commit, and the next writer admission runs recovery (TXN-604, TXN-609).
    A failed barrier can leave the beacons of N in the operating system's cache, marked clean although
    the device does not hold them, so that a later force does not cover them. The first recovery of an
-   open database instance whose marker it did not create itself MUST therefore write both beacons of
-   the frontier it accepts again, one after the other, each followed by a force, before it admits the
-   writer. From then on the accepted frontier, and with it the answer of clause 6, survives a power
-   failure. A commit that needs no recovery pays nothing for this.
+   open database instance MUST therefore write both beacons of the frontier it accepts again, one
+   after the other, each followed by a force, before it admits the writer. From then on the accepted
+   frontier, and with it the answer of clause 6, survives a power failure. The rewrite MUST happen at
+   most once per open database instance. A commit that needs no recovery pays nothing for this.
 6. **Resolution.** `ResourceSession.resolveCommitOutcome(revision, commitTimestamp)` MUST answer
    `UNKNOWN` for the fenced candidate, and for any later revision number, while the fence stands.
    Otherwise it MUST answer `COMMITTED` when the resource's history holds that revision with that

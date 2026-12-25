@@ -188,7 +188,10 @@ public interface NodeTrx extends NodeReadOnlyTrx {
   }
 
   /**
-   * Wait until a predecessor asynchronous commit has published its durable append frontier.
+   * Wait until a predecessor asynchronous commit has published its durable append frontier. A normal
+   * return says that it has.
+   *
+   * @throws CommitOutcomeUnknownException on every call while the outcome of that commit is unknown
    */
   void awaitPendingAsyncCommit();
 

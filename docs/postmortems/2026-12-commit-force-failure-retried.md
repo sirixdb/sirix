@@ -62,6 +62,9 @@
      exception did not name the resource.
   8. While another request kept the database open, REST and MCP histories did not list the revision
      and did not say that its outcome was open.
+  9. `awaitPendingAsyncCommit()` returned normally for a pipelined commit with an unknown outcome once
+     another operation had reported it, although its normal return means that the commit is durable.
+     A surviving mutant of the mutation lane led to it.
   The guard also hid the file descriptor from the writer's read-ahead advice.
 - Siblings with the same cause, fixed here: the force at writer close; the force a pooled
   successor inherited; the force at pool shutdown; the rollback after a failed commit, which

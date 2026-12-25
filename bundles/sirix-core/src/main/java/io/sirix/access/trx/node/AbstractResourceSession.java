@@ -1137,12 +1137,6 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     RECOVERY_REQUIRED.put(marker, recoveryIdentity);
     try {
       Files.createFile(marker);
-      final DurabilityFence fence = durabilityFence();
-      if (fence != null) {
-        // spec: TXN-705 clause 5 -- a commit creates the marker when it begins and removes it when it has
-        // succeeded, so no commit was in flight: the frontier's beacons are on the device already.
-        fence.settleFrontier();
-      }
     } catch (final FileAlreadyExistsException existing) {
       if (!Files.isRegularFile(marker)) {
         throw new SirixIOException("Recovery marker is not a regular file: " + marker, existing);
@@ -1177,7 +1171,6 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
       notifyRecoveryTestHook(stage);
       writer.truncateTo(revision);
       stage = "beacon rewrite";
-      notifyRecoveryTestHook(stage);
       settleFrontier(writer, revision);
       stage = "index catalogue invalidation";
       notifyRecoveryTestHook(stage);

@@ -11,6 +11,8 @@ import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
 import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.SirixIOException;
+import io.sirix.io.IOStorage;
+import io.sirix.io.StorageChannels;
 import io.sirix.io.StorageType;
 import io.sirix.io.fault.FaultedStore;
 import io.sirix.io.fault.FaultedStore.Flavor;
@@ -26,15 +28,22 @@ import org.junit.jupiter.api.TestFactory;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -43,6 +52,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 /**
  * What a caller is told about a commit whose durability is unknown, and whether it stays true
@@ -334,6 +344,143 @@ final class UnknownCommitOutcomeRecoveryTest {
       }
     } finally {
       Databases.removeDatabase(store);
+    }
+  }
+
+  /**
+   * Clause 1 replaces the channels of a writer that an interrupt closed; writers whose channels are
+   * intact go on sharing them, so a stream of commits opens the files once.
+   */
+  @Test
+  void writersInARowShareTheChannelsOfTheFirst() {
+    FaultedStore.create(database, Flavor.JSON, StorageType.FILE_CHANNEL);
+    final AtomicInteger opened = new AtomicInteger();
+    try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(database, Flavor.JSON);
+        final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
+      StorageChannels.decorateWriterChannels((file, channel, writeThrough) -> {
+        opened.incrementAndGet();
+        return channel;
+      });
+      commitOnce(session, 1);
+      final int first = opened.get();
+      assertTrue(first > 0, "the first writer opens the files");
+      for (int commit = 2; commit <= 4; commit++) {
+        commitOnce(session, commit);
+      }
+      assertEquals(first, opened.get(), "the later writers open nothing");
+    }
+  }
+
+  private static void commitOnce(final ResourceSession<?, ?> session, final int value) {
+    try (final NodeTrx wtx = session.beginNodeTrx()) {
+      FaultedStore.insert(wtx, value);
+      wtx.commit();
+    }
+  }
+
+  /**
+   * Clause 5: the beacons that an earlier instance left behind are written again once. The marker
+   * stays until the next commit, so each writer admission recovers; only the first one pays the two
+   * forces.
+   */
+  @ParameterizedTest
+  @EnumSource(value = StorageType.class, names = {"FILE_CHANNEL", "MEMORY_MAPPED"})
+  void theBeaconsAreWrittenAgainOncePerOpenDatabase(final StorageType storage) {
+    assumeFalse(storage == StorageType.MEMORY_MAPPED && OS.isWindows(), "recovery cannot truncate a mapped file");
+    FaultedStore.create(database, Flavor.JSON, storage);
+    try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(database, Flavor.JSON);
+        final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE);
+        final NodeTrx wtx = session.beginNodeTrx()) {
+      FaultedStore.insert(wtx, 1);
+      faults.arm(1, Loss.KEPT);
+      assertThrows(CommitOutcomeUnknownException.class, wtx::commit);
+    }
+    faults.arm(0, Loss.KEPT);
+    try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(database, Flavor.JSON);
+        final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
+      assertEquals(2, barriersBeforeAdmission(session), () -> "one force for each beacon: " + faults.trace());
+      assertEquals(0, barriersBeforeAdmission(session), () -> "nothing is left to settle: " + faults.trace());
+    }
+  }
+
+  /**
+   * Clause 5: both beacons are written again, so either of them alone carries the accepted frontier
+   * after a power loss. One copy exists for the case that the other one is damaged.
+   */
+  @ParameterizedTest
+  @ValueSource(longs = {IOStorage.PRIMARY_BEACON_OFFSET, IOStorage.SECONDARY_BEACON_OFFSET})
+  void eitherBeaconAloneCarriesTheAcceptedFrontierAfterAPowerLoss(final long damagedSlot) throws IOException {
+    FaultedStore.create(database, Flavor.JSON, StorageType.FILE_CHANNEL);
+    final CommitOutcomeUnknownException unknown;
+    try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(database, Flavor.JSON);
+        final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE);
+        final NodeTrx wtx = session.beginNodeTrx()) {
+      FaultedStore.insert(wtx, 1);
+      // The second barrier is the one that hardens the beacons.
+      faults.arm(2, Loss.KEPT);
+      unknown = assertThrows(CommitOutcomeUnknownException.class, wtx::commit);
+    }
+    faults.arm(0, Loss.KEPT);
+    final Path data;
+    final String content;
+    try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(database, Flavor.JSON);
+        final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
+      session.beginNodeTrx().close();
+      assertEquals(CommitOutcome.COMMITTED,
+          session.resolveCommitOutcome(unknown.getRevision(), unknown.getCommitTimestamp()));
+      content = FaultedStore.content(session, unknown.getRevision());
+      data = session.getResourceConfig().resourcePath.resolve("data").resolve("sirix.data");
+    }
+
+    faults.powerLoss();
+    try (final FileChannel file = FileChannel.open(data, StandardOpenOption.WRITE)) {
+      file.write(ByteBuffer.allocate(IOStorage.BEACON_SLOT_BYTES), damagedSlot);
+    }
+    Databases.clearGlobalCaches();
+
+    try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(database, Flavor.JSON);
+        final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
+      assertEquals(unknown.getRevision(), session.getMostRecentRevisionNumber());
+      assertEquals(content, FaultedStore.content(session, unknown.getRevision()));
+    }
+  }
+
+  private int barriersBeforeAdmission(final ResourceSession<?, ?> session) {
+    final int before = faults.barriers();
+    try (final NodeTrx admitted = session.beginNodeTrx()) {
+      assertFalse(admitted.isClosed());
+      return faults.barriers() - before;
+    }
+  }
+
+  /**
+   * Clause 2: a normal return from the wait says that the pipelined commit is durable, so there is
+   * none while the outcome is unknown -- not after the first report and not after a refused mutation.
+   * The close, which was preceded by a report, does not repeat it (clause 4).
+   */
+  @Test
+  void waitingForAPipelinedCommitNeverReturnsWhileItsOutcomeIsUnknown() {
+    FaultedStore.create(database, Flavor.JSON, StorageType.FILE_CHANNEL);
+    try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(database, Flavor.JSON);
+        final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
+      final int published = session.getMostRecentRevisionNumber();
+      final NodeTrx wtx = session.beginNodeTrx(8, AfterCommitState.KEEP_OPEN_ASYNC_COMMIT);
+      faults.arm(1, Loss.KEPT);
+      final CommitOutcomeUnknownException first = assertThrows(CommitOutcomeUnknownException.class, () -> {
+        for (int value = 0; value < 64; value++) {
+          FaultedStore.insert(wtx, value);
+        }
+      });
+      assertEquals(published + 1, first.getRevision());
+
+      for (int wait = 0; wait < 2; wait++) {
+        final CommitOutcomeUnknownException again =
+            assertThrows(CommitOutcomeUnknownException.class, wtx::awaitPendingAsyncCommit);
+        assertEquals(first.getRevision(), again.getRevision());
+        assertFalse(again.isRefusal(), "it is the transaction's own commit");
+      }
+      assertEquals(published, session.getMostRecentRevisionNumber());
+      assertDoesNotThrow(wtx::close);
     }
   }
 

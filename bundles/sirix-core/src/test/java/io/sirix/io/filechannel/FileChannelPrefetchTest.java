@@ -14,6 +14,7 @@ import io.sirix.page.PagePersister;
 import io.sirix.page.PageReference;
 import io.sirix.page.SerializationType;
 import io.sirix.page.interfaces.Page;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -69,6 +70,7 @@ final class FileChannelPrefetchTest {
    * not take the read-ahead away: a writer advertises the batch a reader of the same file does.
    */
   @Test
+  @Verifies("TXN-705")
   void aWritersGuardedChannelAdvertisesTheSameBatchAsAReaders() throws IOException {
     final Path file = directory.resolve("guarded").resolve("sirix.data");
     Files.createDirectories(file.getParent());

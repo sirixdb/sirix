@@ -439,14 +439,21 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   }
 
   private void assertNotTerminal() {
+    // spec: TXN-705 clause 3 -- every write is refused with the report of the first failure.
+    reportUnknownCommitOutcome();
     if (postDurableFailureTerminal) {
-      // spec: TXN-705 clause 3 -- every write is refused with the report of the first failure.
+      throw new IllegalStateException("Transaction is terminal after a durable commit cleanup failure");
+    }
+  }
+
+  /** Throws the report if this writer is terminal because a commit's outcome is unknown. */
+  private void reportUnknownCommitOutcome() {
+    if (postDurableFailureTerminal) {
       final CommitOutcomeUnknownException unknown = resourceSession.unknownCommitOutcome();
       if (unknown != null) {
         commitOutcomeUnknownReported = true;
         throw unknown;
       }
-      throw new IllegalStateException("Transaction is terminal after a durable commit cleanup failure");
     }
   }
 
@@ -844,19 +851,13 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       final Throwable failure = asyncCommitFailure;
       if (failure != null) {
         pendingIndexCatalogue = null;
-        if (terminalIfCommitOutcomeUnknown()) {
-          // spec: TXN-705 clauses 2 and 4 -- the first operation that waits for the failed hardening
-          // reports the unknown outcome, once. Afterwards assertNotTerminal refuses every write and
-          // a close has nothing left to report.
-          asyncCommitFailure = null;
-          if (commitOutcomeUnknownReported) {
-            return;
-          }
-          commitOutcomeUnknownReported = true;
-          throw requireNonNull(resourceSession.unknownCommitOutcome());
+        if (!terminalIfCommitOutcomeUnknown()) {
+          throw new SirixIOException("Async commit hardening failed", failure);
         }
-        throw new SirixIOException("Async commit hardening failed", failure);
       }
+      // spec: TXN-705 clause 2 -- a normal return says that the commit is durable, so an unknown outcome
+      // is reported by every wait, however often it was reported before.
+      reportUnknownCommitOutcome();
       final Indexes predecessor = pendingIndexCatalogue;
       if (predecessor != null) {
         pendingIndexCatalogue = null;
@@ -2101,10 +2102,14 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       return;
     }
     Throwable cleanupFailure = null;
+    final boolean outcomeReportedBefore = commitOutcomeUnknownReported;
     try {
       awaitPendingAsyncCommit();
     } catch (final RuntimeException | Error e) {
-      cleanupFailure = e;
+      // spec: TXN-705 clause 4 -- a close does not repeat what an earlier operation has reported.
+      if (!(outcomeReportedBefore && e instanceof CommitOutcomeUnknownException)) {
+        cleanupFailure = e;
+      }
     }
     // spec: TXN-705 clause 4 -- a fenced writer closes without a rollback and discards its work.
     final boolean outcomeUnknown = resourceSession.isCommitOutcomeUnknown();

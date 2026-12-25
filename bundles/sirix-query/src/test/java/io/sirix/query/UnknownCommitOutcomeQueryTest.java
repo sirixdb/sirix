@@ -1,10 +1,12 @@
 package io.sirix.query;
 
 import io.brackit.query.Query;
+import io.brackit.query.node.parser.DocumentParser;
 import io.sirix.access.Databases;
 import io.sirix.api.CommitOutcome;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.io.fault.ForceFaults;
@@ -13,6 +15,7 @@ import io.sirix.query.SirixQueryContext.CommitStrategy;
 import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.query.json.JsonDBCollection;
 import io.sirix.query.node.BasicXmlDBStore;
+import io.sirix.query.node.XmlDBCollection;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -123,6 +126,46 @@ final class UnknownCommitOutcomeQueryTest {
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(directory.resolve("json"));
         final JsonResourceSession session = database.beginResourceSession("data")) {
       assertEquals(resolved + 1, session.getMostRecentRevisionNumber());
+    }
+  }
+
+  /** The same for an updating query over an XML document. */
+  @ParameterizedTest
+  @EnumSource(CommitStrategy.class)
+  void anUpdatingXmlQueryReportsTheUnknownOutcomeAndIsNotCommittedAgain(final CommitStrategy strategy) {
+    final CommitOutcomeUnknownException unknown;
+    try (final BasicXmlDBStore store = BasicXmlDBStore.newBuilder().location(directory).build();
+        final SirixCompileChain chain = SirixCompileChain.createWithNodeStore(store);
+        final SirixQueryContext context = SirixQueryContext.createWithNodeStoreAndCommitStrategy(store, strategy)) {
+      final XmlDBCollection collection = store.create("xml", new DocumentParser("<r><a/></r>"));
+      context.setContextItem(collection.getDocument());
+      faults.arm(1, Loss.LOST);
+
+      unknown = CommitOutcomeUnknownException.findIn(
+          assertThrows(RuntimeException.class, () -> update(chain, context, strategy, "insert node <b/> into r")));
+
+      assertTrue(faults.fired(), "the armed barrier was never reached");
+      assertNotNull(unknown, "the query failed without the report of the unknown outcome");
+      assertEquals(2, unknown.getRevision());
+
+      context.setUpdateList(null);
+      final CommitOutcomeUnknownException refused = CommitOutcomeUnknownException.findIn(
+          assertThrows(RuntimeException.class, () -> update(chain, context, strategy, "insert node <b/> into r")));
+      assertNotNull(refused, "the second query was not refused");
+      assertEquals(unknown.getRevision(), refused.getRevision());
+      assertSame(unknown.getCause(), refused.getCause());
+      context.setUpdateList(null);
+    }
+    assertEquals(0, faults.barriersAfterFailure(), () -> "barriers: " + faults.trace());
+
+    faults.arm(0, Loss.KEPT);
+    try (final Database<XmlResourceSession> database = Databases.openXmlDatabase(directory.resolve("xml"));
+        final XmlResourceSession session = database.beginResourceSession(unknown.getResourceName())) {
+      final CommitOutcome outcome = session.resolveCommitOutcome(unknown.getRevision(), unknown.getCommitTimestamp());
+      assertNotEquals(CommitOutcome.UNKNOWN, outcome, "a reopened resource knows the outcome");
+      assertEquals(outcome == CommitOutcome.COMMITTED
+          ? 2
+          : 1, session.getMostRecentRevisionNumber());
     }
   }
 

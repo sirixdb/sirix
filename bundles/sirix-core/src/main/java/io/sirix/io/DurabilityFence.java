@@ -187,10 +187,8 @@ public final class DurabilityFence {
   }
 
   /**
-   * Records that the committed frontier needs no second write in this open database instance:
-   * recovery has written its beacons again, or there was no recovery marker when this instance needed
-   * one, so no commit was interrupted before it. It stays true: a later commit of this instance
-   * either succeeds or fences the resource.
+   * Records that recovery has written the beacons of the committed frontier again. It stays true for
+   * this open database instance: a later commit of it either succeeds or fences the resource.
    */
   public void settleFrontier() {
     frontierSettled = true;
@@ -312,20 +310,13 @@ public final class DurabilityFence {
      * while the barrier runs throws one of its subclasses, and whether the barrier was carried out is
      * open.
      */
-    private void barrierNotCompleted(final Throwable failure) {
+    private void barrierNotCompleted(final Throwable failure) throws IOException {
       if (failure.getClass() != ClosedChannelException.class) {
         fence.barrierFailed(failure);
       }
-      closeWithChannel(failure);
-    }
-
-    private void closeWithChannel(final Throwable failure) {
       if (failure instanceof ClosedChannelException) {
-        try {
-          close();
-        } catch (final IOException closeFailure) {
-          failure.addSuppressed(closeFailure);
-        }
+        // Closes the guard; the channel behind it is closed already, so nothing can fail.
+        close();
       }
     }
 
@@ -337,7 +328,7 @@ public final class DurabilityFence {
         try {
           return channel.write(src, position);
         } catch (final ClosedChannelException closed) {
-          closeWithChannel(closed);
+          close();
           throw closed;
         }
       }
@@ -355,7 +346,7 @@ public final class DurabilityFence {
       try {
         return channel.read(dst, position);
       } catch (final ClosedChannelException closed) {
-        closeWithChannel(closed);
+        close();
         throw closed;
       }
     }
