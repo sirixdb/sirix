@@ -57,6 +57,7 @@ final class ProjectionOrderHistoryPropertyTest {
 
   private static final String DATABASE = "order-history";
   private static final String RESOURCE = "records";
+  private static final int MAX_RECORDS = 300;
   private static final String[] DEPARTMENTS = {"Eng", "Sales", "HR"};
 
   /** Queries over the records {@code $doc[]} of one revision. The last ones depend on their order. */
@@ -221,47 +222,42 @@ final class ProjectionOrderHistoryPropertyTest {
     assertTrue(writer.moveToFirstChild());
   }
 
-  /** A transaction's worth of changes: a run at one place, and single ones anywhere. */
+  /**
+   * A transaction's worth of changes: a run of up to 150 records, mostly before the first one, then
+   * moves, deletes and updates anywhere. Deletes keep the array at a few hundred records.
+   */
   private static void change(final JsonNodeTrx writer, final List<Long> records, final Random random) {
-    final int place = random.nextInt(3) == 0
+    final int place = random.nextInt(4) == 0
         ? random.nextInt(records.size() + 1)
         : 0;
-    final int run = random.nextInt(12);
+    final int run = random.nextInt(150);
+    final boolean backwards = random.nextBoolean();
     for (int index = 0; index < run; index++) {
-      insert(writer, records, place + (random.nextBoolean()
-          ? index
-          : 0), random);
+      insert(writer, records, backwards
+          ? place
+          : place + index, random);
     }
-    for (int index = 0; index < 8; index++) {
-      final int at = random.nextInt(records.size());
-      switch (random.nextInt(4)) {
-        case 0, 1 -> {
-          final long moved = records.remove(at);
-          final int target = random.nextBoolean()
-              ? 0
-              : records.size() / 2;
-          if (target == 0) {
-            toArray(writer);
-            writer.moveSubtreeToFirstChild(moved);
-          } else {
-            assertTrue(writer.moveTo(records.get(target - 1)));
-            writer.moveSubtreeToRightSibling(moved);
-          }
-          records.add(target, moved);
-        }
-        case 2 -> {
-          if (records.size() > 20) {
-            assertTrue(writer.moveTo(records.remove(at)));
-            writer.remove();
-          }
-        }
-        default -> {
-          assertTrue(writer.moveTo(records.get(at)));
-          assertTrue(writer.moveToFirstChild());
-          assertTrue(writer.moveToRightSibling());
-          writer.setNumberValue(random.nextInt(1000));
-        }
+    for (int index = random.nextInt(30); index > 0; index--) {
+      final long moved = records.remove(random.nextInt(records.size()));
+      final int target = random.nextInt(records.size() + 1);
+      if (target == 0) {
+        toArray(writer);
+        writer.moveSubtreeToFirstChild(moved);
+      } else {
+        assertTrue(writer.moveTo(records.get(target - 1)));
+        writer.moveSubtreeToRightSibling(moved);
       }
+      records.add(target, moved);
+    }
+    for (int index = Math.max(records.size() - MAX_RECORDS, random.nextInt(10)); index > 0; index--) {
+      assertTrue(writer.moveTo(records.remove(random.nextInt(records.size()))));
+      writer.remove();
+    }
+    for (int index = random.nextInt(10); index > 0; index--) {
+      assertTrue(writer.moveTo(records.get(random.nextInt(records.size()))));
+      assertTrue(writer.moveToFirstChild());
+      assertTrue(writer.moveToRightSibling());
+      writer.setNumberValue(random.nextInt(1000));
     }
   }
 }

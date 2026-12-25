@@ -6,6 +6,7 @@ package io.sirix.index.projection;
 import io.sirix.access.Databases;
 import io.sirix.index.projection.ProjectionOrderHistory.Layout;
 import io.sirix.index.projection.ProjectionOrderHistory.Setup;
+import io.sirix.index.projection.ProjectionStructuralOrderDirectory.Spread;
 import io.sirix.node.SirixDeweyID;
 import io.sirix.node.interfaces.immutable.ImmutableNode;
 import io.sirix.node.json.ObjectNode;
@@ -27,6 +28,7 @@ import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -241,6 +243,22 @@ final class ProjectionOrderLabelTest {
     }
     siblings.label(newest);
     siblings.assertOrderedAndShort();
+  }
+
+  /** The longest run between two labelled siblings: a division holds just under 2^30 odd values. */
+  @Test
+  void aRunThatNoDivisionCanHoldIsRefused() {
+    final long longest = (1L << 30) - 4L;
+    final int[] fixed = {1, 8193};
+    final Spread spread = Spread.between(null, fixed, longest);
+    SirixDeweyID previous = null;
+    for (final long item : new long[] {0L, 1L, longest / 2L, longest / 2L + 1L, longest - 2L, longest - 1L}) {
+      final SirixDeweyID label = new SirixDeweyID(spread.at(item));
+      assertTrue(previous == null || previous.compareTo(label) < 0, previous + " comes before " + label);
+      previous = label;
+    }
+    assertTrue(previous.compareTo(new SirixDeweyID(fixed)) < 0);
+    assertThrows(IllegalStateException.class, () -> Spread.between(null, fixed, longest + 1L));
   }
 
   /** Appending goes on when a division has no value left, whatever the last value was. */
