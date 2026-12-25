@@ -1058,6 +1058,29 @@ and for zero a superblock that validates; for every nonzero value of the tail-lo
 require an invalid entry and for zero, with an otherwise intact entry, a valid one. Require that no
 feature bit the core knows or reserves lies in bits 24 to 31. Pin the positions.
 
+### FMT-227 — A record-page fragment is the page of the revision its chain entry names
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`requireFragmentOfChain`, `getPreviousPageFragments`, `adoptFragmentBatch`, `readOwnedFragmentChain`, `getRecordPageFragmentRegions`; [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`deserializeRegionsOnlyPage`, `probeRegionTableOffset`
+- **Verified by:** [RecordPageFragmentRevisionCheckTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/RecordPageFragmentRevisionCheckTest.java):`anOlderFragmentOfAnotherPageIsRefusedWhenReadFromTheFile`, `anOlderFragmentOfAnotherPageIsRefusedWhenAnsweredByTheCache`, `anOlderFragmentOfAnotherPageIsRefusedWhenTheWriterReadsItsOwnPage`, `anOlderFragmentOfAnotherPageIsRefusedInAnOpenWriteTransaction`, `aWriteOnTopOfAForeignFragmentIsRefusedAndLeavesTheHeadAlone`, `theColumnsOfAForeignFragmentAreNotHandedOut`, `anOlderFragmentOfAnotherPageIsRefusedInAnXmlResource` (the three versioning types that store chains; a wrong revision, a wrong record page key and a wrong index type), `anIntactChainStillReads`; [PageKindTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/PageKindTest.java):`onlyADocumentPageAnswersAColumnRead`; [UnchangedPagesHistoryPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/UnchangedPagesHistoryPropertyTest.java):`everyRevisionReadsWhatTheModelHoldsAndNoStoredPageIsStoredAgain` (a healthy store is not refused: random histories against a plain model)
+- **Evidence class:** code+test (focused execution of the mapped tests; not yet passed in a default CI lane for this baseline)
+- **Gap/note:** Before this requirement the comparisons were Java `assert`s: a build without assertions merged a fragment of another revision, or of another record page, into the reconstructed page. The HOT leaf chain already refused a fragment of another revision (`loadChainFragmentsGuarded`, with an I/O error). An entry of a record-page chain carries no checksum, so these comparisons are the only identity check an older fragment gets: damage inside the records of the right page is not found by them, and neither is a page of another index of the same type (a stored record page does not hold its index number), of the same revision and with the same record page key. Closing both needs a checksum in the chain entry, which changes the format ([#1395](https://github.com/sirixdb/sirix/issues/1395)).
+
+A stored record page holds the revision that wrote it, its record page key and its index type. An entry of a record page's fragment chain names a revision and the key of the fragment that revision wrote; the chain belongs to one record page of one index. Code that loads a fragment through a chain entry MUST check, before it uses any record or column of that page, that the page holds
+
+- the revision the entry names, and
+- the record page key and the index type of the newest fragment, the one whose reference carries the chain.
+
+It MUST refuse a page that differs with the corruption error (`SirixCorruptionException`), naming the key of the fragment, what the page holds and what the chain names.
+
+The check MUST NOT depend on Java assertions. It MUST apply on every path that follows a chain: the read that reconstructs a page, the writer's own read of a page it is about to change, and the read that hands out the columns of the fragments without their records. It MUST apply to a fragment read from the store and to a fragment answered by a cache. The column read MAY answer that it has no columns when a page of another index type is found; the record read it falls back to then refuses the chain. A refused chain MUST NOT hand out a partly reconstructed page or a partial list; every fragment the load had pinned or read MUST be released. The check applies to every versioning type that stores chains (DIFFERENTIAL, INCREMENTAL, SLIDING_SNAPSHOT); FULL stores none.
+
+A store that this version or an earlier one wrote without damage MUST NOT be refused: every chain entry takes its revision and key from the page it was built from, through revert, truncation, rollback, automatic commits and reopen.
+
+Cost: three integer comparisons per fragment loaded through a chain entry. No additional read, and no allocation unless the page is refused.
+
 ### FMT-301 — HOT fanout legality
 
 - **Level:** MUST
@@ -1608,6 +1631,7 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-224 | See [FMT-224 evidence and remaining gaps](#fmt-224--retired-identifiers). | partial |
 | FMT-225 | See [FMT-225 evidence and remaining gaps](#fmt-225--identifiers-feature-bits-and-extension-tags-reserved-for-erasure-retention-and-ledger-hashes). | partial |
 | FMT-226 | See [FMT-226 evidence and remaining gaps](#fmt-226--reserved-header-fields). | partial |
+| FMT-227 | [RecordPageFragmentRevisionCheckTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/RecordPageFragmentRevisionCheckTest.java) | partial |
 | FMT-301 | [HOTInvariantValidator.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidator.java); [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java) **Planned:** HOTFanoutConformance: inject one-child nodes at every production constructor/decoder/publish boundary; delete down to one child, cold reopen, then scan and point lookup. | designed |
 | FMT-302 | [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java); [HOTStructuralPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralPropertyTest.java) **Planned:** HOTHeightBoundConformance: independent encoded-key discriminative-position oracle; empty/leaf-only/one-indirect conventions; ascending, descending, shuffled, long common-prefix and variable-length/prefix keys; valid boundaries and malformed repeated/decreasing/undefined/out-of-range leading positions; assert h <= D and D <= 8*L after mutation and cold reopen, across node types; compare lookup/scan with an ordered-map oracle. | designed |
 | FMT-303 | [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`indexTypeIdsArePinned` | partial |

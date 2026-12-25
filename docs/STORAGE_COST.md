@@ -131,7 +131,10 @@ For a 1-slot fragment (26 B of record data, `hashKind=NONE`): payload = 449 B =
 ### 3. Unchanged singleton index pages (312 B/commit total, 19% — pure waste (c))
 
 For current container preparation rules, see the implementation links above. The baseline's
-page counts and proposal 1 below predate the changes to writer setup.
+page counts predate the changes to writer setup, and proposal 1 below is implemented: a commit
+no longer writes a container page whose image is the one its predecessor already stores
+([TXN-312](../spec/TXN-transactions-durability.md#txn-312--a-commit-writes-no-unchanged-page)
+owns that rule).
 
 ### 4. Diff files (155 B logical, 9% — but 4,096 B physical, category (c) at the FS level)
 
@@ -165,7 +168,7 @@ Estimated against the default 1,663 B/commit; all on-disk format changes are leg
 
 | # | proposal | est. saving | risk | format change |
 |---|---|---:|---|---|
-| 1 | **Skip clean singleton pages at commit** — dirty-flag (or cheap content check) on the 6 TIL pre-staged pages; revision root keeps the prior reference (offset+hash) when clean. | **−312 B (−19%)** | Low–Med: TIL bookkeeping + making the retained reference carry the old offset/hash; isolation copies stay as-is. No read-path change. | no |
+| 1 | **Skip clean singleton pages at commit** — *implemented as [TXN-312](../spec/TXN-transactions-durability.md#txn-312--a-commit-writes-no-unchanged-page)*: the commit compares the image it would write with the stored one and, when they are equal, keeps the predecessor's key and checksum in the new revision root. | **−312 B (−19%)** (baseline estimate) | Low–Med: TIL bookkeeping + making the retained reference carry the old offset/hash; isolation copies stay as-is. No read-path change. | no |
 | 2 | **Sparse small-fragment KVLP form (V1 bit in the version byte)** — when `populated ≤ ~64`: varint slot-id list instead of the 128-B bitmap; drop the duplicated rpk/rev/idxType prefix; flags byte to elide empty region/overlong/FSST sections; skip PAX regions under a slot threshold (rebuild on read or on the next full snapshot). Doc fragment 587→~180, r2r 266→~90. | **−580 B (−35%)** | Med: second decode path; scan code that expects regions on every fragment must fall back to heap decode for small fragments. | **yes** |
 | 3 | **Consolidate diffs into one append-only log** (or a blob in the revisions file / revision root), offset-indexed per revision; drop the per-file JSON envelope. | −0 logical / **−3.9 KB physical per commit** (10k commits: 41 MB→~0.6 MB on disk, no inode churn) | Low–Med: `DiffHandler`/REST read path needs an index lookup instead of `open(file)`; concurrent readers of the tail. | no (sidecar format) |
 | 4 | **RevisionRootPage trim** — User as 16-B binary UUID + interned name id (−33), varint counters/revision/timestamp-delta (−20), omit hash bytes for references that also appear as fragment-key heads or are clean (−16–40). | **−70–90 B (−5%)** | Low | **yes** |

@@ -305,6 +305,10 @@ public interface StorageEngineReader extends AutoCloseable {
    * fragment that DEFINES a slot owns it, which is why each returned page carries its slot bitmap.
    * Every non-null element owns native region storage; the caller must close all elements.
    *
+   * <p>
+   * A fragment that is not the page its chain entry names — another revision or another record page —
+   * is refused with the corruption error rather than answered, and nothing is handed back (FMT-227).
+   *
    * @param indexLogKey identifies the record page
    * @param regionKindMask bitmask of region kinds to read from each fragment
    * @return the fragments' columns, newest first, or {@code null}

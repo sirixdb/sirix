@@ -109,6 +109,7 @@ import io.sirix.page.ValidTimeIndexPage;
 import io.sirix.page.TemporalAggregateIndexPage;
 import io.sirix.page.ChangeLogIndexPage;
 import io.sirix.page.VectorPage;
+import io.sirix.page.interfaces.IndexRootPage;
 import io.sirix.page.interfaces.KeyValuePage;
 import io.sirix.page.interfaces.Page;
 import io.sirix.settings.Constants;
@@ -243,6 +244,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
    * Page writer to serialize.
    */
   private final Writer storagePageReaderWriter;
+
+  /** TXN-312: the image comparison for container pages a commit would write unchanged. */
+  private final UnchangedContainerPages unchangedContainerPages;
 
   /**
    * First cleanup failure that happened after the last commit crossed its commit point, or
@@ -1119,10 +1123,14 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
    * @param representRevision the revision to represent
    * @param isBoundToNodeTrx {@code true} if this storage engine writer will be bound to a node trx,
    *        {@code false} otherwise
+   * @param unchangedContainerPages the stored containers this transaction has already logged
+   *        (TXN-312)
    */
   NodeStorageEngineWriter(final Writer writer, final TransactionIntentLog log, final RevisionRootPage revisionRootPage,
       final NodeStorageEngineReader storageEngineReader, final IndexController<?, ?> indexController,
-      final int representRevision, final boolean isBoundToNodeTrx) {
+      final int representRevision, final boolean isBoundToNodeTrx,
+      final UnchangedContainerPages unchangedContainerPages) {
+    this.unchangedContainerPages = requireNonNull(unchangedContainerPages);
     this.keyedTrieWriter = new KeyedTrieWriter();
     storagePageReaderWriter = requireNonNull(writer);
     this.log = requireNonNull(log);
@@ -1227,6 +1235,8 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       throw failure;
     }
 
+    // Before the TIL takes the reference, which clears its key.
+    unchangedContainerPages.keepStoredPage(reference, historicalPage);
     final PageContainer privateContainer = PageContainer.getInstance(privateCopy, privateCopy);
     try {
       // TransactionIntentLog.put mutates the reference before installing the slot. Any failure from
@@ -4299,11 +4309,17 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
             storageEngineReader.resourceSession.getHOTCommitScratch());
         container = Objects.requireNonNull(log.get(reference));
       }
+      // TXN-312: a container whose pages below are not part of this commit may still have the image
+      // its predecessor has. Asked before the recursion, which resolves the children's log keys.
+      final boolean mayBeUnchangedContainer =
+          page instanceof IndexRootPage && !UnchangedContainerPages.hasChildInCommit(page);
       // Recursively commit indirectly referenced pages and then write self.
       page.commit(this);
       requireNoSpillKeys(reference, page);
       final PageReference.TransactionLogReference logReference = reference.transactionLogReference();
-      writeUncommittedPage(getResourceSession().getResourceConfig(), reference, page, bufferBytes);
+      if (!mayBeUnchangedContainer || !unchangedContainerPages.keepsPredecessor(reference, page)) {
+        writeUncommittedPage(getResourceSession().getResourceConfig(), reference, page, bufferBytes);
+      }
       PageReference.completeTransactionLogReference(logReference, reference.getKey(), reference.getHashAsLong(),
           reference.hasHash());
 

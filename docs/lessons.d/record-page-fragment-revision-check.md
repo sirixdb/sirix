@@ -1,0 +1,4 @@
+---
+kind: row
+---
+| A check on bytes read from the file was written as a Java `assert`: the revision of an older record-page fragment against its chain entry. Tests run with assertions and saw it hold; a deployed build runs without them and merged a fragment of any revision into the page. No checksum covered that fragment either, so nothing else stood behind the `assert`. | An `assert` may state what the code itself guarantees. Anything decided by stored bytes is input: check it with an `if` that throws the corruption error, also when the cost matters, because one comparison is the whole cost. When reviewing a read path, search it for `assert` and ask of each one whether a damaged file can make it false; a test must then damage the file and expect the error by type, which also fails when the check is an `assert`. | [Fragment revision write-up](postmortems/record-page-fragment-revision-assert.md), `RecordPageFragmentRevisionCheckTest` |

@@ -5,11 +5,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Exception thrown when page data corruption is detected during checksum verification.
- * 
+ * Exception thrown when a page read from storage is not the page the store says it is.
+ *
  * <p>
- * This exception indicates that the data read from storage does not match the expected checksum,
- * which typically means:
+ * Either its content does not match the expected checksum, or the page is not the one its reference
+ * or fragment-chain entry names — a record-page fragment of another revision, record page or index
+ * type, which no checksum covers (FMT-227). Both typically mean:
  * <ul>
  * <li>Storage media corruption (bit rot, disk failure)</li>
  * <li>Incomplete write (crash during commit)</li>
