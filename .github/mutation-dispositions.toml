@@ -1624,7 +1624,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMuta
 indexes = [5]
 description = "negated conditional"
 kind = "killed-out-of-lane"
-checked_at = "14925d3dc1a3fb979019e5f296671b3592121be6"
+checked_at = "4f1e039cc4dff6015ea9e7d90a89887dcb95b493"
 test = "io.sirix.budget.HotWriterLeafRetentionAllocationBudgetTest#findingAPostingInAStoredLeafAllocatesNothing"
 justification = """TXN-313: a put decides on the stored leaf and allocates nothing for that. The mutant holds the
 leaf through the guard set instead of the field of its own, so every result and every stored page is the
@@ -1635,7 +1635,7 @@ which has a JVM of its own; the mutation lane does not run it."""
 patch = '''
 --- a/bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java
 +++ b/bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java
-@@ -1603,7 +1603,7 @@ public abstract class AbstractHOTIndexWriter<K> {
+@@ -1605,7 +1605,7 @@ public abstract class AbstractHOTIndexWriter<K> {
     *         released the leaf first, or the mutation holds the leaf of an earlier descent already
     */
    private @Nullable ChildPageGuards holdRouteLeaf(final HOTLeafPage leaf) {
@@ -1664,7 +1664,7 @@ BUILD FAILED in 29s'''
 
 [[mutant.evidence.sources]]
 path = "bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java"
-sha256 = "04e66dc75971acf15ffa584d1683dbb04429c87b4f4cf26f08223f13a2af1e13"
+sha256 = "d7429f71016dce1df6e3628ff336b00696c89361375d1fdd033e9044d6822bca"
 
 [[mutant]]
 class = "io.sirix.index.hot.AbstractHOTIndexWriter"
@@ -1674,7 +1674,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanTrueRet
 indexes = [202]
 description = "replaced boolean return with true for io/sirix/index/hot/AbstractHOTIndexWriter::mergeIntoStoredLeaf"
 kind = "equivalent"
-checked_at = "14925d3dc1a3fb979019e5f296671b3592121be6"
+checked_at = "4f1e039cc4dff6015ea9e7d90a89887dcb95b493"
 justification = """TXN-313: this return is reached only after the same entry was stored in a first copy of the
 same stored leaf (fits is true) and eviction then took the stored leaf before the log could own that copy.
 The leaf that ownLeaf copies now is built from the same immutable stored fragments by the same method, so it
