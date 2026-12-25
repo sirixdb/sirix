@@ -18,6 +18,7 @@ import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -32,6 +33,7 @@ import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -69,6 +71,35 @@ final class JsonMoveDeweyIdTest {
   void close() {
     session.close();
     database.close();
+  }
+
+  @Test
+  @DisplayName("every move returns the transaction, also a move to the place the subtree has")
+  void aMoveReturnsTheTransaction() {
+    try (final JsonNodeTrx wtx = session.beginNodeTrx()) {
+      wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader(DOCUMENT));
+      final long array = child(wtx, 0, 0);
+      final long moved = child(wtx, array, 0);
+      final long object = child(wtx, array, 1);
+      final long string = child(wtx, array, 2);
+      wtx.moveTo(string);
+      assertSame(wtx, wtx.moveSubtreeToLeftSibling(moved), "left of a node with a left neighbour");
+      wtx.moveTo(string);
+      assertSame(wtx, wtx.moveSubtreeToLeftSibling(moved), "already the left neighbour");
+      wtx.moveTo(object);
+      assertSame(wtx, wtx.moveSubtreeToLeftSibling(moved), "left of a first child");
+      wtx.moveTo(string);
+      assertSame(wtx, wtx.moveSubtreeToRightSibling(moved), "to the right");
+      wtx.moveTo(string);
+      assertSame(wtx, wtx.moveSubtreeToRightSibling(moved), "already the right neighbour");
+      wtx.moveTo(array);
+      assertSame(wtx, wtx.moveSubtreeToFirstChild(moved), "to the first place");
+      wtx.moveTo(array);
+      assertSame(wtx, wtx.moveSubtreeToFirstChild(moved), "already the first child");
+      assertEquals(moved, child(wtx, array, 0));
+      assertFollowDocument(wtx, "after the moves");
+      wtx.commit();
+    }
   }
 
   @ParameterizedTest(name = "after {0}")

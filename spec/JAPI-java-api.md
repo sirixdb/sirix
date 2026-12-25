@@ -332,7 +332,7 @@ On a resource that stores DeweyIDs, every document node MUST have one. In every 
 2. Ascending DeweyIDs are document order: a node, its namespaces in stored order, its attributes in stored order, then its children in sibling order, each with its subtree. Comparing DeweyIDs and comparing their encoded bytes give the same order.
 3. Every node lies below its parent. The parent of the DeweyID of a child or namespace is the DeweyID of its parent node; the DeweyID of an attribute lies below the attribute root of its element.
 
-`moveSubtreeToFirstChild`, `moveSubtreeToLeftSibling` and `moveSubtreeToRightSibling` MUST give the moved node and every node below it, namespaces and attributes included, a DeweyID of the new position. An insert, a removal, a copy and a move MUST leave the DeweyID of every other node as it was, and so MUST a move to the position the subtree already has.
+`moveSubtreeToFirstChild`, `moveSubtreeToLeftSibling` and `moveSubtreeToRightSibling` MUST give the moved node and every node below it, namespaces and attributes included, a DeweyID of the new position. An insert, a removal, a copy and a move MUST leave the DeweyID of every other node as it was, and so MUST a move to the position the subtree already has. Each of the three moves MUST return the transaction it was called on, also when the subtree already has the position.
 
 This holds wherever the edit falls in the transaction: before and after an explicit or automatic commit, a rollback and a `revertTo`, and for any number of moves of one subtree within the length limit below. Such a boundary MUST NOT make an edit fail. [TXN-309](TXN-transactions-durability.md#txn-309--compound-mutation-boundary) says where an automatic commit may fall.
 

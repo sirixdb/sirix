@@ -36,6 +36,7 @@ import java.util.Map;
 import static io.sirix.access.trx.node.xml.XmlStoredDeweyIds.assertFollowDocument;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -218,6 +219,29 @@ final class XmlMoveDeweyIdTest {
       wtx.moveTo(element(wtx, "h"));
       wtx.moveSubtreeToFirstChild(moved);
       assertDocument(wtx, "<r><f><g/><h>" + SUBTREE + "</h></f><n/><o/></r>");
+    }
+  }
+
+  @Test
+  @DisplayName("every move returns the transaction, also a move to the place the subtree has")
+  void aMoveReturnsTheTransaction() {
+    try (final XmlNodeTrx wtx = write(DOCUMENT)) {
+      final long moved = element(wtx, "m");
+      wtx.moveTo(element(wtx, "o"));
+      assertSame(wtx, wtx.moveSubtreeToLeftSibling(moved), "left of a node with a left neighbour");
+      wtx.moveTo(element(wtx, "o"));
+      assertSame(wtx, wtx.moveSubtreeToLeftSibling(moved), "already the left neighbour");
+      wtx.moveTo(element(wtx, "g"));
+      assertSame(wtx, wtx.moveSubtreeToLeftSibling(moved), "left of a first child");
+      wtx.moveTo(element(wtx, "h"));
+      assertSame(wtx, wtx.moveSubtreeToRightSibling(moved), "to the right");
+      wtx.moveTo(element(wtx, "h"));
+      assertSame(wtx, wtx.moveSubtreeToRightSibling(moved), "already the right neighbour");
+      wtx.moveTo(element(wtx, "r"));
+      assertSame(wtx, wtx.moveSubtreeToFirstChild(moved), "to the first place");
+      wtx.moveTo(element(wtx, "r"));
+      assertSame(wtx, wtx.moveSubtreeToFirstChild(moved), "already the first child");
+      assertDocument(wtx, "<r>" + SUBTREE + "<f><g/><h/></f><n/><o/></r>");
     }
   }
 
