@@ -1523,7 +1523,7 @@ the form: the check names both.
 - **Code:** [CorpusGenerator.java](../bundles/sirix-core/src/test/java/io/sirix/format/corpus/CorpusGenerator.java); [CorpusMembers.java](../bundles/sirix-core/src/test/java/io/sirix/format/corpus/CorpusMembers.java); [CorpusProfile.java](../bundles/sirix-core/src/test/java/io/sirix/format/corpus/CorpusProfile.java); [CorpusVariation.java](../bundles/sirix-core/src/test/java/io/sirix/format/corpus/CorpusVariation.java); [CorpusFiles.java](../bundles/sirix-core/src/test/java/io/sirix/format/corpus/CorpusFiles.java):`digest`
 - **Verified by:** [FrozenStoreCorpusConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/corpus/FrozenStoreCorpusConformanceTest.java):`twoRunsWriteTheSameFiles`; [format-corpus.yml](../.github/workflows/format-corpus.yml) (the same digests on Linux x86 and ARM, macOS and Windows)
 - **Evidence class:** code+test (local execution)
-- **Gap/note:** The comparison between platforms runs weekly and on request, not for each pull request. The scripts state what a user does and no byte of the format, so a format change before the freeze changes the stores and not the generator.
+- **Gap/note:** The four platforms wrote the same files on 2026-12-25. The comparison between them runs weekly and on request, not for each pull request. The scripts state what a user does and no byte of the format, so a format change before the freeze changes the stores and not the generator.
 
 The generator MUST write every member through the public write interface, from a script with a fixed
 seed, fixed identities and commit times that count up from 2026-01-01T00:00:00Z. Two runs MUST

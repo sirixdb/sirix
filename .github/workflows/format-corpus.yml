@@ -4,8 +4,6 @@ name: Format corpus on every platform
 # every platform. Each job writes the corpus and the digests of its files, the last one compares
 # them. Not part of the pull-request pipeline.
 on:
-  push:
-    branches: [claude/frozen-format-corpus-t6gcjk]
   workflow_dispatch:
   schedule:
     - cron: '43 4 * * 0' # Sunday, between the soak and the crash harnesses
