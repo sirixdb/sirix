@@ -18,6 +18,7 @@ import io.sirix.settings.Constants;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import java.io.IOException;
 import java.lang.foreign.MemorySegment;
@@ -526,9 +527,15 @@ final class NodeHistoryPageConformanceTest {
   }
 
   /** The first page that a thread writes or merges may be a large one. */
-  @Test
-  void aThreadWritesAndMergesALargePageFirst() throws Exception {
-    final Object[] entries = largeLists(100, 200);
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aThreadWritesAndMergesALargePageFirst(final boolean longLists) throws Exception {
+    final Object[] entries = longLists
+        ? largeLists(100, 200)
+        : new Object[SLOTS];
+    for (int slot = 0; !longLists && slot < SLOTS; slot++) {
+      entries[slot] = ascending(slot, 10, 1 + slot);
+    }
     final byte[] expected = NodeHistoryImage.of(1, 7, 0, entries, NO_OVERFLOW).bytes();
     final KeyValueLeafPage page = workingPage(UNSALTED, 1, 7, entries, false);
     final KeyValueLeafPage newer = read(UNSALTED, NodeHistoryImage.of(1, 8, 0, new Object[SLOTS], NO_OVERFLOW).bytes());
@@ -650,14 +657,14 @@ final class NodeHistoryPageConformanceTest {
 
   /** Fragments that say the same of different nodes: the merged page has every distinct list once. */
   @ParameterizedTest
-  @ValueSource(ints = {1, 2, 7, 8, 9, 10, 300})
-  void aMergedPageHoldsEachListOnce(final int lists) {
+  @CsvSource({"1, 0", "1, 1", "2, 0", "2, 1", "7, 0", "7, 1", "8, 0", "8, 1", "9, 0", "9, 1", "10, 0", "300, 0"})
+  void aMergedPageHoldsEachListOnce(final int lists, final int first) {
     final Object[][] fragments = new Object[3][SLOTS];
     final Object[] expected = new Object[SLOTS];
     for (int i = 0; i < lists; i++) {
-      expected[i] = fragments[2][i] = distinctList(i);
-      expected[350 + i] = fragments[1][350 + i] = distinctList(lists - 1 - i);
-      expected[700 + i] = fragments[0][700 + i] = distinctList(lists / 2 + i);
+      expected[i] = fragments[2][i] = distinctList(first + i);
+      expected[350 + i] = fragments[1][350 + i] = distinctList(first + lists - 1 - i);
+      expected[700 + i] = fragments[0][700 + i] = distinctList(first + lists / 2 + i);
     }
     final List<KeyValueLeafPage> pages = new ArrayList<>();
     for (final Object[] fragment : fragments) {
@@ -676,7 +683,9 @@ final class NodeHistoryPageConformanceTest {
     }
   }
 
-  /** What a page under modification says is not all in its slots yet, so it is no fragment to merge. */
+  /**
+   * What a page under modification says is not all in its slots yet, so it is no fragment to merge.
+   */
   @Test
   void aPageUnderModificationIsNotMerged() {
     final Object[] entries = new Object[SLOTS];
@@ -699,17 +708,20 @@ final class NodeHistoryPageConformanceTest {
    */
   @Test
   void differentListsAreLookedForInDifferentPlaces() {
-    final BitSet shortPlaces = new BitSet();
-    final BitSet longPlaces = new BitSet();
+    // Short lists by their integers and by their bytes, and long ones.
+    final BitSet[] places = {new BitSet(), new BitSet(), new BitSet()};
     for (int i = 0; i < SLOTS; i++) {
-      final int[] list = {i, i + 1, i + 3};
-      shortPlaces.set(NodeHistoryEncoder.placeOfShort(MemorySegment.ofArray(list), 0, list.length));
+      // Lists that begin alike.
+      final int[] list = {5, 6, 7 + i};
+      places[0].set(NodeHistoryEncoder.placeOf(list, 0, list.length));
+      places[1].set(NodeHistoryEncoder.placeOf(MemorySegment.ofArray(list), 0, 4 * list.length));
       final byte[] packed = NodeHistoryImage.packed(ascending(5, 12 + i % 4, 1 + i));
-      longPlaces.set(NodeHistoryEncoder.placeOfLong(MemorySegment.ofArray(packed), 0, packed.length));
+      places[2].set(NodeHistoryEncoder.placeOf(MemorySegment.ofArray(packed), 0, packed.length));
     }
-    // At random 806 places would be hit.
-    assertTrue(shortPlaces.cardinality() > 700, "short lists start in " + shortPlaces.cardinality() + " places");
-    assertTrue(longPlaces.cardinality() > 700, "long lists start in " + longPlaces.cardinality() + " places");
+    for (final BitSet hit : places) {
+      // At random 806 places would be hit.
+      assertTrue(hit.cardinality() > 700, "the lists start in " + hit.cardinality() + " places");
+    }
   }
 
   /**
@@ -740,8 +752,7 @@ final class NodeHistoryPageConformanceTest {
         list[i] = i << 20;
       }
       entries[0] = list;
-      final KeyValueLeafPage page =
-          read(config, NodeHistoryImage.of(pageKey, 12, 0, entries, NO_OVERFLOW).bytes());
+      final KeyValueLeafPage page = read(config, NodeHistoryImage.of(pageKey, 12, 0, entries, NO_OVERFLOW).bytes());
       final KeyValueLeafPage working = workingPage(config, pageKey, 12);
       try {
         final long before = working.getSlottedPage().byteSize();
@@ -749,9 +760,9 @@ final class NodeHistoryPageConformanceTest {
         assertTrue(working.getSlottedPage().byteSize() > before, "fixture: the page grows");
         for (int slot = 0; slot < SLOTS; slot++) {
           assertArrayEquals((int[]) entries[slot],
-              assertInstanceOf(RevisionReferencesNode.class, config.recordPersister.deserialize(
-                  new MemorySegmentBytesIn(working.getSlot(slot)), pageKey * SLOTS + slot, null, config))
-                      .getRevisions(),
+              assertInstanceOf(RevisionReferencesNode.class,
+                  config.recordPersister.deserialize(new MemorySegmentBytesIn(working.getSlot(slot)),
+                      pageKey * SLOTS + slot, null, config)).getRevisions(),
               "slot " + slot);
         }
       } finally {

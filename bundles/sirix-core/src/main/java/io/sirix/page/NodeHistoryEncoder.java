@@ -218,9 +218,7 @@ final class NodeHistoryEncoder {
       return other;
     }
     // The list is compared where it is and copied only when it is new to the page.
-    int place = longList
-        ? placeOfLong(frame, from, bytes)
-        : placeOfShort(frame, from, bytes / Integer.BYTES);
+    int place = placeOf(frame, from, bytes);
     while (table[place] != 0) {
       if (equalsList(table[place], frame, from, bytes, longList)) {
         return table[place];
@@ -273,7 +271,7 @@ final class NodeHistoryEncoder {
         }
       }
     } else {
-      for (int place = placeOfShort(from, to); table[place] != 0; place = place + 1 & TABLE_SIZE - 1) {
+      for (int place = placeOf(integers, from, to); table[place] != 0; place = place + 1 & TABLE_SIZE - 1) {
         if (equalsWaiting(table[place], from, to)) {
           return table[place];
         }
@@ -299,7 +297,7 @@ final class NodeHistoryEncoder {
         }
       }
     } else {
-      for (int place = placeOfLong(frame, from, bytes); table[place] != 0; place = place + 1 & TABLE_SIZE - 1) {
+      for (int place = placeOf(frame, from, bytes); table[place] != 0; place = place + 1 & TABLE_SIZE - 1) {
         if (equalsList(table[place], frame, from, bytes, true)) {
           return table[place];
         }
@@ -314,8 +312,8 @@ final class NodeHistoryEncoder {
     while (hashed < lists) {
       final int list = ++hashed;
       int place = isLong(list)
-          ? placeOfLong(allPacked, packedEnds[list - 1], packedEnds[list] - packedEnds[list - 1])
-          : placeOfShort(listEnds[list - 1], listEnds[list]);
+          ? placeOf(allPacked, packedEnds[list - 1], packedEnds[list] - packedEnds[list - 1])
+          : placeOf(integers, listEnds[list - 1], listEnds[list]);
       while (table[place] != 0) {
         place = place + 1 & TABLE_SIZE - 1;
       }
@@ -324,7 +322,7 @@ final class NodeHistoryEncoder {
   }
 
   /** Where the search for the list of these integers starts in the table. */
-  private int placeOfShort(final int from, final int to) {
+  static int placeOf(final int[] integers, final int from, final int to) {
     long hash = to - from;
     for (int i = from; i < to; i++) {
       hash = (hash + integers[i]) * HASH_FACTOR;
@@ -332,16 +330,11 @@ final class NodeHistoryEncoder {
     return (int) (hash >>> Long.SIZE - TABLE_BITS);
   }
 
-  static int placeOfShort(final MemorySegment frame, final long from, final int count) {
-    long hash = count;
-    for (int i = 0; i < count; i++) {
-      hash = (hash + frame.get(LE.INT, from + (long) i * Integer.BYTES)) * HASH_FACTOR;
-    }
-    return (int) (hash >>> Long.SIZE - TABLE_BITS);
-  }
-
-  /** The same for the bytes of a long list, of which there are at least three. */
-  static int placeOfLong(final MemorySegment source, final long from, final int bytes) {
+  /**
+   * The same for the bytes of a list. One encode looks for a short list by its integers or by its
+   * bytes, never by both, so the two need not agree.
+   */
+  static int placeOf(final MemorySegment source, final long from, final int bytes) {
     long hash = bytes;
     int at = 0;
     for (; at <= bytes - Integer.BYTES; at += Integer.BYTES) {
