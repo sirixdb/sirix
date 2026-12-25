@@ -37,6 +37,10 @@ import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.stream.IntStream;
+import java.util.TreeMap;
+import java.util.Random;
+import java.util.Collections;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
@@ -318,6 +322,52 @@ final class HOTLeafEnvelopeTest {
         assertEquals(5, filled, "of 1006 bytes each in the 5530 that are left");
         assertEquals(6, newest.getEntryCount());
       }
+    }
+  }
+
+  /**
+   * Entries of an older fragment land in their place whatever order they come in, and never twice.
+   */
+  @ParameterizedTest
+  @ValueSource(longs = {1, 2, 3, 4, 5, 6, 7, 8})
+  @Verifies("FMT-211")
+  void fragmentEntriesAreFilledInAnyOrder(final long seed) throws Exception {
+    final Random random = new Random(seed);
+    final List<Entry> older = new ArrayList<>();
+    final TreeMap<Integer, Entry> expected = new TreeMap<>();
+    for (int i = 0; i < 120; i++) {
+      final Entry entry = new Entry(bytes(9, i / 7, i), bytes(1, i));
+      older.add(entry);
+      expected.put(2 * i, entry);
+    }
+    try (
+        HOTLeafPage fragment = Reader.FRAGMENT.read(
+            HOTLeafReferenceCodec.encode(IndexType.PROJECTION, 7, 3, 0, older, true, new long[0], KeyForm.CHOSEN));
+        HOTLeafPage newest = new HOTLeafPage(7, 4, IndexType.PROJECTION)) {
+      for (int i = 0; i < 120; i++) {
+        if (random.nextInt(4) == 0) {
+          // The newer fragment holds some of the older keys, and some of its own between them.
+          final boolean own = random.nextBoolean();
+          final Entry entry = own
+              ? new Entry(bytes(9, i / 7, i, 5), bytes(2, i))
+              : new Entry(older.get(i).key(), bytes(2, i));
+          assertTrue(newest.put(entry.key(), entry.value()));
+          expected.put(2 * i + (own
+              ? 1
+              : 0), entry);
+        }
+      }
+      final List<Integer> rows = new ArrayList<>(IntStream.range(0, 120).boxed().toList());
+      if (seed > 1) {
+        // Runs of ascending rows with jumps between them, and some rows twice.
+        Collections.rotate(rows, random.nextInt(120));
+        rows.addAll(rows.subList(10, 30));
+        Collections.swap(rows, random.nextInt(120), random.nextInt(120));
+      }
+      for (final int row : rows) {
+        assertTrue(newest.fillProjectionEntry(fragment, row));
+      }
+      HOTLeafFrames.assertReads(newest, List.copyOf(expected.values()), "seed " + seed);
     }
   }
 

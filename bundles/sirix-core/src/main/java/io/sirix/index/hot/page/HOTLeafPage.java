@@ -537,7 +537,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   private final long[] dirtyBitmap;
 
   /** Where a fragment merge expects the next key of the older fragment; checked before it is used. */
-  private int nextFill;
+  private short nextFill;
   private static final long[] NO_DIRTY_WORDS = new long[0];
   private static final int NO_ROOM = -1;
 
@@ -1058,7 +1058,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     }
     final int position = findBehindLastFill(key);
     if (position >= 0) {
-      nextFill = position + 1;
+      nextFill = (short) (position + 1);
       return true;
     }
     final long value = older.valueRef(row);
@@ -1071,7 +1071,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     }
     // The caller guards the older image. Emit each value directly into the private result.
     final int inserted = -position - 1;
-    nextFill = inserted + 1;
+    nextFill = (short) (inserted + 1);
     return insertAtSuffixSegmentRange(inserted, key, commonPrefixLen, key.length - commonPrefixLen, older, value);
   }
 
