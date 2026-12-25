@@ -90,9 +90,11 @@ before M1:
 bundles/sirix-benchmarks/scripts/format-integration-timing.sh <directory> checksums
 ```
 
-*To take it out:* revert three commits, newest first: "Expect the checksum form in the stored bytes of the
-kill-switch page", "Write both fixture archives again for FMT-249" and "Store a checksum in every reference to a
-page". This was tried: it applies without a conflict and leaves the main sources of the commit before M1.
+*To take it out:* revert four commits, newest first: "test(format): checksums of fragments read past the caches
+and of projection fragments", "Expect the checksum form in the stored bytes of the kill-switch page", "Write both
+fixture archives again for FMT-249" and "Store a checksum in every reference to a page", and take
+`OwnedRecordPageChecksumConformanceTest` out of `.github/mutation-test-associations.toml`. This was tried: it
+applies without a conflict, and what is left of M1 in the main sources is nothing.
 
 **The damage runs again,** same tool, seeds and trials as in [section 6](#6-the-damage-runs), over a store
 that each build wrote itself:
