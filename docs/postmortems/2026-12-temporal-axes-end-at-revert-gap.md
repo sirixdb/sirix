@@ -10,5 +10,6 @@
 - Smallest counterfactual: the same history with a second removal and insertion instead of the revert gives `z` a new key, and the axes are right under both rules.
 - Decision: on 2026-12-24 the maintainer decided that all-time, past and future queries include every revision in which the record exists, also after a revert (VER-208). This replaces the rule of 2026-11-16.
 - Compatibility: a query that relied on the documented stop gets more items after a revert. Histories without a revert answer as before.
-- Not fixed: a past axis inside a gap opens every revision of the gap.
+- Found in review of the first fix: a forward axis read the root of every later revert again at each gap, a past axis below the revert that created a node opened every revision down to the first, and an all-time axis completed the whole history to learn its first entry. A forward walk now reads each revert root once (`RevertRevisionsTest`), a past axis ends where the node's key is not yet allocated (`TemporalAxesAcrossRevertsConformanceTest.anAxisOpensOnlyTheRevisionsItNeeds`), and the first revision costs one lookup (`NodeHistoryReadWorkBudgetTest.afterARevertTheFirstRevisionCostsTheStoredLookup`).
+- Not fixed: a past axis inside a gap opens every revision of the gap in which the node's key was allocated.
 - Lesson: when behaviour is written down as it is, ask of every sentence whether it was decided; see [LESSONS.md](../LESSONS.md).

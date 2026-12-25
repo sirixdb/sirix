@@ -12,7 +12,10 @@
   gap that a revert opened or closed does not end it. The maintainer decided VER-208 on
   2026-12-24; it replaces the rule of 2026-11-16 in `docs/TEMPORAL_FUNCTIONS_SPEC.md` that
   `jn:past`, `jn:future` and `jn:all-times` stop at the first revision without the node. A history copy publishes the last-revert revision of every
-  copied revert. No stored byte changes.
+  copied revert, and a copy that starts after source revision 1 names the revision in which a
+  copied revert brings back a state from before its start. `sdb:item-history` on a resource without
+  a stored history reports the revisions a revert changed; the first revision of a node costs one
+  lookup, also after a revert. No stored byte changes.
 - Amend [VER-104](VER-versioning-bitemporal.md#ver-104--node-keys-are-allocated-once).
   Its note no longer lists the two history defects as open; VER-207 and VER-208 own them.
 - Add [VER-104](VER-versioning-bitemporal.md#ver-104--node-keys-are-allocated-once).
