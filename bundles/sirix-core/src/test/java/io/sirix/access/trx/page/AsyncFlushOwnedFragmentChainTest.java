@@ -26,11 +26,14 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 /**
  * A record page flushed by a storage epoch and modified again keeps every record of its versioning
@@ -53,7 +56,8 @@ final class AsyncFlushOwnedFragmentChainTest {
 
   private static final String RESOURCE = "async-flush-owned-fragment-chain";
 
-  private static final int REVISIONS_TO_RESTORE = 3;
+  /** The smallest restore window, where every page is stored in full, and the default. */
+  private static final int[] WINDOWS = {1, 3};
 
   /**
    * Nearly a full document page (1,024 nodes), so one rewrite per revision leaves a partial fragment.
@@ -62,7 +66,7 @@ final class AsyncFlushOwnedFragmentChainTest {
 
   /**
    * Committed revisions after the load, each rewriting one record, so the chain is as deep as the
-   * window.
+   * largest window.
    */
   private static final int CHAIN_COMMITS = 4;
 
@@ -76,10 +80,15 @@ final class AsyncFlushOwnedFragmentChainTest {
     JsonTestHelper.deleteEverything();
   }
 
-  @ParameterizedTest(name = "{0}: a flushed page modified again keeps its whole versioning chain")
-  @EnumSource(VersioningType.class)
+  static Stream<Arguments> typesAndWindows() {
+    return Stream.of(VersioningType.values())
+                 .flatMap(type -> IntStream.of(WINDOWS).mapToObj(window -> Arguments.of(type, window)));
+  }
+
+  @ParameterizedTest(name = "{0}, window {1}: a flushed page modified again keeps its whole versioning chain")
+  @MethodSource("typesAndWindows")
   @Timeout(value = 2, unit = TimeUnit.MINUTES, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
-  void flushedPageModifiedAgainKeepsEveryRecord(final VersioningType versioningType) {
+  void flushedPageModifiedAgainKeepsEveryRecord(final VersioningType versioningType, final int window) {
     Databases.createJsonDatabase(new DatabaseConfiguration(PATHS.PATH1.getFile()));
     final long[] keys = new long[RECORDS];
     final String[] values = new String[RECORDS];
@@ -88,7 +97,7 @@ final class AsyncFlushOwnedFragmentChainTest {
       // page, which turns each fragment into a full image and hides the chain.
       database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                                    .versioningApproach(versioningType)
-                                                   .maxNumberOfRevisionsToRestore(REVISIONS_TO_RESTORE)
+                                                   .maxNumberOfRevisionsToRestore(window)
                                                    .storeDiffs(false)
                                                    .storageType(StorageType.FILE_CHANNEL)
                                                    .build());
@@ -122,7 +131,7 @@ final class AsyncFlushOwnedFragmentChainTest {
             writer.awaitPendingAsyncFlush();
             rotatePastFlushedDocumentPage(writer);
             assertEveryRecord(wtx, keys, values, "writer after flush cycle " + cycle);
-            assertCommittedChain(writer, keys[0], "writer after flush cycle " + cycle);
+            assertCommittedChain(writer, keys[0], window, "writer after flush cycle " + cycle);
           }
           wtx.commit();
         }
@@ -149,9 +158,10 @@ final class AsyncFlushOwnedFragmentChainTest {
   /**
    * The page's fragment chain names previous revisions only, each once: an owned fragment of the
    * revision being written must never enter it, or the versioning window loses one real revision per
-   * flush-and-touch cycle.
+   * flush-and-touch cycle. The window bounds its length (VER-307).
    */
-  private static void assertCommittedChain(final StorageEngineWriter writer, final long nodeKey, final String when) {
+  private static void assertCommittedChain(final StorageEngineWriter writer, final long nodeKey, final int window,
+      final String when) {
     final NodeStorageEngineReader reader = (NodeStorageEngineReader) writer.getStorageEngineReader();
     final var revisionRoot = writer.getActualRevisionRootPage();
     final PageReference documentRoot = reader.getPageReference(revisionRoot, IndexType.DOCUMENT, -1);
@@ -160,6 +170,7 @@ final class AsyncFlushOwnedFragmentChainTest {
     assertNotNull(reference, when);
     final int current = revisionRoot.getRevision();
     final List<PageFragmentKey> chain = reference.getPageFragments();
+    assertTrue(chain.size() < window, when + ": fragment chain " + chain + " exceeds the window " + window);
     final Set<Integer> revisions = new HashSet<>();
     for (final PageFragmentKey fragment : chain) {
       assertTrue(fragment.revision() < current,

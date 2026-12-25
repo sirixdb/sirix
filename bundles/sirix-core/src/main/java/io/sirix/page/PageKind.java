@@ -6024,9 +6024,10 @@ public enum PageKind {
         sink.writeLong(ref.getKey());
         final var fragments = ref.getPageFragments();
         final int fragmentCount = fragments.size();
-        if (fragmentCount > 255) {
+        if (fragmentCount > SerializationType.MAX_OLDER_FRAGMENTS) {
           // One byte on the wire — a silent (byte) wrap would mis-frame everything after.
-          throw new IllegalStateException("Too many page fragments to serialize: " + fragmentCount + " (max 255)");
+          throw new IllegalStateException("Too many page fragments to serialize: " + fragmentCount + " (max "
+              + SerializationType.MAX_OLDER_FRAGMENTS + ")");
         }
         sink.writeByte((byte) fragmentCount);
         for (int f = 0; f < fragmentCount; f++) {
