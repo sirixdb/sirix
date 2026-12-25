@@ -32,7 +32,7 @@ tests = ["io.sirix.io.CommitTimestampPrecisionConformanceTest", "io.sirix.io.Com
 
 [[association]]
 class = "io.sirix.access.trx.node.json.JsonNodeTrxImpl"
-tests = ["io.sirix.access.trx.node.json.FusedMemberRenameTest", "io.sirix.counts.DescendantCountMaintenanceConformanceTest", "io.sirix.counts.DescendantCountExactnessConformanceTest", "io.sirix.budget.DescendantCountWorkBudgetTest", "io.sirix.access.trx.node.NegativeDescendantCountRefusalTest", "io.sirix.access.trx.node.RemovalFailureRollbackTest", "io.sirix.access.trx.node.json.JsonNodeTrxImplTest", "io.sirix.access.trx.node.json.BulkImportDescendantCountTest", "io.sirix.access.node.json.JsonNodeTrxMoveTest", "io.sirix.access.node.json.JsonNodeTrxRemoveTest", "io.sirix.access.node.json.JsonNodeTrxInsertTest", "io.sirix.access.node.json.JsonNodeTrxCopyTest", "io.sirix.access.node.json.JsonNodeTrxUpdateTest", "io.sirix.access.trx.node.SubtreeImportPositionCountTest", "io.sirix.access.trx.node.MoveAndCopyPositionCountTest", "io.sirix.access.trx.node.CountsAfterRefusedOperationTest", "io.sirix.access.trx.node.AbstractNodeTrxImplTest", "io.sirix.diff.HashedDiffEditSequenceTest", "io.sirix.diff.JsonHashedDiffReorderTest", "io.sirix.access.trx.node.json.JsonStructuralHashInvariantTest", "io.sirix.budget.JsonStructuralHashingWorkBudgetTest", "io.sirix.access.trx.node.NodeRevisionTest", "io.sirix.access.trx.node.json.RevisionFixupPagePressureTest"]
+tests = ["io.sirix.access.trx.node.json.FusedMemberRenameTest", "io.sirix.counts.DescendantCountMaintenanceConformanceTest", "io.sirix.counts.DescendantCountExactnessConformanceTest", "io.sirix.budget.DescendantCountWorkBudgetTest", "io.sirix.access.trx.node.NegativeDescendantCountRefusalTest", "io.sirix.access.trx.node.RemovalFailureRollbackTest", "io.sirix.access.trx.node.json.JsonNodeTrxImplTest", "io.sirix.access.trx.node.json.BulkImportDescendantCountTest", "io.sirix.access.node.json.JsonNodeTrxMoveTest", "io.sirix.access.node.json.JsonNodeTrxRemoveTest", "io.sirix.access.node.json.JsonNodeTrxInsertTest", "io.sirix.access.node.json.JsonNodeTrxCopyTest", "io.sirix.access.node.json.JsonNodeTrxUpdateTest", "io.sirix.access.trx.node.SubtreeImportPositionCountTest", "io.sirix.access.trx.node.MoveAndCopyPositionCountTest", "io.sirix.access.trx.node.CountsAfterRefusedOperationTest", "io.sirix.access.trx.node.AbstractNodeTrxImplTest", "io.sirix.diff.HashedDiffEditSequenceTest", "io.sirix.diff.JsonHashedDiffReorderTest", "io.sirix.access.trx.node.json.JsonStructuralHashInvariantTest", "io.sirix.budget.JsonStructuralHashingWorkBudgetTest", "io.sirix.access.trx.node.NodeRevisionTest", "io.sirix.access.trx.node.json.RevisionFixupPagePressureTest", "io.sirix.access.trx.node.RefusedMoveTest"]
 
 # TXN-307 spans the durable commit result, terminal admission and recovery through a new writer.
 [[association]]
@@ -617,7 +617,7 @@ tests = ["io.sirix.access.trx.node.json.JsonStructuralHashInvariantTest", "io.si
 
 [[association]]
 class = "io.sirix.access.trx.node.AbstractNodeReadOnlyTrx"
-tests = ["io.sirix.access.trx.node.DescendantCountApiConformanceTest", "io.sirix.access.ReadTransactionScopeTest"]
+tests = ["io.sirix.access.trx.node.DescendantCountApiConformanceTest", "io.sirix.access.ReadTransactionScopeTest", "io.sirix.access.trx.node.WriteCursorOnFullPageTest"]
 
 [[association]]
 class = "io.sirix.access.trx.node.DescendantCountDiagnostics"
@@ -663,6 +663,19 @@ tests = ["io.sirix.access.trx.node.json.BulkImportDescendantCountTest"]
 class = "io.sirix.access.trx.node.json.WtxBulkRecordSink"
 tests = ["io.sirix.access.trx.node.json.RevisionFixupPagePressureTest", "io.sirix.access.trx.node.json.BulkImportDescendantCountTest", "io.sirix.access.trx.node.json.JsonIdentityImportTest"]
 
+# JAPI-305: stored DeweyIDs follow the document over moves and transaction boundaries.
+[[association]]
+class = "io.sirix.access.trx.node.xml.XmlDeweyIDManager"
+tests = ["io.sirix.access.trx.node.xml.XmlMoveDeweyIdTest", "io.sirix.access.trx.node.xml.XmlDeweyIdHistoryTest", "io.sirix.access.trx.node.DeweyIdLengthLimitTest"]
+
+[[association]]
+class = "io.sirix.access.trx.node.AbstractDeweyIDManager"
+tests = ["io.sirix.access.trx.node.DeweyIdLengthLimitTest", "io.sirix.access.trx.node.xml.XmlDeweyIdHistoryTest", "io.sirix.access.trx.node.json.JsonMoveDeweyIdTest"]
+
+[[association]]
+class = "io.sirix.access.trx.node.json.JsonDeweyIDManager"
+tests = ["io.sirix.access.trx.node.DeweyIdLengthLimitTest", "io.sirix.access.trx.node.json.JsonMoveDeweyIdTest"]
+
 [[association]]
 class = "io.sirix.access.trx.node.xml.XmlNodeFactoryImpl"
 tests = ["io.sirix.format.DescendantCountRecordLayoutConformanceTest", "io.sirix.format.DescendantCountSlottedRecordConformanceTest", "io.sirix.access.trx.node.DescendantCountApiConformanceTest"]
@@ -673,7 +686,7 @@ tests = ["io.sirix.access.node.xml.HashTest", "io.sirix.access.node.xml.XmlRolli
 
 [[association]]
 class = "io.sirix.access.trx.node.xml.XmlNodeTrxImpl"
-tests = ["io.sirix.counts.DescendantCountMaintenanceConformanceTest", "io.sirix.counts.DescendantCountExactnessConformanceTest", "io.sirix.budget.DescendantCountWorkBudgetTest", "io.sirix.access.trx.node.NegativeDescendantCountRefusalTest", "io.sirix.access.trx.node.RemovalFailureRollbackTest", "io.sirix.access.trx.node.XmlImportFailureRollbackTest", "io.sirix.access.trx.node.xml.XmlAutoCommitMoveAndImportTest", "io.sirix.access.node.xml.XmlSubtreeCopyTest", "io.sirix.access.node.xml.UpdateTest", "io.sirix.access.node.xml.HashTest", "io.sirix.access.node.xml.OverallTest", "io.sirix.access.node.xml.PICommentTest", "io.sirix.access.node.xml.AttributeAndNamespaceTest", "io.sirix.access.trx.node.SubtreeImportPositionCountTest", "io.sirix.access.trx.node.MoveAndCopyPositionCountTest", "io.sirix.access.trx.node.CountsAfterRefusedOperationTest", "io.sirix.access.trx.node.AbstractNodeTrxImplTest", "io.sirix.diff.HashedDiffEditSequenceTest", "io.sirix.diff.XmlHashedDiffReorderTest", "io.sirix.diff.XmlHashedDiffSubtreeAggregateTest", "io.sirix.budget.XmlHashRefreshWorkBudgetTest", "io.sirix.access.trx.node.MoveHashFullRehashPropertyTest", "io.sirix.access.trx.node.xml.XmlSiblingRevisionTest", "io.sirix.access.trx.node.xml.XmlConditionalWriteConformanceTest"]
+tests = ["io.sirix.counts.DescendantCountMaintenanceConformanceTest", "io.sirix.counts.DescendantCountExactnessConformanceTest", "io.sirix.budget.DescendantCountWorkBudgetTest", "io.sirix.access.trx.node.NegativeDescendantCountRefusalTest", "io.sirix.access.trx.node.RemovalFailureRollbackTest", "io.sirix.access.trx.node.XmlImportFailureRollbackTest", "io.sirix.access.trx.node.xml.XmlAutoCommitMoveAndImportTest", "io.sirix.access.node.xml.XmlSubtreeCopyTest", "io.sirix.access.node.xml.UpdateTest", "io.sirix.access.node.xml.HashTest", "io.sirix.access.node.xml.OverallTest", "io.sirix.access.node.xml.PICommentTest", "io.sirix.access.node.xml.AttributeAndNamespaceTest", "io.sirix.access.trx.node.SubtreeImportPositionCountTest", "io.sirix.access.trx.node.MoveAndCopyPositionCountTest", "io.sirix.access.trx.node.CountsAfterRefusedOperationTest", "io.sirix.access.trx.node.AbstractNodeTrxImplTest", "io.sirix.diff.HashedDiffEditSequenceTest", "io.sirix.diff.XmlHashedDiffReorderTest", "io.sirix.diff.XmlHashedDiffSubtreeAggregateTest", "io.sirix.budget.XmlHashRefreshWorkBudgetTest", "io.sirix.access.trx.node.MoveHashFullRehashPropertyTest", "io.sirix.access.trx.node.xml.XmlSiblingRevisionTest", "io.sirix.access.trx.node.xml.XmlConditionalWriteConformanceTest", "io.sirix.access.trx.node.RefusedMoveTest"]
 
 [[association]]
 class = "io.sirix.api.NodeReadOnlyTrx"

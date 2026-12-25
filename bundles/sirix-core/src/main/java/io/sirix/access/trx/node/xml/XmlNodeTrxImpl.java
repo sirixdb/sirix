@@ -383,12 +383,20 @@ final class XmlNodeTrxImpl extends
       if (hasLeftSibling() && getLeftSiblingKey() == fromKey) {
         return this;
       }
-      if (nodeReadOnlyTrx.getStructuralNode().hasLeftSibling()) {
-        moveToLeftSibling();
-        return moveSubtreeToRightSibling(fromKey);
-      } else {
+      final long anchorKey = getNodeKey();
+      if (anchorKey == Fixed.DOCUMENT_NODE_KEY.getStandardProperty()) {
+        throw new SirixUsageException("Move is not allowed: the document root has no siblings!");
+      }
+      try {
+        if (nodeReadOnlyTrx.getStructuralNode().hasLeftSibling()) {
+          moveToLeftSibling();
+          return moveSubtreeToRightSibling(fromKey);
+        }
         moveToParent();
         return moveSubtreeToFirstChild(fromKey);
+      } catch (final IllegalArgumentException | IllegalStateException | SirixUsageException refusal) {
+        moveTo(anchorKey);
+        throw refusal;
       }
     } finally {
       if (lock != null) {
@@ -411,6 +419,9 @@ final class XmlNodeTrxImpl extends
       }
       if (fromKey == getNodeKey()) {
         throw new IllegalArgumentException("Can't move itself to first child of itself!");
+      }
+      if (getNodeKey() == Fixed.DOCUMENT_NODE_KEY.getStandardProperty()) {
+        throw new SirixUsageException("Move is not allowed: the document root has no siblings!");
       }
 
       // Save: Every node in the "usual" node page is of type Node.
@@ -1611,6 +1622,7 @@ final class XmlNodeTrxImpl extends
     while (hasParent()) {
       moveToParent();
       if (getNodeKey() == node.getNodeKey()) {
+        moveTo(startNodeKey);
         throw new IllegalStateException("Moving one of the ancestor nodes is not permitted!");
       }
     }
@@ -2233,7 +2245,14 @@ final class XmlNodeTrxImpl extends
     moveTo(rightKey);
     builder.append(getValue());
     moveTo(leftKey);
-    setValue(builder.toString());
+    // setValue() may commit on its own: here that would publish a removed subtree that is still
+    // linked, and close the writer this removal goes on with.
+    beginCompoundOperation();
+    try {
+      setValue(builder.toString());
+    } finally {
+      endCompoundOperation();
+    }
     return true;
   }
 

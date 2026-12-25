@@ -80,15 +80,7 @@ public final class DeweyIDEncoder {
       return new byte[0];
     }
 
-    // Calculate total bits needed
-    int totalBits = 0;
-    for (int i = 1; i < divisionValues.length; i++) {
-      totalBits += getBitsForValue(divisionValues[i]);
-    }
-
-    // Allocate result array
-    int byteLength = (totalBits + 7) >>> 3; // Ceiling division by 8
-    byte[] result = new byte[byteLength];
+    byte[] result = new byte[encodedLength(divisionValues)];
 
     // Encode each division
     int bitIndex = 0;
@@ -97,6 +89,20 @@ public final class DeweyIDEncoder {
     }
 
     return result;
+  }
+
+  /**
+   * The number of bytes {@link #encode} returns for the division values, without encoding them.
+   *
+   * @param divisionValues the division values, none of them negative
+   * @return the length of the encoded form
+   */
+  public static int encodedLength(final int[] divisionValues) {
+    int bits = 0;
+    for (int i = 1; i < divisionValues.length; i++) {
+      bits += getBitsForValue(divisionValues[i]);
+    }
+    return (bits + 7) >>> 3;
   }
 
   /**

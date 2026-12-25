@@ -898,6 +898,19 @@ public final class PageLayout {
   public static final int DEWEY_ID_TRAILER_SIZE = 2;
 
   /**
+   * The longest encoded DeweyID a slot can hold. The body of a record that does not fit beside it
+   * moves to an {@link OverflowPage}; the DeweyID itself always stays in the page.
+   */
+  public static final int MAX_DEWEY_ID_BYTES = PageConstants.MAX_RECORD_SIZE - DEWEY_ID_TRAILER_SIZE;
+
+  /**
+   * The longest encoded DeweyID of a JSON resource. The page keeps the fields of an object field's
+   * record beside its DeweyID, whatever moves to an {@link OverflowPage}. They take at most 116
+   * bytes: the kind, 12 offsets, the hash and 95 bytes of variable-length keys, revisions and counts.
+   */
+  public static final int MAX_JSON_DEWEY_ID_BYTES = MAX_DEWEY_ID_BYTES - 128;
+
+  /**
    * Read the DeweyID length from the trailer at the end of a slot's heap allocation. Returns 0 if
    * DeweyIDs are not stored or the slot has no DeweyID.
    *

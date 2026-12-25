@@ -1614,3 +1614,23 @@ contract admits, returning null for a negative anchor and the same
 WritePrecondition.insertionPointUnchanged otherwise, so the request is answered with the same
 412 or evaluated against the same engine precondition. Cost is identical: one long comparison
 and one conditional jump either way, with no extra step, allocation or read."""
+
+[[mutant]]
+class = "io.sirix.access.trx.node.AbstractDeweyIDManager"
+method = "requireStorable"
+descriptor = "(Lio/sirix/node/SirixDeweyID;)Lio/sirix/node/SirixDeweyID;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [14]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "0f7b9cdbc3dddfddcf624fd93aac9cb526672d52"
+justification = """The two forms differ only for a DeweyID whose last division is 0. Zero is the
+division of the value of an object field, and one method of the managers makes such a DeweyID:
+JsonDeweyIDManager.newRecordValueID. Its four callers in JsonNodeTrxImpl (insertObjectAsFirstChild,
+insertObjectAsLastChild, insertArrayAsFirstChild, insertArrayAsLastChild) ask for it only when the
+cursor is on an OBJECT_NAMED_OBJECT, and each of them has refused that cursor with
+SirixUsageException in rejectBareChildUnderObjectField before. Every other DeweyID that is checked
+here ends in the odd division of its level, or in a negative one after an overflow. `>= 0` and the
+mutated `> 0` therefore accept and refuse the same edits. `>= 0` is kept because 0 is a valid
+division: with `> 0` those four inserts would fail here if they were ever allowed again. Cost is
+identical: one int comparison and one conditional jump either way, no allocation and no read."""
