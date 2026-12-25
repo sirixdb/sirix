@@ -1621,10 +1621,10 @@ class = "io.sirix.axis.temporal.FutureAxis"
 method = "computeNext"
 descriptor = "()Lio/sirix/api/NodeReadOnlyTrx;"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
-indexes = [85]
+indexes = [114]
 description = "replaced return value with null for io/sirix/axis/temporal/FutureAxis::computeNext"
 kind = "equivalent"
-checked_at = "e4ea6288b23a8df76e57f4bf2e42007d1ff19da7"
+checked_at = "52aacc02ea3b735ea87a0edd6d4da98e8fba9ef5"
 justification = """VER-208: the mutated statement is `return endOfData();`, the only exit of
 computeNext that yields no transaction. AbstractComputingIterator.endOfData() is final, sets the
 iterator state to DONE and always returns null. The mutant keeps that call and replaces only the
@@ -1636,10 +1636,10 @@ class = "io.sirix.axis.temporal.PastAxis"
 method = "computeNext"
 descriptor = "()Lio/sirix/api/NodeReadOnlyTrx;"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
-indexes = [72]
+indexes = [101]
 description = "replaced return value with null for io/sirix/axis/temporal/PastAxis::computeNext"
 kind = "equivalent"
-checked_at = "e4ea6288b23a8df76e57f4bf2e42007d1ff19da7"
+checked_at = "52aacc02ea3b735ea87a0edd6d4da98e8fba9ef5"
 justification = """VER-208: the mutated statement is `return endOfData();`, the only exit of
 computeNext that yields no transaction. AbstractComputingIterator.endOfData() is final, sets the
 iterator state to DONE and always returns null. The mutant keeps that call and replaces only the
