@@ -4,7 +4,7 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.access.writerpermitorderpropertytest",
       "kind": "fail-before",
-      "commit": "e8b6dacaea1262f3c6b12b7a85ca3d11e0ebf905",
+      "commit": "60cd838baac8201153b81a77dced258615e60864",
       "base": "0f01d501ef29249915fb90a3c9609c55093b2c76",
       "task": ":sirix-core:test",
       "filter": "io.sirix.access.WriterPermitOrderPropertyTest",
@@ -20,7 +20,7 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.access.trx.node.writeradmissionwaittest",
       "kind": "fail-before",
-      "commit": "e8b6dacaea1262f3c6b12b7a85ca3d11e0ebf905",
+      "commit": "60cd838baac8201153b81a77dced258615e60864",
       "base": "0f01d501ef29249915fb90a3c9609c55093b2c76",
       "task": ":sirix-core:test",
       "filter": "io.sirix.access.trx.node.WriterAdmissionWaitTest",
