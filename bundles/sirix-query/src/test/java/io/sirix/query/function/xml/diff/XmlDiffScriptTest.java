@@ -1,0 +1,374 @@
+/*
+ * Copyright (c) 2026, SirixDB. All rights reserved.
+ */
+package io.sirix.query.function.xml.diff;
+
+import io.brackit.query.atomic.QNm;
+import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.HashType;
+import io.sirix.api.xml.XmlNodeTrx;
+import io.sirix.api.xml.XmlResourceSession;
+import io.sirix.service.xml.shredder.XmlShredder;
+import io.sirix.spec.Verifies;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import java.nio.file.Path;
+import java.util.function.Consumer;
+import java.util.stream.Stream;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * QRY-901 case by case: the text of the script {@code xn:diff} answers, and the document it
+ * produces when it runs against the first revision.
+ *
+ * <p>
+ * Node keys follow document order at import, an element's namespaces and attributes directly behind
+ * it: in {@code <r><a/>t<b/></r>} the root is 1, {@code a} 2, the text 3 and {@code b} 4.
+ */
+@Verifies("QRY-901")
+final class XmlDiffScriptTest {
+
+  private static final String RESOURCE = "resource";
+
+  @TempDir
+  Path directory;
+
+  private XmlDiffReplay replay;
+
+  @BeforeEach
+  void open() {
+    replay = new XmlDiffReplay(directory);
+  }
+
+  @AfterEach
+  void close() {
+    replay.close();
+  }
+
+  private void assertScript(final String document, final Consumer<XmlNodeTrx> edits, final String... operations) {
+    assertScript(RESOURCE, document, edits, operations);
+  }
+
+  private void assertScript(final String resource, final String document, final Consumer<XmlNodeTrx> edits,
+      final String... operations) {
+    final XmlResourceSession session = replay.create(resource, document);
+    try (final XmlNodeTrx writer = session.beginNodeTrx()) {
+      edits.accept(writer);
+      writer.commit();
+    }
+    final String script = replay.diff(resource, 1, 2);
+    final String nl = System.lineSeparator();
+    assertEquals("let $doc := xn:doc('replay','" + resource.replace("'", "''") + "', 1)" + nl + "return (" + nl + "  "
+        + String.join("," + nl + "  ", operations) + nl + ")" + nl, script);
+    assertEquals(3, replay.run(resource, script));
+    assertEquals(XmlDiffReplay.nodes(session, 2), XmlDiffReplay.nodes(session, 3));
+  }
+
+  static Stream<Arguments> insertions() {
+    final Consumer<XmlNodeTrx> appendThree = writer -> {
+      writer.moveTo(3);
+      writer.insertElementAsRightSibling(new QNm("x"));
+      writer.insertTextAsRightSibling("t");
+      writer.insertElementAsRightSibling(new QNm("y"));
+    };
+    return Stream.of(
+        Arguments.of("last sibling", "<r><a/><b/></r>",
+            at(3, writer -> writer.insertElementAsRightSibling(new QNm("x"))),
+            "insert nodes <x/> after sdb:select-item($doc, 3)"),
+        Arguments.of("last sibling with content", "<r><a/><b/></r>",
+            at(3,
+                writer -> writer.insertSubtreeAsRightSibling(XmlShredder.createStringReader("<x k='1'>t<y/></x>"),
+                    XmlNodeTrx.Commit.No)),
+            "insert nodes <x k=\"1\">t<y/></x> after sdb:select-item($doc, 3)"),
+        Arguments.of("several last siblings", "<r><a/><b/></r>", appendThree,
+            "insert nodes (<x/>, \"t\", <y/>) after sdb:select-item($doc, 3)"),
+        Arguments.of("last sibling behind a text", "<r><a/>t</r>",
+            at(3, writer -> writer.insertElementAsRightSibling(new QNm("x"))),
+            "insert nodes <x/> after sdb:select-item($doc, 3)"),
+        Arguments.of("text as last sibling", "<r><a/></r>", at(2, writer -> writer.insertTextAsRightSibling("t")),
+            "insert nodes \"t\" after sdb:select-item($doc, 2)"),
+        Arguments.of("middle", "<r><a/><b/></r>", at(2, writer -> writer.insertElementAsRightSibling(new QNm("x"))),
+            "insert nodes <x/> before sdb:select-item($doc, 3)"),
+        Arguments.of("first", "<r><a/><b/></r>", at(1, writer -> writer.insertElementAsFirstChild(new QNm("x"))),
+            "insert nodes <x/> as first into sdb:select-item($doc, 1)"),
+        Arguments.of("only child", "<r><a/><b/></r>", at(3, writer -> writer.insertElementAsFirstChild(new QNm("x"))),
+            "insert nodes <x/> as first into sdb:select-item($doc, 3)"),
+        Arguments.of("comment behind the root", "<r/>", at(1, writer -> writer.insertCommentAsRightSibling("c")),
+            "insert nodes <!--c--> after sdb:select-item($doc, 1)"),
+        Arguments.of("comment before the root", "<r/>", at(1, writer -> writer.insertCommentAsLeftSibling("c")),
+            "insert nodes <!--c--> as first into sdb:select-item($doc, 0)"),
+        Arguments.of("processing instruction", "<r/>", at(1, writer -> writer.insertPIAsFirstChild("go", "now \"1\"")),
+            "insert nodes <?go now \"1\"?> as first into sdb:select-item($doc, 1)"));
+  }
+
+  private static Consumer<XmlNodeTrx> at(final long key, final Consumer<XmlNodeTrx> edit) {
+    return writer -> {
+      writer.moveTo(key);
+      edit.accept(writer);
+    };
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("insertions")
+  void anInsertionIsPlacedByANodeOfTheOldRevision(final String place, final String document,
+      final Consumer<XmlNodeTrx> edit, final String operation) {
+    assertScript(document, edit, operation);
+  }
+
+  @Test
+  void anInsertionBeforeAReplacedNodeIsPlacedByTheNodeThatIsReplaced() {
+    // b=3 gives way to z, which c=4 follows as before, and x comes in front of z.
+    assertScript("<r><a/><b/><c/></r>", writer -> {
+      writer.moveTo(3);
+      writer.remove();
+      writer.moveTo(2);
+      writer.insertElementAsRightSibling(new QNm("z"));
+      writer.insertElementAsLeftSibling(new QNm("x"));
+    }, "insert nodes <x/> before sdb:select-item($doc, 3)", "replace node sdb:select-item($doc, 3) with <z/>");
+  }
+
+  @Test
+  void aMovedNodeIsInsertedAtItsNewPlaceAndDeletedAtItsOldOne() {
+    assertScript("<r><a/><b/><c/></r>", writer -> {
+      writer.moveTo(4);
+      writer.moveSubtreeToRightSibling(2);
+    }, "delete nodes sdb:select-item($doc, 2)", "insert nodes <a/> after sdb:select-item($doc, 4)");
+  }
+
+  @Test
+  void textsThatMeetAfterADeletionAreJoinedOnce() {
+    assertScript("<r>one<a/>two</r>", at(3, XmlNodeTrx::remove),
+        "replace value of node sdb:select-item($doc, 2) with \"onetwo\"", "delete nodes sdb:select-item($doc, 3)",
+        "delete nodes sdb:select-item($doc, 4)");
+  }
+
+  // ---------------------------------------------------------------- attributes and namespaces
+
+  @Test
+  void anAttributeThatWasRemovedAndSetAgainGetsItsNewValue() {
+    assertScript("<r k='1'/>", writer -> {
+      writer.moveTo(2);
+      writer.remove();
+      writer.moveTo(1);
+      writer.insertAttribute(new QNm("k"), "2");
+    }, "replace value of node sdb:select-item($doc, 2) with \"2\"");
+  }
+
+  @Test
+  void anAttributeThatWasRemovedAndSetToTheSameValueIsNoDifference() {
+    final XmlResourceSession session = replay.create(RESOURCE, "<r k='1'/>");
+    try (final XmlNodeTrx writer = session.beginNodeTrx()) {
+      writer.moveTo(2);
+      writer.remove();
+      writer.moveTo(1);
+      writer.insertAttribute(new QNm("k"), "1");
+      writer.commit();
+    }
+    assertNull(replay.diff(RESOURCE, 1, 2));
+  }
+
+  @Test
+  void aNameThatPassedToAnotherAttributeStaysWithItsOldHolder() {
+    // k=2 is renamed to m, l=3 takes the name k.
+    assertScript("<r k='1' l='2'/>", writer -> {
+      writer.moveTo(2);
+      writer.setName(new QNm("m"));
+      writer.moveTo(3);
+      writer.setName(new QNm("k"));
+    }, "replace value of node sdb:select-item($doc, 2) with \"2\"", "delete nodes sdb:select-item($doc, 3)",
+        "insert node attribute m { \"1\" } into sdb:select-item($doc,1)");
+  }
+
+  @Test
+  void attributesAreInsertedRenamedAndDeleted() {
+    assertScript("<r a='1' b='2'/>", writer -> {
+      writer.moveTo(2);
+      writer.setName(new QNm("c"));
+      writer.setValue("3");
+      writer.moveTo(3);
+      writer.remove();
+      writer.moveTo(1);
+      writer.insertAttribute(new QNm("d"), "4");
+    }, "rename node sdb:select-item($doc, 2) as \"c\"", "replace value of node sdb:select-item($doc, 2) with \"3\"",
+        "delete nodes sdb:select-item($doc, 3)", "insert node attribute d { \"4\" } into sdb:select-item($doc,1)");
+  }
+
+  @Test
+  void anAttributeThatIsTheOnlyDifferenceIsInserted() {
+    assertScript("<r><a k='1'/></r>", at(2, writer -> writer.insertAttribute(new QNm("l"), "2")),
+        "insert node attribute l { \"2\" } into sdb:select-item($doc,2)");
+  }
+
+  @Test
+  void anAttributeThatIsTheOnlyDifferenceIsDeleted() {
+    assertScript("<r><a k='1' l='2'/></r>", at(4, XmlNodeTrx::remove), "delete nodes sdb:select-item($doc, 4)");
+  }
+
+  @Test
+  void aNameInANamespaceIsWrittenWithItsUri() {
+    // r=1 xmlns:p=2 a=3 k=4
+    assertScript("<r xmlns:p='urn:p'><a k='1'/></r>", writer -> {
+      writer.moveTo(3);
+      writer.setName(new QNm("urn:p", "p", "b"));
+      writer.moveTo(4);
+      writer.setName(new QNm("urn:p", "p", "l"));
+      writer.moveTo(3);
+      writer.insertAttribute(new QNm("urn:p", "p", "m"), "2");
+    }, "rename node sdb:select-item($doc, 3) as QName(\"urn:p\", \"p:b\")",
+        "rename node sdb:select-item($doc, 4) as QName(\"urn:p\", \"p:l\")",
+        "insert node attribute { QName(\"urn:p\", \"p:m\") } { \"2\" } into sdb:select-item($doc,3)");
+  }
+
+  @Test
+  void anElementWhoseNamespacesChangedIsWrittenAnewWithEverythingInIt() {
+    // r=1 a=2 k=3 b=4 c=5: every other change lies in a, except the one in c.
+    assertScript("<r><a k='1'><b/></a><c/></r>", writer -> {
+      writer.moveTo(2);
+      writer.insertNamespace(new QNm("urn:n", "n", ""));
+      writer.moveTo(3);
+      writer.setValue("2");
+      writer.moveTo(4);
+      writer.insertNamespace(new QNm("urn:m", "m", ""));
+      writer.moveTo(4);
+      writer.insertAttribute(new QNm("l"), "3");
+      writer.moveTo(4);
+      writer.insertElementAsRightSibling(new QNm("x"));
+      writer.moveTo(5);
+      writer.setName(new QNm("d"));
+    }, "replace node sdb:select-item($doc, 2) with "
+        + "<a xmlns:n=\"urn:n\" k=\"2\"><b xmlns:m=\"urn:m\" l=\"3\"/><x/></a>",
+        "rename node sdb:select-item($doc, 5) as \"d\"");
+  }
+
+  @Test
+  void aDeletedNamespaceIsWrittenAsANewElement() {
+    assertScript("<r><a xmlns:n='urn:n'><b/><c/></a></r>", writer -> {
+      writer.moveTo(3);
+      writer.remove();
+      writer.moveTo(4);
+      writer.remove();
+    }, "replace node sdb:select-item($doc, 2) with <a><c/></a>");
+  }
+
+  @Test
+  void aRenamedNamespaceIsWrittenAsANewElement() {
+    assertScript("<r><a xmlns:n='urn:n'/><b/></r>", at(3, writer -> writer.setName(new QNm("urn:m", "m", ""))),
+        "replace node sdb:select-item($doc, 2) with <a xmlns:m=\"urn:m\"/>");
+  }
+
+  @Test
+  void aChangeFarBelowAnElementThatIsWrittenAnewHasNoOperationOfItsOwn() {
+    // r=1 a=2 b=3 c=4 d=5
+    assertScript("<r><a><b><c><d/></c></b></a></r>", writer -> {
+      writer.moveTo(2);
+      writer.insertNamespace(new QNm("urn:n", "n", ""));
+      writer.moveTo(4);
+      writer.insertElementAsFirstChild(new QNm("x"));
+      writer.moveTo(5);
+      writer.setName(new QNm("e"));
+    }, "replace node sdb:select-item($doc, 2) with <a xmlns:n=\"urn:n\"><b><c><x/><e/></c></b></a>");
+  }
+
+  @Test
+  void aResourceWithoutNodeHashesHasTheSameScript() {
+    final XmlResourceSession session = replay.create(
+        ResourceConfiguration.newBuilder(RESOURCE).hashType(HashType.NONE).build(), RESOURCE, "<r><a><b/></a></r>");
+    try (final XmlNodeTrx writer = session.beginNodeTrx()) {
+      writer.moveTo(3);
+      writer.insertElementAsRightSibling(new QNm("x"));
+      writer.commit();
+    }
+    final String script = replay.diff(RESOURCE, 1, 2);
+    assertNotNull(script);
+    assertTrue(script.contains("insert nodes <x/> after sdb:select-item($doc, 3)"), script);
+    assertEquals(3, replay.run(RESOURCE, script));
+    assertEquals(XmlDiffReplay.nodes(session, 2), XmlDiffReplay.nodes(session, 3));
+  }
+
+  // ---------------------------------------------------------------- values
+
+  @ParameterizedTest
+  @ValueSource(strings = {"say \"hi\"", "it's", "a & b", "&lt;", "{x} }}", " ", "a\nb", "C:\\", "\\\" 'q' &amp;", "é",
+      "\uD83D\uDE00 {", "a\r\n\tb", "\r", "\r\\", "a\u0085", "\u2028b"})
+  void everyValueIsWrittenSoThatTheScriptReadsItBack(final String value) {
+    final XmlResourceSession session = replay.create(RESOURCE, "<r k='1'>t<a/><b/></r>");
+    try (final XmlNodeTrx writer = session.beginNodeTrx()) {
+      writer.moveTo(2);
+      writer.setValue(value);
+      writer.moveTo(3);
+      writer.setValue(value);
+      writer.moveTo(4);
+      writer.insertTextAsFirstChild(value);
+      writer.moveTo(5);
+      writer.insertElementAsFirstChild(new QNm("x"));
+      final long inserted = writer.getNodeKey();
+      writer.insertAttribute(new QNm("k"), value);
+      writer.moveTo(inserted);
+      writer.insertTextAsFirstChild(value);
+      writer.moveTo(inserted);
+      writer.insertCommentAsRightSibling("'>\"{" + value + ".");
+      writer.insertPIAsRightSibling("go", "'>\"{" + value + ".");
+      writer.moveTo(inserted);
+      writer.insertCommentAsFirstChild("'>\"{" + value + ".");
+      writer.insertPIAsRightSibling("go", "'>\"{" + value + ".");
+      writer.commit();
+    }
+    assertEquals(3, replay.run(RESOURCE, replay.diff(RESOURCE, 1, 2)));
+    assertEquals(XmlDiffReplay.nodes(session, 2), XmlDiffReplay.nodes(session, 3));
+  }
+
+  @Test
+  void bracesWhiteSpaceAndMarkupInAnInsertedElementAreWrittenAsText() {
+    assertScript("<r/>", at(1, writer -> {
+      writer.insertSubtreeAsFirstChild(
+          XmlShredder.createStringReader("<x k='&gt;{\"'><!--{ > }--><?go {?>a{b}<y/></x>"), XmlNodeTrx.Commit.No);
+      writer.moveToFirstChild();
+      writer.insertElementAsLeftSibling(new QNm("z"));
+      writer.insertTextAsFirstChild(" \n");
+    }), "insert nodes <x k=\"&gt;{{&quot;\"><z>&#32;&#10;</z><!--{ > }--><?go {?>a{{b}}<y/></x> "
+        + "as first into sdb:select-item($doc, 1)");
+  }
+
+  @Test
+  void aCommentAndTheDataOfAProcessingInstructionGetTheirNewValue() {
+    assertScript("<r><!--a--><!--b--><?go now?></r>", writer -> {
+      writer.moveTo(2);
+      writer.setValue("c");
+      writer.moveTo(3);
+      writer.setValue("it is 'quoted'");
+      writer.moveTo(4);
+      writer.setValue("later");
+    }, "replace value of node sdb:select-item($doc, 2) with \"c\"",
+        "replace node sdb:select-item($doc, 3) with <!--it is 'quoted'-->",
+        "replace value of node sdb:select-item($doc, 4) with \"later\"");
+  }
+
+  @Test
+  void aCommentWithTwoApostrophesIsReplacedAsANode() {
+    assertScript("<r><!--a--></r>", at(2, writer -> writer.setValue("a '' b")),
+        "replace node sdb:select-item($doc, 2) with <!--a '' b-->");
+  }
+
+  @Test
+  void theNameOfTheResourceIsQuoted() {
+    assertScript("o'neil", "<r/>", at(1, writer -> writer.setName(new QNm("s"))),
+        "rename node sdb:select-item($doc, 1) as \"s\"");
+  }
+
+  @Test
+  void equalRevisionsHaveNoScript() {
+    replay.create(RESOURCE, "<r><a/></r>");
+    assertNull(replay.diff(RESOURCE, 1, 1));
+  }
+}
