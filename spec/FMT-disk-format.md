@@ -1925,7 +1925,7 @@ written again without a change of its joined lists keeps them.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`validateHeader`, `readStructuralFlags`; [PageLayout.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageLayout.java):`repeats`, `unknownFlags`; [RegionTable.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/RegionTable.java):`read`; [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`requireRequestedPage`, `requireRequestedColumns`
-- **Verified by:** [RecordPageHeadConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RecordPageHeadConformanceTest.java)
+- **Verified by:** [RecordPageHeadConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RecordPageHeadConformanceTest.java); [ForeignColumnPageReleaseTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/ForeignColumnPageReleaseTest.java)
 - **Evidence class:** code+test
 - **Gap/note:** Written on 2026-12-25 for finding S4 of the [format audit](../docs/FORMAT_FREEZE_AUDIT.md#2-should-be-changed-before-the-freeze). It changes no byte. A page of a HOT index is not covered: its parent knows neither its key nor its revision, so there is nothing to compare with. An older fragment of a record page is not covered either.
 
