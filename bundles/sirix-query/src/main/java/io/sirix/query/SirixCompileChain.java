@@ -536,13 +536,16 @@ public final class SirixCompileChain extends CompileChain implements AutoCloseab
 
   @Override
   protected Optimizer getOptimizer(Map<QNm, Str> options) {
+    final Optimizer optimizer;
     if (!OPTIMIZE) {
-      final Optimizer optimizer = super.getOptimizer(options);
-      optimizer.getStages().add(new ValidTimeSplitCallStage());
-      return optimizer;
+      optimizer = super.getOptimizer(options);
+    } else {
+      lastOptimizer = new SirixOptimizer(options, nodeStore, jsonItemStore);
+      optimizer = lastOptimizer;
     }
-    lastOptimizer = new SirixOptimizer(options, nodeStore, jsonItemStore);
-    return lastOptimizer;
+    // Not an optimization: a split must run exactly once. Last, so that no rewrite follows it.
+    optimizer.getStages().add(new ValidTimeSplitCallStage());
+    return optimizer;
   }
 
   /** The store-resolved executor cache, or {@code null} when this chain does not auto-wire. */

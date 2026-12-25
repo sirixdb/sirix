@@ -1,6 +1,7 @@
 package io.sirix.query.function.jn;
 
 import io.brackit.query.jdm.type.AnyJsonItemType;
+import io.brackit.query.jdm.type.AnyItemType;
 import io.brackit.query.jdm.type.AtomicType;
 import io.brackit.query.jdm.type.Cardinality;
 import io.brackit.query.jdm.type.ObjectType;
@@ -148,8 +149,17 @@ public final class JNFun {
         new Signature(SequenceType.JSON_ITEM_SEQUENCE, new SequenceType(AtomicType.STR, Cardinality.One),
             new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.DATI, Cardinality.One))));
 
-    Functions.predefine(SplitValidTimePortion.update());
-    Functions.predefine(SplitValidTimePortion.delete());
+    Functions.predefine(new SplitValidTimePortion(SplitValidTimePortion.UPDATE,
+        new Signature(new SequenceType(AnyItemType.ANY, Cardinality.One),
+            new SequenceType(AnyItemType.ANY, Cardinality.ZeroOrMany),
+            new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
+            new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
+            new SequenceType(AnyItemType.ANY, Cardinality.ZeroOrMany))));
+    Functions.predefine(new SplitValidTimePortion(SplitValidTimePortion.DELETE,
+        new Signature(new SequenceType(AnyItemType.ANY, Cardinality.One),
+            new SequenceType(AnyItemType.ANY, Cardinality.ZeroOrMany),
+            new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
+            new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne))));
 
     // open-bitemporal
     Functions.predefine(new OpenBitemporal(OpenBitemporal.OPEN_BITEMPORAL,

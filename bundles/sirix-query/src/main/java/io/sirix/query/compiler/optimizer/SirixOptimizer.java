@@ -165,7 +165,6 @@ public class SirixOptimizer extends TopDownOptimizer {
     }
     // Final admission uses the physical binding scopes after every structural rewrite.
     getStages().add(new LetMaterializationStage());
-    getStages().add(new ValidTimeSplitCallStage());
   }
 
   /**

@@ -92,7 +92,6 @@ public final class ValidTimeSplitRunner {
     final JsonNodeTrx writer = open.orElseGet(session::beginNodeTrx);
     ValidTimeSplitResult result;
     try {
-      writer.awaitPendingAsyncCommit();
       refusePendingChanges(writer);
       final long incarnation = session.getResourceConfig().getIncarnationId();
       for (int index = 0; index < nodeKeys.length; index++) {
