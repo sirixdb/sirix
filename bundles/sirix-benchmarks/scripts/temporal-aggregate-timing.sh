@@ -25,7 +25,7 @@
 # sees a change far below the 4 % that a timing campaign resolves. Then `warm` and `write` matter
 # most.
 #
-# Durations on 4 processors with TIER=t100k, without processor counters: build 3 min, stores 6 to
+# Durations on 4 processors with TIER=t100k, without processor counters: build 3 to 4 min, stores 6 to
 # 8 min, answers 25 s, count 12 min with COUNT_SECONDS=6 and COUNT_SCALE=5. Counters double `count`,
 # because each operation then runs once more under perf.
 #
