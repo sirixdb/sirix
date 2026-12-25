@@ -1121,16 +1121,12 @@ public abstract class AbstractHOTIndexWriter<K> {
     for (int depth = route.privateDepth; depth < count; depth++) {
       final HOTIndirectPage copy = copyStoredNode(route.pathNodes[depth]);
       route.pathNodes[depth] = copy;
-      route.pathRefs[depth].setPage(copy);
       final PageReference childRef = copy.getChildReference(route.pathChildIndices[depth]);
       if (depth + 1 < route.pathDepth) {
-        childRef.setPage(route.pathNodes[depth + 1]);
         route.pathRefs[depth + 1] = childRef;
       } else {
         // Lend the resolved leaf on, so that nothing has to be resolved twice.
-        childRef.setPage(route.leaf == null
-            ? route.leafRef.getPage()
-            : route.leaf);
+        childRef.setPage(route.leaf);
         route.leafRef = childRef;
       }
       route.privateDepth = depth + 1;
@@ -5295,7 +5291,7 @@ public abstract class AbstractHOTIndexWriter<K> {
    * </p>
    *
    * @param residentIndex the slot of the key in the leaf, or {@code -1} if it is absent
-   * @return {@code false} iff the entry does not fit; the route is then as it was
+   * @return {@code false} iff the entry does not fit; the route is then private, but not in the log
    */
   // The two posting-union outcomes are sentinels, told apart by identity.
   @SuppressWarnings("ReferenceEquality")
@@ -5393,7 +5389,7 @@ public abstract class AbstractHOTIndexWriter<K> {
             ? valueBuf
             : Arrays.copyOf(valueBuf, valueLen);
     final byte[] keySlice = exactKeyForStructuralMutation(keyBuf, keyLen);
-    privatizeRoute(navResult, navResult.pathDepth());
+    // The attempt to store the entry has made the route private already.
     final HOTIncrementalInsert.BiNode biNode = splitRoutedLeaf(navResult, keySlice, valueSlice, revision);
     try (final ChildPageGuards guards = ensurePathChildrenLoaded(navResult)) {
 

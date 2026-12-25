@@ -11,6 +11,7 @@ import io.sirix.cache.Allocators;
 import io.sirix.cache.Cache;
 import io.sirix.cache.FrameSlotAllocator;
 import io.sirix.cache.ShardedPageCache;
+import io.sirix.index.aggregate.TemporalAggregateStorage;
 import io.sirix.index.hot.HOTCommittedPages.StoredPage;
 import io.sirix.index.hot.page.HOTIndirectPage;
 import io.sirix.index.hot.page.HOTLeafPage;
@@ -640,6 +641,35 @@ final class HOTUnchangedPageEdgeCaseTest {
                  .flatMap(kind -> Stream.of(VersioningType.values())
                                         .flatMap(versioning -> Stream.of(RUN[0], RUN[600])
                                                                      .map(id -> Arguments.of(kind, versioning, id))));
+  }
+
+  /**
+   * Values that grow leave their old bytes behind. A leaf full of such bytes is packed again and
+   * takes the entry: nothing splits, and the commit stores the one leaf that changed.
+   */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void aLeafFullOfReplacedValuesIsPackedAndNotSplit(final VersioningType versioning) {
+    try (HOTIndexHistory history =
+        new HOTIndexHistory(temporaryDirectory.resolve("database"), HOTIndexKind.TEMPORAL_AGGREGATE, versioning, 3)) {
+      history.put(1, 1);
+      final HOTCommittedPages before = history.commit();
+      history.reopen();
+      final int keys = 40;
+      final byte[] key = new byte[9];
+      try (TemporalAggregateStorage storage =
+          new TemporalAggregateStorage(history.transaction().getStorageEngineWriter(), 0)) {
+        for (int length = 100; length <= 1000; length += 100) {
+          for (byte id = 0; id < keys; id++) {
+            key[8] = id;
+            storage.put(key, new byte[length]);
+          }
+        }
+      }
+      final List<StoredPage> stored = history.commit().storedSince(before);
+      assertEquals(1, stored.size(), () -> "the one leaf, which holds everything: " + stored);
+      assertEquals(keys + 1, stored.getFirst().keys().size());
+    }
   }
 
   /** A key that parts from all others above a full root gets a leaf and a new root beside it. */
