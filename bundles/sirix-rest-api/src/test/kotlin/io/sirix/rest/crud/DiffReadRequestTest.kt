@@ -150,6 +150,26 @@ internal class DiffReadRequestTest : DiffReadFixture() {
         }
     }
 
+    /** REST-307 and REST-309: a scope root that its side does not have costs the one read that looks for it. */
+    @Test
+    fun anAbsentScopeRootCostsOneRecordRead() {
+        pair()
+        http {
+            for ((side, revision) in listOf("old" to 1, "new" to 2)) {
+                DefaultDiffReadObservation().observe(side).use { monitor ->
+                    val response = client.get(port, "127.0.0.1",
+                        "/db/res?withMetaData=all&diffAgainst=1&revision=2&nodeId=999&rootSide=$side")
+                        .putHeader("X-Test-Observation", side).send().coAwait()
+                    assertEquals(404, response.statusCode())
+                    monitor.awaitFinished()
+                    val counters = monitor.snapshot()
+                    assertEquals(mapOf(999L to 1L), counters.positions, side)
+                    assertEquals(setOf(revision), counters.positionsByRevisionAndPurpose.keys, side)
+                }
+            }
+        }
+    }
+
     /**
      * REST-301 on HEAD (pending decision): without `diffAgainst`, a diff-only parameter, `startNodeSide`
      * `old` or `startNodeSide` without `startNodeKey` is refused. A HEAD response has no body, so only

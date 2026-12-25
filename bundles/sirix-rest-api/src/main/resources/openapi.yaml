@@ -1163,8 +1163,19 @@ paths:
         Diffs of consecutive revisions are cached server-side; `include-data=true`
         additionally embeds the serialized subtree for inserts/replaces
         (default is the compact form without `data` for `jsonFragment` types).
+
+        With `format=tree` the response is the diff tree (`DiffTree`): the
+        records of the diff-annotated read of the same two revisions
+        (`GET /{database}/{resource}` with `diffAgainst`), changed paths
+        expanded and unchanged subtrees collapsed, inside one object with the
+        totals. In this form `maxDepth` and `include-data` are refused, and so
+        are the scope and budget parameters of the diff-annotated read.
       operationId: getDiff
       parameters:
+        - name: format
+          in: query
+          description: Form of the response. Absent for the flat list of update operations, `tree` for the diff tree. Any other value is refused.
+          schema: { type: string, enum: [tree] }
         - name: first-revision
           in: query
           required: true
@@ -1189,14 +1200,21 @@ paths:
           schema: { type: boolean, default: false }
       responses:
         '200':
-          description: The diff.
+          description: The diff, as update operations or, with `format=tree`, as a diff tree.
+          headers:
+            Sirix-Diff-Source:
+              description: Source of a diff tree; absent on the flat diff.
+              schema: { type: string, enum: [recorded, accumulated, computed] }
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Diff'
+                oneOf:
+                  - $ref: '#/components/schemas/Diff'
+                  - $ref: '#/components/schemas/DiffTree'
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/ServerError' }
 
   /{database}/{resource}/pathSummary:
@@ -1851,6 +1869,15 @@ components:
         deleted: { type: integer, format: int64, minimum: 0 }
         replaced: { type: integer, format: int64, minimum: 0 }
 
+    DiffChildRange:
+      type: object
+      required: [firstChildKey, firstChildSide, lastChildKey, lastChildSide]
+      properties:
+        firstChildKey: { type: integer, format: int64 }
+        firstChildSide: { type: string, enum: [old, new] }
+        lastChildKey: { type: integer, format: int64 }
+        lastChildSide: { type: string, enum: [old, new] }
+
     DiffReadEnvelope:
       type: object
       required: [version, database, resource, old-revision, new-revision, totalChanges, totalChangeCounts, grouped, hashed]
@@ -1862,18 +1889,33 @@ components:
         old-revision: { type: integer, minimum: 1 }
         new-revision: { type: integer, minimum: 2 }
         childRange:
-          type: object
-          required: [firstChildKey, firstChildSide, lastChildKey, lastChildSide]
-          properties:
-            firstChildKey: { type: integer, format: int64 }
-            firstChildSide: { type: string, enum: [old, new] }
-            lastChildKey: { type: integer, format: int64 }
-            lastChildSide: { type: string, enum: [old, new] }
+          $ref: '#/components/schemas/DiffChildRange'
         totalChanges: { type: integer, format: int64, minimum: 0 }
         totalChangeCounts:
           $ref: '#/components/schemas/DiffChangeCounts'
         grouped: { type: boolean }
         hashed: { type: boolean }
+
+    DiffTree:
+      type: object
+      description: The diff tree of two revisions. `root` is the record of the document's root value.
+      required: [format, version, database, resource, old-revision, new-revision, root, totalChanges, totalChangeCounts, grouped]
+      additionalProperties: false
+      properties:
+        format: { type: string, enum: [sirix-diff-tree] }
+        version: { type: integer, enum: [1] }
+        database: { type: string }
+        resource: { type: string }
+        old-revision: { type: integer, minimum: 1 }
+        new-revision: { type: integer, minimum: 2 }
+        root:
+          $ref: '#/components/schemas/DiffReadRecord'
+        childRange:
+          $ref: '#/components/schemas/DiffChildRange'
+        totalChanges: { type: integer, format: int64, minimum: 0 }
+        totalChangeCounts:
+          $ref: '#/components/schemas/DiffChangeCounts'
+        grouped: { type: boolean }
 
     DiffReadRecord:
       type: object

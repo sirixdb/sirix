@@ -8,10 +8,16 @@ import java.util.function.BooleanSupplier;
 
 /**
  * Request-local cancellation and optional work observer (REST-309/310). Nothing is installed on a
- * general read cursor or in the ordinary serializer. A request checks its cancellation flag at most
- * every 1024 cursor positionings, including during sibling and ancestor walks.
+ * general read cursor or in the ordinary serializer. A request checks its cancellation flag every
+ * {@value #CHECK_INTERVAL} cursor positionings, including during sibling and ancestor walks.
  */
 public final class DiffReadWork {
+  /**
+   * A power of two. A positioning counts as 16 page loads, so 256 of them are the 4,096 page loads a
+   * request may still perform after its connection closed (REST-310).
+   */
+  static final int CHECK_INTERVAL = 256;
+
   public enum Purpose {
     CLASSIFICATION, CHILD_COUNT_RECOVERY, SIBLING_ORDER, SIZING, SERIALIZATION
   }
@@ -35,6 +41,12 @@ public final class DiffReadWork {
     default void plainSerializationStarted() {}
 
     default void comparisonStarted() {}
+
+    /** The page evidence of the computed source loaded this many pages of the two revisions. */
+    default void pageLoads(int count) {}
+
+    /** Matching one parent's child lists took this many steps (REST-309 clause 8). */
+    default void matchingSteps(long parent, long count) {}
 
     default void fileRead(String name) {}
 
@@ -69,7 +81,7 @@ public final class DiffReadWork {
   }
 
   public void position(final long key, final Purpose purpose, final NodeReadOnlyTrx reader) {
-    if ((positions++ & 1023) == 0) {
+    if ((positions++ & (CHECK_INTERVAL - 1)) == 0) {
       check();
     }
     if (observer != null) {
@@ -83,6 +95,18 @@ public final class DiffReadWork {
       observer.comparisonStarted();
     }
     check();
+  }
+
+  void pageLoads(final int count) {
+    if (observer != null) {
+      observer.pageLoads(count);
+    }
+  }
+
+  void matchingSteps(final long parent, final long count) {
+    if (observer != null) {
+      observer.matchingSteps(parent, count);
+    }
   }
 
   public void fileRead(final String name) {
