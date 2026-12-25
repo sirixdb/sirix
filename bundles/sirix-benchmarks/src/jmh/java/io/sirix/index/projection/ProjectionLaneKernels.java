@@ -150,7 +150,10 @@ public final class ProjectionLaneKernels {
             ? row
             : random.nextInt(2));
         case "even" -> 2 * (random.nextLong() >>> 25);
+        // Plain codes a sum adds up eight, four and two at a time.
         case "small" -> random.nextInt(16);
+        case "quantity" -> random.nextInt(1 << 10);
+        case "amount" -> random.nextInt(1 << 20);
         // The widest plain codes, for which loading a word once saves least.
         case "huge" -> random.nextLong() >>> 8;
         // The next value every 32 rows.
