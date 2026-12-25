@@ -25,6 +25,7 @@ public final class PrefetchedPastAxis<R extends NodeReadOnlyTrx & NodeCursor, W 
     extends AbstractTemporalAxis<R, W> {
 
   private final ResourceSession<R, W> resourceSession;
+  private final long nodeKey;
   private final RevisionPrefetcher<R, W> prefetcher;
   private boolean drained;
 
@@ -40,7 +41,7 @@ public final class PrefetchedPastAxis<R extends NodeReadOnlyTrx & NodeCursor, W 
 
   public PrefetchedPastAxis(final ResourceSession<R, W> resourceSession, final R rtx, final IncludeSelf includeSelf) {
     this.resourceSession = requireNonNull(resourceSession);
-    final long nodeKey = rtx.getNodeKey();
+    this.nodeKey = rtx.getNodeKey();
     final int startRevision = requireNonNull(includeSelf) == IncludeSelf.YES
         ? rtx.getRevisionNumber()
         : rtx.getRevisionNumber() - 1;
@@ -67,9 +68,11 @@ public final class PrefetchedPastAxis<R extends NodeReadOnlyTrx & NodeCursor, W 
         aboveIsRevert = RevertRevisions.publishedBy(result.rtx);
         return result.rtx;
       }
+      final boolean allocated = nodeKey <= result.rtx.getMaxNodeKey();
       result.rtx.close();
-      if (!aboveIsRevert) {
-        // The revision above created the node: no older revision can hold it.
+      if (!aboveIsRevert || !allocated) {
+        // The revision above created the node, or the key lies above the frontier of this one
+        // (VER-104): no older revision can hold it.
         break;
       }
       // VER-208: a revert brought the node back above this gap, so older revisions may hold it.

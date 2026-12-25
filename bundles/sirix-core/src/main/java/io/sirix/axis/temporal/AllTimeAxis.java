@@ -28,6 +28,8 @@ public final class AllTimeAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends
   /** Node key to lookup and retrieve. */
   private final long nodeKey;
 
+  private final RevertRevisions reverts = new RevertRevisions();
+
   /** Whether the node was found in a revision already; a later miss is then a gap or the end. */
   private boolean hasMoved;
 
@@ -48,10 +50,7 @@ public final class AllTimeAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends
     // the first revision in which this node existed. Skipping the prefix below it
     // avoids opening one NodeReadOnlyTrx (UberPage navigation, RevisionRootPage load,
     // indirect-page traversal) per useless revision.
-    final int[] revs = RecordRevisionsLookup.revisionsFor(rtx, nodeKey);
-    revision = revs == null
-        ? 1
-        : revs[0];
+    revision = RecordRevisionsLookup.firstRevisionOf(rtx, nodeKey, 1);
   }
 
   @Override
@@ -69,7 +68,7 @@ public final class AllTimeAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends
       if (hasMoved) {
         // VER-208: only a revert can bring the node back, so the walk continues at the next
         // revision that published one. A resource without a revert ends here, as it always did.
-        final int next = RevertRevisions.nextAfter(rtx, revision, maxRevision);
+        final int next = reverts.nextAfter(rtx, revision, maxRevision);
         rtx.close();
         if (next == RevertRevisions.NONE) {
           break;

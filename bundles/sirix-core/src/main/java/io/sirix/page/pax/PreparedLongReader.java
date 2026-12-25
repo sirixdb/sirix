@@ -124,10 +124,19 @@ public final class PreparedLongReader {
     // VER-207: after a revert the stored entries are completed; one lineage serves every key of
     // the page. Without a revert there is none and nothing is allocated for it.
     final RevertLineage lineage = RevertLineage.of(pin);
+    int i = lowerBound(base);
     try {
-      for (int i = lowerBound(base); i < keys.length && keys[i] - base < Constants.NDP_NODE_COUNT; i++) {
+      for (; i < keys.length && keys[i] - base < Constants.NDP_NODE_COUNT; i++) {
         if (changes[i] == null) {
           bindHistory(i, lineage);
+        }
+      }
+    } catch (final SirixRevisionPrunedException _) {
+      // The revision before a revert is gone, for every key alike: the page's other nodes are read
+      // exactly.
+      for (; i < keys.length && keys[i] - base < Constants.NDP_NODE_COUNT; i++) {
+        if (changes[i] == null) {
+          changes[i] = UNAVAILABLE;
         }
       }
     } finally {

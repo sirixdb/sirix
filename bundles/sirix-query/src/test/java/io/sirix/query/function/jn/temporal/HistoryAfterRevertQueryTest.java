@@ -16,12 +16,12 @@ import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -168,7 +168,21 @@ final class HistoryAfterRevertQueryTest {
   }
 
   @Test
-  @Disabled("Known defect: without a stored history sdb:item-history follows the last-modified stamps, which a revert republishes, and omits the revisions a revert changed")
+  void firstExistingIsTheRevisionThatCreatedTheNode() {
+    assertEquals("1", query("sdb:revision(jn:first-existing(" + item(Z, 3) + "))"));
+    assertEquals("1", query("sdb:revision(jn:first-existing(" + item(A, 5) + "))"));
+    assertEquals("1", query("sdb:revision(jn:first-existing(" + item(PLAIN, Z, 3) + "))"));
+  }
+
+  @Test
+  void isDeletedAsksTheNewestRevision() {
+    for (final String resource : List.of(RES, PLAIN)) {
+      assertEquals("true", query("sdb:is-deleted(" + item(resource, Z, 3) + ")"));
+      assertEquals("false", query("sdb:is-deleted(" + item(resource, A, 1) + ")"));
+    }
+  }
+
+  @Test
   void withoutAStoredHistoryTheItemHistoryNamesEveryRevisionThatChangedTheNode() {
     assertEquals("1 2 3 4 5", revisionsOf("sdb:item-history(" + item(PLAIN, A, 5) + ")"));
     assertEquals("1 3", revisionsOf("sdb:item-history(" + item(PLAIN, Z, 1) + ")"));

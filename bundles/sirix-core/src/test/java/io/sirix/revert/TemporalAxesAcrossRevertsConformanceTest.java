@@ -103,8 +103,9 @@ final class TemporalAxesAcrossRevertsConformanceTest {
       // Revision 4 published no revert, so n was created there and no older revision can hold it.
       assertEquals(1,
           opened(session, 4, RevertScript.JSON_N, at -> new PastAxis<>(session, at, IncludeSelf.NO), List.of()));
-      // m is in 5, 6 and 9. Below 5, a revert revision, the axis must look at 4, 3, 2 and 1.
-      assertEquals(8,
+      // m is in 5, 6 and 9. Below 5, a revert revision, the axis must look at 4, where the key of m is
+      // not allocated yet: no older revision can hold it either.
+      assertEquals(5,
           opened(session, 9, RevertScript.JSON_M, at -> new PastAxis<>(session, at, IncludeSelf.NO), List.of(6, 5)));
     }
   }

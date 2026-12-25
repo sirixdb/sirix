@@ -27,6 +27,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -133,6 +134,103 @@ final class HistoryCopyLastRevertConformanceTest {
       }
       // z is in source revisions 4, 7, 10 and 14.
       assertEquals(List.of(1, 4, 7, 11), allTime(copySession, 1, RevertScript.JSON_Z));
+    }
+  }
+
+  /**
+   * A revert copied by a copy that starts after the state it brings back (TXN-406). The source:
+   *
+   * <pre>
+   * source  copy from 2  commit                        a      z
+   * 1       -            insert a and z                one    zed
+   * 2       1            write a, remove z             two    -
+   * 3       2            write a                       three  -
+   * 4       3            revert to 1                   one    zed
+   * 5       4            revert to 3                   three  -
+   * 6       5            revert to 1, write a          six    zed
+   * 7       6            write a                       seven  zed
+   * </pre>
+   *
+   * The state of revision 1 has no revision in the copy: it is first shown by the copied revert.
+   */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void aCopyNamesTheRevisionInWhichARevertBringsBackAStateFromBeforeItsStart(final VersioningType versioning) {
+    final long a = 2;
+    final long z = 3;
+    final Path source = temporary.resolve("older-source-" + versioning);
+    final Path fromTwo = temporary.resolve("from-2-" + versioning);
+    final Path fromThree = temporary.resolve("from-3-" + versioning);
+    try (final Database<JsonResourceSession> database = RevertScript.createJson(source, versioning);
+        final JsonResourceSession session = database.beginResourceSession(RevertScript.RESOURCE)) {
+      try (final JsonNodeTrx writer = session.beginNodeTrx()) {
+        writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"a\":\"one\",\"z\":\"zed\"}"),
+            JsonNodeTrx.Commit.NO);
+        writer.commit(); // 1
+        assertTrue(writer.moveTo(a));
+        writer.setStringValue("two");
+        assertTrue(writer.moveTo(z));
+        writer.remove();
+        writer.commit(); // 2
+        assertTrue(writer.moveTo(a));
+        writer.setStringValue("three");
+        writer.commit(); // 3
+        writer.revertTo(1);
+        writer.commit(); // 4
+        writer.revertTo(3);
+        writer.commit(); // 5
+        writer.revertTo(1);
+        assertTrue(writer.moveTo(a));
+        writer.setStringValue("six");
+        writer.commit(); // 6
+        assertTrue(writer.moveTo(a));
+        writer.setStringValue("seven");
+        writer.commit(); // 7
+      }
+      assertArrayEquals(new int[] {1, 2, 4, 5, 6}, session.getRecordChangeRevisions(z), "fixture: z in the source");
+      copyHistory(session, 2, fromTwo, versioning);
+      copyHistory(session, 3, fromThree, versioning);
+    }
+    Databases.clearGlobalCaches();
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(fromTwo);
+        final JsonResourceSession session = database.beginResourceSession(RevertScript.RESOURCE)) {
+      assertHistories(session, a, new int[] {1, 2, 3, 4, 5, 6}, 1);
+      assertHistories(session, z, new int[] {3, 4, 5}, 3);
+      assertEquals(List.of(3, 5, 6), allTime(session, 6, z));
+      // Such a node is a node like any other: it can be written, and reverted to, in the copy.
+      try (final JsonNodeTrx writer = session.beginNodeTrx()) {
+        assertTrue(writer.moveTo(z));
+        writer.setStringValue("written in the copy");
+        writer.commit(); // 7
+        writer.revertTo(3);
+        writer.commit(); // 8
+      }
+      assertHistories(session, z, new int[] {3, 4, 5, 7, 8}, 3);
+      assertHistories(session, a, new int[] {1, 2, 3, 4, 5, 6, 8}, 1);
+    }
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(fromThree);
+        final JsonResourceSession session = database.beginResourceSession(RevertScript.RESOURCE)) {
+      assertHistories(session, a, new int[] {1, 2, 3, 4, 5}, 1);
+      assertHistories(session, z, new int[] {2, 3, 4}, 2);
+    }
+  }
+
+  /** The history of {@code key} up to every revision is the prefix of {@code history}. */
+  private static void assertHistories(final JsonResourceSession session, final long key, final int[] history,
+      final int first) {
+    for (int revision = 1; revision <= session.getMostRecentRevisionNumber(); revision++) {
+      final int upTo = revision;
+      final int[] expected = Arrays.stream(history).filter(change -> change <= upTo).toArray();
+      try (final JsonNodeReadOnlyTrx at = session.beginNodeReadOnlyTrx(revision)) {
+        final int[] read = RecordRevisionsLookup.revisionsFor(at, key);
+        assertArrayEquals(expected, read == null
+            ? new int[0]
+            : read, "key " + key + " at revision " + revision);
+        if (at.moveTo(key)) {
+          assertEquals(first, RecordRevisionsLookup.firstRevisionOf(at, key, -1),
+              "the first revision of key " + key + " at revision " + revision);
+        }
+      }
     }
   }
 

@@ -38,6 +38,7 @@ public final class PrefetchedAllTimeAxis<R extends NodeReadOnlyTrx & NodeCursor,
   private final int maxRevision;
   private RevisionPrefetcher<R, W> prefetcher;
   private boolean hasMoved;
+  private final RevertRevisions reverts = new RevertRevisions();
   private boolean drained;
 
   public PrefetchedAllTimeAxis(final ResourceSession<R, W> resourceSession, final R rtx) {
@@ -85,7 +86,7 @@ public final class PrefetchedAllTimeAxis<R extends NodeReadOnlyTrx & NodeCursor,
       }
       // VER-208: the node was there and is gone. Only a revert can bring it back, so the walk
       // continues at the next revision that published one; without a revert it ends here.
-      final int next = RevertRevisions.nextAfter(result.rtx, result.rtx.getRevisionNumber(), maxRevision);
+      final int next = reverts.nextAfter(result.rtx, result.rtx.getRevisionNumber(), maxRevision);
       result.rtx.close();
       if (next == RevertRevisions.NONE) {
         break;
