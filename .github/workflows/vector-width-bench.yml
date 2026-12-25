@@ -26,6 +26,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: vector-width-bench-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   kernels:
     name: ${{ matrix.runner }} ${{ matrix.copy }}

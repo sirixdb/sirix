@@ -73,6 +73,8 @@ public class VectorWidthBenchmark {
   /** A form that runs in the Vector API's Java code is so slow that its warm-up ends by time. */
   private static final long WARM_UP_NANOS = TimeUnit.SECONDS.toNanos(2);
   private static final int MEASURED_CALLS = 2_000;
+  /** Calls longer than this run in Java code; single-stepping them would take minutes and say no more. */
+  private static final long LONGEST_COUNTED_NANOS = TimeUnit.MICROSECONDS.toNanos(20);
   /** Marks a counted window for stepcount: a system call that changes nothing. */
   private static final int WINDOW_START = 1234;
   private static final int WINDOW_END = 1235;
@@ -213,11 +215,16 @@ public class VectorWidthBenchmark {
         for (int i = 0; i < WARM_UP_ROUNDS && System.nanoTime() < warmUpEnd; i++) {
           sink += call(kernel, CALLS);
         }
+        final long start = System.nanoTime();
         final long before = threads.getCurrentThreadAllocatedBytes();
         sink += call(kernel, MEASURED_CALLS);
         final long after = threads.getCurrentThreadAllocatedBytes();
+        final long nanosPerCall = (System.nanoTime() - start) / MEASURED_CALLS;
         final long idle = threads.getCurrentThreadAllocatedBytes() - after;
         System.out.println("BYTES " + name + " " + form + " " + (after - before - idle) / (double) MEASURED_CALLS);
+        if (nanosPerCall > LONGEST_COUNTED_NANOS) {
+          continue;
+        }
         // stepcount prints the instructions of each window; the empty one is the cost of the marks. The
         // first pass brings in what only a first window needs, and the second one replaces its lines.
         for (int pass = 0; pass < 2; pass++) {

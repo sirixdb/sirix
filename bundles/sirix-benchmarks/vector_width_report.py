@@ -10,6 +10,10 @@ The files hold the lines that `VectorWidthBenchmark` and `stepcount` print:
     STEPS window instructions        the windows of a case are 2 * id (empty) and 2 * id + 1 (kernel)
     CASE id case form counted-calls  behind the two windows it names
 
+A window is counted more than once, and other work of the JVM can only add to it, so the smallest count
+of a window holds. The instructions of a call are those of its window less the smallest empty window of
+the file, divided by the counted calls.
+
 The reference of every ratio is the form with the widest vectors the processor has, because that is what
 the engine runs. A ratio is the time of another form divided by the reference's time in the same round:
 below 1 the other form is faster. A form **beats** the reference in a case when its ratio is at most
@@ -32,7 +36,7 @@ class Measurements:
         self.times, self.instructions, self.allocated, self.cases = {}, {}, {}, []
 
     def read(self, lines):
-        windows = {}
+        windows, counted = {}, []
         for line in lines:
             fields = line.split()
             if len(fields) == 5 and fields[0] == "TIME":
@@ -42,11 +46,14 @@ class Measurements:
                 self._see(fields[1])
                 self.allocated[fields[1], fields[2]] = float(fields[3])
             elif len(fields) == 3 and fields[0] == "STEPS":
-                windows[int(fields[1])] = int(fields[2])
+                window, steps = int(fields[1]), int(fields[2])
+                windows[window] = min(steps, windows.get(window, steps))
             elif len(fields) == 5 and fields[0] == "CASE":
-                empty, kernel = (windows.get(2 * int(fields[1]) + offset) for offset in (0, 1))
-                if empty is not None and kernel is not None:
-                    self.instructions[fields[2], fields[3]] = (kernel - empty) / int(fields[4])
+                counted.append((2 * int(fields[1]) + 1, fields[2], fields[3], int(fields[4])))
+        empty = min((steps for window, steps in windows.items() if window % 2 == 0), default=None)
+        for window, case, form, calls in counted:
+            if window in windows and empty is not None:
+                self.instructions[case, form] = (windows[window] - empty) / calls
 
     def _see(self, case):
         if case not in self.cases:
