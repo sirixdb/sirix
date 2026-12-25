@@ -626,19 +626,23 @@ final class ProjectionStructuralOrderDirectory {
       final LongArrayList after = new LongArrayList();
       long lower = labelledSibling(nodeKey, true, nodeLookup);
       long upper = labelledSibling(nodeKey, false, nodeLookup);
+      int sharedWithLower = sharedDivisions(lower, divisions);
+      int sharedWithUpper = sharedDivisions(upper, divisions);
       long rows = sink.relabelled(nodeKey);
       int shared = MAX_LOCAL_DIVISIONS - 1;
       for (;;) {
         if (rows > clusterBound(shared)) {
           shared--;
-        } else if (lower != NULL_NODE_KEY && sharesPrefix(lower, divisions, shared)) {
+        } else if (sharedWithLower >= shared) {
           before.add(lower);
           rows += sink.relabelled(lower);
           lower = labelledSibling(lower, true, nodeLookup);
-        } else if (upper != NULL_NODE_KEY && sharesPrefix(upper, divisions, shared)) {
+          sharedWithLower = sharedDivisions(lower, divisions);
+        } else if (sharedWithUpper >= shared) {
           after.add(upper);
           rows += sink.relabelled(upper);
           upper = labelledSibling(upper, false, nodeLookup);
+          sharedWithUpper = sharedDivisions(upper, divisions);
         } else {
           break;
         }
@@ -664,9 +668,11 @@ final class ProjectionStructuralOrderDirectory {
           : CLUSTER_ROWS << CLUSTER_GROWTH_BITS * (MAX_LOCAL_DIVISIONS - 1 - shared);
     }
 
-    private boolean sharesPrefix(final long siblingKey, final int[] divisions, final int shared) {
-      final int[] sibling = requireLocalLabel(siblingKey, "cluster sibling").getDivisionValues();
-      return Arrays.mismatch(sibling, divisions) >= shared;
+    /** How many divisions a sibling's label has in common with these; none without a sibling. */
+    private int sharedDivisions(final long siblingKey, final int[] divisions) {
+      return siblingKey == NULL_NODE_KEY
+          ? 0
+          : Arrays.mismatch(requireLocalLabel(siblingKey, "cluster sibling").getDivisionValues(), divisions);
     }
 
     /** Whether a local label is too long to stay as it is (FMT-310 clause 3). */
