@@ -110,7 +110,8 @@ before: their codes and lists lie in different lines of a page with many lists. 
 lookup are the same as before in every revision and under every strategy
 ([budget](../bundles/sirix-core/src/test/java/io/sirix/budget/NodeHistoryFirstPageWorkBudgetTest.java)).
 
-These are counts, not timings. A paired timing on a quiet machine has to follow before a merge.
+These are counts, not timings. A paired timing on a quiet machine has to follow before a merge;
+[`node-history-timing.sh`](../bundles/sirix-benchmarks/scripts/node-history-timing.sh) runs it.
 
 ## After
 
@@ -120,26 +121,26 @@ pages are the same as before.
 | Lane | SH1 100k | Meter log, sliding snapshot |
 | --- | ---: | ---: |
 | Codes | 763,004 | 25,081 |
-| Counts, base and widths | 377,015 | 22,232 |
+| Counts, base and widths | 377,015 | 22,323 |
 | First revisions | 430 | 763 |
-| Frame length and alignment | 318,535 | 18,625 |
+| Frame length and alignment | 318,535 | 18,690 |
 | Gaps | 121,737 | 12,490 |
 | Kind, version, flags | 126,591 | 7,431 |
 | List ends | 104,698 | 7,856 |
-| Long lists | 0 | 3,308 |
+| Long lists | 0 | 472 |
 | Overflow references | 0 | 0 |
 | Page key, revision | 121,871 | 4,954 |
 | Salt | 337,576 | 19,816 |
 | Starts | 1,767,971 | 55,809 |
-| **Total** | **4,039,428** | **178,365** |
+| **Total** | **4,039,428** | **175,685** |
 
 | Store | Before | After |
 | --- | ---: | ---: |
 | SH1 100k | 14,436,332 | 4,039,428 |
-| Meter log, sliding snapshot | 755,868 | 178,365 |
-| Meter log, incremental | 983,279 | 192,596 |
-| Meter log, differential | 858,860 | 166,701 |
-| Meter log, full | 1,393,296 | 294,829 |
+| Meter log, sliding snapshot | 755,868 | 175,685 |
+| Meter log, incremental | 983,279 | 189,964 |
+| Meter log, differential | 858,860 | 164,061 |
+| Meter log, full | 1,393,296 | 292,125 |
 
 Node-history bytes of a commit that changes one value, mean of 13 commits on 5,000 readings: 225 before
 and 36 after with sliding snapshot and incremental, 256 and 38 with differential, 298 and 36 with
@@ -151,9 +152,75 @@ from 6,353 to 6,090 with full.
 The same 5,000 readings with four commits that each rewrite two fields of every reading: 250 to 450
 runs per page, 27,679 bytes before. With one byte per start they took 49,703 bytes, 1.8 times as
 much as today. Above 128 runs the starts are therefore a map of 128 bytes, and the store takes
-19,790 bytes (full: 31,013 before, 23,613 after). The one content found that is still larger than
-today is a page whose nodes alternate strictly between two lists: about 410 bytes against 291,
-because the general-purpose compression of the slotted page recognises the period.
+19,790 bytes (full: 31,013 before, 23,613 after). The contents that are still larger than on main
+are in [Cost against main](#cost-against-main).
+
+The commit and many-run figures above were counted before long lists became packed histories, and
+were not counted again; the totals of the stores were.
+
+## Cost against main
+
+The condition is that neither a read nor a commit gets measurably slower. This lists every operation
+that was found to do more work than on main (merge base `1ca9f8879`), what became of it, and what is
+left. Instructions are single-stepped after JIT compilation, one operation on one page.
+
+### Removed
+
+| Operation | Main | Before | Now | What was done |
+| --- | ---: | ---: | ---: | --- |
+| Encode a page that alternates between two lists, instructions | 1,157,234 | 1.17 × | 0.88 × | The encoder compares a list in place with the two last ones before it hashes, and packs whole words |
+| Merge three fragments, 1,024 lists of 3 | 895,890 | 1.21 × | 0.86 × | The lists of one page are not compared with each other |
+| Merge three fragments, 1,024 lists of 10 | 1,104,259 | 1.28 × | 1.06 × | The same; the rest is below |
+| Bytes of a page in which each node has its own 11 revisions | 9,402 | 25,864 | 9,208 | Long lists are packed histories |
+
+### Every page operation now
+
+Instructions of the new form as a share of main's. "Unpack" prepares a page for modification.
+
+| Page | Encode | Decode | 1,024 lookups | Merge 3 | Unpack | Unpack 3 | Bytes, main → now |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| One run | 0.40 | 0.01 | 0.47 | 0.07 | 0.11 | 0.17 | 270 → 23 |
+| 30 runs, 5 lists | 0.78 | 0.04 | 0.56 | 0.08 | 0.15 | 0.21 | 642 → 73 |
+| One entry | 0.79 | 0.47 | 0.89 | 0.98 | see below | see below | 219 → 27 |
+| 20 entries | 0.75 | 0.74 | 0.93 | 0.45 | 0.89 | 0.98 | 305 → 109 |
+| Two lists, strictly alternating | 0.88 | 0.50 | 0.57 | 0.24 | 0.88 | 0.90 | 291 → 412 |
+| Every third node removed | 0.82 | 0.33 | 0.29 | 0.19 | 0.65 | 0.70 | 283 → 327 |
+| 1,024 lists of 3 revisions | 0.91 | 0.79 | 0.61 | 0.86 | 0.92 | 0.94 | 10,528 → 7,198 |
+| 1,024 lists of 10 | 0.67 | 0.67 | 0.57 | **1.06** | 0.95 | 0.95 | 27,267 → 12,702 |
+| 1,024 lists of 30 | 0.58 | 0.51 | 0.55 | 0.59 | 0.68 | 0.71 | 32,578 → 26,892 |
+| 5 lists of 40 | 0.81 | 0.03 | 0.49 | 0.08 | 0.11 | 0.18 | 314 → 46 |
+| 5 lists of 300 | 0.42 | 0.03 | 0.56 | 0.08 | 0.11 | 0.18 | 1,570 → 791 |
+
+The shares differ by some percent between runs, because the JIT compiler decides differently, in main's
+code too: its encode of one run took from 1.1 to 2.2 million instructions. No operation allocates more than on main, except for 24 to 32 bytes per unpacked page; an encode of
+the same commit allocates at least 450 bytes less. No read loads a page more
+([budget](../bundles/sirix-core/src/test/java/io/sirix/budget/NodeHistoryFirstPageWorkBudgetTest.java)).
+
+### Left
+
+| What does more work | Cost | How often | Why it stays |
+| --- | --- | --- | --- |
+| A lookup in a page of many runs or lists touches more cache lines | `contracts`: 3.09 lines on average (main 3.13), 1.4 % of the lookups touch 5 or 6 (main at most 4). About 900 lists per page: 5.06 (main 3.37), at most 7. Every node its own long list: 6.3 (main 3.5), at most 9 | 1.4 % of the lookups in SH1. The other two stores are made for the case | Codes and lists lie in lanes, and a lane that is packed is not beside its neighbour. First revision and end side by side were counted: 3.089 lines instead of 3.090. The lines are fewer in number, so more of them stay cached, see below |
+| A page whose nodes alternate strictly between two lists | 291 → 412 bytes, a fragment of the kit's store 257 → 283; a commit of one change there writes 4,231 bytes instead of 4,202 | None of the 42,197 history pages of SH1 | Main's general-purpose compression recognises the period. The map of starts and one bit per code do not. A form for periods would be a second stored form |
+| A page in which every third node is removed | 283 → 327 bytes | None in SH1 | The same |
+| A page of 100 or more nodes that each have an own list of 32 to 128 revisions with equally wide, small gaps | At most 1.4 ×: 10,482 → 14,620 bytes for 1,024 lists of 32 revisions with gaps of 1 to 3. With gaps up to 100 at most 1.15 × | None in SH1 (no list has more than 6 revisions) or in the meter log. A store made of such lists by random halves takes 0.63 × | Main's block encoding stores 32 revisions in 8 bytes here, and its compression finds repeated words between the lists. The page needs a length and a code per list. Pages with 20 such nodes or fewer, which is what a commit of a few changes writes, take fewer bytes than on main |
+| Merging three fragments of 1,024 lists of 10 | 1,104,259 → 1,172,043 instructions | None in SH1 | Each list is taken out and packed again. The same read decodes the page with 171,800 instructions fewer, so it does 0.94 × of main's work |
+| Unpacking a fragment with one entry | Up to 2,400 instructions more from three fragments when the code is compiled for nothing else; fewer than main in a mixed run | Every commit that changes one node of a page | The same commit saves 8,300 instructions in the encode and 3,800 in each fragment it decodes |
+| The first page that a thread writes or merges | About 180 KB of scratch memory, once per thread, reused for every later page | Once per thread | It is what keeps the encode free of garbage. Main keeps scratch buffers per thread for its compression too; they were not counted |
+
+**Cache lines that are missed.** 400,000 lookups of random nodes, the touched lines run through a
+simulated cache with least-recently-used replacement. More lines per lookup do not mean more misses,
+because the page is a fraction of its former size in memory:
+
+| Store | Touched lines, main → now | Missed with 32 KB | Missed with 256 KB | Missed with 1 MB |
+| --- | ---: | ---: | ---: | ---: |
+| `contracts`, 2.7 million nodes | 32.5 MB → 0.76 MB | 3.11 → 2.94 | 2.95 → 1.87 | 2.54 → 0.00 |
+| 900 lists per page, 20,000 nodes | 667 KB → 82 KB | 2.30 → 1.89 | 1.34 → 0.00 | 0 → 0 |
+| Own long lists, 2,500 nodes | 107 KB → 44 KB | 1.60 → 0.41 | 0 → 0 | 0 → 0 |
+
+**Pages compared one by one.** Of the 42,197 history pages of SH1 none is larger than the page that
+main writes for the same nodes in the same revision; the largest share is 0.58. In the meter log it
+is 0.40.
 
 ## Choices a maintainer could take differently
 
@@ -163,6 +230,10 @@ because the general-purpose compression of the slotted page recognises the perio
 the format is frozen. The condition, which holds for every part of the 1.0 storage format: no
 measurable slowdown, for reads and for commits. A part that is measurably slower than main does not
 go in as it is, and a smaller size does not excuse it.
+
+One row differs from what was accepted: the encoding of lists of more than 10 revisions. The accepted
+one did not hold the condition for the bytes of a commit, so it was replaced on the same day. The
+maintainer has not confirmed this yet.
 
 | Choice | Recommendation | What the other choice costs |
 | --- | --- | --- |

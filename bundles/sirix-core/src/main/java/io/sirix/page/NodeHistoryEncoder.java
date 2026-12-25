@@ -38,9 +38,9 @@ final class NodeHistoryEncoder {
   /** The deltas of 1,024 short lists. */
   private static final int MAX_DELTAS = PageLayout.SLOT_COUNT * (NodeHistoryLanes.MAX_SHORT_REVISIONS - 1);
 
-  /** Twice the largest number of lists. */
   /** Up to so many lists are compared one by one, which costs less than a hash of the new list. */
   private static final int MAX_LISTS_TO_COMPARE = 8;
+  /** The table has room for twice the largest number of lists. */
   private static final int TABLE_BITS = 11;
   private static final int TABLE_SIZE = 1 << TABLE_BITS;
 
@@ -56,10 +56,10 @@ final class NodeHistoryEncoder {
   /** How many slots say that they have an overflow page. */
   private int overflows;
 
-  /** The integers of all lists: revisions of the short ones, words of the long ones. */
+  /** The revisions of the short lists. */
   private int[] integers = new int[INITIAL_INTEGERS];
   private int lists;
-  /** List i, from 1, has the integers from end i - 1 to end i. */
+  /** List i, from 1, has the integers from end i - 1 to end i; a long one has none. */
   private final int[] listEnds = new int[PageLayout.SLOT_COUNT + 2];
   /** The bytes of the long lists, which stay packed: list i has those from end i - 1 to end i. */
   private byte[] packed = new byte[INITIAL_LANE_BYTES];

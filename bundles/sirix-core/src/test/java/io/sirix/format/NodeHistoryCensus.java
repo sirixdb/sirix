@@ -122,6 +122,9 @@ public final class NodeHistoryCensus {
     final int longLists = (flags & 2) != 0
         ? varint(image)
         : 0;
+    final int longListBytes = longLists > 0
+        ? varint(image)
+        : 0;
     lane("counts, base and widths", image.position() - shapeAt);
 
     final int at = image.position();
@@ -136,7 +139,7 @@ public final class NodeHistoryCensus {
         + packed(shortLists + 1, bits(deltas)) + packed(deltas, deltaWidth);
     final int longBytes = longLists == 0
         ? 0
-        : 4 * (longLists + image.getInt(lanesEnd + 4 * (longLists - 1)));
+        : packed(longLists + 1, bits(longListBytes)) + longListBytes;
     lane("long lists", longBytes);
     lane("overflow references", image.capacity() - lanesEnd - longBytes);
     lane("frame length and alignment", framed - image.capacity());

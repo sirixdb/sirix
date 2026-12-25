@@ -170,6 +170,10 @@ PY
 
 # -------------------------------------------------------------------------------------------- stages
 
+has_commits() { # <repository>
+  git -C "$1" cat-file -e "$old^{commit}" 2> /dev/null && git -C "$1" cat-file -e "$new^{commit}" 2> /dev/null
+}
+
 build() {
   local arm commit tree jars
   for arm in baseline candidate; do
@@ -182,11 +186,11 @@ build() {
     # A clone, not a work tree: a work tree would write into the checkout's own .git directory. The
     # build asks git for the commit it is built from. Of a shallow checkout the clone is a copy, which
     # does not see commits that are made later.
-    if ! git -C "$tree" cat-file -e "$commit^{commit}" 2> /dev/null || ! git -C "$tree" cat-file -e "$new^{commit}"; then
+    if ! has_commits "$tree"; then
       rm -rf "$tree"
-      git clone --quiet --shared --no-checkout "$root" "$tree" 2> "$out/build-$arm.log" &&
-        git -C "$tree" cat-file -e "$commit^{commit}" && git -C "$tree" cat-file -e "$new^{commit}" ||
-        fail "no clone of $root with both commits: $(cat "$out/build-$arm.log")"
+      git clone --quiet --shared --no-checkout "$root" "$tree" > "$out/build-$arm.log" 2>&1 ||
+        fail "cannot clone $root; the output is $out/build-$arm.log"
+      has_commits "$tree" || fail "a clone of $root has not both commits: put each on a branch"
     fi
     git -C "$tree" checkout --quiet --force --detach "$commit"
     git -C "$tree" checkout --quiet "$new" -- "$sources"/NodeHistory{Stores,Benchmark,PageBenchmark,AnswersMain,CountMain}.java
