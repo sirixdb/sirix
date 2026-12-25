@@ -7,6 +7,8 @@ import io.sirix.api.StorageEngineReader;
 import io.sirix.node.BytesOut;
 import io.sirix.node.LE;
 import io.sirix.node.NodeKind;
+import io.sirix.node.RevisionListCodec;
+import io.sirix.node.RevisionReferencesNode;
 import io.sirix.node.Utils;
 import io.sirix.page.pax.HeapBits;
 import io.sirix.settings.Constants;
@@ -31,6 +33,10 @@ final class NodeHistoryEncoder {
   private static final int NOTHING = 0;
   private static final int REMOVED = -1;
   private static final int OVERFLOW = -2;
+
+  /** The form of a list, when it is not the number of the common list of a joined one. */
+  private static final int LONG = 0;
+  private static final int SHORT = -1;
 
   private static final int INITIAL_INTEGERS = 4 * 1024;
   private static final int INITIAL_LANE_BYTES = 16 * 1024;
@@ -61,26 +67,43 @@ final class NodeHistoryEncoder {
   private int lists;
   /** List i, from 1, has the integers from end i - 1 to end i; a long one has none. */
   private final int[] listEnds = new int[PageLayout.SLOT_COUNT + 2];
-  /** The bytes of the long lists, which stay packed: list i has those from end i - 1 to end i. */
+  /** The bytes of the long lists, which stay packed, and of the own parts of the joined ones. */
   private byte[] packed = new byte[INITIAL_LANE_BYTES];
-  private final int[] packedEnds = new int[PageLayout.SLOT_COUNT + 2];
+  private int packedEnd;
+  /** Where the bytes of each list start, and how many it has: none if it is short. */
+  private final int[] packedAt = new int[PageLayout.SLOT_COUNT + 2];
+  private final int[] packedBytes = new int[PageLayout.SLOT_COUNT + 2];
+  /** The common list, from 1, that each joined list shares; 0 for every other list (FMT-244). */
+  private final int[] commonOf = new int[PageLayout.SLOT_COUNT + 2];
+  /** The common lists: number i, from 1, has the bytes from end i - 1 to end i. */
+  private int commons;
+  private byte[] commonPacked = {};
+  private final int[] commonEnds = new int[PageLayout.SLOT_COUNT + 2];
   /** Open addressing over the content of the lists; 0 is a free place. */
   private final int[] table = new int[TABLE_SIZE];
   /** The lists that are in {@link #table}: 1 to this one. */
   private int hashed;
 
   private final NodeHistoryLanes lanes = new NodeHistoryLanes();
+  private final NodeHistoryJoiner joiner = new NodeHistoryJoiner();
   /**
    * While collecting, the number of each list of the page that is added; while encoding, the place of
    * each list in the order of first use.
    */
   private final int[] numberOf = new int[PageLayout.SLOT_COUNT + 2];
+  /** The number here of each common list of the page being added, by its number there, from 0. */
+  private final int[] commonNumberOf = new int[PageLayout.SLOT_COUNT];
   private final int[] inOrder = new int[PageLayout.SLOT_COUNT + 2];
+  /**
+   * The number of each common list on the page, and the common lists in the order of these numbers.
+   */
+  private int[] commonNumbers = {};
+  private int[] commonsInOrder = {};
 
   /** The values to pack, per run and per list. */
   private final long[] codes = new long[PageLayout.SLOT_COUNT];
   private final long[] firsts = new long[PageLayout.SLOT_COUNT];
-  private final long[] ends = new long[PageLayout.SLOT_COUNT + 1];
+  private final long[] ends = new long[2 * PageLayout.SLOT_COUNT + 1];
   private final long[] deltas = new long[MAX_DELTAS];
   private final int[] starts = new int[PageLayout.SLOT_COUNT];
   private byte[] encoded = new byte[INITIAL_LANE_BYTES];
@@ -94,7 +117,12 @@ final class NodeHistoryEncoder {
     Arrays.fill(encoder.inline, 0L);
     encoder.overflows = 0;
     Arrays.fill(encoder.table, 0);
+    if (encoder.commons > 0) {
+      Arrays.fill(encoder.commonOf, 0, encoder.lists + 1, 0);
+      encoder.commons = 0;
+    }
     encoder.lists = 0;
+    encoder.packedEnd = 0;
     encoder.hashed = 0;
     return encoder;
   }
@@ -128,8 +156,10 @@ final class NodeHistoryEncoder {
 
   private void addRuns(final MemorySegment frame) {
     final long shape = NodeHistoryFrame.shape(frame);
-    final int allLists = NodeHistoryFrame.shortLists(shape) + NodeHistoryFrame.longLists(frame);
+    final int allLists =
+        NodeHistoryFrame.shortLists(shape) + NodeHistoryFrame.longLists(frame) + NodeHistoryFrame.joinedLists(frame);
     Arrays.fill(numberOf, 0, allLists + 1, NOTHING);
+    Arrays.fill(commonNumberOf, 0, NodeHistoryFrame.commonLists(frame), 0);
     // The lists of one page differ, so its lists are compared with those of the pages before it only.
     final int listsBefore = lists;
     if (listsBefore > MAX_LISTS_TO_COMPARE) {
@@ -163,7 +193,7 @@ final class NodeHistoryEncoder {
         if (entry == NOTHING) {
           entry = code <= NodeHistoryFrame.shortLists(shape)
               ? internShort(frame, shape, code, listsBefore)
-              : internLong(frame, code - NodeHistoryFrame.shortLists(shape) - 1, listsBefore);
+              : internPacked(frame, code - NodeHistoryFrame.shortLists(shape) - 1, listsBefore);
           numberOf[code] = entry;
         }
         says[slot] = entry;
@@ -208,26 +238,40 @@ final class NodeHistoryEncoder {
       throw new IllegalStateException("Slot " + slot + " of page " + page.getPageKey() + " holds a record of kind "
           + kind + " and " + length + " bytes; a node-history page holds revision lists");
     }
-    final boolean longList = frame.get(ValueLayout.JAVA_BYTE, at + 1) != 0;
+    final byte form = frame.get(ValueLayout.JAVA_BYTE, at + 1);
     final long from = at + NodeHistoryFrame.REVISIONS_IMAGE_HEADER;
     final int bytes = length - NodeHistoryFrame.REVISIONS_IMAGE_HEADER;
-    if (previous > 0 && equalsList(previous, frame, from, bytes, longList)) {
+    if (form == RevisionReferencesNode.JOINED_FORM) {
+      final int ownBytes = frame.get(LE.SHORT, from);
+      final long ownAt = from + Short.BYTES;
+      final int common = internCommon(frame, ownAt + ownBytes, bytes - Short.BYTES - ownBytes);
+      return addList(frame, ownAt, ownBytes, common, previous, other);
+    }
+    return addList(frame, from, bytes, form == 0
+        ? SHORT
+        : LONG, previous, other);
+  }
+
+  /** The number of a list of a working page, which is new to the page or not. */
+  private int addList(final MemorySegment frame, final long from, final int bytes, final int form, final int previous,
+      final int other) {
+    if (previous > 0 && equalsList(previous, frame, from, bytes, form)) {
       return previous;
     }
-    if (other > 0 && equalsList(other, frame, from, bytes, longList)) {
+    if (other > 0 && equalsList(other, frame, from, bytes, form)) {
       return other;
     }
     // The list is compared where it is and copied only when it is new to the page.
     int place = placeOf(frame, from, bytes);
     while (table[place] != 0) {
-      if (equalsList(table[place], frame, from, bytes, longList)) {
+      if (equalsList(table[place], frame, from, bytes, form)) {
         return table[place];
       }
       place = place + 1 & TABLE_SIZE - 1;
     }
-    table[place] = longList
-        ? copyLong(frame, from, bytes)
-        : copyShort(frame, from, bytes / Integer.BYTES);
+    table[place] = form == SHORT
+        ? copyShort(frame, from, bytes / Integer.BYTES)
+        : copyLong(frame, from, bytes, form);
     return lists;
   }
 
@@ -235,25 +279,49 @@ final class NodeHistoryEncoder {
     final int to = listEnds[lists];
     integers = IntArrays.grow(integers, to + count, to);
     MemorySegment.copy(frame, LE.INT, from, integers, to, count);
-    return newList(to + count, packedEnds[lists]);
+    return newList(to + count, 0);
   }
 
-  private int copyLong(final MemorySegment frame, final long from, final int bytes) {
-    final int to = packedEnds[lists];
-    packed = ByteArrays.grow(packed, to + bytes, to);
+  /** @param form {@link #LONG}, or the common list of which these bytes are an own part */
+  private int copyLong(final MemorySegment frame, final long from, final int bytes, final int form) {
+    final int to = packedEnd;
+    packed = ByteArrays.grow(packed, to + bytes + RevisionListCodec.SLACK, to);
     MemorySegment.copy(frame, ValueLayout.JAVA_BYTE, from, packed, to, bytes);
-    return newList(listEnds[lists], to + bytes);
-  }
-
-  private int newList(final int listEnd, final int packedEnd) {
-    final int list = ++lists;
-    listEnds[list] = listEnd;
-    packedEnds[list] = packedEnd;
+    final int list = newList(listEnds[lists], bytes);
+    if (form != LONG) {
+      commonOf[list] = form;
+    }
     return list;
   }
 
+  private int newList(final int listEnd, final int bytes) {
+    final int list = ++lists;
+    listEnds[list] = listEnd;
+    packedAt[list] = packedEnd;
+    packedBytes[list] = bytes;
+    packedEnd += bytes;
+    return list;
+  }
+
+  /** Whether the list is packed: a long list, or a joined one. */
   private boolean isLong(final int list) {
-    return packedEnds[list] != packedEnds[list - 1];
+    return packedBytes[list] != 0;
+  }
+
+  /** The number, from 1, of the common list with these bytes; a page has few of them. */
+  private int internCommon(final MemorySegment frame, final long from, final int bytes) {
+    for (int common = 1; common <= commons; common++) {
+      if (commonEnds[common] - commonEnds[common - 1] == bytes
+          && MemorySegment.mismatch(MemorySegment.ofArray(commonPacked), commonEnds[common - 1], commonEnds[common],
+              frame, from, from + bytes) < 0) {
+        return common;
+      }
+    }
+    final int to = commonEnds[commons];
+    commonPacked = ByteArrays.grow(commonPacked, to + bytes + RevisionListCodec.SLACK, to);
+    MemorySegment.copy(frame, ValueLayout.JAVA_BYTE, from, commonPacked, to, bytes);
+    commonEnds[++commons] = to + bytes;
+    return commons;
   }
 
   /**
@@ -277,7 +345,7 @@ final class NodeHistoryEncoder {
         }
       }
     }
-    return newList(to, packedEnds[lists]);
+    return newList(to, 0);
   }
 
   /** The integers of a short list against those that wait behind the last list. */
@@ -285,25 +353,36 @@ final class NodeHistoryEncoder {
     return !isLong(list) && Arrays.equals(integers, listEnds[list - 1], listEnds[list], integers, from, to);
   }
 
-  /** As {@link #internShort} for the long list with this number in its page. */
-  private int internLong(final MemorySegment frame, final int longList, final int listsBefore) {
+  /** As {@link #internShort} for the long list, or behind these the joined one, with this number. */
+  private int internPacked(final MemorySegment frame, final int longList, final int listsBefore) {
+    final int joined = longList - NodeHistoryFrame.longLists(frame);
+    int form = LONG;
+    if (joined >= 0) {
+      final int number = NodeHistoryFrame.commonNumber(frame, joined);
+      form = commonNumberOf[number];
+      if (form == 0) {
+        final long common = NodeHistoryFrame.commonListRange(frame, joined);
+        form = internCommon(frame, common & 0xFFFF_FFFFL, NodeHistoryFrame.rangeLength(common));
+        commonNumberOf[number] = form;
+      }
+    }
     final long range = NodeHistoryFrame.longListRange(frame, longList);
     final long from = range & 0xFFFF_FFFFL;
     final int bytes = NodeHistoryFrame.rangeLength(range);
     if (listsBefore <= MAX_LISTS_TO_COMPARE) {
       for (int list = 1; list <= listsBefore; list++) {
-        if (equalsList(list, frame, from, bytes, true)) {
+        if (equalsList(list, frame, from, bytes, form)) {
           return list;
         }
       }
     } else {
       for (int place = placeOf(frame, from, bytes); table[place] != 0; place = place + 1 & TABLE_SIZE - 1) {
-        if (equalsList(table[place], frame, from, bytes, true)) {
+        if (equalsList(table[place], frame, from, bytes, form)) {
           return table[place];
         }
       }
     }
-    return copyLong(frame, from, bytes);
+    return copyLong(frame, from, bytes, form);
   }
 
   /** Put the lists into the table that are not in it yet. */
@@ -312,7 +391,7 @@ final class NodeHistoryEncoder {
     while (hashed < lists) {
       final int list = ++hashed;
       int place = isLong(list)
-          ? placeOf(allPacked, packedEnds[list - 1], packedEnds[list] - packedEnds[list - 1])
+          ? placeOf(allPacked, packedAt[list], packedBytes[list])
           : placeOf(integers, listEnds[list - 1], listEnds[list]);
       while (table[place] != 0) {
         place = place + 1 & TABLE_SIZE - 1;
@@ -348,10 +427,10 @@ final class NodeHistoryEncoder {
 
   /** Whether a list has the content that {@code frame} holds from {@code at} on. */
   private boolean equalsList(final int list, final MemorySegment frame, final long at, final int bytes,
-      final boolean longList) {
-    if (longList) {
-      final int from = packedEnds[list - 1];
-      if (packedEnds[list] - from != bytes) {
+      final int form) {
+    if (form != SHORT) {
+      final int from = packedAt[list];
+      if (packedBytes[list] != bytes || commonOf[list] != form) {
         return false;
       }
       for (int i = 0; i < bytes; i++) {
@@ -374,6 +453,97 @@ final class NodeHistoryEncoder {
   }
 
   // -------------------------------------------------------------------------------------------
+  // Joining (FMT-244)
+  // -------------------------------------------------------------------------------------------
+
+  /** How many long lists the page has that are not joined. */
+  int longLists() {
+    return lanes.longLists;
+  }
+
+  /** The bytes of all long lists of a page without joined lists. */
+  int longBytes() {
+    return lanes.longBytes;
+  }
+
+  /** The long list with this number, from 0 on, in the order of first use. */
+  int longList(final int number) {
+    return inOrder[lanes.shortLists + 1 + number];
+  }
+
+  byte[] packed() {
+    return packed;
+  }
+
+  int packedAt(final int list) {
+    return packedAt[list];
+  }
+
+  int packedBytes(final int list) {
+    return packedBytes[list];
+  }
+
+  int commons() {
+    return commons;
+  }
+
+  byte[] commonPacked() {
+    return commonPacked;
+  }
+
+  int commonAt(final int common) {
+    return commonEnds[common - 1];
+  }
+
+  int commonBytes(final int common) {
+    return commonEnds[common] - commonEnds[common - 1];
+  }
+
+  /**
+   * Count the slots that say each list.
+   *
+   * @param slotsOf takes the counts by the number of the list
+   * @return the bytes of the record images in all slots
+   */
+  int countSlots(final int[] slotsOf) {
+    Arrays.fill(slotsOf, 0, lists + 1, 0);
+    int bytes = 0;
+    for (final int entry : says) {
+      if (entry > 0) {
+        slotsOf[entry]++;
+        bytes += NodeHistoryFrame.REVISIONS_IMAGE_HEADER + packedBytes[entry]
+            + (listEnds[entry] - listEnds[entry - 1]) * Integer.BYTES;
+        if (commonOf[entry] != 0) {
+          bytes += Short.BYTES + commonBytes(commonOf[entry]);
+        }
+      }
+    }
+    return bytes;
+  }
+
+  /** Count the lists that join each common list, by its number. */
+  void countJoined(final int[] uses) {
+    for (int list = 1; list <= lists; list++) {
+      uses[commonOf[list]]++;
+    }
+  }
+
+  /** Add a common list, which gets the number {@link #commons}. */
+  void addCommon(final byte[] bytes, final int length) {
+    final int to = commonEnds[commons];
+    commonPacked = ByteArrays.grow(commonPacked, to + length + RevisionListCodec.SLACK, to);
+    System.arraycopy(bytes, 0, commonPacked, to, length);
+    commonEnds[++commons] = to + length;
+  }
+
+  /** Let a long list be its own part, which has fewer bytes than it, and a common list. */
+  void join(final int list, final byte[] own, final int from, final int length, final int common) {
+    System.arraycopy(own, from, packed, packedAt[list], length);
+    packedBytes[list] = length;
+    commonOf[list] = common;
+  }
+
+  // -------------------------------------------------------------------------------------------
   // Encoding
   // -------------------------------------------------------------------------------------------
 
@@ -381,13 +551,19 @@ final class NodeHistoryEncoder {
   void write(final BytesOut<?> sink, final long pageKey, final int revision, final long salt,
       final Map<Long, PageReference> references) {
     encodeShape();
+    if (joiner.join(this)) {
+      encodeShape();
+    }
     encodeLanes();
     int flags = 0;
     if (lanes.removed) {
       flags |= NodeHistoryFrame.FLAG_REMOVED;
     }
-    if (lanes.longLists > 0) {
+    if (lanes.packedLists() > 0) {
       flags |= NodeHistoryFrame.FLAG_LONG_LISTS;
+    }
+    if (lanes.joinedLists > 0) {
+      flags |= NodeHistoryFrame.FLAG_JOINED_LISTS;
     }
     if (overflows > 0) {
       flags |= NodeHistoryFrame.FLAG_OVERFLOW;
@@ -410,9 +586,13 @@ final class NodeHistoryEncoder {
         sink.writeByte((byte) lanes.deltaWidth);
       }
     }
-    if (lanes.longLists > 0) {
+    if (lanes.packedLists() > 0) {
       Utils.putVarLong(sink, lanes.longLists);
       Utils.putVarLong(sink, lanes.longBytes);
+    }
+    if (lanes.joinedLists > 0) {
+      Utils.putVarLong(sink, lanes.joinedLists);
+      Utils.putVarLong(sink, lanes.commonLists);
     }
     sink.write(encoded, 0, lanes.length);
     if (overflows > 0) {
@@ -455,6 +635,7 @@ final class NodeHistoryEncoder {
     lanes.removed = false;
     int shortLists = 0;
     int longLists = 0;
+    int joinedLists = 0;
     int run = 0;
     int before = NOTHING;
     long carry = 0;
@@ -477,34 +658,64 @@ final class NodeHistoryEncoder {
         if (entry == REMOVED) {
           lanes.removed = true;
         } else if (entry != NOTHING && numberOf[entry] == 0) {
-          numberOf[entry] = isLong(entry)
-              ? ++longLists
-              : ++shortLists;
+          numberOf[entry] = !isLong(entry)
+              ? ++shortLists
+              : commonOf[entry] == 0
+                  ? ++longLists
+                  : ++joinedLists;
         }
       }
     }
     lanes.shortLists = shortLists;
     lanes.longLists = longLists;
+    lanes.joinedLists = joinedLists;
 
     int longBytes = 0;
     for (int list = 1; list <= lists; list++) {
       if (isLong(list)) {
-        numberOf[list] += shortLists;
-        longBytes += packedEnds[list] - packedEnds[list - 1];
+        numberOf[list] += commonOf[list] == 0
+            ? shortLists
+            : shortLists + longLists;
+        longBytes += packedBytes[list];
       }
       inOrder[numberOf[list]] = list;
     }
-    lanes.longBytes = longBytes;
+    lanes.longBytes = longBytes + numberCommonLists();
     for (int i = 0; i < run; i++) {
       final int entry = (int) codes[i];
       codes[i] = entry == REMOVED
-          ? shortLists + longLists + 1
+          ? shortLists + longLists + joinedLists + 1
           : entry == NOTHING
               ? 0
               : numberOf[entry];
     }
     encodeShortLists();
     lanes.layOut();
+  }
+
+  /**
+   * Number the common lists in the order in which the joined lists first use them.
+   *
+   * @return the bytes of all of them
+   */
+  private int numberCommonLists() {
+    lanes.commonLists = 0;
+    if (lanes.joinedLists == 0) {
+      return 0;
+    }
+    commonNumbers = IntArrays.ensureCapacity(commonNumbers, commons + 1, 0);
+    commonsInOrder = IntArrays.ensureCapacity(commonsInOrder, commons, 0);
+    Arrays.fill(commonNumbers, 0, commons + 1, -1);
+    int bytes = 0;
+    for (int joined = 1; joined <= lanes.joinedLists; joined++) {
+      final int common = commonOf[inOrder[lanes.shortLists + lanes.longLists + joined]];
+      if (commonNumbers[common] < 0) {
+        commonNumbers[common] = lanes.commonLists;
+        commonsInOrder[lanes.commonLists++] = common;
+        bytes += commonEnds[common] - commonEnds[common - 1];
+      }
+    }
+    return bytes;
   }
 
   private void encodeShortLists() {
@@ -542,7 +753,7 @@ final class NodeHistoryEncoder {
     HeapBits.pack(encoded, lanes.endsAt, ends, 0, lanes.shortLists + 1, 0, lanes.endWidth);
     HeapBits.pack(encoded, lanes.deltasAt, deltas, 0, lanes.deltas, 0, lanes.deltaWidth);
     encodeStarts();
-    if (lanes.longLists > 0) {
+    if (lanes.packedLists() > 0) {
       encodeLongLists();
     }
   }
@@ -550,14 +761,31 @@ final class NodeHistoryEncoder {
   private void encodeLongLists() {
     int end = 0;
     ends[0] = 0;
-    for (int i = 1; i <= lanes.longLists; i++) {
+    final int slotLists = lanes.longLists + lanes.joinedLists;
+    for (int i = 1; i <= slotLists; i++) {
       final int list = inOrder[lanes.shortLists + i];
-      final int bytes = packedEnds[list] - packedEnds[list - 1];
-      System.arraycopy(packed, packedEnds[list - 1], encoded, lanes.longBytesAt + end, bytes);
-      end += bytes;
+      System.arraycopy(packed, packedAt[list], encoded, lanes.longBytesAt + end, packedBytes[list]);
+      end += packedBytes[list];
       ends[i] = end;
     }
-    HeapBits.pack(encoded, lanes.longEndsAt, ends, 0, lanes.longLists + 1, 0, lanes.longEndWidth);
+    for (int i = 0; i < lanes.commonLists; i++) {
+      final int from = commonEnds[commonsInOrder[i] - 1];
+      final int bytes = commonEnds[commonsInOrder[i]] - from;
+      System.arraycopy(commonPacked, from, encoded, lanes.longBytesAt + end, bytes);
+      end += bytes;
+      ends[slotLists + 1 + i] = end;
+    }
+    HeapBits.pack(encoded, lanes.longEndsAt, ends, 0, lanes.packedLists() + 1, 0, lanes.longEndWidth);
+    if (lanes.commonNumberWidth > 0) {
+      encodeCommonNumbers();
+    }
+  }
+
+  private void encodeCommonNumbers() {
+    for (int joined = 0; joined < lanes.joinedLists; joined++) {
+      ends[joined] = commonNumbers[commonOf[inOrder[lanes.shortLists + lanes.longLists + 1 + joined]]];
+    }
+    HeapBits.pack(encoded, lanes.commonNumbersAt, ends, 0, lanes.joinedLists, 0, lanes.commonNumberWidth);
   }
 
   private void encodeStarts() {

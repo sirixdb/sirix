@@ -67,6 +67,12 @@ public final class RevisionListCodec {
 
   private static final long LOW_BIT_OF_PAIRS = 0x5555_5555_5555_5555L;
 
+  /** Revisions of a common list that a search passes with one look. */
+  private static final int SEARCH_STEP = 8;
+
+  /** Lists of more revisions leave no scratch memory behind. */
+  private static final int MOST_KEPT = 8192;
+
   private static final ThreadLocal<RevisionListCodec> SCRATCH = ThreadLocal.withInitial(RevisionListCodec::new);
 
   private final long[] gaps = new long[BLOCK];
@@ -82,6 +88,11 @@ public final class RevisionListCodec {
   private int width;
   private int widest;
   private byte[] bytes = new byte[256];
+  /** The two parts of the joined list that was read last. */
+  private int[] own = new int[BLOCK];
+  private int[] common = new int[256];
+  /** Where in the common list each own revision belongs. */
+  private int[] places = new int[BLOCK];
 
   private RevisionListCodec() {}
 
@@ -102,7 +113,11 @@ public final class RevisionListCodec {
    * @return the number of bytes in {@link #bytes()}
    */
   int encode(final int[] revisions) {
-    final int count = revisions.length;
+    return encode(revisions, revisions.length);
+  }
+
+  /** {@link #encode(int[])} for the first {@code count} revisions of an array. */
+  private int encode(final int[] revisions, final int count) {
     // A block is never longer than its head and its gaps in 31 bits each: at most 5 bytes per gap.
     final int longest = LONGEST_VARINT * (count + 1);
     if (bytes.length < longest) {
@@ -113,7 +128,7 @@ public final class RevisionListCodec {
     for (int from = 1; from < count;) {
       final int size = Math.min(BLOCK, count - from);
       final int alone = measureBlock(revisions, from, size);
-      final int repetition = repetition(revisions, from, size);
+      final int repetition = repetition(revisions, count, from, size);
       final int groups = repetition >>> GROUPS_SHIFT;
       // Its period and groups take two bytes, its gaps one at least, unless all of them are 0.
       if (repetition != 0 && (alone + groups > 4 || alone == 0)) {
@@ -153,13 +168,14 @@ public final class RevisionListCodec {
    * It covers at least {@link #LEAST_REPEATED} gaps more than it holds. The gaps of the first group
    * are the ones that were measured last.
    *
+   * @param count the revisions of the list
    * @param from the first revision of the block
    * @param size the gaps of the first group
    * @return the byte that describes its period, and above {@link #GROUPS_SHIFT} its groups; 0 when no
    *         group repeats
    */
-  private int repetition(final int[] revisions, final int from, final int size) {
-    final int limit = Math.min(revisions.length - from, MAX_GROUPS * BLOCK);
+  private int repetition(final int[] revisions, final int count, final int from, final int size) {
+    final int limit = Math.min(count - from, MAX_GROUPS * BLOCK);
     final int longest = Math.min(BLOCK, limit - LEAST_REPEATED);
     if (longest <= 0) {
       return 0;
@@ -357,13 +373,26 @@ public final class RevisionListCodec {
     if (count < 0) {
       return null;
     }
+    final int[] revisions = new int[count];
+    return decode(source, from, end, count, revisions)
+        ? revisions
+        : null;
+  }
+
+  /**
+   * Decode a list whose {@link #count} is known.
+   *
+   * @param revisions room for {@code count} revisions, all of them 0
+   * @return whether the bytes are a packed history
+   */
+  private static boolean decode(final MemorySegment source, final long from, final long end, final int count,
+      final int[] revisions) {
     long at = from + varintBytes(count);
     final long first = varint(source, at);
     if (first < 0) {
-      return null;
+      return false;
     }
     at += varintBytes(first);
-    final int[] revisions = new int[count];
     revisions[0] = (int) first;
     final boolean vectors =
         count >= LEAST_FOR_VECTORS && BitUnpackSimd.vectorProfitable(count) && RevisionGapVectors.supported();
@@ -387,7 +416,7 @@ public final class RevisionListCodec {
         covered = Math.min(groups << BLOCK_SHIFT, rest);
         if (head >= UNASSIGNED || repetition >>> LEAD_SHIFT > maxLead || period == 0 || held > BLOCK || held >= covered
             || groups > MAX_GROUPS || groups - 1 << BLOCK_SHIFT >= rest) {
-          return null;
+          return false;
         }
         head &= ~REPEATS;
       }
@@ -397,7 +426,7 @@ public final class RevisionListCodec {
           : at + 2;
       final long laneEnd = lane + laneBytes(held, width);
       if (laneEnd > end) {
-        return null;
+        return false;
       }
       if (head < OUTLIERS) {
         at = laneEnd;
@@ -405,16 +434,16 @@ public final class RevisionListCodec {
         final int highWidth = source.get(ValueLayout.JAVA_BYTE, at) & 0xFF;
         final int outliers = source.get(ValueLayout.JAVA_BYTE, at + 1) & 0xFF;
         if (highWidth == 0 || width + highWidth >= Integer.SIZE || outliers == 0 || outliers > held) {
-          return null;
+          return false;
         }
         at = laneEnd + laneBytes(outliers, POSITION_BITS + highWidth);
         if (at > end) {
-          return null;
+          return false;
         }
         final long high =
             putHighBits(source, laneEnd, POSITION_BITS + highWidth, outliers, width, revisions, block, held);
         if (high < 0 || revision + high > Integer.MAX_VALUE) {
-          return null;
+          return false;
         }
       }
       if (vectors && held == BLOCK && width <= RevisionGapVectors.WIDEST) {
@@ -433,7 +462,7 @@ public final class RevisionListCodec {
       if (period != 0) {
         // Behind a revision beyond an int a difference could be negative and lead back.
         if (revision > Integer.MAX_VALUE) {
-          return null;
+          return false;
         }
         // Gaps that repeat add the same in every period.
         final int last = block + held - 1;
@@ -443,16 +472,183 @@ public final class RevisionListCodec {
         final long whole = (long) (repeated / period) * step;
         revision += whole + revisions[before + repeated % period] - revisions[before];
         if (revision > Integer.MAX_VALUE) {
-          return null;
+          return false;
         }
         repeat(revisions, block + held, block + covered, period, step);
       }
       block += covered;
     }
     // No gap is negative, so the last revision is the largest.
-    return at == end && revision <= Integer.MAX_VALUE
-        ? revisions
-        : null;
+    return at == end && revision <= Integer.MAX_VALUE;
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Joined lists (FMT-244)
+  // -------------------------------------------------------------------------------------------
+
+  /**
+   * Decode a joined list: its own part and, behind its first revision, what only one of the own part
+   * and the common list has.
+   *
+   * @param source has at least {@link #SLACK} bytes behind both ends
+   * @return the revisions, or {@code null} when one of the two is no packed history
+   */
+  public static int @Nullable [] decodeJoined(final MemorySegment source, final long ownFrom, final long ownEnd,
+      final long commonFrom, final long commonEnd) {
+    final int ownCount = count(source, ownFrom, ownEnd);
+    final int commonCount = count(source, commonFrom, commonEnd);
+    if (ownCount < 0 || commonCount < 0) {
+      return null;
+    }
+    // Both parts are read once and dropped, so they lie in memory of the thread.
+    final RevisionListCodec scratch = SCRATCH.get();
+    final int[] own = scratch.ownPart(ownCount);
+    final int[] common = scratch.commonList(commonCount);
+    return decodeInto(source, ownFrom, ownEnd, ownCount, own)
+        && decodeInto(source, commonFrom, commonEnd, commonCount, common)
+            ? scratch.join(own, ownCount, common, commonCount)
+            : null;
+  }
+
+  private int[] ownPart(final int count) {
+    if (count > MOST_KEPT) {
+      return new int[count];
+    }
+    if (own.length < count) {
+      own = new int[Math.max(count, 2 * own.length)];
+    }
+    return own;
+  }
+
+  private int[] commonList(final int count) {
+    if (count > MOST_KEPT) {
+      return new int[count];
+    }
+    if (common.length < count) {
+      common = new int[Math.max(count, 2 * common.length)];
+    }
+    return common;
+  }
+
+  private int[] join(final int[] own, final int ownCount, final int[] common, final int commonCount) {
+    if (places.length < ownCount) {
+      places = new int[Math.max(ownCount, 2 * places.length)];
+    }
+    // First where each own revision belongs, so that the list is allocated once in its size.
+    final int[] places = this.places;
+    final int start = behind(common, 0, commonCount, own[0]);
+    int next = start;
+    int omitted = 0;
+    for (int i = 1; i < ownCount; i++) {
+      final int revision = own[i];
+      // Often the common changes that the node missed one after the other before it joined.
+      if (next < commonCount && common[next] < revision) {
+        next = behind(common, next, commonCount, revision - 1);
+      }
+      places[i] = next;
+      if (next < commonCount && common[next] == revision) {
+        next++;
+        omitted++;
+      }
+    }
+    final int[] joined = new int[ownCount + commonCount - start - 2 * omitted];
+    joined[0] = own[0];
+    int count = 1;
+    next = start;
+    for (int i = 1; i < ownCount; i++) {
+      // The own revisions are few, so the common ones between two of them are copied at once.
+      final int place = places[i];
+      if (place != next) {
+        System.arraycopy(common, next, joined, count, place - next);
+        count += place - next;
+        next = place;
+      }
+      if (next < commonCount && common[next] == own[i]) {
+        next++;
+      } else {
+        joined[count++] = own[i];
+      }
+    }
+    System.arraycopy(common, next, joined, count, commonCount - next);
+    return joined;
+  }
+
+  /**
+   * The place of the first revision from {@code from} on that is larger than {@code revision}. It is
+   * searched in steps and then without a branch: a binary search guesses wrong at every second look.
+   */
+  private static int behind(final int[] revisions, final int from, final int to, final int revision) {
+    int place = from;
+    while (place + SEARCH_STEP <= to && revisions[place + SEARCH_STEP - 1] <= revision) {
+      place += SEARCH_STEP;
+    }
+    final int stop = Math.min(place + SEARCH_STEP, to);
+    int smaller = 0;
+    for (int i = place; i < stop; i++) {
+      // Neither is negative: 1 when the revision here is not larger.
+      smaller += revisions[i] - revision - 1 >>> Integer.SIZE - 1;
+    }
+    return place + smaller;
+  }
+
+  /**
+   * The own part with which a list joins a common one.
+   *
+   * @param revisions the list in its first {@code count} places
+   * @param common the common list in its first {@code commonCount} places
+   * @param own takes the own part and has room for {@code most} revisions
+   * @return the number of its revisions, or -1 when it has more than {@code most}
+   */
+  public static int split(final int[] revisions, final int count, final int[] common, final int commonCount,
+      final int[] own, final int most) {
+    own[0] = revisions[0];
+    int size = 1;
+    int next = behind(common, 0, commonCount, revisions[0]);
+    int i = 1;
+    while (true) {
+      final int shared = Arrays.mismatch(revisions, i, count, common, next, commonCount);
+      if (shared < 0) {
+        return size;
+      }
+      i += shared;
+      next += shared;
+      if (size == most) {
+        return -1;
+      }
+      own[size++] = next == commonCount || i < count && revisions[i] < common[next]
+          ? revisions[i++]
+          : common[next++];
+    }
+  }
+
+  /**
+   * {@link #decode} into the start of an array that is used again.
+   *
+   * @param revisions room for the {@link #count} of the list, which is positive
+   * @return whether the bytes are a packed history
+   */
+  public static boolean decodeInto(final MemorySegment source, final long from, final long end, final int count,
+      final int[] revisions) {
+    Arrays.fill(revisions, 0, count, 0);
+    return decode(source, from, end, count, revisions);
+  }
+
+  /**
+   * Append the packed history of the first {@code count} revisions of an array.
+   *
+   * @param target room for {@link #mostBytes} from {@code at} on
+   * @return the end of the appended bytes
+   */
+  public static int append(final int[] revisions, final int count, final byte[] target, final int at) {
+    final RevisionListCodec codec = ofThread();
+    final int length = codec.encode(revisions, count);
+    System.arraycopy(codec.bytes, 0, target, at, length);
+    return at + length;
+  }
+
+  /** No list of so many revisions takes more bytes. */
+  public static int mostBytes(final int count) {
+    return LONGEST_VARINT * (count + 1);
   }
 
   /**

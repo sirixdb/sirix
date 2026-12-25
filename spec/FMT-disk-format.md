@@ -1682,7 +1682,7 @@ fields below in this order and ends after the last one.
 
 | Field | Bytes | Meaning and limits |
 |---|---|---|
-| page kind, version, flags | 3 | FMT-201. Flag `0x01`: some run is removed. `0x02`: the page has long lists. `0x04`: the page has overflow references. `0x80`: an extension block follows (FMT-203). Every other bit is zero |
+| page kind, version, flags | 3 | FMT-201. Flag `0x01`: some run is removed. `0x02`: the page has long lists. `0x04`: the page has overflow references. `0x08`: the page has joined lists (FMT-244). `0x80`: an extension block follows (FMT-203). Every other bit is zero |
 | page key | varint | 0 to 2^53 - 1 |
 | page revision | varint | 0 to 2^31 - 1 |
 | salt | 8 | FMT-206 |
@@ -1690,7 +1690,7 @@ fields below in this order and ends after the last one.
 | short lists | varint | S, the lists of 1 to 10 revisions, 0 to R |
 | base, first width, delta count, delta width | varint, byte, varint, byte | only when S > 0. The smallest first revision of a short list; the width F of the lane *firsts*; the number T of deltas, 0 to 9·S; the width W of the lane *deltas*, a byte that is present only when T > 0. F and W are 0 to 31 |
 | long lists | 2 varints | only with flag `0x02`: L, the lists of 11 or more revisions, 1 to R, and the number B of the bytes of all of them |
-| codes | lane, R values | what each run says: 0 no entry, 1 to S a short list, S+1 to S+L a long list, S+L+1 removed. The width is bits(S + L), or bits(S + L + 1) with flag `0x01` |
+| codes | lane, R values | what each run says: 0 no entry, 1 to S a short list, S+1 to S+L a long list, S+L+1 removed. The width is bits(S + L), or bits(S + L + 1) with flag `0x01`. Joined lists take the numbers between the long lists and "removed" (FMT-244) |
 | firsts | lane, S values, width F | first revision of each short list minus the base |
 | ends | lane, S+1 values, width bits(T) | only when T > 0: value 0 is 0, value i the number of deltas of the short lists 1 to i |
 | deltas | lane, T values, width W | for each short list in turn, each revision after the first minus its predecessor minus 1 |
@@ -1730,7 +1730,7 @@ being decoded.
 
 Short lists MUST be numbered from 1 in the order in which the runs first use them, and long lists
 likewise from S+1. The first and delta widths MUST be the smallest that hold their lane. One
-content therefore has one image, apart from the salt.
+content therefore has one image, apart from the salt, on a page without joined lists.
 
 *Limits.* A list whose record image (record kind 35) exceeds the inline limit of 1,023 bytes MUST be
 kept in an overflow page, as every oversized record is. No list takes more bytes as a packed history
@@ -1742,7 +1742,7 @@ writer MUST refuse to write, before any byte of the page is emitted, an entry th
 removed marker nor a revision list, and a list that is empty, not strictly ascending or holds a
 negative revision.
 
-*Room left.* Flag bits `0x08` to `0x40` are unassigned, and a 1.0 reader refuses them. A lane of
+*Room left.* Flag bits `0x10` to `0x40` are unassigned, and a 1.0 reader refuses them. A lane of
 values beside the lists, or an encoding of the whole page, would take one of them under FMT-403.
 
 **Acceptance criteria.** Pin the bytes of an empty page, a full page of one run, a page with every
@@ -1824,7 +1824,7 @@ page would not read. Reading a page whose fragments have to be merged MUST combi
 encoded form: for each node key the newest fragment that says something wins, whether it says a
 list, "removed" or an overflow reference. The result MUST answer as the pages of the versioning
 strategy (VER chapter) answer, and its frame MUST be the one that a page with the same entries has
-when it is read from storage. A merged page that exceeds the largest page frame takes the slotted
+when it is read from storage, unless a fragment has joined lists (FMT-244). A merged page that exceeds the largest page frame takes the slotted
 form of a page under modification, and an entry without room there an overflow page in memory.
 
 A fragment that is read for modification gives its entries to the slotted page run by run: the list
@@ -1838,6 +1838,73 @@ For arbitrary fragments, in which a newer one adds, replaces, removes and moves 
 pages, compare the merged page with a plain map, and its frame with the frame of the same entries
 read from one page. Copy arbitrary choices of slots from an arbitrary page into an arbitrary slotted
 page and compare entries, heap counters, marks and the written image with a plain model.
+
+### FMT-244 — Joined lists of a node-history page
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [NodeHistoryJoiner.java](../bundles/sirix-core/src/main/java/io/sirix/page/NodeHistoryJoiner.java):`join`; [NodeHistoryEncoder.java](../bundles/sirix-core/src/main/java/io/sirix/page/NodeHistoryEncoder.java):`write`; [NodeHistoryFrame.java](../bundles/sirix-core/src/main/java/io/sirix/page/NodeHistoryFrame.java):`joinedList`, `checkJoinedLists`; [RevisionListCodec.java](../bundles/sirix-core/src/main/java/io/sirix/node/RevisionListCodec.java):`join`
+- **Verified by:** [NodeHistoryJoinedListsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryJoinedListsConformanceTest.java); [NodeHistoryJoinedListsPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryJoinedListsPropertyTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** Written on 2026-12-25 on the maintainer's request, after a count of the joined 1.0 format: nodes that were added at different times and then change in the same commits stored up to 2.4 times the bytes of main. Whether it stays is the maintainer's decision, with the counts in [NODE_HISTORY_LAYOUT_STUDY.md](../docs/NODE_HISTORY_LAYOUT_STUDY.md#joined-lists).
+
+A page MAY hold long lists (FMT-241) of nodes that change together as *joined lists*. A *common
+list* of the page says the revisions they share, and each joined list has an *own part*, which is a
+list of one or more strictly ascending revisions as well. The first revision of the own part is the
+first revision of the joined list. Behind it, a revision belongs to the joined list when it is in
+the own part or in the common list, but not when it is in both. The revisions of the common list up
+to the first own one say nothing. A node that was added later than others, that misses a common
+change or that changes once by itself therefore costs only that revision.
+
+With flag `0x08` the page has J joined lists and M common lists. The flag requires flag `0x02`; L may
+then be 0. The page has these fields and changes to those of FMT-241; without the flag nothing of it
+is there, and the image is the one of FMT-241:
+
+| Field | Bytes | Meaning and limits |
+|---|---|---|
+| joined lists | 2 varints | behind L and B: J, 1 to R, and M, 1 to J |
+| codes | as before | S+L+1 to S+L+J a joined list, S+L+J+1 removed; the width is that of the largest code |
+| long ends | lane, L+J+M+1 values, width bits(B) | the bytes of the long lists, then of the own parts, then of the common lists |
+| common numbers | lane, J values, width bits(M - 1) | behind the long ends: the common list of each joined list, from 0 on. No bytes with one common list |
+| long bytes | B | each of the lists that the long ends count as a packed history |
+
+Joined lists are numbered in the order in which the runs first use them, and common lists in the order
+in which the joined lists first use them. No run names a common list. The own part and the common list of a
+joined list MUST NOT have more than 1,015 bytes together, so that a page under modification can hold
+both side by side in one slot.
+
+*Writer.* Which lists it joins is the writer's choice, and no choice is damage. A writer MUST join only
+long lists, MUST NOT join any where that makes the page longer, and MUST NOT join a list to a common
+list of more than twice its own number of revisions, which bounds what a lookup decodes by what it returns. The choice may depend on the joins that the page had when it was read, so two pages with the same
+entries can have different images here. A page whose long lists have fewer than 16 bytes on average, or
+that has fewer than four of them, MUST be written without looking at the revisions of a list, unless it
+already had joined lists. Without joined lists, a page on which no two of five sampled lists share four of their last
+eight revisions MUST be written without looking at any other list. A writer MUST NOT compare a list of a page with
+more than a fixed number of common lists, however many the page has.
+
+*Reader.* A lookup of a joined list decodes its own part and its common list and no other list. A merge
+of fragments MUST keep joined lists as the fragments hold them, without decoding one. A page under
+modification MUST take the entry of a joined list without decoding it as well: its slot holds the bytes of
+the own part and of the common list side by side. That form exists in memory only; the record of kind 35 in
+an overflow page has the whole list, and a reader MUST refuse one that has not.
+
+*Damage.* Beside the rules of FMT-242 a reader MUST refuse a page with flag `0x08` when J or M is
+beyond its limits or flag `0x02` is missing; when a common number is not below M, a common list is
+used by no joined list, or a bit behind the last common number is set; when joined or common lists are
+not numbered in the order of first use or a joined list is not used; when an own part and its common list exceed
+1,015 bytes; and when the count in front of an own part or a common list is no varint of minimal length,
+0, or more than its bytes can hold. A lookup MUST refuse an own part or a common
+list whose bytes are not a packed history.
+
+**Acceptance criteria.** Pin by hand the image of a page with joined lists and compare every lookup
+with a plain model: own parts of one and of many revisions, a first own revision in front of, equal
+to, between and behind the common ones, one that leaves out a common revision, and two common lists.
+For arbitrary groups of lists with missed and extra changes compare the written page, a merge of
+its fragments and a copy into slots with a plain map, and require that the image is never longer than
+that without joined lists. For each damage rule write an image that breaks only this rule. Require
+that a page without such groups has the image of FMT-241, and that a page read for modification and
+written again without a change of its joined lists keeps them.
 
 ### FMT-301 — HOT fanout legality
 
@@ -2655,6 +2722,7 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-241 | See [FMT-241 evidence and remaining gaps](#fmt-241--node-history-page). | partial |
 | FMT-242 | See [FMT-242 evidence and remaining gaps](#fmt-242--refusal-of-a-damaged-node-history-page). | partial |
 | FMT-243 | See [FMT-243 evidence and remaining gaps](#fmt-243--node-history-is-read-in-place). | partial |
+| FMT-244 | See [FMT-244 evidence and remaining gaps](#fmt-244--joined-lists-of-a-node-history-page). | partial |
 | FMT-301 | [HOTInvariantValidator.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidator.java); [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java) **Planned:** HOTFanoutConformance: inject one-child nodes at every production constructor/decoder/publish boundary; delete down to one child, cold reopen, then scan and point lookup. | designed |
 | FMT-302 | [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java); [HOTStructuralPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralPropertyTest.java) **Planned:** HOTHeightBoundConformance: independent encoded-key discriminative-position oracle; empty/leaf-only/one-indirect conventions; ascending, descending, shuffled, long common-prefix and variable-length/prefix keys; valid boundaries and malformed repeated/decreasing/undefined/out-of-range leading positions; assert h <= D and D <= 8*L after mutation and cold reopen, across node types; compare lookup/scan with an ordered-map oracle. | designed |
 | FMT-303 | [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`indexTypeIdsArePinned` | partial |

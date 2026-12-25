@@ -18,6 +18,7 @@ import io.sirix.io.StorageType;
 import io.sirix.node.NodeKind;
 import io.sirix.node.RevisionReferencesNode;
 import io.sirix.node.interfaces.DataRecord;
+import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.interfaces.KeyValuePage;
 import io.sirix.settings.Constants;
 import io.sirix.settings.VersioningType;
@@ -33,6 +34,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -234,6 +236,83 @@ final class NodeHistoryRunsStoreConformanceTest {
     assertFalse(published.get(REVISIONS).isEmpty());
 
     for (int revision = REVISIONS; revision >= 1; revision--) {
+      Databases.clearGlobalCaches();
+      try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
+          final JsonResourceSession session = database.beginResourceSession(RESOURCE)) {
+        assertRevision(published, session, revision, "reopened");
+      }
+    }
+  }
+
+  /**
+   * FMT-244: members join a group at different times and change together from then on, single ones
+   * miss a change or have one of their own, among deletions, a rollback and a revert.
+   */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  @Verifies("FMT-244")
+  void nodesThatChangeTogetherKeepTheirOwnHistories(final VersioningType versioning) {
+    final int members = 600;
+    final int group = 3;
+    final int revisions = 90;
+    final Path path = directory.resolve("group-" + versioning.name());
+    final List<Map<Long, int[]>> published = new ArrayList<>();
+    published.add(new HashMap<>());
+    Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
+      assertTrue(database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
+                                                              .storageType(StorageType.FILE_CHANNEL)
+                                                              .versioningApproach(versioning)
+                                                              .storeNodeHistory(true)
+                                                              .build()));
+      try (final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+          final JsonNodeTrx writer = session.beginNodeTrx()) {
+        final Script script = new Script(writer, published);
+        writer.insertObjectAsFirstChild();
+        script.histories.put(OBJECT, new int[] {1});
+        script.insert(members);
+        final long first = script.histories.keySet().stream().filter(key -> key != OBJECT).min(Long::compare).get();
+        final long last = script.histories.keySet().stream().max(Long::compare).get();
+        script.commit();
+        final Random random = new Random(7);
+        while (script.revision < revisions) {
+          final int revision = script.revision;
+          if (random.nextInt(3) > 0) {
+            final long missing = first + random.nextInt(members);
+            for (long key = first; key <= last; key += group) {
+              if (key * 37 % 30 <= revision && key != missing) {
+                script.touch(key, key + 1, 1);
+              }
+            }
+          } else {
+            script.touch(first + random.nextInt(members), last, members);
+          }
+          if (revision % 20 == 0) {
+            script.remove(first + 7L * revision);
+          }
+          if (revision == 40) {
+            script.rollback();
+            script.touch(first, first + 1, 1);
+          }
+          if (revision == 60) {
+            script.rollback();
+            script.revertTo(50);
+            script.touch(first, first + 3, 1);
+          }
+          script.commit();
+        }
+        try (final StorageEngineReader reader = session.beginStorageEngineReader(revisions - 1)) {
+          final KeyValueLeafPage page = (KeyValueLeafPage) reader.getRecordPage(
+              new IndexLogKey(IndexType.RECORD_TO_REVISIONS, 0, 0, revisions - 1)).page();
+          assertTrue(page.getSlotMemoryByteSize() < 5_000,
+              "fixture: 200 lists of some 40 revisions are joined, the page has " + page.getSlotMemoryByteSize());
+        }
+        for (int revision = 1; revision < revisions; revision++) {
+          assertRevision(published, session, revision, "open");
+        }
+      }
+    }
+    for (int revision = revisions - 1; revision >= 1; revision -= 7) {
       Databases.clearGlobalCaches();
       try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
           final JsonResourceSession session = database.beginResourceSession(RESOURCE)) {

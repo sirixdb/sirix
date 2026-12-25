@@ -542,7 +542,10 @@ fail-fast lookups, never ordinals.
   code per run, and every distinct list of the page once. Lists of up to 10 revisions are packed as
   first revision, end and gaps; longer ones are packed histories, blocks of 32 gaps with a width of
   their own and the few wider gaps apart, or one period of gaps that repeat, as in a record of kind
-  35. A code of its own says "removed". The lanes stay encoded in memory. A KeyValueLeafPage never
+  35. Long lists of nodes that change together can share a common list, and each then has only its
+  first revision and what differs
+  ([FMT-244](../spec/FMT-disk-format.md#fmt-244--joined-lists-of-a-node-history-page)). A code of
+  its own says "removed". The lanes stay encoded in memory. A KeyValueLeafPage never
   carries index type 3.
 - **String-region tag forms (two optional lanes, both OFF by default).** A tag's dictionary is
   normally text plus a length lane whose width is a two-bit code (1/2/4 bytes). The spare code 3 —

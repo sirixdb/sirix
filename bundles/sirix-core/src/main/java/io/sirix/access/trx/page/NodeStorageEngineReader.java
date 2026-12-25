@@ -74,6 +74,7 @@ import io.sirix.node.DeletedNode;
 import io.sirix.node.MemorySegmentBytesIn;
 import io.sirix.index.name.Names;
 import io.sirix.node.NodeKind;
+import io.sirix.node.RevisionReferencesNode;
 
 import io.sirix.node.SegmentDictionaryDirectoryNode;
 import io.sirix.node.interfaces.DataRecord;
@@ -651,8 +652,17 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     final PageReference reference = page.getPageReference(nodeKey);
     return isReadableOverflowReference(reference)
         ? getDataRecord(nodeKey, StorageEngineReader.recordPageOffset(nodeKey),
-            readOverflowPage(reference, page).getData(), page)
+            requireStoredForm(readOverflowPage(reference, page).getData(), nodeKey), page)
         : null;
+  }
+
+  /** The record of an overflow page; the joined form of a history is one of memory only (FMT-244). */
+  private static MemorySegment requireStoredForm(final MemorySegment record, final long nodeKey) {
+    if (record.byteSize() > 1 && record.get(ValueLayout.JAVA_BYTE, 0) == NodeKind.REVISION_REFERENCES_NODE.getId()
+        && record.get(ValueLayout.JAVA_BYTE, 1) == RevisionReferencesNode.JOINED_FORM) {
+      throw new IllegalStateException("The overflow page of node " + nodeKey + " holds a joined history");
+    }
+    return record;
   }
 
   private DataRecord getSlottedValue(final KeyValuePage<? extends DataRecord> page, final long nodeKey) {
@@ -679,7 +689,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       try {
         final PageReference reference = page.getPageReference(nodeKey);
         if (isReadableOverflowReference(reference)) {
-          final var data = readOverflowPage(reference, page).getData();
+          final var data = requireStoredForm(readOverflowPage(reference, page).getData(), nodeKey);
           record = getDataRecord(nodeKey, offset, data, page);
         } else {
           if (KeyValueLeafPage.DEBUG_MEMORY_LEAKS && page instanceof KeyValueLeafPage kvl) {
@@ -3135,6 +3145,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       final PageReference overflowReference = page.getPageReference(recordKey);
       if (isReadableOverflowReference(overflowReference)) {
         final byte[] data = readOverflowPage(overflowReference, page).getDataBytes();
+        requireStoredForm(MemorySegment.ofArray(data), recordKey);
         record = deserializeDetachedRecord(data, recordKey, offset, page);
       }
     }

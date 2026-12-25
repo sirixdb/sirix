@@ -37,6 +37,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *   0  page header (32), slot bitmap (128), preservation bitmap (128, always zero)
  * 288  offsets of the long ends and the long bytes, 2 x i32; number of the long lists and width of
  *      their ends, 2 x u16
+ * 300  number of the joined and of the common lists, 2 x u16; offset of the common numbers, i32
  * 320  start map, 1,024 bits
  * 448  directory: base, widths and the number of short lists in one word
  * 456             offsets of firsts, ends and deltas, 3 x i32
@@ -53,7 +54,9 @@ final class NodeHistoryFrame {
   private static final int LONG_BYTES_AT = LONG_ENDS_AT + Integer.BYTES;
   private static final int LONG_LISTS = LONG_BYTES_AT + Integer.BYTES;
   private static final int LONG_END_WIDTH = LONG_LISTS + Short.BYTES;
-
+  private static final int JOINED_LISTS = LONG_END_WIDTH + Short.BYTES;
+  private static final int COMMON_LISTS = JOINED_LISTS + Short.BYTES;
+  private static final int COMMON_NUMBERS_AT = COMMON_LISTS + Short.BYTES;
 
   private static final int RUN_STARTS = 320;
   private static final int SHAPE = RUN_STARTS + PageLayout.BITMAP_WORDS * Long.BYTES;
@@ -85,6 +88,9 @@ final class NodeHistoryFrame {
 
   /** Bytes of the longest list a page may hold: its record image is within the inline limit. */
   static final int MAX_LONG_LIST_BYTES = PageConstants.MAX_RECORD_SIZE - REVISIONS_IMAGE_HEADER;
+
+  /** Bytes that the own part and the common list of a joined list may have together (FMT-244). */
+  static final int MAX_JOINED_BYTES = MAX_LONG_LIST_BYTES - Short.BYTES;
 
   private NodeHistoryFrame() {}
 
@@ -163,16 +169,32 @@ final class NodeHistoryFrame {
   private static DataRecord longListOrRemoved(final MemorySegment frame, final long shape, final long nodeKey,
       final int code, final ResourceConfiguration resourceConfig) {
     final int list = code - shortLists(shape) - 1;
-    if (list == longLists(frame)) {
-      return new DeletedNode(new NodeDelegate(nodeKey, 0, resourceConfig.nodeHashFunction, 0, 0, (SirixDeweyID) null));
+    final int joined = list - longLists(frame);
+    if (joined >= 0) {
+      return joinedListOrRemoved(frame, list, joined, nodeKey, resourceConfig);
     }
     final long range = longListRange(frame, list);
-    final int[] revisions = RevisionListCodec.decode(frame, range & 0xFFFF_FFFFL, range >>> Integer.SIZE);
+    return new RevisionReferencesNode(nodeKey,
+        requireDecoded(RevisionListCodec.decode(frame, range & 0xFFFF_FFFFL, range >>> Integer.SIZE), nodeKey));
+  }
+
+  private static DataRecord joinedListOrRemoved(final MemorySegment frame, final int list, final int joined,
+      final long nodeKey, final ResourceConfiguration resourceConfig) {
+    if (joined == joinedLists(frame)) {
+      return new DeletedNode(new NodeDelegate(nodeKey, 0, resourceConfig.nodeHashFunction, 0, 0, (SirixDeweyID) null));
+    }
+    final long own = longListRange(frame, list);
+    final long common = commonListRange(frame, joined);
+    return new RevisionReferencesNode(nodeKey, requireDecoded(RevisionListCodec.decodeJoined(frame, own & 0xFFFF_FFFFL,
+        own >>> Integer.SIZE, common & 0xFFFF_FFFFL, common >>> Integer.SIZE), nodeKey));
+  }
+
+  private static int[] requireDecoded(final int @Nullable [] revisions, final long nodeKey) {
     if (revisions == null) {
       throw new SirixIOException(damage(nodeKey >> Constants.NDP_NODE_COUNT_EXPONENT,
           "the bytes of the long list of node " + nodeKey + " are no packed history"));
     }
-    return new RevisionReferencesNode(nodeKey, revisions);
+    return revisions;
   }
 
   // -------------------------------------------------------------------------------------------
@@ -221,7 +243,11 @@ final class NodeHistoryFrame {
 
   private static int writeLongImage(final MemorySegment frame, final int longList, final MemorySegment target,
       final int at) {
-    final boolean removed = longList == longLists(frame);
+    final int joined = longList - longLists(frame);
+    final boolean removed = joined == joinedLists(frame);
+    if (joined >= 0 && !removed) {
+      return writeJoinedImage(frame, longList, joined, target, at);
+    }
     final long range = removed
         ? 0
         : longListRange(frame, longList);
@@ -243,6 +269,27 @@ final class NodeHistoryFrame {
     return length;
   }
 
+  /** The own part and the common list side by side, which only a page under modification has. */
+  private static int writeJoinedImage(final MemorySegment frame, final int list, final int joined,
+      final MemorySegment target, final int at) {
+    final long own = longListRange(frame, list);
+    final long common = commonListRange(frame, joined);
+    final int ownBytes = rangeLength(own);
+    final int commonBytes = rangeLength(common);
+    final int bytes = Short.BYTES + ownBytes + commonBytes;
+    if (at + REVISIONS_IMAGE_HEADER + bytes > target.byteSize()) {
+      return -(REVISIONS_IMAGE_HEADER + bytes);
+    }
+    target.set(ValueLayout.JAVA_BYTE, at, REVISIONS_KIND);
+    target.set(ValueLayout.JAVA_BYTE, at + 1, RevisionReferencesNode.JOINED_FORM);
+    target.set(LE.INT, at + 2, bytes);
+    target.set(LE.SHORT, at + REVISIONS_IMAGE_HEADER, (short) ownBytes);
+    final long ownAt = at + REVISIONS_IMAGE_HEADER + Short.BYTES;
+    MemorySegment.copy(frame, own & 0xFFFF_FFFFL, target, ownAt, ownBytes);
+    MemorySegment.copy(frame, common & 0xFFFF_FFFFL, target, ownAt + ownBytes, commonBytes);
+    return REVISIONS_IMAGE_HEADER + bytes;
+  }
+
   private static int firstRevision(final MemorySegment frame, final long shape, final int list) {
     return (int) shape
         + (int) value(frame, frame.get(LE.INT, FIRSTS_AT), (int) (shape >>> FIRST_WIDTH_SHIFT) & 0x1F, list);
@@ -262,7 +309,10 @@ final class NodeHistoryFrame {
     return rangeLength(range) + 1;
   }
 
-  /** The bytes of a long list in the frame: the first in the low half, the end in the high half. */
+  /**
+   * The bytes of a long list in the frame: the first in the low half, the end in the high half. The
+   * own parts of the joined lists count on behind the long lists, and the common lists behind them.
+   */
   static long longListRange(final MemorySegment frame, final int list) {
     final int width = frame.get(LE.SHORT, LONG_END_WIDTH);
     final int bit = list * width;
@@ -271,6 +321,17 @@ final class NodeHistoryFrame {
     final long mask = (1L << width) - 1;
     final long bytesAt = frame.get(LE.INT, LONG_BYTES_AT);
     return bytesAt + (ends & mask) | bytesAt + (ends >>> width & mask) << Integer.SIZE;
+  }
+
+  /** The bytes of the common list that the joined list with this number shares. */
+  static long commonListRange(final MemorySegment frame, final int joined) {
+    return longListRange(frame, longLists(frame) + joinedLists(frame) + commonNumber(frame, joined));
+  }
+
+  /** The number of the common list, from 0 on, that the joined list with this number shares. */
+  static int commonNumber(final MemorySegment frame, final int joined) {
+    final int width = NodeHistoryLanes.bits(commonLists(frame) - 1);
+    return (int) value(frame, frame.get(LE.INT, COMMON_NUMBERS_AT), width, joined);
   }
 
   /** The slots of one word of the start map at which a run starts. */
@@ -284,6 +345,14 @@ final class NodeHistoryFrame {
 
   static int longLists(final MemorySegment frame) {
     return frame.get(LE.SHORT, LONG_LISTS);
+  }
+
+  static int joinedLists(final MemorySegment frame) {
+    return frame.get(LE.SHORT, JOINED_LISTS);
+  }
+
+  static int commonLists(final MemorySegment frame) {
+    return frame.get(LE.SHORT, COMMON_LISTS);
   }
 
   static int shortLists(final long shape) {
@@ -327,6 +396,9 @@ final class NodeHistoryFrame {
     frame.set(LE.INT, LONG_BYTES_AT, LANES + lanes.longBytesAt);
     frame.set(LE.SHORT, LONG_LISTS, (short) lanes.longLists);
     frame.set(LE.SHORT, LONG_END_WIDTH, (short) lanes.longEndWidth);
+    frame.set(LE.SHORT, JOINED_LISTS, (short) lanes.joinedLists);
+    frame.set(LE.SHORT, COMMON_LISTS, (short) lanes.commonLists);
+    frame.set(LE.INT, COMMON_NUMBERS_AT, LANES + lanes.commonNumbersAt);
     return frame;
   }
 
@@ -378,10 +450,12 @@ final class NodeHistoryFrame {
       return brokenStarts;
     }
     final int shortLists = lanes.shortLists;
-    final int lists = shortLists + lanes.longLists;
+    final int longEnd = shortLists + lanes.longLists;
+    final int lists = longEnd + lanes.joinedLists;
     final int largestCode = lanes.largestCode();
     int usedShort = 0;
     int usedLong = shortLists;
+    int usedJoined = longEnd;
     boolean removed = false;
     int previousCode = 0;
     int previousSlot = 0;
@@ -400,6 +474,11 @@ final class NodeHistoryFrame {
         }
         if (code > lists) {
           removed = true;
+        } else if (code > longEnd) {
+          if (code > usedJoined + 1) {
+            return "its joined lists are not in the order of their use";
+          }
+          usedJoined = Math.max(usedJoined, code);
         } else if (code > shortLists) {
           if (code > usedLong + 1) {
             return "its long lists are not in the order of their use";
@@ -423,7 +502,7 @@ final class NodeHistoryFrame {
       markSlots(frame, previousSlot, PageLayout.SLOT_COUNT);
       populated += PageLayout.SLOT_COUNT - previousSlot;
     }
-    if (usedShort != shortLists || usedLong != lists || removed != lanes.removed) {
+    if (usedShort != shortLists || usedLong != longEnd || usedJoined != lists || removed != lanes.removed) {
       return "it holds a list or a flag that no run uses";
     }
     PageLayout.setPopulatedCount(frame, populated);
@@ -479,7 +558,8 @@ final class NodeHistoryFrame {
   static final byte FLAG_REMOVED = 0x01;
   static final byte FLAG_LONG_LISTS = 0x02;
   static final byte FLAG_OVERFLOW = 0x04;
-  static final byte ALLOWED_FLAGS = FLAG_REMOVED | FLAG_LONG_LISTS | FLAG_OVERFLOW;
+  static final byte FLAG_JOINED_LISTS = 0x08;
+  static final byte ALLOWED_FLAGS = FLAG_REMOVED | FLAG_LONG_LISTS | FLAG_OVERFLOW | FLAG_JOINED_LISTS;
 
   /** Read a page image from behind its flags and check it (FMT-242). */
   static KeyValueLeafPage read(final ResourceConfiguration resourceConfig, final BytesIn<?> source, final byte flags) {
@@ -531,10 +611,20 @@ final class NodeHistoryFrame {
     }
     if ((flags & FLAG_LONG_LISTS) != 0) {
       lanes.longLists = (int) readVarint(source, pageKey, "number of long lists", runs);
-      if (lanes.longLists == 0) {
+      final boolean joins = (flags & FLAG_JOINED_LISTS) != 0;
+      if (lanes.longLists == 0 && !joins) {
         throw new SirixIOException(damage(pageKey, "its flags announce long lists, it has none"));
       }
       lanes.longBytes = (int) readVarint(source, pageKey, "number of long-list bytes", MAX_LANE_BYTES);
+      if (joins) {
+        lanes.joinedLists = (int) readVarint(source, pageKey, "number of joined lists", runs);
+        lanes.commonLists = (int) readVarint(source, pageKey, "number of common lists", lanes.joinedLists);
+        if (lanes.commonLists == 0) {
+          throw new SirixIOException(damage(pageKey, "its flags announce joined lists, it has none"));
+        }
+      }
+    } else if ((flags & FLAG_JOINED_LISTS) != 0) {
+      throw new SirixIOException(damage(pageKey, "its flags announce joined lists without long lists"));
     }
     lanes.layOut();
     requireRemaining(source, pageKey, lanes.length);
@@ -614,19 +704,20 @@ final class NodeHistoryFrame {
 
   /** Rule 7. The revisions themselves are checked by the lookup that decodes them. */
   private static @Nullable String checkLongLists(final MemorySegment frame, final NodeHistoryLanes lanes) {
-    if (lanes.longLists == 0) {
+    final int packedLists = lanes.packedLists();
+    if (packedLists == 0) {
       return null;
     }
     final int endsAt = LANES + lanes.longEndsAt;
     final long bytesAt = LANES + lanes.longBytesAt;
-    if (hasUnusedBits(frame, endsAt, lanes.longLists + 1, lanes.longEndWidth)) {
+    if (hasUnusedBits(frame, endsAt, packedLists + 1, lanes.longEndWidth)) {
       return "a bit behind the ends of its long lists is set";
     }
     if (value(frame, endsAt, lanes.longEndWidth, 0) != 0) {
       return "the first of its long lists does not start at byte 0";
     }
     int from = 0;
-    for (int list = 1; list <= lanes.longLists; list++) {
+    for (int list = 1; list <= packedLists; list++) {
       final int end = (int) value(frame, endsAt, lanes.longEndWidth, list);
       if (end <= from || end > lanes.longBytes) {
         return "the ends of its long lists do not ascend";
@@ -634,14 +725,45 @@ final class NodeHistoryFrame {
       if (end - from > MAX_LONG_LIST_BYTES) {
         return "a long list has " + (end - from) + " bytes, the limit is " + MAX_LONG_LIST_BYTES;
       }
-      if (RevisionListCodec.count(frame, bytesAt + from, bytesAt + end) <= NodeHistoryLanes.MAX_SHORT_REVISIONS) {
+      final int least = list <= lanes.longLists
+          ? NodeHistoryLanes.MAX_SHORT_REVISIONS + 1
+          : 1;
+      if (RevisionListCodec.count(frame, bytesAt + from, bytesAt + end) < least) {
         return "the number of revisions of a long list of " + (end - from) + " bytes is wrong";
       }
       from = end;
     }
-    return from == lanes.longBytes
+    if (from != lanes.longBytes) {
+      return "its long lists use " + from + " of " + lanes.longBytes + " bytes";
+    }
+    return lanes.joinedLists == 0
         ? null
-        : "its long lists use " + from + " of " + lanes.longBytes + " bytes";
+        : checkJoinedLists(frame, lanes);
+  }
+
+  /** The rules of FMT-244 for the common lists; every range is within the bytes of the long lists. */
+  private static @Nullable String checkJoinedLists(final MemorySegment frame, final NodeHistoryLanes lanes) {
+    if (hasUnusedBits(frame, LANES + lanes.commonNumbersAt, lanes.joinedLists, lanes.commonNumberWidth)) {
+      return "a bit behind the numbers of its common lists is set";
+    }
+    int used = 0;
+    for (int joined = 0; joined < lanes.joinedLists; joined++) {
+      final int common = commonNumber(frame, joined);
+      if (common > used || common >= lanes.commonLists) {
+        return "its common lists are not in the order of their use";
+      }
+      if (common == used) {
+        used++;
+      }
+      final int bytes =
+          rangeLength(longListRange(frame, lanes.longLists + joined)) + rangeLength(commonListRange(frame, joined));
+      if (bytes > MAX_JOINED_BYTES) {
+        return "a joined list and its common list have " + bytes + " bytes, the limit is " + MAX_JOINED_BYTES;
+      }
+    }
+    return used == lanes.commonLists
+        ? null
+        : "it holds a common list that no joined list uses";
   }
 
   private static void readOverflowReferences(final BytesIn<?> source, final long pageKey, final MemorySegment frame,

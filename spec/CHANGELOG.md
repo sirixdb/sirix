@@ -24,6 +24,10 @@
   256 bytes. An insert splits a change-log leaf before its slots exceed 16,512 bytes, or 33,024 if all belong to
   one slab, and a read of one slot takes it from the newest fragment that holds it. Both replace the forms of change-log format 4,
   which is no longer read (FMT-404). The third is met by the leaf sections of FMT-233 to FMT-235.
+- Add [FMT-244](FMT-disk-format.md#fmt-244--joined-lists-of-a-node-history-page). Long lists of nodes that
+  change together can share one common list on a node-history page (FMT-241); each keeps only its first
+  revision and what differs. Flag `0x08` of the page announces them. A page without such lists has the bytes
+  it had. Added for the maintainer's decision before the freeze.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every

@@ -263,7 +263,7 @@ lookup around it about 180.
 | A page whose nodes alternate strictly between two lists | 291 → 412 bytes, a fragment of the kit's store 257 → 283; a commit of one change there writes 4,408 bytes instead of 4,253 (+3.7 %) | None of the 42,197 history pages of SH1 | Main's general-purpose compression recognises the period. The map of starts and one bit per code do not. A form for periods would be a second stored form |
 | A page in which every third node is removed | 283 → 327 bytes | None in SH1 | The same |
 | A page of 100 or more nodes that each have an own list of 32 to 128 revisions with equally wide, small gaps | At most 1.4 ×: 10,482 → 14,620 bytes for 1,024 lists of 32 revisions with gaps of 1 to 3. With gaps up to 100 at most 1.15 × | None in SH1 (no list has more than 6 revisions) or in the meter log. A store made of such lists by random halves takes 0.63 × | Main's block encoding stores 32 revisions in 8 bytes here, and its compression finds repeated words between the lists. The page needs a length and a code per list. Pages with 20 such nodes or fewer, which is what a commit of a few changes writes, take fewer bytes than on main |
-| A page of 20 or more nodes that joined at different times and then changed in the same irregular commits, some hundred of them | Up to 4.2 × the bytes of the page ([counts](#long-histories)). Below about 100 common changes, and with 1,024 such nodes, fewer bytes than on main. A commit in the kit's store writes 2.2 to 2.9 × ([counts](#long-histories)) | None in SH1 or in the meter log. The kit's store `SHARED` is made for it | Main's compression finds the common ends of the lists. The page could store an end once and let lists refer to it, but a lookup would then decode a second list, and the bytes of a list could no longer move between page, record and overflow page as they are. A read would pay for it, so it stays |
+| A page of 20 or more nodes that joined at different times and then changed in the same irregular commits, some hundred of them | Without [joined lists](#joined-lists) up to 4.2 × the bytes of the page and 2.2 to 2.9 × those of a commit ([counts](#long-histories)). With them fewer bytes than main, and a lookup of such a node with more instructions | None in SH1 or in the meter log. The kit's store `SHARED` is made for it | Main's compression finds the common ends of the lists. Joined lists store them once, and a lookup then decodes a second list |
 | A page of 20 to 200 nodes whose regular changes fail now and then | Up to 1.66 × the bytes | The same | Each failure ends a repetition, and the next one begins with the next group of 32 gaps. Blocks that end anywhere were counted: 3 to 6 % fewer, 27 % for lists with a common end, but more for lists that repeat to their end |
 | Decoding a list in which many gaps are far wider than the others, or a repetition that breaks often | Up to 1.3 × main's time below 1,000 revisions and 1.5 × at 1,000: 15 ns more for 32 revisions, 180 ns for 380 ([times](#reading-a-long-list)). Whole reads of such a store take 1.01 to 1.02 × | None in SH1. The meter log's five hot readings change in every commit and have neither | Each such gap is stored apart from the others, which takes half the bytes, and is put back first. Storing none apart was tried: it reads like the other lists, but pages of nodes that change in bursts then take 4.8 × main's bytes. Allowing it only where it halves a block left this shape at 1.3 × and let lists outgrow main's |
 | Encoding a changed list of more than 10 revisions looks for a repetition | About 400 instructions for each group of 32 gaps. Together with the packing more than main needs in two of the shapes above: equal gaps with one other gap (1,400 instructions per list), and 300 revisions without a rule (4,900 per list; between 0.98 × and 1.21 × in two builds that differ in a few lines, by what the JIT compiler inlines) | Per changed node with such a history. None in SH1 | Without the search the bytes of regular histories grow without bound. The first form of the search took 2,600 instructions per group. Now two bits of each gap rule out most periods in one word, a group is not measured again when its repetition does not pay, and gaps below 4 are not packed a second time. Another loop for the packing was tried and gained nothing |
@@ -283,6 +283,9 @@ because the page is a fraction of its former size in memory:
 | Own long lists, 2,500 nodes | 107 KB → 44 KB | 1.60 → 0.41 | 0 → 0 | 0 → 0 |
 
 ### Long histories
+
+These counts were made without [joined lists](#joined-lists), which change the last two rows of the first table and
+`SHARED` in the second.
 
 The counts of whole commits first showed what no data set at hand contains: how the bytes of a page
 grow over thousands of commits. Bytes of a page with 200 nodes that each have an own list, main → now;
@@ -332,6 +335,91 @@ allocates less: a cached lookup 136 bytes instead of 176, a scan of all nodes ab
 **Pages compared one by one.** Of the 42,197 history pages of SH1 none is larger than the page that
 main writes for the same nodes in the same revision; the largest share is 0.58. In the meter log it
 is 0.40.
+
+## Joined lists
+
+[FMT-244](../spec/FMT-disk-format.md#fmt-244--joined-lists-of-a-node-history-page) was added after the seven parts of
+the format were counted together. Nodes that were added at different times and have changed in the same commits since
+have different lists with the same end. They can share a *common list* now. Each of them stores its first revision and
+only what differs: a common change it missed, or a change of its own.
+
+**The maintainer decides whether it stays.** It changes the format, so the decision has to be made before the freeze.
+It is one commit, and reverting that commit takes it out again without another change.
+
+### What it brings
+
+Bytes of one page with nodes that joined at different times in the first half of the commits, mean of five random
+histories:
+
+| Common changes | Nodes | Commits | Main | Without | With |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 8 % of the commits | 20 | 1,000 | 1,024 | 1,092 | 223 |
+| | 200 | 300 | 2,207 | 2,607 | 1,180 |
+| | 200 | 1,000 | 3,600 | 8,878 | 1,305 |
+| | 200 | 3,000 | 6,721 | 27,643 | 1,617 |
+| | 1,024 | 3,000 | 179,038 | 108,529 | 5,701 |
+| Half of the commits | 20 | 1,000 | 2,589 | 3,078 | 350 |
+| | 200 | 300 | 4,189 | 5,718 | 943 |
+| | 200 | 1,000 | 9,607 | 25,013 | 1,458 |
+| | 200 | 3,000 | 107,297 | 82,152 | 2,191 |
+| | 1,024 | 3,000 | 259,453 | 212,334 | 191,562 |
+
+In the last row most lists stay alone: a page under modification holds the common list once for each node, and the
+writer stops joining when that would take more than three quarters of the largest page.
+
+| Store | Main | Without | With |
+| --- | ---: | ---: | ---: |
+| `SHARED`, node history after 1,000 commits | 2,664,562 | 3,222,874 | 904,294 |
+| `SHARED`, commit of one change | 5,214 | 7,091 | 3,066 |
+| `SHARED`, commit of 200 changes | 17,215 | 42,012 | 10,191 |
+| Price list, a tenth of 1,000 commits common, node history | 1,167,696 | 1,307,200 | 675,289 |
+| the same, all pages | 7,811,660 | 7,670,475 | 7,037,500 |
+| Price list, half of the commits common, node history | 4,735,473 | 9,123,938 | 1,545,041 |
+| the same, all pages | 11,814,732 | 15,988,098 | 8,406,631 |
+
+### What it costs where the shape does not occur
+
+No byte. SH1 25k, the meter log, `HISTORIES` and `COUNTERS` have the same number of pages and of bytes of every page
+kind with and without it. (Loads of SH1 25k end with 61,226,058 or with 61,239,238 bytes in all pages, with and without
+it: some give the change log 302 leaves more. Loads that ended alike were compared.)
+
+SH1 has no list of more than 10 revisions, so a page there costs one comparison when it is written and one when it is
+read. A page with four or more long lists of 16 bytes or more is looked at closer: the writer decodes five lists and
+compares their last eight revisions, and four more only if two of these are alike. That is 4 to 5 % of the instructions
+that write such a page: 496,890 → 517,623 for 205 lists of 33 revisions and 550,205 → 576,633 for 205 lists of 300. A
+page of short lists takes 489,646 → 491,752.
+
+Between whole commits this is not visible. `HISTORIES`, in which every node has a random list of its own, pays it at each
+page it writes. A commit of one change there takes 5.78 → 5.87 million instructions, less than two counts of the same
+code can differ by. A commit of 200 changes takes 4.75 → 4.55 ms of processor time (medians of five processes, which
+spread over 1.3 ms). A lookup of a node there takes 1,563 → 1,629 instructions, and 135 → 140 ns, where main takes 166
+(medians of three processes).
+
+### What it costs where it does
+
+* **A lookup of a joined node** decodes the common list, which has at most twice as many revisions as the node, and a
+  short list more. In `SHARED` it takes 4,373 instructions on main, 5,671 without joined lists and 7,340 to 7,521 with
+  them, or 570, 604 and 756 ns of processor time (medians of three processes). It allocates the record and its array and
+  nothing else: 1,886, 1,548 and 1,548 to 1,572 bytes.
+* **The writer** compares each changed list of a page with the two common lists that most nodes share, then with at most
+  four new ones, and makes a new one only if it halves what the nodes have of their own. Before these limits a page
+  collected more than ten slightly different common lists, and after a thousand commits one of 200 changes took four times
+  the processor time. Now it takes 28.0 million instructions on main, 32.6 without joined lists and 30.1 with
+  them, and 5.46, 5.04 and 5.46 ms of processor time (medians of six processes, which spread over 1 ms). To bring a whole page of such nodes into the form for the first time takes 1.78
+  million instructions instead of 0.54.
+* **A page under modification** repeats the common list in the slot of every joined node, because its slots are
+  independent of each other. That form exists in memory only.
+* **Two images.** Which lists are joined may depend on the joins that a page had when it was read, so equal contents can
+  have different bytes on such a page. Elsewhere one content still has one image.
+
+### Choices in it
+
+| Choice | Why | The other choice |
+| --- | --- | --- |
+| A node lists what differs, missed changes too | A missed change costs one revision | "My beginning, then the end of list *n*" cannot say a missed change, and a commit that sets a value to what it is records none (TXN-313) |
+| The common list is a list of its own | It can be what most nodes have | The longest list of a node as the common one. It was not counted: a missed change of that node would have to be repaired in all others, and a commit to it changes all others |
+| A common list has at most twice the revisions of a list that joins it | It bounds a lookup | Four times: up to 5 % fewer bytes on the pages of 200 nodes above, a third more with 1,024, and a lookup decodes up to twice as much |
+| The page finds the groups by itself | No setting to know | |
 
 ## Choices a maintainer could take differently
 

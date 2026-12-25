@@ -10,10 +10,14 @@ import io.sirix.node.RevisionReferencesNode;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
+import java.util.Arrays;
 import java.util.TreeMap;
+import java.util.stream.IntStream;
 import static io.sirix.page.NodeHistoryPageFixture.SLOTS;
 import static io.sirix.page.NodeHistoryPageFixture.UNSALTED;
 import static io.sirix.page.NodeHistoryPageFixture.read;
+import static io.sirix.page.NodeHistoryPageFixture.workingPage;
+import static io.sirix.page.NodeHistoryPageFixture.write;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -52,19 +56,52 @@ final class NodeHistoryLookupAllocationBudgetTest {
         read(UNSALTED, NodeHistoryImage.of(PAGE_KEY, 200, 0, entries, new TreeMap<>()).bytes());
     try {
       final long firstKey = PAGE_KEY * SLOTS;
-      for (int window = 0; window < 3; window++) {
-        final long expected = allocated(slot -> {
-          final int[] list = (int[]) entries[slot];
-          return list == null
-              ? null
-              : new RevisionReferencesNode(firstKey + slot, new int[list.length]);
-        });
-        final long looked = allocated(slot -> page.readNodeHistory(firstKey + slot));
-        assertTrue(expected > 0, "the counter is live");
-        assertEquals(expected, looked, "bytes of " + ROUNDS * SLOTS + " lookups");
-      }
+      assertLookupsAllocateTheirRecords(entries, page, firstKey);
     } finally {
       page.close();
+    }
+  }
+
+  /**
+   * FMT-244: both parts of a joined list are decoded into memory of the thread. The lists stay below
+   * the 64 revisions from which on the vector code may be used, which allocates without the top tier.
+   */
+  @Test
+  @Verifies("FMT-244")
+  void aLookupOfAJoinedListAllocatesItsRecordAndNothingElse() {
+    ZeroAllocationBudget.checkLane(Lane.NO_TOP_TIER);
+    final Object[] entries = new Object[SLOTS];
+    final int[] common = NodeHistoryJoinedListsConformanceTest.irregular(40, 50);
+    for (int slot = 0; slot < 40; slot++) {
+      final int first = slot / 2;
+      final int omitted = common[10 + slot % 5];
+      entries[slot] = IntStream.concat(IntStream.of(first), Arrays.stream(common))
+                               .filter(revision -> revision != omitted)
+                               .toArray();
+    }
+    final KeyValueLeafPage working = workingPage(UNSALTED, PAGE_KEY, 200, entries, false);
+    final KeyValueLeafPage page = read(UNSALTED, write(UNSALTED, working));
+    working.close();
+    try {
+      assertEquals(40, NodeHistoryFrame.joinedLists(page.getSlottedPage()), "fixture");
+      assertLookupsAllocateTheirRecords(entries, page, PAGE_KEY * SLOTS);
+    } finally {
+      page.close();
+    }
+  }
+
+  private static void assertLookupsAllocateTheirRecords(final Object[] entries, final KeyValueLeafPage page,
+      final long firstKey) {
+    for (int window = 0; window < 3; window++) {
+      final long expected = allocated(slot -> {
+        final int[] list = (int[]) entries[slot];
+        return list == null
+            ? null
+            : new RevisionReferencesNode(firstKey + slot, new int[list.length]);
+      });
+      final long looked = allocated(slot -> page.readNodeHistory(firstKey + slot));
+      assertTrue(expected > 0, "the counter is live");
+      assertEquals(expected, looked, "bytes of " + ROUNDS * SLOTS + " lookups");
     }
   }
 

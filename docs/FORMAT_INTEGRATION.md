@@ -40,6 +40,11 @@ and all others stay.
 | 2 | `ChangeLogFlagBlock`, `ChangeLogSlabDecoder`, `ChangeLogSlabEncoder`, `BitUnpackSimd`, four change-log tests |
 | 1 | `AbstractHOTIndexWriter`, `PageKind`, two tests. Part 2 then needs its stopgap back: without either, a small commit stores leaves it only passed |
 
+**The joined lists of node history** (FMT-244) came after the seven parts, as one commit of its own: "Let nodes that
+change together share their revisions". No later commit touches its code. `git revert` of it needs no other change
+and leaves part 5 as it was; [the maintainer decides](#nodes-that-change-together) whether it stays. To take out
+part 5, revert it first.
+
 ## Decisions where the parts met
 
 * **The stopgap of the change log is gone.** `storePassedLeafAsFragment`, its paragraph in FMT-237 and its
@@ -171,7 +176,7 @@ operations:
 | Extrema of all groups, empty cache, last revision, bytes read | 13,866,275 | 14,892,242 | Part 4: fuller leaves. 18 % fewer read calls, 61 % fewer bytes allocated |
 | Publication of one record, 1,500 rows, commits 201 to 400, bytes | 16,653 | 22,713 | [below](#small-aggregate-trees) |
 | The same in the change-log kit's store of 2,000 records, bytes | 4,784 | 16,953 | [below](#small-aggregate-trees) |
-| Commit to nodes with common irregular changes, 200 changes, bytes | 17,215 | 42,012 | [below](#nodes-that-change-together) |
+| Read of the history of a node with common irregular changes, instructions | 4,373 | 7,340 to 7,521 | [below](#nodes-that-change-together) |
 | Leaves of the path and name index, commit of one record, bytes | 148,916 | 148,940 | 3 bytes for each leaf |
 | Pages written by a commit of 5,000 records to 10,000 orders | 669 | 674 | 11 more valid-time leaves, in fewer bytes |
 
@@ -231,31 +236,32 @@ stored again lies in leaves of parts.
 
 ### Nodes that change together
 
-Main's compression finds common ends of revision lists; the node-history page stores one list for all nodes that
-share the whole of it. Nodes that joined at different times and then change in the same commits share only the
-end. The kit's store `SHARED`, 20,000 nodes, is made of such nodes:
+Main's compression finds common ends of revision lists; the node-history page of part 5 stores one list for all nodes
+that share the whole of it. Nodes that joined at different times and then change in the same commits share only the
+end. The kit's store `SHARED`, 20,000 nodes, is made of such nodes, and a price list whose articles are added one by one
+and whose prices change in the same, irregular commits has the shape too. No measured data set has it.
 
-| | Main | Joined |
-|---|---:|---:|
-| Commit of one change | 5,216 | 7,091 |
-| Commit of 200 changes | 17,215 | 42,012 |
-| of these, node history | 11,747 | 36,737 |
+A list can therefore join a common list of its page now and say only what differs
+([FMT-244](../spec/FMT-disk-format.md#fmt-244--joined-lists-of-a-node-history-page)):
 
-No measured data set has the shape: none of the 42,197 history pages of SH1 is larger than on main, and none in the
-meter log. It is not far-fetched either. A price list whose articles are added one by one and whose prices
-all change in the same, irregular commits has it. Such a store with 1,000 commits:
-
-| Share of commits that change all prices | Node history, main → joined | All pages | One of the last 100 commits |
+| Bytes | Main | Joined format without it | With it |
 |---|---:|---:|---:|
-| A tenth (about 100 common changes) | 1,167,696 → 1,307,200 | 7,811,660 → 7,670,475 | 7,975 → 7,487 |
-| Half (about 500 common changes) | 4,735,473 → 9,123,938 | 11,814,732 → 15,988,098 | 20,730 → 34,226 |
+| `SHARED`, commit of one change | 5,214 | 7,091 | 3,066 |
+| `SHARED`, commit of 200 changes | 17,215 | 42,012 | 10,191 |
+| Price list, a tenth of 1,000 commits common, node history | 1,167,696 | 1,307,200 | 675,289 |
+| the same, all pages | 7,811,660 | 7,670,475 | 7,037,500 |
+| Price list, half of the commits common, node history | 4,735,473 | 9,123,938 | 1,545,041 |
+| the same, all pages | 11,814,732 | 15,988,098 | 8,406,631 |
+| SH1 25k, all pages | 120,211,887 | 61,226,058 | 61,226,058 |
 
-It therefore takes twenty or more such nodes on one page, some hundred common changes, and no rule in the
-commits that a block could repeat. Common changes in every commit or at regular intervals are smaller than on main.
+It adds no byte to a store without such nodes. A lookup of a long list there takes 1,563 → 1,629 instructions. The
+writer looks at five lists of a page that has four or more long ones, 4 to 5 % of the instructions that write that
+page; in whole commits the difference is smaller than that between two counts of the same code. Where nodes do change together,
+a commit of 200 changes takes 5.46 ms of processor time as on main, against 5.04 without the form, and **a lookup of
+such a node takes more**: 7,340 to 7,521 instructions against 4,373 on main and 5,671 without the form, about 0.2 µs.
 
-**A repair changes the format** and was not started: a list would say "my own beginning, then the end of list
-*n*". That is a third kind of list in FMT-242, a second list to open in a lookup of such a node, and a
-search for common ends in the encoder at each changed page. It must be decided before the freeze or left as it is.
+**The maintainer decides** before the freeze whether it stays. Without it the numbers of the middle column hold.
+What it brings and costs is in [the study](NODE_HISTORY_LAYOUT_STUDY.md#joined-lists).
 
 ## Counting and timing it
 

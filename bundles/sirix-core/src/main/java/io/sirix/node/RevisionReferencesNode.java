@@ -7,6 +7,12 @@ import java.util.Arrays;
 import java.util.Objects;
 
 public final class RevisionReferencesNode implements DataRecord {
+  /**
+   * The form byte behind the kind of a record that has the own part and the common list of a joined
+   * list (FMT-244): in a slot of a page under modification only, never on disk.
+   */
+  public static final byte JOINED_FORM = 2;
+
   private final long nodeKey;
 
   private int[] revisions;

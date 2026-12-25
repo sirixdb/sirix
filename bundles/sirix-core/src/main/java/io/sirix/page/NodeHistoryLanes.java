@@ -31,6 +31,9 @@ final class NodeHistoryLanes {
   int deltaWidth;
   int longLists;
   int longBytes;
+  /** Lists that say an own part and share a common list, and these common lists (FMT-244). */
+  int joinedLists;
+  int commonLists;
 
   int runs;
   int codeWidth;
@@ -41,6 +44,8 @@ final class NodeHistoryLanes {
   int startsAt;
   int longEndsAt;
   int longEndWidth;
+  int commonNumbersAt;
+  int commonNumberWidth;
   int longBytesAt;
   int length;
 
@@ -58,7 +63,9 @@ final class NodeHistoryLanes {
     startsAt = deltasAt + laneBytes(deltas, deltaWidth);
     longEndsAt = startsAt + Math.min(runs, MAX_LISTED_STARTS);
     longEndWidth = bits(longBytes);
-    longBytesAt = longEndsAt + laneBytes(longLists + 1, longEndWidth);
+    commonNumbersAt = longEndsAt + laneBytes(packedLists() + 1, longEndWidth);
+    commonNumberWidth = bits(Math.max(commonLists - 1, 0));
+    longBytesAt = commonNumbersAt + laneBytes(joinedLists, commonNumberWidth);
     length = longBytesAt + longBytes;
   }
 
@@ -68,10 +75,15 @@ final class NodeHistoryLanes {
 
   /** The largest code a run of the page can have; removed runs have it when the page has any. */
   int largestCode() {
-    final int lists = shortLists + longLists;
+    final int lists = shortLists + longLists + joinedLists;
     return removed
         ? lists + 1
         : lists;
+  }
+
+  /** The packed histories that the long ends count: long lists, own parts and common lists. */
+  int packedLists() {
+    return longLists + joinedLists + commonLists;
   }
 
   static int bits(final int value) {

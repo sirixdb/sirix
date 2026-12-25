@@ -73,6 +73,7 @@ import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import org.jspecify.annotations.Nullable;
 
 import static io.sirix.node.Utils.getVarLong;
 import static io.sirix.node.Utils.putVarLong;
@@ -1494,12 +1495,15 @@ public enum NodeKind implements DeweyIdSerializer {
     @Override
     public DataRecord deserialize(final BytesIn<?> source, final long recordID, final byte[] deweyID,
         final ResourceConfiguration resourceConfiguration) {
-      final boolean isPacked = source.readBoolean();
+      final byte form = source.readByte();
       // Use int for length to support nodes with many revision references (> 255)
       final int length = source.readInt();
-      return new RevisionReferencesNode(recordID, isPacked
-          ? readPacked(source, recordID, length)
-          : readPlain(source, length));
+      return new RevisionReferencesNode(recordID, switch (form) {
+        case 0 -> readPlain(source, length);
+        case 1 -> readPacked(source, recordID, length);
+        case RevisionReferencesNode.JOINED_FORM -> readJoined(source, recordID, length);
+        default -> throw new IllegalStateException("The history of node " + recordID + " has form " + form);
+      });
     }
 
     private static int[] readPlain(final BytesIn<?> source, final int length) {
@@ -1517,7 +1521,20 @@ public enum NodeKind implements DeweyIdSerializer {
       }
       final byte[] packed = new byte[length + RevisionListCodec.SLACK];
       source.read(packed, 0, length);
-      final int[] revisions = RevisionListCodec.decode(MemorySegment.ofArray(packed), 0, length);
+      return requireDecoded(RevisionListCodec.decode(MemorySegment.ofArray(packed), 0, length), nodeKey);
+    }
+
+    /** A joined list as a slot of a page under modification holds it (FMT-244). */
+    private static int[] readJoined(final BytesIn<?> source, final long nodeKey, final int length) {
+      final int ownBytes = source.readShort();
+      final byte[] both = new byte[length - Short.BYTES + RevisionListCodec.SLACK];
+      source.read(both, 0, length - Short.BYTES);
+      return requireDecoded(
+          RevisionListCodec.decodeJoined(MemorySegment.ofArray(both), 0, ownBytes, ownBytes, length - Short.BYTES),
+          nodeKey);
+    }
+
+    private static int[] requireDecoded(final int @Nullable [] revisions, final long nodeKey) {
       if (revisions == null) {
         throw new IllegalStateException("The history of node " + nodeKey + " is damaged");
       }

@@ -30,6 +30,8 @@ final class NodeHistoryImage {
 
   static final int FLAG_OVERFLOW = 0x04;
 
+  static final int FLAG_JOINED_LISTS = 0x08;
+
   int kind = 21;
   int version;
   int flags;
@@ -58,6 +60,10 @@ final class NodeHistoryImage {
   int longEndWidth;
   long[] longEnds = {};
   byte[] longBytes = {};
+  long joinedCount;
+  long commonCount;
+  int commonWidth;
+  long[] commonNumbers = {};
   long overflowCount;
   int[] overflowSlots = {};
   long[] overflowKeys = {};
@@ -178,6 +184,29 @@ final class NodeHistoryImage {
     longBytes = all.toByteArray();
     longByteCount = longBytes.length;
     longEndWidth = bits(longByteCount);
+  }
+
+  /**
+   * Say the last long lists as joined ones (FMT-244).
+   *
+   * @param plain the lists that stay long lists
+   * @param owns the own part of each joined list
+   * @param commons the common lists
+   * @param numbers the common list, from 0 on, of each joined list
+   */
+  void setJoinedLists(final List<int[]> plain, final List<int[]> owns, final List<int[]> commons,
+      final int... numbers) {
+    flags |= FLAG_LONG_LISTS | FLAG_JOINED_LISTS;
+    longCount = plain.size();
+    joinedCount = owns.size();
+    commonCount = commons.size();
+    commonNumbers = Arrays.stream(numbers).asLongStream().toArray();
+    commonWidth = bits(commonCount - 1);
+    final List<byte[]> all = new ArrayList<>();
+    plain.forEach(list -> all.add(packed(list)));
+    owns.forEach(list -> all.add(packed(list)));
+    commons.forEach(list -> all.add(packed(list)));
+    setLongLists(all);
   }
 
   /** A packed history: every width is tried and the shortest block, of several the widest, taken. */
@@ -327,6 +356,10 @@ final class NodeHistoryImage {
       varint(out, longCount);
       varint(out, longByteCount);
     }
+    if ((flags & FLAG_JOINED_LISTS) != 0) {
+      varint(out, joinedCount);
+      varint(out, commonCount);
+    }
     lane(out, codes, codeWidth);
     lane(out, firsts, firstWidth);
     if (deltaCount > 0) {
@@ -342,6 +375,7 @@ final class NodeHistoryImage {
     }
     if ((flags & FLAG_LONG_LISTS) != 0) {
       lane(out, longEnds, longEndWidth);
+      lane(out, commonNumbers, commonWidth);
       out.writeBytes(longBytes);
     }
     if ((flags & FLAG_OVERFLOW) != 0) {
