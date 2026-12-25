@@ -29,6 +29,10 @@
   summary, and any doubt counts as changed code. Its dispositions entries are judged as before and
   are never told to remap or delete a mutant the lane did not measure. The scheduled full-scope
   report (CONV-206) is unchanged and still mutates every source its window changed.
+- Add [QRY-901](QRY-query-execution.md#qry-901--an-xndiff-script-applied-to-the-first-revision-yields-the-second)
+  and [QRY-902](QRY-query-execution.md#qry-902--a-diff-borrows-the-session-of-the-resource): the update
+  script of `xn:diff`, run on the first revision, yields the second, and a diff leaves the session of
+  the resource open and holds no transaction afterwards.
 - Add [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact): a copy of an XML subtree
   equals its source node by node, white space, empty comments and attribute order included. Imports
   keep trimming character data; the requirement names the calls that do.

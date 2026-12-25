@@ -49,8 +49,13 @@ final class ShellXmlDiffColourTest {
           writer.commit();
         }
         final String nl = System.lineSeparator();
+        // The script declares no prefix, so a name in a namespace brings its URI along.
+        final boolean inNamespace = name.indexOf(':') >= 0;
+        final String attributeName = inNamespace
+            ? "{ QName(\"urn:test\", \"" + name + "\") }"
+            : name;
         final List<String> operations =
-            List.of("  insert node attribute " + name + " { \"v\" } into sdb:select-item($doc," + root + ")",
+            List.of("  insert node attribute " + attributeName + " { \"v\" } into sdb:select-item($doc," + root + ")",
                 "  rename node sdb:select-item($doc, " + attribute + ") as \"renamed\"," + nl
                     + "  replace value of node sdb:select-item($doc, " + attribute + ") with \"changed\"",
                 "  delete nodes sdb:select-item($doc, " + attribute + ")");
@@ -77,9 +82,12 @@ final class ShellXmlDiffColourTest {
               final String payload = styled.toString();
               if (revision == 1) {
                 assertStyle(styled, payload.indexOf("insert node"), palette.green());
-                final int offset = payload.indexOf("attribute ") + "attribute ".length();
+                final int offset = payload.indexOf(name, payload.indexOf("attribute "));
+                final String nameStyle = inNamespace
+                    ? palette.green()
+                    : palette.reset();
                 for (int i = 0; i < name.length(); i++)
-                  assertStyle(styled, offset + i, palette.reset());
+                  assertStyle(styled, offset + i, nameStyle);
               } else if (revision == 2) {
                 assertStyle(styled, payload.indexOf("rename node"), palette.orange());
                 assertStyle(styled, payload.indexOf("replace value"), palette.orange());
