@@ -1624,7 +1624,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMuta
 indexes = [5]
 description = "negated conditional"
 kind = "killed-out-of-lane"
-checked_at = "c73741d60b9a3f406fc5c5be7ed37423cba2af70"
+checked_at = "14925d3dc1a3fb979019e5f296671b3592121be6"
 test = "io.sirix.budget.HotWriterLeafRetentionAllocationBudgetTest#findingAPostingInAStoredLeafAllocatesNothing"
 justification = """TXN-313: a put decides on the stored leaf and allocates nothing for that. The mutant holds the
 leaf through the guard set instead of the field of its own, so every result and every stored page is the
@@ -1664,7 +1664,7 @@ BUILD FAILED in 29s'''
 
 [[mutant.evidence.sources]]
 path = "bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java"
-sha256 = "625851ef6114936482423e54a22eb57611a2330e80bc178e451ba7d8c22f3aaf"
+sha256 = "04e66dc75971acf15ffa584d1683dbb04429c87b4f4cf26f08223f13a2af1e13"
 
 [[mutant]]
 class = "io.sirix.index.hot.AbstractHOTIndexWriter"
@@ -1674,7 +1674,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanTrueRet
 indexes = [202]
 description = "replaced boolean return with true for io/sirix/index/hot/AbstractHOTIndexWriter::mergeIntoStoredLeaf"
 kind = "equivalent"
-checked_at = "c73741d60b9a3f406fc5c5be7ed37423cba2af70"
+checked_at = "14925d3dc1a3fb979019e5f296671b3592121be6"
 justification = """TXN-313: this return is reached only after the same entry was stored in a first copy of the
 same stored leaf (fits is true) and eviction then took the stored leaf before the log could own that copy.
 The leaf that ownLeaf copies now is built from the same immutable stored fragments by the same method, so it

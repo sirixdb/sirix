@@ -29,7 +29,9 @@
     entry for entry.
 - Found with it: a frontier split cut a node off the key's route into halves that shared the stored
   node's child references. Putting a page into the log changes its reference, and a reader of the
-  older revision could hold the same node. The halves are now built from a private copy.
+  older revision could hold the same node. The halves are now built from a private copy, and
+  `HOTStoredNodeSpliceTest` watches the stored nodes on tries built for this. Also, a slot that got
+  another page kept the fragment chain of the leaf it had held.
 - Why tests missed it: the tests compared what a reader gets, and that was right. No requirement said
   which pages a commit may store, so nothing counted them.
 - Regression test: `HOTUnchangedPageCommitTest` walks the committed trie before and after each
