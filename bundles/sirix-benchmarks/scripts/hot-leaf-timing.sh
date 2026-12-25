@@ -22,7 +22,9 @@
 #
 # WHAT MATTERS MOST: `count` and `commit`. Encoding a leaf when it is written and unpacking it at its
 # first change are the work main does not have. Then `cold`, where an earlier packed leaf lost
-# (FMT-217), then `warm`. `page` times single leaf operations far above their share of a query or a
+# (FMT-217), then `warm`. There the first revision reads packed leaves in place; leaves of the last one
+# are merged from fragments and are ordinary slots in both arms. TEXT at the first revision is the
+# dearest whole read known. `page` times single leaf operations far above their share of a query or a
 # commit, and some are known to be slower: it explains a result and is recorded without a verdict.
 #
 # HOW LONG IT TOOK where the kit was tried, a virtual machine with four cores, on a store of 2,000
@@ -53,10 +55,12 @@
 #   COUNTER           perf (default) or valgrind, which works in a virtual machine without processor
 #                     counters: it counts instructions, simulates the caches, leaves out the JIT
 #                     compiler and is about fifty times slower; it needs gcc and valgrind.h
-#   COUNT_RUNS        processes per arm and operation of `count` (default 3). Under valgrind they agreed
-#                     within 1 %. Other benchmark code changes what the JIT compiler inlines: the same
-#                     point read of main took a tenth more in a jar with an older HotLeafCountMain, so
-#                     delete both jars when that code changes, never one
+#   COUNT_RUNS        processes per arm and operation of `count` (default 5). Under valgrind most agreed
+#                     within 1 %, but a point read has two compiled forms a tenth apart, in both arms:
+#                     the JIT compiler sometimes drops a path string that is built for the query's
+#                     filter, 384 bytes a read. Compare medians, and where the spread is large and the
+#                     allocated bytes differ, run more processes. Delete both jars when the benchmark
+#                     code changes, never one
 #   PERF              the perf binary (default perf)
 #   MIN_DISK_GB, MIN_MEMORY_GB
 #                     free disk below the output directory and free memory the kit asks for
@@ -92,7 +96,7 @@ max_busy=${MAX_BUSY_PERCENT:-5}
 max_attempts=${MAX_ATTEMPTS:-40}
 counter=${COUNTER:-perf}
 perf=${PERF:-perf}
-count_runs=${COUNT_RUNS:-3}
+count_runs=${COUNT_RUNS:-5}
 read -r -a reads <<< "${READS:-NUMBER TEXT ABSENT RANGE SCAN PATH NAME VALID_TIME AGGREGATE RANGE_SUM}"
 read -r -a revisions <<< "${REVISIONS:-first last}"
 read -r -a changes <<< "${CHANGES:-1 200}"

@@ -66,6 +66,8 @@ public final class HotLeafCountMain {
         final long before = threads.getCurrentThreadAllocatedBytes();
         repeat(subject, operation, repetitions);
         final long allocated = threads.getCurrentThreadAllocatedBytes() - before;
+        // Else a young collection falls into the counted calls of some processes and not of others.
+        System.gc();
         final long compiling = compiler.getTotalCompilationTime();
         counter.start();
         final long check = repeat(subject, operation, repetitions);
