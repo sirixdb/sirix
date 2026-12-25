@@ -50,9 +50,11 @@ final class QueryCommitTimestampTest {
     try (final BasicJsonDBStore json = BasicJsonDBStore.newBuilder().location(directory).build();
         final BasicXmlDBStore nodes = BasicXmlDBStore.newBuilder().location(directory).build();
         final SirixCompileChain chain = SirixCompileChain.createWithNodeAndJsonStore(nodes, json);
-        final SirixQueryContext context = SirixQueryContext.createWithJsonStoreAndNodeStoreAndCommitStrategy(nodes, json,
-            CommitStrategy.AUTO, "message", timestamp)) {
-      final Query query = new Query(chain, xml ? "delete node xn:doc('db','doc')/r/b" : "delete json jn:doc('db','doc')[1]");
+        final SirixQueryContext context = SirixQueryContext.createWithJsonStoreAndNodeStoreAndCommitStrategy(nodes,
+            json, CommitStrategy.AUTO, "message", timestamp)) {
+      final Query query = new Query(chain, xml
+          ? "delete node xn:doc('db','doc')/r/b"
+          : "delete json jn:doc('db','doc')[1]");
       if (refusal == null) {
         query.execute(context);
       } else {
@@ -63,7 +65,9 @@ final class QueryCommitTimestampTest {
     }
     Databases.clearGlobalCaches();
 
-    try (final Database<?> database = xml ? Databases.openXmlDatabase(database()) : Databases.openJsonDatabase(database());
+    try (final Database<?> database = xml
+        ? Databases.openXmlDatabase(database())
+        : Databases.openJsonDatabase(database());
         final ResourceSession<?, ?> session = database.beginResourceSession("doc")) {
       final RevisionInfo last = session.getHistory(1).getFirst();
       if (refusal == null) {
@@ -83,7 +87,9 @@ final class QueryCommitTimestampTest {
   private void create(final boolean xml, final boolean custom) {
     final ResourceConfiguration resource =
         ResourceConfiguration.newBuilder("doc").customCommitTimestamps(custom).build();
-    final Instant created = custom ? Instant.parse("2019-01-01T00:00:00Z") : null;
+    final Instant created = custom
+        ? Instant.parse("2019-01-01T00:00:00Z")
+        : null;
     if (xml) {
       Databases.createXmlDatabase(new DatabaseConfiguration(database()));
       try (final Database<XmlResourceSession> database = Databases.openXmlDatabase(database())) {

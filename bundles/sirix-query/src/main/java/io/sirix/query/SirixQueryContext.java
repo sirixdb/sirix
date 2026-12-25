@@ -298,9 +298,10 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
   }
 
   /**
-   * Refuse a commit timestamp that the automatic commit could not record, before any writer opens. The
-   * commit would refuse it too, but only after the updates are staged, and closing the JSON store then
-   * publishes them without the message and at the server's clock although the query failed (REST-223).
+   * Refuse a commit timestamp that the automatic commit could not record, before any writer opens.
+   * The commit would refuse it too, but only after the updates are staged, and closing the JSON store
+   * then publishes them without the message and at the server's clock although the query failed
+   * (REST-223).
    *
    * @throws IllegalArgumentException if the timestamp is in the future or not representable, or if a
    *         resource to update is not configured for custom commit timestamps
