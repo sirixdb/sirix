@@ -262,13 +262,29 @@ public final class RevisionListCodec {
       bytes[at++] = (byte) count;
     }
     bytes[offset] = (byte) head;
-    BitUnpackSimd.pack(bytes, at, gaps, 0, size, 0, width);
+    if (width <= 2) {
+      writeSketch(size, at);
+    } else {
+      BitUnpackSimd.pack(bytes, at, gaps, 0, size, 0, width);
+    }
     at += laneBytes(size, width);
     if (highWidth != 0) {
       BitUnpackSimd.pack(bytes, at, outliers, 0, count, 0, POSITION_BITS + highWidth);
       at += laneBytes(count, POSITION_BITS + highWidth);
     }
     return at;
+  }
+
+  /** The lane of up to two low bits of each gap: measuring the block has put them side by side. */
+  private void writeSketch(final int size, final int offset) {
+    long lane = sketch >>> Long.SIZE - 2 * size;
+    if (width == 1) {
+      lane = Long.compress(lane, LOW_BIT_OF_PAIRS);
+    }
+    for (int at = offset, end = offset + laneBytes(size, width); at < end; at++) {
+      bytes[at] = (byte) lane;
+      lane >>>= Byte.SIZE;
+    }
   }
 
   private int collectOutliers(final int size) {
