@@ -26,6 +26,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -671,9 +672,13 @@ final class HOTUnchangedPageEdgeCaseTest {
     }
   }
 
-  /** Consolidation follows every so many puts. One that finds its value in a stored leaf is none. */
-  @Test
-  void consolidationCountsThePutsThatChangedSomething() {
+  /**
+   * Consolidation follows every so many puts. It restructures, so it never comes with a put that
+   * changed nothing: when it is due, the next put with a change brings it.
+   */
+  @ParameterizedTest
+  @CsvSource({"'1, 1, 1, 1, 1', 2", "'2, 3', 4", "'1, 2', 3"})
+  void consolidationComesWithAPutThatChangesSomething(final String before, final int consolidating) {
     try (HOTIndexHistory history = twoFullLevels(VersioningType.SLIDING_SNAPSHOT)) {
       history.commit();
       final int leaves = leaves(history.pages()).size();
@@ -681,12 +686,12 @@ final class HOTUnchangedPageEdgeCaseTest {
       try {
         // The node of this leaf has nothing but leaves that fit into one another.
         final long id = belowInnerNode(5);
-        for (final int payload : new int[] {1, 1, 1, 1, 2, 3}) {
-          history.put(id, payload);
-          assertEquals(leaves, history.uncommittedLeaves(), "before the third put with a change");
+        for (final String payload : before.split(", ")) {
+          history.put(id, Integer.parseInt(payload));
+          assertEquals(leaves, history.uncommittedLeaves(), "nothing is due, or nothing changed");
         }
-        history.put(id, 4);
-        assertTrue(history.uncommittedLeaves() < leaves, "the third put with a change");
+        history.put(id, consolidating);
+        assertTrue(history.uncommittedLeaves() < leaves, "the third put or a later one, with a change");
       } finally {
         AbstractHOTIndexWriter.setConsolidationIntervalForTesting(0);
       }

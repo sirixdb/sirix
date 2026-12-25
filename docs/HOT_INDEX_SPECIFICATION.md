@@ -1333,9 +1333,8 @@ The thresholds and stored layout are owned by
       (`HOTStructuralPropertyTest`) built the shape on a projection store with 770 ordinary writes;
       `HOTOrderingGuardTest` pins it with three leaves and one node;
    3. structural changes are validated after publication (§4.8);
-4. every `CONSOLIDATION_INTERVAL = 4096` inserts, not counting one that found its value in a leaf
-   the transaction had not touched (a test may shorten the cadence of the writers it
-   creates through the package-private `setConsolidationIntervalForTesting`), consolidate the direct
+4. every `CONSOLIDATION_INTERVAL = 4096` inserts, together with the first one that changes
+   something (a test may shorten the cadence of the writers it creates through the package-private `setConsolidationIntervalForTesting`), consolidate the direct
    parent of the route: merge
    adjacent leaf pairs under a BiNode up to `CONSOLIDATION_TARGET = 384` entries, never leaves with
    side references (`hot/AbstractHOTIndexWriter.java#CONSOLIDATION_INTERVAL`, `#CONSOLIDATION_TARGET`, `#doMutation`, `#consolidateLeafParent`;

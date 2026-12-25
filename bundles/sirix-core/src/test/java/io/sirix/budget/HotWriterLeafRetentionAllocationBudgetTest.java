@@ -11,6 +11,7 @@ import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.Database;
+import io.sirix.api.StorageEngineWriter;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.cache.ShardedPageCache;
@@ -138,7 +139,8 @@ final class HotWriterLeafRetentionAllocationBudgetTest {
   /**
    * TXN-313: a put decides on the stored leaf. One that finds its posting there holds that leaf for
    * the decision and copies nothing, so it allocates what the same put allocates on a leaf the
-   * transaction owns, whose postings it finds without holding anything.
+   * transaction owns, whose postings it finds without holding anything. Every put is the first one of
+   * its writer, so nothing an earlier put left behind hides a cost.
    */
   @Test
   @DisplayName("a put that finds its posting in a stored leaf allocates what it allocates on a logged leaf")
@@ -155,9 +157,8 @@ final class HotWriterLeafRetentionAllocationBudgetTest {
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
         JsonResourceSession session = database.beginResourceSession(RESOURCE);
         JsonNodeTrx transaction = session.beginNodeTrx()) {
-      final HOTLongIndexWriter writer =
-          HOTLongIndexWriter.create(transaction.getStorageEngineWriter(), IndexType.PATH, INDEX_NUMBER);
-      writer.indexNodeKey(key(3, 0) + 1L, 1L);
+      final StorageEngineWriter engine = transaction.getStorageEngineWriter();
+      HOTLongIndexWriter.create(engine, IndexType.PATH, INDEX_NUMBER).indexNodeKey(key(3, 0) + 1L, 1L);
       final long thread = Thread.currentThread().threadId();
       long stored = 0;
       long logged = 0;
@@ -165,8 +166,10 @@ final class HotWriterLeafRetentionAllocationBudgetTest {
         stored = 0;
         logged = 0;
         for (int ordinal = 0; ordinal < GROUP_KEYS; ordinal++) {
-          stored += putAllocatedBytes(writer, key(1, ordinal), bean, thread);
-          logged += putAllocatedBytes(writer, key(3, ordinal), bean, thread);
+          stored += putAllocatedBytes(HOTLongIndexWriter.create(engine, IndexType.PATH, INDEX_NUMBER), key(1, ordinal),
+              bean, thread);
+          logged += putAllocatedBytes(HOTLongIndexWriter.create(engine, IndexType.PATH, INDEX_NUMBER), key(3, ordinal),
+              bean, thread);
         }
       }
       assertEquals(logged, stored, "bytes over " + GROUP_KEYS + " puts of a posting that is there");
