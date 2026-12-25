@@ -22,6 +22,7 @@ import io.sirix.page.PageFragmentKeyImpl;
 import io.sirix.page.PageReference;
 import io.sirix.page.UberPage;
 import io.sirix.page.interfaces.Page;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -143,6 +144,44 @@ final class DurableBatchReadFailureReleaseTest {
 
     assertTrue(misplaced.isClosed(), "a batch member the caller never receives must be released");
     assertEquals(1, releases.get());
+  }
+
+  /** A batch fails as a whole; the page at fault is found by reading each one again (FMT-701). */
+  @Test
+  @Verifies("FMT-701")
+  void failedBatchNamesItsUnreadablePageAndReleasesTheOthers() {
+    final AtomicInteger releases = new AtomicInteger();
+    final HOTLeafPage readable = leaf(10L, releases);
+    when(disk.read(any(PageReference[].class), any(ResourceConfiguration.class))).thenThrow(
+        new SirixIOException("the batch failed"));
+    when(disk.read(any(PageReference.class), any(ResourceConfiguration.class))).thenAnswer(read -> {
+      if (read.<PageReference>getArgument(0).getKey() == 10L) {
+        return readable;
+      }
+      throw new SirixIOException("too short");
+    });
+
+    final SirixIOException failure =
+        assertThrows(SirixIOException.class, () -> storage.readSideOverflowPageBatch(new long[] {10L, 20L}));
+
+    assertEquals(20L, SirixCorruptionException.causeOf(failure).getPageKey());
+    assertTrue(readable.isClosed(), "a page read only to find the unreadable one must be released");
+    assertEquals(1, releases.get());
+  }
+
+  @Test
+  @Verifies("FMT-701")
+  void failedBatchKeepsItsFailureWhereThatNamesThePageOrNoPageIsAtFault() {
+    final SirixCorruptionException named = new SirixCorruptionException(20L, "names its page");
+    final SirixIOException unrelated = new SirixIOException("the batch failed");
+    when(disk.read(any(PageReference[].class), any(ResourceConfiguration.class))).thenThrow(named, unrelated);
+    when(disk.read(any(PageReference.class), any(ResourceConfiguration.class))).thenAnswer(
+        _ -> new OverflowPage(new byte[] {1, 2, 3}));
+
+    assertSame(named,
+        assertThrows(SirixCorruptionException.class, () -> storage.readSideOverflowPageBatch(new long[] {10L, 20L})));
+    assertSame(unrelated,
+        assertThrows(SirixIOException.class, () -> storage.readSideOverflowPageBatch(new long[] {10L, 20L})));
   }
 
   @Test

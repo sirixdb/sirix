@@ -646,19 +646,25 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         return record;
       }
       // Overflow page fallback
-      final PageReference reference = page.getPageReference(nodeKey);
-      if (isReadableOverflowReference(reference)) {
-        return readOverflowRecord(reference, nodeKey, offset, page);
+      try {
+        final PageReference reference = page.getPageReference(nodeKey);
+        if (isReadableOverflowReference(reference)) {
+          final var data = readOverflowPage(reference, page).getData();
+          record = getDataRecord(nodeKey, offset, data, page);
+        } else {
+          if (KeyValueLeafPage.DEBUG_MEMORY_LEAKS && page instanceof KeyValueLeafPage kvl) {
+            LOGGER.error(
+                "getValue miss: nodeKey={} offset={} on page {} (type={}, pageRev={}, trxRev={}, closed={}, orphaned={}, guards={}, slotPopulated={}, slottedPageNull={})",
+                nodeKey, offset, kvl.getPageKey(), kvl.getIndexType(), kvl.getRevision(), revisionNumber,
+                kvl.isClosed(), kvl.isOrphaned(), kvl.getGuardCount(),
+                kvl.getSlottedPage() != null && PageLayout.isSlotPopulated(kvl.getSlottedPage(), offset),
+                kvl.getSlottedPage() == null);
+          }
+          return null;
+        }
+      } catch (final RuntimeException unreadable) {
+        throw UnreadablePage.named(resourceConfig, page.getPageReference(nodeKey).getKey(), unreadable);
       }
-      if (KeyValueLeafPage.DEBUG_MEMORY_LEAKS && page instanceof KeyValueLeafPage kvl) {
-        LOGGER.error(
-            "getValue miss: nodeKey={} offset={} on page {} (type={}, pageRev={}, trxRev={}, closed={}, orphaned={}, guards={}, slotPopulated={}, slottedPageNull={})",
-            nodeKey, offset, kvl.getPageKey(), kvl.getIndexType(), kvl.getRevision(), revisionNumber, kvl.isClosed(),
-            kvl.isOrphaned(), kvl.getGuardCount(),
-            kvl.getSlottedPage() != null && PageLayout.isSlotPopulated(kvl.getSlottedPage(), offset),
-            kvl.getSlottedPage() == null);
-      }
-      return null;
     } else if (page instanceof KeyValueLeafPage kvlPage) {
       // Record was found in records[] cache. Ensure FSST symbol table is propagated
       // (needed when a cached page from the write transaction is reused by a read session
@@ -771,17 +777,6 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     return overflowPage;
   }
 
-  /** The record on an overflow page. Bytes that do not decode are the fault of that page. */
-  private DataRecord readOverflowRecord(final PageReference reference, final long nodeKey, final int offset,
-      final KeyValuePage<? extends DataRecord> owner) {
-    final MemorySegment data = readOverflowPage(reference, owner).getData();
-    try {
-      return getDataRecord(nodeKey, offset, data, owner);
-    } catch (final RuntimeException undecodable) {
-      throw UnreadablePage.named(resourceConfig, reference.getKey(), undecodable);
-    }
-  }
-
   /** Read one page; a page that cannot be read fails with an error that names it (FMT-701). */
   private Page readPage(final PageReference reference) {
     try {
@@ -818,8 +813,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   }
 
   private KeyValueLeafPage recordPageOf(final PageReference reference, final @Nullable Page page) {
-    if (page == null || page instanceof KeyValueLeafPage) {
-      return (KeyValueLeafPage) page;
+    if (page instanceof KeyValueLeafPage recordPage) {
+      return recordPage;
     }
     throw wrongKind(reference, page, "a record page");
   }
@@ -3138,13 +3133,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     // eagerly is refused outright — no reader is reachable from deserialization, so its values cannot
     // be produced — and this route is one of the three a document page arrives through. The gate is
     // one name-page reference check; see documentPagesUseTheTrieLane.
-    final KeyValueLeafPage page = documentPagesUseTheTrieLane()
+    return documentPagesUseTheTrieLane()
         ? readRecordPageLazily(directReference)
         : readRecordPage(directReference);
-    if (page == null) {
-      throw wrongKind(directReference, null, "a record page");
-    }
-    return page;
   }
 
   @Nullable
@@ -3529,18 +3520,24 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * per reference, input-aligned.
    */
   private Page[] readDurableBatch(final PageReference[] references) {
-    return readDurableBatch(references, false);
+    return readNamedBatch(references, false);
   }
 
-  private Page[] readDurableBatch(final PageReference[] references, final boolean hotFragments) {
-    final Page[] loaded;
+  /**
+   * {@link #readDurableBatch(PageReference[], boolean)}, naming the page a failed batch cannot read.
+   */
+  private Page[] readNamedBatch(final PageReference[] references, final boolean hotFragments) {
     try {
-      loaded = hotFragments
-          ? pageReader.readHOTLeafFragments(references, resourceConfig)
-          : pageReader.read(references, resourceConfig);
+      return readDurableBatch(references, hotFragments);
     } catch (final RuntimeException failure) {
       throw nameUnreadable(references, failure);
     }
+  }
+
+  private Page[] readDurableBatch(final PageReference[] references, final boolean hotFragments) {
+    final Page[] loaded = hotFragments
+        ? pageReader.readHOTLeafFragments(references, resourceConfig)
+        : pageReader.read(references, resourceConfig);
     if (loaded == null) {
       final Page[] scalar = new Page[references.length];
       try {
@@ -3668,11 +3665,11 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    */
   @Override
   public IndirectPage dereferenceIndirectPageReference(final PageReference reference) {
-    final Page page = loadPage(reference);
-    if (page == null || page instanceof IndirectPage) {
-      return (IndirectPage) page;
+    try {
+      return (IndirectPage) loadPage(reference);
+    } catch (final ClassCastException foreignKind) {
+      throw UnreadablePage.named(resourceConfig, reference.getKey(), foreignKind);
     }
-    throw foreignKind(reference, page, "an indirect page");
   }
 
   /**
@@ -4025,15 +4022,18 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       return cached;
     }
 
-    final Page loadedPage = readIndexPage(rootRef);
-    if (loadedPage instanceof HOTLeafPage hotLeaf) {
-      return loadHOTChain(rootRef, cacheKey, hotLeaf, false);
+    try {
+      final Page loadedPage = readIndexPage(rootRef);
+      if (loadedPage instanceof HOTLeafPage hotLeaf) {
+        return loadHOTLeafPageWithVersioning(rootRef, cacheKey, rootRef, hotLeaf);
+      }
+      if (loadedPage instanceof HOTIndirectPage) {
+        return null; // the root is not a leaf
+      }
+      throw wrongKind(rootRef, loadedPage, "a HOT page");
+    } catch (final SirixIOException unreadable) {
+      throw UnreadablePage.namedForIndex(resourceConfig, rootRef.getKey(), unreadable);
     }
-    if (loadedPage != null && !(loadedPage instanceof HOTIndirectPage)) {
-      throw UnreadablePage.namedForIndex(resourceConfig, rootRef.getKey(),
-          wrongKind(rootRef, loadedPage, "a HOT page"));
-    }
-    return null; // the root is not a leaf
   }
 
   /**
@@ -4456,7 +4456,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         final PageReference[] batch = missCount == misses.length
             ? misses
             : Arrays.copyOf(misses, missCount);
-        final Page[] loaded = readDurableBatch(batch, true);
+        final Page[] loaded = readNamedBatch(batch, true);
         for (int m = 0; m < missCount; m++) {
           final Page page = loaded[m];
           loaded[m] = null; // ownership moves to the adoption below
@@ -5029,51 +5029,42 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         return cachedHot;
       }
 
-      Page loadedPage = null;
-      if (trxIntentLog == null && !pageReader.returnsSharedPages()) {
-        final Cache<PageReference, HOTLeafPage> rawCache = resourceBufferManager.getHOTLeafFragmentCache();
-        HOTLeafPage rawHead = null;
-        try {
-          rawHead = rawCache.getAndGuard(canonicalKey);
-        } catch (final UnsupportedOperationException guardUnsupported) {
-          // EmptyCache never retains a raw image.
-        }
-        if (rawHead != null) {
+      try {
+        Page loadedPage = null;
+        if (trxIntentLog == null && !pageReader.returnsSharedPages()) {
+          final Cache<PageReference, HOTLeafPage> rawCache = resourceBufferManager.getHOTLeafFragmentCache();
+          HOTLeafPage rawHead = null;
           try {
-            loadedPage = rawHead.copyForRead();
-          } finally {
-            rawHead.releaseGuard();
+            rawHead = rawCache.getAndGuard(canonicalKey);
+          } catch (final UnsupportedOperationException guardUnsupported) {
+            // EmptyCache never retains a raw image.
+          }
+          if (rawHead != null) {
+            try {
+              loadedPage = rawHead.copyForRead();
+            } finally {
+              rawHead.releaseGuard();
+            }
           }
         }
-      }
-      if (loadedPage == null) {
-        loadedPage = readIndexPage(reference);
-      }
+        if (loadedPage == null) {
+          loadedPage = readIndexPage(reference);
+        }
 
-      if (loadedPage instanceof HOTIndirectPage) {
-        reference.setPage(loadedPage);
-        return loadedPage;
-      }
+        if (loadedPage instanceof HOTIndirectPage) {
+          reference.setPage(loadedPage);
+          return loadedPage;
+        }
 
-      if (loadedPage instanceof HOTLeafPage hotLeaf) {
-        return loadHOTChain(reference, canonicalKey, hotLeaf, retainLeafGuard);
-      }
-      if (loadedPage != null) {
-        throw UnreadablePage.namedForIndex(resourceConfig, reference.getKey(),
-            wrongKind(reference, loadedPage, "a HOT page"));
+        if (loadedPage instanceof HOTLeafPage hotLeaf) {
+          return loadHOTLeafPageWithVersioning(reference, canonicalKey, reference, hotLeaf, retainLeafGuard);
+        }
+        throw wrongKind(reference, loadedPage, "a HOT page");
+      } catch (final SirixIOException unreadable) {
+        throw UnreadablePage.namedForIndex(resourceConfig, reference.getKey(), unreadable);
       }
     }
 
     return null;
-  }
-
-  /** The complete leaf of a fragment chain; a chain that cannot be combined names its newest page. */
-  private @Nullable HOTLeafPage loadHOTChain(final PageReference reference, final PageReference cacheKey,
-      final HOTLeafPage newest, final boolean retainLeafGuard) {
-    try {
-      return loadHOTLeafPageWithVersioning(reference, cacheKey, reference, newest, retainLeafGuard);
-    } catch (final SirixIOException inconsistent) {
-      throw UnreadablePage.namedForIndex(resourceConfig, reference.getKey(), inconsistent);
-    }
   }
 }

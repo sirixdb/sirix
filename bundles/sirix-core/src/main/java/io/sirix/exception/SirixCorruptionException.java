@@ -149,7 +149,7 @@ public final class SirixCorruptionException extends SirixRuntimeException {
   public static @Nullable SirixCorruptionException causeOf(final @Nullable Throwable failure) {
     Throwable current = failure;
     // Bounded: a cause chain can be a cycle.
-    for (int depth = 0; current != null && depth < MAX_CAUSE_DEPTH; depth++) {
+    for (int depth = 0; current != null && depth != MAX_CAUSE_DEPTH; depth++) {
       if (current instanceof final SirixCorruptionException corruption) {
         return corruption;
       }
@@ -163,7 +163,7 @@ public final class SirixCorruptionException extends SirixRuntimeException {
       return "";
     }
     final Path path = resource.resourcePath;
-    // <database>/data/<resource>: the directory of a database carries its name.
+    // <database>/resources/<resource>: the directory of a database carries its name.
     return " of resource '" + resource.getName() + "'" + (path == null || path.getNameCount() < 3
         ? ""
         : " in database '" + path.getName(path.getNameCount() - 3) + "'");

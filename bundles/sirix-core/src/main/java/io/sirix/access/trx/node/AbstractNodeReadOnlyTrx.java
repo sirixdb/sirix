@@ -1112,9 +1112,6 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
       try {
         moved = moveToLegacyWrite(nodeKey, writer);
       } catch (final RuntimeException | Error unreadable) {
-        if (page != previousPage) {
-          writer.releasePageForRead(page);
-        }
         currentPage = previousPage;
         currentPageKey = previousPageKey;
         throw unreadable;

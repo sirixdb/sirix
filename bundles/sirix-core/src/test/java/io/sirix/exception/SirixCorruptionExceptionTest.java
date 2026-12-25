@@ -57,6 +57,9 @@ final class SirixCorruptionExceptionTest {
     resource.resourcePath = Path.of("r");
     assertEquals("Page at offset 8 of resource 'r' cannot be read: short",
         new SirixCorruptionException(8L, resource, "short", null).getMessage());
+    resource.resourcePath = Path.of("/d/resources/r");
+    assertEquals("Page at offset 8 of resource 'r' in database 'd' cannot be read: short",
+        new SirixCorruptionException(8L, resource, "short", null).getMessage());
     resource.resourcePath = Path.of("/files/d/resources/r");
     assertEquals("Page at offset 8 of resource 'r' in database 'd' cannot be read: short",
         new SirixCorruptionException(8L, resource, "short", null).getMessage());
