@@ -2,6 +2,9 @@ package io.sirix.index.changelog;
 
 import org.jspecify.annotations.Nullable;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
@@ -31,6 +34,10 @@ public final class ChangeLogGroupKey {
   private static final int INTEGER_CODE = 0x40;
   /** The code of the empty string. Any other string adds the number of bytes of its length. */
   private static final int STRING_CODE = 0x80;
+
+  private static final VarHandle LONG = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.BIG_ENDIAN);
+  private static final VarHandle INT = MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.BIG_ENDIAN);
+  private static final VarHandle SHORT = MethodHandles.byteArrayViewVarHandle(short[].class, ByteOrder.BIG_ENDIAN);
 
   /** The size of no key: the row has a value that no group key can hold, or too many bytes. */
   private static final int NO_KEY = 0;
@@ -130,7 +137,10 @@ public final class ChangeLogGroupKey {
 
   /** Writes one item and returns the offset after it, or -1 if the array cannot hold it. */
   public static int putLong(final byte[] key, final int offset, final long value) {
-    return put(key, offset, integerCode(value), value, integerBytes(value));
+    final int length = integerBytes(value);
+    return put(key, offset, value < 0
+        ? INTEGER_CODE - length
+        : INTEGER_CODE + length, value, length);
   }
 
   /** Writes one item and returns the offset after it, or -1 if the array cannot hold it. */
@@ -156,10 +166,27 @@ public final class ChangeLogGroupKey {
       return -1;
     }
     key[offset] = (byte) code;
-    for (int at = length; at > 0; at--) {
-      key[offset + at] = (byte) (number >>> ((length - at) << 3));
+    // At most three stores and no loop: this runs for every row of a bulk load.
+    int at = offset + 1;
+    int rest = length;
+    if (rest == Long.BYTES) {
+      LONG.set(key, at, number);
+      return at + Long.BYTES;
     }
-    return offset + 1 + length;
+    if (rest >= Integer.BYTES) {
+      rest -= Integer.BYTES;
+      INT.set(key, at, (int) (number >>> (rest << 3)));
+      at += Integer.BYTES;
+    }
+    if (rest >= Short.BYTES) {
+      rest -= Short.BYTES;
+      SHORT.set(key, at, (short) (number >>> (rest << 3)));
+      at += Short.BYTES;
+    }
+    if (rest != 0) {
+      key[at++] = (byte) number;
+    }
+    return at;
   }
 
   private static int integerCode(final long value) {
