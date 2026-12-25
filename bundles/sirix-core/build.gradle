@@ -429,11 +429,11 @@ def topTierAllocationBudgetTest = tasks.register('topTierAllocationBudgetTest', 
     }
 }
 
-// The HOT read classes of the drained lane above, with narrow vectors; CONV-306's drained lane
+// The HOT classes of the drained lane above, with narrow vectors; CONV-306's drained lane
 // needs blocking compilation here too, which this fork already has.
 def hotLeafNarrowVectorAllocationTest = tasks.register('hotLeafNarrowVectorAllocationTest', Test) {
     group = 'verification'
-    description = 'Checks HOT lookup and codec allocations with 128-bit HotSpot vectors in a clean JVM.'
+    description = 'Checks HOT lookup, codec and commit allocations with 128-bit HotSpot vectors in a clean JVM.'
     testClassesDirs = sourceSets.test.output.classesDirs
     classpath = sourceSets.test.runtimeClasspath
     useJUnitPlatform()
@@ -442,6 +442,7 @@ def hotLeafNarrowVectorAllocationTest = tasks.register('hotLeafNarrowVectorAlloc
         exceptionFormat = 'full'
     }
     filter {
+        includeTestsMatching 'io.sirix.index.hot.HOTCommitAllocationBudgetTest'
         includeTestsMatching 'io.sirix.page.HOTLeafCodecAllocationTest'
         includeTestsMatching 'io.sirix.index.hot.page.HOTLeafLookupAllocationTest'
         includeTestsMatching 'io.sirix.index.hot.page.HOTNodeLookupAllocationTest'

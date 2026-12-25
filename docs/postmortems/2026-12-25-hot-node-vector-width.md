@@ -32,6 +32,9 @@
   compiled it, but before that it allocates in Java code, for an int node of 32 children more than the
   old form did (1,480 bytes against 920). The form taken uses no vectors, so it allocates nothing in any
   tier. `NarrowSubsetSearchAllocationTest` holds that in a JVM without the top tier.
+- Side effect: a node without the shuffle is 64 bytes smaller. `HOTCommitAllocationBudgetTest` pinned the
+  size of the larger one and failed on macOS only. It now states both sizes (352 and 288 bytes) and runs
+  in the JVM with 16-byte vectors as well.
 - Lesson: when a guard turns out to be a constant, search the whole source tree for the same expression
   before closing the bug, and let a check keep searching. See the
   [lesson fragment](../lessons.d/hot-node-vector-width.md).
