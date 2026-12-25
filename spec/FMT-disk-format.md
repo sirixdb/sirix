@@ -1130,16 +1130,17 @@ pages or allocate more than the plain form does. A thread MAY keep one table of 
 **Work.** These costs change no result and are therefore bounded here. "Before" is the plain form
 alone, as it was written and read before this requirement.
 
-- *Sum.* A sum over plain or divisor codes MUST take codes of 17 to 28 bits two from each load, and
-  all others from words that are each loaded once. Sums and extremes of a lane without codes MUST come
-  from its base and the number of rows, not from its cells.
+- *Sum.* A sum over plain or divisor codes MUST load each word of the run once, or once per code of
+  32 bits and more where one instruction loads it. It MUST add up codes of up to 31 bits in blocks
+  of eight, four or two within a word, whichever is the most that 63 bits hold. Sums and extremes of
+  a lane without codes MUST come from its base and the number of rows, not from its cells.
 - *Decoding.* The codes of a plain run and of a divisor form of up to 28 bits MUST be taken two from
   one load. A plain run of wider codes MUST load each of its words once, not once per code, where
-  eight bytes are put together one by one, as on the JVM by default. Where one instruction loads them,
-  as in a native image, a run into an array MUST load once per code. A sum, and a run decoded into a
-  memory segment, MUST look for the end of the bytes only for the codes that end behind the last whole
-  word. A run that ends behind its segment MUST be refused before the first cell is written. A decoder
-  of a lane MUST take the bytes and a position and MUST NOT need an object to give back the next one.
+  eight bytes are put together one by one, as on the JVM by default. Where one instruction loads
+  them, as in a native image, it MUST load once per code. A sum of blocks MUST look for the end of
+  the bytes only for those that end behind the last whole word. A run that ends behind its segment
+  MUST be refused before the first cell is written. A decoder of a lane MUST take the bytes and a
+  position and MUST NOT need an object to give back the next one.
 - *Pruned row groups.* A scan that skips a row group by its bounds MUST read nothing else of its
   segment, and one that skips it by its presence nothing of its lane.
 - *Literals.* A filter over a dictionary MUST read the entries of a row group once, also for a range:
