@@ -70,7 +70,7 @@ final class JsonImportedTree {
     long reached = 1;
     long next = cursor.getFirstChildKey();
     long left = -1;
-    while (depth > 0) {
+    while (true) {
       final Frame parent = frames.get(depth - 1);
       if (next == -1) {
         close(parent, left);

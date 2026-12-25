@@ -108,8 +108,8 @@ final class ExportLines {
         : member(name, value);
   }
 
+  /** An object or an array is a line or the value of a member, so no comma stands before it. */
   ExportLines beginObject() throws IOException {
-    separate();
     ascii('{');
     separate = false;
     return this;
@@ -122,7 +122,6 @@ final class ExportLines {
   }
 
   ExportLines beginArray() throws IOException {
-    separate();
     ascii('[');
     separate = false;
     return this;

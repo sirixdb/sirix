@@ -1694,7 +1694,8 @@ The first revision that loads content into the empty document MUST be imported w
 of nodes in memory, whatever its size. Every other revision MAY hold the nodes it changes. The links,
 kinds, counts and DeweyIDs of the imported nodes MUST be checked against each other before a revision
 is committed, and so MUST the links of the classes of the path summary. A stream whose nodes or
-classes form no tree is refused.
+classes form no tree is refused. A node keeps its kind for as long as it has its key, and a line that
+states another kind for one MUST be refused.
 
 ### FMT-604 — What an import carries, rebuilds and leaves out
 
@@ -1702,7 +1703,7 @@ classes form no tree is refused.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [ExportedSettings.java](../bundles/sirix-core/src/main/java/io/sirix/transfer/ExportedSettings.java); [HistoryImport.java](../bundles/sirix-core/src/main/java/io/sirix/transfer/HistoryImport.java)
-- **Verified by:** [HistoryTransferPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/transfer/HistoryTransferPropertyTest.java); [HistoryImportConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/transfer/HistoryImportConformanceTest.java); [TransferredIndexesConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/transfer/TransferredIndexesConformanceTest.java); [HistoryTransferQueryTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/HistoryTransferQueryTest.java) (the temporal aggregate of the copy serves).
+- **Verified by:** [HistoryTransferPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/transfer/HistoryTransferPropertyTest.java); [HistoryImportConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/transfer/HistoryImportConformanceTest.java); [TransferredIndexesConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/transfer/TransferredIndexesConformanceTest.java); [TransferredStatisticsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/transfer/TransferredStatisticsConformanceTest.java); [HistoryTransferQueryTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/HistoryTransferQueryTest.java) (the temporal aggregate of the copy serves).
 - **Evidence class:** code+test (local execution)
 - **Gap/note:** Changing a setting during an import, which CONF-110 names for `descendantCounts`, is not implemented.
 
@@ -1720,7 +1721,8 @@ every ancestor of every change and could only confirm what the digest already pr
 the secondary indexes of every kind but `VECTOR`, in the revision whose definitions first name them,
 and their maintenance in every later one; the temporal aggregates; and the statistics of the path
 summary. A statistic answers exactly or not at all, so a query gives the same result over rebuilt
-ones. An index id that a revert set free and a later revision used again is built from an empty tree;
+ones. A revision that changes no value of a class MUST leave the statistics of the class as exact as
+they were. An index id that a revert set free and a later revision used again is built from an empty tree;
 for a temporal aggregate, whose ids are never used twice, the import refuses such a history. What a
 definition says about values that its index leaves out is carried: an index that the source calls
 incomplete is incomplete in the copy, too, and one that the source calls complete is built complete.

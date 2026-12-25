@@ -1,5 +1,6 @@
 package io.sirix.transfer;
 
+import it.unimi.dsi.fastutil.bytes.ByteArrays;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
@@ -22,7 +23,6 @@ import static java.util.Objects.requireNonNull;
 final class ImportLines {
 
   private static final int CHUNK_SIZE = 1 << 16;
-  private static final int MAX_LINE = Integer.MAX_VALUE - 8;
   private static final byte[] CHECK = "{\"check\":".getBytes(StandardCharsets.US_ASCII);
   private static final byte[] END = "{\"end\":".getBytes(StandardCharsets.US_ASCII);
 
@@ -132,12 +132,7 @@ final class ImportLines {
 
   private void append(final int from, final int to) {
     final int count = to - from;
-    if (count > line.length - lineLength) {
-      if (count > MAX_LINE - lineLength) {
-        throw range("A line is longer than any value can be", null);
-      }
-      line = Arrays.copyOf(line, (int) Math.min(MAX_LINE, Math.max(2L * line.length, (long) lineLength + count)));
-    }
+    line = ByteArrays.grow(line, Math.addExact(lineLength, count), lineLength);
     System.arraycopy(chunk, from, line, lineLength, count);
     lineLength += count;
   }
@@ -149,7 +144,7 @@ final class ImportLines {
   }
 
   private boolean startsWith(final byte[] prefix) {
-    return lineLength >= prefix.length && Arrays.equals(line, 0, prefix.length, prefix, 0, prefix.length);
+    return Arrays.equals(line, 0, prefix.length, prefix, 0, prefix.length);
   }
 
   /** The line promises a number of lines and their digest; compare both with what was read. */
@@ -176,7 +171,7 @@ final class ImportLines {
   boolean member(final String name) {
     final int start = position;
     final boolean wasFirst = first;
-    if (position < lineLength && line[position] == (first
+    if (line[position] == (first
         ? '"'
         : ',')) {
       if (!first) {
@@ -192,25 +187,29 @@ final class ImportLines {
     return false;
   }
 
-  /** Member names need no escapes, so their bytes are compared directly. */
+  /**
+   * Member names need no escapes, so their bytes are compared directly. The caller goes back on a
+   * mismatch.
+   */
   private boolean matches(final String name) {
-    final int length = name.length();
-    if (position + length + 3 > lineLength || line[position] != '"' || line[position + length + 1] != '"'
-        || line[position + length + 2] != ':') {
+    if (!at('"')) {
       return false;
     }
-    for (int i = 0; i < length; i++) {
-      if (line[position + 1 + i] != name.charAt(i)) {
-        return false;
-      }
+    position++;
+    if (!literal(name) || !at('"')) {
+      return false;
     }
-    position += length + 3;
+    position++;
+    if (!at(':')) {
+      return false;
+    }
+    position++;
     return true;
   }
 
   void required(final String name) {
     if (!member(name)) {
-      throw refuse("Expected member \"" + name + "\" at character " + (position + 1), null);
+      throw refuseHere("Expected member \"" + name + "\"");
     }
   }
 
@@ -267,7 +266,7 @@ final class ImportLines {
 
   /** Move to the next element of the array, or behind its end and return {@code false}. */
   boolean element() {
-    if (position < lineLength && line[position] == ']') {
+    if (at(']')) {
       position++;
       first = false;
       return false;
@@ -282,14 +281,14 @@ final class ImportLines {
   /** The line must end here. */
   void endLine() {
     expect('}');
-    if (position != lineLength - 1) {
-      throw refuse("The line goes on behind its object at character " + (position + 1), null);
+    if (!at('\n')) {
+      throw refuseHere("The line goes on behind its object");
     }
   }
 
   private void expect(final char c) {
-    if (position >= lineLength || line[position] != c) {
-      throw refuse("Expected '" + c + "' at character " + (position + 1), null);
+    if (!at(c)) {
+      throw refuseHere("Expected '" + c + "'");
     }
     position++;
   }
@@ -301,13 +300,10 @@ final class ImportLines {
     if (literal("false")) {
       return false;
     }
-    throw refuse("Expected true or false at character " + (position + 1), null);
+    throw refuseHere("Expected true or false");
   }
 
   private boolean literal(final String word) {
-    if (position + word.length() > lineLength) {
-      return false;
-    }
     for (int i = 0; i < word.length(); i++) {
       if (line[position + i] != word.charAt(i)) {
         return false;
@@ -318,7 +314,7 @@ final class ImportLines {
   }
 
   boolean isString() {
-    return position < lineLength && line[position] == '"';
+    return at('"');
   }
 
   long integer() {
@@ -359,17 +355,20 @@ final class ImportLines {
     return new String(line, start, position - start, StandardCharsets.US_ASCII);
   }
 
+  /**
+   * Every line ends with a line feed, and no caller moves behind one, so the position is in the line.
+   */
   private boolean at(final char c) {
-    return position < lineLength && line[position] == c;
+    return line[position] == c;
   }
 
   private void digits() {
     final int start = position;
-    while (position < lineLength && line[position] >= '0' && line[position] <= '9') {
+    while (line[position] >= '0' && line[position] <= '9') {
       position++;
     }
     if (position == start) {
-      throw refuse("Expected a digit at character " + (position + 1), null);
+      throw refuseHere("Expected a digit");
     }
   }
 
@@ -378,9 +377,6 @@ final class ImportLines {
     text.setLength(0);
     int start = position;
     while (true) {
-      if (position >= lineLength) {
-        throw refuse("A string does not end", null);
-      }
       final byte b = line[position];
       if (b == '"') {
         decode(start, position);
@@ -388,7 +384,7 @@ final class ImportLines {
         break;
       }
       if (b >= 0 && b < 0x20) {
-        throw refuse("A string holds a control character at character " + (position + 1), null);
+        throw refuseHere("A string does not end, or holds a control character,");
       }
       position++;
       if (b == '\\') {
@@ -422,9 +418,6 @@ final class ImportLines {
   }
 
   private void escape() {
-    if (position >= lineLength) {
-      throw refuse("A string does not end", null);
-    }
     final char c = (char) line[position++];
     switch (c) {
       case '"', '\\', '/' -> text.append(c);
@@ -436,9 +429,7 @@ final class ImportLines {
       case 'u' -> {
         int value = 0;
         for (int i = 0; i < 4; i++) {
-          final int digit = position < lineLength
-              ? Character.digit(line[position], 16)
-              : -1;
+          final int digit = Character.digit(line[position], 16);
           if (digit < 0) {
             throw refuse("A string holds an incomplete escape", null);
           }
@@ -449,6 +440,11 @@ final class ImportLines {
       }
       default -> throw refuse("A string holds an unknown escape", null);
     }
+  }
+
+  /** A refusal of the character the reader stands at. */
+  private ExportRefusedException refuseHere(final String reason) {
+    return refuse(reason + " at character " + (position + 1), null);
   }
 
   /** A refusal of the current line. */

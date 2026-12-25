@@ -14,6 +14,7 @@ import net.jqwik.api.Provide;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -34,6 +35,7 @@ import static io.sirix.transfer.TransferTestSupport.sha256;
 import static io.sirix.transfer.TransferTestSupport.write;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** The exported form read without SirixDB, and as it is written down in the specification. */
@@ -199,7 +201,8 @@ class ExportedFormConformanceTest {
     for (char c = 0; c < 0x300; c++) {
       text.append(c);
     }
-    text.append("\u2028\uFFFD\uFFFF\uD83D\uDE00");
+    // The first and the last character of every length that UTF-8 has.
+    text.append("\u07FF\u0800\u2028\uD7FF\uE000\uFFFD\uFFFF\uD800\uDC00\uD83D\uDE00\uDBFF\uDFFF");
     final Path source = write(directory.resolve("source"), settings(), insert("{\"\":1}"), (writer, _) -> {
       writer.moveTo(1);
       writer.insertSubtreeAsLastChild(JsonShredder.createStringReader("{\"text\":\"\"}"), JsonNodeTrx.Commit.NO,
@@ -226,5 +229,27 @@ class ExportedFormConformanceTest {
         lines(export));
     assertEquals(List.of(), load(export, directory.resolve("copy")));
     assertTrue(Databases.existsDatabase(directory.resolve("copy")));
+  }
+
+  @Test
+  void aValueLongerThanEveryBufferSurvives() throws IOException {
+    for (final int length : new int[] {1_000, 70_000, 400_000}) {
+      final String text = "zwölf ".repeat(length / 6) + "x".repeat(length);
+      final Path source = write(directory.resolve("source-" + length), settings(), insert("[\"" + text + "\",1]"));
+
+      final byte[] export = export(source);
+      load(export, directory.resolve("copy-" + length));
+
+      assertArrayEquals(export, export(directory.resolve("copy-" + length)));
+      assertEquals("[" + PlainDocument.quoted(text) + ",1]", PlainReader.revisions(export, RESOURCE).get(1).document());
+    }
+  }
+
+  @Test
+  void halfOfASurrogatePairIsNotWritten() throws IOException {
+    for (final String half : List.of("\uD800", "\uDBFF", "\uDC00", "\uDFFF", "\uDC00\uD800")) {
+      final var lines = new ExportLines(new ByteArrayOutputStream()).member("value");
+      assertThrows(IllegalArgumentException.class, () -> lines.value("a" + half + "b"));
+    }
   }
 }

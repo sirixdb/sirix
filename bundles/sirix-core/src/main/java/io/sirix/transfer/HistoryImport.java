@@ -11,6 +11,7 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.exception.SirixUsageException;
 import org.jspecify.annotations.Nullable;
 
+import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -40,6 +41,7 @@ public final class HistoryImport {
   private final ImportLines lines;
   private @Nullable String newName;
   private boolean used;
+  private boolean complete;
 
   /**
    * @param in the export; it is buffered here, and it stays open
@@ -75,17 +77,16 @@ public final class HistoryImport {
     if (create && !Databases.createJsonDatabase(new DatabaseConfiguration(location))) {
       throw new SirixUsageException("No database can be created at " + location);
     }
-    try (var database = Databases.openJsonDatabase(location)) {
+    // Closed in reverse: a database that this import created goes after it is closed.
+    try (Closeable _ = () -> removeUnlessComplete(create, location);
+        var database = Databases.openJsonDatabase(location)) {
       return readResources(database);
-    } catch (final IOException | RuntimeException | Error failure) {
-      if (create) {
-        try {
-          Databases.removeDatabase(location);
-        } catch (final RuntimeException cleanupFailure) {
-          failure.addSuppressed(cleanupFailure);
-        }
-      }
-      throw failure;
+    }
+  }
+
+  private void removeUnlessComplete(final boolean created, final Path location) {
+    if (created && !complete) {
+      Databases.removeDatabase(location);
     }
   }
 
@@ -129,10 +130,10 @@ public final class HistoryImport {
 
   private List<TransferredResource> readResources(final Database<JsonResourceSession> database) throws IOException {
     final List<TransferredResource> created = new ArrayList<>();
-    final List<String> started = new ArrayList<>();
-    try {
+    final List<String> unfinished = new ArrayList<>();
+    try (Closeable _ = () -> unfinished.forEach(database::removeResource)) {
       while ("resource".equals(lines.kind())) {
-        created.add(readResource(database, started));
+        created.add(readResource(database, unfinished));
       }
       if (!"end".equals(lines.kind())) {
         throw lines.refuse("A line of kind \"" + lines.kind() + "\" is not allowed here", null);
@@ -140,26 +141,18 @@ public final class HistoryImport {
       if (newName != null && created.isEmpty()) {
         throw new SirixUsageException("The export has no resource to name " + newName);
       }
+      unfinished.clear();
+      complete = true;
       return created;
-    } catch (final IOException | RuntimeException | Error failure) {
-      for (final String name : started) {
-        try {
-          database.removeResource(name);
-        } catch (final RuntimeException cleanupFailure) {
-          failure.addSuppressed(cleanupFailure);
-        }
-      }
-      if (failure instanceof final UncheckedIOException wrapped) {
-        throw wrapped.getCause();
-      }
-      throw failure;
+    } catch (final UncheckedIOException wrapped) {
+      throw wrapped.getCause();
     }
   }
 
-  private TransferredResource readResource(final Database<JsonResourceSession> database, final List<String> started)
+  private TransferredResource readResource(final Database<JsonResourceSession> database, final List<String> unfinished)
       throws IOException {
     final String exportedName = lines.string();
-    if (newName != null && !started.isEmpty()) {
+    if (newName != null && !unfinished.isEmpty()) {
       throw new SirixUsageException("The export has more than one resource, so it cannot be named " + newName);
     }
     final String name = newName == null
@@ -184,19 +177,25 @@ public final class HistoryImport {
     if (!DatabasesInternals.createImportedResource(database, config, bootstrap.commit())) {
       throw new SirixUsageException("Resource " + name + " cannot be created");
     }
-    started.add(name);
-    if (newest > 0) {
-      try (var session = database.beginResourceSession(name);
-          var transaction = (InternalJsonNodeTrx) session.beginNodeTrx()) {
-        Instant before = bootstrap.commit().committed();
-        for (int number = 1; number <= newest; number++) {
-          final RevisionLines revision = revision(exportedName, number, config);
-          before = requireLater(revision, before);
-          commit(transaction, revision);
-        }
-      }
+    unfinished.add(name);
+    try (var session = database.beginResourceSession(name)) {
+      importRevisions((InternalJsonNodeTrx) session.beginNodeTrx(), exportedName, newest, config,
+          bootstrap.commit().committed());
     }
     return new TransferredResource(name, newest);
+  }
+
+  private void importRevisions(final InternalJsonNodeTrx transaction, final String resource, final int newest,
+      final ResourceConfiguration config, final Instant created) throws IOException {
+    // A refused revision is half written, and only an abort closes a transaction that holds changes.
+    try (Closeable _ = transaction::abort) {
+      Instant before = created;
+      for (int number = 1; number <= newest; number++) {
+        final RevisionLines revision = revision(resource, number, config);
+        before = requireLater(revision, before);
+        commit(transaction, revision);
+      }
+    }
   }
 
   private RevisionLines revision(final String resource, final int number, final ResourceConfiguration config)

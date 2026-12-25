@@ -38,9 +38,7 @@ final class ExportedIndexes {
   private static String text(final IndexDef definition) {
     final var bytes = new ByteArrayOutputStream();
     try (var out = new PrintStream(bytes, false, StandardCharsets.UTF_8)) {
-      final var printer = new SubtreePrinter(out);
-      printer.print(definition.materialize());
-      printer.end();
+      new SubtreePrinter(out).print(definition.materialize());
     } catch (final DocumentException e) {
       throw new IllegalStateException("Index definition " + definition.getID() + " has no text", e);
     }

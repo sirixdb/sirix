@@ -4759,6 +4759,7 @@ final class JsonNodeTrxImpl extends
       final List<IndexDef> definitions = revision.definitions();
       final var side = new JsonDetachedSideState(revision, storageEngineWriter);
       final var delta = JsonIdentityDelta.read(detachedManifest(revision), revision);
+      requireSameKinds(delta);
       installRevision(delta, side, Set.of(), new ImportedState(revision.commit(), definitions == null
           ? List.copyOf(indexController.getIndexes().getIndexDefs())
           : definitions));
@@ -4767,6 +4768,15 @@ final class JsonNodeTrxImpl extends
 
   /** What a revision from outside the store says beside its nodes, paths and node histories. */
   private record ImportedState(ImportedCommit commit, List<IndexDef> definitions) {
+  }
+
+  /** No operation gives a node another kind, so a comparison of revisions does not expect it. */
+  private void requireSameKinds(final JsonIdentityDelta delta) {
+    for (final var target : delta.puts().values()) {
+      if (moveTo(target.key()) && getKind() != target.kind()) {
+        throw new IllegalStateException("Node " + target.key() + " is of another kind than before");
+      }
+    }
   }
 
   /** The epoch of a revision from outside the store: its own revision numbers stay. */
@@ -4783,56 +4793,51 @@ final class JsonNodeTrxImpl extends
    * checked, and the path statistics and indexes are built, from the stored nodes.
    */
   private void loadRevision(final JsonRevisionStream revision) {
-    try {
-      suppressUpdateDiffs = true;
-      final var controller = (JsonIndexController) indexController;
-      final List<IndexDef> stated = revision.definitions();
-      final List<IndexDef> definitions = stated == null
-          ? List.copyOf(controller.getIndexes().getIndexDefs())
-          : stated;
-      final Set<IndexDef> missing = controller.dropForImport(definitions, true, this);
-      final var side = new JsonDetachedSideState(revision, storageEngineWriter);
-      importPaths(side);
-      final JsonReplayManifest manifest = detachedManifest(revision);
-      storageEngineWriter.getActualRevisionRootPage().setMaxNodeKeyInDocumentIndex(revision.maxNodeKey());
-      long nodes = 1;
-      while (revision.nextNode()) {
-        final JsonReplayRecord record = revision.node();
-        if (record == null || record.key() > revision.maxNodeKey()) {
-          throw new IllegalStateException("Node " + revision.key() + " does not exist");
-        }
-        requirePath(record);
-        final String name = record.name();
-        if (name != null) {
-          storageEngineWriter.getNamePage(storageEngineWriter.getActualRevisionRootPage())
-                             .importJsonName(record.nameKey(), name, storageEngineWriter);
-        }
-        final StructNode node = JsonReplayNodeFactory.stage(record, manifest, hashFunction);
-        JsonReplayNodeFactory.link(node, record);
-        storageEngineWriter.persistRecord(node, IndexType.DOCUMENT, -1);
-        if (record.key() != 0) {
-          nodes++;
-        }
-        bulkAccountMutations(1);
+    suppressUpdateDiffs = true;
+    final var controller = (JsonIndexController) indexController;
+    final List<IndexDef> stated = revision.definitions();
+    final List<IndexDef> definitions = stated == null
+        ? List.copyOf(controller.getIndexes().getIndexDefs())
+        : stated;
+    final Set<IndexDef> missing = controller.dropForImport(definitions, true, this);
+    final var side = new JsonDetachedSideState(revision, storageEngineWriter);
+    importPaths(side);
+    final JsonReplayManifest manifest = detachedManifest(revision);
+    storageEngineWriter.getActualRevisionRootPage().setMaxNodeKeyInDocumentIndex(revision.maxNodeKey());
+    long nodes = 1;
+    while (revision.nextNode()) {
+      final JsonReplayRecord record = revision.node();
+      if (record == null || record.key() > revision.maxNodeKey()) {
+        throw new IllegalStateException("Node " + revision.key() + " does not exist");
       }
-      while (revision.nextHistory()) {
-        JsonDetachedSideState.importHistoryEntry(storageEngineWriter, revision);
-        bulkAccountMutations(1);
+      requirePath(record);
+      final String name = record.name();
+      if (name != null) {
+        storageEngineWriter.getNamePage(storageEngineWriter.getActualRevisionRootPage())
+                           .importJsonName(record.nameKey(), name, storageEngineWriter);
       }
-      final boolean statistics = pathSummaryWriter != null && pathSummaryWriter.isPathStatisticsEnabled();
-      JsonImportedTree.check(this, nodes, () -> {
-        if (statistics) {
-          transferPathStatForRecord(nodeReadOnlyTrx.getNode(), true);
-        }
-      });
-      moveToDocumentRoot();
-      controller.buildForImport(missing, definitions, this);
-      moveToDocumentRoot();
-      commitImported(revision.commit());
-    } catch (final RuntimeException | Error failure) {
-      rollbackImport(revision.revision(), failure);
-      throw failure;
+      final StructNode node = JsonReplayNodeFactory.stage(record, manifest, hashFunction);
+      JsonReplayNodeFactory.link(node, record);
+      storageEngineWriter.persistRecord(node, IndexType.DOCUMENT, -1);
+      if (record.key() != 0) {
+        nodes++;
+      }
+      bulkAccountMutations(1);
     }
+    while (revision.nextHistory()) {
+      JsonDetachedSideState.importHistoryEntry(storageEngineWriter, revision);
+      bulkAccountMutations(1);
+    }
+    final boolean statistics = pathSummaryWriter != null && pathSummaryWriter.isPathStatisticsEnabled();
+    JsonImportedTree.check(this, nodes, () -> {
+      if (statistics) {
+        transferPathStatForRecord(nodeReadOnlyTrx.getNode(), true);
+      }
+    });
+    moveToDocumentRoot();
+    controller.buildForImport(missing, definitions, this);
+    moveToDocumentRoot();
+    commitImported(revision.commit());
   }
 
   private JsonReplayPaths.Changes importPaths(final JsonReplaySideState side) {
@@ -4848,20 +4853,6 @@ final class JsonNodeTrxImpl extends
         && (pathSummaryWriter == null || !pathSummaryWriter.getPathSummary().moveTo(record.pathKey()))) {
       throw new IllegalStateException(
           "Node " + record.key() + " names path " + record.pathKey() + ", which does not exist");
-    }
-  }
-
-  // Object identity tells whether a cleanup failure is the failure it would be added to.
-  @SuppressWarnings("ReferenceEquality")
-  private void rollbackImport(final int revision, final Throwable failure) {
-    if (resourceSession.getMostRecentRevisionNumber() < revision) {
-      try {
-        rollback();
-      } catch (final RuntimeException | Error cleanupFailure) {
-        if (cleanupFailure != failure) {
-          failure.addSuppressed(cleanupFailure);
-        }
-      }
     }
   }
 
@@ -5101,9 +5092,6 @@ final class JsonNodeTrxImpl extends
 
   /** Whether the node under the cursor counts like the record that replaces it. */
   private boolean holdsValueOf(final JsonReplayRecord target, final JsonIdentityDelta delta) {
-    if (getKind() != target.kind()) {
-      return false;
-    }
     final boolean sameValue = switch (target.kind()) {
       case STRING_VALUE, OBJECT_NAMED_STRING -> getValue().equals(target.stringValue());
       case NUMBER_VALUE, OBJECT_NAMED_NUMBER -> getNumberValue().equals(target.numberValue());

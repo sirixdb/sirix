@@ -212,7 +212,7 @@ final class RevisionLines implements JsonRevisionStream {
       lines.beginArray();
       while (lines.element()) {
         final long value = lines.integer();
-        if (value < 0 || value > revision) {
+        if (value < 1 || value > revision) {
           throw lines.refuse("The history names revision " + value, null);
         }
         added.add((int) value);

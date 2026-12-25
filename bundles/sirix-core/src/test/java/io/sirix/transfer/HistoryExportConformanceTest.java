@@ -5,6 +5,7 @@ import io.sirix.access.DatabaseType;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.AbstractResourceSession;
+import io.sirix.access.trx.node.json.InternalJsonNodeTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.exception.SirixUsageException;
@@ -20,7 +21,9 @@ import io.sirix.utils.CommitTimestamps;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.FilterOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
@@ -207,18 +210,23 @@ class HistoryExportConformanceTest {
 
   @Test
   void aVectorIndexInAnyRevisionIsRefused() throws IOException {
-    final Path source = write(directory.resolve("source"), settings(), insert("[1]"), (writer, _) -> {
+    final TransferTestSupport.Edit vectors = (writer, _) -> {
       final IndexDef vector = IndexDefs.createVectorIdxDef(4, "L2", Set.of(), 1, IndexDef.DbType.JSON);
       final var index = new JsonVectorIndexImpl();
       index.createIndex(writer.getStorageEngineWriter(), vector, DatabaseType.JSON);
       index.insertVector(writer.getStorageEngineWriter(), vector, 2, new float[] {1, 0, 0, 0});
-    }, (writer, _) -> writer.revertTo(1));
-    try (var database = Databases.openJsonDatabase(source)) {
-      final var out = new ByteArrayOutputStream();
-      final var refusal = assertThrows(SirixUsageException.class, () -> new HistoryExport(database).write(out));
-      assertTrue(message(refusal).contains(RESOURCE) && message(refusal).contains("vector index")
-          && message(refusal).contains("revision 2"), message(refusal));
-      assertEquals(0, out.size());
+    };
+    final Path newest = write(directory.resolve("newest"), settings(), insert("[1]"), vectors);
+    final Path middle =
+        write(directory.resolve("middle"), settings(), insert("[1]"), vectors, (writer, _) -> writer.revertTo(1));
+    for (final Path source : List.of(newest, middle)) {
+      try (var database = Databases.openJsonDatabase(source)) {
+        final var out = new ByteArrayOutputStream();
+        final var refusal = assertThrows(SirixUsageException.class, () -> new HistoryExport(database).write(out));
+        assertTrue(message(refusal).contains(RESOURCE) && message(refusal).contains("vector index")
+            && message(refusal).contains("revision 2"), message(refusal));
+        assertEquals(0, out.size());
+      }
     }
   }
 
@@ -306,5 +314,52 @@ class HistoryExportConformanceTest {
       }
     }
     return digests;
+  }
+
+  @Test
+  void theStreamHasTheWholeExportWhenItReturnsAndGetsItInLargePieces() throws IOException {
+    final Path source =
+        write(directory.resolve("source"), settings(), insert("[" + "12345,".repeat(20_000) + "0]"), APPEND);
+    final var target = new ByteArrayOutputStream();
+    final var pieces = new int[1];
+    final var counting = new FilterOutputStream(target) {
+      @Override
+      public void write(final byte[] bytes, final int offset, final int length) throws IOException {
+        pieces[0]++;
+        out.write(bytes, offset, length);
+      }
+    };
+    try (var database = Databases.openJsonDatabase(source)) {
+      new HistoryExport(database).write(new BufferedOutputStream(counting, 1 << 20));
+    }
+    assertArrayEquals(export(source), target.toByteArray());
+
+    pieces[0] = 0;
+    target.reset();
+    try (var database = Databases.openJsonDatabase(source)) {
+      new HistoryExport(database).write(counting);
+    }
+    final long checks = lines(target.toByteArray()).stream().filter(line -> line.startsWith("{\"check\"")).count();
+    assertTrue(pieces[0] <= checks + 2 + target.size() / 8192, pieces[0] + " writes for " + target.size() + " bytes");
+  }
+
+  /**
+   * JSON text cannot hold such bytes, and an export that wrote something else would lose them
+   * silently.
+   */
+  @Test
+  void aStringThatIsNoUtf8IsRefused() throws IOException {
+    for (final byte[] bytes : List.of(new byte[] {(byte) 0xC3, '('}, new byte[] {'a', (byte) 0xC3, '('})) {
+      final Path source = write(directory.resolve("source-" + bytes.length), settings(), insert("[]"), (writer, _) -> {
+        writer.moveTo(1);
+        ((InternalJsonNodeTrx) writer).insertStringValueAsFirstChild(bytes);
+      });
+      final var out = new ByteArrayOutputStream();
+      try (var database = Databases.openJsonDatabase(source)) {
+        final var refusal = assertThrows(IllegalStateException.class, () -> new HistoryExport(database).write(out));
+        assertEquals("The string of node 2 in revision 2 is no UTF-8", message(refusal));
+      }
+      assertFalse(lines(out.toByteArray()).stream().anyMatch(line -> line.startsWith("{\"end\"")));
+    }
   }
 }

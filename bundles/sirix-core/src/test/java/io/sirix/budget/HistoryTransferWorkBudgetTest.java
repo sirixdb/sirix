@@ -22,8 +22,13 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 
 import static io.sirix.budget.EngineWorkCounters.REPLAY;
 import static io.sirix.budget.EngineWorkCounters.REPLAY_FALLBACK_PAGES;
@@ -199,5 +204,36 @@ final class HistoryTransferWorkBudgetTest {
     exportWork(write(elements, 0, VersioningType.SLIDING_SNAPSHOT), one);
     // Measured: 1,348,272 bytes, against 14,752,628 for eleven copies.
     assertTrue(export.size() < one.size() * 1.1, "changes: " + export.size() + ", first: " + one.size());
+  }
+
+  /** The tracker of open revisions has a slot for every open reader of the process. */
+  @Test
+  void anExportHoldsTwoRevisionsOpenAtMost() throws IOException {
+    final Path source = write(100, CHANGES, VersioningType.SLIDING_SNAPSHOT);
+    final var tracker = Databases.getGlobalEpochTracker();
+    final List<Integer> lags = new ArrayList<>();
+    final var sampling = new OutputStream() {
+      private int revision;
+
+      @Override
+      public void write(final int value) {
+        throw new AssertionError("an export writes whole buffers");
+      }
+
+      @Override
+      public void write(final byte[] bytes, final int offset, final int length) {
+        for (final String line : new String(bytes, offset, length, StandardCharsets.UTF_8).split("\n")) {
+          if (line.startsWith("{\"revision\":")) {
+            revision = Integer.parseInt(line.substring(12, line.indexOf(',')));
+          }
+        }
+        lags.add(revision - tracker.minActiveRevision());
+      }
+    };
+    try (var database = Databases.openJsonDatabase(source)) {
+      new HistoryExport(database).write(sampling);
+    }
+    assertTrue(lags.size() > CHANGES, "test setup: every revision is handed over at its check, not " + lags.size());
+    assertTrue(lags.stream().mapToInt(Integer::intValue).max().orElseThrow() <= 1, lags.toString());
   }
 }

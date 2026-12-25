@@ -93,6 +93,11 @@ class TransferredIndexesConformanceTest {
         List.of(Type.LON, Type.LON, Type.STR, Type.STR, Type.STR), id, IndexDef.DbType.JSON);
   }
 
+  private static IndexDef projection(final int id, final io.brackit.query.util.path.Path<QNm> field, final Type type) {
+    return IndexDefs.createProjectionIdxDef(parse("/[]", PathParser.Type.JSON), List.of(field), List.of(type), id,
+        IndexDef.DbType.JSON);
+  }
+
   private static IndexDef validTime() {
     return IndexDefs.createValidTimeIdxDef(Set.of(field("lo"), field("hi")), 0, IndexDef.DbType.JSON);
   }
@@ -180,13 +185,51 @@ class TransferredIndexesConformanceTest {
     }
   }
 
+  /**
+   * A numeric index says whether it holds every value of its fields. It says so of all that its
+   * transactions met, also of values that were gone before the commit.
+   */
+  @Test
+  void aNumericIndexIsAsCompleteInTheCopyAsInItsSource() throws IOException {
+    final IndexDef numbers = IndexDefs.createCASIdxDef(false, Type.LON, Set.of(field("n")), 0, IndexDef.DbType.JSON);
+    for (final String value : List.of("1.5", "\"text\"")) {
+      final TransferTestSupport.Edit add = (writer, _) -> {
+        writer.moveTo(1);
+        writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"n\":" + value + "}"),
+            JsonNodeTrx.Commit.NO);
+      };
+      final TransferTestSupport.Edit remove = (writer, _) -> {
+        writer.moveTo(1);
+        writer.moveToFirstChild();
+        writer.remove();
+      };
+      final Path source = write(directory.resolve("source-" + value.length()), records(), insert(RECORDS),
+          create(numbers), add, remove, (writer, _) -> writer.revertTo(2), both(add, remove), MORE);
+      try (var database = Databases.openJsonDatabase(source); var session = database.beginResourceSession(RESOURCE)) {
+        final var complete = new ArrayList<Boolean>();
+        for (int revision = 2; revision <= 7; revision++) {
+          complete.add(session.getRtxIndexController(revision)
+                              .getIndexes()
+                              .getIndexDef(0, IndexType.CAS)
+                              .hasCompleteNumericCoverage());
+        }
+        assertEquals(List.of(true, false, false, true, false, false), complete, "test setup for " + value);
+      }
+      assertTransferred(source);
+      TransferTestSupport.delete(directory.resolve("copy"));
+    }
+  }
+
   @Test
   void anIdFreedByARevertIsUsedForAnotherDefinition() throws IOException {
     for (final List<IndexDef> pair : List.of(
         List.of(IndexDefs.createPathIdxDef(Set.of(field("n")), 0, IndexDef.DbType.JSON),
             IndexDefs.createPathIdxDef(Set.of(field("t")), 0, IndexDef.DbType.JSON)),
         List.of(IndexDefs.createCASIdxDef(false, Type.LON, Set.of(field("n")), 0, IndexDef.DbType.JSON),
-            IndexDefs.createCASIdxDef(false, Type.STR, Set.of(field("t")), 0, IndexDef.DbType.JSON)))) {
+            IndexDefs.createCASIdxDef(false, Type.STR, Set.of(field("t")), 0, IndexDef.DbType.JSON)),
+        List.of(IndexDefs.createSelectiveNameIdxDef(Set.of(new QNm("n")), 0, IndexDef.DbType.JSON),
+            IndexDefs.createSelectiveNameIdxDef(Set.of(new QNm("t")), 0, IndexDef.DbType.JSON)),
+        List.of(projection(0), projection(0, field("t"), Type.STR)), List.of(validTime(), validTime()))) {
       assertTransferred(write(directory.resolve("source-" + pair.getFirst().getType()), records(), insert(RECORDS),
           create(pair.getFirst()), MORE, (writer, _) -> writer.revertTo(1), create(pair.getLast()), MORE, CHANGE));
       TransferTestSupport.delete(directory.resolve("copy"));

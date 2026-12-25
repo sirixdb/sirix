@@ -35,14 +35,10 @@ public final class JsonDetachedSideState implements JsonReplaySideState {
   /** The changed classes by key; {@code null} for a removed one. */
   private final Long2ObjectOpenHashMap<@Nullable JsonReplayPathRecord> paths = new Long2ObjectOpenHashMap<>();
 
-  private final LongSet logicalRoots = new LongOpenHashSet();
-
   private final boolean withPathSummary;
 
   /**
-   * Reads the path changes of the revision and compares their names with those of the revision
-   * before. That has to happen before a node is written: a name that takes the place of another one
-   * with the same hash takes its key in the dictionary too.
+   * Reads the path changes of the revision.
    *
    * @param revision the revision, before its first change was read
    * @param target the importing writer, before its first change
@@ -51,12 +47,7 @@ public final class JsonDetachedSideState implements JsonReplaySideState {
     this.revision = requireNonNull(revision);
     withPathSummary = target.getResourceSession().getResourceConfig().withPathSummary;
     while (revision.nextPath()) {
-      final long key = revision.key();
-      final JsonReplayPathRecord path = revision.path();
-      paths.put(key, path);
-      if (withPathSummary && key != 0 && (path == null || changesNamespace(target, path, existingPath(target, key)))) {
-        logicalRoots.add(key);
-      }
+      paths.put(revision.key(), revision.path());
     }
     if (!withPathSummary && !paths.isEmpty()) {
       throw new IllegalStateException("The resource keeps no path summary, but the revision changes one");
@@ -97,7 +88,11 @@ public final class JsonDetachedSideState implements JsonReplaySideState {
       target.getPathSummaryPage(target.getActualRevisionRootPage()).setMaxNodeKey(0, revision.maxPathKey());
       requireTree(target, changed, replaced);
     }
-    return new JsonReplayPaths.Changes(changed, logicalRoots);
+    // A changed class can have another name or place, or only other counts. Each one is taken for the
+    // former: the indexes look their paths up once more for the revision, and no class is read twice.
+    final LongSet classes = new LongOpenHashSet(paths.keySet());
+    classes.remove(0);
+    return new JsonReplayPaths.Changes(changed, classes);
   }
 
   /**
@@ -187,12 +182,6 @@ public final class JsonDetachedSideState implements JsonReplaySideState {
       }
     }
     return node;
-  }
-
-  private static boolean changesNamespace(final StorageEngineWriter target, final JsonReplayPathRecord path,
-      final @Nullable PathNode old) {
-    return old == null || old.getParentKey() != path.parent() || old.getPathKind() != path.kind()
-        || old.getLevel() != path.level() || !JsonReplayPaths.name(target, old).getLocalName().equals(path.name());
   }
 
   @Override

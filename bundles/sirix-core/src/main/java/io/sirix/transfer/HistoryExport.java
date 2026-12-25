@@ -161,27 +161,25 @@ public final class HistoryExport {
         }
       } catch (final SirixRevisionPrunedException pruned) {
         throw new SirixUsageException("Resource " + name + " has no complete history: the oldest revision after the "
-            + "pruned ones is " + oldestAfter(session, revision, newest));
+            + "pruned ones is " + oldestAfter(session, revision));
       }
     }
   }
 
-  /** A vector index has a tree and no entry in the catalogue of definitions. */
+  /** A vector index has a page and no entry in the catalogue of definitions. */
   private static boolean hasVectorIndex(final StorageEngineReader reader) {
-    final var root = reader.getActualRevisionRootPage();
-    return root.getVectorPageReference().getKey() != Constants.NULL_ID_LONG
-        && reader.getVectorPage(root).getMaxNodeKeySize() > 0;
+    return reader.getActualRevisionRootPage().getVectorPageReference().getKey() != Constants.NULL_ID_LONG;
   }
 
-  private static int oldestAfter(final JsonResourceSession session, final int pruned, final int newest) {
-    for (int revision = pruned + 1; revision < newest; revision++) {
+  /** The newest revision is never pruned, so there is one. */
+  private static int oldestAfter(final JsonResourceSession session, final int pruned) {
+    for (int revision = pruned + 1;; revision++) {
       try (var _ = session.beginNodeReadOnlyTrx(revision)) {
         return revision;
       } catch (final SirixRevisionPrunedException alsoPruned) {
         // Look at the next one.
       }
     }
-    return newest;
   }
 
   private static List<IndexDef> definitions(final JsonResourceSession session, final int revision) {

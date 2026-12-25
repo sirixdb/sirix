@@ -121,6 +121,8 @@ final class SameAnswers {
     final var copyStorage = copy.getStorageEngineReader();
     assertEquals(sourceStorage.getActualRevisionRootPage().getLastRevertRevision(),
         copyStorage.getActualRevisionRootPage().getLastRevertRevision());
+    assertEquals(sourceStorage.getActualRevisionRootPage().getMaxNodeKeyInRecordToRevisionsIndex(),
+        copyStorage.getActualRevisionRootPage().getMaxNodeKeyInRecordToRevisionsIndex());
     source.moveToDocumentRoot();
     copy.moveToDocumentRoot();
     final var expected = new DescendantAxis(source, IncludeSelf.YES);
@@ -283,6 +285,7 @@ final class SameAnswers {
           definition.getType() + " " + definition.getID() + " in revision " + source.getRevisionNumber();
       assertTrue(copied != null, what);
       assertEquals(definition.hasCompleteNumericCoverage(), copied.hasCompleteNumericCoverage(), what);
+      assertEquals(definition.hasNumericValuesOnly(), copied.hasNumericValuesOnly(), what);
       assertEquals(entries(source, definition), entries(copy, copied), what);
     }
     assertEquals(expected.getIndexes().getIndexDefs().size(), actual.getIndexes().getIndexDefs().size());

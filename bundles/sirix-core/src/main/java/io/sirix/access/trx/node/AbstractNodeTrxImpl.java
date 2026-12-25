@@ -738,9 +738,6 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   @Override
   public final void commitImported(final ImportedCommit commit) {
     requireNonNull(commit);
-    resourceSession.assertNotInCommitCallback();
-    nodeReadOnlyTrx.assertNotClosed();
-    assertNotRollbackOnly();
     if (commit.reverted()) {
       storageEngineWriter.getActualRevisionRootPage().markRevertPublished();
     }

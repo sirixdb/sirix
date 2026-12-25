@@ -16,6 +16,8 @@ import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.RegionCompressionType;
 import io.sirix.settings.StringCompressionType;
 import io.sirix.settings.VersioningType;
+import io.sirix.access.trx.node.json.InternalJsonNodeTrx;
+import io.sirix.service.json.replay.JsonRevisionStream;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -23,6 +25,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -340,7 +343,8 @@ class HistoryImportConformanceTest {
     final Path target = directory.resolve("target");
     Databases.createJsonDatabase(new DatabaseConfiguration(target));
     try (var database = Databases.openJsonDatabase(target)) {
-      new HistoryImport(new ByteArrayInputStream(export)).into(database);
+      assertEquals(List.of(new TransferredResource(RESOURCE, 1)),
+          new HistoryImport(new ByteArrayInputStream(export)).into(database));
       try (JsonResourceSession session = database.beginResourceSession(RESOURCE)) {
         assertEquals("[1]", SameAnswers.text(session, 1, false));
       }
@@ -357,5 +361,26 @@ class HistoryImportConformanceTest {
       new HistoryExport(opened).resource(resource).write(out);
     }
     return out.toByteArray();
+  }
+
+  /**
+   * An import that found changes of somebody else in its transaction would commit them as its own.
+   */
+  @Test
+  void aRevisionIsNotImportedIntoATransactionWithChanges() throws IOException {
+    final Path target = write(directory.resolve("target"), settings(), insert("[1]"));
+    final var revision = (JsonRevisionStream) Proxy.newProxyInstance(getClass().getClassLoader(),
+        new Class<?>[] {JsonRevisionStream.class}, (_, method, _) -> {
+          throw new AssertionError("the revision is not read: " + method.getName());
+        });
+    try (var database = Databases.openJsonDatabase(target);
+        var session = database.beginResourceSession(RESOURCE);
+        var writer = session.beginNodeTrx()) {
+      writer.moveTo(1);
+      writer.insertNumberValueAsFirstChild(0);
+      assertThrows(IllegalStateException.class, () -> ((InternalJsonNodeTrx) writer).importRevision(revision));
+      writer.commit();
+      assertEquals("[0,1]", SameAnswers.text(session, 2, false));
+    }
   }
 }
