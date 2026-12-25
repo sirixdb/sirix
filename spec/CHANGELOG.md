@@ -2,6 +2,15 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [QRY-903](QRY-query-execution.md#qry-903--both-routes-give-the-same-answer) to
+  [QRY-907](QRY-query-execution.md#qry-907--when-a-page-falls-back-to-its-records). `sum`, `count`, `min`,
+  `max` and `avg` over a number field that the same query filters are answered from the page's
+  number column. They state when a page falls back to its records, that both routes give the same
+  exact answer, and what a page that falls back may cost.
+  [QRY-904](QRY-query-execution.md#qry-904--a-filter-decided-by-columns-compares-as-the-language-does)
+  states for every filter decided by columns that a comparison with an `xs:double` literal compares
+  doubles, that one with an `xs:decimal` literal is exact for integers and decimals, and when a filter
+  may be answered without reading a page.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every
@@ -11,6 +20,9 @@
   requirement-derived tests: a changed main source that CONV-205 keeps out of mutation, whether its
   bundle is outside the build or its changes are only comments and white space, selects no test.
 
+- Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope). A long method no
+  longer ends the mutation analysis of its class: the lane's agent raises the limit PIT's copy of ASM
+  has for computing stack map frames.
 - Change [QRY-801](QRY-query-execution.md#qry-801--one-resolver-answers-every-implicit-revision) and
   [QRY-804](QRY-query-execution.md#qry-804--every-reader-a-query-opens-has-one-owner), decided by the
   maintainer on 2026-12-24: a lookup that fails to open its reader closes only what it opened. It

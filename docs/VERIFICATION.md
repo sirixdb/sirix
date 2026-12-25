@@ -973,6 +973,12 @@ allocation gate and checks both cached lookup overloads against unsigned key ord
 and zero allocation for byte, short and int partial keys. The normal-width clean fork
 also runs those lookup cases, so narrower-vector coverage does not replace wider-vector coverage.
 
+The normal core task also runs `:sirix-core:numberColumnAvx2AllocationTest`, a clean C2 fork with
+`-XX:UseAVX=2`. It repeats `NumberRegionFilteredAggregateAllocationTest` with 256-bit vectors, because
+a machine with AVX-512 compiles vector operations that AVX2 machines allocate for. The flag exists on
+x86 only; elsewhere the fork repeats the machine's own width. The narrow-vector fork above runs the
+class with 128-bit vectors.
+
 The normal core task also runs `StorageEpochStoreIdentityTest`,
 `StorageEpochDifferentialTest` and `StorageEpochFsstInlineDecisionTest` in a separate JVM
 with deterministic codec selection (`sirix.codecBakeoff.probeInterval=1`). Run them alone with
@@ -1054,8 +1060,8 @@ adds one exploratory seed. The identity suite inherits the JVM hash default, so 
 # To run all exact-zero allocation forks directly, including the narrow-vector lane (CONV-306):
 # the standard core and query `test` tasks already depend on their respective forks.
 ./gradlew :sirix-core:zeroAllocationBudgetTest :sirix-core:topTierAllocationBudgetTest \
-          :sirix-core:hotLeafNarrowVectorAllocationTest :sirix-query:zeroAllocationBudgetTest \
-          :sirix-query:bitemporalLoaderAllocationTest
+          :sirix-core:hotLeafNarrowVectorAllocationTest :sirix-core:numberColumnAvx2AllocationTest \
+          :sirix-query:zeroAllocationBudgetTest :sirix-query:bitemporalLoaderAllocationTest
 ./gradlew :sirix-mcp:test --tests 'io.sirix.mcp.*WorkBudgetTest' \
                           --tests 'io.sirix.mcp.BoundedSerializationAllocationBudgetTest'
 ./gradlew :sirix-rest-api:offlineTest --tests 'io.sirix.budget.*'
