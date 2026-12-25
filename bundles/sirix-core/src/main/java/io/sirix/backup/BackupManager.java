@@ -132,6 +132,9 @@ public final class BackupManager {
   /** Name of the directory below the database directory that contains the resources. */
   private static final Path RESOURCES_DIR = DatabaseConfiguration.DatabasePaths.DATA.getFile();
 
+  /** The database settings below the database directory, without which it is not a database. */
+  private static final Path SETTINGS_FILE = DatabaseConfiguration.DatabasePaths.CONFIG_BINARY.getFile();
+
   /** Name of the database lock file ({@code .lock}). */
   private static final String LOCK_FILE_NAME =
       DatabaseConfiguration.DatabasePaths.LOCK.getFile().getFileName().toString();
@@ -217,14 +220,15 @@ public final class BackupManager {
       }
 
       // Open the database FIRST: opening may mint or re-key the persisted database id (and
-      // rewrite dbsetting.obj), so copying the config afterwards captures the final state.
+      // rewrite dbsetting.obj), so reading the settings afterwards captures the final state.
       try (final BackupSnapshot snapshot =
           BackupSnapshot.start(openDatabase(source, databaseType), progress, interrupted)) {
         try {
-          // Database-level files: dbsetting.obj is only ever replaced via an atomic temp-file move, so
-          // reading it concurrently is safe.
+          // Read after the start, whose resources all have their ids by now.
+          final DatabaseConfiguration settings = settingsOfCopy(source, target);
+          // Database-level files except the settings, which complete the target at the end.
           totalBytes += copyTree(source, target, rel -> rel.getName(0).toString().equals(RESOURCES_DIR.toString()),
-              BackupManager::isTransientDatabaseFile);
+              rel -> rel.equals(SETTINGS_FILE) || isTransientDatabaseFile(rel));
 
           final Path targetResources = target.resolve(RESOURCES_DIR);
           try {
@@ -243,7 +247,7 @@ public final class BackupManager {
             if (derived != null) {
               copyPinned(derived, targetResources);
               final ResourceSummary derivedSummary =
-                  verifyDerivedResource(targetResources.resolve(derived.name()), pinned.revision());
+                  verifyDerivedResource(targetResources.resolve(derived.name()), settings, pinned.revision());
               derivedSummaries.add(derivedSummary);
               totalBytes += derivedSummary.bytesCopied();
             }
@@ -251,7 +255,8 @@ public final class BackupManager {
           notBackedUp.addAll(snapshot.notBackedUp());
           // Each resource copy synced its own entries; their names in resources/ need this barrier.
           DurableFiles.syncDirectory(targetResources);
-          totalBytes += reconcileResourceIds(target);
+          progress.completing();
+          totalBytes += publishSettings(settings, target);
         } finally {
           interrupted[0] |= Thread.interrupted();
         }
@@ -278,20 +283,31 @@ public final class BackupManager {
     }
   }
 
-  private static long reconcileResourceIds(final Path target) {
-    final DatabaseConfiguration config = DatabaseConfiguration.deserialize(target);
-    long nextId = config.getMaxResourceID();
+  /** The settings of the backed-up database for its copy in {@code target}. */
+  private static DatabaseConfiguration settingsOfCopy(final Path source, final Path target) {
+    final DatabaseConfiguration settings = DatabaseConfiguration.deserialize(source);
+    return new DatabaseConfiguration(target).setMaximumResourceID(settings.getMaxResourceID())
+                                            .setDatabaseId(settings.getDatabaseId())
+                                            .setDatabaseType(settings.getDatabaseType())
+                                            .setMaxSegmentAllocationSize(settings.getMaxSegmentAllocationSize());
+  }
+
+  /**
+   * Writes {@code settings}, with an id counter above every copied resource, into {@code target}.
+   * They are the last file of a backup (TXN-614): until they appear, in one step, the target is not a
+   * database.
+   */
+  private static long publishSettings(final DatabaseConfiguration settings, final Path target) {
+    long nextId = settings.getMaxResourceID();
     try (final DirectoryStream<Path> resources = Files.newDirectoryStream(target.resolve(RESOURCES_DIR))) {
       for (final Path resource : resources) {
         if (Files.isDirectory(resource)) {
-          nextId = Math.max(nextId, Math.addExact(ResourceConfiguration.deserialize(resource).getID(), 1L));
+          final long id = ResourceConfiguration.deserializeForTool(resource, settings).getID();
+          nextId = Math.max(nextId, Math.addExact(id, 1L));
         }
       }
-      final Path settings = target.resolve(DatabaseConfiguration.DatabasePaths.CONFIG_BINARY.getFile());
-      final long previousSize = Files.size(settings);
-      config.setMaximumResourceID(nextId);
-      DatabaseConfiguration.serialize(config);
-      return Files.size(settings) - previousSize;
+      DatabaseConfiguration.serialize(settings.setMaximumResourceID(nextId));
+      return Files.size(target.resolve(SETTINGS_FILE));
     } catch (final IOException failure) {
       throw new SirixIOException("Could not reserve copied resource IDs in " + target + ".", failure);
     }
@@ -361,8 +377,14 @@ public final class BackupManager {
    * @throws SirixIOException if copying, incarnation-id publication or verification fails
    */
   public static BackupSummary restoreDatabase(final Path backupDir, final Path targetDir) {
+    return restoreDatabase(backupDir, targetDir, BackupProgress.NONE);
+  }
+
+  /** {@link #restoreDatabase(Path, Path)}, reporting its steps to {@code progress}. */
+  static BackupSummary restoreDatabase(final Path backupDir, final Path targetDir, final BackupProgress progress) {
     requireNonNull(backupDir);
     requireNonNull(targetDir);
+    requireNonNull(progress);
 
     final Path source = backupDir.toAbsolutePath().normalize();
     final Path target = targetDir.toAbsolutePath().normalize();
@@ -395,12 +417,17 @@ public final class BackupManager {
       // A backup is cold — no locking needed; copy everything (minus transients, defensively). A cold
       // copy of a database may hold the leftovers of IN_MEMORY resources: a restore never creates
       // those (TXN-615 clause 10).
-      final long totalBytes = copyTree(source, target, rel -> isInMemoryResourceDirectory(source, rel),
-          rel -> isTransientDatabaseFile(rel) || isTransientResourceFile(relativeToResource(rel)));
+      long totalBytes =
+          copyTree(source, target, rel -> isInMemoryResourceDirectory(source, rel), rel -> rel.equals(SETTINGS_FILE)
+              || isTransientDatabaseFile(rel) || isTransientResourceFile(relativeToResource(rel)));
 
       // FMT-209 / TXN-613/614: every restored resource is a new incarnation. Draw its id before the
       // verification pass below first exposes it; copied history and derived state stay as copied.
       drawRestoredIncarnationIds(target);
+
+      // TXN-614: the settings make the target a database, so they enter it last.
+      progress.completing();
+      totalBytes += copyTree(source, target, rel -> !rel.equals(SETTINGS_FILE), rel -> false);
 
       // Verify derived stores without installing their owners first: opening a source session
       // could rebuild a damaged sibling and hide the corruption this pass must report.
@@ -461,6 +488,7 @@ public final class BackupManager {
           + "the restore has been rolled back: " + failure.getMessage(), failure);
     }
     try (final Database<?> database = openDatabase(target, databaseType)) {
+      final DatabaseConfiguration settings = DatabaseConfiguration.deserializeForTool(target);
       final List<Path> resourcePaths = database.listResources();
       for (final Path resourcePath : resourcePaths) {
         if (!Files.isDirectory(resourcePath)) {
@@ -472,7 +500,7 @@ public final class BackupManager {
           final int sourceHead =
               InterruptedFirstCommitRecovery.probeUberPage(ResourceConfiguration.deserialize(resourcePath))
                                             .getRevisionNumber();
-          derivedSummaries.add(verifyDerivedResource(derivedPath, sourceHead));
+          derivedSummaries.add(verifyDerivedResource(derivedPath, settings, sourceHead));
         }
       }
       for (final Path resourcePath : resourcePaths) {
@@ -497,7 +525,8 @@ public final class BackupManager {
    * committed root and durable frontier/mappings have been checked. The isolated tool reader also
    * prevents a previous copy at this path from supplying cached revision metadata.
    */
-  private static ResourceSummary verifyDerivedResource(final Path derivedPath, final int sourceHead) {
+  private static ResourceSummary verifyDerivedResource(final Path derivedPath, final DatabaseConfiguration settings,
+      final int sourceHead) {
     final String derivedName = derivedPath.getFileName().toString();
     try {
       if (ResourceConfiguration.ResourcePaths.compareStructure(derivedPath) != 0) {
@@ -505,7 +534,7 @@ public final class BackupManager {
       }
       // A verification open observes only this path's on-disk bytes and leaves no process-wide state
       // behind.
-      final ResourceConfiguration config = ResourceConfiguration.deserializeForTool(derivedPath);
+      final ResourceConfiguration config = ResourceConfiguration.deserializeForTool(derivedPath, settings);
       final InterruptedFirstCommitRecovery.ReaderAndUberPage opened =
           InterruptedFirstCommitRecovery.openReaderForTool(config);
       try (final Reader disk = opened.reader();

@@ -98,8 +98,10 @@ final class BackupStartSnapshotPropertyTest {
         for (final Step step : history) {
           run.apply(step);
         }
-      } finally {
         run.finishAll();
+      } catch (final Exception | Error failure) {
+        threads.shutdownNow(); // a backup waiting for its next step would keep this from ending
+        throw failure;
       }
       run.verify();
     } finally {

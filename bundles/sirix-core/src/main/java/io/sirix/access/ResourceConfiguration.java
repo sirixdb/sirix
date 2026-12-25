@@ -81,6 +81,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 import static io.sirix.utils.Preconditions.checkArgument;
 import static java.util.Objects.requireNonNull;
@@ -1137,14 +1138,30 @@ public final class ResourceConfiguration {
    * @throws UnsupportedFormatVersionException if the persisted binary encoding is not supported
    */
   public static ResourceConfiguration deserialize(final Path file) throws SirixIOException {
-    return deserialize(file, false);
+    return deserialize(file, () -> DatabaseConfiguration.deserialize(databaseOf(file)));
   }
 
   public static ResourceConfiguration deserializeForTool(final Path file) {
-    return deserialize(file, true);
+    return deserialize(file, () -> DatabaseConfiguration.deserializeForTool(databaseOf(file)));
   }
 
-  private static ResourceConfiguration deserialize(final Path file, final boolean forTool) {
+  /**
+   * As {@link #deserializeForTool(Path)}, for a resource whose database has no settings file yet: a
+   * backup writes it last (TXN-614).
+   *
+   * @param file where the resource lies in
+   * @param database the settings its database is going to have
+   */
+  public static ResourceConfiguration deserializeForTool(final Path file, final DatabaseConfiguration database) {
+    requireNonNull(database);
+    return deserialize(file, () -> database);
+  }
+
+  private static Path databaseOf(final Path resource) {
+    return resource.getParent().getParent();
+  }
+
+  private static ResourceConfiguration deserialize(final Path file, final Supplier<DatabaseConfiguration> database) {
     final Path configFile = file.resolve(ResourcePaths.CONFIG_BINARY.getPath());
     try (final FileReader fileReader = new FileReader(configFile.toFile());
         final JsonReader jsonReader = new JsonReader(fileReader)) {
@@ -1356,10 +1373,7 @@ public final class ResourceConfiguration {
       requireResourceIdentity(resourceUuid, configFile);
 
       // Deserialize database config.
-      final Path database = file.getParent().getParent();
-      final DatabaseConfiguration dbConfig = forTool
-          ? DatabaseConfiguration.deserializeForTool(database)
-          : DatabaseConfiguration.deserialize(database);
+      final DatabaseConfiguration dbConfig = database.get();
 
       // Builder.
       final ResourceConfiguration.Builder builder = ResourceConfiguration.newBuilder(file.getFileName().toString());

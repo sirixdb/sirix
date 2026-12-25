@@ -26,4 +26,9 @@ interface BackupProgress {
   default void copying(final String resourceName) {
     // Nothing to report by default.
   }
+
+  /** The target of a backup or restore holds everything except the database settings. */
+  default void completing() {
+    // Nothing to report by default.
+  }
 }

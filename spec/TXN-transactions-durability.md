@@ -733,6 +733,11 @@ At backup start, subject to TXN-615 clause 10, backup MUST pin the set of resour
 6. **Not covered.** Another process: it cannot open the database while its owner runs (TXN-101), and
    files it changes behind the owner's back are outside this guarantee, as are cold file copies. A
    crash ends the backup and its pins, which are never persisted.
+7. **Unfinished target.** A backup or restore whose process ends before it returns cannot clean up.
+   Its target MUST NOT pass for a database, because resources could be missing from it without a
+   sign: the database settings, without which a directory is refused as a database, enter the target
+   last, once everything else in it is durable, with the final resource-id counter and, for a
+   restore, after every resource has its fresh incarnation id (FMT-209).
 
 ### TXN-615 — In-memory state lives with the open database
 

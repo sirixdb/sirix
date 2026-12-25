@@ -53,6 +53,7 @@ import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -924,6 +925,53 @@ final class BackupStartSnapshotConformanceTest {
         assertEquals(atStart, copy.contents());
         assertEquals(derivedHead, derivedHead(copy, "records"), "the restored derived store is current, not rebuilt");
       }
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Model.class)
+  @DisplayName("TXN-614: what a killed backup or restore leaves behind is refused as a database")
+  void anUnfinishedTargetIsNotADatabase(final Model model) {
+    final Path restored = tempDir.resolve("restored");
+    try (final BackupTestStore store = twoResources(model)) {
+      final List<String> steps = new ArrayList<>();
+      final BackupProgress killed = new BackupProgress() {
+        @Override
+        public void copying(final String resourceName) {
+          requireRefused(backupDir(), resourceName);
+        }
+
+        @Override
+        public void completing() {
+          requireRefused(Files.exists(restored)
+              ? restored
+              : backupDir(), "completing");
+        }
+
+        /** What is on disk now is what a process killed at this step leaves. */
+        private void requireRefused(final Path target, final String step) {
+          steps.add(step);
+          final Path left = tempDir.resolve("left-" + steps.size());
+          copyDirectory(target, left);
+          assertThrows(SirixUsageException.class,
+              () -> BackupManager.restoreDatabase(left, tempDir.resolve("from-" + left.getFileName())), step);
+        }
+      };
+      BackupManager.backupDatabase(store.path(), backupDir(), killed);
+      BackupManager.restoreDatabase(backupDir(), restored, killed);
+      assertEquals(List.of("completing", "completing"),
+          steps.stream().filter(step -> step.equals("completing")).toList());
+      assertEquals(4, steps.size(), "both resources and both ends were seen");
+    }
+  }
+
+  private static void copyDirectory(final Path from, final Path to) {
+    try (final Stream<Path> files = Files.walk(from)) {
+      for (final Path file : (Iterable<Path>) files::iterator) {
+        Files.copy(file, to.resolve(from.relativize(file)));
+      }
+    } catch (final IOException e) {
+      throw new UncheckedIOException(e);
     }
   }
 

@@ -27,6 +27,8 @@ sirix-cli -l /path/to/database backup /path/to/backup-dir -v
 - The target directory must not exist yet (or be empty). On failure, cleanup attempts to remove
   the partial target and recreate the empty directory if it pre-existed. Cleanup is best effort:
   if filesystem cleanup itself fails, discard any remaining partial target before retrying.
+- If the process is killed, nothing cleans up. What it leaves is refused as "not a SirixDB database
+  directory", by a restore too: `dbsetting.obj` enters the target of a backup or restore last. Delete it.
 - Works for JSON and XML databases (the type is read from `dbsetting.obj`).
 
 ### What a backup contains
