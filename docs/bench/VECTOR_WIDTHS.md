@@ -38,3 +38,20 @@ run had reported.
 - **What would refute it.** The rule stands only if the loop wins these two families repeatedly, as defined
   above, on the ARM jobs that have not reported yet. The loop that counts is the engine's own, so it is
   measured as a form of its own before a kernel changes.
+
+## Second amendment, after the engine's own loop was measured
+
+Written after two ARM jobs with the engine's own loop as a form (Neoverse-N2 and Neoverse-V3, run
+51843147443), and before the job that measures the repaired loops.
+
+- **What the jobs showed.** The engine's loop won 54 cases and lost none in nine of the eleven packed column
+  kernels, delta counting included. It lost every case of selecting packed values (1.7 to 1.9 times the time
+  of the vectors) and the short cases of counting ALP-RD doubles. The rule as written above is refuted for
+  these two.
+- **Why.** A plain loop that does the same work wins both, so it is not the work. The machine code shows the
+  reason: with the bounds of `decodeAt` checked for every value, C2 runs out of registers in these two loops.
+  On ARM it keeps the output position on the stack; on x86 it moves the length of the buffer through a vector
+  register and back for every value.
+- **What follows.** The two loops check the bound once for the range. The rule stays as it is, and is judged
+  again with the repaired loops, against the vectors as they are on `main`, in one job.
+- **What would refute it.** If a repaired loop does not win its cases, its kernel keeps the vectors.

@@ -311,6 +311,34 @@ public final class BitUnpackSimd {
   }
 
   /**
+   * How many leading values of a packed column can be decoded with one eight-byte load inside the
+   * buffer, which is what {@link #decodeWhole} needs. Values from there on need {@link #decodeAt}.
+   *
+   * @param payloadLength length of the buffer holding the column
+   * @param valuesByteOffset byte offset at which the packed values begin
+   * @param bitWidth bits per value
+   * @return the exclusive bound of the indices, {@code 0} when there is none or the width is not
+   *         {@link #supports supported}
+   */
+  static int wholeWords(final long payloadLength, final long valuesByteOffset, final int bitWidth) {
+    final long lastLoad = payloadLength - valuesByteOffset - Long.BYTES;
+    if (lastLoad < 0 || !supports(bitWidth)) {
+      return 0;
+    }
+    return (int) Math.min(Integer.MAX_VALUE, ((lastLoad << 3) + 7L) / bitWidth + 1L);
+  }
+
+  /**
+   * {@link #decodeAt} for an index below {@link #wholeWords}. It checks neither the end of the buffer
+   * nor a second word: a byte-aligned load holds 57 bits from the first bit of a value.
+   */
+  static long decodeWhole(final MemorySegment payload, final long valuesByteOffset, final int bitWidth, final long mask,
+      final int index) {
+    final long bitOff = (long) index * bitWidth;
+    return (payload.get(LE.LONG, valuesByteOffset + (bitOff >>> 3)) >>> (int) (bitOff & 7L)) & mask;
+  }
+
+  /**
    * Little-endian 64-bit load that tolerates running into the end of the buffer, composing the final
    * partial word byte by byte and zeroing what lies past it.
    *
@@ -443,6 +471,11 @@ public final class BitUnpackSimd {
     /** Scalar unpack of one value under this plan's width, for loop tails. */
     public long decodeAt(final MemorySegment payload, final long valuesByteOffset, final int index) {
       return BitUnpackSimd.decodeAt(payload, valuesByteOffset, bitWidth, mask, index);
+    }
+
+    /** {@link BitUnpackSimd#decodeWhole} under this plan's width. */
+    long decodeWhole(final MemorySegment payload, final long valuesByteOffset, final int index) {
+      return BitUnpackSimd.decodeWhole(payload, valuesByteOffset, bitWidth, mask, index);
     }
   }
 }

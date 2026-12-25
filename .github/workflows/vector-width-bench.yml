@@ -1,4 +1,4 @@
-# Temporary: why the engine's own loops of two kernels are slow on ARM. Removed again with the next commit.
+# Temporary: the vectors of main against the repaired loops, on ARM. Removed again with the next commit.
 name: Vector width benchmark
 
 on:
@@ -9,7 +9,11 @@ permissions:
   contents: read
 
 jobs:
-  diagnose:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [1, 2, 3]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     steps:
@@ -21,22 +25,19 @@ jobs:
         with:
           java-version: '25'
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
-      - name: Build
-        run: ./gradlew :sirix-benchmarks:jmhJar && cp bundles/sirix-benchmarks/build/libs/*-jmh.jar bench.jar
-      - name: Compilation and machine code of the loops
+      - name: Build both
         run: |
-          J="java --enable-preview --enable-native-access=ALL-UNNAMED --add-modules jdk.incubator.vector -jar bench.jar"
-          for name in selectPacked12-1016-a selectPacked12-40-a countAlpRd-40-a countAlpRd-1016-a; do
-            for form in scalar loop; do
-              echo "==== $form $name"
-              $J "VectorWidthBenchmark.$form\$" -p name=$name -jvmArgsAppend \
-                "-XX:+UnlockDiagnosticVMOptions -XX:+PrintCompilation" > out.txt 2>&1 || true
-              grep -E 'io.sirix|ns/op|not entrant' out.txt | cut -c1-200
+          ./gradlew :sirix-benchmarks:jmhJar && cp bundles/sirix-benchmarks/build/libs/*-jmh.jar new.jar
+          git checkout 0398a3a298 -- bundles/sirix-core/src/main
+          ./gradlew :sirix-benchmarks:jmhJar && cp bundles/sirix-benchmarks/build/libs/*-jmh.jar old.jar
+      - name: Rounds
+        run: |
+          lscpu | grep '^Model name'
+          MAIN="--enable-preview --enable-native-access=ALL-UNNAMED --add-modules jdk.incubator.vector io.sirix.index.projection.VectorWidthBenchmark"
+          for round in 1 2 3; do
+            for kernel in selectPacked12 countAlpRd countDelta countPacked12 compareWord betweenWord compareLane equalsId; do
+              for jar in old new; do
+                java -cp $jar.jar $MAIN rounds 1 "$kernel-.*" 2>&1 | sed -n "s/^TIME 1 /TIME $round $jar /p"
+              done
             done
           done
-          echo "==== machine code"
-          $J 'VectorWidthBenchmark.scalar$' -p name=selectPacked12-1016-a -jvmArgsAppend \
-            "-XX:+UnlockDiagnosticVMOptions -XX:CompileCommand=print,*NumberRegionSimd::selectMatchingScalar" 2>&1 || true
-          echo "==== machine code"
-          $J 'VectorWidthBenchmark.scalar$' -p name=countAlpRd-40-a -jvmArgsAppend \
-            "-XX:+UnlockDiagnosticVMOptions -XX:CompileCommand=print,*DoubleRegionSimd::countAlpRd*" 2>&1 || true

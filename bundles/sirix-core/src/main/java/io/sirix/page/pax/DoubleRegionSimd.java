@@ -174,9 +174,10 @@ public final class DoubleRegionSimd {
     final BitUnpackSimd.Plan codePlan = cw == 0
         ? null
         : BitUnpackSimd.planFor(cw);
-    if (rightPlan != null && (cw == 0 || codePlan != null) && BitUnpackSimd.vectorProfitable(n)) {
-      final long progress =
-          countAlpRdVector(payload, h, t, n, dlo, dhi, liveBits, rw, cw, dictSize, rightPlan, codePlan);
+    if (rightPlan != null && (cw == 0 || codePlan != null) && n >= BitUnpackSimd.MIN_VECTOR_RANGE) {
+      final long progress = BitUnpackSimd.vectorProfitable(n)
+          ? countAlpRdVector(payload, h, t, n, dlo, dhi, liveBits, rw, cw, dictSize, rightPlan, codePlan)
+          : countAlpRdInLoop(payload, h, t, n, dlo, dhi, liveBits, rw, cw);
       i = (int) (progress >>> 32);
       count = (int) progress;
     }
@@ -242,6 +243,41 @@ public final class DoubleRegionSimd {
           m = m.and(ColumnLoad.laneMaskDouble(ColumnLoad.liveWindow(liveBits, i)));
         }
         count += m.trueCount();
+      }
+    }
+    return ((long) i << 32) | count;
+  }
+
+  /**
+   * {@link #countAlpRdVector} without vectors, for the values whose two packed columns lie whole
+   * inside the buffer. As in {@code NumberRegionSimd.selectPackedInLoop}, one check of the bound for
+   * the range keeps the loop within the registers there are.
+   */
+  private static long countAlpRdInLoop(final MemorySegment payload, final DoubleRegion.Header h, final int t,
+      final int n, final double dlo, final double dhi, final long @Nullable [] liveBits, final int rw, final int cw) {
+    final long rights = h.tagDataOffset[t];
+    final long codes = h.rdCodesOffset[t];
+    final long lefts = h.rdDictOffset[t];
+    final long rightMask = BitUnpackSimd.maskFor(rw);
+    final long codeMask = BitUnpackSimd.maskFor(cw);
+    int whole = Math.min(n, BitUnpackSimd.wholeWords(payload.byteSize(), rights, rw));
+    if (cw != 0) {
+      whole = Math.min(whole, BitUnpackSimd.wholeWords(payload.byteSize(), codes, cw));
+    }
+    long count = 0;
+    int i = 0;
+    for (; i < whole; i++) {
+      if (!live(liveBits, i)) {
+        continue;
+      }
+      final long code = cw == 0
+          ? 0L
+          : BitUnpackSimd.decodeWhole(payload, codes, cw, codeMask, i);
+      final long left = payload.get(LE.LONG, lefts + code * Long.BYTES);
+      final long right = BitUnpackSimd.decodeWhole(payload, rights, rw, rightMask, i);
+      final double v = Double.longBitsToDouble((left << rw) | right);
+      if (v >= dlo && v <= dhi) {
+        count++;
       }
     }
     return ((long) i << 32) | count;

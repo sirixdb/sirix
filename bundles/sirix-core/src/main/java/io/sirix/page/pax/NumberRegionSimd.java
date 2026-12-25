@@ -949,6 +949,11 @@ public final class NumberRegionSimd {
           end, outIndices, written);
       i = (int) (progress >>> 32);
       out = (int) progress;
+    } else if (packed && end - start >= BitUnpackSimd.MIN_VECTOR_RANGE) {
+      final long progress =
+          selectPackedInLoop(payload, valueBytesOffset, plan, lo - base, hi - lo, start, end, outIndices, written);
+      i = (int) (progress >>> 32);
+      out = (int) progress;
     }
     return selectMatchingScalar(payload, valueBytesOffset, packed, plan, base, lo, hi, i, end, out, outIndices);
   }
@@ -998,6 +1003,29 @@ public final class NumberRegionSimd {
         for (int lane = 0; lane < matched; lane++) {
           outIndices[out++] = (int) idx.lane(lane);
         }
+      }
+    }
+    return ((long) i << 32) | out;
+  }
+
+  /**
+   * {@link #selectMatchingVector} without vectors, for the packed values that lie whole inside the
+   * buffer. The bound is checked once and the predicate is tested in packed space: with the checks of
+   * {@link BitUnpackSimd#decodeAt} per value C2 runs out of registers and keeps a value the next
+   * iteration needs on the stack or in a vector register.
+   *
+   * @param first lowest packed value that matches
+   * @param span distance from it to the highest one, unsigned
+   */
+  private static long selectPackedInLoop(final MemorySegment payload, final int valueBytesOffset,
+      final BitUnpackSimd.Plan plan, final long first, final long span, final int start, final int end,
+      final int[] outIndices, final int written) {
+    int out = written;
+    int i = start;
+    final int whole = Math.min(end, BitUnpackSimd.wholeWords(payload.byteSize(), valueBytesOffset, plan.bitWidth()));
+    for (; i < whole; i++) {
+      if (Long.compareUnsigned(plan.decodeWhole(payload, valueBytesOffset, i) - first, span) <= 0) {
+        outIndices[out++] = i;
       }
     }
     return ((long) i << 32) | out;

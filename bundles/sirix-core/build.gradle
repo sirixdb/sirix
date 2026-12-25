@@ -473,6 +473,7 @@ def narrowVectorColumnTest = tasks.register('narrowVectorColumnTest', Test) {
     useJUnitPlatform()
     filter {
         includeTestsMatching 'io.sirix.page.pax.VectorWidthRuleTest'
+        includeTestsMatching 'io.sirix.page.pax.WholeWordDecodePropertyTest'
         includeTestsMatching 'io.sirix.page.pax.ColumnKernelEquivalenceTest'
         includeTestsMatching 'io.sirix.page.pax.ColumnKernelFuzzTest'
         includeTestsMatching 'io.sirix.page.pax.NumberRegionPerTagForTest'
