@@ -342,6 +342,14 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
    */
   private long maintenanceEpoch;
 
+  /**
+   * Whether the running maintenance pass belongs to a flush inside the transaction, not to a commit.
+   */
+  private boolean flushingEpoch;
+
+  /** Lookup entries the flushes of this transaction still owe, by column; completed at the commit. */
+  private @Nullable GlobalValueDictionaryHeldIndex @Nullable [] heldDictionaryIndexes;
+
   private static final int MEMO_CAP = 1 << 20;
   private static final long MEMO_MISS = Long.MIN_VALUE;
 
@@ -466,6 +474,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
     } finally {
       // A cached controller can outlive the write transaction. Drop every potentially large,
       // transaction-owned memo/batch now rather than waiting for the controller itself to be evicted.
+      heldDictionaryIndexes = null;
       dirtyRecordKeys = null;
       recordsToCaptureBeforeEpoch = null;
       capturedRowsByRecord = null;
@@ -2189,6 +2198,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
       return;
     }
     applyPendingMaintenance();
+    completeHeldDictionaryIndexes();
     if (!invalidated && aggregateMaintenanceEnabled) {
       try {
         changeLogRevision();
@@ -2279,7 +2289,50 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
       }
       return;
     }
-    applyPendingMaintenance();
+    flushingEpoch = true;
+    try {
+      applyPendingMaintenance();
+    } finally {
+      flushingEpoch = false;
+    }
+  }
+
+  /**
+   * Add the lookup entries that the flushes of this transaction held back (FMT-308). A failed pass
+   * makes the transaction rollback-only itself.
+   */
+  private void completeHeldDictionaryIndexes() {
+    final GlobalValueDictionaryHeldIndex[] heldIndexes = heldDictionaryIndexes;
+    if (heldIndexes == null) {
+      return;
+    }
+    for (final GlobalValueDictionaryHeldIndex heldIndex : heldIndexes) {
+      if (heldIndex != null) {
+        heldIndex.complete(storageEngineWriter);
+      }
+    }
+  }
+
+  /**
+   * The column's held entries. A flush starts to hold them; a commit only goes on with what is held.
+   */
+  private @Nullable GlobalValueDictionaryHeldIndex heldDictionaryIndex(final int column, final int columnCount,
+      final long headerKey, final long columnBudget) {
+    GlobalValueDictionaryHeldIndex[] heldIndexes = heldDictionaryIndexes;
+    if (heldIndexes == null) {
+      if (!flushingEpoch) {
+        return null;
+      }
+      heldIndexes = new GlobalValueDictionaryHeldIndex[columnCount];
+      heldDictionaryIndexes = heldIndexes;
+    }
+    GlobalValueDictionaryHeldIndex heldIndex = heldIndexes[column];
+    if (heldIndex == null && flushingEpoch) {
+      heldIndex = new GlobalValueDictionaryHeldIndex(column,
+          MaintenanceGlobalDictionary.readableHeader(column, headerKey, storageEngineWriter), columnBudget);
+      heldIndexes[column] = heldIndex;
+    }
+    return heldIndex;
   }
 
   @Override
@@ -4188,7 +4241,8 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
         if (dictionaries == null) {
           dictionaries = new MaintenanceGlobalDictionary[kinds.length];
         }
-        dictionaries[c] = new MaintenanceGlobalDictionary(c, headerKey, storageEngineWriter, columnBudget);
+        dictionaries[c] = new MaintenanceGlobalDictionary(c, headerKey, storageEngineWriter, columnBudget,
+            heldDictionaryIndex(c, kinds.length, headerKey, columnBudget));
       }
       return dictionaries;
     } catch (final RuntimeException failure) {
@@ -4396,22 +4450,33 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
     private final ValueDictionaryHeaderNode baseHeader;
     private final int baseEntryCount;
     private final long budgetBytes;
+    /** Takes this pass's lookup entries; {@code null} when the pass adds them to the index itself. */
+    private final @Nullable GlobalValueDictionaryHeldIndex heldIndex;
     private final GlobalValueDictionaryHotCache hotValues = new GlobalValueDictionaryHotCache();
     private @Nullable GlobalValueDictionaryWriter additions;
     private long persistentProbeCount;
 
-    MaintenanceGlobalDictionary(final int column, final long headerKey, final StorageEngineWriter storageEngineWriter,
-        final long budgetBytes) {
+    private static ValueDictionaryHeaderNode readableHeader(final int column, final long headerKey,
+        final StorageEngineWriter storageEngineWriter) {
       final ValueDictionaryHeaderNode header = GlobalValueDictionary.header(headerKey, storageEngineWriter);
       if (header == null || !header.isDirectoryComplete()) {
         throw new IllegalStateException("global projection column " + column + " has an unreadable value dictionary");
       }
+      return header;
+    }
+
+    MaintenanceGlobalDictionary(final int column, final long headerKey, final StorageEngineWriter storageEngineWriter,
+        final long budgetBytes, final @Nullable GlobalValueDictionaryHeldIndex heldIndex) {
+      final ValueDictionaryHeaderNode header = readableHeader(column, headerKey, storageEngineWriter);
       this.column = column;
       this.headerKey = headerKey;
       this.storageEngineWriter = storageEngineWriter;
       this.baseHeader = header;
       this.baseEntryCount = header.getEntryCount();
-      this.budgetBytes = budgetBytes;
+      this.budgetBytes = heldIndex == null
+          ? budgetBytes
+          : heldIndex.generationBudgetBytes();
+      this.heldIndex = heldIndex;
     }
 
     @Override
@@ -4446,8 +4511,17 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
       if (hotId > 0) {
         return hotId;
       }
+      if (heldIndex != null) {
+        final int heldId = heldIndex.find(source, offset, length);
+        if (heldId > 0) {
+          return heldId;
+        }
+      }
       persistentProbeCount++;
-      final int existing = GlobalValueDictionary.probe(headerKey, source, offset, length, storageEngineWriter);
+      final ValueDictionaryHeaderNode indexed = heldIndex == null
+          ? baseHeader
+          : heldIndex.indexed();
+      final int existing = GlobalValueDictionary.probe(indexed, source, offset, length, storageEngineWriter);
       if (HFT_TELEMETRY_ENABLED) {
         HFT_DICTIONARY_PROBES.incrementAndGet();
       }
@@ -4461,6 +4535,9 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
       if (additions == null) {
         additions = new GlobalValueDictionaryWriter(column, budgetBytes,
             GlobalValueDictionaryWriter.AdmissionPolicy.FAIL_CLOSED);
+        if (heldIndex != null) {
+          additions.markDecodeOnly();
+        }
       }
       final int localId = additions.intern(source, offset, length);
       final long id = (long) baseEntryCount + localId;
@@ -4476,6 +4553,10 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
 
     private long flush() {
       if (additions == null || additions.entryCount() == 0) {
+        return headerKey;
+      }
+      if (heldIndex != null) {
+        heldIndex.append(additions, storageEngineWriter);
         return headerKey;
       }
       return additions.flushAppend(baseHeader,

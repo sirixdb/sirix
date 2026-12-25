@@ -6,12 +6,12 @@ import io.sirix.access.ResourceConfiguration
 import io.sirix.access.trx.node.HashType
 import io.sirix.api.Database
 import io.sirix.api.NodeCursor
-import io.sirix.api.NodeReadOnlyTrx
 import io.sirix.api.json.JsonResourceSession
 import io.sirix.api.xml.XmlResourceSession
 import io.sirix.api.json.JsonNodeTrx
 import io.sirix.api.xml.XmlNodeTrx
 import io.sirix.rest.NoneAuth
+import io.sirix.rest.OpenApiResponses
 import io.sirix.rest.coroutineHandler
 import io.sirix.rest.crud.json.JsonGet
 import io.sirix.rest.crud.json.JsonHead
@@ -51,13 +51,17 @@ import java.util.stream.Stream
 
 /**
  * REST-203 / issue #1387: a read addressed by `nodeId` serializes exactly that node's subtree or
- * fails. It never answers with another cursor position (the whole resource) and a wrong ETag.
+ * fails. It never answers with another cursor position (the whole resource).
  *
  * Contract, for GET (with and without `query`) and HEAD, JSON and XML, hashes on and off:
- * - `nodeId` absent: the whole resource (ETag of the document root's first child).
+ * - `nodeId` absent: the whole resource.
  * - `nodeId` not a 64-bit integer: 400.
  * - `nodeId` numeric but not a node of every selected revision: 404.
- * - `nodeId` of an existing node: 200, that subtree, and the ETag of that node.
+ * - `nodeId` of an existing node: 200 and that subtree.
+ *
+ * The `ETag` of a served read is the conditional-write token of the revision served (REST-205):
+ * the same value for the whole resource and for a subtree of it, in both hash modes, and never a
+ * node hash. A query response carries none.
  */
 @Tag("offline")
 class ReadNodeIdValidationTest {
@@ -69,7 +73,7 @@ class ReadNodeIdValidationTest {
 
     @ParameterizedTest(name = "{0}, hashes {1}")
     @MethodSource("formatsAndHashes")
-    fun getWithExistingNodeIdServesThatSubtreeAndItsETag(format: Format, hash: HashType) = runBlocking {
+    fun getWithExistingNodeIdServesThatSubtreeAndTheServedRevisionToken(format: Format, hash: HashType) = runBlocking {
         val fixture = createResource(format, hash)
         serve { client, port ->
             val whole = get(client, port, format, "")
@@ -82,13 +86,12 @@ class ReadNodeIdValidationTest {
             assertFalse(body.contains(format.secondItemText), body)
             assertNotEquals(whole.bodyAsString(), body)
 
-            if (hash == HashType.NONE) {
-                assertNull(subtree.getHeader(HttpHeaders.ETAG.toString()))
-            } else {
-                val expected = nodeHash(format, 2, fixture.firstItemKey)
-                assertEquals(expected.toString(), subtree.getHeader(HttpHeaders.ETAG.toString()))
-                assertNotEquals(whole.getHeader(HttpHeaders.ETAG.toString()), subtree.getHeader(HttpHeaders.ETAG.toString()))
-            }
+            // REST-205: the token names the revision served, not the node, in both hash modes.
+            assertEquals(tokenOf(2), subtree.getHeader(HttpHeaders.ETAG.toString()))
+            assertEquals(tokenOf(2), whole.getHeader(HttpHeaders.ETAG.toString()))
+            val earlier = get(client, port, format, "?nodeId=${fixture.firstItemKey}&revision=1")
+            assertEquals(200, earlier.statusCode(), earlier.bodyAsString())
+            assertEquals(tokenOf(1), earlier.getHeader(HttpHeaders.ETAG.toString()))
         }
     }
 
@@ -147,7 +150,7 @@ class ReadNodeIdValidationTest {
 
     @ParameterizedTest(name = "{0}, hashes {1}")
     @MethodSource("formatsAndHashes")
-    fun queryReturnsSelectedContextETagForEveryResultMode(format: Format, hash: HashType) = runBlocking {
+    fun queryEvaluatesAtSelectedContextWithoutETagForEveryResultMode(format: Format, hash: HashType) = runBlocking {
         val fixture = createResource(format, hash)
         serve { client, port ->
             for (revision in listOf(1, 2)) {
@@ -162,9 +165,8 @@ class ReadNodeIdValidationTest {
                         } else {
                             assertTrue(response.bodyAsString()!!.contains("1"), response.bodyAsString())
                         }
-                        val expected = if (hash == HashType.NONE) null
-                            else nodeHash(format, revision, fixture.firstItemKey).toString()
-                        assertEquals(expected, response.getHeader(HttpHeaders.ETAG.toString()))
+                        // REST-205: a node hash is never an entity tag.
+                        assertNull(response.getHeader(HttpHeaders.ETAG.toString()))
                     }
                 }
             }
@@ -194,8 +196,7 @@ class ReadNodeIdValidationTest {
             assertEquals(200, exhausted.statusCode(), exhausted.bodyAsString())
             assertEquals(Json.decodeValue("""{"value":[]}"""), Json.decodeValue(exhausted.bodyAsString()))
             for (response in listOf(initial, limited, continued, exhausted)) {
-                val expected = if (hash == HashType.NONE) null else nodeHash(Format.JSON, 2, fixture.firstItemKey).toString()
-                assertEquals(expected, response.getHeader(HttpHeaders.ETAG.toString()))
+                assertEquals(tokenOf(2), response.getHeader(HttpHeaders.ETAG.toString()))
             }
             for (cursor in listOf(fixture.secondItemKey, 0L, -1L, 999999L)) {
                 assertError(get(client, port, Format.JSON,
@@ -235,7 +236,7 @@ class ReadNodeIdValidationTest {
 
     @ParameterizedTest
     @MethodSource("jsonHashes")
-    fun namedRecordRootsRetainFieldNamesAndETags(hash: HashType) = runBlocking {
+    fun namedRecordRootsRetainFieldNamesAndTheRevisionToken(hash: HashType) = runBlocking {
         val config = DatabaseConfiguration(location.resolve("db"))
         Databases.createJsonDatabase(config)
         val keys = linkedMapOf<String, Long>()
@@ -267,11 +268,11 @@ class ReadNodeIdValidationTest {
         assertEquals(expectedPages.keys, keys.keys)
         serve { client, port ->
             for ((name, key) in keys) {
-                val expectedHash = if (hash == HashType.NONE) null else nodeHash(Format.JSON, 1, key).toString()
+                val expectedToken = tokenOf(1)
                 val plain = get(client, port, Format.JSON, "?nodeId=$key&nextTopLevelNodes=2")
                 assertEquals(200, plain.statusCode(), plain.bodyAsString())
                 assertEquals(Json.decodeValue(expectedPages.getValue(name)), Json.decodeValue(plain.bodyAsString()))
-                assertEquals(expectedHash, plain.getHeader(HttpHeaders.ETAG.toString()))
+                assertEquals(expectedToken, plain.getHeader(HttpHeaders.ETAG.toString()))
                 for (mode in listOf("nodeKey", "nodeKeyAndChildCount", "all")) {
                     val response = get(client, port, Format.JSON,
                         "?nodeId=$key&nextTopLevelNodes=2&withMetaData=$mode")
@@ -280,7 +281,7 @@ class ReadNodeIdValidationTest {
                     assertEquals(name, page.getString("key"))
                     assertEquals(key, page.getJsonObject("metadata")!!.getLong("nodeKey"))
                     assertEquals(if (name == "scalar") 1 else 2, page.getJsonArray("value")!!.size())
-                    assertEquals(expectedHash, response.getHeader(HttpHeaders.ETAG.toString()))
+                    assertEquals(expectedToken, response.getHeader(HttpHeaders.ETAG.toString()))
                     if (name != "scalar") {
                         val lastLoaded = childKey(Format.JSON, key)
                         val continued = get(client, port, Format.JSON,
@@ -288,7 +289,7 @@ class ReadNodeIdValidationTest {
                         assertEquals(200, continued.statusCode(), continued.bodyAsString())
                         assertEquals(name, continued.bodyAsJsonObject()!!.getString("key"))
                         assertEquals(2, continued.bodyAsJsonObject()!!.getJsonArray("value")!!.size())
-                        assertEquals(expectedHash, continued.getHeader(HttpHeaders.ETAG.toString()))
+                        assertEquals(expectedToken, continued.getHeader(HttpHeaders.ETAG.toString()))
                     }
                 }
             }
@@ -314,23 +315,16 @@ class ReadNodeIdValidationTest {
             val ok = head(client, port, format, "?nodeId=${fixture.firstItemKey}")
             assertEquals(200, ok.statusCode())
             val etag = ok.getHeader(HttpHeaders.ETAG.toString())
-            if (hash == HashType.NONE) {
-                assertNull(etag)
-            } else {
-                assertEquals(nodeHash(format, 2, fixture.firstItemKey).toString(), etag)
-                assertEquals(etag, get(client, port, format, "?nodeId=${fixture.firstItemKey}")
-                    .getHeader(HttpHeaders.ETAG.toString()))
-            }
-            // nodeId absent: the ETag names the document root's first child, as on GET (REST-203).
+            assertEquals(tokenOf(2), etag)
+            assertEquals(etag, get(client, port, format, "?nodeId=${fixture.firstItemKey}")
+                .getHeader(HttpHeaders.ETAG.toString()))
+            // nodeId absent: the same token of the revision served, as on GET (REST-205).
             val whole = head(client, port, format, "")
             assertEquals(200, whole.statusCode())
-            if (hash == HashType.NONE) {
-                assertNull(whole.getHeader(HttpHeaders.ETAG.toString()))
-            } else {
-                assertEquals(documentFirstChildHash(format, 2).toString(), whole.getHeader(HttpHeaders.ETAG.toString()))
-                assertEquals(whole.getHeader(HttpHeaders.ETAG.toString()),
-                    get(client, port, format, "").getHeader(HttpHeaders.ETAG.toString()))
-            }
+            assertEquals(tokenOf(2), whole.getHeader(HttpHeaders.ETAG.toString()))
+            assertEquals(whole.getHeader(HttpHeaders.ETAG.toString()),
+                get(client, port, format, "").getHeader(HttpHeaders.ETAG.toString()))
+            assertEquals(tokenOf(1), head(client, port, format, "?revision=1").getHeader(HttpHeaders.ETAG.toString()))
             assertEquals(404, head(client, port, format, "?nodeId=999999").statusCode())
             assertEquals(404, head(client, port, format, "?nodeId=${fixture.secondItemKey}&revision=1").statusCode())
             assertEquals(400, head(client, port, format, "?nodeId=abc").statusCode())
@@ -352,26 +346,12 @@ class ReadNodeIdValidationTest {
     private suspend fun head(client: WebClient, port: Int, format: Format, params: String): HttpResponse<Buffer> =
         client.head(port, "localhost", "/${format.prefix}/db/res$params").send().coAwait()
 
-    private fun nodeHash(format: Format, revision: Int, nodeKey: Long): Long =
-        openDatabase(format).use { db ->
-            db.beginResourceSession("res").use { session ->
-                session.beginNodeReadOnlyTrx(revision).use { rtx ->
-                    assertTrue((rtx as NodeCursor).moveTo(nodeKey))
-                    (rtx as NodeReadOnlyTrx).hash
-                }
-            }
-        }
-
-    private fun documentFirstChildHash(format: Format, revision: Int): Long =
-        openDatabase(format).use { db ->
-            db.beginResourceSession("res").use { session ->
-                session.beginNodeReadOnlyTrx(revision).use { rtx ->
-                    (rtx as NodeCursor).moveToDocumentRoot()
-                    assertTrue((rtx as NodeCursor).moveToFirstChild())
-                    (rtx as NodeReadOnlyTrx).hash
-                }
-            }
-        }
+    /** The REST-204 token of [revision]: 16 lowercase hex digits of the incarnation id, a dot, the revision. */
+    private fun tokenOf(revision: Int): String {
+        val incarnationId = ResourceConfiguration
+            .deserialize(location.resolve("db").resolve("resources").resolve("res")).incarnationId
+        return "\"${ResourceConfiguration.formatIncarnationId(incarnationId)}.$revision\""
+    }
 
     /**
      * Revision 1 holds one item; revision 2 adds a second item as its right sibling, so the second
@@ -423,7 +403,7 @@ class ReadNodeIdValidationTest {
 
     private suspend fun serve(block: suspend (WebClient, Int) -> Unit) {
         val vertx = Vertx.vertx()
-        val client = WebClient.create(vertx)
+        val client = OpenApiResponses.client(vertx, mounts = setOf("/json", "/xml"))
         try {
             val keycloak = Mockito.mock(OAuth2Auth::class.java)
             val user = NoneAuth.createUser()

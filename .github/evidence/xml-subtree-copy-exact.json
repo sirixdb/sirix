@@ -1,0 +1,69 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "id": "fail-before-sirix-core-test-io.sirix.access.node.xml.xmlsubtreecopytest",
+      "kind": "fail-before",
+      "commit": "b9e650430139ccc4776028c9d56aa871f52d03de",
+      "base": "0a4b8dc60a0035e3beaf0521c1a39813bd3e6031",
+      "task": ":sirix-core:test",
+      "filter": "io.sirix.access.node.xml.XmlSubtreeCopyTest",
+      "verdict": "proven",
+      "head_exit": 0,
+      "base_exit": 1,
+      "head_tests": 26,
+      "head_failed": 0,
+      "head_skipped": 0,
+      "base_tests": 26,
+      "base_failed": 16
+    },
+    {
+      "id": "fail-before-sirix-core-test-io.sirix.property.xmlsubtreecopypropertytest",
+      "kind": "fail-before",
+      "commit": "b9e650430139ccc4776028c9d56aa871f52d03de",
+      "base": "0a4b8dc60a0035e3beaf0521c1a39813bd3e6031",
+      "task": ":sirix-core:test",
+      "filter": "io.sirix.property.XmlSubtreeCopyPropertyTest",
+      "verdict": "proven",
+      "head_exit": 0,
+      "base_exit": 1,
+      "head_tests": 1,
+      "head_failed": 0,
+      "head_skipped": 0,
+      "base_tests": 1,
+      "base_failed": 1
+    },
+    {
+      "id": "fail-before-sirix-query-test-io.sirix.query.node.xmlnodereplacementcopytest",
+      "kind": "fail-before",
+      "commit": "b9e650430139ccc4776028c9d56aa871f52d03de",
+      "base": "0a4b8dc60a0035e3beaf0521c1a39813bd3e6031",
+      "task": ":sirix-query:test",
+      "filter": "io.sirix.query.node.XmlNodeReplacementCopyTest",
+      "verdict": "proven",
+      "head_exit": 0,
+      "base_exit": 1,
+      "head_tests": 1,
+      "head_failed": 0,
+      "head_skipped": 0,
+      "base_tests": 1,
+      "base_failed": 1
+    },
+    {
+      "id": "fail-before-sirix-core-test-io.sirix.service.xml.shredder.xmlsubtreecopyfidelitytest",
+      "kind": "fail-before",
+      "commit": "b9e650430139ccc4776028c9d56aa871f52d03de",
+      "base": "0a4b8dc60a0035e3beaf0521c1a39813bd3e6031",
+      "task": ":sirix-core:test",
+      "filter": "io.sirix.service.xml.shredder.XmlSubtreeCopyFidelityTest",
+      "verdict": "proven",
+      "head_exit": 0,
+      "base_exit": 1,
+      "head_tests": 3,
+      "head_failed": 0,
+      "head_skipped": 0,
+      "base_tests": 3,
+      "base_failed": 3
+    }
+  ]
+}

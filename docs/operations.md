@@ -409,14 +409,12 @@ resource at the desired revision number or timestamp via
    `tryAcquire` timeout. Plan for serialised writes; do batch ingestion in one
    writer.
 
-2. **Brackit dependency.** Source builds consume
-   `io.sirix:brackit:1.0-alpha10-SNAPSHOT`, as declared in
-   [`libraries.gradle`](../libraries.gradle). This is a moving snapshot, not a
-   released Maven Central alpha1. The repository and changing-module cache
-   policy are configured in [`build.gradle`](../build.gradle). Preserve the
-   resolved snapshot artifacts and metadata when reproducing a source build;
-   refreshing dependencies can select a different Brackit build. Published
-   Sirix artifacts may declare a different Brackit version; inspect their POM.
+2. **Brackit dependency.** Source builds consume the released Maven Central
+   artifact `io.sirix:brackit:1.0-alpha10`, as declared in
+   [`libraries.gradle`](../libraries.gradle). Published Sirix artifacts may
+   declare a different Brackit version; inspect their POM. A release build
+   refuses SNAPSHOT dependencies
+   ([`release-dependencies.gradle`](../gradle/release-dependencies.gradle)).
 
 3. **Storage upgrades.** Follow the
    [format baseline and export/import policy](../spec/FMT-disk-format.md#fmt-401--10-format-baseline).
@@ -521,7 +519,7 @@ and [cache budgets](#4-cache-budgets) when sizing a production deployment.
 | Slow LZ77 decompression | confirm `libsirix_lz77.so` extracted (look for `SirixLZ77NativeDecoder loaded` at INFO). |
 | `No read-write transaction available` (5s timeout) | another writer is open on this resource session — close it first (§ 10.1). |
 | Process-level slowdown after writer churn | check whether a writer was orphaned without `close()`; the deprecated `finalize`-based detector was replaced by Cleaner — leak warnings now appear at WARN with `NodeStorageEngineWriter FINALIZED WITHOUT CLOSE`. |
-| Concurrent reader-open contention | Sirix 1.0.0-alpha5 onwards drops `synchronized` on `beginNodeReadOnlyTrx`; if you see throughput plateau, profile with `jfr`. |
+| Concurrent reader-open contention | `beginNodeReadOnlyTrx` builds its reader outside any lock but takes the session monitor to register it, so it queues behind `beginNodeTrx` and `close()` on the same session ([Inv 4c](formal-verification.md#4-abstractresourcesessionbeginnodereadonlytrx--registration-under-the-session-monitor)); if you see throughput plateau, profile with `jfr`. |
 
 ---
 

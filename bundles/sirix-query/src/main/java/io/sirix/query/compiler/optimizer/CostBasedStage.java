@@ -116,10 +116,7 @@ public final class CostBasedStage implements Stage {
       // Phase 2: Annotate cardinality estimates throughout the pipeline
       cardinalityEstimator.annotateCardinalities(ast);
     } catch (final Exception e) {
-      // Ensure cached resource sessions are closed on exception path.
-      // Without this, sessions opened by SirixStatisticsProvider during
-      // annotateSubtree() would leak if an exception prevents clearCaches()
-      // from being called on the next rewrite() invocation.
+      // Keep no statistics of a failed pass, nor a reference to the sessions they were read from.
       statsProvider.clearCaches();
       throw e;
     }

@@ -28,6 +28,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
+import java.util.Locale;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -295,12 +296,16 @@ public final class FileChannelStorage implements IOStorage {
           sharedRevisionsOffsetFileChannels = new FileChannel[READER_CHANNEL_STRIPES];
         }
         borrowedStripe = pickStripe();
-        if (sharedDataFileChannels[borrowedStripe] == null) {
-          final Path dataFilePath = createDirectoriesAndFile();
+        // TXN-205: Java closes a channel when a thread is interrupted while it reads through it, so a
+        // pooled channel may be closed although the pool is live. A closed one is replaced, not its
+        // pair: readers that borrowed the stripe earlier may still use the other channel.
+        if (isUnusable(sharedDataFileChannels[borrowedStripe])) {
+          sharedDataFileChannels[borrowedStripe] = createDataFileChannel(createDirectoriesAndFile());
+        }
+        if (isUnusable(sharedRevisionsOffsetFileChannels[borrowedStripe])) {
           final Path revisionsOffsetFilePath = getRevisionFilePath();
           createRevisionsOffsetFileIfNotExists(revisionsOffsetFilePath);
           sharedRevisionsOffsetFileChannels[borrowedStripe] = createRevisionsOffsetFileChannel(revisionsOffsetFilePath);
-          sharedDataFileChannels[borrowedStripe] = createDataFileChannel(dataFilePath);
         }
         dataFileChannel = sharedDataFileChannels[borrowedStripe];
         revisionsOffsetFileChannel = sharedRevisionsOffsetFileChannels[borrowedStripe];
@@ -321,6 +326,10 @@ public final class FileChannelStorage implements IOStorage {
     } catch (final IOException e) {
       throw new SirixIOException(e);
     }
+  }
+
+  private static boolean isUnusable(final @Nullable FileChannel channel) {
+    return channel == null || !channel.isOpen();
   }
 
   /**
@@ -438,7 +447,7 @@ public final class FileChannelStorage implements IOStorage {
     // Override with {@code -Dsirix.fadvise=random} — suppress readahead
     // entirely (for seek-heavy workloads where the kernel's autotune
     // still over-reads).
-    final String mode = System.getProperty("sirix.fadvise", "none").toLowerCase();
+    final String mode = System.getProperty("sirix.fadvise", "none").toLowerCase(Locale.ROOT);
     switch (mode) {
       case "sequential" -> PosixFadvise.adviseSequential(channel);
       case "random" -> PosixFadvise.adviseRandom(channel);

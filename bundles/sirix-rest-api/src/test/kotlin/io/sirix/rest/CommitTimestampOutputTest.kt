@@ -48,7 +48,7 @@ class CommitTimestampOutputTest {
             }
         }
         val vertx = Vertx.vertx()
-        val client = WebClient.create(vertx)
+        val client = OpenApiResponses.client(vertx)
         try {
             val router = Router.router(vertx)
             router.get("/:database/:resource/history")

@@ -1,0 +1,10 @@
+name: Weekly
+on:
+  schedule:
+    - cron: '0 3 * * 0'
+jobs:
+  crash:
+    name: Crash recovery
+    runs-on: ubuntu-latest
+    steps:
+      - run: ./gradlew :demo:crashTest -Ddemo.crash.run=true

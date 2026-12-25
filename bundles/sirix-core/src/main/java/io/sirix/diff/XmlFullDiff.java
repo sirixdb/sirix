@@ -252,8 +252,12 @@ final class XmlFullDiff extends AbstractDiff<XmlNodeReadOnlyTrx, XmlNodeTrx> {
     if (newRtx.getKind() == oldRtx.getKind()) {
       switch (newRtx.getKind()) {
         case ELEMENT:
-        case PROCESSING_INSTRUCTION:
           if (checkNamesForEquality(newRtx, oldRtx)) {
+            found = true;
+          }
+          break;
+        case PROCESSING_INSTRUCTION:
+          if (checkNamesForEquality(newRtx, oldRtx) && newRtx.getValue().equals(oldRtx.getValue())) {
             found = true;
           }
           break;

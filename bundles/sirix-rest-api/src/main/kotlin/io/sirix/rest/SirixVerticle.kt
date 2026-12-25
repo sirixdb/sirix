@@ -1,5 +1,6 @@
 package io.sirix.rest
 
+import io.netty.handler.codec.http.HttpHeaderValues
 import io.netty.handler.codec.http.HttpResponseStatus
 import io.vertx.core.buffer.Buffer
 import io.vertx.core.http.HttpHeaders
@@ -41,6 +42,7 @@ import io.sirix.rest.crud.DiffHandler
 import io.sirix.rest.crud.GetHandler
 import io.sirix.rest.crud.HistoryHandler
 import io.sirix.rest.crud.PathSummaryHandler
+import io.sirix.rest.crud.requireNoPreconditionHeader
 import io.sirix.rest.crud.json.JsonCreate
 import org.slf4j.LoggerFactory
 import io.sirix.rest.crud.json.JsonHead
@@ -322,8 +324,9 @@ class SirixVerticle : CoroutineVerticle() {
         }
 
         // OpenAPI specification (unauthenticated, like /health and /metrics): static
-        // documentation that mirrors the repository copy, so serving it without a token is
-        // safe and lets Swagger UI / client generators fetch it without a Keycloak round-trip.
+        // documentation — the repository copy with this build's version substituted into
+        // info.version (REST-101) — so serving it without a token is safe and lets
+        // Swagger UI / client generators fetch it without a Keycloak round-trip.
         // Loaded once at router build; the byte array is immutable, so wrapping it per
         // request is allocation-cheap and avoids Netty buffer-reuse pitfalls.
         val openApiSpec = SirixVerticle::class.java.getResourceAsStream("/openapi.yaml")?.use { it.readBytes() }
@@ -420,7 +423,7 @@ class SirixVerticle : CoroutineVerticle() {
             Auth(keycloak, authz, AuthRole.DELETE).handle(it)
             it.next()
         }.coroutineHandler {
-            DeleteHandler(location, authz).handle(it)
+            DeleteHandler(location).handle(it)
         }
 
         // "/:database"
@@ -430,12 +433,14 @@ class SirixVerticle : CoroutineVerticle() {
         post("/:database")
             .consumes("multipart/form-data")
             .handler {
-                // REST-216, REST-214, REST-221: an unsupported hash kind, an unsupported
-                // descendantCounts value and a nameIndex this route cannot serve are refused before
-                // the body handler stages a single upload file. requestedDescendantCounts validates
-                // the hash kind first.
+                // REST-216, REST-214, REST-221, REST-212: an unsupported hash kind, an unsupported
+                // descendantCounts value, a nameIndex this route cannot serve and a precondition it
+                // can bind to none of the resources its uploads may replace are refused before the
+                // body handler stages a single upload file. requestedDescendantCounts validates the
+                // hash kind first.
                 requestedDescendantCounts(it)
                 requireNoNameIndexes(it)
+                requireNoPreconditionHeader(it.request(), "a bulk creation of resources from an upload")
                 multipartBodyHandler.handle(it)
             }
             .coroutineHandler {
@@ -472,7 +477,7 @@ class SirixVerticle : CoroutineVerticle() {
             Auth(keycloak, authz, AuthRole.DELETE).handle(it)
             it.next()
         }.coroutineHandler {
-            DeleteHandler(location, authz).handle(it)
+            DeleteHandler(location).handle(it)
         }
 
         // "/:database/:resource"
@@ -544,7 +549,7 @@ class SirixVerticle : CoroutineVerticle() {
             Auth(keycloak, authz, AuthRole.DELETE).handle(it)
             it.next()
         }.coroutineHandler {
-            DeleteHandler(location, authz).handle(it)
+            DeleteHandler(location).handle(it)
         }
 
         // "/:database/:resource/subroutes"
@@ -614,7 +619,7 @@ class SirixVerticle : CoroutineVerticle() {
         val credentials = Oauth2Credentials(dataToAuthenticate)
             .setFlow(oAuth2FlowType)
         val user = keycloak.authenticate(credentials).coAwait()
-        rc.response().end(user.principal().toString())
+        jsonResponse(rc).end(user.principal().toString())
     }
 
     private fun refreshToken(
@@ -624,11 +629,14 @@ class SirixVerticle : CoroutineVerticle() {
     ) {
         val user = UserImpl(dataToAuthenticate, JsonObject())
         keycloak.refresh(user).onSuccess { refreshedUser ->
-            rc.response().end(refreshedUser.principal().toString())
+            jsonResponse(rc).end(refreshedUser.principal().toString())
         }.onFailure { err ->
             rc.fail(err)
         }
     }
+
+    private fun jsonResponse(rc: RoutingContext) =
+        rc.response().putHeader(HttpHeaders.CONTENT_TYPE, HttpHeaderValues.APPLICATION_JSON)
 
     private fun formToJson(rc: RoutingContext): JsonObject {
         val formAttributes = rc.request().formAttributes()
