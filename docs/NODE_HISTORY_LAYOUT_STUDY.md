@@ -159,6 +159,11 @@ because the general-purpose compression of the slotted page recognises the perio
 
 [FMT-241](../spec/FMT-disk-format.md#fmt-241--node-history-page) follows the recommendation in each row.
 
+**Decision.** The maintainer accepted all 13 recommendations on 2026-12-25. They can be changed until
+the format is frozen. The condition, which holds for every part of the 1.0 storage format: no
+measurable slowdown, for reads and for commits. A part that is measurably slower than main does not
+go in as it is, and a smaller size does not excuse it.
+
 | Choice | Recommendation | What the other choice costs |
 | --- | --- | --- |
 | Runs or direct codes | Runs | Direct: about 40 instructions fewer and two cache lines more per lookup, 2.9 times the bytes in `contracts`, 4.3 times in the meter log |

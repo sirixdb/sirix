@@ -8,7 +8,9 @@
   A leaf page of the record-to-revisions index has a page kind of its own, `21`, and stores runs of
   neighbouring nodes with the same history instead of one record per node. It is read in place.
   Record pages (page kind 1) with index type 3 are refused; [FMT-404](FMT-disk-format.md#fmt-404--one-form-of-every-persisted-structure)
-  lists the removed form.
+  lists the removed form. The maintainer accepted the layout and its 13 choices on 2026-12-25, until
+  the freeze and on the condition that neither reads nor commits become measurably slower than on
+  main; the three requirements stay partial until a paired timing has shown it.
 - Add [VER-207](VER-versioning-bitemporal.md#ver-207--node-history-across-reverts),
   [VER-208](VER-versioning-bitemporal.md#ver-208--temporal-axes-across-reverts) and
   [TXN-406](TXN-transactions-durability.md#txn-406--a-history-copy-carries-the-last-revert-revision).
