@@ -23,7 +23,14 @@
 #
 # Start with `count`: it takes minutes, does not need a quiet machine as much as the timing does, and
 # sees a change far below the 4 % that a timing campaign resolves. Then `warm` and `write` matter
-# most. @DURATIONS@
+# most: `sh1/sums/last/point` in `cold`, and `publish/1500/1` in `write`, are the cases that cost more
+# than before.
+#
+# Durations on a virtual machine with 4 processors, tier t100k: build 3 min, stores 6 to 8 min,
+# answers 25 s, count 12 min (with COUNT_SECONDS=6 and COUNT_SCALE=5; allow 30 min with the
+# defaults). The timing stages ran there with the development tier, one pair and the shortest
+# iterations only: warm 140 s, cold 50 s, write 100 s. With the defaults a pair takes much longer, and
+# a campaign needs 10 to 40 of them: run warm, cold and write over night, or a part of them with ONLY.
 #
 # The kit writes only below <directory>. That includes the two source trees (shared clones, not work
 # trees), Gradle's home, temporary files and, unless SIRIX_BENCH_LEDGER names another one, the
@@ -241,7 +248,7 @@ warm_operations=(day/sums/last/point day/extrema/last/point day/sums/first/point
   sh1/sums/last/point sh1/extrema/last/point sh1/extrema/first/point sh1/sums/last/groups sh1/extrema/last/groups
   sh1/q4 sh1/q9 sh1/q12 sh1/q6 sh1/q7 sh1/q8 sh1/q11)
 cold_operations=(day/extrema/last/point single/sums/last/point deltas/sums/last/point
-  sh1/sums/last/groups sh1/extrema/last/groups sh1/extrema/first/point
+  sh1/sums/last/point sh1/extrema/last/point sh1/extrema/first/point sh1/sums/last/groups sh1/extrema/last/groups
   sh1/q4 sh1/q9 sh1/q12 sh1/q7 sh1/q8)
 write_operations=()
 for size in "${sizes[@]}"; do
