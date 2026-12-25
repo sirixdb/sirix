@@ -41,7 +41,8 @@ The chapter also covers the two query-side readers of stored descendant counts: 
 maintenance belong to FMT-501, CONF-110 and TXN-901 to TXN-908.
 
 It also covers how every read path resolves a revision that a query does not name (QRY-801), the
-engine side of the REST snapshot (REST-403).
+engine side of the REST snapshot (REST-403), and what the diff functions promise: the update script of
+`xn:diff` and the session both diff functions borrow (QRY-901, QRY-902).
 
 Last, it covers what a failed query releases in a session that outlives it, and what survives the
 failure for the next query (QRY-802).
@@ -665,6 +666,58 @@ A query that succeeds is outside this requirement: the release MUST NOT run for 
 
 The prompt MUST return after a failure without waiting for a store, database or session to close.
 
+## Requirements — diff functions
+
+### QRY-901 — An `xn:diff` script applied to the first revision yields the second
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** [XmlDiffScript.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/diff/XmlDiffScript.java); [Diff.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/diff/Diff.java); `checkNodeNamesOrValues` of [XmlFullDiff.java](../bundles/sirix-core/src/main/java/io/sirix/diff/XmlFullDiff.java)
+- **Verified by:** [XmlDiffScriptPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/diff/XmlDiffScriptPropertyTest.java), random edits against a node-by-node oracle; [XmlDiffScriptTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/diff/XmlDiffScriptTest.java), the text of each kind of operation; [DiffNamespaceReplayTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/diff/DiffNamespaceReplayTest.java); [XmlProcessingInstructionDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/XmlProcessingInstructionDiffTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** Partial, because two cases lie in how an update is applied, not in the script. A root element that is replaced while a comment or processing instruction stands beside it at the top level cannot be replaced: the engine refuses an element beside a top-level node (#1652). An empty comment inside an inserted element is dropped (#1686).
+
+`xn:diff($db, $resource, $rev1, $rev2)` MUST answer an XQuery update script that names the document
+of `$rev1`. Run on the unchanged resource, the script MUST produce a revision whose document equals
+the document of `$rev2`. This MUST hold for every pair of retained revisions, adjacent or not and in
+either order. When the documents are equal, the answer MUST be the empty sequence.
+
+Two documents are *equal* when they have the same nodes in document order, each with the same depth,
+kind, name with prefix and namespace URI, value and set of attributes, and each element with the same
+namespace bindings in scope. Node keys are not part of it, because an inserted node is a new node;
+neither is the order of attributes, nor whether a binding is declared on an element or inherited.
+
+A node *stays* when both revisions hold it under the same parent and in the same order among the
+nodes that stay. From the definition above it follows that:
+
+- every node an operation addresses MUST exist in `$rev1`. An insertion MUST be placed by a sibling
+  that stays or is replaced, or by the parent, and never by a node that `$rev1` does not hold;
+- inserted siblings that stand next to each other MUST keep their order;
+- an attribute MUST be addressed by the node that holds its name in `$rev1`, because insertions are
+  applied before renames and deletions. An attribute removed and set again is a new value;
+- an element whose own namespace declarations changed MUST be replaced as a whole, since the XQuery
+  Update Facility has no expression that changes them, and no other operation may address a node
+  inside it;
+- names in a namespace MUST carry their URI, because the script declares no prefix;
+- values and names MUST be written so that the query parser reads back exactly the same characters,
+  including quotes, backslashes, ampersands, braces, carriage returns and other line ends, characters
+  outside the Basic Multilingual Plane, and text of white space only.
+
+A revision the resource does not have MUST fail the call.
+
+### QRY-902 — A diff borrows the session of the resource
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** [Diff.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/diff/Diff.java); [XmlDiffScript.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/diff/XmlDiffScript.java); [Diff.java of `jn:diff`](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/diff/Diff.java)
+- **Verified by:** [XmlDiffSessionTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/diff/XmlDiffSessionTest.java); the property of QRY-901 checks the open transactions around every diff
+- **Evidence class:** code+test
+- **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline. `jn:diff` never closed the session. It keeps the transaction of its document lookup open until the session closes, as every `jn:doc` does; that is not covered here.
+
+A database hands out one session per resource and owns its lifetime (QRY-801). `xn:diff` and
+`jn:diff` MUST NOT close it, whether they answer or fail. A document that the query context read
+before the call, from the collection's cache as well, MUST stay readable after it, a second diff
+MUST answer the same, and a writer that was open during the call MUST be able to commit. `xn:diff`
+MUST close every transaction it opened before it returns or fails, and MUST NOT close another one.
+
 ## Decisions (maintainer, 2026-11-28)
 
 | # | Question | Decided | Why |
@@ -712,6 +765,8 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-702 | See [QRY-702 verification](#qry-702--planner-estimates-never-depend-on-the-refusing-getter). | partial |
 | QRY-801 | `ImplicitRevisionResolverTest`; REST-403's `QueryRevisionPagingTest` route table, `PinnedJsonCollectionTest` and `PinnedXmlCollectionTest` | partial |
 | QRY-802 | `FailedQueryReaderReleaseTest`; `ReadTransactionScopeTest`; jqwik `ReadTransactionScopePropertyTest`; `ReadTransactionReleaseFailureTest` | partial |
+| QRY-901 | `XmlDiffScriptPropertyTest`; `XmlDiffScriptTest`; `DiffNamespaceReplayTest`; `XmlProcessingInstructionDiffTest` | partial |
+| QRY-902 | `XmlDiffSessionTest`; `XmlDiffScriptPropertyTest` | partial |
 
 [VectorizedGroupByDetection.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/walker/topdown/VectorizedGroupByDetection.java
 [PredicateNode.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/PredicateNode.java

@@ -1,0 +1,5 @@
+---
+kind: row
+---
+| `xn:diff` placed an insertion by the position its cursor happened to have, which for a last sibling was the new node itself. Tests compared the text of scripts, and two goldens fixed the text of a script that does not compile. | Test generated code by running it: apply the script to random histories and compare the result with an oracle that does not know the generator. A golden of generated code also has to be executed. Derive an address from the relation it stands for, not from where a cursor stopped. | [Script anchors](postmortems/xn-diff-script-anchors-new-nodes.md), `XmlDiffScriptPropertyTest`, `XmlDiffScriptTest` |
+| `xn:diff` closed the resource session it had taken from a document, and with it the cached documents and the writer of the same query context. | Close what the call opened and nothing it was handed. Test a function on shared state with the same read before and after it, and count open transactions, since a plain read afterwards may open everything anew. | [Shared session](postmortems/xn-diff-closed-the-shared-session.md), `XmlDiffSessionTest` |

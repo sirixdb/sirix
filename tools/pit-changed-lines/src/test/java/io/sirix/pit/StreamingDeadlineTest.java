@@ -163,12 +163,17 @@ final class StreamingDeadlineTest {
                                       .start();
   }
 
+  /**
+   * A checkpoint is reached once its receipt holds the fixture's payload: {@code Files.writeString}
+   * creates the file before it writes, so existence alone exposes an empty receipt to the reader.
+   */
   private void await(final Path receipt, final Process process) throws Exception {
     final long deadline = System.nanoTime() + Duration.ofSeconds(40).toNanos();
-    while (!Files.exists(receipt) && process.isAlive() && System.nanoTime() < deadline) {
+    while ((!Files.exists(receipt) || Files.size(receipt) == 0) && process.isAlive() && System.nanoTime() < deadline) {
       Thread.sleep(20);
     }
-    assertTrue(Files.exists(receipt), "real PIT did not reach fixture checkpoint " + receipt + "\n" + log());
+    assertTrue(Files.exists(receipt) && Files.size(receipt) > 0,
+        "real PIT did not reach fixture checkpoint " + receipt + "\n" + log());
   }
 
   private String log() throws Exception {
