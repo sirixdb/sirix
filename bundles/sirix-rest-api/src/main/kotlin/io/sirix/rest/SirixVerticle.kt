@@ -573,7 +573,7 @@ class SirixVerticle : CoroutineVerticle() {
             Auth(keycloak, authz, AuthRole.VIEW).handle(it)
             it.next()
         }.coroutineHandler {
-            DiffHandler(location, authz).handle(it)
+            DiffHandler(location, authz, diffAccumulationMaxOperations).handle(it)
         }
         get("/:database/:resource/pathSummary").produces("application/json").coroutineHandler {
             Auth(keycloak, authz, AuthRole.VIEW).handle(it)

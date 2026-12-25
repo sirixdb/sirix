@@ -41,6 +41,7 @@ internal class DiffEarlyDisconnectTest : DiffReadFixture() {
             for (stored in listOf(false, true)) {
                 val resource = "stored$stored"
                 for (path in listOf("/db/$resource?revision=2&diffAgainst=1&withMetaData=all",
+                    "/db/$resource/diff?first-revision=1&second-revision=2&format=tree",
                     "/db/$resource/diff?first-revision=1&second-revision=2")) {
                     val counters = leaveDuringAuthentication(path)
                     assertEquals(0L, counters.recordReads, path)

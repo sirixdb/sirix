@@ -7,7 +7,7 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-P0 REST semantics beyond the OpenAPI schema: compatibility, auth, resource/revision selection, preconditions, revert, history, diff, the diff-annotated read (REST-301 to REST-311), query result windows, revision-pinned query result paging (REST-401 to REST-404), typed path summaries (REST-501 to REST-504), cross-origin response headers and error mapping. OpenAPI remains the machine schema; this chapter lists known conflicts rather than duplicating its schemas.
+P0 REST semantics beyond the OpenAPI schema: compatibility, auth, resource/revision selection, preconditions, revert, history, diff, the diff-annotated read (REST-301 to REST-311), its diff-tree form (REST-312), query result windows, revision-pinned query result paging (REST-401 to REST-404), typed path summaries (REST-501 to REST-504), cross-origin response headers and error mapping. OpenAPI remains the machine schema; this chapter lists known conflicts rather than duplicating its schemas.
 
 ## Requirements
 
@@ -156,7 +156,7 @@ History MUST return newest-first revision metadata in a history array with revis
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** The OpenAPI description used to promise the literal `null` for an XML resource although the handler refuses it; the schema now states the 400 below. The planned conformance cases remain open.
 
-The REST diff route MUST operate on JSON revisions with 1 <= first-revision < second-revision, honoring subtree/depth/include-data selectors. XML diff requests MUST return 400 with the REST-209 error object whose message says that only JSON resources can be diffed, not the literal JSON null/string null, and `openapi.yaml` MUST document that refusal. Type-changing JSON replacement semantics MUST agree with JAPI-301; sidecar and computed diff MUST represent the same change.
+The REST diff route MUST operate on JSON revisions with 1 <= first-revision < second-revision, honoring subtree/depth/include-data selectors. This requirement governs the flat response, which the route gives when the request carries no `format` parameter; `format=tree` selects the response of [REST-312](#rest-312--diff-tree-form-of-the-diff-route). XML diff requests MUST return 400 with the REST-209 error object whose message says that only JSON resources can be diffed, not the literal JSON null/string null, and `openapi.yaml` MUST document that refusal. Type-changing JSON replacement semantics MUST agree with JAPI-301; sidecar and computed diff MUST represent the same change.
 
 **Subtree and depth selectors.** With `startNodeKey`, the diff MUST contain exactly the changes inside
 that node's subtree, and with a positive `maxDepth` only those at most `maxDepth` levels below the
@@ -910,8 +910,9 @@ setting. An unusable file MUST NOT fail the request and MUST NOT be rewritten by
 the server refuse to start with a message naming the setting. Its default MUST be the crossover that REST-311
 measures and this requirement records; until a figure is recorded here the default MUST be 0.
 Every successful diff read MUST name its source in the response header `Sirix-Diff-Source` with
-exactly one of the values `recorded`, `accumulated` and `computed`. The header is not part of the
-body comparison above, and no other response carries it.
+exactly one of the values `recorded`, `accumulated` and `computed`. The diff tree of REST-312 is a
+diff read in this sense. The header is not part of the body comparison above, and no other response
+carries it.
 
 Recorded operations are inputs to REST-302, not results. Whatever the files record — operation
 labels, replacement links, operations later undone, operations on nodes that no longer exist at
@@ -1108,6 +1109,66 @@ a measured figure.
 A later change to the diff read is judged against its baseline by CONV-302 unchanged, with this
 benchmark's figures as judged benchmarks. A timed figure MUST NOT be asserted in an ordinary test
 (CONV-301); REST-309 is the part every CI machine checks.
+
+### REST-312 — Diff-tree form of the diff route
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [DiffHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/DiffHandler.kt):`handle`; [DiffReadHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/DiffReadHandler.kt):`handleTree`; [DiffReadSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/serialize/DiffReadSerializer.java):`serializeTree`; [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml):`getDiff`, `DiffTree`
+- **Verified by:** [DiffTreeFormatTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffTreeFormatTest.kt); [DiffTreePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/serialize/DiffTreePropertyTest.java); [DiffTreeWorkBudgetTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/budget/DiffTreeWorkBudgetTest.kt)
+- **Evidence class:** code+test (deterministic; the timed acceptance is REST-311's)
+- **Gap/note:** Server requirements SRV-1, SRV-2, SRV-3 and SRV-7 ([#1516](https://github.com/sirixdb/sirix/issues/1516), [#1517](https://github.com/sirixdb/sirix/issues/1517), [#1518](https://github.com/sirixdb/sirix/issues/1518), [#1522](https://github.com/sirixdb/sirix/issues/1522)). **Needs the maintainer's decision:** REST-301 records the decision of 2026-11-28 to serve the diff tree through the resource read and not through a separate tree endpoint, while SRV-1 asks for this form. This requirement keeps one computation and adds a second representation of its answer; if the earlier decision stands, this requirement is withdrawn and REST-301 alone answers SRV-1. The web GUI specification that defines `DiffTreeNode` is not public, so the record fields below are derived: they are the fields REST-303 to REST-305 already fix, under their wire names.
+
+**Relation to the diff-annotated read.** The diff tree and the diff-annotated read of REST-301 are
+two representations of one answer. Both are computed by the same comparison from the same sources,
+and REST-302 to REST-310 govern both. Only the names of the request parameters and the object around the
+root record differ. A server MUST NOT compute the two forms by different means.
+
+`GET /{database}/{resource}/diff` with `format=tree` MUST answer with the diff tree of the JSON
+revisions `first-revision` (old) and `second-revision` (new). Both parameters are required, with
+`1 <= first-revision < second-revision`. The request MUST be answered 400, with a message naming the
+offending parameter and before any diff is computed, when
+
+- `format` is present with a value other than `tree`: an unknown form is refused, not answered
+  with the flat diff;
+- `first-revision` or `second-revision` is missing, malformed or out of order;
+- `maxDepth` is present: the tree groups changes and never drops them (REST-306);
+- `include-data` is present: it selects content of the flat response only;
+- `startNodeKey`, `startSide`, `firstChildKey`, `firstChildSide`, `lastChildKey`, `lastChildSide`,
+  `changeBudget` or `runMin` is present: the scope, the budget and the runs of the tree are not
+  selectable yet, and a request that names one would otherwise be answered for the whole document
+  or under other limits;
+- `diffAgainst`, `withMetaData`, `revision`, `revision-timestamp`, `nodeId`, `rootSide`,
+  `startNodeSide` or `maxLevel` is present: these belong to the resource read, and ignoring one
+  would answer another question than the one asked;
+- the resource is not a JSON resource.
+
+A new revision that does not exist, a missing database and a missing resource fail as on the
+diff-annotated read. The request needs the authorization of the flat diff, VIEW.
+
+A successful response MUST have status 200, content type `application/json`, the header
+`Sirix-Diff-Source` of REST-308 and no `ETag`. Its body MUST be one object with exactly these members,
+in this order:
+
+| Member | Value |
+|---|---|
+| `format` | the string `sirix-diff-tree` |
+| `version` | the integer `1` |
+| `database`, `resource` | the names from the request path |
+| `old-revision`, `new-revision` | the two revision numbers |
+| `root` | the record of the scope root |
+| `childRange` | present exactly for a child range, as in REST-301 |
+| `totalChanges`, `totalChangeCounts` | the totals of REST-304 |
+| `grouped` | as in REST-301 |
+
+**Equality.** For every pair of revisions, `root` MUST equal, byte for byte, the body of the
+diff-annotated read of the same pair without its `diff` member, and every member the two envelopes
+share MUST have the same value.
+
+**Work.** The tree MUST be computed with exactly the record reads, page loads and update-operations files of the
+diff-annotated read of the same pair. The bounds of REST-309 therefore hold for it, and its work
+does not depend on the size of unchanged subtrees that clause 1 of REST-309 covers.
 
 ### REST-401 — Query result window and continuation signal
 
@@ -1642,6 +1703,7 @@ and before 1.0; this stage claims neither timed acceptance nor measured crossove
 | REST-309 | See [REST-309 verification](#rest-309--work-response-size-and-allocation-budgets-of-the-diff-read). | partial |
 | REST-310 | See [REST-310 verification](#rest-310--diff-concurrency-and-cancellation). | partial |
 | REST-311 | See [REST-311 verification](#rest-311--timed-acceptance-of-the-diff-read). | proposed |
+| REST-312 | See [REST-312 verification](#rest-312--diff-tree-form-of-the-diff-route). | partial |
 | REST-401 | [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt); [QuerySerializerLifecycleTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QuerySerializerLifecycleTest.kt) | partial |
 | REST-402 | [QuerySnapshotTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QuerySnapshotTest.kt); [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt) | partial |
 | REST-403 | [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt); [QuerySnapshotTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QuerySnapshotTest.kt) | partial |
