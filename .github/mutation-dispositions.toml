@@ -1614,3 +1614,55 @@ contract admits, returning null for a negative anchor and the same
 WritePrecondition.insertionPointUnchanged otherwise, so the request is answered with the same
 412 or evaluated against the same engine precondition. Cost is identical: one long comparison
 and one conditional jump either way, with no extra step, allocation or read."""
+
+# REST-225: the scopes of the node delete and the turns of one resource, from the changed-line PIT report.
+[[mutant]]
+class = "io.sirix.rest.crud.AbstractDeleteHandler"
+method = "removeSubtree"
+descriptor = "(Lio/sirix/api/Database;Ljava/lang/String;JLio/vertx/ext/web/RoutingContext;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [100, 116]
+description = "removed call to kotlin/jdk7/AutoCloseableKt::closeFinally"
+kind = "equivalent"
+checked_at = "1339e65a5251b65b59c4e6fa1bdd6e9adae24dd0"
+justification = """The removed call closes the write transaction at the end of its
+`use`, on the normal and on the exceptional exit. The enclosing `use` closes the resource session,
+which rolls back and closes every transaction still open on it
+(AbstractResourceSession.closeQuiescent), with nothing in between. On the normal exit the delete has
+committed, so the rollback discards nothing; on an exceptional exit both closes discard the pending
+change and the same exception reaches the failure handler. Status, headers, revisions and persisted
+bytes are the same, and the writer permit is released before the request answers and before its turn
+passes on."""
+
+[[mutant]]
+class = "io.sirix.rest.crud.AbstractDeleteHandler"
+method = "removeSubtree"
+descriptor = "(Lio/sirix/api/Database;Ljava/lang/String;JLio/vertx/ext/web/RoutingContext;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [129, 144]
+description = "removed call to kotlin/jdk7/AutoCloseableKt::closeFinally"
+kind = "equivalent"
+checked_at = "1339e65a5251b65b59c4e6fa1bdd6e9adae24dd0"
+justification = """The removed call closes the resource session at the end of its `use`.
+removeSubtree is the last statement of the `use` that owns the database handle in `delete`, and
+closing the handle closes every session opened through it, and with it the transactions of that
+session (DatabaseHandle.close, resourceStore.close), before the request answers and before its turn
+passes on. DeleteNodeIdValidationTest requires that the handle is closed after every answered delete.
+No status, header, revision or persisted byte differs."""
+
+[[mutant]]
+class = "io.sirix.rest.crud.WriteTurns"
+method = "inTurn"
+descriptor = "(Ljava/nio/file/Path;Lkotlin/jvm/functions/Function0;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [223]
+description = "removed call to kotlin/ResultKt::throwOnFailure"
+kind = "equivalent"
+checked_at = "1339e65a5251b65b59c4e6fa1bdd6e9adae24dd0"
+justification = """The call rethrows the failure of the block when inTurn is resumed after
+withContext. This state is entered only through the continuation, never by a direct call. Without the
+call inTurn runs the same two cleanups, the unlock and the count of the requests, on its normal path
+and returns the kotlin.Result.Failure it was resumed with. BaseContinuationImpl.resumeWith wraps what
+a frame returns into a Result, and a Result that holds a Failure is a failed one, so the caller is
+resumed with the same exception instance. WriteTurnsTest checks the exception, the free turn and the
+empty map after a failed block."""
