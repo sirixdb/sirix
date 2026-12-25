@@ -5026,6 +5026,11 @@ public final class ProjectionColumnStore {
     return SEGMENT_DIAG;
   }
 
+  /** Packed codes decoded with one load each (FMT-240). */
+  public static long codesLoadedOneByOne() {
+    return ProjectionIndexRowGroupCodec.codesLoadedOneByOne();
+  }
+
   /** Packed codes summed from words that are each loaded once (FMT-240). */
   public static long codesSummedByWord() {
     return ProjectionIndexRowGroupCodec.codesSummedByWord();

@@ -90,6 +90,30 @@ final class NarrowCodeUnpackTest {
     }
   }
 
+  /** What a native image does with the wider codes; the JVM never gets there by itself. */
+  @Test
+  void codesOfEveryWidthWithALoadEach() {
+    final Random random = new Random(56);
+    for (int width = 1; width <= 56; width++) {
+      for (final int count : COUNTS) {
+        for (final int padding : PADDING) {
+          final byte[] src = randomRun(random, 5, count, width, padding);
+          final long base = random.nextLong();
+          final long[] framed = new long[count + 2];
+          framed[0] = UNTOUCHED;
+          framed[count + 1] = UNTOUCHED;
+          final long[] codes = codes(src, 5, count, width);
+          Arrays.setAll(codes, i -> base + codes[i]);
+          System.arraycopy(codes, 0, framed, 1, count);
+          final long[] heap = new long[count + 2];
+          Arrays.fill(heap, UNTOUCHED);
+          ProjectionIndexRowGroupCodec.unpackLoaded(src, 5, count, width, base, heap, 1);
+          assertArrayEquals(framed, heap, "width " + width + ", count " + count + ", padding " + padding);
+        }
+      }
+    }
+  }
+
   @Test
   void aCutRunIsRefusedBeforeTheFirstCell() {
     final MemorySegment slab = MemorySegment.ofArray(new long[100]);

@@ -96,6 +96,28 @@ final class ProjectionIntegerFormsWorkBudgetTest {
     }
   }
 
+  /** The JVM puts a load together from bytes, so a load for each code would read most bytes twice. */
+  @Test
+  void aDecodingOfWideCodesLoadsEachWordOnce() throws Exception {
+    for (int width = 29; width <= 56; width++) {
+      final long[] values = new long[ROWS];
+      final long widest = (1L << width) - 1;
+      Arrays.setAll(values, row -> row * 0x9E3779B97F4A7C15L & widest);
+      final Column column = Column.of(values);
+      final int bits = width;
+      final Captured<long[]> decoded =
+          WorkCapture.of(EngineWorkCounters.PROJECTION_CODES_LOADED_ONE_BY_ONE).call(() -> {
+            final long[] cells = new long[ROWS];
+            ProjectionIndexRowGroupCodec.unpackInto(column.lane(), 9, ROWS, bits, 0, cells, 0);
+            return cells;
+          });
+      assertEquals(width, column.lane()[8]);
+      decoded.work()
+             .assertExactly(EngineWorkCounters.PROJECTION_CODES_LOADED_ONE_BY_ONE, 0,
+                 "codes of " + width + " bits decoded with a load each");
+    }
+  }
+
   /** Cells for which the dictionary is the form taken, spread the ways real columns are. */
   enum Cells {
     STATUS_CODES(8), DAYS_AND_A_SHIFT(200), SMALL_NUMBERS_FAR_APART(256), POWERS_OF_TWO(55), HIGH_BITS_ONLY(

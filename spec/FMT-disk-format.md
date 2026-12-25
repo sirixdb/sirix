@@ -1134,8 +1134,10 @@ alone, as it was written and read before this requirement.
   all others from words that are each loaded once. Sums and extremes of a lane without codes MUST come
   from its base and the number of rows, not from its cells.
 - *Decoding.* The codes of a plain run and of a divisor form of up to 28 bits MUST be taken two from
-  one load. A plain run of wider codes MUST load each of its words once, not once per code. A run that
-  ends behind its segment MUST be refused before the first cell is written.
+  one load. A plain run of wider codes MUST load each of its words once, not once per code, where
+  eight bytes are put together one by one, as on the JVM by default. Where one instruction loads them,
+  as in a native image, a run into an array MUST load once per code. A run that ends behind its segment
+  MUST be refused before the first cell is written.
 - *Pruned row groups.* A scan that skips a row group by its bounds MUST read nothing else of its
   segment, and one that skips it by its presence nothing of its lane.
 - *Literals.* A filter over a dictionary MUST read the entries of a row group once, also for a range:

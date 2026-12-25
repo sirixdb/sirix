@@ -1161,7 +1161,7 @@ final class ProjectionIndexRowGroupCodec {
     final long base = in.readLong();
     final int width = in.readByte() & 0xFF;
     if (width == 0) {
-      Arrays.fill(out, base);
+      Arrays.fill(out, 0, rowCount, base);
     } else if (width <= 56 || width == Long.SIZE) {
       ProjectionIntegerForms.requireBytes(in.buf, in.pos, ProjectionIntegerForms.runBytes(rowCount, width));
       unpackInto(in, rowCount, width, base, out, 0);
@@ -1182,7 +1182,9 @@ final class ProjectionIndexRowGroupCodec {
       final long outBase) {
     final long base = in.readLong();
     final int width = in.readByte() & 0xFF;
-    if (width <= 56 || width == Long.SIZE) {
+    if (width == 0) {
+      fill(out, outBase, rowCount, base);
+    } else if (width <= 56 || width == Long.SIZE) {
       ProjectionIntegerForms.requireBytes(in.buf, in.pos, ProjectionIntegerForms.runBytes(rowCount, width));
       in.pos = unpackInto(in.buf, in.pos, rowCount, width, base, out, outBase);
     } else if (width == ProjectionAlpEncoding.WIDTH_ESCAPE_ALP) {
@@ -1205,6 +1207,12 @@ final class ProjectionIndexRowGroupCodec {
     in.pos = unpackInto(in.buf, in.pos, rowCount, width, base, out, outBase);
   }
 
+  private static void fill(final MemorySegment out, final long outBase, final int count, final long cell) {
+    for (int i = 0; i < count; i++) {
+      SegmentAccess.putLong(out, outBase + ((long) i << 3), cell);
+    }
+  }
+
   /**
    * Segment twin of {@link #unpackInto(byte[], int, int, int, long, long[], int)}: the same bit walk,
    * each value stored through the typed handle at {@code outBase + 8 * i}.
@@ -1214,9 +1222,7 @@ final class ProjectionIndexRowGroupCodec {
   static int unpackInto(final byte[] src, final int pos, final int count, final int width, final long base,
       final MemorySegment out, final long outBase) {
     if (width == 0) {
-      for (int i = 0; i < count; i++) {
-        SegmentAccess.putLong(out, outBase + ((long) i << 3), base);
-      }
+      fill(out, outBase, count, base);
       return pos;
     }
     if (width == 64) {
@@ -1675,6 +1681,10 @@ final class ProjectionIndexRowGroupCodec {
       }
       return end;
     }
+    if (width < NARROWEST_NOT_LOADED) {
+      unpackLoaded(src, pos, count, width, base, out, outOff);
+      return end;
+    }
     final int whole = codesBeforeLastWord(src.length - pos, count, width);
     int bytePos = pos;
     long word = wordAt(src, bytePos);
@@ -1702,6 +1712,30 @@ final class ProjectionIndexRowGroupCodec {
       out[outOff + i] = base + (code & mask);
     }
     return end;
+  }
+
+  /**
+   * {@link #unpackInto(byte[], int, int, int, long, long[], int)} for codes of 1 to 56 bits with a
+   * load for each. Where a load is one instruction, that takes fewer of them than to carry the rest
+   * of a word from code to code. The run has to lie inside {@code src}.
+   */
+  static void unpackLoaded(final byte[] src, final int pos, final int count, final int width, final long base,
+      final long[] out, final int outOff) {
+    if (ProjectionColumnStore.segmentDiagEnabled()) {
+      CODES_LOADED_ONE_BY_ONE.add(count);
+    }
+    final long mask = (1L << width) - 1L;
+    final int loadable = loadable(src.length - pos, count, width);
+    int bitPos = 0;
+    int i = 0;
+    for (; i < loadable; i++) {
+      out[outOff + i] = base + ((getLongLE(src, pos + (bitPos >>> 3)) >>> (bitPos & 7)) & mask);
+      bitPos += width;
+    }
+    for (; i < count; i++) {
+      out[outOff + i] = base + ((lastWord(src, pos + (bitPos >>> 3)) >>> (bitPos & 7)) & mask);
+      bitPos += width;
+    }
   }
 
   /**
@@ -1807,9 +1841,23 @@ final class ProjectionIndexRowGroupCodec {
   /** Widest code whose sum takes fewer instructions word by word than in pairs. */
   static final int WIDEST_NARROW_SUM = 16;
 
+  /**
+   * Plain codes too wide for pairs and narrower than this are loaded one by one: up to 56 bits, of
+   * which a load always holds one whatever bit it starts at, but none where a load is put together
+   * from bytes. A constant, so that the JIT keeps only the loop in use.
+   */
+  private static final int NARROWEST_NOT_LOADED = MANUAL_LE
+      ? 0
+      : 57;
+
   /** Counted only where {@link ProjectionColumnStore#segmentDiagEnabled()}. */
+  private static final LongAdder CODES_LOADED_ONE_BY_ONE = new LongAdder();
   private static final LongAdder CODES_SUMMED_BY_WORD = new LongAdder();
   private static final LongAdder CODES_SUMMED_IN_PAIRS = new LongAdder();
+
+  static long codesLoadedOneByOne() {
+    return CODES_LOADED_ONE_BY_ONE.sum();
+  }
 
   static long codesSummedByWord() {
     return CODES_SUMMED_BY_WORD.sum();
