@@ -391,7 +391,7 @@ resurrected or counted twice.
 
 - **Level:** MUST · **Status:** proposed · **Since:** 1.0
 - **Code:** `predicateAggregateCache`, `predicateStatsCache`, region page caches, page-skip bitmaps
-- **Verified by:** **Planned:** `RegionPredicatedAggregateVersioningTest` interleaves queries on revisions 1, 2, 1, 2 with one session and asserts each answer. A cache test runs the same predicate with literal `"admin"` and then `"guest"`, and with path `user.tags` and then `tags`, and asserts that no answer is reused.
+- **Verified by:** For the page-skip bitmaps: `PageSkipRevisionPropertyTest` (example and random histories against a plain list). **Planned:** `RegionPredicatedAggregateVersioningTest` interleaves queries on revisions 1, 2, 1, 2 with one session and asserts each answer. A cache test runs the same predicate with literal `"admin"` and then `"guest"`, and with path `user.tags` and then `tags`, and asserts that no answer is reused.
 - **Evidence class:** doc-only
 - **Gap/note:** —
 
@@ -399,7 +399,9 @@ A cached result or plan MUST NOT be used for a different revision, member path, 
 set, aggregate function or `N`. Cache keys MUST distinguish member paths step by step (see
 QRY-102). A page-skip bitmap records only where a field occurs, not where it matches. It MAY be
 reused across literals and functions, but MUST NOT be reused across revisions or for another
-anchor field or path.
+anchor field or path. An unchanged page count does not show that two revisions are the
+same. A revision is identified by the incarnation of the resource and the revision number, because
+a truncation issues numbers again (TXN-404).
 
 ## Requirements — cost
 

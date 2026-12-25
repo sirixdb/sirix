@@ -1,19 +1,23 @@
 package io.sirix.budget
 
+import com.sun.management.ThreadMXBean
+import io.sirix.access.DatabaseType
 import io.sirix.access.Databases
 import io.sirix.index.IndexType
+import io.sirix.rest.crud.PathSummarySerializer
 import io.sirix.rest.crud.PathSummaryStorageProbe
-import io.sirix.rest.crud.PlannedRestPathSummary
 import io.sirix.rest.crud.RestPathSummaryFixture
+import io.sirix.spec.Verifies
 import io.sirix.utils.ReplayWorkDiagnostics
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import java.lang.management.ManagementFactory
 import java.util.concurrent.atomic.AtomicLong
 
 /** REST-504. Count record visits around real HTTP requests, with fixture writes outside the sample. */
-@PlannedRestPathSummary
+@Verifies("REST-504")
 internal class RestPathSummaryWorkBudgetTest : RestPathSummaryFixture() {
     private data class Visits(val summary: Long, val document: Long)
     private data class Sample(val rows: List<Row>, val visits: Visits)
@@ -130,6 +134,53 @@ internal class RestPathSummaryWorkBudgetTest : RestPathSummaryFixture() {
                 assertEquals(visits.first(), visits.last(), "document visits must stay independent of multiplicity")
             }
         }
+    }
+
+    /**
+     * The rows of a loaded summary, measured on the calling thread: no allocation per document node, and
+     * none beyond the emitted text for the ancestors a deep row repeats.
+     */
+    @Test
+    fun rowAllocationsFollowTheEmittedText() {
+        val multiplicities = listOf(1_000, 9_000)
+        for (count in multiplicities) {
+            json("wide$count", List(count) { """{"item":{"qty":0}}""" }.joinToString(",", "[", "]"))
+        }
+        val (few, many) = multiplicities.map { rowAllocations("wide$it") }
+        assertEquals(few.chars, many.chars, "the same rows")
+        assertTrue(many.bytes <= few.bytes + few.bytes / 4,
+            "9000 occurrences allocated ${many.bytes} bytes, 1000 allocated ${few.bytes}")
+
+        for (depth in listOf(8, 32, 128)) {
+            json("nested$depth", "{\"x\":".repeat(depth) + "0" + "}".repeat(depth))
+            val sample = rowAllocations("nested$depth")
+            assertTrue(sample.bytes <= BYTES_PER_CHAR * sample.chars + FIXED_BYTES,
+                "depth=$depth allocated ${sample.bytes} bytes for ${sample.chars} characters of rows")
+        }
+    }
+
+    private data class Allocation(val chars: Int, val bytes: Long)
+
+    /** The least that one of many runs allocates, so that class loading and compilation do not count. */
+    private fun rowAllocations(resource: String): Allocation = withSummary("json", resource, 1) { reader ->
+        val threads = ManagementFactory.getThreadMXBean() as ThreadMXBean
+        var chars = 0
+        var least = Long.MAX_VALUE
+        repeat(200) {
+            val out = StringBuilder()
+            check(reader.moveToDocumentRoot())
+            val before = threads.currentThreadAllocatedBytes
+            PathSummarySerializer(reader, DatabaseType.JSON, out).serialize()
+            least = minOf(least, threads.currentThreadAllocatedBytes - before)
+            chars = out.length
+        }
+        println("PATH-SUMMARY-ALLOCATION $resource chars=$chars bytes=$least")
+        Allocation(chars, least)
+    }
+
+    private companion object {
+        const val BYTES_PER_CHAR = 8
+        const val FIXED_BYTES = 4_096
     }
 
     private class RecordCounter {

@@ -48,6 +48,7 @@ import io.sirix.index.Indexes;
 import io.sirix.index.hot.HOTCommitNormalizer;
 import io.sirix.index.interval.ValidTimeReadCache;
 import io.sirix.index.path.summary.PathSummaryReader;
+import io.sirix.index.projection.ProjectionIndexCatalog;
 import io.sirix.io.IOStorage;
 import io.sirix.io.Reader;
 import io.sirix.io.RevisionIndex;
@@ -891,6 +892,8 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
       return new CatalogueRevisions(Arrays.copyOf(revisions, retained), current.listed());
     });
     invalidateIndexControllers(revision + 1);
+    // Its columns are keyed by revision numbers that the next commits issue again (TXN-404).
+    ProjectionIndexCatalog.invalidateUnder(resourceConfig.getResource().toString());
   }
 
   protected abstract void invalidateIndexControllers(int firstRevision);
@@ -2141,7 +2144,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     try {
       return PathSummaryReader.getInstance(storageEngineReader, this);
     } catch (final RuntimeException | Error failure) {
-      // TXN-205: the summary, which would close its reader, was never built.
+      // TXN-205, TXN-911 clause 5: the summary, which would close its reader, was never built.
       try {
         storageEngineReader.close();
       } catch (final RuntimeException | Error cleanupFailure) {

@@ -94,11 +94,11 @@ tests = ["io.sirix.access.DatabasesInMemoryLifetimeTest"]
 
 [[association]]
 class = "io.sirix.access.LocalDatabase"
-tests = ["io.sirix.access.FormatRepairBoundaryTest", "io.sirix.access.DatabasesInMemoryLifetimeTest", "io.sirix.access.LocalDatabaseInMemoryLifetimeTest", "io.sirix.index.aggregate.DeclaredTemporalAggregateFailureTest", "io.sirix.index.aggregate.DerivedIndexMaintainerHistoryTest", "io.sirix.access.IncarnationIdConformanceTest", "io.sirix.access.InterruptedFirstCommitRecoveryStoreFeaturesTest", "io.sirix.access.DirectoryEntryDurabilityTest", "io.sirix.access.ResourceReplacementTest", "io.sirix.access.DatabaseCloseStrandingTest", "io.sirix.budget.ResourceReplacementRetirementWorkBudgetTest", "io.sirix.access.ResourceAccessScopeWriteBoundaryTest"]
+tests = ["io.sirix.access.FormatRepairBoundaryTest", "io.sirix.access.DatabasesInMemoryLifetimeTest", "io.sirix.access.LocalDatabaseInMemoryLifetimeTest", "io.sirix.index.aggregate.DeclaredTemporalAggregateFailureTest", "io.sirix.index.aggregate.DerivedIndexMaintainerHistoryTest", "io.sirix.access.IncarnationIdConformanceTest", "io.sirix.access.InterruptedFirstCommitRecoveryStoreFeaturesTest", "io.sirix.access.DirectoryEntryDurabilityTest", "io.sirix.access.ResourceReplacementTest", "io.sirix.access.DatabaseCloseStrandingTest", "io.sirix.budget.ResourceReplacementRetirementWorkBudgetTest", "io.sirix.access.ResourceAccessScopeWriteBoundaryTest", "io.sirix.index.path.summary.PathSummaryLoadFailureTest"]
 
 [[association]]
 class = "io.sirix.access.trx.node.AbstractResourceSession"
-tests = ["io.sirix.budget.ResourceReplacementRetirementWorkBudgetTest", "io.sirix.access.ReadTransactionScopeTest", "io.sirix.access.trx.node.ReadTransactionReleaseFailureTest", "io.sirix.access.ResourceAccessScopeWriteBoundaryTest"]
+tests = ["io.sirix.budget.ResourceReplacementRetirementWorkBudgetTest", "io.sirix.access.ReadTransactionScopeTest", "io.sirix.access.trx.node.ReadTransactionReleaseFailureTest", "io.sirix.access.ResourceAccessScopeWriteBoundaryTest", "io.sirix.index.path.summary.PathSummaryLoadFailureTest", "io.sirix.cache.ReissuedRevisionCacheTest"]
 
 # FMT-209 spans public lifecycle operations and kind-local revision-root metadata.
 [[association]]
@@ -225,7 +225,7 @@ tests = ["io.sirix.rest.crud.xml.XmlSessionDBStoreAuthTest", "io.sirix.rest.crud
 
 [[association]]
 class = "io.sirix.rest.SirixVerticle"
-tests = ["io.sirix.rest.TokenJsonObjectBodyTest", "io.sirix.rest.crud.PutResourceLifecycleTest", "io.sirix.rest.crud.MultipartResourceUploadTest", "io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.rest.crud.DiffReadSourceTest", "io.sirix.rest.crud.DiffReadConcurrencyTest", "io.sirix.rest.crud.MultipartHashKindValidationTest", "io.sirix.rest.crud.RestDescendantCountsParameterConformanceTest", "io.sirix.rest.CorsExposedHeadersTest", "io.sirix.rest.crud.json.RestNameIndexCreationParameterTest"]
+tests = ["io.sirix.rest.TokenJsonObjectBodyTest", "io.sirix.rest.crud.PutResourceLifecycleTest", "io.sirix.rest.crud.MultipartResourceUploadTest", "io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.rest.crud.DiffReadSourceTest", "io.sirix.rest.crud.DiffReadConcurrencyTest", "io.sirix.rest.crud.MultipartHashKindValidationTest", "io.sirix.rest.crud.RestDescendantCountsParameterConformanceTest", "io.sirix.rest.CorsExposedHeadersTest", "io.sirix.rest.crud.json.RestNameIndexCreationParameterTest", "io.sirix.rest.UndecodableRequestTest", "io.sirix.rest.crud.RestPathSummaryEntriesConformance", "io.sirix.rest.AuthNegativeTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.CreateMultipleResources"
@@ -312,7 +312,7 @@ tests = ["io.sirix.backup.BackupDerivedResourceTest"]
 
 [[association]]
 class = "io.sirix.cache.BufferManagerImpl"
-tests = ["io.sirix.cache.BackupPressureHandlerTest", "io.sirix.cache.FrameStarvationTest", "io.sirix.cache.BufferManagerImplPressureTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.index.hot.cache.HOTHeapCacheBudgetTest", "io.sirix.cache.BufferManagerImplSharedBudgetTest", "io.sirix.cache.PriorityEvictionTest", "io.sirix.cache.UnifiedFrameBudgetTest", "io.sirix.cache.MemoryConfigurationTest"]
+tests = ["io.sirix.cache.BackupPressureHandlerTest", "io.sirix.cache.FrameStarvationTest", "io.sirix.cache.BufferManagerImplPressureTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.index.hot.cache.HOTHeapCacheBudgetTest", "io.sirix.cache.BufferManagerImplSharedBudgetTest", "io.sirix.cache.PriorityEvictionTest", "io.sirix.cache.UnifiedFrameBudgetTest", "io.sirix.cache.MemoryConfigurationTest", "io.sirix.cache.ReissuedRevisionCacheTest"]
 
 # MEM step 1: the spec-derived tests of the frame transfer, release protocol, re-charge, capacity
 # and slot relief (spec/MEM-memory-pool.md) do not carry the allocator's name.
@@ -701,7 +701,7 @@ tests = ["io.sirix.format.DescendantCountRecordLayoutConformanceTest", "io.sirix
 
 [[association]]
 class = "io.sirix.index.path.summary.PathSummaryReader"
-tests = ["io.sirix.index.path.summary.PathSummaryRevisionContractTest", "io.sirix.access.trx.node.DescendantCountApiConformanceTest", "io.sirix.counts.DescendantCountMaintenanceConformanceTest", "io.sirix.counts.DescendantCountExactnessConformanceTest", "io.sirix.index.path.summary.PathSummaryReaderDescendantCountTest"]
+tests = ["io.sirix.index.path.summary.PathSummaryLoadFailureTest", "io.sirix.index.path.summary.PathSummaryRevisionContractTest", "io.sirix.access.trx.node.DescendantCountApiConformanceTest", "io.sirix.counts.DescendantCountMaintenanceConformanceTest", "io.sirix.counts.DescendantCountExactnessConformanceTest", "io.sirix.index.path.summary.PathSummaryReaderDescendantCountTest"]
 
 [[association]]
 class = "io.sirix.index.path.summary.PathSummaryWriter"
@@ -895,7 +895,7 @@ tests = ["io.sirix.rest.crud.QueryRevisionPagingTest", "io.sirix.rest.crud.Query
 # QRY-801: every implicit-revision read site and function answers the store's resolver.
 [[association]]
 class = "io.sirix.query.StoreBoundExecutorCache"
-tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.AutoWiredExecutorTest", "io.sirix.query.budget.IndexRoutedGroupWorkBudgetTest"]
+tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.AutoWiredExecutorTest", "io.sirix.query.budget.IndexRoutedGroupWorkBudgetTest", "io.sirix.query.ReissuedRevisionQueryTest"]
 
 [[association]]
 class = "io.sirix.query.compiler.expression.IndexExpr"
@@ -950,8 +950,12 @@ class = "io.sirix.query.node.XmlDBStore"
 tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
 
 [[association]]
+class = "io.sirix.query.scan.PageSkipBitmaps"
+tests = ["io.sirix.query.PageSkipRevisionPropertyTest"]
+
+[[association]]
 class = "io.sirix.query.scan.SirixVectorizedExecutor"
-tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.FailedQueryReaderReleaseTest"]
+tests = ["io.sirix.query.PageSkipRevisionPropertyTest", "io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.FailedQueryReaderReleaseTest"]
 
 # Which revision a document source reads is observable through the executor's source gate: the
 # serving contract tests decide it for a source with and without a revision.
@@ -1205,7 +1209,7 @@ tests = ["io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.Rea
 
 [[association]]
 class = "io.sirix.rest.RequestFailureHandlingKt"
-tests = ["io.sirix.rest.RequestFailureHandlingTest", "io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.RequiredPreconditionHttpTest"]
+tests = ["io.sirix.rest.UndecodableRequestTest", "io.sirix.rest.RequestFailureHandlingTest", "io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.RequiredPreconditionHttpTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.QueryWritePolicy"
@@ -1214,3 +1218,15 @@ tests = ["io.sirix.rest.crud.QueryPreconditionScopeTest"]
 [[association]]
 class = "io.sirix.rest.crud.ResourceDeletePolicy"
 tests = ["io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.ConditionalWriteRaceTest", "io.sirix.rest.crud.ResourceDeletePolicyTest"]
+
+[[association]]
+class = "io.sirix.rest.crud.PathSummaryHandler"
+tests = ["io.sirix.rest.crud.RestPathSummaryRequestConformance", "io.sirix.rest.crud.RestPathSummaryEntriesConformance", "io.sirix.rest.crud.RestPathSummaryErrorConformance", "io.sirix.budget.RestPathSummaryWorkBudgetTest"]
+
+[[association]]
+class = "io.sirix.rest.crud.PathSummarySerializer"
+tests = ["io.sirix.rest.crud.RestPathSummaryEntriesConformance", "io.sirix.rest.crud.RestPathSummaryErrorConformance", "io.sirix.budget.RestPathSummaryWorkBudgetTest"]
+
+[[association]]
+class = "io.sirix.cache.NamesCache"
+tests = ["io.sirix.cache.ReissuedRevisionCacheTest"]

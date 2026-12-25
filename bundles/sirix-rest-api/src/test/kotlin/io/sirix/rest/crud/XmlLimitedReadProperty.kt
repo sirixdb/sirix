@@ -156,8 +156,9 @@ class XmlLimitedReadProperty {
     }
 
     private companion object {
-        val endpoint = CompletableDeferred<Pair<WebClient, Int>>()
-        val finished = CompletableDeferred<Unit>()
+        // Set in startServer(): one JVM can run this class more than once, as the mutation lane does.
+        lateinit var endpoint: CompletableDeferred<Pair<WebClient, Int>>
+        lateinit var finished: CompletableDeferred<Unit>
         lateinit var directory: Path
         lateinit var server: Deferred<Unit>
 
@@ -168,6 +169,8 @@ class XmlLimitedReadProperty {
         @JvmStatic
         @BeforeContainer
         fun startServer() {
+            endpoint = CompletableDeferred()
+            finished = CompletableDeferred()
             directory = Files.createTempDirectory("xml-limited-read")
             val path = DescendantCountRestSupport.database(directory, "db")
             Databases.createXmlDatabase(DatabaseConfiguration(path))

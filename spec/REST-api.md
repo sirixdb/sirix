@@ -169,12 +169,12 @@ insert or delete; one that exists in neither selects no change.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [RequestFailureHandling.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/RequestFailureHandling.kt):`coroutineHandler`; [RequestFailureHandling.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/RequestFailureHandling.kt):`routerFailureHandler`; [RequestFailureHandling.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/RequestFailureHandling.kt):`endWithErrorResponse`
-- **Verified by:** [RequestFailureHandlingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RequestFailureHandlingTest.kt) (including quotes, backslashes, control characters and Unicode in messages) **Planned:** RestErrorSchemaConformance: validate emitted JSON against Error schema.
+- **Code:** [RequestFailureHandling.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/RequestFailureHandling.kt):`coroutineHandler`; [RequestFailureHandling.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/RequestFailureHandling.kt):`routerFailureHandler`; [RequestFailureHandling.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/RequestFailureHandling.kt):`endWithErrorResponse`; [RequestFailureHandling.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/RequestFailureHandling.kt):`undecodableRequestHandler`
+- **Verified by:** [UndecodableRequestTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/UndecodableRequestTest.kt); [RequestFailureHandlingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RequestFailureHandlingTest.kt) (including quotes, backslashes, control characters and Unicode in messages) **Planned:** RestErrorSchemaConformance: validate emitted JSON against Error schema.
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Decoded control characters in malformed node parameters are covered through GET and DELETE. Full Error-schema validation remains planned. This chapter does not silently bless every IllegalStateException as a client error; a failed or missing precondition has its own type and requirement ([REST-211](#rest-211--conditional-write-failure-response)).
 
-Unhandled request failures MUST terminate with a JSON error response containing statusCode and message rather than hang. Message strings MUST preserve their decoded content and escape every JSON control character, quote and backslash. IllegalArgumentException and query evaluation errors MUST map to 400; explicit HttpException status (including nested wrapped causes) MUST be preserved. Unknown server failures MUST map to 500 with a generic client message, without stack traces. Fatal VM errors MAY be rethrown after best-effort request failure.
+Unhandled request failures MUST terminate with a JSON error response containing statusCode and message rather than hang. Message strings MUST preserve their decoded content and escape every JSON control character, quote and backslash. IllegalArgumentException and query evaluation errors MUST map to 400; explicit HttpException status (including nested wrapped causes) MUST be preserved. A request whose path or query string is not valid percent-encoding MUST be refused with 400 in the same envelope on every route, although the router rejects it before a route is selected. Unknown server failures MUST map to 500 with a generic client message, without stack traces. Fatal VM errors MAY be rethrown after best-effort request failure.
 
 ### REST-210 — Resource creation and query import boundaries
 
@@ -1299,26 +1299,26 @@ windows and unpaged responses, including results inside a query-plan envelope. X
 ### REST-501 — Path summary request and revision selection
 
 - **Level:** MUST
-- **Status:** proposed
+- **Status:** partial
 - **Since:** 1.0
-- **Code:** [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml), `getPathSummary`. Handler conformance is planned.
-- **Verified by:** [RestPathSummaryRequestConformance.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryRequestConformance.kt) (active schema check and gated HTTP selection and pinning).
-- **Evidence class:** doc-only (proposed).
-- **Gap/note:** The maintainer approved typed rows as the default response on the existing experimental route before 1.0.
+- **Code:** [PathSummaryHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/PathSummaryHandler.kt); [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml), `getPathSummary`
+- **Verified by:** [RestPathSummaryRequestConformance.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryRequestConformance.kt), [RestPathSummaryProperty.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryProperty.kt), [RestPathSummaryHistoryProperty.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryHistoryProperty.kt) (rollback, revert, truncation and cold reads in every versioning type)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** The maintainer approved typed rows as the default response on the existing experimental route before 1.0. The offline suites drive the served route with authentication replaced.
 
-`GET /{database}/{resource}/pathSummary[?revision=N]` MUST be read-only and support both JSON and XML resources. The route MUST apply REST-201 and REST-202, with VIEW access to the named database, and send an `application/json` success body regardless of resource type. The route MUST resolve exactly one readable revision, using the current committed head at selection time when `revision` is omitted. Explicit `revision` MUST be a single decimal integer of ASCII digits `0` to `9`, in `0..2147483647`, and MUST be validated even when the index is disabled. Revision 0 identifies bootstrap. The response MUST return the resolved number as `revision`, including for an empty list. All rows MUST derive from that revision's path summary, including if a commit takes place during the read.
+`GET /{database}/{resource}/pathSummary[?revision=N]` MUST be read-only and support both JSON and XML resources. The route MUST apply REST-201 and REST-202, with VIEW access to the named database, and send an `application/json` success body regardless of resource type and of `Accept`: the response has one format, so an `Accept` that names another one MUST NOT turn an existing resource into a refusal. The route MUST resolve exactly one readable revision, using the current committed head at selection time when `revision` is omitted. Explicit `revision` MUST be a single decimal integer of ASCII digits `0` to `9`, in `0..2147483647`, and MUST be validated even when the index is disabled. Revision 0 identifies bootstrap. The response MUST return the resolved number as `revision`, including for an empty list. All rows MUST derive from that revision's path summary, including if a commit takes place during the read.
 
 _Verify: live HTTP (omitted revision for JSON and XML, explicit historical JSON and XML, revision zero, disabled index, and a commit coordinated after selection). Validate the route and matching bundled and served OpenAPI._
 
 ### REST-502 — Typed entries and display fields
 
 - **Level:** MUST
-- **Status:** proposed
+- **Status:** partial
 - **Since:** 1.0
-- **Code:** [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml), `PathSummary`. Handler conformance is planned.
-- **Verified by:** [RestPathSummaryEntriesConformance.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryEntriesConformance.kt) (gated HTTP rows and reader differential).
-- **Evidence class:** doc-only (proposed).
-- **Gap/note:** `path` serves display clients. The root cursor is internal to the index.
+- **Code:** [PathSummarySerializer.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/PathSummarySerializer.kt); [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml), `PathSummary`
+- **Verified by:** [RestPathSummaryEntriesConformance.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryEntriesConformance.kt), [RestPathSummaryProperty.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryProperty.kt), [RestPathSummaryHistoryProperty.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryHistoryProperty.kt) (rollback, revert, truncation and cold reads in every versioning type)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** `path` serves display clients. The root cursor is internal to the index. The property compares the rows with path classes derived from the document text by an independent parser, for every revision of a growing history.
 
 The envelope MUST include the `pathSummary` array. It MUST emit one row per stored descendant path class in path-summary preorder and omit the synthetic document-root row. Each entry MUST include `nodeKey`, `path`, `references`, `level` and `segments`. The segments MUST be in root-to-leaf order, with exactly `level` elements. Every nonempty proper prefix MUST identify a row of the same response. Segment lists MUST be unique in that response by kind and the names defined below. `nodeKey` is the index path-node key scoped to the resource and revision. Callers MUST use document metadata for document node keys. `references` is the stored count of document occurrences represented by that index entry. `level` is index depth with top-level entries at level 1. `path` is the existing Brackit display label. Clients MUST use `segments` for structural identity, parentage and generated expressions. Names and display text MUST serialize as valid JSON strings and preserve their decoded content, including quotes, backslashes, controls and Unicode.
 
@@ -1330,37 +1330,37 @@ _Verify: live HTTP (slash name versus nested keys, same-display/same-level array
 ### REST-503 — Empty summaries and refusal
 
 - **Level:** MUST
-- **Status:** proposed
+- **Status:** partial
 - **Since:** 1.0
-- **Code:** [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml), `getPathSummary`. Handler conformance is planned.
-- **Verified by:** [RestPathSummaryErrorConformance.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryErrorConformance.kt) (gated HTTP empty responses and refusals) and [AuthNegativeTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/AuthNegativeTest.kt):`pathSummaryAuthorizesBeforeExistenceOrRevision` (gated authorization ordering).
-- **Evidence class:** doc-only (proposed).
+- **Code:** [PathSummaryHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/PathSummaryHandler.kt); [PathSummarySerializer.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/PathSummarySerializer.kt), which refuses a stored kind without a representation
+- **Verified by:** [RestPathSummaryErrorConformance.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryErrorConformance.kt) and [AuthNegativeTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/AuthNegativeTest.kt):`pathSummaryAuthorizesBeforeExistenceOrRevision` (authorization ordering, on the Keycloak lane)
+- **Evidence class:** code+test (CI verification pending)
 - **Gap/note:** Revision validation is independent of index configuration. Pruned-read mapping here is specific to this route.
 
 A readable revision with a disabled summary index, or one with an enabled index and zero stored path classes, MUST return 200 with the selected `revision` and `pathSummary: []`. This list alone conveys neither document emptiness nor the reason the list is empty. The following statuses apply to the entire route.
 
 | Status | Condition |
 |---|---|
-| 400 | Invalid database/resource path component, or an explicitly supplied `revision` that is empty, repeated, negative, malformed, written with non-ASCII digits, overflows int32, or is greater than the resource head. Name the invalid parameter in the safe message. |
+| 400 | Invalid database/resource path component, or an explicitly supplied `revision` that is empty, repeated, negative, malformed, written with non-ASCII digits, overflows int32, or is greater than the resource head. Name the invalid parameter in the safe message. A path or query string that is not valid percent-encoding is refused as such, since no parameter can be named (REST-209). |
 | 401 | Missing or invalid credentials. |
 | 403 | Insufficient VIEW access. |
 | 404 | The authorized database or resource is absent. |
 | 410 | The selected revision exists but its contents were pruned. Name the selected revision in the safe message. |
 | 500 | An unexpected storage or encoding failure, including a stored path kind with no defined representation. Return a safe generic message. |
 
-Errors MUST use the REST-209 `{statusCode,message}` envelope, with no path-summary rows. Authorization MUST precede checking existence or revision readability. An invalid or unreadable revision MUST fail without silently returning another revision or an empty success.
+Errors MUST use the REST-209 `{statusCode,message}` envelope, with no path-summary rows. A request, refused or not, MUST have closed every database, session and reader it opened when it is answered. Authorization MUST precede checking existence or revision readability. An invalid or unreadable revision MUST fail without silently returning another revision or an empty success. Once the request is found valid, a failure while reading the summary is the 500 row whatever type the engine reports it with; in particular an `IllegalArgumentException` raised by storage MUST NOT become a 400 (REST-209) or disclose its message, and a path class that cannot be read ([TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write) clause 5) MUST NOT shorten the list.
 
 _Verify: live HTTP (on indexed and disabled resources, malformed, out-of-range and repeated revisions, absent resource/database after authorization, pruned revision, bootstrap and truly empty index, missing/invalid credentials, wrong database role, unexpected failure). Check the status, safe JSON, absence of partial success and preservation of the resource head._
 
 ### REST-504 — Indexed read work
 
 - **Level:** MUST
-- **Status:** proposed
+- **Status:** partial
 - **Since:** 1.0
-- **Code:** Planned in the REST handler and path-summary read seam.
-- **Verified by:** [RestPathSummaryWorkBudgetTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/budget/RestPathSummaryWorkBudgetTest.kt) (gated counted HTTP reads). **Planned:** path-summary serialization allocation measurements and the GUI DWS-191 perf script.
-- **Evidence class:** doc-only (proposed).
-- **Gap/note:** Repeating full ancestry makes the output proportional to the sum of depths as well as name bytes. The GUI's render budget is independent of the number of index rows returned.
+- **Code:** [PathSummaryHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/PathSummaryHandler.kt) and [PathSummarySerializer.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/PathSummarySerializer.kt)
+- **Verified by:** [RestPathSummaryWorkBudgetTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/budget/RestPathSummaryWorkBudgetTest.kt) (counted HTTP reads and row allocations). **Planned:** the GUI DWS-191 perf script.
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** Repeating full ancestry makes the output proportional to the sum of depths as well as name bytes. Recorded for the rows alone, on a loaded summary: `[{"item":{"qty":0}},…]` with 1,000 and with 9,000 elements gives the same 351 characters and 2,872 allocated bytes each; a chain of 8, 32 and 128 nested members gives 1,503, 16,813 and 239,399 characters for 8,880, 72,664 and 1,076,224 bytes. Browser decode and first paint on the GUI's 50,000-item fixture are not measured. The GUI's render budget is independent of the number of index rows returned.
 
 The route MUST read the path summary without enumerating document records, running a query or rebuilding a disabled index. For a fixed number of index rows, underlying row visits MUST stay independent of the number of matching document nodes and MUST NOT rewalk ancestors from storage for each row. Output work may scale with emitted path data. The implementation MUST run the existing work-budget suites for read-path changes.
 
@@ -1568,23 +1568,6 @@ stays as the record of what the machine contract must state instead of the retir
   a precondition answers 428 without one. The atomicity of the replacement itself (TXN-405) is
   implemented, its crash conformance suite is not.
 - Mixed revision selectors and history selectors need explicit rejection coverage.
-- The bundled `openapi.yaml` describes the typed path summary of REST-501 to REST-503 ahead of the
-  handler; REST-101 allows that only while the chapter records the contradiction, so the served
-  route's divergences are listed here. `PathSummaryHandler` emits neither the required `revision`
-  member ([REST-501](#rest-501--path-summary-request-and-revision-selection)) nor per-row
-  `segments` ([REST-502](#rest-502--typed-entries-and-display-fields)); an absent database or
-  resource answers 500 instead of 404 and a pruned revision answers no 410
-  ([REST-503](#rest-503--empty-summaries-and-refusal)); and a disabled summary index answers 200
-  with an empty list for any `revision` value instead of validating it (REST-501, REST-503). Three
-  revision forms answer 200 even on an indexed resource, where REST-501's digits-only form and
-  REST-503's 400 row require a refusal: a repeated `revision` parameter silently serves the first
-  value, a leading plus sign parses, so `?revision=%2B1` serves revision 1, and non-ASCII decimal
-  digits parse, so `?revision=%D9%A1` serves revision 1. The success body itself can be invalid
-  JSON: the handler escapes only the backslash and the double quote of the display label, so a
-  member name holding U+0000 to U+001F is written raw inside a JSON string, where REST-502
-  requires names and display text to serialize as valid JSON strings. The gated conformance
-  suites named under those requirements cover each divergence and stay skipped until the handler
-  lands.
 - Pruned-read HTTP mapping is deferred for routes other than revert and
   [path summary](#rest-503--empty-summaries-and-refusal). Document-root and query precondition scope is no longer
   open: REST-212 decides it. Timestamp precision must conform to VER-201/204; strict generation is decided.
@@ -1641,7 +1624,7 @@ and before 1.0; this stage claims neither timed acceptance nor measured crossove
 | REST-403 | [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt); [QuerySnapshotTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QuerySnapshotTest.kt) | partial |
 | REST-404 | [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt) | partial |
 | REST-405 | [QueryNodeIdentityTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryNodeIdentityTest.kt) | partial |
-| REST-501 | [RestPathSummaryRequestConformance.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryRequestConformance.kt) (active schema check and gated HTTP selection and pinning). | proposed |
-| REST-502 | [RestPathSummaryEntriesConformance.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryEntriesConformance.kt) (gated HTTP rows and reader differential). | proposed |
-| REST-503 | [RestPathSummaryErrorConformance.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryErrorConformance.kt) (gated HTTP empty responses and refusals) and [AuthNegativeTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/AuthNegativeTest.kt):`pathSummaryAuthorizesBeforeExistenceOrRevision` (gated authorization ordering). | proposed |
-| REST-504 | [RestPathSummaryWorkBudgetTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/budget/RestPathSummaryWorkBudgetTest.kt) (gated counted HTTP reads). **Planned:** allocation measurements and GUI DWS-191 measurements. | proposed |
+| REST-501 | [RestPathSummaryRequestConformance.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryRequestConformance.kt); [RestPathSummaryProperty.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryProperty.kt); [RestPathSummaryHistoryProperty.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryHistoryProperty.kt) | partial |
+| REST-502 | [RestPathSummaryEntriesConformance.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryEntriesConformance.kt); [RestPathSummaryProperty.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryProperty.kt); [RestPathSummaryHistoryProperty.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryHistoryProperty.kt) | partial |
+| REST-503 | [RestPathSummaryErrorConformance.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryErrorConformance.kt); [AuthNegativeTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/AuthNegativeTest.kt):`pathSummaryAuthorizesBeforeExistenceOrRevision` | partial |
+| REST-504 | [RestPathSummaryWorkBudgetTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/budget/RestPathSummaryWorkBudgetTest.kt). **Planned:** GUI DWS-191 measurements. | partial |

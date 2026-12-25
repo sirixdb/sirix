@@ -2,6 +2,25 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write)
+  with clause 5: opening a path summary reads every class of the revision or fails with a
+  `SirixIOException`. A record that a stored link names and that cannot be read never yields a
+  shorter summary, and none is cached. No new default.
+  Clause 6 says the same for the root of an open summary: a move to it that the storage cannot answer
+  fails, so a path lookup never returns the classes of a subtree as if they were all.
+- Amend [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate): what the process
+  derived from a removed revision, such as its path summary, its names, the columns of its projections
+  and results computed over it, never answers for a later revision that is issued the same number.
+  No new default.
+- Clarify [QRY-403](QRY-query-execution.md#qry-403--result-and-plan-caches): an unchanged page count
+  does not make a page-skip bitmap valid for another revision, and a revision is identified by the
+  incarnation of the resource and its number. The rule itself was there; the scans broke it.
+- Amend [REST-501](REST-api.md#rest-501--path-summary-request-and-revision-selection) and
+  [REST-503](REST-api.md#rest-503--empty-summaries-and-refusal): the path summary is JSON whatever
+  `Accept` names, and a failure while reading it is a 500 whatever type the engine reports it with.
+- Amend [REST-209](REST-api.md#rest-209--error-status-and-safe-response): a request whose path or
+  query string is not valid percent-encoding is refused with 400 in the JSON error envelope on every
+  route.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every

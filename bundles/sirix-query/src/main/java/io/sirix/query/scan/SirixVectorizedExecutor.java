@@ -8206,6 +8206,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     private final int[] pages;
     private final RoaringBitmap[] recordBuffers;
     private final long totalPages;
+    /** Taken before the scan reads: with the revision, the content its bitmap describes (QRY-403). */
+    private final long incarnationId = session.getResourceConfig().getIncarnationId();
 
     PageScanSchedule(final int[] pages, final RoaringBitmap[] recordBuffers, final long totalPages) {
       this.pages = pages;
@@ -8254,7 +8256,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       for (final RoaringBitmap b : recordBuffers)
         merged.or(b);
       merged.runOptimize();
-      PageSkipRegistry.handleFor(projectionRegistryKey).record(anchorNameKey, merged, totalPages);
+      PageSkipBitmaps.handleFor(projectionRegistryKey, incarnationId, revision)
+                     .record(anchorNameKey, merged, totalPages);
     }
   }
 
@@ -8267,10 +8270,10 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * <li><b>PathSummary bitmap</b> — if {@code anchorPathNodeKey} resolves to a PathNode whose
    * persisted presence bitmap is non-null, the schedule iterates only those pages. This survives
    * restarts and is populated at write time.</li>
-   * <li><b>In-memory registry</b> — if a previous scan in this session already built the
+   * <li><b>In-memory registry</b> — if a previous scan of the same revision already built the
    * per-{@code nameKey} bitmap, reuse it.</li>
    * <li><b>Full scan + record</b> — iterate all pages and populate the registry as a side effect, so
-   * subsequent scans in the same session skip the pages where the anchor is absent.</li>
+   * subsequent scans of the same revision skip the pages where the anchor is absent.</li>
    * </ol>
    */
   private PageScanSchedule planPageScan(final int anchorNameKey, final long anchorPathNodeKey, final long totalPages,
@@ -8300,7 +8303,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     if (projectionRegistryKey == null || anchorNameKey == -1) {
       return new PageScanSchedule(null, null, totalPages);
     }
-    final PageSkipRegistry.Handle handle = PageSkipRegistry.handleFor(projectionRegistryKey);
+    final PageSkipRegistry.Handle handle =
+        PageSkipBitmaps.handleFor(projectionRegistryKey, session.getResourceConfig().getIncarnationId(), revision);
     final int[] cached = handle.pagesForIfValid(anchorNameKey, totalPages);
     if (cached != null) {
       return new PageScanSchedule(cached, null, totalPages);

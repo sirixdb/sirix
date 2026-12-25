@@ -32,6 +32,7 @@ public final class PathSummaryStorageProbe implements AutoCloseable {
   private final Observer observer;
   private final @Nullable RowObserver rowObserver;
   private volatile long unsupportedPathKey = -1;
+  private volatile NodeKind unsupportedKind = NodeKind.TEXT;
   private final AtomicLong queryExecutions = new AtomicLong();
   private volatile boolean unsupportedKindObserved;
 
@@ -111,7 +112,20 @@ public final class PathSummaryStorageProbe implements AutoCloseable {
   }
 
   public void injectUnsupportedKind(long nodeKey) {
+    injectUnsupportedKind(nodeKey, NodeKind.TEXT);
+  }
+
+  public void injectUnsupportedKind(long nodeKey, NodeKind kind) {
+    unsupportedKind = kind;
     unsupportedPathKey = nodeKey;
+  }
+
+  /** The kind to report for {@code nodeKey}: the injected one, or the {@code stored} one. */
+  public static NodeKind kindOf(long nodeKey, NodeKind stored) {
+    final var probe = active;
+    return probe != null && unsupported(nodeKey)
+        ? probe.unsupportedKind
+        : stored;
   }
 
   public boolean unsupportedKindObserved() {
@@ -157,9 +171,7 @@ public final class PathSummaryStorageProbe implements AutoCloseable {
   public static class KindAdvice {
     @Advice.OnMethodExit
     public static void afterKind(@Advice.This PathNode node, @Advice.Return(readOnly = false) NodeKind kind) {
-      if (unsupported(node.getNodeKey())) {
-        kind = NodeKind.TEXT;
-      }
+      kind = kindOf(node.getNodeKey(), kind);
     }
   }
 }
