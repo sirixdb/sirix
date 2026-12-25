@@ -146,6 +146,34 @@ final class TemporalAxesAcrossRevertsConformanceTest {
     }
   }
 
+  /**
+   * No older revision can hold a node that was not allocated yet: the prefetching axis stops, too.
+   */
+  @Test
+  void aPrefetchingPastAxisStopsWhereTheNodeWasCreated() {
+    try (
+        final Database<JsonResourceSession> database =
+            RevertScript.createJson(temporary.resolve("late"), VersioningType.FULL);
+        final JsonResourceSession session = database.beginResourceSession(RevertScript.RESOURCE);
+        final JsonNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"a\":\"one\"}"), JsonNodeTrx.Commit.NO);
+      writer.commit(); // 1
+      for (int revision = 2; revision <= 19; revision++) {
+        assertTrue(writer.moveTo(2));
+        writer.setStringValue("value " + revision);
+        writer.commit(); // 2 to 19
+      }
+      assertTrue(writer.moveTo(1));
+      writer.insertObjectRecordAsFirstChild("late", new StringValue("1"));
+      final long late = writer.getNodeKey();
+      writer.commit(); // 20
+      final int opened =
+          opened(session, 20, late, at -> new PrefetchedPastAxis<>(session, at, IncludeSelf.NO), List.of());
+      // Revision 19 ends the walk; when it is read, at most four more have been asked for.
+      assertTrue(opened <= 5, "opened " + opened + " of the 19 older revisions");
+    }
+  }
+
   /** The axes over a range of revisions. */
   private enum Ranged {
     ALL_TIMES, FUTURE, PAST, PREFETCHED_ALL_TIMES, PREFETCHED_FUTURE, PREFETCHED_PAST;

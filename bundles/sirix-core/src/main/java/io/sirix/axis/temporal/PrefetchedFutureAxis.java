@@ -90,9 +90,8 @@ public final class PrefetchedFutureAxis<R extends NodeReadOnlyTrx & NodeCursor, 
       }
       prefetcher = ascendingFrom(next);
     }
-    // The end: release what was fetched ahead and not consumed.
+    // The end: nothing is fetched ahead any more, or it was released at the gap.
     drained = true;
-    prefetcher.close();
     return endOfData();
   }
 
