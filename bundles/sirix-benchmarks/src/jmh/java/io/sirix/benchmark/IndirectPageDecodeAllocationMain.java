@@ -9,7 +9,6 @@ import io.sirix.node.ByteArrayBytesIn;
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesOut;
 import io.sirix.page.IndirectPage;
-import io.sirix.page.PageFragmentKeyImpl;
 import io.sirix.page.PagePersister;
 import io.sirix.page.PageReference;
 import io.sirix.page.SerializationType;
@@ -80,7 +79,7 @@ public final class IndirectPageDecodeAllocationMain {
       reference.setKey(head);
       reference.setHash(0x9E3779B97F4A7C15L * (offset + 1));
       for (int fragment = 1; fragment <= fragments; fragment++) {
-        reference.addPageFragment(new PageFragmentKeyImpl(100 - fragment, head - 4096L * fragment, 0, 0));
+        reference.addPageFragment(FragmentKeys.of(100 - fragment, head - 4096L * fragment, head - fragment));
       }
     }
     final BytesOut<?> sink = Bytes.elasticHeapByteBuffer();
