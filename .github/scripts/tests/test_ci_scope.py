@@ -198,8 +198,8 @@ class ReadersTest(unittest.TestCase):
     def modules(self, source, settings=None, script='', suffix='java'):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            for path in ('spec/JAPI.md', 'spec/CONV.md', 'docs/a.md', 'README.md'):
-                (root / path).parent.mkdir(exist_ok=True)
+            for path in ('spec/JAPI.md', 'spec/CONV.md', 'docs/a.md', 'docs/sub/b.md', 'README.md'):
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
                 (root / path).write_text('text')
             (root / 'settings.gradle').write_text(settings or (
                 "include(':a')\ninclude(':b')\n// include(':c')\n"
@@ -236,6 +236,9 @@ class ReadersTest(unittest.TestCase):
                 (self.UP + 'd.resolve("doc")', 'docs/a.md', False),
                 ('Path.of("../../docs/a.md")', 'docs/a.md', False),
                 ('Path.of("..", "..", "docs")', 'docs/a.md', True),
+                (self.UP + 'd.resolve("docs/sub").resolve("b.md")', 'docs/sub/c.md', True),
+                ('Path.of("..", "docs", "a.md")', 'docs/b.md', False),
+                ('Path.of("..", "docs", "a.md")', 'docs/a.md', True),
                 ('assertEquals("README.md", name)', 'README.md', False),
                 (self.UP + '"README.md"', 'README.md', True)):
             with self.subTest(source=source, path=path):
@@ -266,7 +269,7 @@ class CommandLineTest(unittest.TestCase):
         (root / 'settings.gradle').write_text(''.join(
             f"include(':{name}')\nproject(':{name}').projectDir = file('{value.directory}')\n"
             for name, value in MODULES.items()))
-        (root / 'moved.md').write_text('a text that keeps its content when it moves\n' * 9)
+        (root / 'bundles/sirix-core/moved.md').write_text('keeps its content when it moves\n' * 9)
         self.git(root, 'init', '-q', '-b', 'main')
         self.commit(root)
         return root
@@ -310,10 +313,15 @@ class CommandLineTest(unittest.TestCase):
             self.assertEqual((code, outputs['TestCore'], outputs['Build']), (0, 'false', 'true'))
             self.assertEqual(json.loads(outputs['plan'])['TestCore']['run'], False)
             self.assertIn('| TestCore | no | no changed file can affect it (CONV-501) |', summary)
-            # A file that leaves a module affects the module it left.
-            self.git(root, 'mv', 'moved.md', 'bundles/sirix-core/moved.md')
+            self.assertIn('| Build | yes | every change affects it |', summary)
+            # A file that leaves a module affects the module it left, whatever is listed before it.
+            (root / '.github/evidence').mkdir(parents=True)
+            (root / '.github/evidence/a.json').write_text('{}')
+            self.git(root, 'mv', 'bundles/sirix-core/moved.md', 'docs/moved.md')
             self.commit(root)
-            self.assertEqual(self.run_main(*arguments)[1]['TestCore'], 'true')
+            _, outputs, summary, _ = self.run_main(*arguments)
+            self.assertEqual(outputs['TestCore'], 'true')
+            self.assertIn('| bundles/sirix-core/moved.md is part of sirix-core |', summary)
 
     def test_parts_and_analysis_reach_the_plan(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -403,11 +411,57 @@ class CommandLineTest(unittest.TestCase):
             self.assertEqual({value['state'] for value in document['checks'].values()},
                              {'failed', 'not judged'})
 
+    def test_without_a_plan_a_passed_job_is_passed(self):
+        results = {name: 'success' for name in ci_scope.JOBS}
+        code, document, summary, _ = self.verdict('', results)
+        self.assertEqual((code, document['passed']), (0, True))
+        self.assertIn(f"\n\nPassed. passed: {len(document['checks'])}, left out: 0, failed: 0, "
+                      'not judged: 0.\n', summary)
+
+    def test_failures_that_are_advisory_are_named_and_do_not_fail_the_verdict(self):
+        plan = ci_scope.decide('pull_request', [], MODULES, sonar=True, divided=True)
+        results = {name: 'success' if entry['run'] else 'skipped' for name, entry in plan.items()}
+        results.update(MutationTesting='failure', MutationTestingRest='cancelled')
+        code, document, summary, _ = self.verdict(
+            json.dumps(plan), results, '--advisory', 'MutationTesting',
+            '--advisory', 'MutationTestingRest')
+        self.assertEqual((code, document['passed']), (0, True))
+        for check, state in (('PIT changed-source mutation testing', 'failed'),
+                             ('PIT changed-source mutation testing (REST with Keycloak)',
+                              'not judged')):
+            self.assertEqual((document['checks'][check]['state'],
+                              document['checks'][check]['advisory']), (state, True))
+            self.assertIn(f'| {check} | {state} (advisory) |', summary)
+        results['TestCore'] = 'failure'
+        code, document, summary, _ = self.verdict(json.dumps(plan), results,
+                                                  '--advisory', 'MutationTesting')
+        self.assertEqual((code, document['passed']), (1, False))
+        self.assertIs(document['checks']['Test sirix-core (non-index)']['advisory'], False)
+        self.assertIn('| Test sirix-core (non-index) | failed | ', summary)
+
+    def test_a_reason_cannot_break_the_table(self):
+        plan = {name: {'run': True, 'reason': 'x|y<z is changed'} for name in ci_scope.JOBS}
+        checks, failing = ci_scope.judge(plan, {name: 'success' for name in ci_scope.JOBS})
+        for text in (ci_scope.format_plan(plan), ci_scope.format_verdict(checks, failing)):
+            self.assertIn('| x&#124;y&lt;z is changed |', text)
+
     def test_a_result_the_table_does_not_know_stops_the_verdict(self):
-        plan = json.dumps(ci_scope.decide('push', [], {}))
-        code, document, _, error = self.verdict(plan, {'Build': 'success'})
+        plan = ci_scope.decide('push', [], {})
+        code, document, _, error = self.verdict(json.dumps(plan), {'Build': 'success'})
         self.assertEqual((code, document), (2, None))
         self.assertIn('TestCore', error)
+        plan['NewJob'] = {'run': True, 'reason': 'x'}
+        code, document, _, error = self.verdict(json.dumps(plan), dict.fromkeys(plan, 'success'))
+        self.assertEqual((code, document), (2, None))
+        self.assertTrue(error.endswith(' NewJob\n'), error)
+
+    def test_an_incomplete_command_line_is_refused(self):
+        for arguments in ((), ('plan',), ('plan', '--event', 'push', '--sonar', 'perhaps'),
+                          ('verdict',), ('verdict', '--output', 'x', '--advisory', 'NoSuchJob')):
+            with self.subTest(arguments=arguments), self.assertRaises(SystemExit) as refused, \
+                    contextlib.redirect_stderr(io.StringIO()):
+                ci_scope.main(list(arguments))
+            self.assertEqual(refused.exception.code, 2)
 
 
 RESULTS = st.sampled_from(('success', 'failure', 'cancelled', 'skipped'))

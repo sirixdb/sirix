@@ -127,17 +127,16 @@ def named_paths(root, text):
     """
     if not GOES_UP.search(text):
         return set()
-    literals = {(double or single).strip('/') for double, single in LITERAL.findall(text)} - {''}
+    literals = {(double or single).strip('/') for double, single in LITERAL.findall(text)}
     if LISTS_DIRECTORY.search(text):
         return literals
     named = set()
     for literal in literals:
         directory = root / literal
-        files = set()
-        if re.fullmatch(r'[\w.-]+', literal) and directory.is_dir():
-            files = {path.relative_to(root).as_posix() for path in directory.rglob('*')
-                     if path.name in literals and path.is_file()}
-        named |= files or {literal}
+        # A top-level directory only; `..` and `.` are steps, not directories.
+        inside = directory.rglob('*') if re.fullmatch(r'\w[\w.-]*', literal) else ()
+        named |= {path.relative_to(root).as_posix() for path in inside
+                  if path.name in literals and path.is_file()} or {literal}
     return named
 
 

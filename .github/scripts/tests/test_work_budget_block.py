@@ -7,7 +7,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[3]
 CATALOGUE = ROOT / 'bundles/sirix-core/src/test/java/io/sirix/budget/README.md'
 # CONV-301: a self-test of a counting instrument asserts what the instrument counts, not a budget.
-INSTRUMENT_TESTS = {'SortedViewReadProbeTest', 'CoreDiffReadOracleTest'}
+INSTRUMENT_TESTS = {'SortedViewReadProbeTest', 'CoreDiffReadOracleTest', 'WorkCaptureTest'}
 # The classes CONV-301 names one by one, with the module that runs them.
 INVENTORY = {
     'io.sirix.access.trx.node.WriterCatalogueHandoffTest': 'sirix-core',
@@ -48,6 +48,9 @@ class WorkBudgetBlockTest(unittest.TestCase):
     def setUpClass(cls):
         cls.selectors = block_selectors()
         cls.classes = list(test_classes())
+        cls.capturing = [(module, name) for module, name, text in cls.classes
+                         if re.search(r'\bWorkCapture\b', text)
+                         and name.rpartition('.')[2] not in INSTRUMENT_TESTS]
         cls.isolated = {(module, name) for module in ('sirix-core', 'sirix-query')
                         for name in re.findall(r"includeTestsMatching '([\w.]+)'", (
                             ROOT / 'bundles' / module / 'build.gradle').read_text(encoding='utf-8'))}
@@ -61,11 +64,9 @@ class WorkBudgetBlockTest(unittest.TestCase):
                 self.assertIn((module, name), self.selectors)
 
     def test_every_class_that_captures_engine_work_is_run(self):
-        capturing = [(module, name) for module, name, text in self.classes
-                     if re.search(r'\bWorkCapture\b', text)
-                     and name.rpartition('.')[2] not in INSTRUMENT_TESTS]
-        self.assertLessEqual({(module, name) for name, module in INVENTORY.items()}, set(capturing))
-        missing = [name for module, name in capturing
+        self.assertLessEqual({(module, name) for name, module in INVENTORY.items()},
+                             set(self.capturing))
+        missing = [name for module, name in self.capturing
                    if not self.selected(module, name) and (module, name) not in self.isolated]
         self.assertEqual(missing, [], 'add these classes to the Work budgets block (CONV-301)')
 
@@ -75,15 +76,17 @@ class WorkBudgetBlockTest(unittest.TestCase):
                 self.assertTrue(any(module == other and fnmatchcase(name, pattern)
                                     for other, name, _ in self.classes))
 
-    def test_every_class_named_one_by_one_is_in_the_catalogue_and_the_inventory(self):
+    def test_every_budget_is_in_the_catalogue(self):
         catalogue = CATALOGUE.read_text(encoding='utf-8')
+        named = [pattern for _, pattern in self.selectors if '*' not in pattern]
+        for name in sorted({name for _, name in self.capturing} | set(named)):
+            simple = name.rpartition('.')[2]
+            with self.subTest(name=simple):
+                self.assertRegex(catalogue, rf'\n\| [^|]*`{simple}`')
+
+    def test_the_chapter_lists_every_class_outside_the_budget_packages(self):
         chapter = (ROOT / 'spec/CONV-conventions.md').read_text(encoding='utf-8')
         inventory = chapter[chapter.index('## Official budget inventory'):]
-        for _, pattern in self.selectors:
-            simple = pattern.rpartition('.')[2]
-            if '*' not in simple:
-                with self.subTest(name=simple):
-                    self.assertRegex(catalogue, rf'\n\| [^|]*`{simple}`')
         for name in INVENTORY:
             with self.subTest(name=name):
                 self.assertIn(f"\n| [{name.rpartition('.')[2]}](", inventory)
