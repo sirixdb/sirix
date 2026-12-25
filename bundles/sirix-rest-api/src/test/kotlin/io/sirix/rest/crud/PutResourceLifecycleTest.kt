@@ -120,19 +120,35 @@ class PutResourceLifecycleTest {
         }
     }
 
-    /** VER-201 rejects timestamps outside signed epoch microseconds; REST preserves that client error. */
+    /**
+     * VER-201 rejects timestamps outside signed epoch microseconds; REST preserves that client error
+     * and creates neither the resource nor its database (REST-223).
+     */
     @ParameterizedTest
     @CsvSource("true", "false")
-    fun commitFailureAfterStreamingRemainsAClientErrorAndReleasesTheTarget(xml: Boolean) = runBlocking {
+    fun anUnrecordableCommitTimestampRemainsAClientErrorAndCreatesNoTarget(xml: Boolean) = runBlocking {
         withHttp { client, port ->
             val response = client.put(port, "127.0.0.1", "/auth/doc?commitTimestamp=%2B300000-01-01T00:00:00Z")
                 .putHeader("content-type", if (xml) "application/xml" else "application/json")
                 .sendBuffer(Buffer.buffer(if (xml) "<loaded/>" else "{\"loaded\":true}")).coAwait()
             assertEquals(400, response.statusCode(), response.bodyAsString())
+            assertFalse(Files.exists(directory.resolve("sirix-data/auth")), "a refused PUT must not create the database")
+        }
+    }
+
+    /** All nodes are already staged when the end of the document fails the request. */
+    @ParameterizedTest
+    @CsvSource("true", "false")
+    fun aFailureAfterTheWholeDocumentWasStreamedReleasesTheTarget(xml: Boolean) = runBlocking {
+        withHttp { client, port ->
+            val response = client.put(port, "127.0.0.1", "/auth/doc")
+                .putHeader("content-type", if (xml) "application/xml" else "application/json")
+                .sendBuffer(Buffer.buffer(if (xml) "<loaded><v/></load>" else "{\"loaded\":true}]")).coAwait()
+            assertTrue(response.statusCode() >= 400, response.bodyAsString())
             assertNoRequestHandles()
             val path = directory.resolve("sirix-data/auth")
             val database = if (xml) Databases.openXmlDatabase(path) else Databases.openJsonDatabase(path)
-            database.use { assertTrue(it.listResources().isEmpty(), "failed commit must remove the partial target") }
+            database.use { assertTrue(it.listResources().isEmpty(), "failed PUT must remove the partial target") }
         }
     }
 

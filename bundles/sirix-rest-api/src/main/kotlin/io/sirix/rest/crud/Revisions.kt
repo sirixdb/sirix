@@ -5,6 +5,7 @@ import io.sirix.api.NodeReadOnlyTrx
 import io.sirix.api.NodeTrx
 import io.sirix.api.ResourceSession
 import io.vertx.ext.web.RoutingContext
+import java.time.Instant
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
@@ -71,23 +72,23 @@ class Revisions {
                 }
                 intArrayOf(revisionNumber)
             } else if (revTimestamp != null) {
-                var revision = getRevisionNumber(manager, revTimestamp)
-                if (revision == 0)
-                    intArrayOf(++revision)
-                else
-                    intArrayOf(revision)
+                intArrayOf(revisionAt(manager, parseRevisionTimestamp(revTimestamp).toInstant()))
             } else {
                 intArrayOf(manager.mostRecentRevisionNumber)
             }
         }
 
-        private fun <R, W> getRevisionNumber(manager: ResourceSession<R, W>, revision: String): Int
-                where R : NodeReadOnlyTrx,
-                      R : NodeCursor,
-                      W : NodeTrx,
-                      W : NodeCursor {
-            val zdt = parseRevisionTimestamp(revision)
-            return manager.getRevisionNumber(zdt.toInstant())
+        /**
+         * The committed revision that was the most recent one at [instant]; the first one for an
+         * earlier instant. A resource without a commit has none, which is refused here and not by
+         * whoever opens the revision, because HEAD opens none.
+         *
+         * @throws IllegalArgumentException (400) if the resource has no committed revision
+         */
+        private fun revisionAt(manager: ResourceSession<*, *>, instant: Instant): Int {
+            val revision = maxOf(manager.getRevisionNumber(instant), 1)
+            require(revision <= manager.mostRecentRevisionNumber) { "the resource has no committed revision" }
+            return revision
         }
 
         /**
@@ -142,11 +143,8 @@ class Revisions {
                       W : NodeCursor {
             val zdtFirstRevision = revisions.first
             val zdtLastRevision = revisions.second
-            var firstRevisionNumber = manager.getRevisionNumber(zdtFirstRevision.toInstant())
-            var lastRevisionNumber = manager.getRevisionNumber(zdtLastRevision.toInstant())
-
-            if (firstRevisionNumber == 0) ++firstRevisionNumber
-            if (lastRevisionNumber == 0) ++lastRevisionNumber
+            val firstRevisionNumber = revisionAt(manager, zdtFirstRevision.toInstant())
+            val lastRevisionNumber = revisionAt(manager, zdtLastRevision.toInstant())
 
             // Validate ordering like parseIntRevisions: an inverted timestamp range produced an
             // EMPTY array, and downstream revisions[0] turned that into a 500.

@@ -23,18 +23,7 @@ class QuerySerializer {
             serializer: Serializer,
             serialize: (Serializer, Item?) -> Unit
         ): Boolean {
-            // Validate the window up front: these values come straight from query params. A
-            // negative start, or an end before the start, is a client error — not something to
-            // silently normalize.
-            if (startResultSeqIndex < 0) {
-                throw IllegalArgumentException("startResultSeqIndex must be >= 0 but is $startResultSeqIndex")
-            }
-            if (endResultSeqIndex != null && endResultSeqIndex < startResultSeqIndex) {
-                throw IllegalArgumentException(
-                    "endResultSeqIndex ($endResultSeqIndex) must be >= startResultSeqIndex ($startResultSeqIndex)"
-                )
-            }
-
+            requireResultWindowPair(startResultSeqIndex, endResultSeqIndex)
             serializer.use {
                 val sequence =
                     PermissionCheckingQuery(sirixCompileChain, query, keycloak, user, authz)

@@ -4,6 +4,7 @@ import io.sirix.rest.crud.CommitMetadataSupport.Revision
 import io.sirix.rest.crud.RevisionHistoryFixture.Format
 import io.sirix.spec.Verifies
 import io.vertx.core.buffer.Buffer
+import io.vertx.core.json.JsonObject
 import io.vertx.ext.web.client.HttpResponse
 import io.vertx.kotlin.coroutines.coAwait
 import kotlinx.coroutines.runBlocking
@@ -56,7 +57,8 @@ class RestMethodParityTest {
                 incarnation = incarnation ?: get.getHeader("ETag")?.removePrefix("\"")?.substringBefore('.')
                 for (method in listOf("GET", "HEAD")) {
                     val token = row.revision?.let { "\"$incarnation.$it\"" }
-                    expected.appendLine("${row.query} $method -> ${row.status} $token")
+                    val type = if (row.status == 200) format.contentType else "application/json"
+                    expected.appendLine("${row.query} $method -> ${row.status} $token $type")
                 }
                 actual.appendLine("${row.query} GET -> ${answer(get)}")
                 actual.appendLine("${row.query} HEAD -> ${answer(head)}")
@@ -101,7 +103,7 @@ class RestMethodParityTest {
 
     @Test
     @Verifies("REST-203")
-    fun theSchemaDeclaresForHeadEverySelectorItDeclaresForGet() {
+    fun theSchemaDeclaresForHeadEveryParameterThatDecidesTheAnswerOfGet() {
         val document = DescendantCountRestSupport.openApi(DescendantCountRestSupport.bundledOpenApi())
         fun parameters(method: String): Set<String> {
             val operation = DescendantCountRestSupport.objectAt(document, "paths", "/{database}/{resource}", method)
@@ -109,9 +111,11 @@ class RestMethodParityTest {
                 .map { DescendantCountRestSupport.resolve(document, it!!)["name"] as String }.toSet()
         }
         val get = parameters("get")
-        val selectors = get.filter { it.contains("revision") }.toSet() + setOf("nodeId", "query")
-        assertTrue(get.containsAll(selectors))
-        assertEquals(selectors, parameters("head"))
+        // HEAD refuses the diff parameters (REST-301), and a query's result is not HEAD's to shape.
+        val diff = setOf("diffAgainst", "rootSide", "startNodeSide", "lastChildKey", "lastChildSide", "changeBudget", "runMin")
+        val result = setOf("nodeIdentity", "plan", "planStage")
+        assertTrue(get.containsAll(diff + result))
+        assertEquals(get - diff - result, parameters("head"))
     }
 
     /**
@@ -194,7 +198,7 @@ class RestMethodParityTest {
         OfflineRestServer.withHttp(directory) { client, port ->
             CommitMetadataSupport.create(client, port, format, "/db/custom", "commitTimestamp=$CREATED")
             CommitMetadataSupport.create(client, port, format, "/db/clock", "")
-            val requests = listOf("yesterday", "", "2999-01-01T00:00:00Z", "+999999999-12-31T23:59:59Z", "-999999999-01-01T00:00:00Z")
+            val requests = UNRECORDABLE
                 .map { "/db/custom" to it } + ("/db/clock" to INSTANT.toString())
             for ((path, value) in requests) {
                 for (mode in format.modes) {
@@ -212,6 +216,65 @@ class RestMethodParityTest {
                 val response = CommitMetadataSupport.update(client, port, format, path, format.modes[0], metadata, format.payloads[0])
                 assertEquals(200, response.statusCode(), response.bodyAsString())
                 assertEquals(MESSAGE, CommitMetadataSupport.history(client, port, path)[0].message)
+            }
+        }
+    }
+
+    /** `PUT` creates the database and the resource before it reads the body, so it refuses before both. */
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(WriteFormat::class)
+    @Verifies("REST-223")
+    fun aPutWithACommitTimestampThatCannotBeRecordedTouchesNothing(format: WriteFormat) = runBlocking {
+        OfflineRestServer.withHttp(directory) { client, port ->
+            CommitMetadataSupport.create(client, port, format, "/db/kept", "commitTimestamp=$CREATED&commitMessage=kept")
+            for (value in UNRECORDABLE) {
+                val metadata = CommitMetadataSupport.metadata(MESSAGE, value)
+                for (path in listOf("/new/r", "/db/new", "/db/kept")) {
+                    val response = CommitMetadataSupport.create(client, port, format, path, metadata)
+                    assertEquals(400, response.statusCode(), "$path $value: ${response.bodyAsString()}")
+                    assertTrue(response.bodyAsString()!!.contains("commitTimestamp"), "$path $value: ${response.bodyAsString()}")
+                }
+                assertEquals(404, client.get(port, HOST, "/new").send().coAwait().statusCode(), "no database: $value")
+                assertEquals(404, client.get(port, HOST, "/db/new").send().coAwait().statusCode(), "no resource: $value")
+                assertEquals(listOf(Revision(1, CREATED, "kept")), CommitMetadataSupport.history(client, port, "/db/kept"))
+            }
+        }
+    }
+
+    /**
+     * An updating query commits when it ends. It records what the request says, in the parameters or
+     * the body, on either query route, or publishes nothing.
+     */
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(WriteFormat::class)
+    @Verifies("REST-223")
+    fun anUpdatingQueryRecordsTheCommitMetadataOrPublishesNothing(format: WriteFormat) = runBlocking {
+        val updating =
+            if (format == WriteFormat.JSON) "delete json jn:doc('db','%s')[1]" else "delete node xn:doc('db','%s')/r/b"
+        OfflineRestServer.withHttp(directory) { client, port ->
+            var row = 0
+            suspend fun query(created: String, value: String, inBody: Boolean, resourceRoute: Boolean): Pair<HttpResponse<Buffer>, List<Revision>> {
+                val name = "r${row++}"
+                CommitMetadataSupport.create(client, port, format, "/db/$name", created)
+                val body = JsonObject().put("query", updating.format(name))
+                if (inBody) body.put("commitMessage", MESSAGE).put("commitTimestamp", value)
+                val uri = (if (resourceRoute) "/db/$name" else "/") + if (inBody) "" else "?" + CommitMetadataSupport.metadata(MESSAGE, value)
+                val response = client.post(port, HOST, uri).putHeader("Accept", format.contentType)
+                    .putHeader("Content-Type", if (resourceRoute) "text/plain" else "application/json").sendBuffer(body.toBuffer()).coAwait()
+                return response to CommitMetadataSupport.history(client, port, "/db/$name")
+            }
+            for (inBody in listOf(false, true)) {
+                for (resourceRoute in listOf(false, true)) {
+                    val case = "inBody=$inBody resourceRoute=$resourceRoute"
+                    val (recorded, history) = query("commitTimestamp=$CREATED", INSTANT.toString(), inBody, resourceRoute)
+                    assertEquals(200, recorded.statusCode(), "$case: ${recorded.bodyAsString()}")
+                    assertEquals(listOf(Revision(2, INSTANT, MESSAGE), Revision(1, CREATED, "")), history, case)
+                    for ((created, value) in UNRECORDABLE.map { "commitTimestamp=$CREATED" to it } + ("" to INSTANT.toString())) {
+                        val (refused, unchanged) = query(created, value, inBody, resourceRoute)
+                        assertEquals(400, refused.statusCode(), "$case '$created' $value: ${refused.bodyAsString()}")
+                        assertEquals(1, unchanged.size, "$case '$created' $value")
+                    }
+                }
             }
         }
     }
@@ -294,13 +357,18 @@ class RestMethodParityTest {
         return rows
     }
 
-    private fun answer(response: HttpResponse<Buffer>): String = "${response.statusCode()} ${response.getHeader("ETag")}"
+    private fun answer(response: HttpResponse<Buffer>): String = 
+        "${response.statusCode()} ${response.getHeader("ETag")} ${response.getHeader("Content-Type")}"
 
     private companion object {
         const val HOST = "127.0.0.1"
         const val MESSAGE = "the message"
         val CREATED: Instant = Instant.parse("2020-01-01T00:00:00Z")
         val INSTANT: Instant = Instant.parse("2020-02-03T04:05:06.123456Z")
+
+        /** No resource can record one of these: not an instant, in the future, outside the range. */
+        val UNRECORDABLE =
+            listOf("yesterday", "", "2999-01-01T00:00:00Z", "+999999999-12-31T23:59:59Z", "+300000-01-01T00:00:00Z", "-999999999-01-01T00:00:00Z")
 
         /** Nodes of the large subtree; more than an update echoes back. */
         const val LARGE = 6000

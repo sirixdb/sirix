@@ -2,11 +2,13 @@ package io.sirix.rest.crud
 
 import io.sirix.api.NodeCursor
 import io.sirix.api.ResourceSession
+import io.sirix.utils.CommitTimestamps
 import io.netty.handler.codec.http.HttpResponseStatus
 import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
 import io.vertx.ext.web.RoutingContext
 import io.vertx.ext.web.handler.HttpException
+import java.time.Instant
 
 /**
  * Shared parse-and-precondition helpers for the REST handlers. Error status mapping belongs
@@ -45,7 +47,8 @@ private fun jsonTypeOf(value: Any): String = when (value) {
  * The result window's two bounds are one pair: `endResultSeqIndex` bounds the window
  * `startResultSeqIndex` opens, so on its own it describes no window at all and would leave the
  * response unbounded. The published schema requires them together, so a lone end bound is a 400
- * naming both parameters (REST-219).
+ * naming both parameters (REST-219). A negative start, or an end before the start, is refused as
+ * well: it is a client error and not something to normalize silently.
  */
 fun requireResultWindowPair(startResultSeqIndex: Long?, endResultSeqIndex: Long?) {
     if (startResultSeqIndex == null && endResultSeqIndex != null) {
@@ -53,6 +56,11 @@ fun requireResultWindowPair(startResultSeqIndex: Long?, endResultSeqIndex: Long?
             "endResultSeqIndex requires startResultSeqIndex: it bounds the window startResultSeqIndex " +
                 "opens, and selects none on its own. Send both, or neither."
         )
+    }
+    if (startResultSeqIndex == null) return
+    require(startResultSeqIndex >= 0) { "startResultSeqIndex must be >= 0 but is $startResultSeqIndex" }
+    require(endResultSeqIndex == null || endResultSeqIndex >= startResultSeqIndex) {
+        "endResultSeqIndex ($endResultSeqIndex) must be >= startResultSeqIndex ($startResultSeqIndex)"
     }
 }
 
@@ -84,6 +92,27 @@ fun requireSubtreeNodeId(ctx: RoutingContext): Long? {
         "nodeId addresses a node of a resource and requires a resource in the path."
     }
     return nodeId
+}
+
+/**
+ * REST-223: the instant the `commitTimestamp` of an update or a `PUT` asks the commit to record, or
+ * null without one. It reads the request alone, so a value no commit can record is refused before
+ * anything is opened, created or staged.
+ *
+ * @throws IllegalArgumentException (400) naming `commitTimestamp` if the value is malformed, in the
+ *   future or not representable
+ */
+internal fun requestedCommitTimestamp(ctx: RoutingContext): Instant? {
+    val value = ctx.queryParam("commitTimestamp").getOrNull(0) ?: return null
+    val instant = try {
+        val parsed = Revisions.parseRevisionTimestamp(value).toInstant()
+        CommitTimestamps.toEpochMicros(parsed)
+        parsed
+    } catch (e: IllegalArgumentException) {
+        throw IllegalArgumentException("commitTimestamp: ${e.message}", e)
+    }
+    require(!instant.isAfter(Instant.now())) { "commitTimestamp must not be in the future: '$value'" }
+    return instant
 }
 
 /**

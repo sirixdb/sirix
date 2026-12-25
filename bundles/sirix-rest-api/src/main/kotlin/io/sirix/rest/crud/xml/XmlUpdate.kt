@@ -7,8 +7,9 @@ import io.vertx.kotlin.coroutines.coAwait
 import io.sirix.access.Databases
 import io.sirix.api.xml.XmlNodeTrx
 import io.sirix.rest.crud.AbstractUpdateHandler
-import io.sirix.rest.crud.Revisions
 import io.sirix.rest.crud.SirixDBUser
+import io.sirix.rest.crud.beginSessionOrNotFound
+import io.sirix.rest.crud.openDatabaseOrNotFound
 import io.sirix.rest.crud.checkWritePrecondition
 import io.sirix.service.xml.serialize.XmlSerializer
 import io.sirix.service.xml.shredder.XmlShredder
@@ -73,10 +74,10 @@ class XmlUpdate(location: Path) : AbstractUpdateHandler(location) {
 
             var body: Buffer? = null
 
-            val database = Databases.openXmlDatabase(dbFile, sirixDBUser)
+            val database = openDatabaseOrNotFound(dbFile) { Databases.openXmlDatabase(dbFile, sirixDBUser) }
 
             database.use {
-                val manager = database.beginResourceSession(resPathName)
+                val manager = database.beginSessionOrNotFound(resPathName)
 
                 manager.use {
                     val commitMessage = ctx.queryParam("commitMessage").getOrNull(0)

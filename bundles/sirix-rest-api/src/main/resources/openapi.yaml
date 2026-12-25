@@ -586,18 +586,25 @@ paths:
       tags: [resource]
       summary: Fetch the conditional-write token as an ETag without a body
       description: |
-        Returns the conditional-write token of the revision served in the
-        `ETag` response header, for use as an `If-Match` precondition on later
-        updates/deletes. The token names the resource's history and that
-        revision; it is the same for every `nodeId` and independent of
-        `hashType`. `nodeId` is still validated. `Accept` selects the JSON or
-        XML pipeline.
+        Answers the status, the `Content-Type` and the `ETag` of a GET with
+        the same parameters and request headers, without a body. The `ETag` is
+        the conditional-write token of the revision served, for use as an
+        `If-Match` precondition on later updates/deletes. The token names the
+        resource's history and that revision; it is the same for every
+        `nodeId` and independent of `hashType`.
 
-        The revision selectors, including the two range pairs, select what
-        they select for GET, and a selection GET refuses with 400 is refused here.
-        The response has no `ETag` where the matching GET has none: when more
-        than one revision is selected, and with a non-empty `query`, which is
-        not evaluated.
+        `Accept` selects the format as for GET: the stored one, unless it
+        names only the other. The revision selectors select what they select
+        for GET, and everything GET refuses is refused here with the same
+        status: a selection, a `nodeId`, a parameter that shapes the body, a
+        result window, a `snapshot` or an `If-Match` sent with a query. The
+        response has no `ETag` where the matching GET has none: when more than
+        one revision is selected, and with a non-empty `query`.
+
+        Two differences: a `query` is not evaluated, so a fault that only its
+        evaluation finds is not reported and the `Sirix-Snapshot` and
+        `Sirix-Result-More` headers are absent; and `diffAgainst` is refused
+        with 400.
       operationId: headResource
       parameters:
         - $ref: '#/components/parameters/query'
@@ -608,9 +615,23 @@ paths:
         - $ref: '#/components/parameters/startRevisionTimestamp'
         - $ref: '#/components/parameters/endRevisionTimestamp'
         - $ref: '#/components/parameters/nodeId'
+        - $ref: '#/components/parameters/maxLevel'
+        - $ref: '#/components/parameters/maxChildren'
+        - $ref: '#/components/parameters/nextTopLevelNodes'
+        - $ref: '#/components/parameters/startNodeKey'
+        - $ref: '#/components/parameters/numberOfNodes'
+        - $ref: '#/components/parameters/withMetaData'
+        - $ref: '#/components/parameters/prettyPrint'
+        - $ref: '#/components/parameters/startResultSeqIndex'
+        - $ref: '#/components/parameters/endResultSeqIndex'
+        - $ref: '#/components/parameters/snapshot'
+        - name: If-Match
+          in: header
+          description: "With `query` only: a value GET refuses as malformed is refused with 400. The token is not checked, because nothing is written. Ignored without `query`."
+          schema: { type: string }
       responses:
         '200':
-          description: The selection exists; the ETag, when present, is the token of the one revision selected.
+          description: The matching GET is served; the ETag, when present, is the token of the one revision selected.
           headers:
             ETag:
               $ref: '#/components/headers/ETag'
@@ -618,6 +639,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '410': { $ref: '#/components/responses/SnapshotGone' }
         '500': { $ref: '#/components/responses/ServerError' }
     get:
       tags: [resource]
@@ -1501,9 +1523,10 @@ components:
       description: |
         Commit timestamp recorded with the revision created by this write
         (same ISO-8601 forms as `revision-timestamp`). On `PUT` it also
-        enables custom commit timestamps for the resource. An update of a
-        resource without them, and one whose value cannot be parsed or lies
-        in the future, is refused with 400. An instant not later than the
+        enables custom commit timestamps for the resource. A value that cannot
+        be parsed or lies in the future, and an update or an updating query of
+        a resource without custom timestamps, is refused with 400 and nothing
+        is created or changed. An instant not later than the
         previous revision's is recorded as one microsecond after it.
       schema: { type: string }
     hashType:
@@ -1602,10 +1625,10 @@ components:
     SnapshotGone:
       description: |
         The `snapshot` token names a resource that was replaced or removed
-        since, or the request reads a revision that retention pruned
-        (REST-403). Nothing was serialized. Starting a new snapshot recovers a
-        pruned pin; a revision the request named explicitly stays pruned, as it
-        does without a token.
+        since, or the request, with or without a token, reads a revision that
+        retention pruned (REST-403, REST-209). Nothing was serialized. Starting
+        a new snapshot recovers a pruned pin; a revision the request named
+        explicitly stays pruned.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -1689,7 +1712,7 @@ components:
           description: Commit message, when the query is updating.
         commitTimestamp:
           type: string
-          description: Commit timestamp (ISO-8601), when the query is updating.
+          description: 'Commit timestamp (ISO-8601), when the query is updating. Refused with 400 before anything is changed when it lies in the future or the resource takes no custom commit timestamps.'
         plan:
           type: boolean
           default: false

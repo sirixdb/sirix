@@ -7,7 +7,6 @@ import java.nio.file.Path
 import java.time.Instant
 import io.sirix.api.NodeCursor
 import io.sirix.api.WritePrecondition.InsertionSide
-import io.sirix.utils.CommitTimestamps
 import io.vertx.core.http.HttpHeaders
 
 
@@ -49,18 +48,10 @@ abstract class AbstractUpdateHandler(protected val location: Path) {
      *   future or not representable, or if the resource takes no custom commit timestamps
      */
     protected fun getCommitTimestamp(ctx: RoutingContext, resourceConfig: ResourceConfiguration): Instant? {
-        val value = ctx.queryParam("commitTimestamp").getOrNull(0) ?: return null
+        val instant = requestedCommitTimestamp(ctx) ?: return null
         require(resourceConfig.customCommitTimestamps()) {
             "commitTimestamp: the resource is not configured for custom commit timestamps."
         }
-        val instant = try {
-            val parsed = Revisions.parseRevisionTimestamp(value).toInstant()
-            CommitTimestamps.toEpochMicros(parsed)
-            parsed
-        } catch (e: IllegalArgumentException) {
-            throw IllegalArgumentException("commitTimestamp: ${e.message}", e)
-        }
-        require(!instant.isAfter(Instant.now())) { "commitTimestamp must not be in the future: '$value'" }
         return instant
     }
 

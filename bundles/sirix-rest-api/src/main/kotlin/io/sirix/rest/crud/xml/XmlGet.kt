@@ -17,6 +17,7 @@ import io.sirix.query.SirixQueryContext
 import io.sirix.query.XmlDBSerializer
 import io.sirix.rest.crud.AbstractGetHandler
 import io.sirix.rest.crud.OutputWrapper
+import io.sirix.rest.crud.requireLongParam
 import io.sirix.query.node.XmlDBCollection
 import io.sirix.query.node.XmlDBCollectionImpl
 import io.sirix.query.node.XmlDBNode
@@ -26,6 +27,15 @@ import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 import java.nio.charset.StandardCharsets
 import java.nio.file.Path
+
+/**
+ * The depth bound of an XML read, the one numeric parameter that shapes its body, read alike by GET
+ * and HEAD.
+ *
+ * @throws IllegalArgumentException (400) naming `maxLevel` if it is not a decimal integer
+ */
+internal fun maxLevelOf(ctx: RoutingContext): Long? =
+    ctx.queryParam("maxLevel").getOrNull(0)?.let { requireLongParam("maxLevel", it) }
 
 class XmlGet(private val location: Path, private val keycloak: OAuth2Auth, private val authz: AuthorizationProvider) :
     AbstractGetHandler<XmlResourceSession, XmlDBCollection, XmlNodeReadOnlyTrx>(location, authz) {
@@ -160,7 +170,7 @@ class XmlGet(private val location: Path, private val keycloak: OAuth2Auth, priva
         val out = ByteArrayOutputStream()
         val serializerBuilder = XmlSerializer.XmlSerializerBuilder(manager, out).revisions(revisions)
         nodeId?.let { serializerBuilder.startNodeKey(nodeId) }
-        if (ctx.queryParam("maxLevel").isNotEmpty()) serializerBuilder.maxLevel(ctx.queryParam("maxLevel")[0].toLong())
+        maxLevelOf(ctx)?.let { serializerBuilder.maxLevel(it) }
         ctx.queryParam("withMetaData").firstOrNull()?.let { mode ->
             if (mode != "false" && mode != "nodeKey" && mode != "nodeKeyAndChildCount") serializerBuilder.emitMetaData()
         }

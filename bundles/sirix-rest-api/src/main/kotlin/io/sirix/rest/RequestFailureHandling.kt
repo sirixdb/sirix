@@ -2,6 +2,7 @@ package io.sirix.rest
 
 import io.brackit.query.QueryException
 import io.netty.handler.codec.http.HttpResponseStatus
+import io.sirix.exception.SirixRevisionPrunedException
 import io.sirix.rest.crud.PreconditionFailureException
 import io.vertx.core.Handler
 import io.vertx.core.http.HttpHeaders
@@ -97,6 +98,8 @@ internal fun routerFailureHandler(): Handler<RoutingContext> = Handler { failure
     // REST-211: a refused conditional write, 412 or 428, never reported as 400.
     val preconditionFailure =
         generateSequence(failure) { it.cause }.filterIsInstance<PreconditionFailureException>().firstOrNull()
+    val prunedRevision =
+        generateSequence(failure) { it.cause }.filterIsInstance<SirixRevisionPrunedException>().firstOrNull()
     val resolvedStatus = when {
         statusCode > 0 && statusCode != HttpResponseStatus.INTERNAL_SERVER_ERROR.code() -> statusCode
         preconditionFailure != null -> preconditionFailure.statusCode
@@ -109,6 +112,8 @@ internal fun routerFailureHandler(): Handler<RoutingContext> = Handler { failure
         // IllegalArgumentException — a client error. Only the message branch below
         // existed, so these still surfaced with a 500 status.
         failure is IllegalArgumentException -> HttpResponseStatus.BAD_REQUEST.code()
+        // The revision exists and its content is gone for good, whichever read selected it.
+        prunedRevision != null -> HttpResponseStatus.GONE.code()
         statusCode > 0 -> statusCode
         else -> HttpResponseStatus.INTERNAL_SERVER_ERROR.code()
     }
@@ -119,6 +124,7 @@ internal fun routerFailureHandler(): Handler<RoutingContext> = Handler { failure
         httpFailure != null -> httpFailure.payload ?: HttpResponseStatus.valueOf(resolvedStatus).reasonPhrase()
         failure is QueryException -> failure.message ?: "Query error"
         failure is IllegalArgumentException -> failure.message ?: "Bad request"
+        resolvedStatus == HttpResponseStatus.GONE.code() && prunedRevision != null -> prunedRevision.message ?: "Gone"
         resolvedStatus == 404 -> "Not found"
         resolvedStatus == 401 -> "Unauthorized"
         resolvedStatus == 403 -> "Forbidden"

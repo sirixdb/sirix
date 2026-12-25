@@ -39,6 +39,7 @@ import io.sirix.query.json.JsonDBStore;
 import io.sirix.query.node.BasicXmlDBStore;
 import io.sirix.query.node.XmlDBNode;
 import io.sirix.query.node.XmlDBStore;
+import io.sirix.utils.CommitTimestamps;
 import it.unimi.dsi.fastutil.ints.IntArraySet;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -239,7 +240,8 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
    * caller ownership. JSON object targets of rolled-back sessions discard memoized values so retained
    * items read their original committed snapshot. Caller-held XML writers remain rollback-only and
    * must be rolled back before reuse. A runtime release failure is suppressed on the original apply
-   * failure. This cleanup does not cover failures during the subsequent automatic commit or clear the
+   * failure. A commit timestamp that the automatic commit could not record is refused before a writer
+   * opens. This cleanup does not cover failures during the subsequent automatic commit or clear the
    * pending update list; a caller reusing the context must discard the failed query's pending
    * updates.
    */
@@ -249,6 +251,9 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
     if (pending == null || pending.list().isEmpty()) {
       queryContextDelegate.applyUpdates();
       return;
+    }
+    if (commitTimestamp != null && commitStrategy == CommitStrategy.AUTO) {
+      requireRecordableCommitTimestamp(pending.list());
     }
     boolean hasXmlTargets = false;
     for (final UpdateOp operation : pending.list()) {
@@ -288,6 +293,35 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
         commitJsonTrx(updateList);
         commitXmlTrx(xmlWriters);
         updateList.clear();
+      }
+    }
+  }
+
+  /**
+   * Refuse a commit timestamp that the automatic commit could not record, before any writer opens. The
+   * commit would refuse it too, but only after the updates are staged, and closing the JSON store then
+   * publishes them without the message and at the server's clock although the query failed (REST-223).
+   *
+   * @throws IllegalArgumentException if the timestamp is in the future or not representable, or if a
+   *         resource to update is not configured for custom commit timestamps
+   */
+  private void requireRecordableCommitTimestamp(final List<UpdateOp> operations) {
+    CommitTimestamps.toEpochMicros(commitTimestamp);
+    if (commitTimestamp.isAfter(Instant.now())) {
+      throw new IllegalArgumentException("commitTimestamp must not be in the future: '" + commitTimestamp + "'");
+    }
+    for (final UpdateOp operation : operations) {
+      final ResourceConfiguration config;
+      if (operation.getTarget() instanceof final JsonDBItem item) {
+        config = item.getTrx().getResourceSession().getResourceConfig();
+      } else if (operation.getTarget() instanceof final XmlDBNode node) {
+        config = node.getTrx().getResourceSession().getResourceConfig();
+      } else {
+        continue;
+      }
+      if (!config.customCommitTimestamps()) {
+        throw new IllegalArgumentException(
+            "commitTimestamp: resource '" + config.getName() + "' is not configured for custom commit timestamps.");
       }
     }
   }

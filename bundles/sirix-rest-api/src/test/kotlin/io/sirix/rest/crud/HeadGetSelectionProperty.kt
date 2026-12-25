@@ -21,29 +21,34 @@ import java.nio.file.Path
 import java.time.temporal.ChronoUnit
 
 /**
- * REST-203 / REST-205: for any combination of revision selectors, `nodeId` and `query`, HEAD answers
- * the status and the `ETag` that GET answers. GET is the oracle, so this holds without deciding what
- * a combination the specification leaves open should select.
+ * REST-203 / REST-205: for any combination of revision selectors, `nodeId`, `query`, `Accept`, a
+ * precondition and the parameters that shape the body or the result window, HEAD answers the status,
+ * the `Content-Type` and the `ETag` that GET answers. GET is the oracle, so this holds without
+ * deciding what a combination the specification leaves open should select.
  */
 @Tag("offline")
 class HeadGetSelectionProperty {
 
-    @Property(tries = 400)
+    @Property(tries = 1500)
     @Verifies("REST-203")
     @Verifies("REST-205")
-    fun headAnswersTheStatusAndTokenOfTheSameGet(@ForAll format: Format, @ForAll("selections") selection: Map<String, String>) {
-        val query = selection.entries.joinToString("&", prefix = "?") { (name, value) -> "$name=${timestamp(format, value)}" }
+    fun headAnswersTheStatusTypeAndTokenOfTheSameGet(
+        @ForAll format: Format, @ForAll("selections") selection: Map<String, String>,
+        @ForAll("shapes") shape: Map<String, String>, @ForAll("headers") headers: Map<String, String>
+    ) {
+        val query = (selection + shape).entries.joinToString("&", prefix = "?") { (name, value) -> "$name=${timestamp(format, value)}" }
         val (get, head) = runBlocking {
             val (client, port) = server.endpoint()
-            answer(client.get(port, "127.0.0.1", format.path + query), format) to
-                answer(client.head(port, "127.0.0.1", format.path + query), format)
+            answer(client.get(port, "127.0.0.1", format.path + query), headers) to
+                answer(client.head(port, "127.0.0.1", format.path + query), headers)
         }
-        assertEquals(get, head, "${format.path}$query")
+        assertEquals(get, head, "${format.path}$query $headers")
     }
 
-    private suspend fun answer(request: HttpRequest<Buffer>, format: Format): String {
-        val response = request.putHeader("Accept", format.contentType).send().coAwait()
-        return "${response.statusCode()} ${response.getHeader("ETag")}"
+    private suspend fun answer(request: HttpRequest<Buffer>, headers: Map<String, String>): String {
+        headers.forEach { (name, value) -> request.putHeader(name, value) }
+        val response = request.send().coAwait()
+        return "${response.statusCode()} ${response.getHeader("ETag")} ${response.getHeader("Content-Type")}"
     }
 
     /** `@r` is the commit of revision `r`, `<r` the last microsecond before it. */
@@ -76,6 +81,28 @@ class HeadGetSelectionProperty {
             put("query", query)
             selection
         }
+    }
+
+    /** At most two parameters that shape the body or the window, so that most requests are served. */
+    @Provide
+    fun shapes(): Arbitrary<Map<String, String>> = Combinators.combine(
+        Arbitraries.of(
+            "maxLevel", "maxChildren", "numberOfNodes", "nextTopLevelNodes", "startNodeKey", "lastTopLevelNodeKey",
+            "withMetaData", "prettyPrint", "startResultSeqIndex", "endResultSeqIndex", "snapshot", "commitTimestamp"
+        ),
+        Arbitraries.of("0", "1", "2", "3", "5", "-1", "99", "x", "", "2020-01-01T00:00:00Z")
+    ).`as` { name, value -> name to value }.list().ofMaxSize(2).map { it.toMap() }
+
+    @Provide
+    fun headers(): Arbitrary<Map<String, String>> = Combinators.combine(
+        Arbitraries.of(
+            "application/json", "application/xml", "*/*", "application/*", "text/html", "application/json, application/xml"
+        ).injectNull(0.2),
+        Arbitraries.of("*", "x", "", "\"0000000000000001.1\"").injectNull(0.7),
+        Arbitraries.of("*", "x").injectNull(0.8)
+    ).`as` { accept, ifMatch, ifNoneMatch ->
+        listOf("Accept" to accept, "If-Match" to ifMatch, "If-None-Match" to ifNoneMatch)
+            .mapNotNull { (name, value) -> value?.let { name to it } }.toMap()
     }
 
     private companion object {
