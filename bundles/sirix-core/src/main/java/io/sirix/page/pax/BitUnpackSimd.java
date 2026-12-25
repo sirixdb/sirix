@@ -13,6 +13,7 @@ import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.nio.ByteOrder;
+import java.util.Objects;
 
 /**
  * Vectorized unpack of a fixed-width bit-packed column, straight out of the encoded form.
@@ -341,18 +342,25 @@ public final class BitUnpackSimd {
     return value & maskFor(bitWidth);
   }
 
+  /** A value that starts in the last eight bytes, and therefore ends in them. */
   private static long decodeTail(final byte[] packed, final long bitOffset, final int bitWidth) {
     requireInside(packed, bitOffset, bitWidth);
-    if (bitWidth == 0) {
-      return 0L;
+    final int last = packed.length - Long.BYTES;
+    if (last < 0) {
+      return decodeShort(packed, bitOffset, bitWidth);
     }
-    final int shift = (int) (bitOffset & 7L);
-    int at = (int) (bitOffset >>> 3);
-    long value = (packed[at] & 0xFFL) >>> shift;
-    for (int filled = 8 - shift; filled < bitWidth; filled += 8) {
-      value |= (packed[++at] & 0xFFL) << filled;
+    final long shift = bitOffset - ((long) last << 3);
+    // Only an empty value may start at the end of the array, 64 bits after the last word starts.
+    return (long) HEAP_LONG.get(packed, last) >>> shift & maskFor(bitWidth);
+  }
+
+  /** A value of an array that is shorter than one word. */
+  private static long decodeShort(final byte[] packed, final long bitOffset, final int bitWidth) {
+    long word = 0L;
+    for (int at = 0; at < packed.length; at++) {
+      word |= (packed[at] & 0xFFL) << (at << 3);
     }
-    return value & maskFor(bitWidth);
+    return word >>> bitOffset & maskFor(bitWidth);
   }
 
   /**
@@ -378,6 +386,110 @@ public final class BitUnpackSimd {
     for (int written = 8 - shift; written < bitWidth; written += 8) {
       packed[++at] |= (byte) (bits >>> written);
     }
+  }
+
+  /**
+   * Appends values of 0..64 bits without gaps, in the form {@link #decodeAt(byte[], long, int)}
+   * reads. It collects the bits of 64 at a time and stores them as one word, so a narrow value costs
+   * a few instructions and no access to the array. {@link #finish()} stores the last incomplete word.
+   */
+  public static final class Appender {
+    private final byte[] packed;
+    private int at;
+    private long word;
+    /** Bits of {@link #word} in use, 0..63. */
+    private int used;
+
+    /** The bytes from {@code firstByte} on take the values; what they hold before is replaced. */
+    public Appender(final byte[] packed, final int firstByte) {
+      Objects.checkFromIndexSize(firstByte, 0, packed.length);
+      this.packed = packed;
+      at = firstByte;
+    }
+
+    /**
+     * Appends the low {@code bitWidth} bits of a value.
+     *
+     * @throws IllegalArgumentException if the width is not 0..64
+     * @throws IndexOutOfBoundsException if a full word does not fit into the array
+     */
+    public Appender append(final long value, final int bitWidth) {
+      if (bitWidth < 0 || bitWidth > 64) {
+        throw new IllegalArgumentException("Bit width must be 0..64: " + bitWidth);
+      }
+      final long bits = value & maskFor(bitWidth);
+      final int start = used;
+      word |= bits << start;
+      final int end = start + bitWidth;
+      if (end < 64) {
+        used = end;
+        return this;
+      }
+      HEAP_LONG.set(packed, at, word);
+      at += Long.BYTES;
+      used = end - 64;
+      // Two shifts, because Java takes a shift by 64 as a shift by 0.
+      word = bits >>> 1 >>> (63 - start);
+      return this;
+    }
+
+    /**
+     * Stores the bits that do not fill a word. The unused bits of the last byte are zero.
+     *
+     * @throws IndexOutOfBoundsException if they do not fit into the array
+     */
+    public void finish() {
+      for (; used > 0; used -= Byte.SIZE) {
+        packed[at++] = (byte) word;
+        word >>>= Byte.SIZE;
+      }
+      used = 0;
+    }
+  }
+
+  /**
+   * How many of {@code count} values are at most {@code bound}. The values lie next to each other, as
+   * {@link #decodeAt(byte[], long, int)} reads them, and must ascend; all comparisons are unsigned.
+   *
+   * @throws IllegalArgumentException if the width is not 0..64 or the count is negative
+   * @throws IndexOutOfBoundsException if the values do not lie inside the array
+   */
+  public static int countThrough(final byte[] packed, final long bitOffset, final int bitWidth, final int count,
+      final long bound) {
+    if (bitWidth < 0 || bitWidth > 64 || count < 0) {
+      throw new IllegalArgumentException("Invalid packed column: " + count + " values of " + bitWidth + " bits");
+    }
+    final long size = (long) count * bitWidth;
+    if (bitOffset < 0 || bitOffset > ((long) packed.length << 3) - size) {
+      throw new IndexOutOfBoundsException(
+          "Packed column at bit " + bitOffset + " of " + size + " bits exceeds " + packed.length + " bytes");
+    }
+    int low = 0;
+    int high = count;
+    if (bitWidth <= 57 && (bitOffset + size) >>> 3 <= packed.length - Long.BYTES) {
+      // Every value lies in the eight bytes that start with its first one, and these lie in the array.
+      final long mask = maskFor(bitWidth);
+      while (low < high) {
+        final int middle = (low + high) >>> 1;
+        final long offset = bitOffset + (long) middle * bitWidth;
+        final long value = (long) HEAP_LONG.get(packed, (int) (offset >>> 3)) >>> (offset & 7L) & mask;
+        if (Long.compareUnsigned(value, bound) <= 0) {
+          low = middle + 1;
+        } else {
+          high = middle;
+        }
+      }
+      return low;
+    }
+    while (low < high) {
+      final int middle = (low + high) >>> 1;
+      if (Long.compareUnsigned(decodeAt(packed, bitOffset + (long) middle * bitWidth, bitWidth), bound) <= 0) {
+        low = middle + 1;
+      } else {
+        high = middle;
+      }
+    }
+    return low;
   }
 
   private static void requireInside(final byte[] packed, final long bitOffset, final int bitWidth) {
