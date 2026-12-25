@@ -7,6 +7,7 @@ import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.io.StorageType;
+import io.sirix.node.SirixDeweyID;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -75,6 +76,33 @@ class XmlDBNodeComparisonTest {
             assertEquals(first == 0, nodes[first].isDocumentOf(other), pair);
             assertEquals(Integer.signum(first - second), Integer.signum(nodes[first].cmp(other)), pair);
           }
+        }
+      }
+    }
+  }
+
+  /** Nodes of one reader share its cursor: each answers for itself, wherever the cursor is. */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void deweyIdAndPathClassAreTheOnesOfTheNodeRegardlessOfTheCursor(final boolean storeDeweyIds) {
+    try (final BasicXmlDBStore store = configuredStore(storeDeweyIds)) {
+      final XmlDBCollection collection = store.create("collection", new DocumentParser("<seed/>"));
+      assertNotNull(collection.add("tree", new DocumentParser("<r><a/><b/></r>")));
+      try (final XmlResourceSession session = collection.getDatabase().beginResourceSession("tree");
+          final XmlNodeReadOnlyTrx trx = session.beginNodeReadOnlyTrx()) {
+        final XmlDBNode document = new XmlDBNode(trx, collection);
+        final XmlDBNode root = document.getFirstChild();
+        final XmlDBNode a = root.getFirstChild();
+        final XmlDBNode b = a.getNextSibling();
+        for (final XmlDBNode node : new XmlDBNode[] {root, a, b}) {
+          assertTrue(trx.moveTo(node.getNodeKey()));
+          final SirixDeweyID deweyId = trx.getDeweyID();
+          final long pathClass = trx.getPathNodeKey();
+          assertEquals(storeDeweyIds, deweyId != null);
+          assertTrue(trx.moveToDocumentRoot());
+          assertEquals(deweyId, node.getDeweyID());
+          assertTrue(trx.moveToDocumentRoot());
+          assertEquals(pathClass, node.getPCR());
         }
       }
     }
