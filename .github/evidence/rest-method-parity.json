@@ -4,7 +4,7 @@
     {
       "id": "fail-before-sirix-rest-api-offlinetest-io.sirix.rest.crud.restmethodparitytest",
       "kind": "fail-before",
-      "commit": "e6055b3d475b31f29d6b20ef99be9987baffb69a",
+      "commit": "06670c2919a251494ed9760c2a3e8e72fda47789",
       "base": "1ca9f88794f98dd322c19311744560a34ecdb275",
       "task": ":sirix-rest-api:offlineTest",
       "filter": "io.sirix.rest.crud.RestMethodParityTest",
@@ -20,7 +20,7 @@
     {
       "id": "fail-before-sirix-rest-api-offlinetest-io.sirix.rest.crud.headgetselectionproperty",
       "kind": "fail-before",
-      "commit": "e6055b3d475b31f29d6b20ef99be9987baffb69a",
+      "commit": "06670c2919a251494ed9760c2a3e8e72fda47789",
       "base": "1ca9f88794f98dd322c19311744560a34ecdb275",
       "task": ":sirix-rest-api:offlineTest",
       "filter": "io.sirix.rest.crud.HeadGetSelectionProperty",
@@ -36,7 +36,7 @@
     {
       "id": "fail-before-sirix-rest-api-offlinetest-io.sirix.rest.crud.updatecommitmetadataproperty",
       "kind": "fail-before",
-      "commit": "e6055b3d475b31f29d6b20ef99be9987baffb69a",
+      "commit": "06670c2919a251494ed9760c2a3e8e72fda47789",
       "base": "1ca9f88794f98dd322c19311744560a34ecdb275",
       "task": ":sirix-rest-api:offlineTest",
       "filter": "io.sirix.rest.crud.UpdateCommitMetadataProperty",
@@ -52,7 +52,7 @@
     {
       "id": "fail-before-sirix-kotlin-cli-test-io.sirix.cli.commands.createcommittest",
       "kind": "fail-before",
-      "commit": "e6055b3d475b31f29d6b20ef99be9987baffb69a",
+      "commit": "06670c2919a251494ed9760c2a3e8e72fda47789",
       "base": "1ca9f88794f98dd322c19311744560a34ecdb275",
       "task": ":sirix-kotlin-cli:test",
       "filter": "io.sirix.cli.commands.CreateCommitTest",
