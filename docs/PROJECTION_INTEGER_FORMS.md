@@ -107,70 +107,133 @@ it the page reads of a scan, at what they were: SH1 has 13,197 + 7,110 integer p
 - *Timestamps.* `ProjectionTemporalCodec` stores epoch seconds. A column with real times of day has
   divisor 1.
 
-## Instructions per value
+## What costs more than before
 
-Counted by running the machine code the JIT compiler emitted in a CPU emulator. The JVM assembles an
-8-byte load from single bytes (`MANUAL_LE`); a native image loads it at once, which the second column
-shows on the JVM with that switch off. No timed comparison has run.
+**Condition of 2026-12-25.** The maintainer accepted the forms under one more condition, for every part
+of the 1.0 format: no measurable slowdown of a read or a commit. A part that is measurably slower than
+main does not go in as it is, and a smaller store is no excuse. This section lists what the forms make
+the database do more often than main (1ca9f88), and what was done about it; the [timing
+plan](#timing-plan) names the kit that decides.
 
-| Loop, 1,024 values | JVM default | direct loads |
-|---|---:|---:|
-| unpack, plain, any width to 56 | 59.1 | 21.6 |
-| unpack, divisor, or codes for a filter (`unpackScaledInto`) | 29.6 | 16.1 |
-| unpack, dictionary (`unpackMappedInto`) | 13.9 | 10.3 |
-| sum, plain, 10 / 23 / 40 bits (`sumPacked`) | 20.1 / 33.1 / 45.1 | 12.5 / 17.6 / 16.3 |
-| sum, divisor codes over 16 bits (`sumPaired`) | 26.6 | 10.8 |
-| sum, dictionary (`sumMapped`) | 11.7 | 8.3 |
-| read one dictionary entry, once per row group | 54.5 | 6.1 |
+Counted, not estimated: instructions and cache lines of one thread of a real JVM (Java 25, AVX2) under
+QEMU user emulation with a counting plugin, after a warm-up, two processes or more per figure. One
+process is not enough. The JIT compiles the same loop differently from process to process: a filter
+over the same column takes 187 instructions per value in one process of main and 276 in the next,
+whatever the form. A run whose warm-up was too short is worthless and was thrown away. There was no
+hardware counter and no quiet clock, so cycles and time are for the kit.
 
-The two loops over divisor codes cross at the same width for 64 to 1,024 rows on the JVM's default,
-which is why `sumCodes` changes over there. Each cell is `sumPacked` / `sumPaired`, 1,024 values:
+### What still costs more
 
-| Code width | 1 | 8 | 15 | 16 | 17 | 19 | 28 |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| JVM default | 11.1 / 26.6 | 18.1 / 26.6 | 25.1 / 26.6 | 26.1 / 26.6 | 27.1 / 26.6 | 29.1 / 26.6 | 38.1 / 26.6 |
-| direct loads | 9.0 / 10.8 | 11.8 / 10.8 | 14.5 / 10.8 | 15.1 / 10.8 | 15.2 / 10.8 | 16.0 / 10.8 | 19.6 / 10.8 |
+| Operation | Case | Main | Now | Why, how often, what it costs |
+|---|---|---:|---:|---|
+| Encode a lane | 64 rows, 8 distinct values | 6,230 to 6,710 | 6,780 to 7,060 instructions | The search and the sorting of the entries are fixed work, which 64 rows hardly pay for. Only the last row group of a small resource has so few rows. With 1,024 rows the same column takes 0.75 to 0.84 of main's instructions |
+| Encode a lane | any, cache lines touched | 103 to 131 (1,024 rows), 9 to 10 (64) | 132 to 194, 10 to 16 | The search for entries needs its table: 11 KB per thread, reused, in the first two cache levels. Each lane with a range has to be searched before the writer knows that it stays plain. The instructions fall by 10 to 62 % meanwhile |
+| Place a segment | each BODY segment of a commit | 15 | 18 plain, 61 divisor, 86 dictionary instructions | The placement rule derives the plain length from the lane. Encoding the same segment takes tens of thousands |
+| Sum | plain codes of 51 bits, in a process that sums no other width | 46.7 per value | 48.4 | Of so wide a run hardly a load is saved. In a process with several widths the same sum takes 51.3 against 60.6. Needs a range of more than 2^48 within a row group, and the scan refuses such a sum over more than 16 row groups, because it could overflow |
+| Stored bytes | codes in long runs or a short cycle | 79 to 141 per segment | 101 to 206 | Only where the outer codec (FMT-216) shrinks the repeating plain bytes further than the codes: runs of 32 equal values and more, or a fixed cycle. At most 72 bytes more per segment; 20 of 264 shapes tried, while 211 got smaller, and all together 144,215 bytes became 65,847. Judging after the outer codec would need a trial compression of both forms in every commit |
 
-The first version changed over after 19 bits, which cost widths 17 to 19 up to 2.5 instructions per
-value. With direct loads the pairs would pay from 6 bits on; one limit serves both, chosen for the
-JVM's default.
+Two more differences are not counted as instructions. A thread that writes or reads these lanes keeps
+11 KB of tables and one state per scanned column. And the word loop has a branch per code that depends on
+the width alone; its pattern repeats after at most 64 codes, but a count cannot show whether the
+processor predicts it. The cases `even`, `late` and `huge` of the kit measure it.
 
-What a row group pays once decides the two limits on small ones. The table gives the worst quotient of
-new to plain over the plain widths and the code widths the selection admits, the reading of
-divisor and entries included (that share is estimated from the compiled code, not measured in place).
+### What was removed
 
-| Read | from 32 rows | from 64 rows |
-|---|---:|---:|
-| unpack, divisor | 0.86 | 0.81 |
-| sum, divisor | 1.18 | 0.99 |
-| unpack, dictionary | 0.83 | 0.70 |
-| filter, dictionary | 0.87 | 0.86 |
-| sum, dictionary | 1.11 | 0.99 |
+The first version of the forms did all of this. Each cause went without a second stored form:
 
-Without the limit of one entry for four rows, a filter over 512 rows with 256 entries would reach 1.01
-and a sum over few rows more. Decoding allocates nothing in any form
-(`ProjectionIntegerFormsAllocationTest`). The direct scan's per-column stream object, one per scan and
-column, grows by six fields (36 bytes).
+| Operation | First version, against main | Cause | Now, against main |
+|---|---|---|---|
+| Encode a lane, 1,024 rows | +12,000 to +33,000 instructions | the divisor was sought in every cell by division, cells were looked up twice, the search for entries ran on when there were too many | 0.38 to 0.90 |
+| Skip a row group by its bounds | up to +82 instructions | base, divisor and entries were read before the bounds were looked at; then presence and selector still were | 0.92 (1,024 rows); 216 to 250 against 206 to 213 (64) |
+| State of a scan | +36 bytes per column and scan | six new fields in an object made for each scan | nothing allocated without a filter |
+| `between` over 256 entries | +3,200 instructions per row group | each bound read and checked all entries | 9 entries at most for the second bound |
+| Decode, plain | up to +7 instructions per value where a process had also decoded the new forms | the loops were inlined into the scan and shared its registers | one method per target, which the JIT compiles by itself |
+| Sum, plain | up to +29 % in some processes | the same | the same |
+| Decode plain codes of 49 to 56 bits | +4.0 instructions per value in a process that decodes no other width | a loop of its own for the words that lie whole in the segment | 48.8 against 55.1 at 56 bits |
+| Filter a plain lane of 51 bits | +2 to +5 % in some processes | the same | 169.5 against 178.6 to 183.1 |
+| Decode wide codes in a native image | +2.3 instructions per value | words loaded once save nothing where a load is one instruction | 17.2 to 18.7 against 19.2 |
+| Sum of a constant column | +90 to +130 instructions per row group | the state had more fields to set | the base times the number of rows |
+
+### Reads, per value
+
+Instructions per value, both processes; 1,024 rows unless noted. `last` is a plain lane of 51 bits whose
+257th distinct value stands in its last row.
+
+| Read | Real times of day (26 bits, plain) | Whole days (divisor) | 8 status codes (dictionary) | 256 values (dictionary) | `last` (plain) | One value |
+|---|---|---|---|---|---|---|
+| sum, main | 41.0 | 41.6 | 35.1 | 61.6 to 66.6 | 60.6 | 0.56 |
+| sum, now | 29.7 | 21.9 | 12.3 to 13.0 | 27.9 to 30.6 | 51.3 | 0.43 |
+| least and greatest, main | 66.8 | 66.8 | 66.8 | 64.9 | 66.8 | 9.5 |
+| least and greatest, now | 35.9 to 39.9 | 38.3 to 39.4 | 26.3 to 26.8 | 37.4 | 54.2 to 55.3 | 0.28 |
+| decode into a slab, main | 63.2 | 63.2 | 63.2 | 60.3 | 63.3 | 1.54 |
+| decode into a slab, now | 28.9 to 30.4 | 27.9 | 16.0 to 28.2 | 24.5 to 39.3 | 48.4 | 0.89 to 1.59 |
+| `>`, main | 180.7 to 181.2 | 180.6 to 181.1 | 180.6 to 181.0 | 180.7 to 181.2 | 180.7 to 181.2 | skipped |
+| `>`, now, same compiled comparison | 156.7 | 156.8 | 156.8 | 168.9 | 169.5 | skipped |
+| `between`, main | 307.7 to 308.2 | 307.7 to 308.2 | 307.7 to 308.1 | 307.8 to 308.2 | 307.8 to 308.2 | skipped |
+| `between`, now, same compiled comparison | 284.8 | 284.9 | 285.1 | 297.5 | 296.8 | skipped |
+| sum, 64 rows, main | 45.8 to 46.2 | | | 64.0 to 64.4 (16 values) | 64.0 to 64.4 | 6.1 to 6.6 |
+| sum, 64 rows, now | 37.1 to 39.4 | | | 32.6 to 35.2 (16 values) | 56.8 to 62.4 | 6.5 to 6.7 |
+
+- **Real times of day** save no byte, and cost none and no instruction: their searches end after a few
+  cells (divisor) or at the 257th distinct value (entries), and they are read and written with fewer
+  instructions than before.
+- No read touches more cache lines per value than before: a sum over whole days 32 lines per row group
+  instead of 66, over 256 values 68 instead of 114, over a plain lane the same.
+- Nothing is read from more pages or chunks: every body lies where its plain form would, and the side
+  pages of the three stores are the same in number.
+- A small commit writes the bytes it wrote before (59,860 for one changed cell, 709,071 for 200).
+- A commit allocates what it allocated before. Counted object by object, without escape analysis, 200
+  changed timestamps take 41,702,954 bytes instead of 41,701,938, and none of the writer's tables is
+  among them. With escape analysis each arm differs by 32 KB from process to process, in either
+  direction.
 
 ## Mutation of the changed lines
 
-549 mutants, 531 detected, none without a test. The other 18 have an entry in
-[mutation-dispositions.toml](../.github/mutation-dispositions.toml): they give the same result and
-differ in cost at one boundary at most. Five more had changed only the work done, and
-[CONV-201](../spec/CONV-conventions.md#conv-201--mutation-disposition-record) does not call that
-equivalent. None of them needed an entry:
+891 mutants, 866 detected. The other 25 have an entry in
+[mutation-dispositions.toml](../.github/mutation-dispositions.toml). 24 give the same result and take
+the same work, or one constant step more at a single boundary, which is what
+[CONV-201](../spec/CONV-conventions.md#conv-201--mutation-disposition-record) calls equivalent. One
+copies the state of a scan anew each time; the allocation test, which cannot run in the lane, detects
+it.
 
-- *Which loop sums divisor codes* (two): the choice stays, since the table above shows that it pays.
-  Two counters show how many codes each loop took, and
-  `ProjectionIntegerFormsWorkBudgetTest` checks them for every width.
-- *The hash of the writer's dictionary search* (two): the hash stays. Without it a cell looks at 128
-  places instead of 1.0 to 1.4 with 256 entries. A counter shows the places looked at, and the same
-  test allows two per cell.
-- *The direction of that search* (one): wrapping around at the end of the table is gone. With 256
-  places behind the last start no search reaches the end, and one that runs downwards leaves the
-  table, which ordinary cells show.
+The loop for wide codes that only a native image takes is tested in the lane as well, because the
+unpacker takes the choice as an argument. `projectionDirectLoadTest` repeats the unpacking tests in a
+JVM that loads eight bytes with one instruction.
 
-The counters are off in production, where the compiler drops them.
+A mutant that changes only the work done is not equivalent. Those are visible in counters, which
+`ProjectionIntegerFormsWorkBudgetTest` checks and the compiler drops in production: which loop sums or
+decodes the codes of each width, how many codes are read with a look for the end of the segment, how
+many entries a fold or a filter reads, and how many places the writer's search looks at. The hash of
+that search stays: without it a cell looks at 128 places instead of 1.0 to 1.4 with 256 entries.
+
+## Timing plan
+
+[`projection-forms-timing.sh`](../bundles/sirix-benchmarks/scripts/projection-forms-timing.sh) compares
+the merge base with main and the branch. It builds both from their commits, builds the same store with
+each, and refuses to go on unless both give the same bytes for every query on the first and the last
+revision. Its header describes the stages, the settings and how long each took in a container.
+
+```bash
+SIRIX_BENCH_LEDGER=<ledger> bundles/sirix-benchmarks/scripts/projection-forms-timing.sh <output directory>
+```
+
+- **Store.** One million records with the 15 integer and timestamp fields of `ProjectionFormsStore`,
+  one projection over all of them, and 24 commits of 200 records. There is a field for each form, for
+  the plain form, and for each worst case of the list above: `late` (the longest search in vain),
+  `runs` (more stored bytes), `time` and `created` (real times of day).
+- **Counting** (`count`). Every case runs in processes of its own under `perf stat`, user mode, with the
+  counters on only after the warm-up. The table shows instructions, cycles, cache misses, allocated
+  bytes, read calls and stored bytes, old against new, and marks what grew by more than 0.5 %. It is no
+  verdict, but it sees what lies below the 4 % that timing resolves.
+- **Timing** (`lane`, `warm`, `cold`, `commit`, `load`). Alternating pairs of fresh processes. The
+  verdict is that of [CONV-302](../spec/CONV-conventions.md#conv-302--timed-acceptance-verdict): slower means
+  a paired difference above 4 % and above the noise bound. `lane` also has the allocation legs, where
+  one byte per operation more is a regression.
+- **Decision.** A regression in any case sends its cause back to the list above. A case that `count`
+  marks and timing does not confirm stays in the list with both figures.
+- **Not covered.** Native images, though `JAVA_ARGS=-Dsirix.projection.manualLE=false` makes the JVM load
+  eight bytes with one instruction as they do; several scan threads (`THREADS` sets them); XML stores,
+  whose projections use the same lanes.
 
 ## Choices decided by the maintainer
 
