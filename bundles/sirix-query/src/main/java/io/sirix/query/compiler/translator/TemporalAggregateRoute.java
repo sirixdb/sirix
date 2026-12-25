@@ -40,6 +40,7 @@ import io.sirix.query.DerivedAggregateCatchUp;
 import io.sirix.query.ColumnarRecordSequence;
 import io.sirix.index.projection.ProjectionIndexRowGroupPage;
 import io.sirix.query.json.JsonDBItem;
+import io.sirix.query.json.ThreadSafeJsonReadOnlyTrx;
 import io.sirix.query.scan.SirixVectorizedExecutor;
 import org.jspecify.annotations.Nullable;
 
@@ -76,6 +77,7 @@ public final class TemporalAggregateRoute {
     return SERVED.sum();
   }
 
+  /** An admitted point over a document; whoever receives it closes the document's reader. */
   record Point(JsonDBItem document, Instant instant) {
   }
 
@@ -484,10 +486,17 @@ public final class TemporalAggregateRoute {
           || !(ctx.getJsonItemStore().lookup(routed.database()) instanceof JsonDBCollection collection)) {
         return null;
       }
+      final Instant instant = INSTANT.convert(validTime);
       final JsonDBItem document = collection.getDocument(routed.resource(), transaction);
-      return document == null || document.getResourceSession().getResourceConfig().getValidTimeConfig() == null
-          ? null
-          : new Point(document, INSTANT.convert(validTime));
+      if (document == null) {
+        return null;
+      }
+      if (document.getResourceSession().getResourceConfig().getValidTimeConfig() == null) {
+        // QRY-804: no point is handed to the caller, so nobody else closes the reader.
+        ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrx());
+        return null;
+      }
+      return new Point(document, instant);
     } catch (final RuntimeException unservable) {
       // Preserve the routed opener's normal fallback and error semantics.
       return null;

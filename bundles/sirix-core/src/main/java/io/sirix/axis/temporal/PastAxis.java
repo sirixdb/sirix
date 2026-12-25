@@ -68,7 +68,7 @@ public final class PastAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends No
     while (revision > 0) {
       final R rtx = resourceSession.beginNodeReadOnlyTrx(revision);
       revision--;
-      if (rtx.moveTo(nodeKey)) {
+      if (movedTo(rtx, nodeKey)) {
         aboveIsRevert = RevertRevisions.publishedBy(rtx);
         return rtx;
       }

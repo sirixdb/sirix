@@ -77,8 +77,10 @@ public final class PrefetchedFutureAxis<R extends NodeReadOnlyTrx & NodeCursor, 
       }
       // VER-208: only a revert can bring the node back, so the walk continues at the next revision
       // that published one. A resource without a revert ends here, as it always did.
-      final int next = RevertRevisions.nextAfter(result.rtx, result.rtx.getRevisionNumber(), maxRevision);
-      result.rtx.close();
+      final int next;
+      try (R rtx = result.rtx) {
+        next = RevertRevisions.nextAfter(rtx, rtx.getRevisionNumber(), maxRevision);
+      }
       if (next == RevertRevisions.NONE) {
         break;
       }
