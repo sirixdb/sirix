@@ -1840,13 +1840,16 @@ final class ProjectionIndexRowGroupCodec {
     final int bits = codes * width;
     // Every second code of a block, every second sum of two, and the lower sum of four.
     long single = (1L << width) - 1L;
-    long pair = (1L << 2 * width) - 1L;
+    long pair = 0L;
+    long four = 0L;
     if (codes > 2) {
       single |= single << 2 * width;
+      pair = (1L << 2 * width) - 1L;
     }
     if (codes > 4) {
       single |= single << 4 * width;
       pair |= pair << 4 * width;
+      four = (1L << 4 * width) - 1L;
     }
     final int whole = codesBeforeLastWord(src.length - pos, count / codes, bits);
     int bytePos = pos;
@@ -1861,7 +1864,7 @@ final class ProjectionIndexRowGroupCodec {
         used -= Long.SIZE;
         block |= word << (bits - used);
       }
-      sum += sumOfBlock(block, width, codes, single, pair);
+      sum += sumOfBlock(block, width, codes, single, pair, four);
     }
     int left = count - whole * codes;
     if (ProjectionColumnStore.segmentDiagEnabled()) {
@@ -1880,7 +1883,7 @@ final class ProjectionIndexRowGroupCodec {
       if (left < codes) {
         block &= (1L << left * width) - 1L;
       }
-      sum += sumOfBlock(block, width, codes, single, pair);
+      sum += sumOfBlock(block, width, codes, single, pair, four);
     }
     return sum;
   }
@@ -1938,13 +1941,13 @@ final class ProjectionIndexRowGroupCodec {
    * The sum of the {@code codes} lowest codes of {@code block}: neighbours are added until one sum is
    * left. The sum of two codes needs one bit more than a code, and the place of two codes has it.
    */
-  private static long sumOfBlock(final long block, final int width, final int codes, final long single,
-      final long pair) {
+  private static long sumOfBlock(final long block, final int width, final int codes, final long single, final long pair,
+      final long four) {
     long sum = (block & single) + (block >>> width & single);
     if (codes > 2) {
       sum = (sum & pair) + (sum >>> 2 * width & pair);
       if (codes > 4) {
-        sum = (sum + (sum >>> 4 * width)) & (1L << 4 * width) - 1L;
+        sum = sum + (sum >>> 4 * width) & four;
       }
     }
     return sum;
