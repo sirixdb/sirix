@@ -160,6 +160,11 @@ class FrozenCorpusTest(unittest.TestCase):
         self.assertEqual(1, status)
         self.assertEqual('%s/1.0: has no SHA256SUMS' % CORPUS, lines[0])
         self.assertEqual(3, len(lines))
+        # Each names the file and shows the line: a digest listed twice, and a line that is none.
+        for line in lines[1:]:
+            self.assertTrue(line.startswith('%s/1.1/SHA256SUMS: ' % CORPUS), line)
+        self.assertIn("  store.zip'", lines[1])
+        self.assertIn("'no digest'", lines[2])
 
     def test_a_note_beside_the_releases_may_change(self):
         self.freeze('1.0', store=b'one')
@@ -168,6 +173,40 @@ class FrozenCorpusTest(unittest.TestCase):
         self.write(CORPUS + '/README.md', b'two\n')
         self.commit()
         self.assertEqual(0, self.check(base)[0])
+
+    def test_a_file_beside_the_corpus_may_change(self):
+        self.freeze('1.0', store=b'one')
+        self.write('bundles/sirix-core/build.gradle', b'one\n')
+        self.write(CORPUS + '-notes/1.0/a.txt', b'one\n')
+        base = self.commit()
+        self.write('bundles/sirix-core/build.gradle', b'two\n')
+        self.write(CORPUS + '-notes/1.0/a.txt', b'two\n')
+        self.commit()
+        self.assertEqual(0, self.check(base)[0])
+
+    def test_an_added_file_with_an_unusual_name_is_refused(self):
+        self.freeze('1.0', store=b'one')
+        base = self.commit()
+        for name in ('stor\u00e9.zip', 'two\tparts.zip'):
+            self.write('%s/1.0/%s' % (CORPUS, name), b'two')
+        self.commit()
+        lines = self.check(base)[1]
+        self.assertIn('%s/1.0/stor\u00e9.zip: a frozen file is never changed (A)' % CORPUS, lines)
+        self.assertIn('%s/1.0/two\tparts.zip: a frozen file is never changed (A)' % CORPUS, lines)
+
+    def test_the_command_judges_the_directory_it_runs_in(self):
+        self.freeze('1.0', store=b'one')
+        base = self.commit()
+        self.freeze('1.0', store=b'two')
+        self.commit()
+        with contextlib.chdir(self.root), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(1, frozen_corpus.main(['check', '--base-sha', base]))
+
+    def test_a_command_line_without_a_base_or_a_command_is_refused(self):
+        for arguments in ([], ['check']):
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as refused:
+                frozen_corpus.main(arguments)
+            self.assertEqual(2, refused.exception.code)
 
     def test_a_base_that_does_not_exist_is_an_error(self):
         self.commit()

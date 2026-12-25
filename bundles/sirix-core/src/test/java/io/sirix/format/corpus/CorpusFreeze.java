@@ -23,6 +23,7 @@ final class CorpusFreeze {
   /** The directory with one directory for each frozen release, below the root of the repository. */
   static final Path RELEASES = Path.of("bundles", "sirix-core", "src", "test", "resources", "format", "corpus");
 
+  /** The size of all archives of a release: 8 MiB. */
   static final long MAX_BYTES = 8L << 20;
 
   private CorpusFreeze() {}
@@ -48,11 +49,12 @@ final class CorpusFreeze {
    * @param release the directory of the release, which must not exist
    * @param inventory what the members have to hold
    * @param members the members to freeze
+   * @param maxBytes how large all archives together may be
    * @throws IllegalStateException if the inventory has an open row or a check fails; no file is left
    *         behind
    */
-  static void freeze(final Path release, final CorpusInventory inventory, final List<CorpusMember> members)
-      throws IOException, InterruptedException {
+  static void freeze(final Path release, final CorpusInventory inventory, final List<CorpusMember> members,
+      final long maxBytes) throws IOException, InterruptedException {
     if (Files.exists(release)) {
       throw new FileAlreadyExistsException(release.toString(), null, "the corpus of this release is frozen");
     }
@@ -93,8 +95,8 @@ final class CorpusFreeze {
       for (final String file : CorpusFiles.files(packed)) {
         bytes += Files.size(packed.resolve(file));
       }
-      if (bytes > MAX_BYTES) {
-        throw new IllegalStateException("The archives have " + bytes + " bytes, more than " + MAX_BYTES);
+      if (bytes > maxBytes) {
+        throw new IllegalStateException("The archives have " + bytes + " bytes, more than " + maxBytes);
       }
       publish(packed, release);
     } finally {
@@ -136,7 +138,7 @@ final class CorpusFreeze {
       throw new IllegalStateException("The inventory does not fit the code:\n" + String.join("\n", problems));
     }
     final Path release = releases.resolve(arguments[0]);
-    freeze(release, inventory, CorpusMembers.all().stream().filter(member -> !frozen.contains(member.name())).toList());
+    freeze(release, inventory, CorpusMembers.all().stream().filter(member -> !frozen.contains(member.name())).toList(), MAX_BYTES);
     System.out.println("Frozen: " + release);
     // Cleaner threads of the engine would keep the process alive.
     System.exit(0);

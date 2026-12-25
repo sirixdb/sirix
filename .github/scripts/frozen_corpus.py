@@ -19,27 +19,22 @@ SUM_LINE = re.compile(r'([0-9a-f]{64})  ([^/\\]+)\Z')
 
 
 def git(root, *arguments):
-    """Return the NUL-separated output of a git command."""
-    output = subprocess.run(['git', *arguments], cwd=root, check=True, capture_output=True).stdout
-    return [part for part in output.decode('utf-8').split('\0') if part]
-
-
-def release_of(path):
-    """The release directory a path lies in, or None for a file directly below CORPUS."""
-    release, separator, _ = path[len(CORPUS) + 1:].partition('/')
-    return release if separator else None
+    """Return the output of a git command; a command that fails ends the check with an error."""
+    return subprocess.run(['git', *arguments], cwd=root, check=True,
+                          stdout=subprocess.PIPE).stdout.decode()
 
 
 def changed_frozen_files(root, base):
-    """What HEAD changes in the release directories that exist where it left `base`."""
-    fork = subprocess.run(['git', 'merge-base', base, 'HEAD'], cwd=root, check=True,
-                          capture_output=True, text=True).stdout.strip()
-    frozen = {release_of(path) for path in git(root, 'ls-tree', '-r', '-z', '--name-only', fork,
-                                               '--', CORPUS)} - {None}
+    """What changed in the release directories that exist where HEAD left `base`."""
+    fork = git(root, 'merge-base', base, 'HEAD').strip()
+    # Paths are read NUL-separated: git quotes an unusual name otherwise, and it would match nothing.
+    frozen = tuple(release + '/' for release
+                   in git(root, 'ls-tree', '-z', '--name-only', fork, CORPUS + '/').split('\0')
+                   if release)
     # Without rename detection a renamed file is a removed and an added one; both are refused.
-    fields = git(root, 'diff', '--no-renames', '--name-status', '-z', fork, 'HEAD', '--', CORPUS)
+    fields = git(root, 'diff', '--no-renames', '--name-status', '-z', fork).split('\0')
     return ['%s: a frozen file is never changed (%s)' % (path, status)
-            for status, path in zip(fields[::2], fields[1::2]) if release_of(path) in frozen]
+            for status, path in zip(fields[::2], fields[1::2]) if path.startswith(frozen)]
 
 
 def wrong_sums(root):
@@ -53,7 +48,7 @@ def wrong_sums(root):
             problems.append('%s: has no %s' % (name, SUMS))
             continue
         listed = {}
-        for line in sums.read_text(encoding='utf-8').splitlines():
+        for line in sums.read_text().splitlines():
             match = SUM_LINE.match(line)
             if match is None or match.group(2) in listed:
                 problems.append('%s/%s: unusable line %r' % (name, SUMS, line))
@@ -75,14 +70,14 @@ def main(arguments=None):
     """Run the check; exit 1 when a frozen file changed or a digest is wrong."""
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    commands = parser.add_subparsers(dest='command', required=True)
+    commands = parser.add_subparsers(required=True)
     check = commands.add_parser('check', help='refuse a change of a frozen file')
     check.add_argument('--base-sha', required=True, help='the base commit of the pull request')
     check.add_argument('--root', default='.', help='the repository')
     options = parser.parse_args(arguments)
     problems = changed_frozen_files(options.root, options.base_sha) + wrong_sums(options.root)
     for problem in problems:
-        print(problem, file=sys.stderr)
+        print(problem)
     if not problems:
         print('No frozen file changed.')
     return 1 if problems else 0
