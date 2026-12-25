@@ -94,22 +94,18 @@ final class NarrowCodeUnpackTest {
   @Test
   void codesOfEveryWidthWithALoadEach() {
     final Random random = new Random(56);
-    for (int width = 1; width <= 56; width++) {
+    for (final int width : IntStream.rangeClosed(1, 56).toArray()) {
       for (final int count : COUNTS) {
         for (final int padding : PADDING) {
           final byte[] src = randomRun(random, 5, count, width, padding);
           final long base = random.nextLong();
-          final long[] framed = new long[count + 2];
-          framed[0] = UNTOUCHED;
-          framed[count + 1] = UNTOUCHED;
-          final long[] codes = codes(src, 5, count, width);
-          Arrays.setAll(codes, i -> base + codes[i]);
-          System.arraycopy(codes, 0, framed, 1, count);
-          final long[] heap = new long[count + 2];
-          Arrays.fill(heap, UNTOUCHED);
-          final int end = ProjectionIndexRowGroupCodec.unpackInto(src, 5, count, width, base, heap, 1, 57);
-          assertEquals(5 + (count * width + 7) / 8, end);
-          assertArrayEquals(framed, heap, "width " + width + ", count " + count + ", padding " + padding);
+          final long[] expected = Arrays.stream(codes(src, 5, count, width)).map(code -> base + code).toArray();
+          check(src, 5, count, width, expected, (bytes, pos, n, heap, slab) -> {
+            final int end = ProjectionIndexRowGroupCodec.unpackInto(bytes, pos, n, width, base, heap, 1, 57);
+            assertEquals(end,
+                ProjectionIndexRowGroupCodec.unpackInto(bytes, pos, n, width, base, slab, Long.BYTES, 57));
+            return end;
+          }, "width " + width + ", count " + count + ", padding " + padding);
         }
       }
     }
@@ -161,9 +157,10 @@ final class NarrowCodeUnpackTest {
       for (final int count : COUNTS) {
         for (final int padding : PADDING) {
           final byte[] src = randomRun(random, 5, count, width, padding);
-          assertEquals(Arrays.stream(codes(src, 5, count, width)).sum(),
-              ProjectionIndexRowGroupCodec.sumPacked(src, 5, count, width),
-              "width " + width + ", count " + count + ", padding " + padding);
+          final long expected = Arrays.stream(codes(src, 5, count, width)).sum();
+          final String what = "width " + width + ", count " + count + ", padding " + padding;
+          assertEquals(expected, ProjectionIndexRowGroupCodec.sumPacked(src, 5, count, width), what);
+          assertEquals(expected, ProjectionIndexRowGroupCodec.sumPacked(src, 5, count, width, 57), what);
         }
       }
     }

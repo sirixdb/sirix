@@ -6,7 +6,6 @@ package io.sirix.index.projection;
 import io.sirix.budget.EngineWorkCounters;
 import io.sirix.budget.WorkCapture;
 import io.sirix.budget.WorkCapture.Captured;
-import io.sirix.budget.WorkReport;
 import io.sirix.index.projection.IntegerLaneModel.Column;
 import io.sirix.index.projection.IntegerLaneModel.Store;
 import io.sirix.index.projection.ProjectionIndexScan.ColumnPredicate;
@@ -15,8 +14,8 @@ import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
-import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.ByteArrayOutputStream;
 import java.lang.foreign.MemorySegment;
@@ -37,32 +36,25 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 final class ProjectionIntegerFormsWorkBudgetTest {
 
   private static final int ROWS = ProjectionIndexRowGroupPage.MAX_ROWS;
-  private static final long DIVISOR = 1_000;
 
-  private static WorkReport sum(final Column column) throws Exception {
-    final Store store = Store.of(List.of(column.encoded()));
-    final Captured<long[]> scan = WorkCapture
-                                             .of(EngineWorkCounters.PROJECTION_CODES_SUMMED_BY_WORD,
-                                                 EngineWorkCounters.PROJECTION_CODES_SUMMED_IN_PAIRS)
-                                             .call(() -> {
-                                               final long[] result = {0, 0, Long.MAX_VALUE, Long.MIN_VALUE};
-                                               ProjectionColumnSegmentFoldScan.conjunctiveAggregateNumeric(
-                                                   store.columns(), new ColumnPredicate[0], 0, result, store.fetcher(),
-                                                   ProjectionColumnSegmentFoldScan.AGG_COUNT
-                                                       | ProjectionColumnSegmentFoldScan.AGG_SUM);
-                                               return Arrays.copyOf(result, 2);
-                                             });
-    assertArrayEquals(new long[] {ROWS, Arrays.stream(column.values()).sum()}, scan.result());
-    return scan.work();
+  /** The most codes of {@code width} bits that fit in fewer than 64 bits, out of 8, 4 and 2. */
+  private static int codesAtOnce(final int width) {
+    return width < 8
+        ? 8
+        : width < 16
+            ? 4
+            : 2;
   }
 
+  /** The scan refuses a sum of codes wider than 52 bits here, as it could overflow. */
   @ParameterizedTest
-  @ValueSource(longs = {1, DIVISOR})
-  void aSumTakesTheCheaperLoopForTheWidthOfItsCodes(final long scale) throws Exception {
-    for (int width = 1; width <= 28; width++) {
+  @CsvSource({"1, 52", "1000, 28"})
+  void aSumAddsAsManyCodesAtOnceAsFit(final long scale, final int widestCode) throws Exception {
+    for (int width = 1; width <= widestCode; width++) {
       final long[] values = new long[ROWS];
       final long widest = (1L << width) - 1;
-      Arrays.setAll(values, row -> scale * (row * 0x9E3779B1L & widest));
+      Arrays.setAll(values, row -> scale * (row * 0x9E3779B97F4A7C15L >>> 7 & widest));
+      values[0] = 0;
       values[1] = scale * widest;
       final Column column = Column.of(values);
       if (scale == 1) {
@@ -71,29 +63,18 @@ final class ProjectionIntegerFormsWorkBudgetTest {
         assertEquals(IntegerLaneModel.DIVISOR, column.lane()[8]);
         assertEquals(width, column.lane()[17]);
       }
-      final boolean paired = width > 16;
-      sum(column).assertExactly(EngineWorkCounters.PROJECTION_CODES_SUMMED_IN_PAIRS, paired
-          ? ROWS
-          : 0, "codes of " + width + " bits summed by the loop that takes more instructions for them")
-                 .assertExactly(EngineWorkCounters.PROJECTION_CODES_SUMMED_BY_WORD, paired
-                     ? 0
-                     : ROWS, "codes of " + width + " bits summed twice or by the wrong loop");
-    }
-  }
-
-  /** Widths only a plain lane has. The scan refuses wider ones here, as their sum could overflow. */
-  @Test
-  void aSumOfWideCodesLoadsEachWordOnce() throws Exception {
-    for (int width = 29; width <= 52; width++) {
-      final long[] values = new long[ROWS];
-      final long widest = (1L << width) - 1;
-      Arrays.setAll(values, row -> row * 0x9E3779B97F4A7C15L & widest);
-      values[1] = widest;
-      final Column column = Column.of(values);
-      assertEquals(width, column.lane()[8]);
-      sum(column).assertExactly(EngineWorkCounters.PROJECTION_CODES_SUMMED_IN_PAIRS, 0, "codes too wide for pairs")
-                 .assertExactly(EngineWorkCounters.PROJECTION_CODES_SUMMED_BY_WORD, ROWS,
-                     "codes of " + width + " bits summed twice or by the wrong loop");
+      final Store store = Store.of(List.of(column.encoded()));
+      final Captured<long[]> scan = WorkCapture.of(EngineWorkCounters.PROJECTION_BLOCKS_SUMMED).call(() -> {
+        final long[] result = {0, 0, Long.MAX_VALUE, Long.MIN_VALUE};
+        ProjectionColumnSegmentFoldScan.conjunctiveAggregateNumeric(store.columns(), new ColumnPredicate[0], 0, result,
+            store.fetcher(), ProjectionColumnSegmentFoldScan.AGG_COUNT | ProjectionColumnSegmentFoldScan.AGG_SUM);
+        return Arrays.copyOf(result, 2);
+      });
+      assertArrayEquals(new long[] {ROWS, Arrays.stream(values).sum()}, scan.result());
+      scan.work()
+          .assertExactly(EngineWorkCounters.PROJECTION_BLOCKS_SUMMED, width < 32
+              ? ROWS / codesAtOnce(width)
+              : 0, "blocks of codes of " + width + " bits in one sum");
     }
   }
 
@@ -127,40 +108,36 @@ final class ProjectionIntegerFormsWorkBudgetTest {
   @Test
   void aLoadForEachCodeIsCounted() throws Exception {
     WorkCapture.of(EngineWorkCounters.PROJECTION_CODES_LOADED_ONE_BY_ONE).call(() -> {
-      ProjectionIndexRowGroupCodec.unpackInto(new byte[5 * ROWS], 0, ROWS, 40, 0, new long[ROWS], 0, 57);
-      return null;
+      final byte[] run = new byte[5 * ROWS];
+      ProjectionIndexRowGroupCodec.unpackInto(run, 0, ROWS, 40, 0, new long[ROWS], 0, 57);
+      ProjectionIndexRowGroupCodec.unpackInto(run, 0, ROWS, 40, 0, MemorySegment.ofArray(new long[ROWS]), 0L, 57);
+      return ProjectionIndexRowGroupCodec.sumPacked(run, 0, ROWS, 40, 57);
     })
                .work()
-               .assertExactly(EngineWorkCounters.PROJECTION_CODES_LOADED_ONE_BY_ONE, ROWS,
-                   "codes decoded with a load each");
+               .assertExactly(EngineWorkCounters.PROJECTION_CODES_LOADED_ONE_BY_ONE, 3 * ROWS,
+                   "codes decoded or summed with a load each");
   }
 
   /**
-   * Only a code that ends behind the last whole word is read with a look for the end of the array.
+   * Only a block of codes that ends behind the last whole word is summed with a look for the end of
+   * the array.
    */
   @Test
-  void onlyTheLastCodesAreReadWithALookForTheEnd() throws Exception {
-    final MemorySegment slab = MemorySegment.ofArray(new long[ROWS]);
+  void onlyTheLastBlocksAreSummedWithALookForTheEnd() throws Exception {
     for (final int count : new int[] {5, 100, ROWS}) {
       for (int width = 1; width <= 56; width++) {
         final byte[] run = new byte[(width * count + 7) / 8];
         final int bits = width;
-        // A code that ends with the last whole word would load the word behind it.
-        final int lastWordEnd = run.length / 8 * 64;
-        final int atEnd = count - Math.min(count, Math.max(0, lastWordEnd - 1) / width);
-        final String what = count + " codes of " + width + " bits read with a look for the end";
+        final int atOnce = codesAtOnce(width);
+        // A block that ends with the last whole word would load the word behind it.
+        final int wordBits = run.length / 8 * 64;
+        final int blocks = Math.min(count / atOnce, Math.max(0, wordBits - 1) / (atOnce * width));
         WorkCapture.of(EngineWorkCounters.PROJECTION_CODES_READ_AT_END)
                    .call(() -> ProjectionIndexRowGroupCodec.sumPacked(run, 0, count, bits))
                    .work()
-                   .assertExactly(EngineWorkCounters.PROJECTION_CODES_READ_AT_END, width > 16 && width <= 28
-                       ? 0
-                       : atEnd, what + ", sum");
-        WorkCapture.of(EngineWorkCounters.PROJECTION_CODES_READ_AT_END)
-                   .call(() -> ProjectionIndexRowGroupCodec.unpackInto(run, 0, count, bits, 0, slab, 0L))
-                   .work()
-                   .assertExactly(EngineWorkCounters.PROJECTION_CODES_READ_AT_END, width <= 28
-                       ? 0
-                       : atEnd, what + ", segment");
+                   .assertExactly(EngineWorkCounters.PROJECTION_CODES_READ_AT_END, width < 32
+                       ? count - atOnce * blocks
+                       : 0, count + " codes of " + width + " bits summed with a look for the end");
       }
     }
   }

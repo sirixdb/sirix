@@ -1243,10 +1243,16 @@ final class ProjectionIndexRowGroupCodec {
    * Segment twin of {@link #unpackInto(byte[], int, int, int, long, long[], int)}: the same bit walk,
    * each value stored through the typed handle at {@code outBase + 8 * i}.
    */
+  static int unpackInto(final byte[] src, final int pos, final int count, final int width, final long base,
+      final MemorySegment out, final long outBase) {
+    return unpackInto(src, pos, count, width, base, out, outBase, NARROWEST_NOT_LOADED);
+  }
+
+  /** Segment twin of {@link #unpackInto(byte[], int, int, int, long, long[], int, int)}. */
   // Sonar S3776: the loops belong into one compiled unit of their own.
   @SuppressWarnings("java:S3776")
   static int unpackInto(final byte[] src, final int pos, final int count, final int width, final long base,
-      final MemorySegment out, final long outBase) {
+      final MemorySegment out, final long outBase, final int narrowestNotLoaded) {
     if (width == 0) {
       fill(out, outBase, count, base);
       return pos;
@@ -1283,36 +1289,46 @@ final class ProjectionIndexRowGroupCodec {
       }
       return end;
     }
-    final int whole = codesBeforeLastWord(src.length - pos, count, width);
+    if (width < narrowestNotLoaded) {
+      unpackLoaded(src, pos, count, width, base, out, outBase);
+      return end;
+    }
     int bytePos = pos;
     long word = wordAt(src, bytePos);
     int used = 0;
-    for (; i < whole; i++) {
+    for (; i < count; i++) {
       long code = word >>> used;
       used += width;
       if (used >= Long.SIZE) {
         bytePos += Long.BYTES;
-        word = getLongLE(src, bytePos);
+        word = wordAt(src, bytePos);
         used -= Long.SIZE;
         code |= word << (width - used);
       }
       SegmentAccess.putLong(out, outBase + ((long) i << 3), base + (code & mask));
     }
-    if (ProjectionColumnStore.segmentDiagEnabled()) {
-      CODES_READ_AT_END.add(count - i);
-    }
-    // Few enough to start anew for each.
-    for (; i < count; i++) {
-      final long bitPos = (long) i * width;
-      final int at = pos + (int) (bitPos >>> 6 << 3);
-      final int skipped = (int) bitPos & 63;
-      long code = wordAt(src, at) >>> skipped;
-      if (skipped + width > Long.SIZE) {
-        code |= wordAt(src, at + Long.BYTES) << (Long.SIZE - skipped);
-      }
-      SegmentAccess.putLong(out, outBase + ((long) i << 3), base + (code & mask));
-    }
     return end;
+  }
+
+  /** Segment twin of {@link #unpackLoaded(byte[], int, int, int, long, long[], int)}. */
+  private static void unpackLoaded(final byte[] src, final int pos, final int count, final int width, final long base,
+      final MemorySegment out, final long outBase) {
+    if (ProjectionColumnStore.segmentDiagEnabled()) {
+      CODES_LOADED_ONE_BY_ONE.add(count);
+    }
+    final long mask = (1L << width) - 1L;
+    final int loadable = loadable(src.length - pos, count, width);
+    int bitPos = 0;
+    int i = 0;
+    for (; i < loadable; i++) {
+      SegmentAccess.putLong(out, outBase + ((long) i << 3),
+          base + ((getLongLE(src, pos + (bitPos >>> 3)) >>> (bitPos & 7)) & mask));
+      bitPos += width;
+    }
+    if (i < count) {
+      SegmentAccess.putLong(out, outBase + ((long) i << 3),
+          base + ((lastWord(src, pos + (bitPos >>> 3)) >>> (bitPos & 7)) & mask));
+    }
   }
 
   /**
@@ -1675,7 +1691,7 @@ final class ProjectionIndexRowGroupCodec {
    * <p>
    * Codes of up to {@value #MAX_PAIRED_WIDTH} bits come two from each load. Of a run of wider ones
    * each word is loaded once: a load per code would read most bytes twice. One method for every
-   * width, for the reason given at {@link #sumPacked}.
+   * width, for the reason given at {@link #sumPacked(byte[], int, int, int)}.
    *
    * @throws IndexOutOfBoundsException if the run ends behind {@code src}; nothing is written then
    */
@@ -1732,8 +1748,8 @@ final class ProjectionIndexRowGroupCodec {
       unpackLoaded(src, pos, count, width, base, out, outOff);
       return end;
     }
-    // Unlike the segment twin and the sum, no loop of its own for the words that lie whole in the
-    // array: here the comparison in wordAt takes fewer instructions than the checks it replaces.
+    // Unlike the sum, no loop of its own for the words that lie whole in the array: with one, codes of
+    // 50 to 56 bits took up to a sixth longer.
     int bytePos = pos;
     long word = wordAt(src, bytePos);
     int used = 0;
@@ -1785,18 +1801,26 @@ final class ProjectionIndexRowGroupCodec {
    * addition is associative).
    *
    * <p>
-   * Codes of {@value #WIDEST_NARROW_SUM} bits and less, and those too wide for two in one load, come
-   * from words that are each loaded once and stay in a register until their last code is taken. The
-   * codes between them are taken in pairs, which executes fewer instructions there.
+   * Codes of up to 31 bits are taken in blocks of eight, four or two, whichever is the most that 63
+   * bits hold, and a block is added up within its word. The words are each loaded once: the JVM puts
+   * a load together from bytes, and a second one of the same bytes takes longer than the arithmetic
+   * it saves.
    *
    * <p>
    * One method for every width, on purpose: it is too large for the JIT to inline. Inlined into the
    * fold, a loop shares its registers with it, and a sum then took up to half as many instructions
    * more in some processes than in others.
    */
-  // Sonar S3776: see above, the loops belong into one compiled unit of their own.
-  @SuppressWarnings("java:S3776")
   static long sumPacked(final byte[] src, final int pos, final int count, final int width) {
+    return sumPacked(src, pos, count, width, NARROWEST_NOT_LOADED);
+  }
+
+  /**
+   * {@link #sumPacked(byte[], int, int, int)} with a load for each code wider than
+   * {@value #WIDEST_IN_BLOCKS} and narrower than {@code narrowestNotLoaded} bits.
+   */
+  static long sumPacked(final byte[] src, final int pos, final int count, final int width,
+      final int narrowestNotLoaded) {
     if (width == 0 || count <= 0) {
       return 0L;
     }
@@ -1807,50 +1831,72 @@ final class ProjectionIndexRowGroupCodec {
       }
       return sum;
     }
-    final long mask = (1L << width) - 1L;
-    int i = 0;
-    if (width > WIDEST_NARROW_SUM && width <= MAX_PAIRED_WIDTH) {
-      if (ProjectionColumnStore.segmentDiagEnabled()) {
-        CODES_SUMMED_IN_PAIRS.add(count);
-      }
-      final int pairs = Math.min(loadable(src.length - pos, count, width), count - 1);
-      int bitPos = 0;
-      for (; i < pairs; i += 2) {
-        final long window = getLongLE(src, pos + (bitPos >>> 3)) >>> (bitPos & 7);
-        sum += (window & mask) + ((window >>> width) & mask);
-        bitPos += 2 * width;
-      }
-      long rest = i < count
-          ? lastWord(src, pos + (bitPos >>> 3)) >>> (bitPos & 7)
-          : 0L;
-      for (; i < count; i++) {
-        sum += rest & mask;
-        rest >>>= width;
-      }
-      return sum;
+    if (width > WIDEST_IN_BLOCKS) {
+      return width < narrowestNotLoaded
+          ? sumLoaded(src, pos, count, width)
+          : sumWide(src, pos, count, width);
     }
-    if (ProjectionColumnStore.segmentDiagEnabled()) {
-      CODES_SUMMED_BY_WORD.add(count);
+    final int codes = codesOfBlock(width);
+    final int bits = codes * width;
+    // Every second code of a block, every second sum of two, and the lower sum of four.
+    long single = (1L << width) - 1L;
+    long pair = (1L << 2 * width) - 1L;
+    if (codes > 2) {
+      single |= single << 2 * width;
     }
-    final int whole = codesBeforeLastWord(src.length - pos, count, width);
+    if (codes > 4) {
+      single |= single << 4 * width;
+      pair |= pair << 4 * width;
+    }
+    final int whole = codesBeforeLastWord(src.length - pos, count / codes, bits);
     int bytePos = pos;
     long word = wordAt(src, bytePos);
     int used = 0;
-    for (; i < whole; i++) {
-      long code = word >>> used;
-      used += width;
+    for (int i = 0; i < whole; i++) {
+      long block = word >>> used;
+      used += bits;
       if (used >= Long.SIZE) {
         bytePos += Long.BYTES;
         word = getLongLE(src, bytePos);
         used -= Long.SIZE;
-        code |= word << (width - used);
+        block |= word << (bits - used);
       }
-      sum += code & mask;
+      sum += sumOfBlock(block, width, codes, single, pair);
     }
+    int left = count - whole * codes;
     if (ProjectionColumnStore.segmentDiagEnabled()) {
-      CODES_READ_AT_END.add(count - i);
+      BLOCKS_SUMMED.add(whole + (left + codes - 1) / codes);
+      CODES_READ_AT_END.add(left);
     }
-    for (; i < count; i++) {
+    for (; left > 0; left -= codes) {
+      long block = word >>> used;
+      used += bits;
+      if (used >= Long.SIZE) {
+        bytePos += Long.BYTES;
+        word = wordAt(src, bytePos);
+        used -= Long.SIZE;
+        block |= word << (bits - used);
+      }
+      if (left < codes) {
+        block &= (1L << left * width) - 1L;
+      }
+      sum += sumOfBlock(block, width, codes, single, pair);
+    }
+    return sum;
+  }
+
+  /**
+   * {@link #sumPacked(byte[], int, int, int)} code by code. Unlike there, no loop of its own for the
+   * words that lie whole in the array: with one, codes of 48 bits and more took a tenth longer than
+   * with a load for each.
+   */
+  private static long sumWide(final byte[] src, final int pos, final int count, final int width) {
+    final long mask = (1L << width) - 1L;
+    long sum = 0L;
+    int bytePos = pos;
+    long word = wordAt(src, bytePos);
+    int used = 0;
+    for (int i = 0; i < count; i++) {
       long code = word >>> used;
       used += width;
       if (used >= Long.SIZE) {
@@ -1860,6 +1906,46 @@ final class ProjectionIndexRowGroupCodec {
         code |= word << (width - used);
       }
       sum += code & mask;
+    }
+    return sum;
+  }
+
+  /** The sum that goes with {@link #unpackLoaded(byte[], int, int, int, long, long[], int)}. */
+  private static long sumLoaded(final byte[] src, final int pos, final int count, final int width) {
+    if (ProjectionColumnStore.segmentDiagEnabled()) {
+      CODES_LOADED_ONE_BY_ONE.add(count);
+    }
+    final long mask = (1L << width) - 1L;
+    final int loadable = loadable(src.length - pos, count, width);
+    long sum = 0L;
+    int bitPos = 0;
+    for (int i = 0; i < loadable; i++) {
+      sum += (getLongLE(src, pos + (bitPos >>> 3)) >>> (bitPos & 7)) & mask;
+      bitPos += width;
+    }
+    if (loadable < count) {
+      sum += (lastWord(src, pos + (bitPos >>> 3)) >>> (bitPos & 7)) & mask;
+    }
+    return sum;
+  }
+
+  /** How many codes of {@code width} bits, 1 to {@value #WIDEST_IN_BLOCKS}, a sum adds up at once. */
+  private static int codesOfBlock(final int width) {
+    return Integer.highestOneBit(Math.min(8, (Long.SIZE - 1) / width));
+  }
+
+  /**
+   * The sum of the {@code codes} lowest codes of {@code block}: neighbours are added until one sum is
+   * left. The sum of two codes needs one bit more than a code, and the place of two codes has it.
+   */
+  private static long sumOfBlock(final long block, final int width, final int codes, final long single,
+      final long pair) {
+    long sum = (block & single) + (block >>> width & single);
+    if (codes > 2) {
+      sum = (sum & pair) + (sum >>> 2 * width & pair);
+      if (codes > 4) {
+        sum = (sum + (sum >>> 4 * width)) & (1L << 4 * width) - 1L;
+      }
     }
     return sum;
   }
@@ -1875,11 +1961,11 @@ final class ProjectionIndexRowGroupCodec {
         : (int) Math.min(count, (8L * lastStart + 7) / width + 1);
   }
 
+  /** Widest code of which 63 bits hold two. */
+  static final int WIDEST_IN_BLOCKS = 31;
+
   /** Widest code of which one 8-byte load always holds two, whatever bit the first one starts at. */
   static final int MAX_PAIRED_WIDTH = 28;
-
-  /** Widest code whose sum takes fewer instructions word by word than in pairs. */
-  static final int WIDEST_NARROW_SUM = 16;
 
   /**
    * Plain codes too wide for pairs and narrower than this are loaded one by one: up to 56 bits, of
@@ -1891,12 +1977,11 @@ final class ProjectionIndexRowGroupCodec {
       : 57;
 
   /** Counted only where {@link ProjectionColumnStore#segmentDiagEnabled()}. */
+  private static final LongAdder BLOCKS_SUMMED = new LongAdder();
   private static final LongAdder CODES_LOADED_ONE_BY_ONE = new LongAdder();
   private static final LongAdder CODES_DECODED_IN_PAIRS = new LongAdder();
   /** By a loop that looks for the end of the segment before each load. */
   private static final LongAdder CODES_READ_AT_END = new LongAdder();
-  private static final LongAdder CODES_SUMMED_BY_WORD = new LongAdder();
-  private static final LongAdder CODES_SUMMED_IN_PAIRS = new LongAdder();
 
   static long codesLoadedOneByOne() {
     return CODES_LOADED_ONE_BY_ONE.sum();
@@ -1910,12 +1995,8 @@ final class ProjectionIndexRowGroupCodec {
     return CODES_READ_AT_END.sum();
   }
 
-  static long codesSummedByWord() {
-    return CODES_SUMMED_BY_WORD.sum();
-  }
-
-  static long codesSummedInPairs() {
-    return CODES_SUMMED_IN_PAIRS.sum();
+  static long blocksSummed() {
+    return BLOCKS_SUMMED.sum();
   }
 
   /** Widest code of which one 8-byte load holds eight; eight of them end on a byte boundary. */

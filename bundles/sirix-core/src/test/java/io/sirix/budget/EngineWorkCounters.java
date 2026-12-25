@@ -217,8 +217,8 @@ public final class EngineWorkCounters {
       "one row visited by dense row-mask construction", ProjectionRecordKeySet::denseRowsVisited,
       "-Dsirix.projection.segmentDiag=true", ProjectionColumnStore::segmentDiagEnabled);
 
-  public static final WorkCounter PROJECTION_CODES_SUMMED_BY_WORD = WorkCounter.gated("projection.codesSummedByWord",
-      "one packed code summed from a word loaded once", ProjectionColumnStore::codesSummedByWord,
+  public static final WorkCounter PROJECTION_BLOCKS_SUMMED = WorkCounter.gated("projection.blocksSummed",
+      "one block of two to eight packed codes added up at once", ProjectionColumnStore::blocksSummed,
       "-Dsirix.projection.segmentDiag=true", ProjectionColumnStore::segmentDiagEnabled);
 
   public static final WorkCounter PROJECTION_CODES_LOADED_ONE_BY_ONE =
@@ -232,11 +232,7 @@ public final class EngineWorkCounters {
           ProjectionColumnStore::segmentDiagEnabled);
 
   public static final WorkCounter PROJECTION_CODES_READ_AT_END = WorkCounter.gated("projection.codesReadAtEnd",
-      "one packed code read behind a look for the end of the segment", ProjectionColumnStore::codesReadAtEnd,
-      "-Dsirix.projection.segmentDiag=true", ProjectionColumnStore::segmentDiagEnabled);
-
-  public static final WorkCounter PROJECTION_CODES_SUMMED_IN_PAIRS = WorkCounter.gated("projection.codesSummedInPairs",
-      "one packed code summed two per load", ProjectionColumnStore::codesSummedInPairs,
+      "one packed code summed behind a look for the end of the segment", ProjectionColumnStore::codesReadAtEnd,
       "-Dsirix.projection.segmentDiag=true", ProjectionColumnStore::segmentDiagEnabled);
 
   public static final WorkCounter PROJECTION_DICTIONARY_ENTRIES = WorkCounter.gated("projection.dictionaryEntries",

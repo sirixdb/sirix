@@ -5036,19 +5036,16 @@ public final class ProjectionColumnStore {
     return ProjectionIndexRowGroupCodec.codesDecodedInPairs();
   }
 
-  /** Packed codes read by a loop that looks for the end of the segment before each load (FMT-240). */
+  /**
+   * Packed codes summed by a loop that looks for the end of the segment before each load (FMT-240).
+   */
   public static long codesReadAtEnd() {
     return ProjectionIndexRowGroupCodec.codesReadAtEnd();
   }
 
-  /** Packed codes summed from words that are each loaded once (FMT-240). */
-  public static long codesSummedByWord() {
-    return ProjectionIndexRowGroupCodec.codesSummedByWord();
-  }
-
-  /** Packed codes summed two per load (FMT-240). */
-  public static long codesSummedInPairs() {
-    return ProjectionIndexRowGroupCodec.codesSummedInPairs();
+  /** Blocks of two to eight packed codes that a sum added up at once (FMT-240). */
+  public static long blocksSummed() {
+    return ProjectionIndexRowGroupCodec.blocksSummed();
   }
 
   /** Entries of integer dictionaries read from their segments (FMT-240). */
