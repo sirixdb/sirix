@@ -1627,7 +1627,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
 indexes = [4]
 description = "removed call to java/lang/System::exit"
 kind = "killed-out-of-lane"
-checked_at = "da929b8395cb0e4ad82d4c72264f15de56fa85b9"
+checked_at = "53d572e0385aca6d04712d813397a230961d1b9b"
 test = "io.sirix.cli.UnknownCommitOutcomeCliTest#theProcessEndsWithTheUnknownOutcomeStatus"
 justification = """TXN-705 clause 7: a command whose commit has an unknown outcome ends the
 process with exit status 3. The mutant removes the System.exit call of the function reference
@@ -1666,4 +1666,4 @@ Exception in thread "main" java.lang.RuntimeException: System.exit returned norm
 
 [[mutant.evidence.sources]]
 path = "bundles/sirix-kotlin-cli/src/main/kotlin/io/sirix/cli/Main.kt"
-sha256 = "710b7ed708bd59bf9dd07aff15ad3cb57b8aa888a753a5d66233fdf6f7340458"
+sha256 = "f2ea33c234200b01513d1fb88c5a2a0ec60081ce8afae4eb6ce4404ccfc6eb6e"
