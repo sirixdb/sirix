@@ -2,6 +2,8 @@ package io.sirix.rest
 
 import io.brackit.query.QueryException
 import io.brackit.query.atomic.QNm
+import io.sirix.api.WritePrecondition
+import io.sirix.exception.SirixPreconditionFailedException
 import io.sirix.rest.crud.PreconditionFailureException
 import io.vertx.ext.web.handler.HttpException
 import org.junit.jupiter.api.Tag
@@ -189,6 +191,14 @@ class RequestFailureHandlingTest {
         router.get("/internal").coroutineHandler(scope) {
             throw IllegalStateException("The target changed.")
         }
+        // A query function that checks the items it is given lets the check of the store speak (VTP-402).
+        val stale = SirixPreconditionFailedException(
+            WritePrecondition.subtreeUnchanged(255L, 3, 2L),
+            SirixPreconditionFailedException.Failure.TARGET_CHANGED, 255L, 7
+        )
+        router.get("/stale").coroutineHandler(scope) {
+            throw IllegalStateException(stale)
+        }
         router.route().failureHandler(routerFailureHandler())
 
         GlobalScope.launch(vertx.dispatcher()) {
@@ -200,7 +210,11 @@ class RequestFailureHandlingTest {
                 val required = client.get(server.actualPort(), "localhost", "/required").send().coAwait()
                 val unidentified = client.get(server.actualPort(), "localhost", "/unidentified").send().coAwait()
                 val internal = client.get(server.actualPort(), "localhost", "/internal").send().coAwait()
+                val staleItem = client.get(server.actualPort(), "localhost", "/stale").send().coAwait()
                 testContext.verify {
+                    assertEquals(412, staleItem.statusCode())
+                    assertEquals(stale.message, staleItem.bodyAsJsonObject()!!.getString("message"))
+                    assertEquals("\"00000000000000ff.7\"", staleItem.getHeader("ETag"))
                     assertEquals(412, failed.statusCode())
                     assertEquals(412, failed.bodyAsJsonObject()!!.getInteger("statusCode"))
                     assertEquals("The target changed.", failed.bodyAsJsonObject()!!.getString("message"))

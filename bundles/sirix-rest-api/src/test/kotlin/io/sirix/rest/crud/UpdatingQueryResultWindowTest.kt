@@ -88,7 +88,8 @@ class UpdatingQueryResultWindowTest {
     @ParameterizedTest
     @ValueSource(
         strings = ["store", "load", "replace-resource", "commit", "rollback",
-            "create-cas-index", "create-path-index", "create-name-index"]
+            "create-cas-index", "create-path-index", "create-name-index",
+            "update-valid-time-portion", "delete-valid-time-portion"]
     )
     fun aResultWindowOnAMutatingFunctionCallIsRefusedWithoutAnyEffect(function: String) = runBlocking {
         withResource { client, port ->
@@ -97,6 +98,28 @@ class UpdatingQueryResultWindowTest {
                     query(client, port, "global", "json", "query", queryCalling(function), windowOf(page))
                 assertNothingMutated()
                 assertWindowRefusal(response)
+            }
+        }
+    }
+
+    /** The functions that split the valid time of XML records ask the same boundary. */
+    @ParameterizedTest
+    @ValueSource(strings = ["update", "delete"])
+    fun aResultWindowOnASplitOfXmlRecordsIsRefusedWithoutAnyEffect(operation: String) = runBlocking {
+        withResource { client, port ->
+            val created = client.put(port, HOST, "/pages/doc").putHeader("content-type", "application/xml")
+                .sendBuffer(Buffer.buffer("<r><c/></r>")).coAwait()
+            assertEquals(201, created.statusCode(), created.bodyAsString())
+            val call = "xn:$operation-valid-time-portion(xn:doc('pages','doc')/r/c,(),()" +
+                (if (operation == "update") ",[])" else ")")
+            assertWindowRefusal(query(client, port, "global", "xml", "query", call, windowOf(0)))
+            // Without a window the call is reached: this resource has no valid time.
+            val reached = query(client, port, "global", "xml", "query", call, emptyMap())
+            assertEquals(400, reached.statusCode(), reached.bodyAsString())
+            val message = reached.bodyAsJsonObject()!!.getString("message")
+            assertTrue(message.contains(if (operation == "update") "VTP0006" else "VTP0005"), message)
+            Databases.openXmlDatabase(directory.resolve("sirix-data/pages")).use { database ->
+                database.beginResourceSession("doc").use { assertEquals(1, it.mostRecentRevisionNumber) }
             }
         }
     }
@@ -318,6 +341,8 @@ class UpdatingQueryResultWindowTest {
             "replace-resource" -> "jn:replace-resource('$DB','$RESOURCE','{\"replaced\":true}')"
             "commit" -> "sdb:commit($document)"
             "rollback" -> "sdb:rollback($document)"
+            "update-valid-time-portion" -> "jn:$function($document.items,(),(),[])"
+            "delete-valid-time-portion" -> "jn:$function($document.items,(),())"
             // The index definition itself is not JSON-serializable, and an uncommitted index leaves
             // nothing on disk to assert: publish it with sdb:commit, as the query integration tests do.
             else -> "let \$doc := $document " +

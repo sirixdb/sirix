@@ -6,9 +6,12 @@ import io.brackit.query.atomic.Atomic;
 import io.brackit.query.jdm.DocumentException;
 import io.brackit.query.jdm.Stream;
 import io.brackit.query.node.parser.DocumentParser;
+import io.sirix.access.trx.node.AbstractResourceSession;
 import io.sirix.api.Database;
 import io.sirix.exception.SirixIOException;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
+import io.sirix.api.xml.XmlNodeTrx;
+import io.sirix.spec.Verifies;
 import java.util.concurrent.atomic.AtomicReference;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
@@ -40,6 +43,9 @@ import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 
 class XmlCollectionQueryRegressionTest {
+  /** Commits of one lookup each, so a reader per commit shows as growth and not as an offset. */
+  private static final int COMMITS = 100;
+
   @TempDir
   Path directory;
 
@@ -300,16 +306,17 @@ class XmlCollectionQueryRegressionTest {
       final Instant time = Instant.parse("2100-01-01T00:00:00Z");
       final SirixIOException failure = new SirixIOException("timestamp reader unavailable");
       final AtomicReference<XmlNodeReadOnlyTrx> acquired = new AtomicReference<>();
+      // A point in time selects a revision, and the reader of that revision is the one that fails.
       doAnswer(call -> {
         if (!afterAcquisition) {
           throw failure;
         }
-        final XmlNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(time);
+        final XmlNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(1);
         acquired.set(reader);
         final XmlNodeReadOnlyTrx view = mock(XmlNodeReadOnlyTrx.class, delegatesTo(reader));
         doThrow(failure).when(view).getNodeKey();
         return view;
-      }).when(failing).beginNodeReadOnlyTrx(time);
+      }).when(failing).beginNodeReadOnlyTrx(1);
       final XmlDBCollection collection = new XmlDBCollectionImpl("collection", boundary);
       assertSame(failure, assertThrows(SirixIOException.class, () -> collection.getDocument("resource1", time)));
       assertEquals(baseline, session.activeTrxCount(), "no unreturned document may retain a reader");
@@ -323,6 +330,88 @@ class XmlCollectionQueryRegressionTest {
       assertEquals(baseline + 1, session.activeTrxCount(), "only the returned document owns a reader");
       result.getTrx().close();
     }
+  }
+
+  /**
+   * QRY-910: a point after the last commit selects the revision current at the lookup. Its document
+   * is reused only while it answers the point and its reader is open.
+   */
+  @Test
+  @Verifies("QRY-910")
+  void aTimestampLookupFollowsLaterCommits() {
+    try (final BasicXmlDBStore store = openStore(VersioningType.SLIDING_SNAPSHOT)) {
+      final XmlDBCollection collection = store.create("collection", new DocumentParser("<value>seed</value>"));
+      final Instant later = Instant.parse("2100-01-01T00:00:00Z");
+      final XmlDBNode first = collection.getDocument("resource1", later);
+      final Instant firstCommit = first.getTrx().getRevisionTimestamp();
+      assertSame(first, collection.getDocument("resource1", later), "nothing was committed in between");
+      assertSame(first, collection.getDocument("./resource1", later), "another spelling of the same name");
+
+      final XmlResourceSession session = collection.getDatabase().beginResourceSession("resource1");
+      try (final XmlNodeTrx writer = session.beginNodeTrx()) {
+        writer.moveToFirstChild();
+        writer.moveToFirstChild();
+        writer.setValue("changed");
+        writer.commit();
+      }
+      assertEquals("changed", collection.getDocument("resource1", later).getValue().stringValue());
+      assertEquals("seed", first.getValue().stringValue(), "a document handed out before keeps its revision");
+      final XmlDBNode old = collection.getDocument("resource1", firstCommit);
+      assertEquals("seed", old.getValue().stringValue());
+
+      old.getTrx().close();
+      final XmlDBNode reopened = collection.getDocument("resource1", firstCommit);
+      assertEquals("seed", reopened.getValue().stringValue(), "a closed reader is not handed out again");
+    }
+  }
+
+  /**
+   * QRY-910: a point in time selects a revision, so a lookup by a point costs exactly what a lookup
+   * by that revision number costs - one reader for every revision that is really read, and none for a
+   * point that selects a revision already read.
+   */
+  @Test
+  @Verifies("QRY-910")
+  void aLookupByTimeCostsTheReadersOfALookupByRevisionNumber() {
+    try (final BasicXmlDBStore store = openStore(VersioningType.SLIDING_SNAPSHOT)) {
+      final XmlDBCollection byTime = store.create("by-time", new DocumentParser("<value>seed</value>"));
+      final XmlDBCollection byNumber = store.create("by-number", new DocumentParser("<value>seed</value>"));
+      final Instant later = Instant.parse("2100-01-01T00:00:00Z");
+      for (int revision = 1; revision <= COMMITS; revision++) {
+        assertNotNull(byTime.getDocument("resource1", later));
+        assertNotNull(byNumber.getDocument("resource1", revision));
+        commitValue(byTime, revision);
+        commitValue(byNumber, revision);
+      }
+      final XmlResourceSession timed = byTime.getDatabase().beginResourceSession("resource1");
+      final XmlResourceSession numbered = byNumber.getDatabase().beginResourceSession("resource1");
+      assertEquals(numbered.activeTrxCount(), timed.activeTrxCount(), "open node transactions");
+      assertEquals(storageReaders(numbered), storageReaders(timed), "open storage readers");
+
+      assertNotNull(byTime.getDocument("resource1", later));
+      final int transactions = timed.activeTrxCount();
+      final int storageReaders = storageReaders(timed);
+      for (int second = 1; second <= COMMITS; second++) {
+        assertNotNull(byTime.getDocument("resource1", later.plusSeconds(second)));
+      }
+      assertEquals(transactions, timed.activeTrxCount(), "another point of the same revision opens no reader");
+      assertEquals(storageReaders, storageReaders(timed), "another point of the same revision opens no reader");
+    }
+  }
+
+  /** Commits one changed value through the collection's own resource session. */
+  private static void commitValue(final XmlDBCollection collection, final int number) {
+    final XmlResourceSession session = collection.getDatabase().beginResourceSession("resource1");
+    try (final XmlNodeTrx writer = session.beginNodeTrx()) {
+      writer.moveToFirstChild();
+      writer.moveToFirstChild();
+      writer.setValue("value" + number);
+      writer.commit();
+    }
+  }
+
+  private static int storageReaders(final XmlResourceSession session) {
+    return ((AbstractResourceSession<?, ?>) session).activeStorageEngineReaderCount();
   }
 
   /** Removing by the public document ID releases the same readers as a named drop. */

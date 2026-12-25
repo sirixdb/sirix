@@ -163,6 +163,29 @@ class QueryMutationAuthorizationTest {
         }
     }
 
+    /** The role comes first: an unreadable bound is not reported to a user who may not write. */
+    @ParameterizedTest
+    @ValueSource(strings = [
+        "jn:update-valid-time-portion(jn:doc('auth','records')[],'soon',(),[])",
+        "jn:delete-valid-time-portion(jn:doc('auth','records')[],'soon',())"
+    ])
+    fun viewOnlyUserCannotSplitTheValidTimeOfARecord(query: String) {
+        createDatabase()
+        val keycloak = Mockito.mock(OAuth2Auth::class.java)
+        withStore { fixture ->
+            fixture.store.lookup("auth")!!.database.beginResourceSession("records").use { session ->
+                val before = witness(session)
+                assertRefused(query) { run(fixture, query, keycloak) }
+                assertTrue(session.nodeTrx.isEmpty, "A refused split must leave no write transaction open")
+                assertWitnessUnchanged(before, witness(session), query)
+            }
+        }
+        withStore(modify = true) { fixture ->
+            val refusal = assertThrows(QueryException::class.java) { run(fixture, query, keycloak) }
+            assertEquals("VTP0002", refusal.code.localName)
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(strings = [
         "sdb:commit(jn:doc('tenant-b/orders','records'))",
@@ -235,6 +258,40 @@ class QueryMutationAuthorizationTest {
                             writer.rollback()
                         }
                     }
+                }
+            }
+        }
+    }
+
+    /** The role comes first: an unreadable bound is not reported to a user who may not write. */
+    @ParameterizedTest
+    @ValueSource(strings = [
+        "xn:update-valid-time-portion(xn:doc('auth','resource1')/root/r,'soon',(),[])",
+        "xn:delete-valid-time-portion(xn:doc('auth','resource1')/root/r,'soon',())"
+    ])
+    fun viewOnlyUserCannotSplitTheValidTimeOfAnXmlRecord(query: String) {
+        BasicXmlDBStore.newBuilder().location(directory).build().use { it.create("auth", DocumentParser("<root><r/></root>")) }
+        withXmlStore("view") { run, store ->
+            store.lookup("auth")!!.database.beginResourceSession("resource1").use { session ->
+                assertRefused(query) { run(query) }
+                assertTrue(session.nodeTrx.isEmpty, "A refused split must leave no write transaction open")
+                assertEquals(1, session.mostRecentRevisionNumber)
+            }
+        }
+        withXmlStore("view", "modify") { run, _ ->
+            val refusal = assertThrows(QueryException::class.java) { run(query) }
+            assertEquals("VTP0002", refusal.code.localName)
+        }
+    }
+
+    private fun withXmlStore(vararg roles: String, block: ((String) -> Unit, XmlSessionDBStore) -> Unit) {
+        BasicXmlDBStore.newBuilder().location(directory).build().use { store ->
+            val guarded = XmlSessionDBStore(
+                Mockito.mock(RoutingContext::class.java), store, userWith(*roles), authorizations(), resultWindow = false
+            )
+            SirixQueryContext.createWithNodeStore(guarded).use { context ->
+                SirixCompileChain.createWithNodeStore(guarded).use { chain ->
+                    block({ query -> Query(chain, query).execute(context) }, guarded)
                 }
             }
         }

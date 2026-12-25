@@ -17,10 +17,11 @@ import io.sirix.query.function.xml.XMLFun;
 import java.util.Set;
 
 final class ReadOnlyQuery {
-  private static final Set<String> STORAGE_WRITES = Set.of("store", "load", "import", "create", "drop", "mkdir",
-      "drop-database", "drop-resource", "create-cas-index", "create-name-index", "create-path-index",
-      "create-valid-time-index", "drop-valid-time-index", "create-projection-index", "drop-projection-index",
-      "create-temporal-aggregate-index", "drop-temporal-aggregate-index");
+  private static final Set<String> STORAGE_WRITES =
+      Set.of("store", "load", "import", "create", "drop", "mkdir", "drop-database", "drop-resource", "create-cas-index",
+          "create-name-index", "create-path-index", "create-valid-time-index", "drop-valid-time-index",
+          "create-projection-index", "drop-projection-index", "create-temporal-aggregate-index",
+          "drop-temporal-aggregate-index", "update-valid-time-portion", "delete-valid-time-portion");
 
   private ReadOnlyQuery() {}
 

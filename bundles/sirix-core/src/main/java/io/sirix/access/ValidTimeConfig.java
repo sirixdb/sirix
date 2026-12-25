@@ -29,6 +29,7 @@
 package io.sirix.access;
 
 import java.util.Objects;
+import org.jspecify.annotations.Nullable;
 
 import static java.util.Objects.requireNonNull;
 
@@ -42,7 +43,8 @@ import static java.util.Objects.requireNonNull;
  *
  * <p>
  * This configuration specifies the JSON paths where valid time boundaries are stored, enabling
- * optimized bitemporal queries.
+ * optimized bitemporal queries. The paths of an XML resource are those of {@link XmlValidTimePath};
+ * the methods that normalize or split a path are for JSON paths only.
  * </p>
  *
  * @author Johannes Lichtenberger
@@ -60,6 +62,13 @@ public final class ValidTimeConfig {
   private final String validToPath;
 
   /**
+   * CONF-112: the two paths as an XML resource reads them, or {@code null} if they are no pair of
+   * CONF-112. Derived from the two strings above, never persisted, so that the readers of a bound
+   * parse no path per record.
+   */
+  private final @Nullable XmlValidTimePaths xmlValidTimePaths;
+
+  /**
    * Creates a new valid time configuration.
    *
    * @param validFromPath JSON path to the validFrom field (e.g., "$.validFrom" or "validFrom")
@@ -69,6 +78,8 @@ public final class ValidTimeConfig {
   public ValidTimeConfig(String validFromPath, String validToPath) {
     this.validFromPath = requireNonNull(validFromPath, "validFromPath must not be null");
     this.validToPath = requireNonNull(validToPath, "validToPath must not be null");
+    // A JSON resource and one created before CONF-112 may hold paths that are no XML pair.
+    this.xmlValidTimePaths = XmlValidTimePaths.parsedOrNull(this.validFromPath, this.validToPath);
   }
 
   /**
@@ -82,6 +93,21 @@ public final class ValidTimeConfig {
    */
   public static ValidTimeConfig withConventionalPaths() {
     return new ValidTimeConfig("_validFrom", "_validTo");
+  }
+
+  /**
+   * Creates a valid time configuration using the conventional paths of an XML resource: the
+   * attributes "_validFrom" and "_validTo" of the record element (CONF-112).
+   *
+   * <p>
+   * {@link #withConventionalPaths()} names JSON fields. In an XML resource those two paths select
+   * child elements, because a path without {@code @} does.
+   * </p>
+   *
+   * @return a new ValidTimeConfig using the conventional XML paths
+   */
+  public static ValidTimeConfig withConventionalXmlPaths() {
+    return new ValidTimeConfig("@_validFrom", "@_validTo");
   }
 
   /**
@@ -111,6 +137,16 @@ public final class ValidTimeConfig {
    */
   public String getValidToPath() {
     return validToPath;
+  }
+
+  /**
+   * The two paths as an XML resource reads them (CONF-112), parsed once when this configuration was
+   * built.
+   *
+   * @return the parsed pair, or {@code null} if the configured paths are no pair of CONF-112
+   */
+  public @Nullable XmlValidTimePaths getXmlValidTimePaths() {
+    return xmlValidTimePaths;
   }
 
   /**

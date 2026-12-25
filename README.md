@@ -570,8 +570,56 @@ jn:open-bitemporal('mydb','myresource',
 `V` is included and a record ending at `V` is excluded. `jn:valid-at` and the explicit two-argument
 valid-time index scan retain closed containment.
 
+To change or delete a JSON or XML record for a part of its valid time from Java, name the records and the
+range; what they say before and after it stays, as records of its own, all in one new revision:
+
+```java
+var march = ValidTimeRange.parse("2026-03-01T00:00:00Z", "2026-06-01T00:00:00Z");
+var patch = ValidTimeSplitPatch.forJson("[{\"op\": \"replace\", \"path\": \"/city\", \"value\": \"Munich\"}]");
+var result = ValidTimeSplit.update(wtx, nodeKeys, 0, nodeKeys.length, march, patch);
+wtx.commit();
+```
+
+It works the same way for the elements of an XML resource, with `ValidTimeSplitPatch.forXml` and paths
+like `city`, `address/city` or `@status`.
+
+The same in a query, which commits by itself and returns the pieces of every record:
+
+```xquery
+let $alice := for $r in jn:doc('mydb','myresource')[] where $r.id eq 'alice' return $r
+return jn:update-valid-time-portion($alice, '2026-03-01T00:00:00Z', '2026-06-01T00:00:00Z',
+                                    [{"op": "replace", "path": "/city", "value": "Munich"}])
+```
+
+`jn:delete-valid-time-portion($records, $from, $to)` removes the records for that time; `()` leaves an
+end open. Name all records in one call: a second split of the same resource in one query is refused.
+For the elements of an XML resource the functions are `xn:update-valid-time-portion` and
+`xn:delete-valid-time-portion`.
+
+At the instant where two pieces of a record meet, `valid-at` returns both and `open-bitemporal` only the
+later one. The [specification](spec/VTP-valid-time-split.md) has the table of all cases.
+
 For lazy key slices, strict endpoint predicates, and obsolete-index handling, see
 [Valid-time key slices](docs/VALID_TIME_KEY_SLICES.md).
+
+XML resources have the same two reads. A record is an element child of the document element, and
+its bounds are attributes (`@validFrom`) or direct child elements (`validFrom`, without `@`):
+
+```xquery
+xn:store('mydb', 'prices',
+    <prices><price validFrom="2026-01-01T00:00:00Z" validTo="2026-07-01T00:00:00Z">95</price></prices>,
+    {'validFromPath': '@validFrom', 'validToPath': '@validTo'})
+
+xn:valid-at('mydb', 'prices', xs:dateTime('2026-02-01T00:00:00Z'))
+xn:open-bitemporal('mydb', 'prices',
+    xs:dateTime('2030-01-01T00:00:00Z'),   (: transaction time :)
+    xs:dateTime('2026-02-01T00:00:00Z'))   (: valid time :)
+```
+
+A path without `@` names a child element, so a JSON configuration moved over unchanged does not
+find attributes. XML has no valid-time index yet: both functions scan the records of the revision
+([CONF-112](spec/CONF-configuration.md#conf-112--valid-time-paths-of-an-xml-resource),
+[QRY-910](spec/QRY-query-execution.md#qry-910--xml-temporal-functions)).
 
 Revision metadata (`sdb:revision`, `sdb:timestamp`, `sdb:item-history`, author tracking,
 commit messages) and optional per-node subtree hashes (`sdb:hash` — change detection)

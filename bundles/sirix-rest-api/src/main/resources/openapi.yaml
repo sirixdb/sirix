@@ -84,7 +84,8 @@ info:
     existence preconditions map to 412; a missing precondition on a resource
     that requires one maps to 428;
     missing/invalid tokens to 401; missing roles to 403; unknown
-    databases/resources/nodes to 404; stale revert heads to 409 and pruned revert targets to 410; everything unexpected to 500.
+    databases/resources/nodes to 404; stale revert heads to 409 and pruned revert targets to 410;
+    a valid-time split that a record or the resource does not allow to 422; everything unexpected to 500.
 
     ## Cross-origin requests
     A response to an admitted cross-origin request (`cors.allowedOriginPattern`)
@@ -1109,6 +1110,107 @@ paths:
         '428': { $ref: '#/components/responses/PreconditionRequired' }
         '500': { $ref: '#/components/responses/ServerError' }
 
+  /{database}/{resource}/valid-time/split:
+    parameters:
+      - $ref: '#/components/parameters/database'
+      - $ref: '#/components/parameters/resource'
+    post:
+      tags: [resource]
+      summary: Change or delete records for a part of their valid time
+      operationId: splitValidTime
+      parameters:
+        - name: If-Match
+          in: header
+          description: "The conditional-write token from a previous `ETag`, checked for every named record. Optional unless the resource requires preconditions. Same forms as on update."
+          schema: { type: string }
+      description: |
+        An `update` requires modify or {database}-modify, a `delete` requires
+        delete or {database}-delete. Applies to JSON resources that were
+        created with valid-time paths. Every named record whose valid time
+        overlaps the half-open range [`from`, `to`) is split at the ends of the
+        range: what it says before and after stays, as records of their own,
+        and what it says during the range is changed by `patch` or removed. An
+        updated record keeps its node key. All records change in one new
+        revision or none does. If no record overlaps the range, no revision is
+        created and `committed` is false.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [operation, nodeKeys, from, to]
+              properties:
+                operation:
+                  type: string
+                  enum: [update, delete]
+                nodeKeys:
+                  type: array
+                  minItems: 1
+                  items: { type: integer, format: int64 }
+                  description: The node keys of the records, each an object in an array.
+                from:
+                  type: [string, 'null']
+                  description: Start of the range, an ISO 8601 instant with an offset and at most microseconds; `null` for no start.
+                to:
+                  type: [string, 'null']
+                  description: End of the range, which is not part of it; `null` for no end.
+                patch:
+                  type: array
+                  minItems: 1
+                  description: Required for an update, refused for a delete. Applied in order to every split record.
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [op, path]
+                    properties:
+                      op: { type: string, enum: [test, replace, add, remove] }
+                      path:
+                        type: string
+                        description: JSON Pointer through members of objects; it cannot name a bound of the valid time.
+                      value: { description: "Any JSON value; required by all operations but remove." }
+                commitMessage:
+                  type: [string, 'null']
+                  description: Optional commit message recorded with the authenticated author.
+            example:
+              operation: update
+              nodeKeys: [2, 9]
+              from: '2026-03-01T00:00:00Z'
+              to: '2026-06-01T00:00:00Z'
+              patch: [{ op: replace, path: /city, value: Munich }]
+              commitMessage: late report of a move
+      responses:
+        '200':
+          description: Which record became which pieces. `ETag` is the token of the current head.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ValidTimeSplit' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: VTP0008, the writer holds changes that are not committed; nothing was changed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422':
+          description: |
+            A record cannot be split, and nothing was changed. The message starts with the code:
+            VTP0003 a stored bound is invalid or both are open, VTP0004 a node is no record in an
+            array or contains another one, VTP0005 the resource has no valid-time paths, VTP0007 the
+            patch does not apply to a record.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '428': { $ref: '#/components/responses/PreconditionRequired' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
   /{database}/{resource}/history:
     parameters:
       - $ref: '#/components/parameters/database'
@@ -1595,6 +1697,49 @@ components:
           schema: { $ref: '#/components/schemas/Error' }
 
   schemas:
+    ValidTimeRange:
+      type: object
+      additionalProperties: false
+      required: [from, to]
+      description: A half-open range in canonical UTC text; `null` is an open end.
+      properties:
+        from: { type: [string, 'null'] }
+        to: { type: [string, 'null'] }
+    ValidTimeSplit:
+      type: object
+      additionalProperties: false
+      required: [operation, baseRevision, revision, committed, selected, affected, created, deleted, records]
+      properties:
+        operation: { type: string, enum: [update, delete] }
+        baseRevision: { type: integer, format: int32 }
+        revision: { type: integer, format: int32 }
+        committed: { type: boolean }
+        selected: { type: integer, format: int32 }
+        affected: { type: integer, format: int32 }
+        created: { type: integer, format: int32 }
+        deleted: { type: integer, format: int32 }
+        records:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [nodeKey, from, to, portion, pieces]
+            properties:
+              nodeKey: { type: integer, format: int64 }
+              from: { type: [string, 'null'] }
+              to: { type: [string, 'null'] }
+              portion: { $ref: '#/components/schemas/ValidTimeRange' }
+              pieces:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  required: [role, nodeKey, from, to]
+                  properties:
+                    role: { type: string, enum: [leading, changed, trailing] }
+                    nodeKey: { type: integer, format: int64 }
+                    from: { type: [string, 'null'] }
+                    to: { type: [string, 'null'] }
     Error:
       type: object
       description: Uniform error envelope produced by the failure handler.

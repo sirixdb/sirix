@@ -2,9 +2,10 @@
 
 Spec target: **1.0.0**. Chapter status: **Approved on 23 December 2026**. Code baseline:
 `0f01d501e` (25 December 2026). [Conventions](CONV-conventions.md) define requirement status,
-evidence and conformance. Implemented so far: the interval planner, the range type, the strict reading
-and canonical writing of bounds, and the error codes. No surface performs a split yet. A test named
-under **Planned** does not exist.
+evidence and conformance. Implemented so far: the Java service and the query functions for JSON and
+XML records, and the REST route for JSON records. The route for XML records is missing, and so is the
+VALIDTIME index of XML. A test named under **Planned** does
+not exist.
 
 ## Scope
 
@@ -52,26 +53,27 @@ One interval planner and one batch service serve both. Only this adapter differs
 | | JSON | XML |
 |---|---|---|
 | Record | object whose parent is an array, at any depth | element whose parent is an element |
-| Bounds | direct members, by the configured names | one attribute each (recommended), or one text-only child element each (the path rules arrive with XML valid time) |
+| Bounds | direct members, by the configured names | one attribute each (recommended), or one text-only child element each ([CONF-112](CONF-configuration.md#conf-112--valid-time-paths-of-an-xml-resource)) |
 | Place of the pieces | the array slot of the original | the sibling position of the original |
 | Finite bound on a piece that had none | replaces a stored null in place; an absent member is appended last | attribute added, or child element appended last |
 | Content | members, any nesting | attributes, namespaces, text, comments, processing instructions, child elements |
 
 Attributes are recommended for XML because a name can occur only once on an element, an attribute has
 no order and no surrounding white space, and adding one cannot disturb mixed content. The VALIDTIME
-index of XML also covers attribute bounds only.
+index of XML ([VER-403](VER-versioning-bitemporal.md#ver-403--xml-valid-time-index), not implemented
+yet) also covers attribute bounds only.
 
 ## Requirements
 
 ### VTP-101 — Which records can be split
 
 - **Level:** MUST
-- **Status:** proposed
+- **Status:** partial
 - **Since:** 1.0
-- **Code:** new batch service; [ValidTimeConfig.java](../bundles/sirix-core/src/main/java/io/sirix/access/ValidTimeConfig.java)
-- **Verified by:** No existing test mapped. **Planned:** JsonValidTimeSplitTest; XmlValidTimeSplitTest.
-- **Evidence class:** doc-only (unverified)
-- **Gap/note:** Two selected records of which one contains the other have no defined common result, so the batch is refused.
+- **Code:** [ValidTimeRecords.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeRecords.java):`requireRecords`; [JsonValidTimeRecords.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/JsonValidTimeRecords.java); [XmlValidTimeRecords.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/XmlValidTimeRecords.java); [ValidTimeConfig.java](../bundles/sirix-core/src/main/java/io/sirix/access/ValidTimeConfig.java)
+- **Verified by:** [JsonValidTimeSplitTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/JsonValidTimeSplitTest.java); [XmlValidTimeSplitTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/XmlValidTimeSplitTest.java)
+- **Evidence class:** code+test (local execution); decided target has unverified implementation gaps
+- **Gap/note:** Two selected records of which one contains the other have no defined common result, so the batch is refused; the containing record is the one at fault. A resource whose valid-time path is not a direct field is refused with `VTP0005`, as one without paths. The Java service refuses a node key that does not exist as an illegal argument, which is no split error. The reads of XML take the element children of the document element as records ([VER-402](VER-versioning-bitemporal.md#ver-402--xml-valid-time-records)); the split takes an element at any depth below it.
 
 All records of one call MUST be stored records of one resource. The resource MUST have valid-time
 paths, and each path MUST name a direct field of the record. A JSON record MUST be an object in an
@@ -85,9 +87,9 @@ the portion would touch no record.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [ValidTimeRange.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeRange.java); [ValidTimeBounds.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeBounds.java):`parse`
-- **Verified by:** [ValidTimeRangeTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/ValidTimeRangeTest.java); [ValidTimeBoundsTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/ValidTimeBoundsTest.java); [ValidTimeBoundsProperty.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/ValidTimeBoundsProperty.java). **Planned:** ValidTimeSplitFunctionsTest; RestValidTimeSplitTest.
+- **Verified by:** [ValidTimeRangeTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/ValidTimeRangeTest.java); [ValidTimeBoundsTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/ValidTimeBoundsTest.java); [ValidTimeBoundsProperty.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/ValidTimeBoundsProperty.java); [ValidTimeSplitFunctionsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/temporal/ValidTimeSplitFunctionsTest.java) (the text of the portion); [RestValidTimeSplitTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestValidTimeSplitTest.kt)
 - **Evidence class:** code+test (local execution); decided target has unverified implementation gaps
-- **Gap/note:** The VALIDTIME index stores milliseconds. It can select candidates but never supplies a bound of a piece. The accepted text is the extended format with seconds and `Z` or `±hh:mm`, which the existing reads parse to the same instant; `24:00:00` is the end of its day, and the offset `-00:00` is refused because ISO 8601 excludes it. The query and REST forms of the portion are missing.
+- **Gap/note:** The VALIDTIME index stores milliseconds. It can select candidates but never supplies a bound of a piece. The accepted text is the extended format with seconds and `Z` or `±hh:mm`, which the existing reads parse to the same instant; `24:00:00` is the end of its day, and the offset `-00:00` is refused because ISO 8601 excludes it.
 
 The portion MUST be `[p,q)` with `p < q`. The caller MUST state both ends; an end that is explicitly
 empty (`()` in a query, `null` in REST, the unbounded factory in Java) is unbounded. Both may be
@@ -102,10 +104,10 @@ without time, a leap second and nanoseconds, MUST be refused and MUST NOT be rou
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [StoredValidity.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/StoredValidity.java); [ValidTimeBounds.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeBounds.java):`format`; [ValidTimeIntervalIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/interval/ValidTimeIntervalIndexWriter.java):`parseInstant`
-- **Verified by:** [StoredValidityTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/StoredValidityTest.java); [ValidTimeBoundsTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/ValidTimeBoundsTest.java); [ValidTimeBoundsProperty.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/ValidTimeBoundsProperty.java). **Planned:** JsonValidTimeSplitTest; XmlValidTimeSplitTest; ValidTimeSplitAtomicityTest.
+- **Code:** [JsonValidTimeRecords.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/JsonValidTimeRecords.java):`read`; [XmlValidTimeRecords.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/XmlValidTimeRecords.java):`read`, `requireWritable`; [StoredValidity.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/StoredValidity.java); [ValidTimeBounds.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeBounds.java):`format`; [ValidTimeIntervalIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/interval/ValidTimeIntervalIndexWriter.java):`parseInstant`
+- **Verified by:** [StoredValidityTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/StoredValidityTest.java); [ValidTimeBoundsTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/ValidTimeBoundsTest.java); [ValidTimeBoundsProperty.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/ValidTimeBoundsProperty.java); [JsonValidTimeSplitTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/JsonValidTimeSplitTest.java); [XmlValidTimeSplitTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/XmlValidTimeSplitTest.java)
 - **Evidence class:** code+test (local execution); decided target has unverified implementation gaps
-- **Gap/note:** Reads treat an absent, a null and an unparseable bound as unbounded. The split agrees on the first two, because a null is explicit and a common way to store an open end. It refuses the third: a write that accepted it would turn a typing error into a fact. Implemented: the check of the two bounds as text and the text of a new edge. Missing: everything that needs a stored record, which is a bound that is not a string, occurs twice or has content of its own, and the stored form of an edge that does not move.
+- **Gap/note:** Reads treat an absent, a null and an unparseable bound as unbounded. The split agrees on the first two, because a null is explicit and a common way to store an open end. It refuses the third: a write that accepted it would turn a typing error into a fact. Reads of XML take an empty bound as unbounded; the split refuses it.
 
 Every selected record MUST have at least one finite bound, and its finite bounds MUST satisfy
 VTP-102 and `start < end`. A bound that is absent, or in JSON a stored null, is unbounded. The following
@@ -115,19 +117,26 @@ null: an empty attribute or an empty bound element is unparseable and MUST be re
 stored by leaving the bound out. These rules apply to every selected record, affected or not. Records
 that were not selected MUST NOT be read for this check.
 
+An XML bound element holds one text and nothing else, so one with a comment or a processing instruction
+is refused too; a namespace declaration on it is allowed. If the split has to give an XML record a bound
+that it does not have, and no prefix for the namespace of that bound is in scope by the rule of VTP-203,
+the record is refused with `VTP0003` before the first change, because the bound could not be written
+without a new declaration.
+
 An edge that the split introduces MUST be written in UTC as `YYYY-MM-DDThh:mm:ss[.f]Z`, where the
 fraction is present only when it is not zero and has no trailing zeros. An edge that the split does
 not move MUST keep its stored form: text stays as written, null stays null, absent stays absent. A new
+edge of an XML bound that exists changes the attribute's value or the element's text in place. A new
 finite edge MUST replace a stored null in place, so that the member keeps its position.
 
 ### VTP-104 — The selection is fixed before the first change
 
 - **Level:** MUST
-- **Status:** proposed
+- **Status:** partial
 - **Since:** 1.0
-- **Code:** new batch service
-- **Verified by:** No existing test mapped. **Planned:** ValidTimeSplitOracleProperty; ValidTimeSplitFunctionsTest.
-- **Evidence class:** doc-only (unverified)
+- **Code:** [ValidTimeSplit.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeSplit.java):`selection`
+- **Verified by:** [ValidTimeSplitOracleProperty.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/ValidTimeSplitOracleProperty.java); [JsonValidTimeSplitTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/JsonValidTimeSplitTest.java); [ValidTimeSplitFunctionsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/temporal/ValidTimeSplitFunctionsTest.java); [XmlValidTimeSplitFunctionsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/temporal/XmlValidTimeSplitFunctionsTest.java).
+- **Evidence class:** code+test (local execution); decided target has unverified implementation gaps
 - **Gap/note:** Records with equal content or equal business keys are separate records.
 
 The selected records MUST be complete before the first change. A record named twice MUST be processed
@@ -140,9 +149,9 @@ on the order in which the records are named.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [ValidTimeSplitPlanner.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeSplitPlanner.java):`plan`
-- **Verified by:** [ValidTimeSplitPlannerTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/ValidTimeSplitPlannerTest.java); [ValidTimeSplitOracleProperty.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/ValidTimeSplitOracleProperty.java) (ranges, not yet stored records). **Planned:** ValidTimeSplitOracleProperty over JSON and XML records.
+- **Verified by:** [ValidTimeSplitPlannerTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/ValidTimeSplitPlannerTest.java); [ValidTimeSplitOracleProperty.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/ValidTimeSplitOracleProperty.java) (ranges, JSON and XML records); [JsonValidTimeSplitTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/JsonValidTimeSplitTest.java); [XmlValidTimeSplitTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/XmlValidTimeSplitTest.java)
 - **Evidence class:** code+test (local execution); decided target has unverified implementation gaps
-- **Gap/note:** The planner is a pure function of four optional instants. It is the only place that compares them. It names the pieces; the batch service that creates them is missing.
+- **Gap/note:** The planner is a pure function of four optional instants. It is the only place that compares them. It names the pieces; the batch service creates them.
 
 A record valid in `[a,b)` MUST become exactly the pieces of this table, which is complete. O is the
 original content, U the patched content.
@@ -164,12 +173,12 @@ split even if the patch leaves the content equal.
 ### VTP-202 — Boundaries in existing reads
 
 - **Level:** MUST
-- **Status:** proposed
+- **Status:** partial
 - **Since:** 1.0
-- **Code:** [ValidAt.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/temporal/ValidAt.java); [OpenBitemporal.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/temporal/OpenBitemporal.java)
-- **Verified by:** No existing test mapped. **Planned:** ValidTimeSplitIndexDifferentialProperty; ValidTimeSplitFunctionsTest.
-- **Evidence class:** doc-only (unverified)
-- **Gap/note:** `valid-at` includes the end of a period, so at the instant of a split it returns both neighbours. User documentation has to say this and point to `open-bitemporal`.
+- **Code:** [ValidAt.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/temporal/ValidAt.java); [OpenBitemporal.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/temporal/OpenBitemporal.java); [ValidAt.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/temporal/ValidAt.java) and [OpenBitemporal.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/temporal/OpenBitemporal.java) (`xn:`)
+- **Verified by:** [ValidTimeSplitIndexDifferentialProperty.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/ValidTimeSplitIndexDifferentialProperty.java) (the closed and the half-open lookup of the valid-time index); [ValidTimeSplitFunctionsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/temporal/ValidTimeSplitFunctionsTest.java); [XmlValidTimeSplitFunctionsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/temporal/XmlValidTimeSplitFunctionsTest.java).
+- **Evidence class:** code+test (local execution); decided target has unverified implementation gaps
+- **Gap/note:** `valid-at` includes the end of a period, so at the instant of a split it returns both neighbours. User documentation has to say this and point to `open-bitemporal`. Missing: the lookup of the VALIDTIME index of XML, which does not exist; the `xn:` reads scan the records.
 
 The split MUST NOT change what `valid-at` or `open-bitemporal` mean. At an instant where two pieces of
 one record meet, `open-bitemporal` MUST return only the later piece and `valid-at` MUST return both.
@@ -177,11 +186,11 @@ one record meet, `open-bitemporal` MUST return only the later piece and `valid-a
 ### VTP-203 — The patch
 
 - **Level:** MUST
-- **Status:** proposed
+- **Status:** partial
 - **Since:** 1.0
-- **Code:** new compiled patch
-- **Verified by:** No existing test mapped. **Planned:** ValidTimeSplitPatchTest.
-- **Evidence class:** doc-only (unverified)
+- **Code:** [ValidTimeSplitPatch.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeSplitPatch.java):`forJson`, `forXml`, `refuseBounds`, `applyTo`; [JsonPatchOperation.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/JsonPatchOperation.java); [JsonPatchValue.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/JsonPatchValue.java); [XmlPatchOperation.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/XmlPatchOperation.java); [XmlNames.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/XmlNames.java)
+- **Verified by:** [ValidTimeSplitPatchTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/ValidTimeSplitPatchTest.java) (JSON); [ValidTimeSplitPatchProperty.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/ValidTimeSplitPatchProperty.java) (JSON); [XmlValidTimeSplitPatchTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/XmlValidTimeSplitPatchTest.java); [XmlValidTimeSplitPatchProperty.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/XmlValidTimeSplitPatchProperty.java)
+- **Evidence class:** code+test (local execution); decided target has unverified implementation gaps
 - **Gap/note:** The member names are those of RFC 6902, but this is not JSON Patch: array elements, `move` and `copy` are absent. New operations can be added later.
 
 A patch MUST be a non-empty array of operations `{"op", "path", "value"}`, applied in order to the
@@ -207,15 +216,48 @@ An unknown operation or member, a bad path, the empty path, and a path that name
 ancestor of one MUST be refused, even when no record is affected. An operation that does not apply to
 an affected record, or a failed `test`, MUST fail the whole call.
 
+For JSON this means in detail:
+
+- A patch text that is not one JSON array, or that gives a member name twice in one object, inside a
+  `value` too, is malformed. So is a path that is not a JSON Pointer (RFC 6901).
+- A path that leads through a bound names it. A bound is never an object, so no such path could apply.
+- An operation does not apply if a member that its path names is absent, except the last one of `add`;
+  if the stored object has that name more than once; or if a step leads into something that is not an
+  object.
+- `replace`, and `add` of an existing member, write nothing if the member already has the value with
+  the same JSON text. Otherwise they keep the member's place among its siblings. A member that `add`
+  creates is the last one.
+
+For XML this means in detail:
+
+- What is malformed for JSON is malformed here, except that a path has no `~` escapes. So are a `value`
+  that is not a string or has a character that XML 1.0 cannot hold, a step with a prefix, an attribute
+  that is not the last step, and an attribute named `xmlns` or anything in the namespace
+  `http://www.w3.org/2000/xmlns/`: a namespace declaration is no attribute.
+- Names are compared by namespace URI and local name, never by prefix. A path that leads through a bound
+  element names it.
+- A text-only element has at most one text as its only child; one without children has the empty string
+  as its value. Its attributes do not matter and stay.
+- An operation does not apply if a step selects no node, except the last one of `add`; if a step selects
+  more than one; or if the element to test or set has any other child than one text.
+- `replace`, and `add` of an existing node, write nothing if the node already has the value. Otherwise
+  the attribute, or the element and its text, keep their node keys and their place. An element that is
+  set to the empty string has no text.
+- A new attribute or element gets the prefix of the nearest declaration of its namespace that is in
+  scope. An element in no namespace can only be added where no default namespace is in scope. Nothing
+  is declared for a new name; without a prefix the operation does not apply.
+- Removing an element between two texts joins the second text to the first one, as every element removal
+  does.
+
 ### VTP-204 — Copies are exact
 
 - **Level:** MUST
-- **Status:** proposed
+- **Status:** partial
 - **Since:** 1.0
 - **Code:** [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`copySubtreeAsLeftSibling`; [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java):`copySubtreeAsLeftSibling`
-- **Verified by:** No existing test mapped. **Planned:** XmlValidTimeSplitTest; JsonValidTimeSplitTest.
-- **Evidence class:** doc-only (unverified)
-- **Gap/note:** The XML copy this needs exists: [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact) requires and tests that a copied subtree equals its source node by node. No split uses it yet.
+- **Verified by:** [JsonValidTimeSplitTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/JsonValidTimeSplitTest.java); [XmlValidTimeSplitTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/XmlValidTimeSplitTest.java)
+- **Evidence class:** code+test (local execution); decided target has unverified implementation gaps
+- **Gap/note:** The XML copy this needs exists: [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact) requires and tests that a copied subtree equals its source node by node.
 
 A leading or trailing piece MUST equal the original record in everything except its bounds: names,
 values, value types, number text as stored, member and attribute order, expanded names and in-scope
@@ -226,11 +268,11 @@ and MUST NOT be changed or refused.
 ### VTP-301 — Identity after an update
 
 - **Level:** MUST
-- **Status:** proposed
+- **Status:** partial
 - **Since:** 1.0
-- **Code:** new batch service
-- **Verified by:** No existing test mapped. **Planned:** JsonValidTimeSplitTest; XmlValidTimeSplitTest; ValidTimeSplitOracleProperty.
-- **Evidence class:** doc-only (unverified)
+- **Code:** [ValidTimeSplit.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeSplit.java):`update`
+- **Verified by:** [JsonValidTimeSplitTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/JsonValidTimeSplitTest.java); [ValidTimeSplitOracleProperty.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/ValidTimeSplitOracleProperty.java); [XmlValidTimeSplitTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/XmlValidTimeSplitTest.java)
+- **Evidence class:** code+test (local execution); decided target has unverified implementation gaps
 - **Gap/note:** A value replaced by one of another JSON type gets a new node, as in every other update ([JAPI-301](JAPI-java-api.md)). This includes a null bound that becomes a finite one.
 
 The changed piece MUST keep the node key of the original record and of every descendant, except those
@@ -241,11 +283,11 @@ trailing.
 ### VTP-302 — Identity after a delete
 
 - **Level:** MUST
-- **Status:** proposed
+- **Status:** partial
 - **Since:** 1.0
-- **Code:** new batch service
-- **Verified by:** No existing test mapped. **Planned:** JsonValidTimeSplitTest; XmlValidTimeSplitTest; ValidTimeSplitOracleProperty.
-- **Evidence class:** doc-only (unverified)
+- **Code:** [ValidTimeSplit.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeSplit.java):`delete`
+- **Verified by:** [JsonValidTimeSplitTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/JsonValidTimeSplitTest.java); [ValidTimeSplitOracleProperty.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/ValidTimeSplitOracleProperty.java); [XmlValidTimeSplitTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/XmlValidTimeSplitTest.java)
+- **Evidence class:** code+test (local execution); decided target has unverified implementation gaps
 - **Gap/note:** Removing an XML element between two texts joins the texts, as every element removal does.
 
 An affected delete MUST end the original record: its node key does not exist in the new revision and
@@ -255,12 +297,12 @@ place of the original in the order leading, trailing. If nothing remains, nothin
 ### VTP-304 — History and diff stay what they are
 
 - **Level:** MUST
-- **Status:** proposed
+- **Status:** partial
 - **Since:** 1.0
 - **Code:** [BasicJsonDiff.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/BasicJsonDiff.java); [Diff.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/diff/Diff.java)
-- **Verified by:** No existing test mapped. **Planned:** ValidTimeSplitDiffTest.
-- **Evidence class:** doc-only (unverified)
-- **Gap/note:** [QRY-901](QRY-query-execution.md#qry-901--an-xndiff-script-applied-to-the-first-revision-yields-the-second) requires and tests for every edit that the script names only nodes of the old revision and yields the new one. No split is tested yet.
+- **Verified by:** [ValidTimeSplitDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/ValidTimeSplitDiffTest.java) (JSON); [XmlDiffValidTimeSplitTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/diff/XmlDiffValidTimeSplitTest.java) (XML diff); [XmlValidTimeSplitTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/XmlValidTimeSplitTest.java) (XML history)
+- **Evidence class:** code+test (local execution); decided target has unverified implementation gaps
+- **Gap/note:** [QRY-901](QRY-query-execution.md#qry-901--an-xndiff-script-applied-to-the-first-revision-yields-the-second) requires and tests for every edit that the script names only nodes of the old revision and yields the new one. The setting `storeNodeHistory` has no effect on an XML resource, for any write; the history of an XML node is found by looking for its key in each revision.
 
 Node history MUST follow node keys: the history of the changed piece continues the original's, and a
 new piece starts in the revision of the split. A diff MUST describe the split as the ordinary inserts,
@@ -270,12 +312,12 @@ updates, deletes or replacements it consists of, in the existing format. For XML
 ### VTP-305 — The response maps originals to pieces
 
 - **Level:** MUST
-- **Status:** proposed
+- **Status:** partial
 - **Since:** 1.0
-- **Code:** new result type
-- **Verified by:** No existing test mapped. **Planned:** JsonValidTimeSplitTest; XmlValidTimeSplitTest; ValidTimeSplitFunctionsTest; RestValidTimeSplitTest.
-- **Evidence class:** doc-only (unverified)
-- **Gap/note:** The mapping is returned once and not stored. A caller that needs it later keeps it.
+- **Code:** [ValidTimeSplitResult.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeSplitResult.java):`toJson`
+- **Verified by:** [JsonValidTimeSplitTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/JsonValidTimeSplitTest.java); [ValidTimeSplitFunctionsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/temporal/ValidTimeSplitFunctionsTest.java); [XmlValidTimeSplitFunctionsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/temporal/XmlValidTimeSplitFunctionsTest.java); [RestValidTimeSplitTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestValidTimeSplitTest.kt). [XmlValidTimeSplitTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/XmlValidTimeSplitTest.java).
+- **Evidence class:** code+test (local execution); decided target has unverified implementation gaps
+- **Gap/note:** The mapping is returned once and not stored. A caller that needs it later keeps it. Its ranges are canonical UTC text, also for a bound that is stored with another offset. `committed` is false in Java, where the caller commits; `asCommitted` gives the result to pass on after that. The surfaces other than Java are missing for XML records.
 
 Every successful call MUST return, in the same form on every surface:
 
@@ -301,12 +343,12 @@ records. If nothing was affected, `revision` equals `baseRevision` and `committe
 ### VTP-401 — One call, one revision
 
 - **Level:** MUST
-- **Status:** proposed
+- **Status:** partial
 - **Since:** 1.0
-- **Code:** [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`beginAtomicOperation`
-- **Verified by:** No existing test mapped. **Planned:** ValidTimeSplitAtomicityTest.
-- **Evidence class:** doc-only (unverified)
-- **Gap/note:** Applies [TXN-309](TXN-transactions-durability.md#txn-309--compound-mutation-boundary) to a batch. The guard exists for XML and in the shared base class, but not in the JSON interface.
+- **Code:** [ValidTimeSplit.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeSplit.java); [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`beginAtomicOperation`, `hasPendingChanges`
+- **Verified by:** [ValidTimeSplitAtomicityTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/ValidTimeSplitAtomicityTest.java); [XmlValidTimeSplitAtomicityTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/XmlValidTimeSplitAtomicityTest.java)
+- **Evidence class:** code+test (local execution); decided target has unverified implementation gaps
+- **Gap/note:** Applies [TXN-309](TXN-transactions-durability.md#txn-309--compound-mutation-boundary) to a batch. An index that was created or dropped and not committed is a pending change, as is a revert.
 
 All records of a call MUST become visible together, in exactly one new revision, with every index that
 describes them. If no record is affected, no revision is created. No automatic or timed commit may
@@ -316,12 +358,12 @@ second split on the same writer before a commit MUST be refused too.
 ### VTP-402 — Concurrent changes
 
 - **Level:** MUST
-- **Status:** proposed
+- **Status:** partial
 - **Since:** 1.0
 - **Code:** [NodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeTrx.java):`checkPrecondition`; [ConditionalWrite.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/ConditionalWrite.kt):`checkWritePrecondition`; [JsonDBItem.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBItem.java)
-- **Verified by:** No existing test mapped. **Planned:** ValidTimeSplitAtomicityTest; ValidTimeSplitFunctionsTest; RestValidTimeSplitTest.
-- **Evidence class:** doc-only (unverified)
-- **Gap/note:** The check exists, and REST calls it for its node updates and deletes. The query functions do not call it yet. Ordinary query updates on an item from an older revision revert the resource to that revision first; the split must not use that path.
+- **Verified by:** [ValidTimeSplitAtomicityTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/ValidTimeSplitAtomicityTest.java) and [XmlValidTimeSplitAtomicityTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/XmlValidTimeSplitAtomicityTest.java) (a Java caller); [ValidTimeSplitFunctionsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/temporal/ValidTimeSplitFunctionsTest.java); [XmlValidTimeSplitFunctionsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/temporal/XmlValidTimeSplitFunctionsTest.java); [RestValidTimeSplitTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestValidTimeSplitTest.kt)
+- **Evidence class:** code+test (local execution); decided target has unverified implementation gaps
+- **Gap/note:** The split route runs the check for every named record. A Java caller runs it before the call. A split relinks the direct neighbours of its records, and the check counts a relinked record as changed ([VER-206](VER-versioning-bitemporal.md#ver-206--last-modified-revision-stamping)). The query functions run it for every item with the revision the item was read in; over REST a stale item is a 412 with the current token ([REST-211](REST-api.md#rest-211--conditional-write-failure-response)). Ordinary query updates on an item from an older revision revert the resource to that revision first; the split must not use that path.
 
 The split MUST use the conditional check of
 [TXN-311](TXN-transactions-durability.md#txn-311--conditional-write-preconditions) and
@@ -335,11 +377,11 @@ call. The split MUST NOT revert the resource and MUST NOT select again on a newe
 ### VTP-403 — Failures
 
 - **Level:** MUST
-- **Status:** proposed
+- **Status:** partial
 - **Since:** 1.0
-- **Code:** [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`markRollbackOnly`
-- **Verified by:** No existing test mapped. **Planned:** ValidTimeSplitAtomicityTest; ValidTimeSplitCrashConformance.
-- **Evidence class:** doc-only (unverified)
+- **Code:** [ValidTimeSplit.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeSplit.java):`changeAll`; [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`markRollbackOnly`
+- **Verified by:** [ValidTimeSplitAtomicityTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/ValidTimeSplitAtomicityTest.java); [XmlValidTimeSplitAtomicityTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/XmlValidTimeSplitAtomicityTest.java); [ValidTimeSplitCrashConformance.java](../bundles/sirix-core/src/test/java/io/sirix/crash/ValidTimeSplitCrashConformance.java).
+- **Evidence class:** code+test (local execution); decided target has unverified implementation gaps
 - **Gap/note:** A commit whose durability is unknown follows [TXN-705](TXN-transactions-durability.md#txn-705--unknown-durability-outcome-and-no-fsync-retry).
 
 The selection, the bounds, the precondition and the form of the patch MUST be checked for all records
@@ -351,12 +393,12 @@ or the complete revision after it.
 ### VTP-501 — Indexes
 
 - **Level:** MUST
-- **Status:** proposed
+- **Status:** partial
 - **Since:** 1.0
 - **Code:** [JsonIndexController.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonIndexController.java); [XmlIndexController.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlIndexController.java)
-- **Verified by:** No existing test mapped. **Planned:** ValidTimeSplitIndexDifferentialProperty.
-- **Evidence class:** doc-only (unverified)
-- **Gap/note:** The split uses ordinary inserts, updates and removals, so the existing listeners maintain the indexes.
+- **Verified by:** [ValidTimeSplitIndexDifferentialProperty.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/ValidTimeSplitIndexDifferentialProperty.java); [XmlValidTimeSplitIndexDifferentialProperty.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/XmlValidTimeSplitIndexDifferentialProperty.java) (NAME, PATH and CAS). **Planned:** XmlValidTimeSplitIndexDifferentialProperty over the VALIDTIME index of XML.
+- **Evidence class:** code+test (local execution); decided target has unverified implementation gaps
+- **Gap/note:** The split uses ordinary inserts, updates and removals, so the existing listeners maintain the indexes. Missing: the VALIDTIME index of XML ([VER-403](VER-versioning-bitemporal.md#ver-403--xml-valid-time-index)) does not exist; until then no split of an XML record has one to maintain.
 
 After a split, every index of the resource MUST give the same answer as a scan, at the new revision and
 at every older one. A split MUST work without any index and MUST NOT create one.
@@ -366,10 +408,10 @@ at every older one. A split MUST work without any index and MUST NOT create one.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** new batch service; [ValidTimeSplitPlanner.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeSplitPlanner.java):`plan`
-- **Verified by:** [ValidTimeSplitAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/ValidTimeSplitAllocationBudgetTest.java) (classifying a record allocates nothing). **Planned:** ValidTimeSplitWorkBudgetTest.
+- **Code:** [ValidTimeSplit.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeSplit.java); [ValidTimeSplitPlanner.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeSplitPlanner.java):`plan`
+- **Verified by:** [ValidTimeSplitAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/ValidTimeSplitAllocationBudgetTest.java) (classifying a record allocates nothing); [ValidTimeSplitWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ValidTimeSplitWorkBudgetTest.java); [XmlValidTimeSplitWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/XmlValidTimeSplitWorkBudgetTest.java); [ValidTimeSplitAtomicityTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/ValidTimeSplitAtomicityTest.java) and [XmlValidTimeSplitAtomicityTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/XmlValidTimeSplitAtomicityTest.java) (a call that affects no record opens no reader).
 - **Evidence class:** code+test (local execution); decided target has unverified implementation gaps
-- **Gap/note:** The JSON update diff finds an array position by walking the elements before it, so the commit of a split near the end of a long array still depends on the array length. That cost belongs to every array update and is not hidden here.
+- **Gap/note:** The JSON update diff finds an array position by walking the elements before it, so the commit of a split near the end of a long array still depends on the array length. That cost belongs to every array update and is not hidden here. Each copy opens a reader of the base revision, as every subtree copy does, and the call one of its own. A call that affects no record opens none. A bound that an XML record lacks costs the namespaces of its ancestors, to find a prefix.
 
 For `s` selected and `m` affected records, a call MUST create at most `2m` new records. Besides the
 selected records, their pieces, their direct neighbours and their ancestors, it MUST NOT read any node of
@@ -380,11 +422,11 @@ memory of the caller's request.
 ### VTP-503 — No cost for reads
 
 - **Level:** MUST
-- **Status:** proposed
+- **Status:** partial
 - **Since:** 1.0
 - **Code:** no read path changes
-- **Verified by:** No existing test mapped. **Planned:** ValidTimeSplitWorkBudgetTest; existing work budgets ([CONV-301](CONV-conventions.md#conv-301--official-work-budgets)).
-- **Evidence class:** doc-only (unverified)
+- **Verified by:** [ValidTimeSplitWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ValidTimeSplitWorkBudgetTest.java); [XmlValidTimeSplitWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/XmlValidTimeSplitWorkBudgetTest.java); existing work budgets ([CONV-301](CONV-conventions.md#conv-301--official-work-budgets)).
+- **Evidence class:** code+test (local execution); decided target has unverified implementation gaps
 - **Gap/note:** More pieces are more records; a query that returns all of them does more work. This requirement is about work per record.
 
 The split MUST NOT add a branch, lookup, page read or allocation to any read. It MUST NOT add bytes to
@@ -395,12 +437,12 @@ wider bounds.
 ### VTP-601 — Query functions and Java service
 
 - **Level:** MUST
-- **Status:** proposed
+- **Status:** partial
 - **Since:** 1.0
-- **Code:** [JNFun.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/JNFun.java); [XMLFun.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/XMLFun.java); [SirixQueryContext.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixQueryContext.java); [MutationAuthorization.java](../bundles/sirix-query/src/main/java/io/sirix/query/MutationAuthorization.java); [ReadOnlyQuery.java](../bundles/sirix-mcp/src/main/java/io/sirix/mcp/ReadOnlyQuery.java)
-- **Verified by:** No existing test mapped. **Planned:** ValidTimeSplitFunctionsTest.
-- **Evidence class:** doc-only (unverified)
-- **Gap/note:** An updating expression returns nothing, so a function that returns the mapping has to act at once, as `sdb:commit` does. Readers that the functions open follow [QRY-804](QRY-query-execution.md#qry-804--every-reader-a-query-opens-has-one-owner).
+- **Code:** [ValidTimeSplit.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeSplit.java); [SplitValidTimePortion.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/temporal/SplitValidTimePortion.java); [ValidTimeSplitRunner.java](../bundles/sirix-query/src/main/java/io/sirix/query/ValidTimeSplitRunner.java); [ValidTimeSplitCallStage.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/ValidTimeSplitCallStage.java); [ReadOnlyQuery.java](../bundles/sirix-mcp/src/main/java/io/sirix/mcp/ReadOnlyQuery.java)
+- **Verified by:** [JsonValidTimeSplitTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/JsonValidTimeSplitTest.java) and [XmlValidTimeSplitTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/XmlValidTimeSplitTest.java) (the Java service); [ValidTimeSplitFunctionsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/temporal/ValidTimeSplitFunctionsTest.java); [XmlValidTimeSplitFunctionsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/temporal/XmlValidTimeSplitFunctionsTest.java).
+- **Evidence class:** code+test (local execution); decided target has unverified implementation gaps
+- **Gap/note:** An updating expression returns nothing, so a function that returns the mapping acts at once, as `sdb:commit` does. A sequence is evaluated when it is read, so every expression with a split in it is evaluated once where it stands; a global variable, which is evaluated only if it is used, cannot be initialized with a split and is refused with `VTP0008`. The check for an updating expression reads the query and its functions, not the modules it imports. Selected items that were not read from a resource, or are of two resources, are refused with the codes the other `jn:` functions use, and by the `xn:` functions with `SIRIXDBF0005` in the namespace of `xn:`; each library takes only records of its own data model. A split with explicit commit that nobody commits is lost when the store closes, as every update of that store is; closing the JSON store commits, closing the XML store does not. Readers that the functions open follow [QRY-804](QRY-query-execution.md#qry-804--every-reader-a-query-opens-has-one-owner).
 
 These functions MUST exist, with the same meaning for JSON (`jn:`) and XML (`xn:`):
 
@@ -438,12 +480,12 @@ and MUST NOT contain split logic.
 ### VTP-602 — REST
 
 - **Level:** MUST
-- **Status:** proposed
+- **Status:** partial
 - **Since:** 1.0
-- **Code:** [RevertHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/RevertHandler.kt) (precedent); [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml)
-- **Verified by:** No existing test mapped. **Planned:** RestValidTimeSplitTest.
-- **Evidence class:** doc-only (unverified)
-- **Gap/note:** The token of REST-204 and [REST-205](REST-api.md#rest-205--conditional-write-token-output) exists for the other write routes. 422 is a new status for this server.
+- **Code:** [ValidTimeSplitHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/ValidTimeSplitHandler.kt); [ValidTimeSplitRequest.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/ValidTimeSplitRequest.kt); [SirixVerticle.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/SirixVerticle.kt); [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml)
+- **Verified by:** [RestValidTimeSplitTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestValidTimeSplitTest.kt)
+- **Evidence class:** code+test (local execution); decided target has unverified implementation gaps
+- **Gap/note:** Implemented for JSON. An XML resource gets `VTP0005` with 422 until the XML half of the route exists. A repeated member of the body is refused with 400, and so is every query parameter. The role is decided by `operation` alone, before the rest of the body is checked.
 
 `POST /{database}/{resource}/valid-time/split` MUST accept this body for JSON and XML resources and
 require the role of a node update for `update` and of a node delete for `delete`:
@@ -470,9 +512,9 @@ and the token of the current head as `ETag`, also when nothing was affected.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [ValidTimeSplitError.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeSplitError.java); [ValidTimeSplitException.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeSplitException.java); [REST-209](REST-api.md#rest-209--error-status-and-safe-response)
-- **Verified by:** [ValidTimeSplitErrorTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/ValidTimeSplitErrorTest.java); [ValidTimeSplitExceptionTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/ValidTimeSplitExceptionTest.java); [ValidTimeRangeTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/ValidTimeRangeTest.java); [StoredValidityTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/StoredValidityTest.java). **Planned:** ValidTimeSplitAtomicityTest; ValidTimeSplitFunctionsTest; RestValidTimeSplitTest.
+- **Verified by:** [ValidTimeSplitErrorTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/ValidTimeSplitErrorTest.java); [ValidTimeSplitExceptionTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/ValidTimeSplitExceptionTest.java); [ValidTimeRangeTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/ValidTimeRangeTest.java); [StoredValidityTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/StoredValidityTest.java); [JsonValidTimeSplitTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/JsonValidTimeSplitTest.java); [XmlValidTimeSplitTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/XmlValidTimeSplitTest.java); [XmlValidTimeSplitPatchTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/XmlValidTimeSplitPatchTest.java); [ValidTimeSplitAtomicityTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/ValidTimeSplitAtomicityTest.java); [XmlValidTimeSplitAtomicityTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/XmlValidTimeSplitAtomicityTest.java); [ValidTimeSplitFunctionsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/temporal/ValidTimeSplitFunctionsTest.java); [XmlValidTimeSplitFunctionsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/temporal/XmlValidTimeSplitFunctionsTest.java); [RestValidTimeSplitTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestValidTimeSplitTest.kt)
 - **Evidence class:** code+test (local execution); decided target has unverified implementation gaps
-- **Gap/note:** Queries raise the code as a QName in the Sirix namespace; Java exceptions carry it; REST puts it into the existing error envelope. All codes exist in Java; `VTP0001` to `VTP0003` are raised so far. The query and REST forms and the order between codes are missing.
+- **Gap/note:** Queries raise the code as a QName in the Sirix namespace (`https://sirix.io`); Java exceptions carry it; REST puts it into the existing error envelope. Java raises all codes in this order for both data models. The route for XML records is missing. The REST statuses are those of the split route, which opens its own writer and so never raises `VTP0008`. An error of a query keeps the 400 of [REST-209](REST-api.md#rest-209--error-status-and-safe-response), also with a code of this table.
 
 | Code | Meaning | REST |
 |---|---|---|
@@ -566,8 +608,8 @@ None of these creates a revision.
 ## Test plan
 
 Tests are written from the requirements before the code
-([CONV-103](CONV-conventions.md#conv-103--specification-before-implementation)). The first seven rows
-exist; ValidTimeSplitOracleProperty covers ranges so far, not stored records.
+([CONV-103](CONV-conventions.md#conv-103--specification-before-implementation)). All of them
+exist for JSON records. For XML records the REST tests and the VALIDTIME index are missing.
 
 | Test | Checks |
 |---|---|
@@ -580,13 +622,14 @@ exist; ValidTimeSplitOracleProperty covers ranges so far, not stored records.
 | ValidTimeSplitOracleProperty (jqwik) | random records, portions and repeated splits, JSON and XML, weighted towards equal and touching endpoints. The oracle is a list of (key, start, end, content) in the test: for every endpoint and every midpoint between endpoints it looks up which content is valid. It calls no product code. Also: total validity is conserved, keys follow VTP-301 and 302, the result does not depend on the order of the keys |
 | JsonValidTimeSplitTest | examples 1–15 with exact keys and responses; a stored null at either end, moved and not moved, in update and delete; both bounds null refused; nested arrays; every value type in a copied payload; every refusal of VTP-101 and 103 |
 | XmlValidTimeSplitTest | examples 16–21; attribute and child-element bounds; an empty attribute and an empty bound element refused; the same prefix for two namespaces and two prefixes for one; adjacent text; processing instructions; leading, trailing and white-space-only text and an empty comment in every piece |
-| ValidTimeSplitPatchTest | each operation on both models; each refusal; a failing `test` on the last record changes nothing |
-| ValidTimeSplitDiffTest | the diff column of the examples; applying the diff to the old revision gives the new one, for the last sibling too |
-| ValidTimeSplitIndexDifferentialProperty (jqwik) | random splits with commits, rollbacks, a revert and a cold reopen; at every revision VALIDTIME, CAS, NAME and PATH indexes and projections agree with the scan |
-| ValidTimeSplitAtomicityTest | a fault injected after each mutation of a three-record batch: nothing visible, writer rollback-only, next writer works; refusals before the first change leave the writer usable; dirty writer, second split; two sessions with a change to a selected record and to an unrelated one |
+| ValidTimeSplitPatchTest, XmlValidTimeSplitPatchTest | each operation on both models; each refusal; a failing `test` on the last record changes nothing |
+| ValidTimeSplitPatchProperty, XmlValidTimeSplitPatchProperty (jqwik) | random records and patches against a plain tree: the same result or the same refused operation; a member that no operation replaces or removes keeps its node key |
+| ValidTimeSplitDiffTest, XmlDiffValidTimeSplitTest | the diff column of the examples; applying the diff to the old revision gives the new one, for the last sibling too |
+| ValidTimeSplitIndexDifferentialProperty, XmlValidTimeSplitIndexDifferentialProperty (jqwik) | random splits with commits, rollbacks, a revert and a cold reopen; at every revision VALIDTIME, CAS, NAME and PATH indexes and projections agree with the scan |
+| ValidTimeSplitAtomicityTest, XmlValidTimeSplitAtomicityTest | a fault injected after each mutation of a three-record batch: nothing visible, writer rollback-only, next writer works; refusals before the first change leave the writer usable; dirty writer, second split; two sessions with a change to a selected record and to an unrelated one |
 | ValidTimeSplitCrashConformance | the existing crash harness, killed at every storage write of a split commit: old or complete new revision, indexes agree |
-| ValidTimeSplitWorkBudgetTest | record reads and created records do not grow with the number of unrelated records; temporal and plain reads do the same work per record after a split as on a resource built with the same records; an unsplit resource is byte-identical with and without the feature |
-| ValidTimeSplitFunctionsTest | both libraries; unused result; loop; mixed updates; explicit commit; older items with and without a conflicting change, and no revert; empty selection; read-only MCP; result window |
+| ValidTimeSplitWorkBudgetTest, XmlValidTimeSplitWorkBudgetTest | record reads and created records do not grow with the number of unrelated records; temporal and plain reads do the same work per record after a split as on a resource built with the same records; a call that affects nothing leaves no trace, and a split leaves the nodes, hashes and file size of the same changes made one by one |
+| ValidTimeSplitFunctionsTest, XmlValidTimeSplitFunctionsTest | both libraries; unused result; loop; mixed updates; explicit commit; older items with and without a conflicting change, and no revert; empty selection; read-only MCP; result window |
 | RestValidTimeSplitTest | body rules, roles, every status of VTP-603, token kinds of REST-204, `ETag` after success and after no change; the OpenAPI description matches |
 
 Mistakes the tests must catch: `<` for `<=` at either end, a clone taken after the original was
@@ -611,23 +654,23 @@ large number, and a new piece selected again.
 
 | Requirement | Verification (planned where the status is proposed) | Status |
 |---|---|---|
-| VTP-101 | JsonValidTimeSplitTest; XmlValidTimeSplitTest | proposed |
-| VTP-102 | ValidTimeRangeTest; ValidTimeBoundsTest; ValidTimeBoundsProperty; planned: ValidTimeSplitFunctionsTest; RestValidTimeSplitTest | partial |
-| VTP-103 | StoredValidityTest; ValidTimeBoundsTest; ValidTimeBoundsProperty; planned: JsonValidTimeSplitTest; XmlValidTimeSplitTest; ValidTimeSplitAtomicityTest | partial |
-| VTP-104 | ValidTimeSplitOracleProperty; ValidTimeSplitFunctionsTest | proposed |
-| VTP-201 | ValidTimeSplitPlannerTest; ValidTimeSplitOracleProperty (ranges; planned: stored records) | partial |
-| VTP-202 | ValidTimeSplitIndexDifferentialProperty; ValidTimeSplitFunctionsTest | proposed |
-| VTP-203 | ValidTimeSplitPatchTest | proposed |
-| VTP-204 | XmlValidTimeSplitTest; JsonValidTimeSplitTest | proposed |
-| VTP-301, VTP-302 | JsonValidTimeSplitTest; XmlValidTimeSplitTest; ValidTimeSplitOracleProperty | proposed |
-| VTP-304 | ValidTimeSplitDiffTest | proposed |
-| VTP-305 | JsonValidTimeSplitTest; XmlValidTimeSplitTest; ValidTimeSplitFunctionsTest; RestValidTimeSplitTest | proposed |
-| VTP-401 | ValidTimeSplitAtomicityTest | proposed |
-| VTP-402 | ValidTimeSplitAtomicityTest; ValidTimeSplitFunctionsTest; RestValidTimeSplitTest | proposed |
-| VTP-403 | ValidTimeSplitAtomicityTest; ValidTimeSplitCrashConformance | proposed |
-| VTP-501 | ValidTimeSplitIndexDifferentialProperty | proposed |
-| VTP-502 | ValidTimeSplitAllocationBudgetTest; planned: ValidTimeSplitWorkBudgetTest | partial |
-| VTP-503 | ValidTimeSplitWorkBudgetTest | proposed |
-| VTP-601 | ValidTimeSplitFunctionsTest | proposed |
-| VTP-602 | RestValidTimeSplitTest | proposed |
-| VTP-603 | ValidTimeSplitErrorTest; ValidTimeSplitExceptionTest; ValidTimeRangeTest; StoredValidityTest; planned: ValidTimeSplitAtomicityTest; ValidTimeSplitFunctionsTest; RestValidTimeSplitTest | partial |
+| VTP-101 | JsonValidTimeSplitTest; XmlValidTimeSplitTest | partial |
+| VTP-102 | ValidTimeRangeTest; ValidTimeBoundsTest; ValidTimeBoundsProperty; ValidTimeSplitFunctionsTest; XmlValidTimeSplitFunctionsTest; RestValidTimeSplitTest | partial |
+| VTP-103 | StoredValidityTest; ValidTimeBoundsTest; ValidTimeBoundsProperty; JsonValidTimeSplitTest; XmlValidTimeSplitTest | partial |
+| VTP-104 | ValidTimeSplitOracleProperty; JsonValidTimeSplitTest; ValidTimeSplitFunctionsTest; XmlValidTimeSplitFunctionsTest | partial |
+| VTP-201 | ValidTimeSplitPlannerTest; ValidTimeSplitOracleProperty; JsonValidTimeSplitTest; XmlValidTimeSplitTest | partial |
+| VTP-202 | ValidTimeSplitIndexDifferentialProperty; ValidTimeSplitFunctionsTest; XmlValidTimeSplitFunctionsTest | partial |
+| VTP-203 | ValidTimeSplitPatchTest; ValidTimeSplitPatchProperty; XmlValidTimeSplitPatchTest; XmlValidTimeSplitPatchProperty | partial |
+| VTP-204 | JsonValidTimeSplitTest; XmlValidTimeSplitTest | partial |
+| VTP-301, VTP-302 | JsonValidTimeSplitTest; XmlValidTimeSplitTest; ValidTimeSplitOracleProperty | partial |
+| VTP-304 | ValidTimeSplitDiffTest; XmlDiffValidTimeSplitTest; XmlValidTimeSplitTest | partial |
+| VTP-305 | JsonValidTimeSplitTest; XmlValidTimeSplitTest; ValidTimeSplitFunctionsTest; XmlValidTimeSplitFunctionsTest; RestValidTimeSplitTest | partial |
+| VTP-401 | ValidTimeSplitAtomicityTest; XmlValidTimeSplitAtomicityTest | partial |
+| VTP-402 | ValidTimeSplitAtomicityTest; XmlValidTimeSplitAtomicityTest; ValidTimeSplitFunctionsTest; XmlValidTimeSplitFunctionsTest; RestValidTimeSplitTest | partial |
+| VTP-403 | ValidTimeSplitAtomicityTest; XmlValidTimeSplitAtomicityTest; ValidTimeSplitCrashConformance | partial |
+| VTP-501 | ValidTimeSplitIndexDifferentialProperty; XmlValidTimeSplitIndexDifferentialProperty (planned: the VALIDTIME index of XML) | partial |
+| VTP-502 | ValidTimeSplitAllocationBudgetTest; ValidTimeSplitWorkBudgetTest; XmlValidTimeSplitWorkBudgetTest; ValidTimeSplitAtomicityTest; XmlValidTimeSplitAtomicityTest | partial |
+| VTP-503 | ValidTimeSplitWorkBudgetTest; XmlValidTimeSplitWorkBudgetTest | partial |
+| VTP-601 | JsonValidTimeSplitTest and XmlValidTimeSplitTest (Java service); ValidTimeSplitFunctionsTest; XmlValidTimeSplitFunctionsTest | partial |
+| VTP-602 | RestValidTimeSplitTest | partial |
+| VTP-603 | ValidTimeSplitErrorTest; ValidTimeSplitExceptionTest; ValidTimeRangeTest; StoredValidityTest; JsonValidTimeSplitTest; XmlValidTimeSplitTest; XmlValidTimeSplitPatchTest; ValidTimeSplitAtomicityTest; XmlValidTimeSplitAtomicityTest; ValidTimeSplitFunctionsTest; XmlValidTimeSplitFunctionsTest; RestValidTimeSplitTest | partial |
