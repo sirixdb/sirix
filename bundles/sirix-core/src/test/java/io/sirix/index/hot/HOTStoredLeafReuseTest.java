@@ -143,6 +143,53 @@ final class HOTStoredLeafReuseTest {
     }
   }
 
+  /**
+   * A frontier splice puts its stored leaves back into the rebuilt structure before it publishes it.
+   * Retiring that structure after a failure in between must give back the frames of the rebuild and
+   * leave the stored leaves, which the committed revision and the page cache still name, open.
+   */
+  @Test
+  void retiringTheUnpublishedStructureKeepsTheStoredLeavesOpen() {
+    final AtomicLong pageKeys = new AtomicLong();
+    final List<Slot> stored = leaves(build(pageKeys, -1));
+    final List<PageReference> sources = new ArrayList<>();
+    for (int i = 0; i < stored.size(); i++) {
+      final PageReference reference = stored.get(i).reference();
+      reference.setKey(1_000L + i);
+      sources.add(reference);
+    }
+    final byte[][] firstKeys = new byte[stored.size()][];
+    for (int i = 0; i < stored.size(); i++) {
+      firstKeys[i] = stored.get(i).leaf().getKey(0);
+    }
+
+    final int changedLeaf = LEAVES / 2 + 3;
+    final HOTLeafPage source = stored.get(changedLeaf).leaf();
+    final byte[] addedKey = source.getKey(source.getEntryCount() / 2);
+    final HOTIndirectPage rebuilt = buildWithValue(pageKeys, addedKey);
+    final List<Slot> slots = leaves(rebuilt);
+    assertEquals(stored.size(), slots.size());
+    call(AbstractHOTIndexWriter.class, "keepStoredLeaves", rebuilt, sources, addedKey);
+    final HOTLeafPage keptRebuilt = slots.get(changedLeaf).leaf();
+    assertFalse(keptRebuilt.isClosed(), "the rebuilt leaf at the added key is the writer's own");
+
+    callOverload(AbstractHOTIndexWriter.class, "closeFreshHOTSubtree", new Class<?>[] {Page.class, Throwable.class},
+        rebuilt, new IllegalStateException("the publication failed"));
+
+    assertTrue(keptRebuilt.isClosed(), "the rebuilt leaf at the added key");
+    for (int i = 0; i < stored.size(); i++) {
+      final HOTLeafPage storedLeaf = stored.get(i).leaf();
+      assertFalse(storedLeaf.isClosed(), "the stored leaf " + i);
+      assertEquals(HOTLeafPage.MAX_ENTRIES, storedLeaf.getEntryCount(), "the entries of stored leaf " + i);
+      assertArrayEquals(firstKeys[i], storedLeaf.getKey(0), "the first key of stored leaf " + i);
+      assertArrayEquals(new byte[] {1}, storedLeaf.copyStoredValue(0), "the first value of stored leaf " + i);
+      if (i != changedLeaf) {
+        assertTrue(slots.get(i).leaf().isClosed(), "the copy of leaf " + i);
+      }
+      storedLeaf.close();
+    }
+  }
+
   /** A leaf that splits stays whole if the split parts the new key alone from all its entries. */
   @ParameterizedTest
   @CsvSource({"10 20 30, 5, false", "16 17 18, 5, true", "16 17 18, 64, true", "16 17 18, 17, false",
@@ -181,11 +228,25 @@ final class HOTStoredLeafReuseTest {
    * as well, or its fail-before proof (CONV-308) could not run.
    */
   private static @Nullable Object call(final Class<?> owner, final String name, final Object... arguments) {
-    final Method method = Arrays.stream(owner.getDeclaredMethods())
-                                .filter(candidate -> candidate.getName().equals(name))
-                                .findFirst()
-                                .orElseThrow();
+    return invoke(Arrays.stream(owner.getDeclaredMethods())
+                        .filter(candidate -> candidate.getName().equals(name))
+                        .findFirst()
+                        .orElseThrow(), arguments);
+  }
+
+  /** As {@link #call}, for an overloaded name: {@code parameterTypes} says which one to call. */
+  private static @Nullable Object callOverload(final Class<?> owner, final String name,
+      final Class<?>[] parameterTypes, final Object... arguments) {
     try {
+      return invoke(owner.getDeclaredMethod(name, parameterTypes), arguments);
+    } catch (final NoSuchMethodException e) {
+      throw new AssertionError(e);
+    }
+  }
+
+  private static @Nullable Object invoke(final Method method, final Object... arguments) {
+    try {
+      method.setAccessible(true);
       return method.invoke(null, arguments);
     } catch (final ReflectiveOperationException e) {
       throw new AssertionError(e);

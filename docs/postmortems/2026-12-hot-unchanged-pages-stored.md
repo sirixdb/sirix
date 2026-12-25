@@ -39,6 +39,14 @@
   code before the fix had this defect too. An equal posting then stopped the new check. The
   copy now stores all its entries (`AbstractHOTIndexWriter.takeLeafIntoSlot`). The random
   histories of the property test and of the review never reached this state; the test builds it by hand.
+- Found in the review of the fix: a canonical frontier rebuild puts the stored leaves it reproduces
+  back into the structure before it publishes it. A failure in between retired that structure, and
+  the retirement closed every leaf it reached, among them those stored leaves, whose frames the
+  committed revision and the page cache still name; a later reader of that revision would have read
+  a released frame. The walk now stops at a child reference that carries a disk key or a log key,
+  the boundary the retirement after a failed registration already had
+  (`AbstractHOTIndexWriter.closeFreshHOTSubtree`). `HOTStoredLeafReuseTest` retires such a structure
+  and requires every stored leaf to be open and to read back, and the rebuilt leaf to be closed.
 - Why tests missed it: the tests compared what a reader gets, and that was right. No requirement said
   which pages a commit may store, so nothing counted them.
 - Regression test: `HOTUnchangedPageCommitTest` walks the committed trie before and after each
@@ -46,7 +54,7 @@
   stored by the commit equals one it replaced. `HOTUnchangedPageEdgeCaseTest` covers the restore
   windows, automatic commits, rollback, revert, truncation, a crash and eviction;
   `HOTUnchangedPagePropertyTest` runs random operations against a model; `HOTStoredNodeSpliceTest`
-  puts keys between stored nodes. Before the fix 28 of 28, 234 of 327, 1 of 1 and 42 of 88 cases
+  puts keys between stored nodes. Before the fix 28 of 28, 234 of 327, 1 of 1 and 47 of 113 cases
   fail; with it all pass. `HOTTraversalResolutionTest`
   (`aLeafThatTookTheSlotOfAMergedAwayOneIsStoredWhole`) pins the slot of a merged-away leaf: three of
   its eight cases lose an entry before the fix.

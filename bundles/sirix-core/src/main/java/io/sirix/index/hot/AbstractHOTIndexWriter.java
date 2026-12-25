@@ -8628,12 +8628,22 @@ public abstract class AbstractHOTIndexWriter<K> {
     }
   }
 
-  /** Release the off-heap leaves of a disposable tree produced entirely by {@link HOTBulkBuilder}. */
+  /**
+   * Release the off-heap leaves of a disposable tree produced by {@link HOTBulkBuilder}.
+   *
+   * <p>
+   * A rebuilt frontier is not owned entirely: {@link #keepStoredLeaves} puts the stored leaves it
+   * reproduces back into it before the publication, and the committed revision and the page cache
+   * still name them. A child reference with a disk key or with a live log key is such a page, and is
+   * where this walk stops -- the ownership boundary {@link #closeUnregisteredFreshSubtree} has.
+   * References which the builder makes carry neither.
+   * </p>
+   */
   private static void closeFreshHOTSubtree(Page page) {
     if (page instanceof HOTIndirectPage indirect) {
       for (int i = 0; i < indirect.getNumChildren(); i++) {
         final PageReference childRef = indirect.getChildReference(i);
-        if (childRef != null && childRef.getPage() != null) {
+        if (childRef != null && childRef.getKey() < 0 && childRef.getLogKey() < 0 && childRef.getPage() != null) {
           closeFreshHOTSubtree(childRef.getPage());
         }
       }
@@ -9089,9 +9099,10 @@ public abstract class AbstractHOTIndexWriter<K> {
    * The rebuilt leaf that holds {@code additionalKey} is new and keeps its copy. That key may
    * already be in a source, where {@code dedupMergeEntries} gives it the value of the operation
    * while key count and both extremes stay the source's, so the match below cannot tell the two
-   * apart and would put the operation's own value back. Every other rebuilt leaf holds entries of
-   * the sources alone, for which the count and the extremes decide. That costs one search per
-   * rebuilt leaf and compares no value.
+   * apart and would put the stored leaf, which still holds the old value, back in its place and lose
+   * what the operation wrote. Every other rebuilt leaf holds entries of the sources alone, for which
+   * the count and the extremes decide. That costs one search per rebuilt leaf and compares no
+   * value.
    *
    * @param rebuilt the unpublished root over exactly the entries of {@code sources} and the new key
    * @param sources the leaves of the frontier, disjoint and resolved
