@@ -1,27 +1,113 @@
-# Temporary survey: which vector registers the hosted runners have (issue 1482).
+# The engine's vector kernels at 128, 256 and 512 bits and as a plain loop (CONV-311), each form on the
+# same machine in the same job.
+#
+# Started by hand only. A hosted machine is shared and noisy, and which processor a job gets differs
+# from run to run. The summary names the processor and gives ratios between the forms of one round of
+# one job, for several rounds, with the instructions and the bytes of a call. It gives no time, and
+# ratios of different jobs do not compare.
 name: Vector width benchmark
+
 on:
   push:
     branches: ['claude/512bit-vector-kernels-kejuwf']
+  workflow_dispatch:
+    inputs:
+      cases:
+        description: Regular expression of the cases to run.
+        required: true
+        default: '.*'
+        type: string
+      rounds:
+        description: Rounds per job.
+        required: true
+        default: '3'
+        type: string
+
 permissions:
   contents: read
+
 jobs:
-  machines:
+  kernels:
     name: ${{ matrix.runner }} ${{ matrix.copy }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 5
+    timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, ubuntu-22.04]
-        copy: [1, 2, 3, 4, 5, 6]
+        # Several copies, because each may get another processor.
+        runner: [ubuntu-22.04]
+        copy: [1, 2, 3, 4]
         include:
           - { runner: ubuntu-24.04-arm, copy: 1 }
-          - { runner: ubuntu-24.04-arm, copy: 2 }
-          - { runner: ubuntu-22.04-arm, copy: 1 }
+          - { runner: macos-latest, copy: 1 }
+    env:
+      CASES: ${{ inputs.cases || '.*' }}
+      ROUNDS: ${{ inputs.rounds || '3' }}
+      JVM: --enable-preview --enable-native-access=ALL-UNNAMED --add-modules jdk.incubator.vector
+      MAIN: io.sirix.index.projection.VectorWidthBenchmark
     steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # Full history so Spotless can resolve the origin/main ratchet ref.
+          fetch-depth: 0
+          persist-credentials: false
       - name: Read the processor
         run: |
-          grep -m1 -E 'model name|CPU part' /proc/cpuinfo || true
-          lscpu | grep -E 'Model name|Vendor|^CPU\(s\)|MHz|L1d|L2|L3'
-          grep -m1 -E '^(flags|Features)' /proc/cpuinfo | tr ' ' '\n' | grep -E '^(avx|sve|asimd|bmi2)' | sort | tr '\n' ' '
+          {
+            echo "### ${{ matrix.runner }} ${{ matrix.copy }}"
+            if [ -r /proc/cpuinfo ]; then
+              lscpu | grep -E '^Model name' || true
+              grep -m1 -E '^(flags|Features)' /proc/cpuinfo | tr ' ' '\n' | grep -E '^(avx|asimd|sve)' | sort | tr '\n' ' '
+            else
+              sysctl -n machdep.cpu.brand_string
+            fi
+            echo
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Install JDK
+        uses: ./.github/actions/setup-jdk
+        with:
+          java-version: '25'
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+      - name: Build the benchmarks
+        run: |
+          ./gradlew :sirix-benchmarks:jmhJar
+          echo "JAR=$(ls bundles/sirix-benchmarks/build/libs/*-jmh.jar)" >> "$GITHUB_ENV"
+      - name: Run the rounds
+        run: java $JVM -cp "$JAR" "$MAIN" rounds "$ROUNDS" "$CASES" > times.txt
+      - name: Count instructions and bytes
+        run: |
+          count=
+          if [ "$(uname -s)" = Linux ]; then
+            cc -O2 -o stepcount bundles/sirix-benchmarks/scripts/stepcount.c
+            count=./stepcount
+          fi
+          native=$(sed -n 's/^PREFERRED //p' times.txt)
+          counted() { # form, bytes of the widest vector
+            $count java "-XX:MaxVectorSize=$2" -XX:ObjectAlignmentInBytes=64 -Xbatch $JVM -cp "$JAR" "$MAIN" \
+              count "$1" "$CASES" > "counts-$1.txt" 2>&1
+          }
+          # Counts do not depend on the load of the machine, so the forms run side by side.
+          pids=
+          counted loop $((native / 8)) & pids="$pids $!"
+          for bits in 128 256 512; do
+            if [ "$bits" -le "$native" ]; then
+              counted "width$bits" $((bits / 8)) & pids="$pids $!"
+            fi
+          done
+          for pid in $pids; do wait "$pid"; done
+      - name: Report the ratios to the widest form
+        if: always()
+        run: python3 bundles/sirix-benchmarks/vector_width_report.py --cases times.txt counts-*.txt | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Upload the measurements
+        # The rounds take long on a shared machine; keep them when a later step fails.
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: vector-widths-${{ matrix.runner }}-${{ matrix.copy }}
+          path: |
+            times.txt
+            counts-*.txt
+          if-no-files-found: error
+          retention-days: 14
