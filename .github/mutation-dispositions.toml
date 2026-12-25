@@ -32,10 +32,10 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
 indexes = [8]
 description = "Replaced integer addition with subtraction"
 kind = "equivalent"
-checked_at = "9f6d51dc346e77de9b10186883ef678bd26ae86d"
+checked_at = "b7c03059d6d23e7b6e91ab87f5fd68f418e8157a"
 justification = """REST-310: positions is a private counter, initially zero, observed only
-through (positions++ & 1023) == 0. For every number n of calls, including signed-int
-wraparound, n and -n have low ten bits zero at exactly the same calls. Decrementing
+through (positions++ & 255) == 0. For every number n of calls, including signed-int
+wraparound, n and -n have low eight bits zero at exactly the same calls. Decrementing
 therefore checks cancellation at precisely the same positionings as incrementing.
 The observer still receives the same key, purpose and revision once per call. Both
 updates perform one integer arithmetic operation; no output, exception, allocation,
