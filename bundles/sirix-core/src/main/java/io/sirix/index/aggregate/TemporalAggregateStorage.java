@@ -116,42 +116,76 @@ public final class TemporalAggregateStorage extends AbstractHOTIndexWriter<byte[
     }
   }
 
-  // Defensive accessors own the primitive arrays; this carrier is not a value-equality key.
-  @SuppressWarnings("ArrayRecordComponent")
-  public record GroupHead(long rows, int checkpointTier, long[] parts, byte[] tiers, long checkpointWeight,
-      long deltaWeight) {
+  /**
+   * The directory entry of one group: its row count and its parts, the checkpoint first (FMT-602).
+   */
+  public static final class GroupHead {
     private static final int TIER_BITS = 3;
+    private final long rows;
+    private final long[] parts;
+    private final byte[] tiers;
+    private final long checkpointWeight;
+    private final long deltaWeight;
 
     public GroupHead(final long rows, final int checkpointTier, final long[] parts, final byte[] tiers) {
       this(rows, checkpointTier, parts, tiers, 1, 0);
     }
 
-    public GroupHead {
-      Objects.requireNonNull(parts);
-      Objects.requireNonNull(tiers);
-      if (checkpointWeight < 1 || deltaWeight < 0 || rows < 0 || checkpointTier < 1
-          || checkpointTier > TemporalAggregateParts.MAX_TIERS || parts.length == 0
-          || parts.length > TemporalAggregateParts.MAX_PARTS || tiers.length != parts.length
-          || tiers[0] != checkpointTier) {
-        throw new IllegalArgumentException("Invalid temporal aggregate group head");
-      }
-      parts = parts.clone();
-      tiers = tiers.clone();
-      final int[] counts = new int[checkpointTier];
-      for (int index = 0; index < parts.length; index++) {
-        if (parts[index] < 1 || (index > 0 && (tiers[index] < 0 || tiers[index] >= checkpointTier
-            || ++counts[tiers[index]] >= TemporalAggregateParts.FAN_IN))) {
-          throw new IllegalArgumentException("Invalid temporal aggregate part id/tier");
-        }
+    public GroupHead(final long rows, final int checkpointTier, final long[] parts, final byte[] tiers,
+        final long checkpointWeight, final long deltaWeight) {
+      this(rows, checkpointWeight, deltaWeight, parts.clone(), tiers.clone());
+      if (checkpointTier != tiers[0]) {
+        throw new IllegalArgumentException("The first temporal aggregate part is not of the checkpoint tier");
       }
     }
 
-    @Override
+    /** Takes over both arrays without a copy: a scan of all groups decodes thousands of heads. */
+    private GroupHead(final long rows, final long checkpointWeight, final long deltaWeight, final long[] parts,
+        final byte[] tiers) {
+      if (checkpointWeight < 1 || deltaWeight < 0 || rows < 0 || parts.length == 0
+          || parts.length > TemporalAggregateParts.MAX_PARTS || tiers.length != parts.length || tiers[0] < 1
+          || tiers[0] > TemporalAggregateParts.MAX_TIERS || parts[0] < 1) {
+        throw new IllegalArgumentException("Invalid temporal aggregate group head");
+      }
+      // Eight bits per tier count its parts, which stay below the fan-in of sixteen.
+      long counts = 0;
+      for (int index = 1; index < parts.length; index++) {
+        final int tier = tiers[index];
+        if (parts[index] < 1 || tier < 0 || tier >= tiers[0]) {
+          throw new IllegalArgumentException("Invalid temporal aggregate part id/tier");
+        }
+        counts += 1L << (tier << 3);
+        if ((counts >>> (tier << 3) & 0xFF) >= TemporalAggregateParts.FAN_IN) {
+          throw new IllegalArgumentException("Too many temporal aggregate parts of one tier");
+        }
+      }
+      this.rows = rows;
+      this.checkpointWeight = checkpointWeight;
+      this.deltaWeight = deltaWeight;
+      this.parts = parts;
+      this.tiers = tiers;
+    }
+
+    public long rows() {
+      return rows;
+    }
+
+    public int checkpointTier() {
+      return tiers[0];
+    }
+
+    public long checkpointWeight() {
+      return checkpointWeight;
+    }
+
+    public long deltaWeight() {
+      return deltaWeight;
+    }
+
     public long[] parts() {
       return parts.clone();
     }
 
-    @Override
     public byte[] tiers() {
       return tiers.clone();
     }
@@ -205,17 +239,24 @@ public final class TemporalAggregateStorage extends AbstractHOTIndexWriter<byte[
       }
       final long[] parts = new long[count];
       final byte[] tiers = new byte[count];
+      final long mask = (1L << width) - 1;
       long position = (long) at << 3;
-      for (int index = 0; index < count; index++) {
-        parts[index] = base + BitUnpackSimd.decodeAt(value, position, width);
-        tiers[index] = (byte) BitUnpackSimd.decodeAt(value, position + width, TIER_BITS);
-        position += width + TIER_BITS;
+      if (width + TIER_BITS <= Long.SIZE) {
+        for (int index = 0; index < count; index++) {
+          final long field = BitUnpackSimd.decodeAt(value, position, width + TIER_BITS);
+          parts[index] = base + (field & mask);
+          tiers[index] = (byte) (field >>> width);
+          position += width + TIER_BITS;
+        }
+      } else {
+        for (int index = 0; index < count; index++) {
+          parts[index] = base + BitUnpackSimd.decodeAt(value, position, width);
+          tiers[index] = (byte) BitUnpackSimd.decodeAt(value, position + width, TIER_BITS);
+          position += width + TIER_BITS;
+        }
       }
-      final int checkpointTier = count == 0
-          ? 0
-          : tiers[0];
       try {
-        return new GroupHead(rows, checkpointTier, parts, tiers, checkpointWeight, deltaWeight);
+        return new GroupHead(rows, checkpointWeight, deltaWeight, parts, tiers);
       } catch (final IllegalArgumentException damaged) {
         throw new IllegalStateException("Invalid temporal aggregate group head", damaged);
       }
