@@ -1079,15 +1079,19 @@ public final class HOTLeafBody {
    * This is the first change of a stored leaf, so it is written for few instructions per entry: it
    * works on a heap copy of the sections, which {@code sections} takes together with a word behind
    * it, so that every value is one load. Lengths and values are decoded entry by entry, the words of
-   * keys column by column behind them. {@code slots} has a word more than a slot region as well.
+   * keys column by column behind them, and all ordinals in front of them into {@code ordinals}, which
+   * has room for as many as fit a slot region. {@code slots} has a word more than a slot region.
    *
    * @return the bytes of the slots, or -1 when they do not fit a slot region
    */
-  int writeOrdinarySlots(final byte[] sections, final byte[] slots, final char[] offsets) {
-    if (size > HOTLeafBodyWriter.MAX_SECTION_BYTES) {
+  int writeOrdinarySlots(final byte[] sections, final long[] ordinals, final byte[] slots, final char[] offsets) {
+    if (size > HOTLeafBodyWriter.MAX_SECTION_BYTES || postings && valueTotal > ordinals.length) {
       return -1;
     }
     MemorySegment.copy(image, ValueLayout.JAVA_BYTE, base, sections, 0, size);
+    if (postings) {
+      unpackOrdinals(sections, ordinals);
+    }
     final int entries = count;
     final int keyBits = keyWidth;
     final int valueBits = valueWidth;
@@ -1137,7 +1141,7 @@ public final class HOTLeafBody {
       if (!postings) {
         System.arraycopy(sections, valuePool + valueEnd, slots, to, length);
       } else if (span != 0) {
-        writePosting(sections, valueEnd, span, slots, to);
+        writePosting(ordinals, valueEnd, span, slots, to);
       } else if (isPostingRef(ref)) {
         slots[to] = TOMBSTONE;
       } else {
@@ -1209,17 +1213,34 @@ public final class HOTLeafBody {
     }
   }
 
-  private void writePosting(final byte[] sections, final int from, final int ordinals, final byte[] slots,
+  /**
+   * Decode the ordinals of all postings in one loop: a loop for each short posting costs far more.
+   */
+  private void unpackOrdinals(final byte[] sections, final long[] ordinals) {
+    final int total = valueTotal;
+    final int width = ordinalWidth;
+    final int column = valuePool;
+    final long mask = (1L << width) - 1;
+    final long least = ordinalBase;
+    long largest = 0;
+    for (int i = 0, bit = 0; i < total; i++, bit += width) {
+      // A width of zero reads bytes that the mask discards; the array has a word behind the sections.
+      final long ordinal = least + ((long) ARRAY_LONG_LE.get(sections, column + (bit >>> 3)) >>> (bit & 7) & mask);
+      ordinals[i] = ordinal;
+      largest = Math.max(largest, ordinal);
+    }
+    if (largest > MAX_ORDINAL) {
+      throw malformed("ordinal " + largest);
+    }
+  }
+
+  private static void writePosting(final long[] ordinals, final int from, final int ordinalCount, final byte[] slots,
       final int to) {
     slots[to] = POSTING_TAG;
-    slots[to + 1] = (byte) ordinals;
+    slots[to + 1] = (byte) ordinalCount;
     int at = to + POSTING_HEADER_BYTES;
-    for (int i = from; i < from + ordinals; i++, at += Long.BYTES) {
-      final int ordinal = ordinalBase + field(sections, valuePool, ordinalWidth, i);
-      if (ordinal > MAX_ORDINAL) {
-        throw malformed("ordinal " + ordinal);
-      }
-      ARRAY_LONG_BE.set(slots, at, (long) ordinal);
+    for (int i = from; i < from + ordinalCount; i++, at += Long.BYTES) {
+      ARRAY_LONG_BE.set(slots, at, ordinals[i]);
     }
   }
 

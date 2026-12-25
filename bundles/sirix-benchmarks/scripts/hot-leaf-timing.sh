@@ -96,7 +96,7 @@ count_runs=${COUNT_RUNS:-3}
 read -r -a reads <<< "${READS:-NUMBER TEXT ABSENT RANGE SCAN PATH NAME VALID_TIME AGGREGATE RANGE_SUM}"
 read -r -a revisions <<< "${REVISIONS:-first last}"
 read -r -a changes <<< "${CHANGES:-1 200}"
-read -r -a shapes <<< "${SHAPES:-NUMBERS UNEVEN_TEXTS LONG_TEXTS MANY_REFERENCES}"
+read -r -a shapes <<< "${SHAPES:-NUMBERS RANDOM_TEXTS UNEVEN_TEXTS MANY_REFERENCES}"
 read -r -a operations <<< "${OPERATIONS:-LOAD LOAD_AND_READ FIND MISS READ SCAN COMBINE FIRST_CHANGE NEXT_CHANGE WRITE_ALL WRITE_CHANGE}"
 java=${JAVA_HOME:+$JAVA_HOME/bin/}java
 ledger=(python3 "$root/bundles/sirix-query/bench/common/bench_ledger.py")

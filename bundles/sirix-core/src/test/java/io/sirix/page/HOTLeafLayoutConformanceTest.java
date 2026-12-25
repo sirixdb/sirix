@@ -13,6 +13,7 @@ import io.sirix.page.HOTLeafFrames.Reader;
 import io.sirix.page.HOTLeafReferenceCodec.Entry;
 import io.sirix.page.HOTLeafReferenceCodec.KeyForm;
 import io.sirix.spec.Verifies;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
@@ -252,6 +253,28 @@ final class HOTLeafLayoutConformanceTest {
       try (HOTLeafPage leaf = reader.read(tooLarge)) {
         assertThrows(IllegalStateException.class, leaf::copyForRead);
       }
+    }
+  }
+
+  /**
+   * Node keys take two bytes of a stored leaf and eight of its slots, so more can be read than
+   * changed.
+   */
+  @ParameterizedTest
+  @EnumSource(Reader.class)
+  @Verifies("FMT-211")
+  void moreNodeKeysThanFitTheSlotsAreRefusedOnTheFirstChange(final Reader reader) throws Exception {
+    final int[] ordinals = new int[64];
+    Arrays.setAll(ordinals, i -> 7 * i);
+    final List<Entry> entries = new ArrayList<>();
+    for (int i = 0; i < 512; i++) {
+      entries.add(new Entry(new byte[] {(byte) (i >>> 8), (byte) i}, posting(ordinals)));
+    }
+    final byte[] image =
+        HOTLeafReferenceCodec.encode(IndexType.CAS, 7, 3, 0, entries, true, new long[0], KeyForm.CHOSEN);
+    try (HOTLeafPage leaf = reader.read(image)) {
+      assertArrayEquals(posting(ordinals), leaf.getValue(511));
+      assertThrows(IllegalStateException.class, leaf::copyForRead);
     }
   }
 

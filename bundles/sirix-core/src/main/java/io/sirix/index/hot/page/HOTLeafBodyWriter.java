@@ -55,8 +55,9 @@ public final class HOTLeafBodyWriter {
   private final long[] constant = new long[HOTLeafBody.MAX_BIT_KEY_LENGTH / Long.BYTES];
   /** Whether the codes of a word start a group because those in front of them leave no room. */
   private final boolean[] opensGroup = new boolean[HOTLeafBody.MAX_BIT_KEY_LENGTH / Long.BYTES];
-  private final char[] ordinals = new char[MAX_ORDINALS];
-  /** One column, or a run of a longer one: 512 values of any width are whole bytes. */
+  /** The node keys of all plain postings, as longs because they are read and packed as such. */
+  private final long[] ordinals = new long[MAX_ORDINALS];
+  /** One column with a value per entry. */
   private final long[] column = new long[MAX_ENTRIES];
 
   private int count;
@@ -88,6 +89,11 @@ public final class HOTLeafBodyWriter {
    */
   static byte[] sectionScratch() {
     return WRITER.get().sections;
+  }
+
+  /** This thread's array for the ordinals of one leaf, valid as long as {@link #slotScratch()}. */
+  static long[] ordinalScratch() {
+    return WRITER.get().ordinals;
   }
 
   /**
@@ -304,8 +310,8 @@ public final class HOTLeafBodyWriter {
   private void readPostings() {
     int fewest = Integer.MAX_VALUE;
     int total = 0;
-    int least = Integer.MAX_VALUE;
-    int most = 0;
+    long least = Long.MAX_VALUE;
+    long most = 0;
     carriedCount = 0;
     for (int i = 0; i < count; i++) {
       final int ordinalCount = readPlainPosting(values[i], valueLengths[i], total);
@@ -321,8 +327,8 @@ public final class HOTLeafBodyWriter {
     }
     leastValue = fewest;
     valueTotal = total;
-    leastOrdinal = Math.min(least, most);
-    mostOrdinal = most;
+    leastOrdinal = (int) Math.min(least, most);
+    mostOrdinal = (int) most;
   }
 
   /**
@@ -344,7 +350,7 @@ public final class HOTLeafBodyWriter {
       if (ordinal <= previous || ordinal > HOTLeafBody.MAX_ORDINAL) {
         return 0;
       }
-      ordinals[to + i] = (char) ordinal;
+      ordinals[to + i] = ordinal;
       previous = ordinal;
     }
     return ordinalCount;
@@ -474,13 +480,7 @@ public final class HOTLeafBodyWriter {
     putByte(ordinalWidth);
     putShort(carriedCount);
     writeSpans(ordinalCounts, leastValue, valueTotal);
-    for (int from = 0; from < valueTotal; from += MAX_ENTRIES) {
-      final int run = Math.min(MAX_ENTRIES, valueTotal - from);
-      for (int i = 0; i < run; i++) {
-        column[i] = ordinals[from + i];
-      }
-      writeColumn(run, leastOrdinal, ordinalWidth);
-    }
+    sectionsEnd = BitUnpackSimd.pack(sections, sectionsEnd, ordinals, 0, valueTotal, leastOrdinal, ordinalWidth);
     for (int i = 0; i < carriedCount; i++) {
       putShort(carried[i]);
     }
