@@ -7,6 +7,7 @@ import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.exception.SirixIOException;
+import io.sirix.exception.UnsupportedFormatVersionException;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexDefs;
 import io.sirix.io.TextFileChecksum;
@@ -31,6 +32,7 @@ import java.util.Set;
 import static io.brackit.query.util.path.Path.parse;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -151,6 +153,29 @@ final class TextFileChecksumConformanceTest {
         file.substring(0, file.length() - 1) + ",\"b\":1}",
         file.substring(0, 21) + file.substring(21).toUpperCase(Locale.ROOT), "{\"a\":10}", "{}", ""}) {
       assertThrows(SirixIOException.class, () -> TextFileChecksum.openJson(utf8(changed), FILE), changed);
+    }
+  }
+
+  @Test
+  @DisplayName("a checksum with nothing before it is no file of a store")
+  void nothingStandsBeforeTheChecksum() {
+    final byte[] checksumAlone = TextFileChecksum.sealXml(new byte[0]);
+    assertThrows(SirixIOException.class, () -> TextFileChecksum.openXml(checksumAlone, Path.of("1.xml")));
+  }
+
+  @Test
+  @DisplayName("settings of another format are refused for their version, whether or not they end as ours do")
+  void anotherFormatIsNamedBeforeTheChecksum() throws IOException {
+    final Path file = resource().resolve("ressetting.obj");
+    final String settings = Files.readString(file);
+    final String foreign = settings.replace("\"binaryEncoding\":\"V0\"", "\"binaryEncoding\":\"V7\"");
+    assertNotEquals(settings, foreign);
+    for (final String content : new String[] {foreign, foreign.substring(0, foreign.indexOf(",\"checksum\"")) + '}'}) {
+      Files.writeString(file, content);
+      final UnsupportedFormatVersionException refusal =
+          assertThrows(UnsupportedFormatVersionException.class, () -> ResourceConfiguration.deserialize(resource()));
+      assertTrue(refusal.getMessage().contains("V7"), refusal.getMessage());
+      assertEquals(content, Files.readString(file));
     }
   }
 

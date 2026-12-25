@@ -35,10 +35,10 @@ final class IndexCatalogueForm {
       element("step").with(text("axis"), text("uri").optional(), text("prefix").optional(), text("local").optional());
 
   /** The steps of an XML path; a JSON path is text. */
-  private static final Element PATH = element("path").holding(many(STEP)).withText();
+  private static final Element PATH = new Element(new QNm("path"), new Attribute[0], List.of(many(STEP)), true);
 
   private static final Element PROJECTION_FIELD =
-      element("projectionField").with(text("contentType")).holding(many(STEP)).withText();
+      new Element(new QNm("projectionField"), new Attribute[] {text("contentType")}, List.of(many(STEP)), true);
 
   private static final Element PROJECTION_FIELDS = element("projectionFields").holding(many(PROJECTION_FIELD));
 
@@ -218,10 +218,6 @@ final class IndexCatalogueForm {
 
     Element holding(final Child... elements) {
       return new Element(name, attributes, List.of(elements), text);
-    }
-
-    Element withText() {
-      return new Element(name, attributes, children, true);
     }
 
     void require(final Node<?> node) {

@@ -328,7 +328,7 @@ public final class HOTIndirectPage implements Page {
    * path (no extraction bytes, or a span wider than the vector).
    */
   private final @Nullable VectorShuffle<Byte> gatherShuffle;
-  private final int gatherLoadOffset; // min extraction position (start of load window)
+  private final int gatherLoadOffset; // the byte of the leading bit (start of load window)
   private final boolean gatherFitsInVector; // true if span ≤ 32 bytes
 
   /** Work counter: shuffles built; a copy of an unchanged layout builds none. */
@@ -543,18 +543,10 @@ public final class HOTIndirectPage implements Page {
       gatherFitsInVector = false;
       return;
     }
-    // Find min/max extraction positions to determine the load window
-    int minPos = Integer.MAX_VALUE;
-    int maxPos = Integer.MIN_VALUE;
-    for (int i = 0; i < numExtractionBytes; i++) {
-      final int pos = extractionPositions[i] & 0xFF;
-      if (pos < minPos)
-        minPos = pos;
-      if (pos > maxPos)
-        maxPos = pos;
-    }
+    // The positions ascend from 0, the byte of the leading bit (FMT-305): the last one ends the load
+    // window.
     final int vectorLen = BYTE_SPECIES.length();
-    if (maxPos - minPos + 1 > vectorLen) {
+    if ((extractionPositions[numExtractionBytes - 1] & 0xFF) >= vectorLen) {
       // Span exceeds vector width (>32 bytes for AVX2) — use scalar fallback
       gatherShuffle = null;
       gatherLoadOffset = 0;
@@ -568,10 +560,10 @@ public final class HOTIndirectPage implements Page {
         : shuffleScratch;
     Arrays.fill(shuffleIndices, 0, vectorLen, 0);
     for (int i = 0; i < numExtractionBytes; i++) {
-      shuffleIndices[i] = (extractionPositions[i] & 0xFF) - minPos;
+      shuffleIndices[i] = extractionPositions[i] & 0xFF;
     }
     gatherShuffle = VectorShuffle.fromValues(BYTE_SPECIES, shuffleIndices);
-    gatherLoadOffset = extractionBase() + minPos;
+    gatherLoadOffset = extractionBase();
     gatherFitsInVector = true;
     GATHER_CONSTRUCTIONS.increment();
   }

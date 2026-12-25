@@ -53,15 +53,11 @@ public enum ByteHandlerKind {
   /** An encrypted stream, whose key lies in the resource itself or in one the caller named. */
   ENCRYPTOR("encryptor");
 
+  /** The name that stands in the settings of a resource. */
   private final String formatName;
 
   ByteHandlerKind(final String formatName) {
     this.formatName = formatName;
-  }
-
-  /** The name that stands in the settings of a resource. */
-  public String formatName() {
-    return formatName;
   }
 
   /**

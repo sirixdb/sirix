@@ -1427,15 +1427,6 @@ public final class ResourceConfiguration {
         + "' in the resource settings; the supported kinds are NONE and ROLLING");
   }
 
-  public static void requireSupportedBinaryEncoding(final Path resource) {
-    final Path configFile = resource.resolve(ResourcePaths.CONFIG_BINARY.getPath());
-    try {
-      requireSupportedBinaryEncoding(Files.readAllBytes(configFile), configFile);
-    } catch (final IOException unreadable) {
-      return;
-    }
-  }
-
   /**
    * The text of a settings file whose checksum holds (CONF-114). Another format version is named
    * first: how its files end is not ours to judge.

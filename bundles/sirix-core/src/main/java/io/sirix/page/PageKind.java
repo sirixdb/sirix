@@ -6470,8 +6470,7 @@ public enum PageKind {
     }
     for (int i = 1; i < distances.length; i++) {
       if ((distances[i] & 0xFF) <= (distances[i - 1] & 0xFF)) {
-        throw new IllegalStateException("Corrupt HOT indirect extraction bytes: distance " + (distances[i] & 0xFF)
-            + " after distance " + (distances[i - 1] & 0xFF));
+        throw new IllegalStateException("Corrupt HOT indirect extraction bytes: distance " + i + " does not increase");
       }
     }
   }

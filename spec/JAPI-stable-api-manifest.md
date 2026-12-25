@@ -1163,7 +1163,6 @@ Source: [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/siri
 [stable] public boolean hasValidTimeSupport();
 [internal] public static void serialize(final ResourceConfiguration config) throws SirixIOException;
 [internal] public static ResourceConfiguration deserialize(final Path file) throws SirixIOException;
-[internal] public static void requireSupportedBinaryEncoding(final Path resource);
 ```
 
 ### io.sirix.access.ResourceConfiguration.ResourcePaths
