@@ -14,4 +14,7 @@ section: Fixed
 - **Pretty-printed metadata reads are indented by depth.** With `withMetaData` and `prettyPrint` each
   empty or cut-off container of an object member moved every later line two spaces to the right, so
   the answer grew with the square of their number: 4,000 records
-  `{"a":{},"b":[]}` took 1.09 GB and now take 3.4 MB. White space only; the values are unchanged (REST-224).
+  `{"a":{},"b":[]}` took 1.09 GB and now take 3.4 MB. A plain read with
+  `prettyPrint` now writes an object that `numberOfNodes` emptied as `{}` instead of over three lines,
+  and an empty member read by its `nodeId` over three lines like any other. White space only; the
+  values are unchanged (REST-224).

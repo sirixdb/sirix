@@ -110,7 +110,7 @@ final class JsonReadTableTest {
           for (final long nodeId : model.keys()) {
             final Read read = Read.of(metadata, nodeId, level, null, null, true);
             // Revision 0 is empty and holds the document node only.
-            JsonReadModel.checkIndentation(nodeId == 0
+            JsonReadModel.checkLayout(nodeId == 0
                 ? stored.answer(read, true, 0, 1, 2)
                 : stored.answer(read, true, 1, 2));
           }

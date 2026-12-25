@@ -6,8 +6,8 @@
   resource answers one valid JSON value under every combination of its parameters, an empty or
   cut-off object is `{}` and an array `[]` in the plain and the metadata form, and `maxLevel`,
   `maxChildren` and `numberOfNodes` say exactly which nodes the answer holds. A limit applies at its
-  whole 64-bit value, and `prettyPrint` indents by the depth of the document. Drop the
-  serializer notes from the gap of
+  whole 64-bit value, and the layout of `prettyPrint` follows the depth of the document.
+  Drop the serializer notes from the gap of
   [REST-101](REST-api.md#rest-101--one-rest-schema-baseline).
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not

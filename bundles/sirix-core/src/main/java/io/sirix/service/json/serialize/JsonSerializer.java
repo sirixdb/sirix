@@ -384,7 +384,7 @@ public final class JsonSerializer extends AbstractSerializer<JsonNodeReadOnlyTrx
             // When the result IS a single fused named structural member, emitRevisionStartNode
             // already opened the wrapping `{` (see wrapRevisionResultInObject); opening another
             // here would double-brace (`"revision":{{…`). Otherwise emit the start-node wrapper.
-            appendObjectStart(withMetaDataField || innerHasChildren);
+            appendObjectStart(true);
             hadToAddBracket = true;
           }
 
@@ -458,7 +458,7 @@ public final class JsonSerializer extends AbstractSerializer<JsonNodeReadOnlyTrx
                 appendObjectEnd(true);
               }
             } else if (hadToAddBracket && rtx.getNodeKey() == startNodeKey) {
-              appendObjectEnd(false);
+              appendObjectEnd(true);
             }
             printCommaIfNeeded(rtx);
           }

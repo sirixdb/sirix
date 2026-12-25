@@ -18,6 +18,8 @@ import java.util.Map;
 import java.util.StringJoiner;
 import java.util.stream.LongStream;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
 /**
  * The answer REST-224 gives a read of a stored JSON document, derived from the text of the document
  * alone: no engine class is asked. The core, CLI and REST tests hold the answers they receive
@@ -187,46 +189,74 @@ public final class JsonReadModel {
       throw new AssertionError(describe(read) + "\n  expected " + expected + "\n  but was  " + actual);
     }
     if (read.prettyPrint && read.nextTopLevelNodes == null) {
-      checkIndentation(answer);
+      checkLayout(answer);
     }
   }
 
   /**
-   * @throws AssertionError if a line is not indented by two spaces for each object and array around
-   *         it
+   * @throws AssertionError if the white space of a pretty-printed answer is not the one of REST-224
    */
-  public static void checkIndentation(final String answer) {
+  public static void checkLayout(final String answer) {
+    assertEquals(layout(withoutWhiteSpace(answer)), answer);
+  }
+
+  /** Lays out a JSON text without white space as REST-224 states it for {@code prettyPrint}. */
+  private static String layout(final String compact) {
+    final var laidOut = new StringBuilder();
     int depth = 0;
+    boolean inString = false;
+    for (int i = 0; i < compact.length(); i++) {
+      final char character = compact.charAt(i);
+      if (inString || character == '"') {
+        laidOut.append(character);
+        if (character == '\\') {
+          laidOut.append(compact.charAt(++i));
+        } else if (character == '"') {
+          inString = !inString;
+        }
+      } else if (character == '{' || character == '[') {
+        laidOut.append(character);
+        if (compact.charAt(i + 1) == character + 2) {
+          laidOut.append(compact.charAt(++i));
+        } else {
+          line(laidOut, ++depth);
+        }
+      } else if (character == '}' || character == ']') {
+        line(laidOut, --depth);
+        laidOut.append(character);
+      } else if (character == ',') {
+        laidOut.append(character);
+        line(laidOut, depth);
+      } else {
+        laidOut.append(character == ':'
+            ? ": "
+            : character);
+      }
+    }
+    return laidOut.toString();
+  }
+
+  private static void line(final StringBuilder laidOut, final int depth) {
+    laidOut.append('\n').repeat("  ", depth);
+  }
+
+  private static String withoutWhiteSpace(final String answer) {
+    final var compact = new StringBuilder();
     boolean inString = false;
     for (int i = 0; i < answer.length(); i++) {
       final char character = answer.charAt(i);
-      if (inString) {
-        if (character == '\\') {
-          i++;
-        } else if (character == '"') {
-          inString = false;
-        }
-      } else if (character == '"') {
-        inString = true;
-      } else if (character == '{' || character == '[') {
-        depth++;
-      } else if (character == '}' || character == ']') {
-        depth--;
-      } else if (character == '\n') {
-        int text = i + 1;
-        while (answer.charAt(text) == ' ') {
-          text++;
-        }
-        final boolean closes = answer.charAt(text) == '}' || answer.charAt(text) == ']';
-        final int expected = 2 * (closes
-            ? depth - 1
-            : depth);
-        if (text - i - 1 != expected) {
-          throw new AssertionError(
-              "indented by " + (text - i - 1) + " instead of " + expected + " at " + text + ": " + answer);
-        }
+      if (inString && character == '\\') {
+        compact.append(character).append(answer.charAt(++i));
+        continue;
+      }
+      if (character == '"') {
+        inString = !inString;
+      }
+      if (inString || !Character.isWhitespace(character)) {
+        compact.append(character);
       }
     }
+    return compact.toString();
   }
 
   private String describe(final Read read) {

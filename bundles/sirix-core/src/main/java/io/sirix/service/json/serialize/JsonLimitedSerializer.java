@@ -277,7 +277,8 @@ public final class JsonLimitedSerializer implements Callable<Void> {
       }
 
       // Check if we should visit this node's children
-      boolean willVisitChildren = shouldVisitChildren(rtx) && firstChildFitsNodeLimit(rtx);
+      final boolean mayVisitChildren = shouldVisitChildren(rtx);
+      final boolean willVisitChildren = mayVisitChildren && firstChildFitsNodeLimit(rtx);
 
       // Emit the node (without commas - we handle them above)
       emitNodeWithoutTrailingComma(rtx, willVisitChildren);
@@ -300,6 +301,9 @@ public final class JsonLimitedSerializer implements Callable<Void> {
       } else if (willVisitChildren) {
         // We were going to visit children but terminated - still need to emit end node
         emitEndNode(rtx, true);
+      } else if (mayVisitChildren && !withMetaDataField()) {
+        // Without metadata the first node that does not fit ends the answer (REST-224).
+        shouldTerminate = true;
       }
 
       // Stop if we should terminate
@@ -354,12 +358,12 @@ public final class JsonLimitedSerializer implements Callable<Void> {
 
   /**
    * Whether the first child of {@code rtx} passes the same node-limit pre-check
-   * {@link #visitChildren} applies. With metadata, a container opens its value array and the first
-   * child's object, but only the child closes that object. If the child is cut, the container must be
-   * emitted as a leaf instead to avoid leaving an unmatched opening brace.
+   * {@link #visitChildren} applies. If the child is cut, the container must be emitted as a leaf: its
+   * brackets stay on one line, and with metadata it would otherwise open the first child's object,
+   * which only the child closes.
    */
   private boolean firstChildFitsNodeLimit(JsonNodeReadOnlyTrx rtx) {
-    if (maxNodes <= 0 || !withMetaDataField()) {
+    if (maxNodes <= 0) {
       return true;
     }
     if (nodeCount + 1 > maxNodes) {
@@ -482,7 +486,7 @@ public final class JsonLimitedSerializer implements Callable<Void> {
 
         if (startNodeKey != Fixed.NULL_NODE_KEY.getStandardProperty() && rtx.getNodeKey() == startNodeKey
             && serializeStartNodeWithBrackets) {
-          appendObjectStart(withMetaDataField() || willVisitChildren);
+          appendObjectStart(true);
           hadToAddBracket = true;
         }
 
@@ -568,7 +572,7 @@ public final class JsonLimitedSerializer implements Callable<Void> {
               appendObjectEnd(true);
             }
           } else if (hadToAddBracket && isStartNode) {
-            appendObjectEnd(false);
+            appendObjectEnd(true);
           }
           if (printTrailingComma) {
             printCommaIfNeeded(rtx);
