@@ -57,28 +57,25 @@ public final class AllTimeAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends
   protected R computeNext() {
     while (revision <= maxRevision) {
       final R rtx = resourceSession.beginNodeReadOnlyTrx(revision);
-      if (rtx.moveTo(nodeKey)) {
+      if (movedTo(rtx, nodeKey)) {
         revision++;
         hasMoved = true;
         return rtx;
       }
-      // moveTo failed: either we're still in the prefix before the node was created, or the node
-      // is gone after a prior yield. Either way, this rtx is ours alone — close it so it does not
-      // leak.
-      if (hasMoved) {
-        // VER-208: only a revert can bring the node back, so the walk continues at the next
-        // revision that published one. A resource without a revert ends here, as it always did.
-        final int next = reverts.nextAfter(rtx, revision, maxRevision);
-        rtx.close();
-        if (next == RevertRevisions.NONE) {
-          break;
-        }
-        revision = next;
-      } else {
-        // Index might be missing (storeNodeHistory off) — keep scanning.
-        rtx.close();
-        revision++;
+      // The revision does not hold the node, so the reader is closed here on every way out.
+      final int next;
+      try (rtx) {
+        // Before the first hit the index might be missing (storeNodeHistory off): keep scanning.
+        // After it, only a revert can bring the node back (VER-208), so the walk continues at the
+        // next revision that published one. A resource without a revert ends here, as it always did.
+        next = hasMoved
+            ? reverts.nextAfter(rtx, revision, maxRevision)
+            : revision + 1;
       }
+      if (next == RevertRevisions.NONE) {
+        break;
+      }
+      revision = next;
     }
 
     return endOfData();

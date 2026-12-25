@@ -61,11 +61,13 @@ public final class PastAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends No
     while (revision > 0) {
       final R rtx = resourceSession.beginNodeReadOnlyTrx(revision);
       revision--;
-      if (rtx.moveTo(nodeKey)) {
+      if (movedTo(rtx, nodeKey)) {
         return rtx;
       }
-      final boolean allocated = nodeKey <= rtx.getMaxNodeKey();
-      rtx.close();
+      final boolean allocated;
+      try (rtx) {
+        allocated = nodeKey <= rtx.getMaxNodeKey();
+      }
       if (!allocated) {
         // The key lies above the frontier of this revision (VER-104): a revision above created
         // the node and no older one can hold it.

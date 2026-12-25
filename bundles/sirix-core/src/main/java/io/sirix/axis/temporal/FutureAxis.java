@@ -64,14 +64,16 @@ public final class FutureAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends 
     int maxRevision = resourceSession.getMostRecentRevisionNumber();
     while (revision <= maxRevision) {
       final R rtx = resourceSession.beginNodeReadOnlyTrx(revision);
-      if (rtx.moveTo(nodeKey)) {
+      if (movedTo(rtx, nodeKey)) {
         revision++;
         return rtx;
       }
       // VER-208: only a revert can bring the node back, so the walk continues at the next revision
       // that published one. A resource without a revert ends here, as it always did.
-      final int next = reverts.nextAfter(rtx, revision, maxRevision);
-      rtx.close();
+      final int next;
+      try (rtx) {
+        next = reverts.nextAfter(rtx, revision, maxRevision);
+      }
       if (next == RevertRevisions.NONE) {
         break;
       }

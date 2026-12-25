@@ -6,11 +6,11 @@ import io.brackit.query.function.AbstractFunction;
 import io.brackit.query.function.json.JSONFun;
 import io.brackit.query.jdm.Sequence;
 import io.brackit.query.jdm.Signature;
+import io.brackit.query.jdm.json.JsonItem;
 import io.brackit.query.module.StaticContext;
 import io.sirix.query.ImplicitRevisionResolver;
 import io.sirix.axis.temporal.RecordRevisionsLookup;
 import io.sirix.query.json.JsonDBItem;
-import io.sirix.query.json.JsonItemFactory;
 
 /**
  * <p>
@@ -46,7 +46,6 @@ public final class FirstExisting extends AbstractFunction {
   @Override
   public Sequence execute(final StaticContext sctx, final QueryContext ctx, final Sequence[] args) {
     final JsonDBItem item = (JsonDBItem) args[0];
-    final var resourceSession = item.getTrx().getResourceSession();
     // QRY-801: the store's implicit revision is the most recent one this query sees.
     final int mostRecent = ImplicitRevisionResolver.forItem(ctx, item);
     if (mostRecent == 0) {
@@ -60,17 +59,13 @@ public final class FirstExisting extends AbstractFunction {
       if (revision > mostRecent) {
         return null;
       }
-      final var rtx = resourceSession.beginNodeReadOnlyTrx(revision);
-      rtx.moveTo(item.getNodeKey());
-      return new JsonItemFactory().getSequence(rtx, item.getCollection());
+      return TemporalNavigation.itemIn(item, revision);
     }
 
     for (int revisionNumber = 1; revisionNumber <= mostRecent; revisionNumber++) {
-      final var rtx = resourceSession.beginNodeReadOnlyTrx(revisionNumber);
-      if (rtx.moveTo(item.getNodeKey())) {
-        return new JsonItemFactory().getSequence(rtx, item.getCollection());
-      } else {
-        rtx.close();
+      final JsonItem found = TemporalNavigation.itemIn(item, revisionNumber);
+      if (found != null) {
+        return found;
       }
     }
     return null;

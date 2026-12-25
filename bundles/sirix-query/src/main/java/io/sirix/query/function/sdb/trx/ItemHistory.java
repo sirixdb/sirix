@@ -8,6 +8,7 @@ import io.brackit.query.jdm.Sequence;
 import io.brackit.query.jdm.Signature;
 import io.brackit.query.module.StaticContext;
 import io.brackit.query.sequence.ItemSequence;
+import io.sirix.query.FailedLookupCleanup;
 import io.sirix.query.ImplicitRevisionResolver;
 import io.sirix.access.ReadTransactionScope;
 import io.sirix.api.NodeReadOnlyTrx;
@@ -24,6 +25,8 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -82,27 +85,35 @@ public final class ItemHistory extends AbstractFunction {
     if (indexedRevisions == null) {
       final Deque<Item> sequences = new ArrayDeque<>();
       final RecordStampHistory history = new RecordStampHistory(resourceSession, item.getNodeKey());
-      int revision = mostRecent;
-      while (revision > 0) {
-        final NodeReadOnlyTrx rtxInRevision = resourceSession.beginNodeReadOnlyTrx(revision);
-        if (rtxInRevision.moveTo(item.getNodeKey())) {
-          if (rtxInRevision instanceof XmlNodeReadOnlyTrx) {
-            assert item instanceof XmlDBNode;
-            final var xmlDBNode = new XmlDBNode((XmlNodeReadOnlyTrx) rtxInRevision, ((XmlDBNode) item).getCollection());
-            sequences.addFirst(xmlDBNode);
-          } else if (rtxInRevision instanceof JsonNodeReadOnlyTrx trx) {
-            assert item instanceof JsonDBItem;
-            final var jsonItem = new JsonItemFactory().getSequence(trx, ((JsonDBItem) item).getCollection());
-            sequences.addFirst(jsonItem);
+      final Queue<NodeReadOnlyTrx> opened = new ArrayDeque<>();
+      try {
+        int revision = mostRecent;
+        while (revision > 0) {
+          final NodeReadOnlyTrx rtxInRevision = resourceSession.beginNodeReadOnlyTrx(revision);
+          opened.add(rtxInRevision);
+          if (rtxInRevision.moveTo(item.getNodeKey())) {
+            if (rtxInRevision instanceof XmlNodeReadOnlyTrx) {
+              assert item instanceof XmlDBNode;
+              final var xmlDBNode =
+                  new XmlDBNode((XmlNodeReadOnlyTrx) rtxInRevision, ((XmlDBNode) item).getCollection());
+              sequences.addFirst(xmlDBNode);
+            } else if (rtxInRevision instanceof JsonNodeReadOnlyTrx trx) {
+              assert item instanceof JsonDBItem;
+              final var jsonItem = new JsonItemFactory().getSequence(trx, ((JsonDBItem) item).getCollection());
+              sequences.addFirst(jsonItem);
+            }
+            revision = history.olderThan(rtxInRevision);
+          } else {
+            final boolean mayBeOlder = !RecordStampHistory.notYetAllocated(rtxInRevision, item.getNodeKey());
+            rtxInRevision.close();
+            revision = mayBeOlder
+                ? revision - 1
+                : RecordStampHistory.NONE;
           }
-          revision = history.olderThan(rtxInRevision);
-        } else {
-          final boolean mayBeOlder = !RecordStampHistory.notYetAllocated(rtxInRevision, item.getNodeKey());
-          rtxInRevision.close();
-          revision = mayBeOlder
-              ? revision - 1
-              : RecordStampHistory.NONE;
         }
+      } catch (final RuntimeException | Error failure) {
+        closeOpened(failure, opened);
+        throw failure;
       }
 
       return new ItemSequence(sequences.toArray(new Item[0]));
@@ -118,6 +129,7 @@ public final class ItemHistory extends AbstractFunction {
 
       // Open transactions and resolve nodes in parallel using virtual threads
       final Item[] results = new Item[revisions.length];
+      final Queue<NodeReadOnlyTrx> opened = new ConcurrentLinkedQueue<>();
       try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
         final List<Future<?>> futures = new ArrayList<>(revisions.length);
         for (int i = 0; i < revisions.length; i++) {
@@ -125,6 +137,7 @@ public final class ItemHistory extends AbstractFunction {
           final int revision = revisions[i];
           futures.add(executor.submit(ReadTransactionScope.carry(() -> {
             final NodeReadOnlyTrx rtxInRevision = resourceSession.beginNodeReadOnlyTrx(revision);
+            opened.add(rtxInRevision);
             if (rtxInRevision.moveTo(nodeKey)) {
               if (isJson) {
                 results[idx] = jsonItemFactory.getSequence((JsonNodeReadOnlyTrx) rtxInRevision,
@@ -140,10 +153,15 @@ public final class ItemHistory extends AbstractFunction {
         for (final Future<?> future : futures) {
           future.get();
         }
-      } catch (InterruptedException e) {
-        Thread.currentThread().interrupt();
-        throw new RuntimeException("Failed to load item history in parallel", e);
-      } catch (Exception e) {
+      } catch (final Exception | Error e) {
+        // The executor is closed by now, so no task opens a reader after this.
+        closeOpened(e, opened);
+        if (e instanceof InterruptedException) {
+          Thread.currentThread().interrupt();
+        }
+        if (e instanceof Error error) {
+          throw error;
+        }
         throw new RuntimeException("Failed to load item history in parallel", e);
       }
 
@@ -156,6 +174,13 @@ public final class ItemHistory extends AbstractFunction {
       }
 
       return new ItemSequence(sequences.toArray(new Item[0]));
+    }
+  }
+
+  /** QRY-804: a history that fails hands out no item, so it closes every reader it opened. */
+  private static void closeOpened(final Throwable failure, final Queue<NodeReadOnlyTrx> opened) {
+    for (final NodeReadOnlyTrx reader : opened) {
+      FailedLookupCleanup.closeAfter(failure, reader::close);
     }
   }
 }
