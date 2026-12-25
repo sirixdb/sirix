@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "id": "fail-before-sirix-core-test-io.sirix.access.writerpermitorderpropertytest",
+      "kind": "fail-before",
+      "commit": "a0718d55f349999f5eb32a958fc4b81e63b83c9d",
+      "base": "0f01d501ef29249915fb90a3c9609c55093b2c76",
+      "task": ":sirix-core:test",
+      "filter": "io.sirix.access.WriterPermitOrderPropertyTest",
+      "verdict": "proven",
+      "head_exit": 0,
+      "base_exit": 1,
+      "head_tests": 3,
+      "head_failed": 0,
+      "head_skipped": 0,
+      "base_tests": 3,
+      "base_failed": 2
+    },
+    {
+      "id": "fail-before-sirix-core-test-io.sirix.access.trx.node.writeradmissionwaittest",
+      "kind": "fail-before",
+      "commit": "a0718d55f349999f5eb32a958fc4b81e63b83c9d",
+      "base": "0f01d501ef29249915fb90a3c9609c55093b2c76",
+      "task": ":sirix-core:test",
+      "filter": "io.sirix.access.trx.node.WriterAdmissionWaitTest",
+      "verdict": "proven",
+      "head_exit": 0,
+      "base_exit": 1,
+      "head_tests": 20,
+      "head_failed": 0,
+      "head_skipped": 0,
+      "base_tests": 20,
+      "base_failed": 7
+    }
+  ]
+}
