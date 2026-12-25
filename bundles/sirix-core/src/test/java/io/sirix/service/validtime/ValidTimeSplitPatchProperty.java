@@ -38,7 +38,10 @@ final class ValidTimeSplitPatchProperty {
   private static final List<String> NAMES = List.of("a", "b", "");
   private static final List<String> OPERATIONS = List.of("add", "add", "replace", "remove", "test");
   private static final List<String> SCALARS = List.of("1", "1.0", "2", "\"x\"", "\"y\"", "true", "false", "null");
+  // jqwik calls open() before the properties; NullAway does not recognize that lifecycle.
+  @SuppressWarnings("NullAway.Init")
   private static Path directory;
+  @SuppressWarnings("NullAway.Init")
   private static JsonRecords records;
 
   @BeforeContainer
@@ -180,7 +183,8 @@ final class ValidTimeSplitPatchProperty {
         final ValidTimeSplitException refusal =
             assertThrows(ValidTimeSplitException.class, () -> patch.applyTo(wtx, record));
         assertEquals(ValidTimeSplitError.VTP0007, refusal.getCode());
-        assertTrue(refusal.getMessage().contains("operation " + (indexOf(operations, refused) + 1) + " "),
+        assertTrue(
+            String.valueOf(refusal.getMessage()).contains("operation " + (indexOf(operations, refused) + 1) + " "),
             refusal.getMessage());
       }
 

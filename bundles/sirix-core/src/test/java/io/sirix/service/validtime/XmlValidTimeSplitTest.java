@@ -18,6 +18,7 @@ import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.axis.temporal.AllTimeAxis;
 import io.sirix.spec.Verifies;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -54,13 +55,13 @@ final class XmlValidTimeSplitTest {
     return store(xml, builder -> builder.validTimePaths(validFrom, validTo));
   }
 
-  private static ValidTimeSplitResult update(final XmlRecords records, final String from, final String to,
-      final String city, final long... nodeKeys) {
+  private static ValidTimeSplitResult update(final XmlRecords records, final @Nullable String from,
+      final @Nullable String to, final String city, final long... nodeKeys) {
     return ValidTimeSplit.update(records.wtx, nodeKeys, 0, nodeKeys.length, portion(from, to), setCity(city));
   }
 
-  private static ValidTimeSplitResult delete(final XmlRecords records, final String from, final String to,
-      final long... nodeKeys) {
+  private static ValidTimeSplitResult delete(final XmlRecords records, final @Nullable String from,
+      final @Nullable String to, final long... nodeKeys) {
     return ValidTimeSplit.delete(records.wtx, nodeKeys, 0, nodeKeys.length, portion(from, to));
   }
 
@@ -566,7 +567,8 @@ final class XmlValidTimeSplitTest {
           () -> delete(records, "Mar", "Jun", 2), () -> update(records, "Mar", null, "Munich", 2),
           () -> update(records, null, "Mar", "Munich", 2))) {
         final ValidTimeSplitException refusal = assertRefused(records, ValidTimeSplitError.VTP0003, needsAStart);
-        assertTrue(refusal.getMessage().contains("has no @Q{urn:t}validFrom and no prefix"), refusal.getMessage());
+        assertTrue(String.valueOf(refusal.getMessage()).contains("has no @Q{urn:t}validFrom and no prefix"),
+            refusal.getMessage());
       }
       update(records, null, null, "Munich", 2);
       records.wtx.rollback();
@@ -635,7 +637,9 @@ final class XmlValidTimeSplitTest {
       final ValidTimeSplitException refusal = assertThrows(ValidTimeSplitException.class,
           () -> new XmlValidTimeRecords((InternalXmlNodeTrx) records.wtx, new ValidTimeConfig(from, to)));
       assertEquals(ValidTimeSplitError.VTP0005, refusal.getCode());
-      assertTrue(refusal.getMessage().contains(from) && refusal.getMessage().contains(to), refusal.getMessage());
+      assertTrue(
+          String.valueOf(refusal.getMessage()).contains(from) && String.valueOf(refusal.getMessage()).contains(to),
+          refusal.getMessage());
     }
   }
 
@@ -678,7 +682,7 @@ final class XmlValidTimeSplitTest {
       final Runnable call = () -> ValidTimeSplit.update(records.wtx, new long[] {2}, 0, 1, portion("Sep", null), patch);
       if (isRefused) {
         final ValidTimeSplitException refusal = assertRefused(records, ValidTimeSplitError.VTP0006, call);
-        assertTrue(refusal.getMessage().contains("names a bound: " + path), refusal.getMessage());
+        assertTrue(String.valueOf(refusal.getMessage()).contains("names a bound: " + path), refusal.getMessage());
       } else {
         call.run();
       }
@@ -687,6 +691,7 @@ final class XmlValidTimeSplitTest {
 
   @Test
   @Verifies("VTP-601")
+  @SuppressWarnings("NullAway") // null on purpose
   void theArgumentsAreChecked() {
     try (XmlRecords records = store("<crm>" + C1 + "</crm>")) {
       final ValidTimeRange all = ValidTimeRange.unbounded();
