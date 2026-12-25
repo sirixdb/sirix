@@ -6,11 +6,14 @@ package io.sirix.page;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.index.IndexType;
 import io.sirix.node.MemorySegmentBytesIn;
+import io.sirix.node.NodeKind;
+import io.sirix.node.RevisionReferencesNode;
 import io.sirix.node.interfaces.DataRecord;
 import io.sirix.spec.Verifies;
 import net.jqwik.api.Arbitraries;
 import net.jqwik.api.Arbitrary;
 import net.jqwik.api.Combinators;
+import net.jqwik.api.Example;
 import net.jqwik.api.ForAll;
 import net.jqwik.api.Property;
 import net.jqwik.api.Provide;
@@ -18,7 +21,9 @@ import net.jqwik.api.constraints.LongRange;
 
 import java.lang.foreign.MemorySegment;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Random;
 import java.util.TreeMap;
 
 import static io.sirix.page.NodeHistoryImage.REMOVED;
@@ -31,8 +36,10 @@ import static io.sirix.page.NodeHistoryPageFixture.write;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -110,24 +117,111 @@ final class NodeHistoryPagePropertyTest {
   }
 
   /**
-   * A working page that takes entries from a page that was read holds them as if it had written them.
+   * A working page that takes entries from a page that was read holds them as if it had written them:
+   * the slots asked for say what the read page says, every other slot what it said before, and the
+   * heap counts no byte of a replaced record as used.
    */
-  @Property(tries = 60)
+  @Property(tries = 150)
   void entriesMoveFromAReadPageIntoAWorkingPage(@ForAll("pages") final Object[] entries,
-      @ForAll final boolean deweyIds) {
+      @ForAll("pages") final Object[] before, @ForAll final long seed, @ForAll final boolean deweyIds) {
     final ResourceConfiguration config =
         ResourceConfiguration.newBuilder("history").saltRecordPages(false).useDeweyIDs(deweyIds).build();
-    final byte[] image = NodeHistoryImage.of(PAGE_KEY, 12, 0, entries, new TreeMap<>()).bytes();
-    final KeyValueLeafPage page = read(config, image);
-    final KeyValueLeafPage working = workingPage(config, PAGE_KEY, 12);
-    try {
-      for (int slot = 0; slot < SLOTS; slot++) {
-        working.copySlotFromPage(page, slot);
-        assertEquals(entries[slot] != null, working.hasSlot(slot));
+    final Random random = new Random(seed);
+    final long[] wanted = new long[SLOTS / Long.SIZE];
+    for (int word = 0; word < wanted.length; word++) {
+      wanted[word] = switch (random.nextInt(4)) {
+        case 0 -> 0L;
+        case 1 -> random.nextLong();
+        default -> -1L;
+      };
+    }
+    final Object[] expected = before.clone();
+    for (int slot = 0; slot < SLOTS; slot++) {
+      if ((wanted[slot >>> 6] >>> slot & 1) != 0 && entries[slot] != null) {
+        expected[slot] = entries[slot];
       }
-      assertArrayEquals(image, write(config, working));
+    }
+    final KeyValueLeafPage page = read(config, NodeHistoryImage.of(PAGE_KEY, 12, 0, entries, new TreeMap<>()).bytes());
+    final KeyValueLeafPage working = workingPage(config, PAGE_KEY, 12, before, false);
+    try {
+      working.addReferences(config);
+      final long untouched = random.nextInt(SLOTS);
+      working.markSlotForPreservation((int) untouched);
+      working.copyNodeHistoryRuns(page, wanted);
+      int populated = 0;
+      int used = 0;
+      for (int slot = 0; slot < SLOTS; slot++) {
+        assertEquals(expected[slot] != null, working.hasSlot(slot), "slot " + slot);
+        if (expected[slot] != null) {
+          populated++;
+          used += PageLayout.getDirDataLength(working.getSlottedPage(), slot);
+          final DataRecord said = config.recordPersister.deserialize(new MemorySegmentBytesIn(working.getSlot(slot)),
+              PAGE_KEY * SLOTS + slot, null, config);
+          if (expected[slot] == REMOVED) {
+            assertEquals(NodeKind.DELETE, said.getKind(), "slot " + slot);
+          } else {
+            assertArrayEquals((int[]) expected[slot],
+                assertInstanceOf(RevisionReferencesNode.class, said).getRevisions(), "slot " + slot);
+          }
+        }
+      }
+      assertEquals(populated, working.populatedSlotCount());
+      assertEquals(used, PageLayout.getHeapUsed(working.getSlottedPage()));
+      final boolean replaced =
+          (wanted[(int) untouched >>> 6] >>> untouched & 1) != 0 && entries[(int) untouched] != null;
+      assertEquals(!replaced, PageLayout.isSlotPreserved(working.getSlottedPage(), (int) untouched));
+      assertArrayEquals(NodeHistoryImage.of(PAGE_KEY, 12, 0, expected, new TreeMap<>()).bytes(),
+          write(config, working));
     } finally {
       working.close();
+      page.close();
+    }
+  }
+
+  /** An entry that comes inline replaces the overflow page an older entry of the node had. */
+  @Example
+  void anEntryThatMovesReplacesAnOverflowPage() {
+    final Object[] entries = new Object[SLOTS];
+    entries[7] = new int[] {1, 2};
+    final KeyValueLeafPage page =
+        read(UNSALTED, NodeHistoryImage.of(PAGE_KEY, 12, 0, entries, new TreeMap<>()).bytes());
+    final KeyValueLeafPage working = workingPage(UNSALTED, PAGE_KEY, 12);
+    try {
+      working.setPageReference(PAGE_KEY * SLOTS + 7, new PageReference().setKey(77));
+      working.setPageReference(PAGE_KEY * SLOTS + 8, new PageReference().setKey(88));
+      working.copyNodeHistoryRuns(page, page.getSlotBitmap());
+      assertNull(working.getPageReference(PAGE_KEY * SLOTS + 7));
+      assertNotNull(working.getPageReference(PAGE_KEY * SLOTS + 8));
+      assertTrue(working.hasSlot(7));
+    } finally {
+      working.close();
+      page.close();
+    }
+  }
+
+  /** Runs go one way, between pages of the same key; anything else is refused and changes nothing. */
+  @Example
+  void runsMoveOnlyFromAnEncodedPageIntoSlots() {
+    final Object[] entries = new Object[SLOTS];
+    entries[7] = new int[] {1, 2};
+    final byte[] image = NodeHistoryImage.of(PAGE_KEY, 12, 0, entries, new TreeMap<>()).bytes();
+    final long[] all = new long[SLOTS / Long.SIZE];
+    Arrays.fill(all, -1L);
+    final KeyValueLeafPage page = read(UNSALTED, image);
+    final KeyValueLeafPage other = read(UNSALTED, image);
+    final KeyValueLeafPage working = workingPage(UNSALTED, PAGE_KEY, 12);
+    final KeyValueLeafPage elsewhere = workingPage(UNSALTED, PAGE_KEY + 1, 12);
+    try {
+      assertThrows(IllegalArgumentException.class, () -> page.copyNodeHistoryRuns(other, all));
+      assertThrows(IllegalArgumentException.class, () -> elsewhere.copyNodeHistoryRuns(working, all));
+      assertThrows(IllegalArgumentException.class, () -> elsewhere.copyNodeHistoryRuns(page, all));
+      assertThrows(IllegalArgumentException.class, () -> working.copySlotFromPage(page, 7));
+      assertFalse(working.hasSlot(7));
+      assertFalse(elsewhere.hasSlot(7));
+    } finally {
+      elsewhere.close();
+      working.close();
+      other.close();
       page.close();
     }
   }
@@ -144,6 +238,10 @@ final class NodeHistoryPagePropertyTest {
     }).list().ofMinSize(1).ofMaxSize(5);
   }
 
+  /**
+   * For every node the newest fragment that says something wins, and the merged page is in memory
+   * byte for byte the page that a reader gets when the same entries were written as one page.
+   */
   @Property(tries = 150)
   void mergedFragmentsSayWhatTheNewestOfThemSays(@ForAll("fragments") final List<Object[]> newestFirst,
       @ForAll @LongRange(min = 1, max = 1000) final long revision) {
@@ -175,11 +273,11 @@ final class NodeHistoryPagePropertyTest {
       assertEquals(PAGE_KEY, merged.getPageKey());
       assertEquals(revision, merged.getRevision());
       assertEquals(IndexType.RECORD_TO_REVISIONS, merged.getIndexType());
-      int references = 0;
+      final TreeMap<Integer, Long> references = new TreeMap<>();
       for (int slot = 0; slot < SLOTS; slot++) {
         final long key = PAGE_KEY * SLOTS + slot;
         if (expected[slot] instanceof final Overflow overflow) {
-          references++;
+          references.put(slot, overflow.key());
           assertEquals(overflow.key(), assertNotNullReference(merged.getPageReference(key)).getKey(), "slot " + slot);
           assertNull(merged.readNodeHistory(key), "slot " + slot);
           expected[slot] = null;
@@ -187,8 +285,16 @@ final class NodeHistoryPagePropertyTest {
           assertNull(merged.getPageReference(key), "slot " + slot);
         }
       }
-      assertEquals(references, merged.getReferencesMap().size());
+      assertEquals(references.size(), merged.getReferencesMap().size());
       assertSays(expected, merged);
+      final KeyValueLeafPage whole =
+          read(UNSALTED, NodeHistoryImage.of(PAGE_KEY, (int) revision, 0, expected, references).bytes());
+      try {
+        final long used = NodeHistoryFrame.LANES + PageLayout.getHeapEnd(whole.getSlottedPage());
+        assertEquals(-1, whole.getSlottedPage().asSlice(0, used).mismatch(merged.getSlottedPage().asSlice(0, used)));
+      } finally {
+        whole.close();
+      }
     } finally {
       merged.close();
     }

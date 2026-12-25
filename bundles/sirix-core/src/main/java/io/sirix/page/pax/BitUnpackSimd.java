@@ -9,6 +9,9 @@ import jdk.incubator.vector.VectorOperators;
 import jdk.incubator.vector.VectorShuffle;
 
 import java.lang.foreign.MemorySegment;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
+import java.nio.ByteOrder;
 import java.lang.foreign.ValueLayout;
 
 /**
@@ -85,6 +88,8 @@ import java.lang.foreign.ValueLayout;
 public final class BitUnpackSimd {
 
   private static final int LANES = ColumnLoad.LANES;
+
+  private static final VarHandle LONG_LE = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
 
   /**
    * Widest column the two-load window covers. Derived rather than asserted: the last lane's low word
@@ -321,28 +326,22 @@ public final class BitUnpackSimd {
     int buffered = 0;
     int position = targetOffset;
     for (int i = from, end = from + count; i < end; i++) {
-      long value = (values[i] - base) & mask;
-      int width = bitWidth;
-      if (width > MAX_BIT_WIDTH) {
-        // Up to seven bits wait in the buffer, so a wider value would not fit; emit half of it first.
-        buffer |= (value & 0xFFFF_FFFFL) << buffered;
-        for (int k = 0; k < Integer.BYTES; k++) {
-          target[position++] = (byte) buffer;
-          buffer >>>= Byte.SIZE;
-        }
-        value >>>= Integer.SIZE;
-        width -= Integer.SIZE;
-      }
+      final long value = (values[i] - base) & mask;
       buffer |= value << buffered;
-      buffered += width;
-      while (buffered >= Byte.SIZE) {
-        target[position++] = (byte) buffer;
-        buffer >>>= Byte.SIZE;
-        buffered -= Byte.SIZE;
+      buffered += bitWidth;
+      if (buffered >= Long.SIZE) {
+        // Whole words: a store per value's bytes costs more than everything else here.
+        LONG_LE.set(target, position, buffer);
+        position += Long.BYTES;
+        buffered -= Long.SIZE;
+        buffer = buffered == 0
+            ? 0L
+            : value >>> bitWidth - buffered;
       }
     }
-    if (buffered > 0) {
-      target[position] = (byte) buffer;
+    for (; buffered > 0; buffered -= Byte.SIZE) {
+      target[position++] = (byte) buffer;
+      buffer >>>= Byte.SIZE;
     }
   }
 

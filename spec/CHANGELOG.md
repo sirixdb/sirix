@@ -10,7 +10,9 @@
   Record pages (page kind 1) with index type 3 are refused; [FMT-404](FMT-disk-format.md#fmt-404--one-form-of-every-persisted-structure)
   lists the removed form. The maintainer accepted the layout and its 13 choices on 2026-12-25, until
   the freeze and on the condition that neither reads nor commits become measurably slower than on
-  main; the three requirements stay partial until a paired timing has shown it.
+  main; the three requirements stay partial until a paired timing has shown it. FMT-243 also says
+  how a page read for modification and a merged page take the entries of their fragments: a run is
+  decoded once, and a merged page has the frame of a page read from storage.
 - Add [VER-207](VER-versioning-bitemporal.md#ver-207--node-history-across-reverts),
   [VER-208](VER-versioning-bitemporal.md#ver-208--temporal-axes-across-reverts) and
   [TXN-406](TXN-transactions-durability.md#txn-406--a-history-copy-carries-the-last-revert-revision).

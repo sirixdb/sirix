@@ -146,8 +146,7 @@ final class NodeHistoryFrame {
 
   private static void copyShortList(final MemorySegment frame, final long shape, final int list, final long range,
       final int[] target, final int offset) {
-    int revision = (int) shape
-        + (int) value(frame, frame.get(LE.INT, FIRSTS_AT), (int) (shape >>> FIRST_WIDTH_SHIFT) & 0x1F, list);
+    int revision = firstRevision(frame, shape, list);
     target[offset] = revision;
     int delta = (int) range;
     final int end = (int) (range >>> Integer.SIZE);
@@ -201,32 +200,76 @@ final class NodeHistoryFrame {
   // Entries for a page under modification and for a merge
   // -------------------------------------------------------------------------------------------
 
+  /** The base, the widths and the number of short lists, for the methods that take them. */
+  static long shape(final MemorySegment frame) {
+    return frame.get(LE.LONG, SHAPE);
+  }
+
   /**
-   * Write what the page says of {@code slot} as the record image a slotted page holds.
+   * Write the record image in which a slotted page holds the entry with this code.
    *
-   * @param integers room for {@link #MAX_LONG_LIST_WORDS} integers
-   * @return the bytes written, 0 for no entry
+   * @param shape {@link #shape} of the frame
+   * @return its bytes, negative with nothing written when {@code target} ends in front of its end
    */
-  static int writeRecordImage(final MemorySegment frame, final int slot, final int[] integers,
-      final MemorySegment target) {
-    final long shape = frame.get(LE.LONG, SHAPE);
-    final int code = codeOf(frame, shape, slot);
-    if (code == 0) {
-      return 0;
+  static int writeRecordImage(final MemorySegment frame, final long shape, final int code, final MemorySegment target,
+      final int at) {
+    final int longList = code - shortLists(shape) - 1;
+    if (longList >= 0) {
+      return writeLongImage(frame, longList, target, at);
     }
-    final int shortLists = shortLists(shape);
-    if (code > shortLists + longLists(frame)) {
-      target.set(ValueLayout.JAVA_BYTE, 0, REMOVED_KIND);
-      return 1;
+    final long range = deltasOf(frame, shape, code - 1);
+    final int count = deltaCount(range) + 1;
+    final int length = REVISIONS_IMAGE_HEADER + count * Integer.BYTES;
+    if (at + length > target.byteSize()) {
+      return -length;
     }
-    final int count = copyList(frame, code, integers, 0);
-    target.set(ValueLayout.JAVA_BYTE, 0, REVISIONS_KIND);
-    target.set(ValueLayout.JAVA_BYTE, 1, (byte) (code > shortLists
+    target.set(LE.SHORT, at, REVISIONS_KIND); // and 0 behind it: not compressed
+    target.set(LE.INT, at + 2, count);
+    int revision = firstRevision(frame, shape, code - 1);
+    int to = at + REVISIONS_IMAGE_HEADER;
+    target.set(LE.INT, to, revision);
+    if (count > 1) {
+      final int deltaWidth = (int) (shape >>> DELTA_WIDTH_SHIFT) & 0x1F;
+      final long deltaMask = (1L << deltaWidth) - 1;
+      final int deltasAt = frame.get(LE.INT, DELTAS_AT);
+      final int end = (int) (range >>> Integer.SIZE);
+      for (int delta = (int) range; delta < end; delta++) {
+        revision += (int) BitUnpackSimd.decodeOneLoad(frame, deltasAt, deltaWidth, deltaMask, delta) + 1;
+        to += Integer.BYTES;
+        target.set(LE.INT, to, revision);
+      }
+    }
+    return length;
+  }
+
+  private static int writeLongImage(final MemorySegment frame, final int longList, final MemorySegment target,
+      final int at) {
+    final boolean removed = longList == longLists(frame);
+    final int words = removed
+        ? 0
+        : longListWords(frame, longList);
+    final int length = removed
         ? 1
-        : 0));
-    target.set(LE.INT, 2, count);
-    MemorySegment.copy(integers, 0, target, LE.INT, REVISIONS_IMAGE_HEADER, count);
-    return REVISIONS_IMAGE_HEADER + count * Integer.BYTES;
+        : REVISIONS_IMAGE_HEADER + words * Integer.BYTES;
+    if (at + length > target.byteSize()) {
+      return -length;
+    }
+    if (removed) {
+      target.set(ValueLayout.JAVA_BYTE, at, REMOVED_KIND);
+      return length;
+    }
+    target.set(ValueLayout.JAVA_BYTE, at, REVISIONS_KIND);
+    target.set(ValueLayout.JAVA_BYTE, at + 1, (byte) 1);
+    target.set(LE.INT, at + 2, words);
+    final long from = longEnd(frame, frame.get(LE.INT, LONG_ENDS_AT), longList - 1);
+    MemorySegment.copy(frame, frame.get(LE.INT, LONG_WORDS_AT) + from * Integer.BYTES, target,
+        at + REVISIONS_IMAGE_HEADER, (long) words * Integer.BYTES);
+    return length;
+  }
+
+  private static int firstRevision(final MemorySegment frame, final long shape, final int list) {
+    return (int) shape
+        + (int) value(frame, frame.get(LE.INT, FIRSTS_AT), (int) (shape >>> FIRST_WIDTH_SHIFT) & 0x1F, list);
   }
 
   /**
@@ -270,8 +313,8 @@ final class NodeHistoryFrame {
     return frame.get(LE.LONG, RUN_STARTS + (long) word * Long.BYTES);
   }
 
-  static int code(final MemorySegment frame, final int run) {
-    return (int) value(frame, LANES, (int) (frame.get(LE.LONG, SHAPE) >>> CODE_WIDTH_SHIFT) & 0xF, run);
+  static int code(final MemorySegment frame, final long shape, final int run) {
+    return (int) value(frame, LANES, (int) (shape >>> CODE_WIDTH_SHIFT) & 0xF, run);
   }
 
   static int shortLists(final MemorySegment frame) {
@@ -337,6 +380,26 @@ final class NodeHistoryFrame {
   /** Copy encoded lanes into a frame that {@link #allocate} made for them. */
   static void setLanes(final MemorySegment frame, final byte[] encoded, final int length) {
     MemorySegment.copy(encoded, 0, frame, ValueLayout.JAVA_BYTE, LANES, length);
+  }
+
+  /**
+   * Fill the maps of a frame that an encoder made: the starts of its runs, the runs in front of each
+   * word, and the slots with an entry. {@link #checkRunsAndMarkSlots} derives them for an image.
+   */
+  static void setMaps(final MemorySegment frame, final int[] starts, final int runs, final long[] slots) {
+    int run = 0;
+    int populated = 0;
+    for (int word = 0; word < PageLayout.BITMAP_WORDS; word++) {
+      frame.set(LE.SHORT, RUNS_BEFORE + (long) word * Short.BYTES, (short) run);
+      long map = 0;
+      while (run < runs && starts[run] >>> 6 == word) {
+        map |= 1L << starts[run++];
+      }
+      frame.set(LE.LONG, RUN_STARTS + (long) word * Long.BYTES, map);
+      PageLayout.setBitmapWord(frame, word, slots[word]);
+      populated += Long.bitCount(slots[word]);
+    }
+    PageLayout.setPopulatedCount(frame, populated);
   }
 
   /**

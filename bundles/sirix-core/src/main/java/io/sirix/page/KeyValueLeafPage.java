@@ -1800,8 +1800,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     }
     assert !nodeHistoryRuns : "an encoded page takes no slots";
     if (sourcePage.nodeHistoryRuns) {
-      copyNodeHistorySlot(sourcePage, slotIndex);
-      return;
+      throw new IllegalArgumentException("Source page " + recordPageKey + " has runs, not slots");
     }
     MemorySegment srcPage = sourcePage.getSlottedPage();
     if ((srcPage == null || !PageLayout.isSlotPopulated(srcPage, slotIndex)) && sourcePage.hasSideSlot(slotIndex)) {
@@ -4798,11 +4797,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     final MemorySegment frame =
         NodeHistoryFrame.allocate(allocator, lanes, newest.recordPageKey, revision, newest.areDeweyIDsStored, 0L);
     try {
-      encoder.setLanes(frame);
-      final String broken = NodeHistoryFrame.checkRunsAndMarkSlots(frame, lanes);
-      if (broken != null) {
-        throw new IllegalStateException("Merged node-history page " + newest.recordPageKey + ": " + broken);
-      }
+      encoder.fill(frame);
       return ofNodeHistory(newest.recordPageKey, revision, newest.resourceConfig, references, frame);
     } catch (final RuntimeException | Error failure) {
       allocator.release(frame);
@@ -4818,13 +4813,15 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     try {
       merged.references.putAll(references);
       for (int i = 0; i < fragments.size(); i++) {
-        final KeyValueLeafPage fragment = (KeyValueLeafPage) fragments.get(i);
-        for (int slot = 0; slot < Constants.NDP_NODE_COUNT; slot++) {
-          if (!merged.hasSlot(slot)
-              && merged.getPageReference((merged.recordPageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slot) == null) {
-            merged.copySlotFromPage(fragment, slot);
-          }
+        final long[] wanted = merged.getSlotBitmap();
+        for (final long key : merged.references.keySet()) {
+          final int slot = StorageEngineReader.recordPageOffset(key);
+          wanted[slot >>> 6] |= 1L << (slot & 63);
         }
+        for (int word = 0; word < BITMAP_WORDS; word++) {
+          wanted[word] = ~wanted[word];
+        }
+        merged.copyNodeHistoryRuns((KeyValueLeafPage) fragments.get(i), wanted);
       }
       return merged;
     } catch (final RuntimeException | Error failure) {
@@ -4833,33 +4830,192 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     }
   }
 
-  /** Where one entry of an encoded page takes the form of a slotted page. */
-  private static final class NodeHistorySlotScratch {
-    private final int[] integers = new int[NodeHistoryFrame.MAX_LONG_LIST_WORDS];
-    private final MemorySegment image = MemorySegment.ofArray(new byte[PageConstants.MAX_RECORD_SIZE]);
+  /**
+   * Take entries of an encoded page into the slotted form of this one (FMT-243). The list of a run is
+   * decoded once, whatever the number of its slots.
+   *
+   * @param source the page to take entries from
+   * @param wanted a bitmap of the slots to take; a slot without an entry in {@code source} stays as
+   *        it is
+   */
+  public void copyNodeHistoryRuns(final KeyValueLeafPage source, final long[] wanted) {
+    if (nodeHistoryRuns || !source.nodeHistoryRuns) {
+      throw new IllegalArgumentException(
+          "Runs of page " + source.recordPageKey + " go from an encoded page into slots");
+    }
+    if (source.recordPageKey != recordPageKey) {
+      throw new IllegalArgumentException(
+          "Source and target page keys differ: " + source.recordPageKey + " != " + recordPageKey);
+    }
+    ensureSlottedPage();
+    final MemorySegment from = source.slottedPage;
+    final long shape = NodeHistoryFrame.shape(from);
+    int run = 0;
+    int start = 0;
+    int code = 0;
+    for (int word = 0; word < BITMAP_WORDS; word++) {
+      for (long starts = NodeHistoryFrame.startWord(from, word); starts != 0; starts &= starts - 1) {
+        final int slot = (word << 6) + Long.numberOfTrailingZeros(starts);
+        if (code != 0) {
+          copyNodeHistoryRun(source, shape, code, start, slot, wanted);
+        }
+        start = slot;
+        code = NodeHistoryFrame.code(from, shape, run++);
+      }
+    }
+    if (code != 0) {
+      copyNodeHistoryRun(source, shape, code, start, Constants.NDP_NODE_COUNT, wanted);
+    }
+    writeHeapCounters();
+    clearSerializedCache();
+    addedReferences = false;
   }
 
-  private static final ThreadLocal<NodeHistorySlotScratch> NODE_HISTORY_SLOT_SCRATCH =
-      ThreadLocal.withInitial(NodeHistorySlotScratch::new);
+  /** The counters of the page header from the cached ones, which a bulk copy advances alone. */
+  private void writeHeapCounters() {
+    updateHeapEnd(cachedHeapEnd);
+    updateHeapUsed(cachedHeapUsed);
+    updatePopulatedCount(cachedPopulatedCount);
+  }
 
-  /** {@link #copySlotFromPage} from an encoded page into the slotted form of this one. */
-  private void copyNodeHistorySlot(final KeyValueLeafPage sourcePage, final int slotIndex) {
-    final NodeHistorySlotScratch scratch = NODE_HISTORY_SLOT_SCRATCH.get();
-    final int length =
-        NodeHistoryFrame.writeRecordImage(sourcePage.slottedPage, slotIndex, scratch.integers, scratch.image);
+  /** Give the wanted slots from {@code start} to {@code end} the entry with this code. */
+  private void copyNodeHistoryRun(final KeyValueLeafPage source, final long shape, final int code, final int start,
+      final int end, final long[] wanted) {
+    final int firstWord = start >>> 6;
+    final int lastWord = (end - 1) >>> 6;
+    int slots = Long.bitCount(wanted[firstWord] & slotsWithin(firstWord, start, end));
+    for (int word = firstWord + 1; word <= lastWord; word++) {
+      slots += Long.bitCount(wanted[word] & slotsWithin(word, start, end));
+    }
+    if (slots == 0) {
+      return;
+    }
+    final int length = writeNodeHistoryImages(source.slottedPage, shape, code, slots);
     if (length == 0) {
+      copyNodeHistoryRunWithOverflow(source, shape, code, start, end, wanted);
       return;
     }
-    final int slotLength = areDeweyIDsStored
-        ? length + PageLayout.DEWEY_ID_TRAILER_SIZE
-        : length;
-    if (ensureInlineAppendCapacity(slotLength)) {
-      setSlotDirect(scratch.image, 0L, length, slotIndex);
-      return;
+    for (int word = firstWord; word <= lastWord; word++) {
+      publishNodeHistorySlots(word, wanted[word] & slotsWithin(word, start, end), length);
     }
-    final DataRecord entry =
-        sourcePage.readNodeHistory((recordPageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slotIndex);
-    installCanonicalOverflowCarrier(entry, serializeOverflowRecord(entry), slotIndex, null);
+  }
+
+  /**
+   * The slots of one bitmap word that lie from {@code start} to {@code end}, {@code end} excluded.
+   */
+  private static long slotsWithin(final int word, final int start, final int end) {
+    final int first = Math.max(start - (word << 6), 0);
+    final int count = Math.min(end - (word << 6), Long.SIZE) - first;
+    return -1L >>> Long.SIZE - count << first;
+  }
+
+  /**
+   * Write the record image of the entry with this code {@code copies} times behind the end of the
+   * heap.
+   *
+   * @return the bytes of one image with its DeweyID trailer, or 0, with nothing written, when a slot
+   *         cannot hold the image or the largest page not all copies
+   */
+  private int writeNodeHistoryImages(final MemorySegment from, final long shape, final int code, final int copies) {
+    final int at = PageLayout.HEAP_START + cachedHeapEnd;
+    int written = NodeHistoryFrame.writeRecordImage(from, shape, code, slottedPage, at);
+    if (written < 0) {
+      // The image does not fit into the page as it is.
+      if (!ensureHeapCapacity(-written)) {
+        return 0;
+      }
+      written = NodeHistoryFrame.writeRecordImage(from, shape, code, slottedPage, at);
+    }
+    final int length = written + (areDeweyIDsStored
+        ? PageLayout.DEWEY_ID_TRAILER_SIZE
+        : 0);
+    final int bytes = copies * length;
+    if (length > PageConstants.MAX_RECORD_SIZE || !ensureHeapCapacity(bytes)) {
+      return 0;
+    }
+    final MemorySegment page = slottedPage;
+    if (written < length) {
+      page.set(LE.SHORT, at + written, (short) 0); // no DeweyID
+    }
+    for (int done = length; done < bytes; done <<= 1) {
+      MemorySegment.copy(page, at, page, at + done, Math.min(done, bytes - done));
+    }
+    return length;
+  }
+
+  /** Whether the page has, or could grow to have, room for {@code bytes} more in its heap. */
+  private boolean ensureHeapCapacity(final int bytes) {
+    final int needed = PageLayout.HEAP_START + cachedHeapEnd + bytes;
+    if (needed <= slottedPageCapacity) {
+      return true;
+    }
+    if (needed > MAX_SLOTTED_PAGE_CAPACITY) {
+      return false;
+    }
+    writeHeapCounters();
+    while (slottedPageCapacity < needed) {
+      growSlottedPage();
+    }
+    return true;
+  }
+
+  /** Point the {@code slots} of one bitmap word at the next images behind the end of the heap. */
+  private void publishNodeHistorySlots(final int word, final long slots, final int length) {
+    final MemorySegment page = slottedPage;
+    final long populated = PageLayout.getBitmapWord(page, word);
+    if ((slots & populated) != 0 || overflowSlotSidecar != null || !references.isEmpty()) {
+      retireReplacedEntries(word, slots, populated);
+    }
+    int heapEnd = cachedHeapEnd;
+    for (long left = slots; left != 0; left &= left - 1) {
+      PageLayout.setDirEntry(page, (word << 6) + Long.numberOfTrailingZeros(left), heapEnd, length, 0);
+      heapEnd += length;
+    }
+    cachedHeapUsed += heapEnd - cachedHeapEnd;
+    cachedHeapEnd = heapEnd;
+    final long added = slots & ~populated;
+    if (added != 0) {
+      PageLayout.setBitmapWord(page, word, populated | added);
+      cachedPopulatedCount += Long.bitCount(added);
+      lastSlotIndex = (word << 6) + Long.SIZE - 1 - Long.numberOfLeadingZeros(added);
+    }
+    final long preservedAt = PageLayout.PRESERVATION_BITMAP_OFF + ((long) word << 3);
+    final long preserved = page.get(LE.LONG, preservedAt);
+    if ((preserved & slots) != 0) {
+      page.set(LE.LONG, preservedAt, preserved & ~slots);
+    }
+  }
+
+  /** Release what the {@code slots} of one bitmap word held before they take new entries. */
+  private void retireReplacedEntries(final int word, final long slots, final long populated) {
+    for (long left = slots; left != 0; left &= left - 1) {
+      final int slot = (word << 6) + Long.numberOfTrailingZeros(left);
+      if ((populated >>> slot & 1) != 0) {
+        cachedHeapUsed -= PageLayout.getDirDataLength(slottedPage, slot);
+      }
+      removeSideSlot(slot);
+      removeOverflowReference((recordPageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slot);
+    }
+  }
+
+  /**
+   * The heap has no room for all of a run: what does not fit goes to overflow pages, slot by slot.
+   */
+  private void copyNodeHistoryRunWithOverflow(final KeyValueLeafPage source, final long shape, final int code,
+      final int start, final int end, final long[] wanted) {
+    for (int slot = start; slot < end; slot++) {
+      if ((wanted[slot >>> 6] >>> slot & 1) == 0) {
+        continue;
+      }
+      final int length = writeNodeHistoryImages(source.slottedPage, shape, code, 1);
+      if (length > 0) {
+        publishNodeHistorySlots(slot >>> 6, 1L << slot, length);
+      } else {
+        writeHeapCounters();
+        final DataRecord entry = source.readNodeHistory((recordPageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slot);
+        installCanonicalOverflowCarrier(entry, serializeOverflowRecord(entry), slot, null);
+      }
+    }
   }
 
   /**

@@ -13,7 +13,6 @@ import io.sirix.settings.Constants;
 
 import it.unimi.dsi.fastutil.bytes.ByteArrays;
 import it.unimi.dsi.fastutil.ints.IntArrays;
-import net.openhft.hashing.LongHashFunction;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.util.Arrays;
@@ -39,15 +38,23 @@ final class NodeHistoryEncoder {
   /** The deltas of 1,024 short lists. */
   private static final int MAX_DELTAS = PageLayout.SLOT_COUNT * (NodeHistoryLanes.MAX_SHORT_REVISIONS - 1);
 
-  private static final LongHashFunction LIST_HASH = LongHashFunction.xx3();
+  /** Twice the largest number of lists. */
+  /** Up to so many lists are compared one by one, which costs less than a hash of the new list. */
+  private static final int MAX_LISTS_TO_COMPARE = 8;
+  private static final int TABLE_BITS = 11;
+  private static final int TABLE_SIZE = 1 << TABLE_BITS;
 
-  /** Twice the largest number of lists, a power of two. */
-  private static final int TABLE_SIZE = 2 * PageLayout.SLOT_COUNT;
+  /** 2^64 divided by the golden ratio: the high bits of a product depend on every bit in front. */
+  private static final long HASH_FACTOR = 0x9E37_79B9_7F4A_7C15L;
 
   private static final byte REVISIONS_KIND = NodeKind.REVISION_REFERENCES_NODE.getId();
   private static final byte REMOVED_KIND = NodeKind.DELETE.getId();
 
   private final int[] says = new int[PageLayout.SLOT_COUNT];
+  /** The slots that say a list or "removed". */
+  private final long[] inline = new long[PageLayout.BITMAP_WORDS];
+  /** How many slots say that they have an overflow page. */
+  private int overflows;
 
   /** The integers of all lists: revisions of the short ones, words of the long ones. */
   private int[] integers = new int[INITIAL_INTEGERS];
@@ -57,6 +64,8 @@ final class NodeHistoryEncoder {
   private final boolean[] isLong = new boolean[PageLayout.SLOT_COUNT + 2];
   /** Open addressing over the content of the lists; 0 is a free place. */
   private final int[] table = new int[TABLE_SIZE];
+  /** The lists that are in {@link #table}: 1 to this one. */
+  private int hashed;
 
   private final NodeHistoryLanes lanes = new NodeHistoryLanes();
   /**
@@ -80,8 +89,11 @@ final class NodeHistoryEncoder {
   static NodeHistoryEncoder begin() {
     final NodeHistoryEncoder encoder = SCRATCH.get();
     Arrays.fill(encoder.says, NOTHING);
+    Arrays.fill(encoder.inline, 0L);
+    encoder.overflows = 0;
     Arrays.fill(encoder.table, 0);
     encoder.lists = 0;
+    encoder.hashed = 0;
     return encoder;
   }
 
@@ -103,6 +115,7 @@ final class NodeHistoryEncoder {
         final int slot = StorageEngineReader.recordPageOffset(key);
         if (says[slot] == NOTHING) {
           says[slot] = OVERFLOW;
+          overflows++;
         }
       }
     }
@@ -111,22 +124,29 @@ final class NodeHistoryEncoder {
   private void addRuns(final MemorySegment frame) {
     final int allLists = NodeHistoryFrame.shortLists(frame) + NodeHistoryFrame.longLists(frame);
     Arrays.fill(numberOf, 0, allLists + 1, NOTHING);
+    // The lists of one page differ, so its lists are compared with those of the pages before it only.
+    final int listsBefore = lists;
+    if (listsBefore > MAX_LISTS_TO_COMPARE) {
+      hashLists();
+    }
+    final long shape = NodeHistoryFrame.shape(frame);
     int run = 0;
     int from = 0;
     int code = 0;
     for (int word = 0; word < PageLayout.BITMAP_WORDS; word++) {
       for (long starts = NodeHistoryFrame.startWord(frame, word); starts != 0; starts &= starts - 1) {
         final int slot = (word << 6) + Long.numberOfTrailingZeros(starts);
-        addRun(frame, from, slot, code, allLists);
+        addRun(frame, from, slot, code, allLists, listsBefore);
         from = slot;
-        code = NodeHistoryFrame.code(frame, run++);
+        code = NodeHistoryFrame.code(frame, shape, run++);
       }
     }
-    addRun(frame, from, PageLayout.SLOT_COUNT, code, allLists);
+    addRun(frame, from, PageLayout.SLOT_COUNT, code, allLists, listsBefore);
   }
 
   /** A list is taken over only for a slot that still needs it, so there are never more than slots. */
-  private void addRun(final MemorySegment frame, final int from, final int to, final int code, final int allLists) {
+  private void addRun(final MemorySegment frame, final int from, final int to, final int code, final int allLists,
+      final int listsBefore) {
     if (code == 0) {
       return;
     }
@@ -138,34 +158,46 @@ final class NodeHistoryEncoder {
         if (entry == NOTHING) {
           reserve(NodeHistoryFrame.MAX_LONG_LIST_WORDS);
           final int count = NodeHistoryFrame.copyList(frame, code, integers, listEnds[lists]);
-          entry = intern(count, code > NodeHistoryFrame.shortLists(frame), NOTHING);
+          entry = intern(count, code > NodeHistoryFrame.shortLists(frame), listsBefore);
           numberOf[code] = entry;
         }
         says[slot] = entry;
+        inline[slot >>> 6] |= 1L << (slot & 63);
       }
     }
   }
 
   private void addSlots(final KeyValueLeafPage page, final MemorySegment frame) {
+    hashLists();
     int previous = NOTHING;
+    int other = NOTHING;
     for (int wordIndex = 0; wordIndex < PageLayout.BITMAP_WORDS; wordIndex++) {
-      long word = PageLayout.getBitmapWord(frame, wordIndex);
+      long word = PageLayout.getBitmapWord(frame, wordIndex) & ~inline[wordIndex];
       while (word != 0) {
         final int slot = (wordIndex << 6) + Long.numberOfTrailingZeros(word);
         word &= word - 1;
-        final int length = PageLayout.getRecordOnlyLength(frame, slot);
         if (says[slot] == NOTHING) {
-          final long at = PageLayout.heapAbsoluteOffset(PageLayout.getDirHeapOffset(frame, slot));
-          previous = addRecordImage(page, frame, at, length, slot, previous);
-          says[slot] = previous;
+          final int entry = addRecordImage(page, frame, slot, previous, other);
+          if (entry != previous) {
+            other = previous;
+            previous = entry;
+          }
+          says[slot] = entry;
+          inline[wordIndex] |= 1L << (slot & 63);
         }
       }
     }
   }
 
-  /** @return what the record image says */
-  private int addRecordImage(final KeyValueLeafPage page, final MemorySegment frame, final long at, final int length,
-      final int slot, final int previous) {
+  /**
+   * @param previous what the slot in front says; neighbours often say the same
+   * @param other what was said before that; in a list of like records every second node often says it
+   * @return what the record image of {@code slot} says
+   */
+  private int addRecordImage(final KeyValueLeafPage page, final MemorySegment frame, final int slot, final int previous,
+      final int other) {
+    final long at = PageLayout.heapAbsoluteOffset(PageLayout.getDirHeapOffset(frame, slot));
+    final int length = PageLayout.getRecordOnlyLength(frame, slot);
     final byte kind = frame.get(ValueLayout.JAVA_BYTE, at);
     if (kind == REMOVED_KIND && length == 1) {
       return REMOVED;
@@ -175,9 +207,31 @@ final class NodeHistoryEncoder {
           + kind + " and " + length + " bytes; a node-history page holds revision lists");
     }
     final int count = (length - NodeHistoryFrame.REVISIONS_IMAGE_HEADER) / Integer.BYTES;
+    final boolean longList = frame.get(ValueLayout.JAVA_BYTE, at + 1) != 0;
+    final long integersAt = at + NodeHistoryFrame.REVISIONS_IMAGE_HEADER;
+    if (previous > 0 && equalsList(previous, frame, integersAt, count, longList)) {
+      return previous;
+    }
+    if (other > 0 && equalsList(other, frame, integersAt, count, longList)) {
+      return other;
+    }
+    // The list is compared where it is and copied only when it is new to the page.
+    long hash = count;
+    for (int i = 0; i < count; i++) {
+      hash = (hash + frame.get(LE.INT, integersAt + (long) i * Integer.BYTES)) * HASH_FACTOR;
+    }
+    int place = (int) (hash >>> Long.SIZE - TABLE_BITS);
+    while (table[place] != 0) {
+      if (equalsList(table[place], frame, integersAt, count, longList)) {
+        return table[place];
+      }
+      place = place + 1 & TABLE_SIZE - 1;
+    }
     reserve(count);
-    MemorySegment.copy(frame, LE.INT, at + NodeHistoryFrame.REVISIONS_IMAGE_HEADER, integers, listEnds[lists], count);
-    return intern(count, frame.get(ValueLayout.JAVA_BYTE, at + 1) != 0, previous);
+    MemorySegment.copy(frame, LE.INT, integersAt, integers, listEnds[lists], count);
+    table[place] = newList(count, longList);
+    hashed = lists;
+    return lists;
   }
 
   private void reserve(final int count) {
@@ -185,32 +239,72 @@ final class NodeHistoryEncoder {
   }
 
   /**
-   * The number of the list whose {@code count} integers wait behind the last list.
-   *
-   * @param guess a list it is likely to equal, or no list
+   * The number of the list whose {@code count} integers wait behind the last list; it can only equal
+   * one of the first {@code listsBefore}.
    */
-  private int intern(final int count, final boolean longList, final int guess) {
+  private int intern(final int count, final boolean longList, final int listsBefore) {
     final int from = listEnds[lists];
-    final int to = from + count;
-    if (guess > 0 && equalsList(guess, from, to, longList)) {
-      return guess;
+    if (listsBefore <= MAX_LISTS_TO_COMPARE) {
+      for (int list = 1; list <= listsBefore; list++) {
+        if (equalsWaiting(list, from, count, longList)) {
+          return list;
+        }
+      }
+      return newList(count, longList);
     }
-    int place = (int) LIST_HASH.hashInts(integers, from, count) & TABLE_SIZE - 1;
-    while (table[place] != 0) {
-      if (equalsList(table[place], from, to, longList)) {
+    for (int place = place(from, count); table[place] != 0; place = place + 1 & TABLE_SIZE - 1) {
+      if (equalsWaiting(table[place], from, count, longList)) {
         return table[place];
       }
-      place = place + 1 & TABLE_SIZE - 1;
     }
+    return newList(count, longList);
+  }
+
+  private boolean equalsWaiting(final int list, final int from, final int count, final boolean longList) {
+    return isLong[list] == longList
+        && Arrays.equals(integers, listEnds[list - 1], listEnds[list], integers, from, from + count);
+  }
+
+  /** Put the lists into the table that are not in it yet. */
+  private void hashLists() {
+    while (hashed < lists) {
+      final int from = listEnds[hashed];
+      int place = place(from, listEnds[hashed + 1] - from);
+      while (table[place] != 0) {
+        place = place + 1 & TABLE_SIZE - 1;
+      }
+      table[place] = ++hashed;
+    }
+  }
+
+  /** Where the search for the list of these integers starts in the table. */
+  private int place(final int from, final int count) {
+    long hash = count;
+    for (int i = from; i < from + count; i++) {
+      hash = (hash + integers[i]) * HASH_FACTOR;
+    }
+    return (int) (hash >>> Long.SIZE - TABLE_BITS);
+  }
+
+  private int newList(final int count, final boolean longList) {
     final int list = ++lists;
-    listEnds[list] = to;
+    listEnds[list] = listEnds[list - 1] + count;
     isLong[list] = longList;
-    table[place] = list;
     return list;
   }
 
-  private boolean equalsList(final int list, final int from, final int to, final boolean longList) {
-    return isLong[list] == longList && Arrays.equals(integers, listEnds[list - 1], listEnds[list], integers, from, to);
+  private boolean equalsList(final int list, final MemorySegment frame, final long integersAt, final int count,
+      final boolean longList) {
+    final int from = listEnds[list - 1];
+    if (listEnds[list] - from != count || isLong[list] != longList) {
+      return false;
+    }
+    for (int i = 0; i < count; i++) {
+      if (integers[from + i] != frame.get(LE.INT, integersAt + (long) i * Integer.BYTES)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   // -------------------------------------------------------------------------------------------
@@ -222,12 +316,6 @@ final class NodeHistoryEncoder {
       final Map<Long, PageReference> references) {
     encodeShape();
     encodeLanes();
-    int overflows = 0;
-    for (final int entry : says) {
-      if (entry == OVERFLOW) {
-        overflows++;
-      }
-    }
     int flags = 0;
     if (lanes.removed) {
       flags |= NodeHistoryFrame.FLAG_REMOVED;
@@ -286,10 +374,11 @@ final class NodeHistoryEncoder {
     return lanes;
   }
 
-  /** Encode the lanes that {@link #shape} laid out into their frame. */
-  void setLanes(final MemorySegment frame) {
+  /** Encode what {@link #shape} laid out into its frame, with the maps in front of the lanes. */
+  void fill(final MemorySegment frame) {
     encodeLanes();
     NodeHistoryFrame.setLanes(frame, encoded, lanes.length);
+    NodeHistoryFrame.setMaps(frame, starts, lanes.runs, inline);
   }
 
   /** Find the runs, number the lists in the order of their first use, and take their widths. */
@@ -301,23 +390,30 @@ final class NodeHistoryEncoder {
     int longLists = 0;
     int run = 0;
     int before = NOTHING;
-    for (int slot = 0; slot < says.length; slot++) {
-      final int entry = says[slot] == OVERFLOW
-          ? NOTHING
-          : says[slot];
-      if (entry == before) {
-        continue;
-      }
-      before = entry;
-      starts[run] = slot;
-      lanes.runCounts[slot / NodeHistoryLanes.QUARTER_SLOTS]++;
-      codes[run++] = entry;
-      if (entry == REMOVED) {
-        lanes.removed = true;
-      } else if (entry != NOTHING && numberOf[entry] == 0) {
-        numberOf[entry] = isLong[entry]
-            ? ++longLists
-            : ++shortLists;
+    long carry = 0;
+    for (int word = 0; word < PageLayout.BITMAP_WORDS; word++) {
+      // A run starts at a slot that says something or behind one.
+      long candidates = inline[word] | inline[word] << 1 | carry;
+      carry = inline[word] >>> 63;
+      for (; candidates != 0; candidates &= candidates - 1) {
+        final int slot = (word << 6) + Long.numberOfTrailingZeros(candidates);
+        final int entry = says[slot] == OVERFLOW
+            ? NOTHING
+            : says[slot];
+        if (entry == before) {
+          continue;
+        }
+        before = entry;
+        starts[run] = slot;
+        lanes.runCounts[slot / NodeHistoryLanes.QUARTER_SLOTS]++;
+        codes[run++] = entry;
+        if (entry == REMOVED) {
+          lanes.removed = true;
+        } else if (entry != NOTHING && numberOf[entry] == 0) {
+          numberOf[entry] = isLong[entry]
+              ? ++longLists
+              : ++shortLists;
+        }
       }
     }
     lanes.shortLists = shortLists;
