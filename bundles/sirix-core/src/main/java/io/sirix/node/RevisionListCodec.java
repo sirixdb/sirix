@@ -457,7 +457,8 @@ public final class RevisionListCodec {
   /**
    * Put the high bits of a block's outliers where their revisions will be.
    *
-   * @return their sum, or -1 when the positions do not ascend within the block
+   * @return their sum, or -1 when the positions do not ascend within the block or an outlier has no
+   *         high bits
    */
   private static long putHighBits(final MemorySegment source, final long lane, final int width, final int count,
       final int lowWidth, final int[] revisions, final int from, final int size) {
@@ -467,7 +468,8 @@ public final class RevisionListCodec {
     for (int i = 0; i < count; i++) {
       final long outlier = BitUnpackSimd.decodeOneLoad(source, lane, width, mask, i);
       final int position = (int) outlier & BLOCK - 1;
-      if (position <= previous || position >= size) {
+      // An outlier has more bits than the lane holds, so some of these are not 0.
+      if (position <= previous || position >= size || outlier < BLOCK) {
         return -1;
       }
       previous = position;
@@ -512,11 +514,10 @@ public final class RevisionListCodec {
         last += (gaps >>> 7 * width & mask) + revisions[at + 7] + 1;
         revisions[at + 7] = (int) last;
       }
-      if (i < size) {
-        for (long gaps = source.get(LE.LONG, lane + (long) (i >>> 3) * width); i < size; i++, gaps >>>= width) {
-          last += (gaps & mask) + revisions[from + i] + 1;
-          revisions[from + i] = (int) last;
-        }
+      // Behind the last whole eight this may read the slack.
+      for (long gaps = source.get(LE.LONG, lane + (long) (i >>> 3) * width); i < size; i++, gaps >>>= width) {
+        last += (gaps & mask) + revisions[from + i] + 1;
+        revisions[from + i] = (int) last;
       }
     } else if (width <= WIDEST_OF_FOUR) {
       for (; i <= size - 4; i += 4) {
@@ -569,12 +570,11 @@ public final class RevisionListCodec {
       last += (gaps >>> 7 * width & mask) + 1;
       revisions[i + 7] = (int) last;
     }
+    // Behind the last whole eight this may read the slack.
     final int end = from + size;
-    if (i < end) {
-      for (long gaps = source.get(LE.LONG, at); i < end; i++, gaps >>>= width) {
-        last += (gaps & mask) + 1;
-        revisions[i] = (int) last;
-      }
+    for (long gaps = source.get(LE.LONG, at); i < end; i++, gaps >>>= width) {
+      last += (gaps & mask) + 1;
+      revisions[i] = (int) last;
     }
     return last;
   }
@@ -588,7 +588,7 @@ public final class RevisionListCodec {
     int i = from;
     // A revision that was stored just before is slow to load, so take the ones from some periods
     // before.
-    while (distance < REPEAT_DISTANCE && i < to) {
+    while (distance < REPEAT_DISTANCE) {
       for (final int stop = Math.min(to, i + distance); i < stop; i++) {
         revisions[i] = revisions[i - distance] + growth;
       }

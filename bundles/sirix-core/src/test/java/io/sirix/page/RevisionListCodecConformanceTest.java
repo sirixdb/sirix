@@ -218,14 +218,14 @@ final class RevisionListCodecConformanceTest {
         "a cut lane of outliers", "outliers out of order", "an outlier twice", "outliers and a repetition of all",
         "outliers and head bit 7", "a repetition of one gap in one", "head bit 7 in place of outliers",
         "an outlier behind the last gap", "a cut number", "a cut first revision", "more revisions than bytes",
-        "a revision beyond an int"};
+        "a revision beyond an int", "an outlier of no more bits than the others", "such an outlier beside a real one"};
     final int[][] bytes = {{}, {0, 5}, {1}, {0x81, 0, 5}, {1, 0x85, 0}, {1, 0xFF, 0xFF, 0xFF, 0xFF, 8},
         {1, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0}, {2, 5}, {9, 5, 2, 0}, {2, 5, 0, 0}, {2, 5, 0x40}, {2, 5, 0x80},
         {2, 5, 0x20}, {2, 5, 0x20, 0, 1, 0}, {2, 5, 0x21, 31, 1, 0, 0, 0, 0, 0, 0}, {2, 5, 0x20, 1, 0},
         {2, 5, 0x20, 1, 2, 0, 0}, {4, 5, 0x20, 4, 1, 1}, {4, 5, 0x20, 3, 2, 1 << 5 | 1, 1 << 5},
         {4, 5, 0x20, 3, 2, 1 << 5 | 1, 1 << 5 | 1}, {2, 5, 0x60, 1, 1, 1 << 5}, {2, 5, 0xA0, 1, 1, 1 << 5},
         {2, 5, 0x40, 1, 1, 1 << 5}, {2, 5, 0x80, 1, 1, 1 << 5}, {2, 5, 0x20, 1, 1, 1 << 5 | 1}, {0x81}, {1, 0x85},
-        {34, 5, 0}, {2, 0xFF, 0xFF, 0xFF, 0xFF, 7, 0}};
+        {34, 5, 0}, {2, 0xFF, 0xFF, 0xFF, 0xFF, 7, 0}, {2, 5, 0x20, 1, 1, 0}, {4, 5, 0x20, 3, 2, 1 << 5, 1}};
     assertEquals(what.length, bytes.length);
     for (int i = 0; i < what.length; i++) {
       assertNull(decode(bytes[i]), what[i]);
@@ -311,8 +311,10 @@ final class RevisionListCodecConformanceTest {
         {"65 groups", new int[] {0xA1, 0x10, 5, 0x40, 1, 65}}, {"nothing repeats", new int[] {3, 5, 0x40, 2, 1}},
         {"nothing repeats behind a gap alone", new int[] {3, 5, 0x40, 0x41, 1}},
         {"a gap alone in a second block", new int[] {66, 5, 0, 0x40, 0x41, 2}},
-        {"head bit 7", new int[] {33, 5, 0xC0, 1, 1}}, {"a cut lane", new int[] {33, 5, 0x44, 8, 1, 0}},
-        {"a byte behind", new int[] {33, 5, 0x40, 1, 1, 0}}, {"cut in front of the groups", new int[] {33, 5, 0x40, 1}},
+        {"head bit 7", new int[] {33, 5, 0xC0, 1, 1}},
+        {"head bit 7 in place of bit 6", new int[] {33, 5, 0x80, 1, 1, 1, 1, 1 << 5}},
+        {"a cut lane", new int[] {33, 5, 0x44, 8, 1, 0}}, {"a byte behind", new int[] {33, 5, 0x40, 1, 1, 0}},
+        {"cut in front of the groups", new int[] {33, 5, 0x40, 1}},
         {"a repetition beyond an int", new int[] {33, 5, 0x5E, 1, 1, 0, 0, 0, 0x20}},
         // Each repeated step of 2^31 would lead back below the limit.
         {"held gaps beyond an int", new int[] {3, 5, 0x5F, 1, 1, 0xFF, 0xFF, 0xFF, 0x7F}}};
@@ -339,15 +341,51 @@ final class RevisionListCodecConformanceTest {
     }
   }
 
+  /** A repetition may end at the largest revision, and not one behind it. */
+  @Test
+  void aRepetitionUpToTheLargestRevisionIsRead() {
+    // Width 4, period 1, 4 groups, the gap 9: 128 revisions, each 10 behind the one before.
+    final long[] nines = new long[128];
+    Arrays.fill(nines, 9);
+    final int[] last = list(Integer.MAX_VALUE - 1_280, nines);
+    assertEquals(Integer.MAX_VALUE, last[128]);
+    assertPacked(last);
+    final int[] behind = {0x81, 1, 0x80, 0xF6, 0xFF, 0xFF, 7, 0x44, 1, 4, 9};
+    assertNull(decode(behind), "the last revision is 2^31");
+    behind[2] = 0xFF;
+    behind[3] = 0xF5;
+    assertArrayEquals(last, decode(behind), "fixture: the same list one revision earlier");
+  }
+
+  /** The bound for the number of revisions counts the bytes of the list, wherever it lies. */
+  @Test
+  void theNumberOfRevisionsIsBoundedByTheBytes() {
+    for (final int from : new int[] {0, 1, 40}) {
+      for (int behindFirst = 1; behindFirst <= 6; behindFirst++) {
+        final int most = 1 + 683 * behindFirst;
+        for (final int count : new int[] {most, most + 1}) {
+          final byte[] source = new byte[from + 3 + behindFirst + RevisionListCodec.SLACK];
+          source[from] = (byte) (count | 0x80);
+          source[from + 1] = (byte) (count >>> 7);
+          assertEquals(count == most
+              ? count
+              : -1, RevisionListCodec.count(MemorySegment.ofArray(source), from, from + 3 + behindFirst),
+              count + " revisions with " + behindFirst + " bytes from " + from);
+        }
+      }
+    }
+  }
+
   /** Whole blocks go through code of their own, which must see a revision beyond an int as well. */
   @Test
   void aWholeBlockBeyondAnIntIsRefused() {
     assertNull(decode(33, 0xFF, 0xFF, 0xFF, 0xFF, 7, 0), "32 gaps of 0 behind the largest revision");
     assertArrayEquals(list(5, new long[32]), decode(33, 5, 0), "32 gaps of 0");
 
-    // 32 outliers of 31 bits: their sum is beyond 2^35, and its lowest 32 bits are a small number.
-    final int[] block = new int[1 + 1 + 3 + 32 * 36 / 8];
-    block[0] = 33;
+    // 32 outliers of 31 bits: their sum is beyond 2^35, and its lowest 32 bits are a small number. The
+    // blocks of 32 gaps of 0 behind them make the list long enough for vectors.
+    final int[] block = new int[1 + 1 + 3 + 32 * 36 / 8 + 2];
+    block[0] = 97;
     block[1] = 5;
     block[2] = 0x20;
     block[3] = 31;
