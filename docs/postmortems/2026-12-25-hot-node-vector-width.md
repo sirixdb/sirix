@@ -24,10 +24,16 @@
 - Regression test: `HOTNodeLookupAllocationTest`, an exact-zero budget for one, two and four bytes per
   partial key, 2, 8, 9, 16, 17 and 32 children, with and without a gather. It runs in
   `:sirix-core:hotLeafNarrowVectorAllocationTest` (16-byte vectors), where 34 of its 36 cases failed
-  before the change, and in `:sirix-core:topTierAllocationBudgetTest` (normal width), where all cases
-  passed before and after. `HOTNodeRoutingPropertyTest` holds each form to a plain reference at both
+  before the change, and in `:sirix-core:topTierAllocationBudgetTest` (normal width), where its cases
+  passed before and after. At normal width it measures the gather for eight discriminative bits only.
+  With more of them the result depended on what the JVM had compiled before: run alone, 10 of those 12
+  cases allocated 64 bytes per lookup, on the unchanged code too, because C2 passed the gathered vector
+  to a call as an object. CONV-310 names that as its open part. `HOTNodeRoutingPropertyTest` holds each form to a plain reference at both
   widths. `pinned_vectors.py` refuses the constant guard in the sources: it reported the three guards and
-  the three undecided files before the change.
+  the three undecided files before the change. Its first version knew only the names `SPECIES_256` and
+  alike. It now also finds a species built from a pinned shape, a renamed species or size and an unused
+  import of the decision, and it no longer refuses a comparison with a computed value such as
+  `last - first + 1`.
 - Choice of the other form: a loop over 128-bit vectors is the fastest form once the top compiler tier has
   compiled it, but before that it allocates in Java code, for an int node of 32 children more than the
   old form did (1,480 bytes against 920). The form taken uses no vectors, so it allocates nothing in any
