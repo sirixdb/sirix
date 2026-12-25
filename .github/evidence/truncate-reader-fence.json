@@ -4,7 +4,7 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.access.trx.node.truncatereaderfenceconformancetest",
       "kind": "fail-before",
-      "commit": "c957433cb9021681f900c4ddc130998cc34cce3f",
+      "commit": "7752923510878d0cab7c07195c7eb57545b294ba",
       "base": "dfaa60235b5a0355fb1c9a3089d4e78db51db4d3",
       "task": ":sirix-core:test",
       "filter": "io.sirix.access.trx.node.TruncateReaderFenceConformanceTest",
@@ -20,7 +20,7 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.property.truncatereaderfencepropertytest",
       "kind": "fail-before",
-      "commit": "c957433cb9021681f900c4ddc130998cc34cce3f",
+      "commit": "7752923510878d0cab7c07195c7eb57545b294ba",
       "base": "dfaa60235b5a0355fb1c9a3089d4e78db51db4d3",
       "task": ":sirix-core:test",
       "filter": "io.sirix.property.TruncateReaderFencePropertyTest",
@@ -36,7 +36,7 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.index.aggregate.derivedindextruncatefencetest",
       "kind": "fail-before",
-      "commit": "c957433cb9021681f900c4ddc130998cc34cce3f",
+      "commit": "7752923510878d0cab7c07195c7eb57545b294ba",
       "base": "dfaa60235b5a0355fb1c9a3089d4e78db51db4d3",
       "task": ":sirix-core:test",
       "filter": "io.sirix.index.aggregate.DerivedIndexTruncateFenceTest",
@@ -52,7 +52,7 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.budget.readeropenworkbudgettest",
       "kind": "fail-before",
-      "commit": "c957433cb9021681f900c4ddc130998cc34cce3f",
+      "commit": "7752923510878d0cab7c07195c7eb57545b294ba",
       "base": "dfaa60235b5a0355fb1c9a3089d4e78db51db4d3",
       "task": ":sirix-core:test",
       "filter": "io.sirix.budget.ReaderOpenWorkBudgetTest",
@@ -68,7 +68,7 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.io.memorymapped.mappedtruncaterefusalconformancetest",
       "kind": "fail-before",
-      "commit": "c957433cb9021681f900c4ddc130998cc34cce3f",
+      "commit": "7752923510878d0cab7c07195c7eb57545b294ba",
       "base": "dfaa60235b5a0355fb1c9a3089d4e78db51db4d3",
       "task": ":sirix-core:test",
       "filter": "io.sirix.io.memorymapped.MappedTruncateRefusalConformanceTest",
@@ -84,7 +84,7 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.property.truncatedhistoryreadpropertytest",
       "kind": "fail-before",
-      "commit": "c957433cb9021681f900c4ddc130998cc34cce3f",
+      "commit": "7752923510878d0cab7c07195c7eb57545b294ba",
       "base": "dfaa60235b5a0355fb1c9a3089d4e78db51db4d3",
       "task": ":sirix-core:test",
       "filter": "io.sirix.property.TruncatedHistoryReadPropertyTest",
@@ -100,7 +100,7 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.index.pageskip.pageskipregistrytest",
       "kind": "fail-before",
-      "commit": "c957433cb9021681f900c4ddc130998cc34cce3f",
+      "commit": "7752923510878d0cab7c07195c7eb57545b294ba",
       "base": "dfaa60235b5a0355fb1c9a3089d4e78db51db4d3",
       "task": ":sirix-core:test",
       "filter": "io.sirix.index.pageskip.PageSkipRegistryTest",
@@ -116,7 +116,7 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.index.projection.projectiontruncateraceconformancetest",
       "kind": "fail-before",
-      "commit": "c957433cb9021681f900c4ddc130998cc34cce3f",
+      "commit": "7752923510878d0cab7c07195c7eb57545b294ba",
       "base": "dfaa60235b5a0355fb1c9a3089d4e78db51db4d3",
       "task": ":sirix-core:test",
       "filter": "io.sirix.index.projection.ProjectionTruncateRaceConformanceTest",
@@ -132,7 +132,7 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.cache.revisionstateinvalidationtest",
       "kind": "fail-before",
-      "commit": "c957433cb9021681f900c4ddc130998cc34cce3f",
+      "commit": "7752923510878d0cab7c07195c7eb57545b294ba",
       "base": "dfaa60235b5a0355fb1c9a3089d4e78db51db4d3",
       "task": ":sirix-core:test",
       "filter": "io.sirix.cache.RevisionStateInvalidationTest",
@@ -148,7 +148,7 @@
     {
       "id": "fail-before-sirix-query-test-io.sirix.query.truncatedhistoryqueryconformancetest",
       "kind": "fail-before",
-      "commit": "c957433cb9021681f900c4ddc130998cc34cce3f",
+      "commit": "7752923510878d0cab7c07195c7eb57545b294ba",
       "base": "dfaa60235b5a0355fb1c9a3089d4e78db51db4d3",
       "task": ":sirix-query:test",
       "filter": "io.sirix.query.TruncatedHistoryQueryConformanceTest",
@@ -164,7 +164,7 @@
     {
       "id": "fail-before-sirix-query-test-io.sirix.query.truncatedhistoryquerypropertytest",
       "kind": "fail-before",
-      "commit": "c957433cb9021681f900c4ddc130998cc34cce3f",
+      "commit": "7752923510878d0cab7c07195c7eb57545b294ba",
       "base": "dfaa60235b5a0355fb1c9a3089d4e78db51db4d3",
       "task": ":sirix-query:test",
       "filter": "io.sirix.query.TruncatedHistoryQueryPropertyTest",
