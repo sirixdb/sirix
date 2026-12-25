@@ -17,6 +17,7 @@ import io.sirix.service.validtime.ValidTimeSplitResult.AffectedRecord;
 import io.sirix.service.validtime.ValidTimeSplitResult.Operation;
 import io.sirix.service.validtime.ValidTimeSplitResult.Role;
 import io.sirix.spec.Verifies;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -45,13 +46,13 @@ final class JsonValidTimeSplitTest {
     return new JsonRecords(directory.resolve("database"), expand("[" + records + "]"));
   }
 
-  private static ValidTimeSplitResult update(final JsonRecords records, final String from, final String to,
-      final String city, final long... nodeKeys) {
+  private static ValidTimeSplitResult update(final JsonRecords records, final @Nullable String from,
+      final @Nullable String to, final String city, final long... nodeKeys) {
     return ValidTimeSplit.update(records.wtx, nodeKeys, 0, nodeKeys.length, portion(from, to), setCity(city));
   }
 
-  private static ValidTimeSplitResult delete(final JsonRecords records, final String from, final String to,
-      final long... nodeKeys) {
+  private static ValidTimeSplitResult delete(final JsonRecords records, final @Nullable String from,
+      final @Nullable String to, final long... nodeKeys) {
     return ValidTimeSplit.delete(records.wtx, nodeKeys, 0, nodeKeys.length, portion(from, to));
   }
 
@@ -298,10 +299,8 @@ final class JsonValidTimeSplitTest {
   void recordsInArraysAtAnyDepthAreSplitInTheirPlace() {
     final String record = "{'validFrom':'Jan','city':'Berlin'}";
     try (JsonRecords records = store("[0," + record + ",1],{'a':[" + record + ",{'b':[" + record + "]}]}")) {
-      final Map<String, Long> keys = new TreeMap<>();
-      StoredJson.read(records.wtx, 1, "", keys);
-      final ValidTimeSplitResult result =
-          update(records, "Mar", null, "Munich", keys.get("/0/1"), keys.get("/1/a/0"), keys.get("/1/a/1/b/0"));
+      final ValidTimeSplitResult result = update(records, "Mar", null, "Munich", StoredJson.key(records.wtx, 1, "/0/1"),
+          StoredJson.key(records.wtx, 1, "/1/a/0"), StoredJson.key(records.wtx, 1, "/1/a/1/b/0"));
       assertEquals(3, result.getRecords().size());
       final String pieces = "{'validFrom':'Jan','city':'Berlin','validTo':'Mar'},{'validFrom':'Mar','city':'Munich'}";
       assertRecords("[0," + pieces + ",1],{'a':[" + pieces + ",{'b':[" + pieces + "]}]}", records.wtx);
@@ -360,13 +359,13 @@ final class JsonValidTimeSplitTest {
       final long inner = StoredJson.key(records.wtx, 1, "/0/l/0");
       final long x = StoredJson.key(records.wtx, 1, "/1");
       final long y = StoredJson.key(records.wtx, 1, "/2");
-      assertTrue(assertRefused(records, ValidTimeSplitError.VTP0004,
-          () -> delete(records, "Jan", null, y, x)).getMessage().contains("node key " + x + " is not"));
-      assertTrue(assertRefused(records, ValidTimeSplitError.VTP0004,
-          () -> delete(records, "Jan", null, y, inner, x, 2)).getMessage().contains("node key 2 contains"));
+      assertMessage("node key " + x + " is not",
+          assertRefused(records, ValidTimeSplitError.VTP0004, () -> delete(records, "Jan", null, y, x)));
+      assertMessage("node key 2 contains",
+          assertRefused(records, ValidTimeSplitError.VTP0004, () -> delete(records, "Jan", null, y, inner, x, 2)));
       // The array itself has a lower key than the record inside it.
-      assertTrue(assertRefused(records, ValidTimeSplitError.VTP0004,
-          () -> delete(records, "Jan", null, 2, 1)).getMessage().contains("node key 1 "));
+      assertMessage("node key 1 ",
+          assertRefused(records, ValidTimeSplitError.VTP0004, () -> delete(records, "Jan", null, 2, 1)));
     }
   }
 
@@ -453,6 +452,7 @@ final class JsonValidTimeSplitTest {
 
   @Test
   @Verifies("VTP-601")
+  @SuppressWarnings("NullAway") // null on purpose
   void theArgumentsAreChecked() {
     try (JsonRecords records = store(R1)) {
       final ValidTimeRange all = ValidTimeRange.unbounded();
@@ -499,6 +499,10 @@ final class JsonValidTimeSplitTest {
                       .replace(expand("'Jul'"), expand("'Jun'"))
           + "," + StoredJson.parse(expand(record)).toString().replace(expand("'Jan'"), expand("'Jun'")), records.wtx);
     }
+  }
+
+  private static void assertMessage(final String part, final ValidTimeSplitException refusal) {
+    assertTrue(String.valueOf(refusal.getMessage()).contains(part), refusal.getMessage());
   }
 
   /** Runs a call that is refused before the first change and checks that the writer is as it was. */
