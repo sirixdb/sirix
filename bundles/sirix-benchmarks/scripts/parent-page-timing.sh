@@ -56,7 +56,7 @@ build() { # <arm> <commit>
     [[ -d $tree ]] && git -C "$root" worktree remove --force "$tree"
     git -C "$root" worktree add --quiet --detach "$tree" "$2"
     git -C "$tree" checkout --quiet "$new" -- "$sources/ParentPageReadBenchmark.java" \
-      "$sources/IndirectPageReadBenchmark.java" "$sources/IndirectPageDecodeAllocationMain.java"
+      "$sources/FragmentKeys.java" "$sources/IndirectPageReadBenchmark.java" "$sources/IndirectPageDecodeAllocationMain.java"
     # shellcheck disable=SC2086
     "$tree/gradlew" -p "$tree" --no-daemon --quiet ${GRADLE_ARGS:-} :sirix-benchmarks:jmhJar
     local jars=("$tree"/bundles/sirix-benchmarks/build/libs/*-jmh.jar)

@@ -135,7 +135,7 @@ shared_sources=(
   "$benchmark"/HotLeaf{AnswersMain,CommitBenchmark,CountMain,StoreBenchmark,StoreWork,TimingBenchmark,Work}.java
   "$benchmark"/WorkCounter.java
   "$benchmark"/NodeHistory{Stores,Benchmark,PageBenchmark,AnswersMain,CountMain}.java
-  "$benchmark"/{ParentPageReadBenchmark,IndirectPageReadBenchmark,IndirectPageDecodeAllocationMain}.java
+  "$benchmark"/{FragmentKeys,ParentPageReadBenchmark,IndirectPageReadBenchmark,IndirectPageDecodeAllocationMain}.java
 )
 
 build_arm() { # <arm> <commit>
