@@ -1410,28 +1410,6 @@ kind = "equivalent"
 checked_at = "35eb6ff90acdd385d9e555d1a9c33808483f1c0d"
 justification = """MEM-301 free stack: the head word's upper 32 bits are an ABA counter that the compare-and-set only compares for equality. Stepping it down by 2^32 instead of up changes it on every push and pop just the same and wraps after the same 2^32 operations, while the low word naming the top block is unchanged. Results, errors and allocation are identical; concurrentLeasesAreExclusive exercises the stack under contention."""
 
-# QRY-801: jn:last-existing reads the record's revision list at the resolved revision.
-[[mutant]]
-class = "io.sirix.query.function.jn.temporal.LastExisting"
-method = "execute"
-descriptor = "(Lio/brackit/query/module/StaticContext;Lio/brackit/query/QueryContext;[Lio/brackit/query/jdm/Sequence;)Lio/brackit/query/jdm/Sequence;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [108]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "2b988a51527929444948b66693e93d93b1a839e8"
-justification = """Boundary exception of CONV-201. The revision list is read through a
-storage reader opened at the resolved revision, so its last entry is never above it: the
-mutated test `revision <= mostRecent` differs from `revision < mostRecent` only at the
-single boundary input revision == mostRecent. There the original answers
-itemIn(item, revision), or itemIn(item, revision - 1) when that revision does not hold the
-node. The mutant asks `exists` whether the revision holds the node and then answers
-itemIn(item, mostRecent), which is the same revision, or itemIn(item, revision - 1). Both
-answer the same node of the same revision with the same collection and hand out one reader;
-no error or persisted state differs. The only difference is one extra read-only transaction
-opened and closed at that one boundary input when the node is there, which reads the
-revision root and costs the same at any data size: one extra constant-time step."""
-
 # TXN-909 (left sibling key in every own hash). The two setParentKey entries are on lines the
 # formatter joined when computeHash of the record changed; the layout constant they add is zero and
 # was not changed.

@@ -187,6 +187,36 @@ final class HistoryAfterRevertQueryTest {
   }
 
   @Test
+  void lastExistingOfANodeThatOnlyTheFirstRevisionHoldsIsThatRevision(@TempDir final Path directory) {
+    final Path path = directory.resolve(DB);
+    Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
+      for (final String resource : List.of(RES, PLAIN)) {
+        assertTrue(database.createResource(
+            ResourceConfiguration.newBuilder(resource).storeNodeHistory(RES.equals(resource)).build()));
+        try (final JsonResourceSession session = database.beginResourceSession(resource);
+            final JsonNodeTrx writer = session.beginNodeTrx()) {
+          writer.insertObjectAsFirstChild();
+          writer.insertObjectRecordAsLastChild("a", new StringValue("one"));
+          assertEquals(A, writer.getNodeKey());
+          writer.commit(); // 1
+          writer.remove();
+          writer.commit(); // 2
+          writer.commit(); // 3
+        }
+      }
+    }
+    try (final BasicJsonDBStore removed = BasicJsonDBStore.newBuilder().location(directory).build();
+        final SirixQueryContext context = SirixQueryContext.createWithJsonStore(removed);
+        final SirixCompileChain compiler = SirixCompileChain.createWithJsonStore(removed)) {
+      for (final String resource : List.of(RES, PLAIN)) {
+        assertEquals("1", query(compiler, context, "sdb:revision(jn:last-existing(" + item(resource, A, 1) + "))"),
+            resource);
+      }
+    }
+  }
+
+  @Test
   void theTemporalFunctionsFollowANodeAcrossTheGap() {
     assertEquals("1 3", revisionsOf("jn:all-times(" + item(Z, 1) + ")"));
     assertEquals("1 3", revisionsOf("jn:all-times(" + item(Z, 3) + ")"));
