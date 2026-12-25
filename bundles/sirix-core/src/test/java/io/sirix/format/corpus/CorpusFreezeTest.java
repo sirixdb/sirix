@@ -29,8 +29,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @DisplayName("Freeze of the corpus")
 final class CorpusFreezeTest {
 
-  /** Small members, one of them with a path in its settings that a reader follows. */
-  private static final Set<String> SMALL = Set.of("json-empty-array", "json-encrypted", "xml-reverted");
+  /** Members with a path in the settings that a reader follows, with a hidden second resource, and of XML. */
+  private static final Set<String> SMALL =
+      Set.of("json-empty-array", "json-encrypted", "json-temporal-aggregate", "xml-reverted");
 
   @TempDir
   Path temporary;
@@ -61,13 +62,14 @@ final class CorpusFreezeTest {
     final Path release = temporary.resolve("1.0");
     CorpusFreeze.freeze(release, inventoryWithoutOpenRows(), small(), CorpusFreeze.MAX_BYTES);
 
-    assertEquals(List.of("SHA256SUMS", "json-empty-array.zip", "json-encrypted.zip", "xml-reverted.zip"),
+    assertEquals(List.of("SHA256SUMS", "json-empty-array.zip", "json-encrypted.zip", "json-temporal-aggregate.zip",
+        "xml-reverted.zip"),
         CorpusFiles.files(release));
     final Map<String, String> sums = CorpusFiles.sums(release);
-    assertEquals(3, sums.size());
+    assertEquals(4, sums.size());
     assertEquals(sums, CorpusFiles.actualSums(release));
     final List<Path> archives = CorpusFreeze.archives(temporary);
-    assertEquals(3, archives.size());
+    assertEquals(4, archives.size());
     for (final Path archive : archives) {
       final Path store = temporary.resolve(CorpusFreeze.memberOf(archive));
       CorpusFiles.unpack(archive, store);

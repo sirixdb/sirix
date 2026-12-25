@@ -134,10 +134,16 @@ final class CorpusFiles {
 
   // ------------------------------------------------------------------------------------ archive
 
-  /** Packs a member; the same files give the same archive. */
+  /** Packs a member with its empty directories, which a resource needs; the same files give the same archive. */
   static void pack(final Path directory, final Path archive) throws IOException {
     try (OutputStream file = Files.newOutputStream(archive); ZipOutputStream out = new ZipOutputStream(file)) {
       out.setLevel(9);
+      for (final String name : directories(directory)) {
+        final ZipEntry entry = new ZipEntry(name + '/');
+        entry.setTimeLocal(ARCHIVE_TIME);
+        out.putNextEntry(entry);
+        out.closeEntry();
+      }
       for (final String name : files(directory)) {
         final ZipEntry entry = new ZipEntry(name);
         entry.setTimeLocal(ARCHIVE_TIME);
@@ -154,11 +160,14 @@ final class CorpusFiles {
     try (InputStream file = Files.newInputStream(archive); ZipInputStream in = new ZipInputStream(file)) {
       for (ZipEntry entry = in.getNextEntry(); entry != null; entry = in.getNextEntry()) {
         final Path target = root.resolve(entry.getName()).normalize();
-        if (!target.startsWith(root) || entry.isDirectory()) {
+        if (!target.startsWith(root)) {
           throw new IOException("Not a file of a member: " + entry.getName());
         }
-        Files.createDirectories(target.getParent());
-        Files.copy(in, target);
+        if (entry.isDirectory()) {
+          Files.createDirectories(target);
+        } else {
+          Files.copy(in, target);
+        }
       }
     }
   }
@@ -201,6 +210,16 @@ final class CorpusFiles {
   static List<String> files(final Path directory) throws IOException {
     try (Stream<Path> files = Files.walk(Objects.requireNonNull(directory))) {
       return files.filter(file -> Files.isRegularFile(file) && !file.getFileName().toString().equals(LOCK))
+                  .map(file -> directory.relativize(file).toString().replace('\\', '/'))
+                  .sorted()
+                  .toList();
+    }
+  }
+
+  /** The directories below a directory as sorted paths with slashes, each behind the one it lies in. */
+  private static List<String> directories(final Path directory) throws IOException {
+    try (Stream<Path> files = Files.walk(directory)) {
+      return files.filter(file -> !file.equals(directory) && Files.isDirectory(file))
                   .map(file -> directory.relativize(file).toString().replace('\\', '/'))
                   .sorted()
                   .toList();

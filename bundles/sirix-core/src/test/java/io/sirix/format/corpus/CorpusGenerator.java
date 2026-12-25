@@ -3,6 +3,7 @@ package io.sirix.format.corpus;
 import io.sirix.access.Databases;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryNotEmptyException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -63,7 +64,7 @@ final class CorpusGenerator {
     final List<String> command = new ArrayList<>();
     command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
     command.addAll(List.of("-Xmx1g", "--enable-preview", "--enable-native-access=ALL-UNNAMED", "--add-modules",
-        "jdk.incubator.vector", "-Dsirix.allocator.maxSize=256M"));
+        "jdk.incubator.vector", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "-Dsirix.allocator.maxSize=256M"));
     command.addAll(profile.jvmArguments());
     command.addAll(List.of("-cp", System.getProperty("java.class.path"), CorpusGenerator.class.getName(),
         directory.toAbsolutePath().toString()));
@@ -77,7 +78,9 @@ final class CorpusGenerator {
         process.destroyForcibly().waitFor();
       }
       if (!finished || process.exitValue() != 0) {
-        throw new IllegalStateException("The writer of profile " + profile + " failed:\n" + Files.readString(log));
+        throw new IllegalStateException("The writer of profile " + profile + " failed:\n"
+            // A process writes in the encoding of its platform; an unknown byte must not hide the reason.
+            + new String(Files.readAllBytes(log), StandardCharsets.UTF_8));
       }
     } finally {
       Files.delete(log);
