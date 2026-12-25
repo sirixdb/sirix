@@ -2,6 +2,15 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
+  A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
+  mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every
+  spelling Gradle accepts for a project directory. A built bundle the lane's module table does not
+  name, and a `settings.gradle` that cannot be read, still fail selection.
+  [CONV-406](CONV-conventions.md#conv-406--requirement-derived-test-selection) says the same for
+  requirement-derived tests: a changed main source that CONV-205 keeps out of mutation, whether its
+  bundle is outside the build or its changes are only comments and white space, selects no test.
+
 - Add [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
   After every write and every commit, every link a path node stores resolves in both directions,
   every record with a path names a live path node of its kind and name below its parent's, every
