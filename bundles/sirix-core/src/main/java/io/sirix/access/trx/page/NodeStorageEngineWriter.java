@@ -86,6 +86,7 @@ import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.page.IndirectPage;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.pax.GlobalStringDictionaries;
+import io.sirix.index.projection.ProjectionIndexCatalog;
 import io.sirix.index.projection.SegmentScopedReadDictionaries;
 import io.sirix.node.SegmentDictionaryDirectoryNode;
 import io.sirix.page.OverflowPage;
@@ -1257,7 +1258,8 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       case VALIDTIME -> newRevisionRootPage.getValidTimeIndexPageReference();
       case TEMPORAL_AGGREGATE -> newRevisionRootPage.getTemporalAggregateIndexPageReference();
       case CHANGE_LOG -> newRevisionRootPage.getChangeLogIndexPageReference();
-      default -> throw new IllegalArgumentException("Not a secondary HOT index type: " + indexType);
+      case VECTOR -> newRevisionRootPage.getVectorPageReference();
+      default -> throw new IllegalArgumentException("Not a secondary index type: " + indexType);
     };
   }
 
@@ -1270,7 +1272,8 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       case VALIDTIME -> storageEngineReader.getValidTimeIndexPage(newRevisionRootPage);
       case TEMPORAL_AGGREGATE -> storageEngineReader.getTemporalAggregateIndexPage(newRevisionRootPage);
       case CHANGE_LOG -> storageEngineReader.getChangeLogIndexPage(newRevisionRootPage);
-      default -> throw new IllegalArgumentException("Not a secondary HOT index type: " + indexType);
+      case VECTOR -> storageEngineReader.getVectorPage(newRevisionRootPage);
+      default -> throw new IllegalArgumentException("Not a secondary index type: " + indexType);
     };
   }
 
@@ -1283,7 +1286,8 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       case VALIDTIME -> new ValidTimeIndexPage((ValidTimeIndexPage) historicalPage);
       case TEMPORAL_AGGREGATE -> new TemporalAggregateIndexPage((TemporalAggregateIndexPage) historicalPage);
       case CHANGE_LOG -> new ChangeLogIndexPage((ChangeLogIndexPage) historicalPage);
-      default -> throw new IllegalArgumentException("Not a secondary HOT index type: " + indexType);
+      case VECTOR -> new VectorPage((VectorPage) historicalPage);
+      default -> throw new IllegalArgumentException("Not a secondary index type: " + indexType);
     };
   }
 
@@ -1296,6 +1300,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       case VALIDTIME -> page instanceof ValidTimeIndexPage;
       case TEMPORAL_AGGREGATE -> page instanceof TemporalAggregateIndexPage;
       case CHANGE_LOG -> page instanceof ChangeLogIndexPage;
+      case VECTOR -> page instanceof VectorPage;
       default -> false;
     };
     if (!matches) {
@@ -1578,7 +1583,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
         yield namePage.incrementAndGetMaxNodeKey(index);
       }
       case VECTOR -> {
-        final VectorPage vectorPage = storageEngineReader.getVectorPage(newRevisionRootPage);
+        final VectorPage vectorPage = prepareSecondaryIndexPage(IndexType.VECTOR);
         yield vectorPage.incrementAndGetMaxNodeKey(index);
       }
       default -> throw new IllegalStateException();
@@ -2003,6 +2008,15 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     return revisionRoot == newRevisionRootPage
         ? prepareSecondaryIndexPage(IndexType.CAS)
         : storageEngineReader.getCASPage(revisionRoot);
+  }
+
+  @Override
+  public VectorPage getVectorPage(final RevisionRootPage revisionRoot) {
+    storageEngineReader.assertNotClosed();
+    requireNonNull(revisionRoot);
+    return revisionRoot == newRevisionRootPage
+        ? prepareSecondaryIndexPage(IndexType.VECTOR)
+        : storageEngineReader.getVectorPage(revisionRoot);
   }
 
   @Override
@@ -5837,6 +5851,10 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     }
 
     final Function<IndexLogKey, PageContainer> fetchPageContainer = _ -> {
+      if (indexType == IndexType.VECTOR) {
+        // The trie below hangs new references into this page, so it has to be the copy this commit writes.
+        prepareSecondaryIndexPage(IndexType.VECTOR);
+      }
       final PageReference pageReference =
           storageEngineReader.getPageReference(newRevisionRootPage, indexType, indexNumber);
 
@@ -6851,6 +6869,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     // served the discarded history's PCRs and matches records of an unrelated path: reproduced as
     // {12} returned for a path whose true PCR set is empty, with PCR 12 now owned by another path.
     JsonPCRCollector.invalidateCache();
+    // Decoded projections are cached per (resource path, revision) as well.
+    ProjectionIndexCatalog.invalidateUnder(
+        resourceSession.getResourceConfig().getResource().toAbsolutePath().toString());
     JsonDiffSidecar.removeAbove(resourceSession.getResourceConfig().getResource(), revision, endingIncarnationId,
         resourceSession.getResourceConfig().getIncarnationId());
     return this;

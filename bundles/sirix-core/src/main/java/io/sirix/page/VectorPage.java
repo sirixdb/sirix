@@ -33,6 +33,7 @@ import io.sirix.api.StorageEngineReader;
 import io.sirix.cache.TransactionIntentLog;
 import io.sirix.index.IndexType;
 import io.sirix.page.delegates.BitmapReferencesPage;
+import io.sirix.page.delegates.FullReferencesPage;
 import io.sirix.page.delegates.ReferencesPage4;
 import io.sirix.page.interfaces.Page;
 import io.sirix.page.interfaces.IndexRootPage;
@@ -90,6 +91,28 @@ public final class VectorPage extends AbstractForwardingPage implements IndexRoo
     this.delegate = delegate;
     this.maxNodeKeys = maxNodeKeys;
     this.currentMaxLevelsOfIndirectPages = currentMaxLevelsOfIndirectPages;
+  }
+
+  /**
+   * Copy constructor for the page a commit changes, so that readers of the former revision keep
+   * theirs.
+   *
+   * @param other the page to copy
+   */
+  public VectorPage(final VectorPage other) {
+    final Page otherDelegate = other.delegate;
+    if (otherDelegate instanceof ReferencesPage4 ref) {
+      this.delegate = new ReferencesPage4(ref);
+    } else if (otherDelegate instanceof BitmapReferencesPage bitmap) {
+      this.delegate = new BitmapReferencesPage(otherDelegate, bitmap.getBitmap());
+    } else if (otherDelegate instanceof FullReferencesPage full) {
+      this.delegate = new FullReferencesPage(full);
+    } else {
+      throw new IllegalStateException(
+          "Unknown VectorPage delegate type, cannot clone: " + otherDelegate.getClass().getName());
+    }
+    this.maxNodeKeys = new Int2LongOpenHashMap(other.maxNodeKeys);
+    this.currentMaxLevelsOfIndirectPages = new Int2IntOpenHashMap(other.currentMaxLevelsOfIndirectPages);
   }
 
   @Override
