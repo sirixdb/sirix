@@ -28,7 +28,7 @@ jobs:
       - name: Build both
         run: |
           ./gradlew :sirix-benchmarks:jmhJar && cp bundles/sirix-benchmarks/build/libs/*-jmh.jar new.jar
-          git checkout 0398a3a298 -- bundles/sirix-core/src/main
+          git checkout 0398a3a2949daab721c3324ff1e3fea69a8f48d4 -- bundles/sirix-core/src/main
           ./gradlew :sirix-benchmarks:jmhJar && cp bundles/sirix-benchmarks/build/libs/*-jmh.jar old.jar
       - name: Rounds
         run: |
