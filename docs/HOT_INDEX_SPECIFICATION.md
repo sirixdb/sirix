@@ -1286,7 +1286,17 @@ leaf plus the popped levels.
   the minimum's own length), and a three-level right spine whose first differing bit falls between
   the two exhausted levels it climbs out of, so only the upper one qualifies — probed both where the
   ascent runs straight up and where it first steps through the spent sibling leaf beside the routed
-  one.
+  one, and against that same crossing one level shallower, where the only popped level discriminates
+  more significantly than the differing bit and the walk hands over nothing. Every shape of the rule
+  at once is bounded by the same suite's family of right spines: one per six-bit mask (64 in all,
+  from the flat root to a six-level spine), each probed with the buffer `{k, 00, 42}` for every
+  `k ≤ 0x44` at all three logical lengths and on both bounds. A `TreeSet` answers all 26,496 probes;
+  the 14,016 answered by the successor are held to the window a model of this rule — the route from
+  the mask's bits, the probe against the routed minimum under zero padding, and the rule applied to
+  the spine levels the ascent pops — derives from the fixture's own bit choices, together with the
+  advance that follows each one, so that exactly one of the seek and that advance hands over a batch.
+  Measured on 2026-12-25: of those 14,016, the reader before the resumed ascent carried the walk's
+  differing bit dropped 2,100 windows across 42 of the 64 shapes, with no bound answer affected.
 - `prefetchLeafPaths(root, keys, keyLen, count)` (`hot/reader/HOTTrieReader.java#prefetchLeafPaths`): for `count ≥ 2` keys on an advisory
   backend, descend all keys level-synchronously; at each level hint all not-yet-resident children of
   the whole frontier in batches of 128, then load them and route each key one level down. Loads use

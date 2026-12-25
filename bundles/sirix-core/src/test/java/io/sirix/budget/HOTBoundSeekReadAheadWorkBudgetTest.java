@@ -93,7 +93,12 @@ import org.junit.jupiter.api.parallel.Isolated;
  * all by {@link #aZeroPaddedProbeHintsWithNoAscentAtAll()}, and over two popped levels of which
  * only the upper one qualifies by {@link #anExhaustedLevelAboveTheDifferingBitCarriesTheWindow()},
  * and across a sibling subtree the same walk steps through and finds spent by
- * {@link #anAscentResumedAboveASpentSubtreeCarriesTheWindow()}.
+ * {@link #anAscentResumedAboveASpentSubtreeCarriesTheWindow()}, whose negative counterpart
+ * {@link #anAscentResumedAboveASpentSubtreeHintsNothingWhereNoLevelQualifies()} crosses a spent
+ * sibling the same way and hands over nothing. Every shape of that rule at once — each of the 64
+ * right spines a six-bit mask describes, probed over both bounds and three logical lengths against
+ * a model of §4.4.2 derived from the fixture's own bit choices — is
+ * {@link #everyShapeOfASixBitRightSpineHintsWhereTheSpecificationSays()}.
  * </p>
  */
 @Isolated
@@ -114,6 +119,22 @@ final class HOTBoundSeekReadAheadWorkBudgetTest {
 
   /** Warm seeks per probe: the window is re-offered on every seek, not only on the first. */
   private static final int SEEKS = 8;
+
+  /** The span root's second child in every hand-built trie: the successor a stepping seek answers. */
+  private static final int SUCCESSOR_KEY = 0x44;
+
+  /** The least probe byte the span root routes into the successor leaf rather than into the spine. */
+  private static final int SUCCESSOR_ROUTING_FLOOR = 0x40;
+
+  /** One right-spine shape per six-bit mask, over the span root's own two bits. */
+  private static final int SPINE_MASK_BITS = 6;
+  private static final int SPINE_SHAPES = 1 << SPINE_MASK_BITS;
+
+  /** The greatest probe byte of the family: the successor's own key. */
+  private static final int LAST_PROBE_BYTE = SUCCESSOR_KEY;
+
+  /** The model's answer for a probe that is a leaf's minimum followed only by zero bytes. */
+  private static final int NO_DIFFERING_BIT = -1;
 
   @TempDir
   Path directory;
@@ -456,6 +477,286 @@ final class HOTBoundSeekReadAheadWorkBudgetTest {
   }
 
   /**
+   * The negative counterpart of the same crossing: a walk that steps through a spent sibling subtree
+   * and climbs out of no level that qualifies its probe hands over nothing, and the window it refuses
+   * is the one the advance that really takes the step hands over (specification §4.4.2).
+   *
+   * <p>
+   * The inner node of {@link #aStepOutOfASpentSubtreeHintsOnlyWhereTheProbeBelonged()}, directly
+   * below the span root: it splits {@code {00, 08}} on bit 4, so bit 4 is the only level the ascent
+   * pops. {@code 30} is routed to {@code 00} and differs from it at bit 2 — more significant than
+   * that level, so the root's bits alone placed it there and its place was decided by nothing it
+   * climbed out of. The ascent still crosses the spent sibling {@code 08} on the way, exactly as the
+   * positive case crosses {@code 28}: {@code 08 ≤ 30}, so no ascent by key order may pass it
+   * unexamined, and the answer {@code 44} is what proves the walk came back out of it. The bit the
+   * walk carries across that subtree must therefore reach the same verdict there as above an unbroken
+   * ascent — here, no window at all.
+   * </p>
+   */
+  @Test
+  @DisplayName("an ascent resumed above a spent subtree hints nothing where no popped level qualifies")
+  void anAscentResumedAboveASpentSubtreeHintsNothingWhereNoLevelQualifies() {
+    final List<HOTLeafPage> pages = new ArrayList<>();
+    try {
+      final HOTLeafPage routed = leaf(pages, 1L, 0x00);
+      final HOTLeafPage crossed = leaf(pages, 2L, 0x08);
+      final HOTLeafPage successor = leaf(pages, 3L, 0x44);
+      final PageReference eighty = new PageReference().setKey(0x80L);
+      final PageReference cee = new PageReference().setKey(0xC0L);
+      final HOTIndirectPage onBitFour = HOTIndirectPage.createBiNode(4L, 1, 4, ref(routed), ref(crossed), 1);
+      final PageReference root = ref(HOTIndirectPage.createSpanNode(6L, 1, 0, bitMask(0, 1), new int[] {0, 1, 2, 3},
+          new PageReference[] {ref(onBitFour), ref(successor), eighty, cee}, 2));
+      final TreeSet<byte[]> reference = storedKeys(0x00, 0x08, 0x44, 0x80, 0xC0);
+
+      final StorageEngineReader storage = mock(StorageEngineReader.class);
+      final HOTLeafPage firstHinted = leaf(pages, 7L, 0x80);
+      when(storage.loadHOTPage(eighty)).thenReturn(firstHinted);
+      when(storage.loadHOTPage(cee)).thenReturn(leaf(pages, 8L, 0xC0));
+      final HintRecordingReader hints = new HintRecordingReader(storage);
+
+      assertFreshSeekWindow(hints, root, reference, routed, new byte[] {0x30}, 1, List.of());
+      assertNull(eighty.getPage(), "a seek that hands over no window reads no sibling either");
+      assertNull(cee.getPage(), "a seek that hands over no window reads no sibling either");
+      assertTheAdvanceHandsOverTheWindowTheSeekRefused(hints, root, new byte[] {0x30}, 1, successor, firstHinted,
+          List.of(cee.getKey()));
+    } finally {
+      close(pages);
+    }
+  }
+
+  /**
+   * Every shape the rule has on a right spine, against a model of §4.4.2 written from the fixture's
+   * own bit choices: the single-case fixtures above pin the geometries this found worth naming, and
+   * this one pins that nothing between them was reasoned about and missed.
+   *
+   * <p>
+   * One shape per six-bit mask (64 in all). The span root over the two most significant bits holds
+   * {@code [spine, 44, 80, c0]}, where {@code 44} is resident and the last two are durable and
+   * unresident, so a window is visible and never names the page a step delivers. The spine starts at
+   * {@code 00} and splits once per set bit of the mask, from the most significant down: the value so
+   * far stays behind as that node's left leaf, and the right child continues with that bit set, so a
+   * mask of {@code t} bits gives a {@code t}-level right spine over {@code t + 1} single-byte leaves,
+   * the deepest of which holds the mask itself. Mask {@code 00} is the flat case (the root's own
+   * first child is a leaf) and mask {@code 3f} the deepest.
+   * </p>
+   *
+   * <p>
+   * Each shape is probed with the three-byte buffer <code>{k, 00, 42}</code> for every
+   * {@code k ∈ [00, 44]}, read at logical length 1, 2 and 3 — so the same bytes are a key, that key
+   * zero-padded, and that key with a significant tail — and on both bounds, on a reader that has
+   * never walked the trie, with both durable siblings reset to unresident. A {@link TreeSet} of the
+   * stored keys answers every one of the 26,496 probes. The 14,016 of them whose answer is the
+   * successor {@code 44} are the seeks §4.4.2 decides about, and each is held to the window
+   * {@link #seekHintsTheWindowPastTheSuccessor} derives — the route from the mask's bits, the probe
+   * against the routed minimum under zero padding, and the rule applied to the spine levels the
+   * ascent pops — plus the advance that follows it: a seek that hands over {@code [80, c0]} leaves
+   * the step onto {@code 80} nothing to add, and a seek that hands over nothing leaves it {@code c0}.
+   * Exactly one of the two hands over a batch, never both and never neither.
+   * </p>
+   */
+  @Test
+  @DisplayName("every shape of a six-bit right spine hints where the specification says, and nowhere else")
+  void everyShapeOfASixBitRightSpineHintsWhereTheSpecificationSays() {
+    final List<HOTLeafPage> shared = new ArrayList<>();
+    try {
+      // The siblings every shape shares: the resident successor, and two durable, unresident pages.
+      final PageReference successorRef = ref(leaf(shared, 1L, SUCCESSOR_KEY));
+      final PageReference eighty = new PageReference().setKey(0x80L);
+      final PageReference cee = new PageReference().setKey(0xC0L);
+      final StorageEngineReader storage = mock(StorageEngineReader.class);
+      final HOTLeafPage firstHinted = leaf(shared, 3L, 0x80);
+      when(storage.loadHOTPage(eighty)).thenReturn(firstHinted);
+      when(storage.loadHOTPage(cee)).thenReturn(leaf(shared, 4L, 0xC0));
+      final HintRecordingReader hints = new HintRecordingReader(storage);
+      final List<Long> pastTheSuccessor = List.of(eighty.getKey(), cee.getKey());
+      final List<Long> pastTheFirstHinted = List.of(cee.getKey());
+      final byte[] successorKey = {(byte) SUCCESSOR_KEY};
+
+      int probes = 0;
+      int answeredByTheSuccessor = 0;
+      for (int mask = 0; mask < SPINE_SHAPES; mask++) {
+        final int[] spineBits = spineBits(mask);
+        final int[] spineValues = spineValues(mask);
+        final List<HOTLeafPage> shape = new ArrayList<>();
+        try {
+          final PageReference root =
+              ref(HOTIndirectPage.createSpanNode(100L, 1, 0, bitMask(0, 1), new int[] {0, 1, 2, 3},
+                  new PageReference[] {spine(shape, spineBits, spineValues), successorRef, eighty, cee},
+                  spineBits.length + 1));
+          final TreeSet<byte[]> reference = new TreeSet<>(Arrays::compareUnsigned);
+          for (final int stored : spineValues) {
+            reference.add(new byte[] {(byte) stored});
+          }
+          for (final int stored : new int[] {SUCCESSOR_KEY, 0x80, 0xC0}) {
+            reference.add(new byte[] {(byte) stored});
+          }
+
+          for (int probeByte = 0; probeByte <= LAST_PROBE_BYTE; probeByte++) {
+            final byte[] search = {(byte) probeByte, 0x00, 0x42};
+            for (int searchKeyLen = 1; searchKeyLen <= search.length; searchKeyLen++) {
+              final byte[] logical = Arrays.copyOf(search, searchKeyLen);
+              for (final boolean lower : new boolean[] {true, false}) {
+                probes++;
+                final String arm = "mask " + HEX.toHexDigits((byte) mask) + " probe " + HEX.formatHex(logical) + (lower
+                    ? " lower"
+                    : " upper");
+                // A fresh reader starts every per-level watermark at zero; the durable siblings go
+                // back to unresident, so each probe sees the window the one before it may have read.
+                eighty.setPage(null);
+                cee.setPage(null);
+                hints.reset();
+                try (HOTTrieReader trie = new HOTTrieReader(hints)) {
+                  final byte[] expected = lower
+                      ? reference.ceiling(logical)
+                      : reference.higher(logical);
+                  assertArrayEquals(expected, boundKey(lower
+                      ? trie.lowerBound(root, search, searchKeyLen)
+                      : trie.upperBound(root, search, searchKeyLen)),
+                      arm + ": the bound must be what the reference answers");
+                  if (!Arrays.equals(successorKey, expected)) {
+                    continue; // §4.4.2 decides about the seeks that step onto the successor
+                  }
+                  answeredByTheSuccessor++;
+                  final List<Long> window =
+                      seekHintsTheWindowPastTheSuccessor(spineBits, spineValues, probeByte, logical, lower)
+                          ? pastTheSuccessor
+                          : List.of();
+                  assertEquals(window, hints.hinted().stream().map(PageReference::getKey).toList(),
+                      arm + ": the seek must hand the backend exactly the window §4.4.2 gives it");
+                  assertSame(firstHinted, trie.advanceToNextLeaf(),
+                      arm + ": the first advance must deliver the sibling after the answer");
+                  assertEquals(window.isEmpty()
+                      ? pastTheFirstHinted
+                      : window, hints.hinted().stream().map(PageReference::getKey).toList(),
+                      arm + ": the advance hands over the siblings past the leaf it delivers, and none the seek "
+                          + "already named");
+                  assertEquals(1, hints.batches(),
+                      arm + ": exactly one of the seek and the advance it positions for hands over a batch");
+                }
+              }
+            }
+          }
+        } finally {
+          close(shape);
+        }
+      }
+      assertEquals(26_496, probes, "every shape must be probed over every key, logical length and bound");
+      assertEquals(14_016, answeredByTheSuccessor,
+          "the seeks §4.4.2 decides about are the ones answered by the successor; a shape that stops reaching them "
+              + "would make the window assertions vacuous");
+    } finally {
+      close(shared);
+    }
+  }
+
+  /**
+   * §4.4.2 for one probe of one shape of
+   * {@link #everyShapeOfASixBitRightSpineHintsWhereTheSpecificationSays()}, derived from the
+   * fixture's own bit choices: does the seek hand the backend the siblings past the successor it
+   * answers?
+   *
+   * <p>
+   * The spine's bits are the route, so the routed leaf follows from them alone; the differing bit is
+   * the specification's own, counted MSB-first under zero padding; and every spine level on the route
+   * is popped on the way out, because the answer being the successor means every key of the spine
+   * sorts below the probe. The span root, whose next child the step takes, is not popped and does not
+   * count. Nothing here asks the reader anything.
+   * </p>
+   */
+  private static boolean seekHintsTheWindowPastTheSuccessor(final int[] spineBits, final int[] spineValues,
+      final int probeByte, final byte[] logical, final boolean lower) {
+    if (probeByte >= SUCCESSOR_ROUTING_FLOOR) {
+      // Routed straight into the successor leaf: an exact lower bound answers inside it, and every
+      // other probe here sorts below it and is placed by the below-leaf walk, which never hints.
+      return false;
+    }
+    int level = 0;
+    while (level < spineBits.length && bitAt(logical, spineBits[level]) == 1) {
+      level++; // this level's bit is set in the probe, so the route continues down the right child
+    }
+    final byte[] minimum = {(byte) spineValues[level]};
+    if (Arrays.equals(minimum, logical)) {
+      // The probe is that leaf's only entry: the lower bound answers it where it lies, while the
+      // upper bound steps past it onto the successor — a cursor's own step, window and all.
+      return !lower;
+    }
+    final int differingBit = firstDifferingBit(minimum, logical);
+    if (differingBit == NO_DIFFERING_BIT) {
+      return true; // the minimum under zero padding, decided inside every subtree it was routed into
+    }
+    for (int popped = 0; popped <= Math.min(level, spineBits.length - 1); popped++) {
+      if (differingBit >= spineBits[popped]) {
+        return true; // that spent level decided the probe's place, so the step out of it walks on
+      }
+    }
+    return false; // only the ancestors' routing bits placed it there: the seek re-positions
+  }
+
+  /** The absolute, MSB-first bit of a key, zero beyond its logical length (specification §4.4.2). */
+  private static int bitAt(final byte[] key, final int bit) {
+    final int index = bit / Byte.SIZE;
+    return index >= key.length
+        ? 0
+        : (key[index] >> (7 - bit % Byte.SIZE)) & 1;
+  }
+
+  /**
+   * The first bit at which two keys differ under zero padding, or {@link #NO_DIFFERING_BIT} when one
+   * is the other followed only by zero bytes.
+   */
+  private static int firstDifferingBit(final byte[] minimum, final byte[] key) {
+    final int bits = Byte.SIZE * Math.max(minimum.length, key.length);
+    for (int bit = 0; bit < bits; bit++) {
+      if (bitAt(minimum, bit) != bitAt(key, bit)) {
+        return bit;
+      }
+    }
+    return NO_DIFFERING_BIT;
+  }
+
+  /** The absolute, MSB-first bit each level of {@code mask}'s right spine splits on, deepening. */
+  private static int[] spineBits(final int mask) {
+    final int[] bits = new int[Integer.bitCount(mask)];
+    int level = 0;
+    for (int position = SPINE_MASK_BITS - 1; position >= 0; position--) {
+      if ((mask >>> position & 1) == 1) {
+        bits[level++] = Byte.SIZE - 1 - position;
+      }
+    }
+    return bits;
+  }
+
+  /**
+   * The key each leaf of {@code mask}'s right spine holds: {@code 00}, then one more of the mask's
+   * bits per level, the deepest being the mask itself.
+   */
+  private static int[] spineValues(final int mask) {
+    final int[] values = new int[Integer.bitCount(mask) + 1];
+    int level = 0;
+    for (int position = SPINE_MASK_BITS - 1; position >= 0; position--) {
+      if ((mask >>> position & 1) == 1) {
+        values[level + 1] = values[level] | 1 << position;
+        level++;
+      }
+    }
+    return values;
+  }
+
+  /**
+   * The right spine itself, built from its deepest level up: every node keeps the value so far as its
+   * left leaf and continues right with one more bit set.
+   */
+  private static PageReference spine(final List<HOTLeafPage> pages, final int[] spineBits, final int[] spineValues) {
+    final int levels = spineBits.length;
+    PageReference child = ref(leaf(pages, 10L + levels, spineValues[levels]));
+    for (int level = levels - 1; level >= 0; level--) {
+      child = ref(HOTIndirectPage.createBiNode(20L + level, 1, spineBits[level],
+          ref(leaf(pages, 10L + level, spineValues[level])), child, levels - level));
+    }
+    return child;
+  }
+
+  /**
    * Both bounds of one logical probe, each on a reader that has never walked this trie: the answer an
    * independent {@link TreeSet} gives, and the advisory window the seek hands the backend on its way
    * there. The probe's geometry is asserted first, so a fixture that stops reaching the case cannot
@@ -511,6 +812,27 @@ final class HOTBoundSeekReadAheadWorkBudgetTest {
       assertEquals(1, hints.batches(), "the step the window already named must not hand over a second batch");
       assertEquals(window, hints.hinted().stream().map(PageReference::getKey).toList(),
           "and no sibling may be hinted twice: the watermark the seek set survives the step it positioned for");
+    }
+  }
+
+  /**
+   * The mirror of {@link #assertNoSecondBatchOnTheStepTheWindowNames}: the window a re-positioning
+   * seek refuses is not lost but the cursor's, so the first advance from that same answer delivers
+   * the next sibling and hands over the siblings past it — every per-level watermark the seek touched
+   * is still zero.
+   */
+  private static void assertTheAdvanceHandsOverTheWindowTheSeekRefused(final HintRecordingReader hints,
+      final PageReference root, final byte[] search, final int searchKeyLen, final HOTLeafPage answer,
+      final HOTLeafPage stepped, final List<Long> window) {
+    try (HOTTrieReader trie = new HOTTrieReader(hints)) {
+      hints.reset();
+      assertSame(answer, trie.lowerBound(root, search, searchKeyLen).leaf,
+          "the seek must answer the first entry of the child it steps into");
+      assertEquals(0, hints.batches(), "a seek that re-positions hands the backend nothing");
+      assertSame(stepped, trie.advanceToNextLeaf(), "the first advance must deliver the next sibling");
+      assertEquals(window, hints.hinted().stream().map(PageReference::getKey).toList(),
+          "that advance hands over the siblings past the leaf it delivers — the window the seek refused");
+      assertEquals(1, hints.batches(), "and it is one batch");
     }
   }
 

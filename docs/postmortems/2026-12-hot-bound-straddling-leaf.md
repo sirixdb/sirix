@@ -144,7 +144,22 @@ beside the routed one and resumes above it. The third was lost because the resum
 walk's differing bit and answered as a bare re-position, which it is not. Each is pinned with both
 bounds and with the probe's logical length read inside and across a stale serialization tail; the
 step the window named is then taken, and hands over no second batch, because the per-level
-watermark the seek set survives it.
+watermark the seek set survives it. Its negative counterpart crosses a spent sibling the same way
+with only a more significant level popped, hands over nothing, and has the advance that really
+takes the step hand over the window it refused.
+
+Those cases were each named after being reasoned about, so a family test now covers the geometries
+between them: one right spine per six-bit mask (64 in all, from the flat root to a six-level spine),
+probed with the buffer `{k, 00, 42}` for every `k` up to the successor's own key, at all three
+logical lengths and on both bounds. A `TreeSet` answers all 26,496 probes, and the 14,016 answered
+by the successor are held to the window a model of §4.4.2 written inside the test derives from the
+fixture's own bit choices — the route from the mask's bits, the probe against the routed minimum
+under zero padding, and the rule applied to the spine levels the ascent pops — never a table of
+recorded windows. Run on 2026-12-25 against the reader of the round before this one, which did not
+carry the walk's differing bit across a spent subtree, the family finds 2,100 dropped windows over
+42 of the 64 shapes and no wrong bound answer; against a reader that hints on every step onto the
+immediate successor it finds the over-hinted ones instead. Both polarities therefore fail before and
+pass after.
 
 `./gradlew :sirix-core:dictionaryReadViewAllocationTest --tests '*HOTBoundSeekAllocationBudgetTest'`
 bounds the same step in bytes: 24 per call for a gap probe, equal to a bound the same routed leaf
