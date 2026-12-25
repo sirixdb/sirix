@@ -1,0 +1,339 @@
+/*
+ * Copyright (c) 2026, SirixDB. All rights reserved.
+ */
+package io.sirix.index.projection;
+
+import io.sirix.access.Databases;
+import io.sirix.index.projection.ProjectionOrderHistory.Layout;
+import io.sirix.index.projection.ProjectionOrderHistory.Setup;
+import io.sirix.node.SirixDeweyID;
+import io.sirix.node.interfaces.immutable.ImmutableNode;
+import io.sirix.node.json.ObjectNode;
+import io.sirix.settings.Fixed;
+import io.sirix.settings.VersioningType;
+import io.sirix.spec.Verifies;
+import net.openhft.hashing.LongHashFunction;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.Random;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
+/**
+ * FMT-310: a projection stays in document order and its labels stay short, however many commits
+ * insert, move or delete how many records at whatever place. {@link ProjectionOrderHistory#commit}
+ * checks both on every revision.
+ */
+@Verifies("FMT-310")
+final class ProjectionOrderLabelTest {
+
+  @TempDir
+  Path directory;
+
+  @AfterEach
+  void clearCaches() {
+    ProjectionIndexRegistry.clear();
+    ProjectionIndexCatalog.clearCache();
+    Databases.clearGlobalCaches();
+  }
+
+  private ProjectionOrderHistory history(final Setup setup) {
+    return ProjectionOrderHistory.create(directory.resolve("source"), setup);
+  }
+
+  @ParameterizedTest
+  @CsvSource({"RECORDS, 200, 70", "RECORDS, 1000, 25", "RECORDS, 60, 200", "CONTAINERS, 100, 25", "ELEMENTS, 200, 70"})
+  void batchesBeforeTheFirstSiblingRelabelNothing(final Layout layout, final int batch, final int commits) {
+    try (ProjectionOrderHistory history = history(Setup.of(layout, 100))) {
+      for (int commit = 0; commit < commits; commit++) {
+        for (int index = 0; index < batch; index++) {
+          history.insert(0, 1);
+        }
+        history.commit();
+      }
+      assertEquals(0L, history.relabelledRows());
+      history.assertEveryRevisionAfterReopening();
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource({"RECORDS, true", "RECORDS, false", "CONTAINERS, true", "CONTAINERS, false"})
+  void batchesBesideOneFixedSiblingRelabelNothing(final Layout layout, final boolean before) {
+    try (ProjectionOrderHistory history = history(Setup.of(layout, 40))) {
+      for (int commit = 0; commit < 60; commit++) {
+        // The fixed sibling is the 20th one from the start, or from the end.
+        final int place = before
+            ? history.size() - 20
+            : 20;
+        for (int index = 0; index < 1 + commit; index++) {
+          history.insert(place + index, 1);
+        }
+        history.commit();
+      }
+      assertEquals(0L, history.relabelledRows());
+      history.assertEveryRevisionAfterReopening();
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Layout.class)
+  void siblingsThatMoveToRandomPlacesKeepTheirOrder(final Layout layout) {
+    final Random random = new Random(7);
+    try (ProjectionOrderHistory history = history(Setup.of(layout, 300))) {
+      for (int commit = 0; commit < 30; commit++) {
+        for (int move = 0; move < 100; move++) {
+          history.move(random.nextInt(history.size()), random.nextInt(history.size()));
+        }
+        history.commit();
+      }
+      history.assertEveryRevisionAfterReopening();
+    }
+  }
+
+  @Test
+  void siblingsThatRotateToTheFrontRelabelNothing() {
+    try (ProjectionOrderHistory history = history(Setup.of(Layout.CONTAINERS, 20))) {
+      for (int commit = 0; commit < 40; commit++) {
+        for (int move = 0; move < 20; move++) {
+          history.move(history.size() - 1, 0);
+        }
+        history.commit();
+      }
+      assertEquals(0L, history.relabelledRows());
+      history.assertEveryRevisionAfterReopening();
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Layout.class)
+  void aPlaceThatIsSplitAgainAndAgainKeepsShortLabels(final Layout layout) {
+    try (ProjectionOrderHistory history = history(Setup.of(layout, 2))) {
+      for (int insert = 0; insert < 400; insert++) {
+        // Alternately after and before the previous one: every new sibling halves the place left.
+        history.insert(1 + (insert + 1) / 2, 1);
+        if (insert % 4 == 3) {
+          history.commit();
+        }
+      }
+      history.assertEveryRevisionAfterReopening();
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource({"RECORDS, 0", "RECORDS, 500", "CONTAINERS, 700", "ELEMENTS, 500"})
+  void oneTransactionMayPlaceEveryRow(final Layout layout, final int epochNodes) {
+    final Random random = new Random(11);
+    final Setup setup = new Setup(layout, 50, VersioningType.SLIDING_SNAPSHOT, epochNodes, 1, false);
+    try (ProjectionOrderHistory history = history(setup)) {
+      for (int insert = 0; insert < 1500; insert++) {
+        history.insert(1 + (insert + 1) / 2, 1);
+      }
+      for (int insert = 0; insert < 1500; insert++) {
+        history.insert(0, 1);
+      }
+      for (int move = 0; move < 200; move++) {
+        history.move(random.nextInt(history.size()), 700);
+      }
+      history.commit();
+      history.insert(0, 1);
+      history.commit();
+      history.assertEveryRevisionAfterReopening();
+    }
+  }
+
+  @Test
+  void aContainerThatIsRelabelledTakesItsRowsAlong() {
+    try (ProjectionOrderHistory history = history(Setup.of(Layout.CONTAINERS, 2))) {
+      for (int insert = 0; insert < 120; insert++) {
+        history.insert(1 + (insert + 1) / 2, 1 + insert % 5 * 60);
+        history.commit();
+      }
+      history.assertEveryRevisionAfterReopening();
+    }
+  }
+
+  @Test
+  void everyProjectionAndItsTemporalAggregatesFollow() {
+    final Setup setup = new Setup(Layout.RECORDS, 300, VersioningType.SLIDING_SNAPSHOT, 0, 3, true);
+    final Random random = new Random(13);
+    try (ProjectionOrderHistory history = history(setup)) {
+      for (int commit = 0; commit < 60; commit++) {
+        for (int insert = 0; insert < 100; insert++) {
+          history.insert(0, 1);
+        }
+        history.update(random.nextInt(history.size()));
+        history.move(random.nextInt(history.size()), random.nextInt(history.size()));
+        history.remove(random.nextInt(history.size()));
+        history.commit();
+      }
+      history.assertEveryRevisionAfterReopening();
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(value = Layout.class, names = {"RECORDS", "CONTAINERS"})
+  void targetStateImportsKeepOrderAndShortLabels(final Layout layout) {
+    try (ProjectionOrderHistory history = history(Setup.of(layout, 4))) {
+      for (int commit = 0; commit < 60; commit++) {
+        for (int insert = 0; insert < 60; insert++) {
+          history.insert(0, 1);
+        }
+        for (int insert = 0; insert < 9; insert++) {
+          history.insert(history.size() / 2, 1);
+          history.move(history.size() / 3, history.size() / 2);
+        }
+        history.commit();
+      }
+      history.assertImportHasTheSameRows(directory.resolve("target"));
+    }
+  }
+
+  /** Clause 5 at its limit, on the labels alone. */
+  @ParameterizedTest
+  @CsvSource({"FIRST, 1", "FIRST, 1000", "BEFORE_FIXED, 1", "BEFORE_FIXED, 333", "AFTER_FIXED, 1", "AFTER_FIXED, 333"})
+  void aHundredThousandSiblingsAtOnePlaceKeepShortLabels(final String place, final int batch) {
+    final Siblings siblings = new Siblings(100_010);
+    long last = Siblings.NONE;
+    for (int loaded = 0; loaded < 10; loaded++) {
+      last = siblings.insertAfter(last);
+    }
+    siblings.label(last);
+    final long fixed = siblings.first(5);
+    long left = switch (place) {
+      case "FIRST" -> Siblings.NONE;
+      case "BEFORE_FIXED" -> siblings.first(4);
+      default -> fixed;
+    };
+    for (int placed = 0; placed < 100_000;) {
+      long newest = left;
+      for (int index = 0; index < batch && placed < 100_000; index++, placed++) {
+        newest = siblings.insertAfter(newest);
+      }
+      siblings.label(newest);
+      if (place.equals("BEFORE_FIXED")) {
+        left = newest;
+      }
+    }
+    siblings.assertOrderedAndShort();
+  }
+
+  /** One run that is longer than a division has room for at the usual distance. */
+  @Test
+  void aRunOfMoreThanAMillionSiblingsFitsBetweenTwoLabels() {
+    final int run = 1_100_000;
+    final Siblings siblings = new Siblings(run + 2);
+    final long first = siblings.insertAfter(Siblings.NONE);
+    siblings.label(siblings.insertAfter(first));
+    long newest = first;
+    for (int index = 0; index < run; index++) {
+      newest = siblings.insertAfter(newest);
+    }
+    siblings.label(newest);
+    siblings.assertOrderedAndShort();
+  }
+
+  /** Appending goes on when a division has no value left, whatever the last value was. */
+  @ParameterizedTest
+  @ValueSource(ints = {Integer.MAX_VALUE - 16, Integer.MAX_VALUE - 14, Integer.MAX_VALUE - 2})
+  void appendingContinuesPastTheEndOfADivision(final int lastDivision) {
+    SirixDeweyID previous = new SirixDeweyID(new int[] {1, lastDivision});
+    for (int append = 0; append < 5; append++) {
+      final SirixDeweyID next = ProjectionStructuralOrderDirectory.Accessor.nextAppendLabel(previous);
+      assertTrue(previous.compareTo(next) < 0, previous + " comes before " + next);
+      previous = next;
+    }
+    assertEquals(3, previous.getDivisionValues().length);
+  }
+
+  /**
+   * Records of one array that exist only as sibling links, and their labels in an in-memory
+   * directory.
+   */
+  private static final class Siblings {
+    private static final long NONE = Fixed.NULL_NODE_KEY.getStandardProperty();
+    private static final long ROOT = 0L;
+    private static final long ARRAY = 1L;
+    private static final int FIRST_RECORD = 2;
+
+    private final ProjectionStructuralOrderDirectory.Accessor directory = ProjectionStructuralOrderDirectory.inMemory();
+    private final long[] left;
+    private final long[] right;
+    private int size;
+    private long firstKey = NONE;
+
+    private Siblings(final int capacity) {
+      left = new long[capacity + FIRST_RECORD];
+      right = new long[capacity + FIRST_RECORD];
+      Arrays.fill(left, NONE);
+      Arrays.fill(right, NONE);
+    }
+
+    private long insertAfter(final long previous) {
+      final int key = FIRST_RECORD + size++;
+      final long next = previous == NONE
+          ? firstKey
+          : right[(int) previous];
+      left[key] = previous;
+      right[key] = next;
+      if (next != NONE) {
+        left[(int) next] = key;
+      }
+      if (previous == NONE) {
+        firstKey = key;
+      } else {
+        right[(int) previous] = key;
+      }
+      return key;
+    }
+
+    private long first(final int index) {
+      long key = firstKey;
+      for (int step = 0; step < index; step++) {
+        key = right[(int) key];
+      }
+      return key;
+    }
+
+    private void label(final long key) {
+      directory.fullLabel(key, this::node, ProjectionStructuralOrderDirectory.RelabelSink.SEALED);
+    }
+
+    private ImmutableNode node(final long key) {
+      final long parent = key == ROOT
+          ? NONE
+          : key == ARRAY
+              ? ROOT
+              : ARRAY;
+      return new ObjectNode(key, parent, 0, 0, right[(int) key], left[(int) key], NONE, NONE, 0L, 0L, 0L,
+          LongHashFunction.xx3(), (byte[]) null);
+    }
+
+    private void assertOrderedAndShort() {
+      SirixDeweyID previous = null;
+      int count = 0;
+      for (long key = firstKey; key != NONE; key = right[(int) key], count++) {
+        final SirixDeweyID label = directory.localLabel(key);
+        assertNotNull(label);
+        if (previous != null && previous.compareTo(label) >= 0) {
+          fail("sibling " + key + " has " + label + " after " + previous);
+        }
+        if (label.getDivisionValues().length > 8) {
+          fail("sibling " + key + " has a label of " + label.getDivisionValues().length + " divisions");
+        }
+        previous = label;
+      }
+      assertEquals(size, count);
+    }
+  }
+}

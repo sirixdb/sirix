@@ -2,6 +2,10 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [FMT-310](FMT-disk-format.md#fmt-310--order-labels-of-projection-rows): the rows of a projection
+  are in document order in every revision, and its maintenance does not fail however many commits
+  insert or move records, however many each of them holds and wherever they are placed. States the
+  length of the order labels and how many rows a commit may relabel. The stored form is unchanged.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every

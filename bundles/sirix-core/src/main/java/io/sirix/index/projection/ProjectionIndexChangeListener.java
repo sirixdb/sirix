@@ -195,7 +195,9 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
   private final NodeReadOnlyTrx maintenanceTrx;
 
   private ProjectionStructuralOrderDirectory.@Nullable Accessor structuralOrderDirectory;
-  /** Records a bounded rebalance re-spread in this transaction; their persisted rows must follow. */
+  /** Nodes whose new local label is too long; {@link #relabelCrowded} shortens them (FMT-310). */
+  private @Nullable LongArrayList crowdedNodes;
+  /** Records below a relabelled node; their persisted rows must follow. */
   private @Nullable LongOpenHashSet orderRelabels;
   private ProjectionStructuralOrderDirectory.@Nullable RelabelSink orderRelabelSink;
 
@@ -297,7 +299,6 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
   /** Old memberships retained until an identity epoch has installed all final document links. */
   private @Nullable IdentityEpoch identityEpoch;
   private @Nullable LongSet identityMembershipRemovals;
-  private @Nullable LongSet identityImportRecords;
   private @Nullable NodeReadOnlyTrx identityRemovalReader;
   private @Nullable PathSummaryReader identityRemovalPaths;
   private boolean applyingIdentityEpoch;
@@ -488,13 +489,13 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
       pendingStructuralRecords = null;
       identityEpoch = null;
       identityMembershipRemovals = null;
-      identityImportRecords = null;
       identityRemovalReader = null;
       identityRemovalPaths = null;
       applyingIdentityEpoch = false;
       structuralDeltas = null;
       pendingStructuralDeletes = null;
       structuralOrderDirectory = null;
+      crowdedNodes = null;
       orderRelabels = null;
       orderRelabelSink = null;
       resolvedRecordMemo = null;
@@ -535,7 +536,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
     if (!seeded) {
       seed();
     }
-    applyPendingMaintenance();
+    maintain();
     final LongOpenHashSet oldRecords = new LongOpenHashSet();
     final LongOpenHashSet relocated = new LongOpenHashSet();
     for (final long key : delta.deletes()) {
@@ -704,12 +705,8 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
       for (final long key : epoch.relocatedNodes()) {
         directory.remove(key);
       }
-      identityImportRecords = finalRecords;
       final long[] ordered = finalRecords.toLongArray();
       final Long2ObjectOpenHashMap<byte[]> labels = new Long2ObjectOpenHashMap<>(ordered.length);
-      for (final long key : ordered) {
-        directory.fullLabel(key, this::readNode, orderRelabelSink());
-      }
       for (final long key : ordered) {
         final byte[] label = directory.fullLabel(key, this::readNode, orderRelabelSink()).toBytes();
         ReplayWorkDiagnostics.projectionIdentityLabelBytes(label.length);
@@ -740,10 +737,12 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
       throw failure;
     } finally {
       identityMembershipRemovals = null;
-      identityImportRecords = null;
       identityRemovalReader = null;
       identityRemovalPaths = null;
       applyingIdentityEpoch = false;
+    }
+    if (crowdedNodes != null) {
+      maintain();
     }
   }
 
@@ -830,7 +829,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
     if (pendingStructuralRecords != null) {
       throw new IllegalStateException("Projection index " + indexDef.getID() + " received nested structural changes");
     }
-    applyPendingMaintenance();
+    maintain();
     pendingStructuralRecords = collectStructuralRange(movedNodeKey);
   }
 
@@ -861,7 +860,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
       if (after.enclosingRecordKey() >= 0 && after.enclosingRecordKey() != before.enclosingRecordKey()) {
         markDirty(after.enclosingRecordKey(), allColumnWords);
       }
-      applyPendingMaintenance();
+      maintain();
     } catch (final RuntimeException | Error failure) {
       failMaintenance(failure);
       throw failure;
@@ -1904,32 +1903,38 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
    * the ingestion hot path — free of document reads and HOT-trie writes.
    */
   /**
-   * The ONE sink every order-label mint in this listener goes through, so no path can be left with
-   * its bounded rebalance unarmed. A re-spread sibling is remembered here and folded into the next
-   * apply pass as a move, which is what rewrites its persisted row-group order label.
+   * The ONE sink every order-label mint in this listener goes through, so no path can leave a label
+   * that is too long behind.
    */
   private ProjectionStructuralOrderDirectory.RelabelSink orderRelabelSink() {
     ProjectionStructuralOrderDirectory.RelabelSink sink = orderRelabelSink;
     if (sink == null) {
       sink = new ProjectionStructuralOrderDirectory.RelabelSink() {
         @Override
-        public boolean canRelabel(final long nodeKey) {
-          // Only a record carries its own row: a labelled CONTAINER is a shared prefix of every
-          // record below it and must never be re-spread.
-          return isCurrentRecordRoot(nodeKey);
+        public void crowded(final long nodeKey) {
+          LongArrayList crowded = crowdedNodes;
+          if (crowded == null) {
+            crowded = new LongArrayList();
+            crowdedNodes = crowded;
+          }
+          crowded.add(nodeKey);
         }
 
         @Override
-        public void relabelled(final long nodeKey, final SirixDeweyID localLabel) {
-          if (identityImportRecords != null && identityImportRecords.contains(nodeKey)) {
-            return; // all imported labels are read after the entire mint phase
-          }
+        public long relabelled(final long nodeKey) {
           LongOpenHashSet relabels = orderRelabels;
           if (relabels == null) {
             relabels = new LongOpenHashSet();
             orderRelabels = relabels;
           }
-          relabels.add(nodeKey);
+          if (isCurrentRecordRoot(nodeKey)) {
+            relabels.add(nodeKey);
+            return 1L;
+          }
+          // A container's label is a prefix of the label of every row below it.
+          final int before = relabels.size();
+          collectIdentitySubtree(nodeKey, relabels, new LongOpenHashSet());
+          return Math.max(1, relabels.size() - before);
         }
       };
       orderRelabelSink = sink;
@@ -2197,7 +2202,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
       }
       return;
     }
-    applyPendingMaintenance();
+    maintain();
     completeHeldDictionaryIndexes();
     if (!invalidated && aggregateMaintenanceEnabled) {
       try {
@@ -2291,7 +2296,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
     }
     flushingEpoch = true;
     try {
-      applyPendingMaintenance();
+      maintain();
     } finally {
       flushingEpoch = false;
     }
@@ -2403,6 +2408,35 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
     }
   }
 
+  /** Apply the collected changes and leave no order label of this transaction too long (FMT-310). */
+  private void maintain() {
+    applyPendingMaintenance();
+    relabelCrowded();
+  }
+
+  /**
+   * Shorten the labels that the applied changes made too long. The rows are persisted under their
+   * long labels by now, so each one that gets another label moves like any relabelled row, in a pass
+   * of its own: no label changes under a pass that already sorted its rows by it.
+   */
+  private void relabelCrowded() {
+    final LongArrayList crowded = crowdedNodes;
+    if (crowded == null) {
+      return;
+    }
+    crowdedNodes = null;
+    try {
+      final ProjectionStructuralOrderDirectory.Accessor directory = structuralOrderDirectory();
+      for (int index = 0; index < crowded.size(); index++) {
+        directory.relabelCluster(crowded.getLong(index), this::readNode, orderRelabelSink());
+      }
+    } catch (final RuntimeException | Error failure) {
+      failMaintenance(failure);
+      throw failure;
+    }
+    applyPendingMaintenance();
+  }
+
   private void applyPendingMaintenance() {
     if (maintenanceFailed) {
       throw new IllegalStateException("Projection index " + indexDef.getID()
@@ -2441,23 +2475,20 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
     if (invalidated) {
       return;
     }
-    // A rebalance raised by a subtree move re-spreads siblings BEFORE this pass starts and outside
-    // any dirty-marking path, so the relabels have to be taken over here — ahead of the "nothing to
-    // do" exit — or a move-only commit would leave those records' persisted order labels stale while
-    // the directory already holds the new ones.
+    // relabelCrowded changes labels outside any dirty-marking path, so its records have to be taken
+    // over here, ahead of the "nothing to do" exit.
     if (dirty == null && orderRelabels != null && !orderRelabels.isEmpty()) {
       dirty = new LongOpenHashSet();
       dirtyColumnWords = new Long2ObjectOpenHashMap<>();
     }
-    final LongOpenHashSet carriedRelabels = dirty == null
+    final LongOpenHashSet relabelled = dirty == null
         ? LongOpenHashSet.of()
         : drainOrderRelabels(dirty, dirtyColumnWords);
     if (dirty == null || dirty.isEmpty()) {
       return;
     }
     try {
-      final LongOpenHashSet relabelled =
-          mintRecordOrderLabels(dirty, dirtyColumnWords, rootProvenance, carriedRelabels);
+      mintRecordOrderLabels(dirty, rootProvenance);
       if (!applyIncremental(dirty, dirtyColumnWords, rootProvenance, completedStructuralDeltas, relabelled)) {
         throw new IllegalStateException("Projection index " + indexDef.getID()
             + " incremental maintenance found inconsistent persistent units at revision "
@@ -2484,21 +2515,10 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
         : rows::get;
   }
 
-  /**
-   * Mint the order labels of the records this pass will insert, BEFORE the apply pass reads any of
-   * them. Doing it here rather than in the middle of the apply is what lets the directory's bounded
-   * rebalance report the sibling records it re-spread: they join the dirty set as moves, so their
-   * persisted row-group order labels are rewritten in the very same pass. Work stays incremental — a
-   * rebalance touches a fixed-size sibling window and the row groups those records live in, never the
-   * whole index, bitmap or trie.
-   *
-   * @return the already-persisted records a rebalance re-labelled; empty when none did
-   */
-  private LongOpenHashSet mintRecordOrderLabels(final LongOpenHashSet dirty,
-      final Long2ObjectOpenHashMap<long[]> dirtyColumnWords, final @Nullable Long2ByteOpenHashMap rootProvenance,
-      final LongOpenHashSet carriedRelabels) {
+  /** Mint the order labels of the records this pass will insert, BEFORE the apply pass reads them. */
+  private void mintRecordOrderLabels(final LongOpenHashSet dirty, final @Nullable Long2ByteOpenHashMap rootProvenance) {
     if (rootProvenance == null || rootProvenance.isEmpty()) {
-      return union(carriedRelabels, drainOrderRelabels(dirty, dirtyColumnWords));
+      return;
     }
     final ProjectionStructuralOrderDirectory.Accessor directory = structuralOrderDirectory();
     final ProjectionStructuralOrderDirectory.RelabelSink sink = orderRelabelSink();
@@ -2534,24 +2554,10 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
         minted.add(cursor);
       }
     }
-    return union(carriedRelabels, drainOrderRelabels(dirty, dirtyColumnWords));
-  }
-
-  private static LongOpenHashSet union(final LongOpenHashSet left, final LongOpenHashSet right) {
-    if (left.isEmpty()) {
-      return right;
-    }
-    if (right.isEmpty()) {
-      return left;
-    }
-    left.addAll(right);
-    return left;
   }
 
   /**
-   * Take over the records any mint in this transaction re-spread — the pre-pass above, but equally a
-   * subtree move's {@code relabelDisplaced} or a structural entry's own mint, which both run before
-   * this apply — and make sure each one is dirty so the apply rewrites its persisted row.
+   * Take over the records that {@link #relabelCrowded} relabelled, so the apply rewrites their rows.
    */
   private LongOpenHashSet drainOrderRelabels(final LongOpenHashSet dirty,
       final Long2ObjectOpenHashMap<long[]> dirtyColumnWords) {
@@ -2777,12 +2783,6 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
       }
     }
     deriveOrdinaryInsertionPositions(insertions, positionByInsertion);
-    if (orderRelabels != null && !orderRelabels.isEmpty()) {
-      // Every insertion's label is minted before this pass starts, so a rebalance here would be
-      // re-spreading rows this pass has already sized up. Fail closed rather than persist a leaf
-      // whose neighbours' order labels moved out from under it.
-      return false;
-    }
     LongArrays.quickSort(insertionOrder, (left, right) -> compareInsertionPositions(positionByInsertion.get(left), left,
         positionByInsertion.get(right), right));
     long previousInsertion = NO_RECORD_KEY;
