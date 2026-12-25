@@ -1230,3 +1230,28 @@ tests = ["io.sirix.rest.crud.QueryPreconditionScopeTest"]
 [[association]]
 class = "io.sirix.rest.crud.ResourceDeletePolicy"
 tests = ["io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.ConditionalWriteRaceTest", "io.sirix.rest.crud.ResourceDeletePolicyTest"]
+
+# CONV-311: the column kernels share suites that hold every form of them to a plain model.
+[[association]]
+class = "io.sirix.page.pax.BitUnpackSimd"
+tests = ["io.sirix.page.pax.ColumnKernelFuzzTest", "io.sirix.page.pax.ColumnKernelEquivalenceTest", "io.sirix.page.pax.DoubleRegionAlpTest", "io.sirix.page.pax.DoubleRegionSelectEquivalenceTest", "io.sirix.page.pax.NumberRegionSimdTest", "io.sirix.page.pax.RecordOrdinalRegionTest", "io.sirix.page.pax.WholeWordDecodePropertyTest", "io.sirix.page.pax.VectorWidthRuleTest"]
+
+[[association]]
+class = "io.sirix.page.pax.NumberRegionSimd"
+tests = ["io.sirix.page.pax.ColumnKernelFuzzTest", "io.sirix.page.pax.ColumnKernelEquivalenceTest", "io.sirix.page.pax.LeafSelectEquivalenceTest", "io.sirix.page.pax.NumberRegionPerTagForTest"]
+
+[[association]]
+class = "io.sirix.page.pax.NumberRegionDeltaSimd"
+tests = ["io.sirix.page.pax.ColumnKernelFuzzTest", "io.sirix.page.pax.NumberRegionDeltaTest"]
+
+[[association]]
+class = "io.sirix.page.pax.DoubleRegionSimd"
+tests = ["io.sirix.page.pax.DoubleRegionAlpTest", "io.sirix.page.pax.DoubleRegionSelectEquivalenceTest"]
+
+[[association]]
+class = "io.sirix.page.pax.BooleanRegionSimd"
+tests = ["io.sirix.page.pax.ColumnKernelFuzzTest"]
+
+[[association]]
+class = "io.sirix.index.projection.ProjectionVectorKernels"
+tests = ["io.sirix.index.projection.MatchWordPropertyTest", "io.sirix.index.projection.MembershipLaneReadFormsTest"]
