@@ -478,6 +478,22 @@ Deleted keys retain REST-203's missing-node response, and a replacement under a 
 A pruned target remains subject to ordinary revision availability rules.
 Emit the stored fields without further history reads or per-node temporary objects.
 
+### REST-225 — Valid-time parameters when creating an XML resource
+
+- **Level:** MUST
+- **Status:** proposed
+- **Since:** 1.0
+- **Code:** [XmlCreate.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/xml/XmlCreate.kt); [JsonCreate.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonCreate.kt); [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml):`createResource`
+- **Verified by:** No existing test mapped. **Planned:** RestXmlValidTimeCreationTest.
+- **Evidence class:** doc-only (unverified)
+- **Gap/note:** `XmlCreate` reads none of these parameters today, so an XML request that carries them is accepted and they are ignored without a word.
+
+`PUT /{database}/{resource}` with an XML body MUST accept `validFromPath`, `validToPath`,
+`useConventionalValidTime` and `autoCreateValidTimeIndex`, with the paths of CONF-112. A path that
+CONF-112 refuses, or one path without the other, MUST be answered with 400 before the body is read and
+before anything is created or replaced. The document and its index MUST be in one revision, as
+REST-221 requires for name indexes. The OpenAPI description MUST stop calling the parameters JSON only.
+
 ### REST-301 — Diff-annotated read: request and envelope
 
 - **Level:** MUST
@@ -1617,6 +1633,7 @@ and before 1.0; this stage claims neither timed acceptance nor measured crossove
 | REST-220 | [CorsExposedHeadersTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/CorsExposedHeadersTest.kt) | partial |
 | REST-221 | See [REST-221 verification](#rest-221--name-indexes-built-by-the-creating-commit). | partial |
 | REST-222 | See [REST-222 verification](#rest-222--node-revision-metadata). | partial |
+| REST-225 | See [REST-225 verification](#rest-225--valid-time-parameters-when-creating-an-xml-resource). | proposed |
 | REST-206 | [RevertHandlerTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RevertHandlerTest.kt) | partial |
 | REST-207 | [SirixVerticleJsonTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/SirixVerticleJsonTest.kt); [SirixVerticleXmlTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/SirixVerticleXmlTest.kt) **Planned:** RestHistoryConformance: newest-first, escaped metadata, limit/range boundary, missing paired bound, conflicting groups and pruned history. | partial |
 | REST-208 | [BasicJsonDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffTest.java); [BasicJsonDiffSubtreeSelectionTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffSubtreeSelectionTest.java); [JsonDiffSerializerArrayPositionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerArrayPositionTest.java); [JsonDiffSerializerStaleTupleRegressionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerStaleTupleRegressionTest.java); [XmlDiffRefusalTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/XmlDiffRefusalTest.kt) **Planned:** RestDiffConformance: invalid revision order, sidecar present/absent, type-change replacement and include-data parity. | partial |

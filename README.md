@@ -597,6 +597,25 @@ only the later one. The [specification](spec/VTP-valid-time-split.md) has the ta
 For lazy key slices, strict endpoint predicates, and obsolete-index handling, see
 [Valid-time key slices](docs/VALID_TIME_KEY_SLICES.md).
 
+XML resources have the same two reads. A record is an element child of the document element, and
+its bounds are attributes (`@validFrom`) or direct child elements (`validFrom`, without `@`):
+
+```xquery
+xn:store('mydb', 'prices',
+    <prices><price validFrom="2026-01-01T00:00:00Z" validTo="2026-07-01T00:00:00Z">95</price></prices>,
+    {'validFromPath': '@validFrom', 'validToPath': '@validTo'})
+
+xn:valid-at('mydb', 'prices', xs:dateTime('2026-02-01T00:00:00Z'))
+xn:open-bitemporal('mydb', 'prices',
+    xs:dateTime('2030-01-01T00:00:00Z'),   (: transaction time :)
+    xs:dateTime('2026-02-01T00:00:00Z'))   (: valid time :)
+```
+
+A path without `@` names a child element, so a JSON configuration moved over unchanged does not
+find attributes. XML has no valid-time index yet: both functions scan the records of the revision
+([CONF-112](spec/CONF-configuration.md#conf-112--valid-time-paths-of-an-xml-resource),
+[QRY-910](spec/QRY-query-execution.md#qry-910--xml-temporal-functions)).
+
 Revision metadata (`sdb:revision`, `sdb:timestamp`, `sdb:item-history`, author tracking,
 commit messages) and optional per-node subtree hashes (`sdb:hash` — change detection)
 round out the temporal API.

@@ -69,6 +69,16 @@
 - Add [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact): a copy of an XML subtree
   equals its source node by node, white space, empty comments and attribute order included. Imports
   keep trimming character data; the requirement names the calls that do.
+- Add XML valid time: [VER-402](VER-versioning-bitemporal.md#ver-402--xml-valid-time-records) and
+  [VER-403](VER-versioning-bitemporal.md#ver-403--xml-valid-time-index) (records and index),
+  [CONF-112](CONF-configuration.md#conf-112--valid-time-paths-of-an-xml-resource) (paths of an XML
+  resource), [QRY-910](QRY-query-execution.md#qry-910--xml-temporal-functions) (`xn:` functions) and
+  [REST-225](REST-api.md#rest-225--valid-time-parameters-when-creating-an-xml-resource) (creation
+  parameters). The records, the paths and the read functions are implemented on the exact scan; the
+  index, its functions and the REST parameters are not. The disk format does not change.
+- Change the XML bound paths of the
+  [native library](NATIVE-embedded-c-api.md) from paths of several steps to the one step of CONF-112,
+  which is what the JSON readers support.
 - Change [CONF-111](CONF-configuration.md#conf-111--supported-hash-kinds) and
   [JAPI-113](JAPI-java-api.md#japi-113--hash-kind-api-domain): every creation surface names the
   hash choice `hashType`. `ResourceConfiguration.Builder.hashKind` becomes `hashType` without an
