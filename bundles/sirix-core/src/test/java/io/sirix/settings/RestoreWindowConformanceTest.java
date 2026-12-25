@@ -3,9 +3,12 @@
  */
 package io.sirix.settings;
 
+import io.brackit.query.jdm.Type;
+import io.brackit.query.util.path.PathParser;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.json.JsonIndexController;
 import io.sirix.api.Database;
 import io.sirix.api.ResourceSession;
 import io.sirix.api.StorageEngineReader;
@@ -14,7 +17,12 @@ import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.cache.PageContainer;
 import io.sirix.cache.TransactionIntentLog;
+import io.sirix.index.IndexDef;
+import io.sirix.index.IndexDefs;
 import io.sirix.index.IndexType;
+import io.sirix.index.SearchMode;
+import io.sirix.index.path.json.JsonPCRCollector;
+import io.sirix.index.redblacktree.keyvalue.NodeReferences;
 import io.sirix.io.StorageType;
 import io.sirix.node.NodeKind;
 import io.sirix.node.json.BooleanNode;
@@ -33,8 +41,12 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.lang.foreign.MemorySegment;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Set;
 
+import static io.brackit.query.util.path.Path.parse;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -83,6 +95,7 @@ final class RestoreWindowConformanceTest {
                                                    .build());
       try (final JsonResourceSession session = database.beginResourceSession(RESOURCE);
           final JsonNodeTrx writer = session.beginNodeTrx()) {
+        session.getWtxIndexController(writer.getRevisionNumber()).createIndexes(Set.of(valueIndex()), writer);
         writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(document.append(']').toString()),
             JsonNodeTrx.Commit.NO);
         writer.commit();
@@ -164,7 +177,31 @@ final class RestoreWindowConformanceTest {
           values.add(reader.getValue());
         }
         assertEquals(revisions.get(i), values, "revision " + (i + 1));
+        assertEquals(Set.copyOf(values), indexedValues(session, reader), "index of revision " + (i + 1));
       }
     }
+  }
+
+  private static IndexDef valueIndex() {
+    return IndexDefs.createCASIdxDef(false, Type.STR, Set.of(parse("/[]", PathParser.Type.JSON)), 0,
+        IndexDef.DbType.JSON);
+  }
+
+  /** The values of the nodes the index names; index pages are versioned with the same window. */
+  private static Set<String> indexedValues(final JsonResourceSession session, final JsonNodeReadOnlyTrx reader) {
+    final JsonIndexController controller = session.getRtxIndexController(reader.getRevisionNumber());
+    final Iterator<NodeReferences> index =
+        controller.openCASIndex(reader.getStorageEngineReader(), controller.getIndexes().getIndexDef(0, IndexType.CAS),
+            controller.createCASFilter(Set.of(), null, SearchMode.EQUAL, new JsonPCRCollector(reader)));
+    final Set<String> values = new HashSet<>();
+    while (index.hasNext()) {
+      final var keys = index.next().getNodeKeys().getLongIterator();
+      while (keys.hasNext()) {
+        final long key = keys.next();
+        assertTrue(reader.moveTo(key), "node " + key);
+        assertTrue(values.add(reader.getValue()), "node " + key + " is indexed twice");
+      }
+    }
+    return values;
   }
 }
