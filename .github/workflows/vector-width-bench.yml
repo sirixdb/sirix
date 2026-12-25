@@ -1,0 +1,27 @@
+# Temporary survey: which vector registers the hosted runners have (issue 1482).
+name: Vector width benchmark
+on:
+  push:
+    branches: ['claude/512bit-vector-kernels-kejuwf']
+permissions:
+  contents: read
+jobs:
+  machines:
+    name: ${{ matrix.runner }} ${{ matrix.copy }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-22.04]
+        copy: [1, 2, 3, 4, 5, 6]
+        include:
+          - { runner: ubuntu-24.04-arm, copy: 1 }
+          - { runner: ubuntu-24.04-arm, copy: 2 }
+          - { runner: ubuntu-22.04-arm, copy: 1 }
+    steps:
+      - name: Read the processor
+        run: |
+          grep -m1 -E 'model name|CPU part' /proc/cpuinfo || true
+          lscpu | grep -E 'Model name|Vendor|^CPU\(s\)|MHz|L1d|L2|L3'
+          grep -m1 -E '^(flags|Features)' /proc/cpuinfo | tr ' ' '\n' | grep -E '^(avx|sve|asimd|bmi2)' | sort | tr '\n' ' '
