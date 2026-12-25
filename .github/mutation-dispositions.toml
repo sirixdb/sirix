@@ -1681,3 +1681,49 @@ The leaf that ownLeaf copies now is built from the same immutable stored fragmen
 has the same entries, prefix and free space, and storeEntry with the same key and value succeeds again: the
 original returns true in every case. The mutant keeps the call and replaces only its result by true. No
 result, error, stored page or cost differs."""
+
+# FMT-309, large values in a HOT index: three mutants which change no result, error, page or cost.
+[[mutant]]
+class = "io.sirix.index.hot.AbstractHOTIndexWriter"
+method = "leafSplitKeepsTrieCondition"
+descriptor = "(Lio/sirix/index/hot/AbstractHOTIndexWriter$LeafNavigationResult;I)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [18]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "6ca081475334b070798b39eb7f6f882207f71365"
+justification = """The two differ only if the split bit of the leaf is the most significant bit of its parent.
+Both keys which part at that bit, one of them possibly the new one, route to the leaf. A leaf whose partial
+key has a one there gets only keys with a one. One with a zero gets only keys with a zero: the first child on
+the one-side has zeros in all other columns (FMT-309, a one-bit names a branch), so it matches every key with
+a one at the bit, and it comes after every child of the zero-side. The two values are never equal."""
+
+[[mutant]]
+class = "io.sirix.index.hot.AbstractHOTIndexWriter"
+method = "branchSplitFullNode"
+descriptor = "(Lio/sirix/index/hot/AbstractHOTIndexWriter$LeafNavigationResult;Lio/sirix/index/hot/HOTIncrementalInsert$InsertInfo;Lio/sirix/index/hot/page/HOTIndirectPage;III[B[B)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanFalseReturnValsMutator"
+indexes = [182]
+description = "replaced boolean return with false for io/sirix/index/hot/AbstractHOTIndexWriter::branchSplitFullNode"
+kind = "equivalent"
+checked_at = "6ca081475334b070798b39eb7f6f882207f71365"
+justification = """The source line is `return false`. It stands in a try block with resources, so the compiler
+keeps the constant in a local while it closes them, and PIT sees a variable. The mutant returns the same false
+after the same calls."""
+
+[[mutant]]
+class = "io.sirix.index.hot.HOTIncrementalInsert"
+method = "mergeBiNodeAtExistingDiscBit"
+descriptor = "(Lio/sirix/index/hot/page/HOTIndirectPage;Lio/sirix/index/hot/HOTIncrementalInsert$BiNode;IILio/sirix/index/IndexType;Ljava/util/function/LongSupplier;)Lio/sirix/index/hot/page/HOTIndirectPage;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [267]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "6ca081475334b070798b39eb7f6f882207f71365"
+justification = """insertedPartial < srcPartial decides where the upper half goes among the children. The two
+differ only if a child has the inserted partial already. It lies above the slot's partial and at or below
+straddlePartial. The checks in front refuse a child at straddlePartial and one strictly between the two, so no
+child has it. Behind the last child the comparison is with
+Integer.MAX_VALUE, a one in all of 31 columns. By FMT-309 (a one-bit names a branch) the slot would then have
+30 children in front of it, and another child would branch on the split bit: 32 children, but this method takes
+nodes of at most 31."""
