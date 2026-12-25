@@ -1,9 +1,15 @@
 package io.sirix.service.validtime;
 
 import io.sirix.access.ValidTimeConfig;
+import io.sirix.access.XmlValidTimePaths;
+import io.sirix.access.trx.node.InternalNodeTrx;
 import io.sirix.access.trx.node.json.InternalJsonNodeTrx;
-import io.sirix.api.json.JsonNodeReadOnlyTrx;
+import io.sirix.access.trx.node.xml.InternalXmlNodeTrx;
+import io.sirix.api.NodeCursor;
+import io.sirix.api.NodeReadOnlyTrx;
+import io.sirix.api.NodeTrx;
 import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.service.validtime.ValidTimeSplitResult.AffectedRecord;
 import io.sirix.service.validtime.ValidTimeSplitResult.Operation;
 import io.sirix.service.validtime.ValidTimeSplitResult.Piece;
@@ -33,6 +39,9 @@ import java.util.Objects;
  * }</pre>
  *
  * <p>
+ * A record is an object in an array, or an XML element inside another element.
+ *
+ * <p>
  * A {@link ValidTimeSplitException} with a code other than {@code VTP0007} means that nothing was
  * changed and that the writer can be used again. After {@code VTP0007} or any other failure once
  * the change has begun the writer refuses to commit, and has to be rolled back. A caller that wants
@@ -51,7 +60,8 @@ public final class ValidTimeSplit {
    * @param wtx a writer without a pending change
    * @param nodeKeys holds the node keys of the records from {@code offset} on, in any order; one that
    *        occurs twice counts once
-   * @param patch the change, compiled once and usable for many calls
+   * @param patch the change by {@link ValidTimeSplitPatch#forJson}, compiled once and usable for many
+   *        calls
    * @throws ValidTimeSplitException if the split is refused; the class comment says what that means
    * @throws IllegalArgumentException if a node key does not exist
    */
@@ -75,30 +85,93 @@ public final class ValidTimeSplit {
     return split(wtx, nodeKeys, offset, length, portion, null);
   }
 
+  /**
+   * As {@link #update(JsonNodeTrx, long[], int, int, ValidTimeRange, ValidTimeSplitPatch)} for XML
+   * elements.
+   *
+   * @param patch a patch of {@link ValidTimeSplitPatch#forXml}
+   */
+  public static ValidTimeSplitResult update(final XmlNodeTrx wtx, final long[] nodeKeys, final int offset,
+      final int length, final ValidTimeRange portion, final ValidTimeSplitPatch patch) {
+    return split(wtx, nodeKeys, offset, length, portion, Objects.requireNonNull(patch, "patch"));
+  }
+
+  /** As {@link #delete(JsonNodeTrx, long[], int, int, ValidTimeRange)} for XML elements. */
+  public static ValidTimeSplitResult delete(final XmlNodeTrx wtx, final long[] nodeKeys, final int offset,
+      final int length, final ValidTimeRange portion) {
+    return split(wtx, nodeKeys, offset, length, portion, null);
+  }
+
+  /** Makes the adapter of a data model, which refuses a configuration that it cannot use. */
+  private interface Adapter<W extends InternalNodeTrx<?> & NodeCursor> {
+    ValidTimeRecords<W, ?> adapt(W writer, @Nullable ValidTimeConfig config);
+  }
+
   private static ValidTimeSplitResult split(final JsonNodeTrx wtx, final long[] nodeKeys, final int offset,
       final int length, final ValidTimeRange portion, final @Nullable ValidTimeSplitPatch patch) {
-    Objects.requireNonNull(wtx, "wtx");
-    Objects.requireNonNull(portion, "portion");
-    Objects.checkFromIndexSize(offset, length, Objects.requireNonNull(nodeKeys, "nodeKeys").length);
+    final long[] selected = selection(wtx, nodeKeys, offset, length, portion);
     if (!(wtx instanceof final InternalJsonNodeTrx writer)) {
-      throw new IllegalArgumentException("The writer was not opened by a resource session: " + wtx);
+      throw notOfASession(wtx);
     }
     final ValidTimeConfig config = writer.getResourceSession().getResourceConfig().getValidTimeConfig();
-    if (patch != null && config != null) {
-      patch.refuseBounds(ValidTimeConfig.toSlashSeparatedPath(config.getValidFromPath()),
-          ValidTimeConfig.toSlashSeparatedPath(config.getValidToPath()));
+    if (patch != null) {
+      requireModel(patch, true);
+      if (config != null) {
+        patch.refuseBounds(ValidTimeConfig.toSlashSeparatedPath(config.getValidFromPath()),
+            ValidTimeConfig.toSlashSeparatedPath(config.getValidToPath()));
+      }
     }
-    final long[] selected = selection(nodeKeys, offset, length);
+    return split(writer, config, JsonValidTimeRecords::new, selected, portion, patch);
+  }
+
+  private static ValidTimeSplitResult split(final XmlNodeTrx wtx, final long[] nodeKeys, final int offset,
+      final int length, final ValidTimeRange portion, final @Nullable ValidTimeSplitPatch patch) {
+    final long[] selected = selection(wtx, nodeKeys, offset, length, portion);
+    if (!(wtx instanceof final InternalXmlNodeTrx writer)) {
+      throw notOfASession(wtx);
+    }
+    final ValidTimeConfig config = writer.getResourceSession().getResourceConfig().getValidTimeConfig();
+    if (patch != null) {
+      requireModel(patch, false);
+      final XmlValidTimePaths bounds = config == null
+          ? null
+          : config.getXmlValidTimePaths();
+      if (bounds != null) {
+        patch.refuseBounds(bounds);
+      }
+    }
+    return split(writer, config, XmlValidTimeRecords::new, selected, portion, patch);
+  }
+
+  private static void requireModel(final ValidTimeSplitPatch patch, final boolean isJson) {
+    if (patch.isForJson() != isJson) {
+      throw new IllegalArgumentException(isJson
+          ? "The patch was compiled for XML records, and the records are JSON"
+          : "The patch was compiled for JSON records, and the records are XML");
+    }
+  }
+
+  private static IllegalArgumentException notOfASession(final NodeTrx wtx) {
+    return new IllegalArgumentException("The writer was not opened by a resource session: " + wtx);
+  }
+
+  private static <W extends InternalNodeTrx<?> & NodeCursor> ValidTimeSplitResult split(final W writer,
+      final @Nullable ValidTimeConfig config, final Adapter<W> adapter, final long[] selected,
+      final ValidTimeRange portion, final @Nullable ValidTimeSplitPatch patch) {
     writer.beginAtomicOperation();
     try {
-      return splitInScope(writer, config, selected, portion, patch);
+      return splitInScope(writer, config, adapter, selected, portion, patch);
     } finally {
       writer.endAtomicOperation();
     }
   }
 
-  /** The node keys in ascending order, each once. */
-  private static long[] selection(final long[] nodeKeys, final int offset, final int length) {
+  /** Checks the arguments and gives the node keys in ascending order, each once. */
+  private static long[] selection(final NodeTrx wtx, final long[] nodeKeys, final int offset, final int length,
+      final ValidTimeRange portion) {
+    Objects.requireNonNull(wtx, "wtx");
+    Objects.requireNonNull(portion, "portion");
+    Objects.checkFromIndexSize(offset, length, Objects.requireNonNull(nodeKeys, "nodeKeys").length);
     final long[] sorted = Arrays.copyOfRange(nodeKeys, offset, offset + length);
     Arrays.sort(sorted);
     int size = 0;
@@ -110,9 +183,9 @@ public final class ValidTimeSplit {
     return Arrays.copyOf(sorted, size);
   }
 
-  private static ValidTimeSplitResult splitInScope(final InternalJsonNodeTrx writer,
-      final @Nullable ValidTimeConfig config, final long[] selected, final ValidTimeRange portion,
-      final @Nullable ValidTimeSplitPatch patch) {
+  private static <W extends InternalNodeTrx<?> & NodeCursor> ValidTimeSplitResult splitInScope(final W writer,
+      final @Nullable ValidTimeConfig config, final Adapter<W> adapter, final long[] selected,
+      final ValidTimeRange portion, final @Nullable ValidTimeSplitPatch patch) {
     if (writer.hasPendingChanges()) {
       throw new ValidTimeSplitException(ValidTimeSplitError.VTP0008,
           "the writer has changes that are not committed; a split needs a revision of its own");
@@ -121,8 +194,8 @@ public final class ValidTimeSplit {
     try {
       final int baseRevision = writer.getRevisionNumber() - 1;
       // Everything that can be refused is refused here, before the first change.
-      JsonValidTimeRecords.requireNodes(writer, selected);
-      final JsonValidTimeRecords records = new JsonValidTimeRecords(writer, config);
+      ValidTimeRecords.requireNodes(writer, selected);
+      final ValidTimeRecords<W, ?> records = adapter.adapt(writer, config);
       records.requireRecords(selected);
       final StoredValidity validity = new StoredValidity();
       final ValidTimeSplitPlanner.Plan plan = new ValidTimeSplitPlanner.Plan();
@@ -133,12 +206,16 @@ public final class ValidTimeSplit {
         ValidTimeSplitPlanner.plan(validity.hasStart(), validity.start(), validity.hasEnd(), validity.end(), portion,
             plan);
         if (plan.isAffected()) {
+          // Each piece but the original has an edge of the portion, and so has the original beside one.
+          records.requireWritable(record,
+              !validity.hasStart() && (plan.hasTrailing() || plan.hasLeading() && patch != null),
+              !validity.hasEnd() && (plan.hasLeading() || plan.hasTrailing() && patch != null));
           affected[size++] = record;
         }
       }
       final List<AffectedRecord> results = new ArrayList<>(size);
       if (size > 0) {
-        change(writer, baseRevision, records, affected, size, portion, patch, results);
+        changeAll(records, baseRevision, affected, size, portion, patch, results);
       }
       return new ValidTimeSplitResult(patch == null
           ? Operation.DELETE
@@ -157,10 +234,10 @@ public final class ValidTimeSplit {
   /** Changes all affected records, or leaves the writer rollback-only. */
   // An Error must not leave a half-split record that could be committed either.
   @SuppressWarnings("java:S1181")
-  private static void change(final InternalJsonNodeTrx writer, final int baseRevision,
-      final JsonValidTimeRecords records, final long[] affected, final int size, final ValidTimeRange portion,
+  private static <R extends NodeReadOnlyTrx> void changeAll(final ValidTimeRecords<?, R> records,
+      final int baseRevision, final long[] affected, final int size, final ValidTimeRange portion,
       final @Nullable ValidTimeSplitPatch patch, final List<AffectedRecord> results) {
-    try (JsonNodeReadOnlyTrx base = writer.getResourceSession().beginNodeReadOnlyTrx(baseRevision)) {
+    try (R base = records.openBase(baseRevision)) {
       final StoredValidity validity = new StoredValidity();
       final ValidTimeSplitPlanner.Plan plan = new ValidTimeSplitPlanner.Plan();
       for (int index = 0; index < size; index++) {
@@ -171,7 +248,7 @@ public final class ValidTimeSplit {
         results.add(change(records, base, record, validity, plan, patch));
       }
     } catch (final RuntimeException | Error failure) {
-      writer.markRollbackOnly(failure);
+      records.wtx.markRollbackOnly(failure);
       throw failure;
     }
   }
@@ -179,7 +256,7 @@ public final class ValidTimeSplit {
   /**
    * Copies the content before it is patched or removed, so that every copy says what the record said.
    */
-  private static AffectedRecord change(final JsonValidTimeRecords records, final JsonNodeReadOnlyTrx base,
+  private static <R extends NodeReadOnlyTrx> AffectedRecord change(final ValidTimeRecords<?, R> records, final R base,
       final long record, final StoredValidity validity, final ValidTimeSplitPlanner.Plan plan,
       final @Nullable ValidTimeSplitPatch patch) {
     final ValidTimeRange overlap = ValidTimeRange.ofBounds(plan.hasStart(), plan.start(), plan.hasEnd(), plan.end());

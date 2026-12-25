@@ -3,6 +3,7 @@ package io.sirix.service.validtime;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.sirix.api.NodeTrx;
 import io.sirix.service.validtime.IntervalOracle.Step;
 import io.sirix.service.validtime.RandomSplits.Call;
 import io.sirix.service.validtime.ValidTimeSplitResult.AffectedRecord;
@@ -139,27 +140,131 @@ final class ValidTimeSplitOracleProperty {
       throws IOException {
     final Path directory = Files.createTempDirectory("valid-time-split-oracle");
     final String json = RandomSplits.records(random, count);
-    try (JsonRecords records = new JsonRecords(directory.resolve("one"), json);
-        JsonRecords others = new JsonRecords(directory.resolve("other"), json)) {
-      List<StoredRow> before = StoredRow.readAll(records.wtx, 1);
+    try {
+      assertSplitsMeanWhatTheySay(new JsonStore(directory.resolve("one"), json),
+          new JsonStore(directory.resolve("other"), json), random, calls);
+    } finally {
+      SirixFiles.recursiveRemove(directory);
+    }
+  }
+
+  @Property(tries = 200)
+  @Verifies("VTP-104")
+  @Verifies("VTP-204")
+  @Verifies("VTP-301")
+  @Verifies("VTP-302")
+  void storedElementsSayWhatEachInstantSays(@ForAll final Random random,
+      @ForAll @IntRange(min = 1, max = 6) final int count, @ForAll @IntRange(min = 1, max = 5) final int calls,
+      @ForAll final boolean attributes) throws IOException {
+    final Path directory = Files.createTempDirectory("valid-time-split-oracle");
+    final String xml = RandomSplits.xmlRecords(random, count, attributes);
+    try {
+      assertSplitsMeanWhatTheySay(new XmlStore(directory.resolve("one"), xml, attributes),
+          new XmlStore(directory.resolve("other"), xml, attributes), random, calls);
+    } finally {
+      SirixFiles.recursiveRemove(directory);
+    }
+  }
+
+  /** What the property needs of a stored resource, whatever its data model is. */
+  private interface Store extends AutoCloseable {
+    NodeTrx writer();
+
+    List<StoredRow> rows();
+
+    ValidTimeSplitResult run(Call call, long[] order);
+
+    /** Every node with its key. */
+    String nodes();
+
+    @Override
+    void close();
+  }
+
+  private record JsonStore(JsonRecords records) implements Store {
+    JsonStore(final Path path, final String json) {
+      this(new JsonRecords(path, json));
+    }
+
+    @Override
+    public NodeTrx writer() {
+      return records.wtx;
+    }
+
+    @Override
+    public List<StoredRow> rows() {
+      return StoredRow.readAll(records.wtx, 1);
+    }
+
+    @Override
+    public ValidTimeSplitResult run(final Call call, final long[] order) {
+      return call.run(records.wtx, order);
+    }
+
+    @Override
+    public String nodes() {
+      return StoredJson.readLoosely(records.wtx);
+    }
+
+    @Override
+    public void close() {
+      records.close();
+    }
+  }
+
+  private record XmlStore(XmlRecords records) implements Store {
+    XmlStore(final Path path, final String xml, final boolean attributes) {
+      this(new XmlRecords(path, xml, builder -> attributes
+          ? builder
+          : builder.validTimePaths("validFrom", "validTo")));
+    }
+
+    @Override
+    public NodeTrx writer() {
+      return records.wtx;
+    }
+
+    @Override
+    public List<StoredRow> rows() {
+      return StoredRow.readAll(records.wtx);
+    }
+
+    @Override
+    public ValidTimeSplitResult run(final Call call, final long[] order) {
+      return call.run(records.wtx, order);
+    }
+
+    @Override
+    public String nodes() {
+      return StoredXml.nodes(records.wtx);
+    }
+
+    @Override
+    public void close() {
+      records.close();
+    }
+  }
+
+  private static void assertSplitsMeanWhatTheySay(final Store store, final Store other, final Random random,
+      final int calls) {
+    try (store; other) {
+      List<StoredRow> before = store.rows();
       for (int call = 0; call < calls; call++) {
         final Call next = RandomSplits.call(random, before, call);
-        final long maxNodeKey = records.wtx.getMaxNodeKey();
-        final ValidTimeSplitResult result = next.run(records.wtx, next.nodeKeys());
-        final List<StoredRow> after = StoredRow.readAll(records.wtx, 1);
+        final long maxNodeKey = store.writer().getMaxNodeKey();
+        final ValidTimeSplitResult result = store.run(next, next.nodeKeys());
+        final List<StoredRow> after = store.rows();
         assertMeansTheSame(before, next, after, maxNodeKey);
         assertDescribes(result, before, after);
 
         final long[] ascending = next.nodeKeys().clone();
         Arrays.sort(ascending);
-        assertEquals(result.toJson(), next.run(others.wtx, ascending).toJson());
-        assertEquals(StoredJson.readLoosely(records.wtx), StoredJson.readLoosely(others.wtx));
-        records.wtx.commit();
-        others.wtx.commit();
+        assertEquals(result.toJson(), other.run(next, ascending).toJson());
+        assertEquals(store.nodes(), other.nodes());
+        store.writer().commit();
+        other.writer().commit();
         before = after;
       }
-    } finally {
-      SirixFiles.recursiveRemove(directory);
     }
   }
 
@@ -193,7 +298,7 @@ final class ValidTimeSplitOracleProperty {
               throw new AssertionError(a + " and " + b + " both cover " + t);
             }).orElseThrow(() -> new AssertionError("nothing covers " + t + " of " + row + " after " + call));
         assertEquals(isInPortion
-            ? row.content().replaceFirst("\"city\":\"[^\"]*\"", "\"city\":\"" + call.city() + "\"")
+            ? row.withCity(call.city())
             : row.content(), piece.content());
         if (!isAffected || isInPortion) {
           assertEquals(row.nodeKey(), piece.nodeKey());

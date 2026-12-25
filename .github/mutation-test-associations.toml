@@ -1222,11 +1222,35 @@ tests = ["io.sirix.service.validtime.ValidTimeSplitPatchTest", "io.sirix.service
 
 [[association]]
 class = "io.sirix.service.validtime.ValidTimeSplit"
-tests = ["io.sirix.service.validtime.JsonValidTimeSplitTest", "io.sirix.service.validtime.ValidTimeSplitAtomicityTest"]
+tests = ["io.sirix.service.validtime.JsonValidTimeSplitTest", "io.sirix.service.validtime.ValidTimeSplitAtomicityTest", "io.sirix.service.validtime.XmlValidTimeSplitTest", "io.sirix.service.validtime.XmlValidTimeSplitAtomicityTest"]
 
 [[association]]
 class = "io.sirix.service.validtime.JsonValidTimeRecords"
 tests = ["io.sirix.service.validtime.JsonValidTimeSplitTest", "io.sirix.service.validtime.ValidTimeSplitAtomicityTest"]
+
+[[association]]
+class = "io.sirix.service.validtime.ValidTimeRecords"
+tests = ["io.sirix.service.validtime.JsonValidTimeSplitTest", "io.sirix.service.validtime.XmlValidTimeSplitTest"]
+
+[[association]]
+class = "io.sirix.service.validtime.XmlValidTimeRecords"
+tests = ["io.sirix.service.validtime.XmlValidTimeSplitTest", "io.sirix.service.validtime.XmlValidTimeSplitAtomicityTest"]
+
+[[association]]
+class = "io.sirix.service.validtime.XmlNames"
+tests = ["io.sirix.service.validtime.XmlValidTimeSplitTest", "io.sirix.service.validtime.XmlValidTimeSplitPatchTest"]
+
+[[association]]
+class = "io.sirix.service.validtime.XmlPatchOperation"
+tests = ["io.sirix.service.validtime.XmlValidTimeSplitPatchTest", "io.sirix.service.validtime.XmlValidTimeSplitPatchProperty"]
+
+[[association]]
+class = "io.sirix.service.validtime.PatchKind"
+tests = ["io.sirix.service.validtime.ValidTimeSplitPatchTest", "io.sirix.service.validtime.XmlValidTimeSplitPatchTest"]
+
+[[association]]
+class = "io.sirix.service.validtime.ValidTimeSplitPatch"
+tests = ["io.sirix.service.validtime.ValidTimeSplitPatchTest", "io.sirix.service.validtime.XmlValidTimeSplitPatchTest"]
 
 [[association]]
 class = "io.sirix.service.validtime.ValidTimeSplitResult"

@@ -5,7 +5,6 @@ import io.sirix.api.json.JsonNodeTrx;
 import org.jspecify.annotations.Nullable;
 
 import java.util.List;
-import java.util.Locale;
 import java.util.Objects;
 
 /**
@@ -14,24 +13,10 @@ import java.util.Objects;
  * @param number the place of the operation in its patch, from 1, for messages
  * @param path the JSON Pointer as the caller wrote it, for messages
  * @param steps the member names of the path, at least one
- * @param value the operand, absent for {@link Kind#REMOVE} only
+ * @param value the operand, absent for {@link PatchKind#REMOVE} only
  */
-record JsonPatchOperation(int number, Kind kind, String path, List<MemberName> steps, @Nullable JsonPatchValue value) {
-
-  /** The operations by the names the patch uses for them, in lower case. */
-  enum Kind {
-    TEST, REPLACE, ADD, REMOVE;
-
-    static @Nullable Kind named(final String name) {
-      return switch (name) {
-        case "test" -> TEST;
-        case "replace" -> REPLACE;
-        case "add" -> ADD;
-        case "remove" -> REMOVE;
-        default -> null;
-      };
-    }
-  }
+record JsonPatchOperation(int number, PatchKind kind, String path, List<MemberName> steps,
+    @Nullable JsonPatchValue value) {
 
   /** Whether the path leads to a bound, or through it. */
   boolean names(final String bound) {
@@ -55,7 +40,7 @@ record JsonPatchOperation(int number, Kind kind, String path, List<MemberName> s
     final MemberName name = steps.get(last);
     if (moveToMember(wtx, name, recordKey)) {
       applyToMember(wtx, recordKey);
-    } else if (kind == Kind.ADD) {
+    } else if (kind == PatchKind.ADD) {
       final JsonPatchValue added = operand();
       wtx.insertObjectRecordAsLastChild(name.toString(), added.asMember());
       added.writeContent(wtx);
@@ -114,8 +99,6 @@ record JsonPatchOperation(int number, Kind kind, String path, List<MemberName> s
   }
 
   private ValidTimeSplitException refused(final long recordKey, final String reason) {
-    return new ValidTimeSplitException(ValidTimeSplitError.VTP0007,
-        "operation " + number + " of the patch (" + kind.name().toLowerCase(Locale.ROOT) + " " + path
-            + ") does not apply to the record with node key " + recordKey + ": " + reason);
+    return ValidTimeSplitPatch.refused(number, kind, path, recordKey, reason);
   }
 }

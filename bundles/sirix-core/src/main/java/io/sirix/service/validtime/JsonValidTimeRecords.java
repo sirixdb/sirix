@@ -7,14 +7,9 @@ import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.node.NodeKind;
 import org.jspecify.annotations.Nullable;
 
-import java.util.Arrays;
 
-/**
- * The records of one JSON resource as the batch service sees them: which nodes are records, where
- * their bounds are, and how a piece is made. All methods move the cursor of the writer.
- */
-final class JsonValidTimeRecords {
-  private final InternalJsonNodeTrx wtx;
+/** The records of a JSON resource: objects in an array, at any depth. */
+final class JsonValidTimeRecords extends ValidTimeRecords<InternalJsonNodeTrx, JsonNodeReadOnlyTrx> {
   private final MemberName validFrom;
   private final MemberName validTo;
 
@@ -23,10 +18,10 @@ final class JsonValidTimeRecords {
    *         record
    */
   JsonValidTimeRecords(final InternalJsonNodeTrx wtx, final @Nullable ValidTimeConfig config) {
+    super(wtx);
     if (config == null) {
-      throw new ValidTimeSplitException(ValidTimeSplitError.VTP0005, "the resource has no valid-time paths");
+      throw withoutPaths(null);
     }
-    this.wtx = wtx;
     validFrom = directMember(config.getValidFromPath());
     validTo = directMember(config.getValidToPath());
   }
@@ -34,65 +29,24 @@ final class JsonValidTimeRecords {
   private static MemberName directMember(final String path) {
     final String steps = ValidTimeConfig.toSlashSeparatedPath(path);
     if (steps.isEmpty() || steps.contains("/")) {
-      throw new ValidTimeSplitException(ValidTimeSplitError.VTP0005,
-          "the valid-time path " + path + " of the resource is not a direct member of a record");
+      throw withoutPaths("the valid-time path " + path + " of the resource is not a direct member of a record");
     }
     return new MemberName(steps);
   }
 
-  /** @throws IllegalArgumentException if a node does not exist, naming the lowest such node key */
-  static void requireNodes(final JsonNodeReadOnlyTrx rtx, final long[] selected) {
-    for (final long nodeKey : selected) {
-      if (!rtx.moveTo(nodeKey)) {
-        throw new IllegalArgumentException("There is no node with node key " + nodeKey);
-      }
-    }
+  @Override
+  boolean isRecordThenMoveToParent() {
+    final boolean isObject = wtx.getKind() == NodeKind.OBJECT;
+    wtx.moveToParent();
+    return isObject && wtx.isArray();
   }
 
-  /**
-   * Checks that every selected node is an object in an array and that none is inside another one.
-   *
-   * @param selected existing node keys in ascending order, none of them twice
-   * @throws ValidTimeSplitException with {@code VTP0004}, naming the lowest node key at fault
-   */
-  void requireRecords(final long[] selected) {
-    long lowest = Long.MAX_VALUE;
-    String reason = "";
-    // Records of one array share their ancestors, so the array of the record before need not be climbed
-    // again.
-    long climbedArray = -1;
-    for (final long record : selected) {
-      wtx.moveTo(record);
-      final boolean isObject = wtx.getKind() == NodeKind.OBJECT;
-      wtx.moveToParent();
-      if ((!isObject || !wtx.isArray()) && record <= lowest) {
-        // Also if it is known to contain another one: that it is no record comes first.
-        lowest = record;
-        reason = " is not an object in an array";
-      }
-      if (wtx.getNodeKey() == climbedArray) {
-        continue;
-      }
-      climbedArray = wtx.getNodeKey();
-      do {
-        final long ancestor = wtx.getNodeKey();
-        if (ancestor < lowest && Arrays.binarySearch(selected, ancestor) >= 0) {
-          lowest = ancestor;
-          reason = " contains the selected node with the node key " + record;
-        }
-      } while (wtx.moveToParent());
-    }
-    if (lowest != Long.MAX_VALUE) {
-      throw new ValidTimeSplitException(ValidTimeSplitError.VTP0004, "the node with node key " + lowest + reason);
-    }
+  @Override
+  String whatARecordIs() {
+    return "an object in an array";
   }
 
-  /**
-   * Reads the validity of one record.
-   *
-   * @throws ValidTimeSplitException with {@code VTP0003} if a bound occurs twice, is neither a string
-   *         nor null, or is refused by {@link StoredValidity#read}
-   */
+  @Override
   void read(final long record, final StoredValidity validity) {
     String from = null;
     String to = null;
@@ -113,42 +67,46 @@ final class JsonValidTimeRecords {
 
   private @Nullable String bound(final long record, final MemberName name, final boolean isRepeated) {
     if (isRepeated) {
-      throw new ValidTimeSplitException(ValidTimeSplitError.VTP0003,
-          "the record with node key " + record + " has more than one " + name);
+      throw withoutStrictBounds(record, "has more than one " + name);
     }
     if (wtx.isNullValue()) {
       return null;
     }
     if (!wtx.isStringValue()) {
-      throw new ValidTimeSplitException(ValidTimeSplitError.VTP0003,
-          "the record with node key " + record + " has a " + name + " that is neither a string nor null");
+      throw withoutStrictBounds(record, "has a " + name + " that is neither a string nor null");
     }
     return wtx.getValue();
   }
 
-  /**
-   * Copies the record before its first change, as the record before it.
-   *
-   * @param base a reader of the revision that the writer started from
-   * @return the node key of the copy
-   */
+  /** A member name needs nothing to be written. */
+  @Override
+  void requireWritable(final long record, final boolean needsStart, final boolean needsEnd) {}
+
+  @Override
+  JsonNodeReadOnlyTrx openBase(final int revision) {
+    return wtx.getResourceSession().beginNodeReadOnlyTrx(revision);
+  }
+
+  @Override
   long copyBefore(final JsonNodeReadOnlyTrx base, final long record) {
     base.moveTo(record);
     wtx.moveTo(record);
     return wtx.copySubtreeAsLeftSibling(base).getNodeKey();
   }
 
-  /** As {@link #copyBefore}, but as the record after it. */
+  @Override
   long copyAfter(final JsonNodeReadOnlyTrx base, final long record) {
     base.moveTo(record);
     wtx.moveTo(record);
     return wtx.copySubtreeAsRightSibling(base).getNodeKey();
   }
 
+  @Override
   void setStart(final long record, final long micros) {
     setBound(record, validFrom, micros);
   }
 
+  @Override
   void setEnd(final long record, final long micros) {
     setBound(record, validTo, micros);
   }
@@ -166,10 +124,12 @@ final class JsonValidTimeRecords {
     wtx.insertObjectRecordAsLastChild(name.toString(), new StringValue(text));
   }
 
+  @Override
   void patch(final long record, final ValidTimeSplitPatch patch) {
     patch.applyTo(wtx, record);
   }
 
+  @Override
   void remove(final long record) {
     wtx.moveTo(record);
     wtx.remove();

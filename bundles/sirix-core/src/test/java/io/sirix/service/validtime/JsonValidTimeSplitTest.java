@@ -13,6 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
+import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.service.validtime.ValidTimeSplitResult.AffectedRecord;
 import io.sirix.service.validtime.ValidTimeSplitResult.Operation;
 import io.sirix.service.validtime.ValidTimeSplitResult.Role;
@@ -457,7 +458,7 @@ final class JsonValidTimeSplitTest {
     try (JsonRecords records = store(R1)) {
       final ValidTimeRange all = ValidTimeRange.unbounded();
       final long[] keys = {2};
-      assertThrows(NullPointerException.class, () -> ValidTimeSplit.delete(null, keys, 0, 1, all));
+      assertThrows(NullPointerException.class, () -> ValidTimeSplit.delete((JsonNodeTrx) null, keys, 0, 1, all));
       assertThrows(NullPointerException.class, () -> ValidTimeSplit.delete(records.wtx, null, 0, 1, all));
       assertThrows(NullPointerException.class, () -> ValidTimeSplit.delete(records.wtx, keys, 0, 1, null));
       assertThrows(NullPointerException.class, () -> ValidTimeSplit.update(records.wtx, keys, 0, 1, all, null));

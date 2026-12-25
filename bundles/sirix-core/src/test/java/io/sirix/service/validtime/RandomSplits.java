@@ -1,6 +1,7 @@
 package io.sirix.service.validtime;
 
 import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.api.xml.XmlNodeTrx;
 import org.jspecify.annotations.Nullable;
 
 import java.time.Instant;
@@ -23,6 +24,13 @@ final class RandomSplits {
       return city == null
           ? ValidTimeSplit.delete(wtx, order, 0, order.length, portion)
           : ValidTimeSplit.update(wtx, order, 0, order.length, portion, JsonSplitExample.setCity(city));
+    }
+
+    ValidTimeSplitResult run(final XmlNodeTrx wtx, final long[] order) {
+      final ValidTimeRange portion = portion();
+      return city == null
+          ? ValidTimeSplit.delete(wtx, order, 0, order.length, portion)
+          : ValidTimeSplit.update(wtx, order, 0, order.length, portion, XmlRecords.setCity(city));
     }
 
     private ValidTimeRange portion() {
@@ -89,6 +97,52 @@ final class RandomSplits {
       records.add(record(random, id));
     }
     return "[" + String.join(",", records) + "]";
+  }
+
+  /**
+   * XML records with bounds as attributes or as child elements: mixed content around them, a nested
+   * city and bounds inside the content that are none.
+   */
+  static String xmlRecords(final Random random, final int count, final boolean attributes) {
+    final StringBuilder xml = new StringBuilder("<r xmlns:n='urn:n'>");
+    for (int id = 0; id < count; id++) {
+      final int one = random.nextInt(8);
+      final int two = one + 1 + random.nextInt(8 - one);
+      final int open = random.nextInt(6);
+      final List<String> content = new ArrayList<>(List.of("<city>Berlin</city>"));
+      final StringBuilder bounds = new StringBuilder();
+      for (int end = 0; end < 2; end++) {
+        if (open != end) {
+          final String name = end == 0
+              ? "validFrom"
+              : "validTo";
+          final Instant instant = month(end == 0
+              ? one
+              : two);
+          if (attributes) {
+            bounds.append(' ').append(name).append("='").append(instant).append('\'');
+          } else {
+            content.add(random.nextInt(content.size() + 1), "<" + name + ">" + instant + "</" + name + ">");
+          }
+        }
+      }
+      if (random.nextInt(3) == 0) {
+        content.add("<more n:k='1'><city>Berlin</city>text<!--c--><n:validTo>soon</n:validTo></more>");
+      }
+      if (random.nextInt(3) == 0) {
+        content.add(random.nextInt(content.size() + 1), "mixed");
+      }
+      xml.append("<c id='")
+         .append(id)
+         .append("' x='")
+         .append(id % 3)
+         .append('\'')
+         .append(bounds)
+         .append('>')
+         .append(String.join("", content))
+         .append("</c>");
+    }
+    return xml.append("</r>").toString();
   }
 
   /** A call for some of the records, in any order, some of them twice. */

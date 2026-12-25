@@ -53,11 +53,16 @@
 - Add the [VTP](VTP-valid-time-split.md) chapter: update and delete of a JSON or XML record for a part of
   its valid time. An update keeps the record's node key on the changed piece; a delete ends the record
   and every remaining piece is a new one. The response maps originals to pieces; nothing about the
-  origin is stored, and no stored byte changes. The interface is stable from 1.0. The Java service,
-  the query functions and the REST route for JSON records are implemented; XML records are missing.
+  origin is stored, and no stored byte changes. The interface is stable from 1.0. The Java service
+  for JSON and XML records, and the query functions and the REST route for JSON records, are
+  implemented; the functions and the route for XML records are missing.
 - Make [VTP-203](VTP-valid-time-split.md#vtp-203--the-patch) precise for JSON: a repeated member name in
   the patch text and a path that leads through a bound are malformed, a stored member name that occurs
   more than once on a path does not apply, and a replacement by the same JSON text writes nothing.
+- Make [VTP-203](VTP-valid-time-split.md#vtp-203--the-patch) and
+  [VTP-103](VTP-valid-time-split.md#vtp-103--stored-bounds-are-checked-strictly) precise for XML: what a
+  path may name, what a text-only element is, which prefix a new name gets, and that a record is refused
+  with `VTP0003` if it needs a bound for whose namespace no prefix is in scope.
 - Say in [VTP-305](VTP-valid-time-split.md#vtp-305--the-response-maps-originals-to-pieces) that the ranges
   of the response are canonical UTC text, and in
   [VTP-401](VTP-valid-time-split.md#vtp-401--one-call-one-revision) that an index created or dropped and

@@ -570,7 +570,7 @@ jn:open-bitemporal('mydb','myresource',
 `V` is included and a record ending at `V` is excluded. `jn:valid-at` and the explicit two-argument
 valid-time index scan retain closed containment.
 
-To change or delete a JSON record for a part of its valid time from Java, name the records and the
+To change or delete a JSON or XML record for a part of its valid time from Java, name the records and the
 range; what they say before and after it stays, as records of its own, all in one new revision:
 
 ```java
@@ -579,6 +579,9 @@ var patch = ValidTimeSplitPatch.forJson("[{\"op\": \"replace\", \"path\": \"/cit
 var result = ValidTimeSplit.update(wtx, nodeKeys, 0, nodeKeys.length, march, patch);
 wtx.commit();
 ```
+
+It works the same way for the elements of an XML resource, with `ValidTimeSplitPatch.forXml` and paths
+like `city`, `address/city` or `@status`.
 
 The same in a query, which commits by itself and returns the pieces of every record:
 

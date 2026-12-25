@@ -6,10 +6,13 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.json.JsonIdentityIndexOracle;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.api.xml.XmlNodeTrx;
+import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.crash.PowerLossRecorder.Op;
 import io.sirix.crash.PowerLossRecorder.WriteDurability;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexDefs;
+import io.sirix.index.XmlIndexOracle;
 import io.sirix.index.interval.IntervalDomain;
 import io.sirix.index.interval.ValidTimeIntervalIndexFactory;
 import io.sirix.io.StorageType;
@@ -17,12 +20,16 @@ import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.service.validtime.ValidTimeRange;
 import io.sirix.service.validtime.ValidTimeSplit;
 import io.sirix.service.validtime.ValidTimeSplitPatch;
+import io.sirix.service.xml.serialize.XmlSerializer;
+import io.sirix.service.xml.shredder.XmlShredder;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -62,11 +69,75 @@ final class ValidTimeSplitCrashConformance {
   private static final ValidTimeSplitPatch PATCH =
       ValidTimeSplitPatch.forJson("[{\"op\":\"replace\",\"path\":\"/city\",\"value\":\"Munich\"}]");
 
+  private static final String XML_BEFORE = "<r><c validFrom=\"2026-01-01T00:00:00Z\" validTo=\"2026-07-01T00:00:00Z\">"
+      + "<city>Berlin</city></c><c validFrom=\"2026-01-01T00:00:00Z\"><city>Berlin</city></c>"
+      + "<c validTo=\"2026-07-01T00:00:00Z\"><city>Berlin</city></c></r>";
+  private static final long[] XML_KEYS = {2, 7, 11};
+  private static final ValidTimeSplitPatch XML_PATCH =
+      ValidTimeSplitPatch.forXml("[{\"op\":\"replace\",\"path\":\"city\",\"value\":\"Munich\"}]");
+
   @TempDir
   Path directory;
 
   private enum Fate {
     LOST, KEPT, TORN
+  }
+
+  /** The three records in one data model. */
+  private enum Model {
+    JSON {
+      @Override
+      void create(final Path path) {
+        createJson(path);
+      }
+
+      @Override
+      String split(final Path path, final boolean isUpdate) {
+        try (final var database = Databases.openJsonDatabase(path);
+            final var session = database.beginResourceSession(RESOURCE);
+            final var wtx = session.beginNodeTrx()) {
+          ValidTimeSplitCrashConformance.split(wtx, isUpdate);
+          wtx.commit();
+          return serializeRevision(session, 2);
+        }
+      }
+
+      @Override
+      int check(final Path crashed, final String after, final boolean isUpdate) {
+        return checkJson(crashed, after, isUpdate);
+      }
+    },
+    XML {
+      @Override
+      void create(final Path path) {
+        createXml(path);
+      }
+
+      @Override
+      String split(final Path path, final boolean isUpdate) {
+        try (final var database = Databases.openXmlDatabase(path);
+            final var session = database.beginResourceSession(RESOURCE);
+            final var wtx = session.beginNodeTrx()) {
+          ValidTimeSplitCrashConformance.split(wtx, isUpdate);
+          wtx.commit();
+          return serialize(session, 2);
+        }
+      }
+
+      @Override
+      int check(final Path crashed, final String after, final boolean isUpdate) {
+        return checkXml(crashed, after, isUpdate);
+      }
+    };
+
+    /** Creates revision 1. */
+    abstract void create(Path path);
+
+    /** Splits the records and commits. @return revision 2 */
+    abstract String split(Path path, boolean isUpdate);
+
+    /** @return the newest revision after the crash */
+    abstract int check(Path crashed, String after, boolean isUpdate);
   }
 
   private static void split(final JsonNodeTrx wtx, final boolean isUpdate) {
@@ -77,11 +148,19 @@ final class ValidTimeSplitCrashConformance {
     }
   }
 
+  private static void split(final XmlNodeTrx wtx, final boolean isUpdate) {
+    if (isUpdate) {
+      ValidTimeSplit.update(wtx, XML_KEYS, 0, XML_KEYS.length, PORTION, XML_PATCH);
+    } else {
+      ValidTimeSplit.delete(wtx, XML_KEYS, 0, XML_KEYS.length, PORTION);
+    }
+  }
+
   @ParameterizedTest
-  @ValueSource(booleans = {true, false})
-  void aCrashLeavesTheOldOrTheCompleteNewRevision(final boolean isUpdate) throws IOException {
+  @CsvSource({"JSON,true", "JSON,false", "XML,true", "XML,false"})
+  void aCrashLeavesTheOldOrTheCompleteNewRevision(final Model model, final boolean isUpdate) throws IOException {
     final Path base = directory.resolve("base");
-    create(base);
+    model.create(base);
     final PowerLossRecorder recorder = new PowerLossRecorder();
     // The materializer starts empty, so both files begin with the bytes of revision 1.
     recorder.recordWrite(DATA, 0, Files.readAllBytes(dataFilePath(base)), WriteDurability.SYNC);
@@ -89,12 +168,8 @@ final class ValidTimeSplitCrashConformance {
     clearCaches();
     PowerLossRecordingStorage.install(base.toRealPath(), recorder);
     final String after;
-    try (final var database = Databases.openJsonDatabase(base);
-        final var session = database.beginResourceSession(RESOURCE);
-        final var wtx = session.beginNodeTrx()) {
-      split(wtx, isUpdate);
-      wtx.commit();
-      after = serializeRevision(session, 2);
+    try {
+      after = model.split(base, isUpdate);
     } finally {
       PowerLossRecordingStorage.uninstall();
     }
@@ -110,7 +185,7 @@ final class ValidTimeSplitCrashConformance {
         final Path crashed = directory.resolve("crash-" + boundary + "-" + fate);
         final boolean isAcknowledged = boundary == ops.size();
         crash(base, crashed, ops, boundary, fate, !isAcknowledged);
-        final int revision = check(crashed, after, isUpdate);
+        final int revision = model.check(crashed, after, isUpdate);
         assertTrue(!isAcknowledged || revision == 2, "an acknowledged split was lost");
         outcomes.add(revision);
         PowerLossSimulationTest.deleteRecursive(crashed);
@@ -119,7 +194,7 @@ final class ValidTimeSplitCrashConformance {
     assertEquals(Set.of(1, 2), outcomes, "the crashes fall before and after the new revision becomes durable");
   }
 
-  private static void create(final Path path) {
+  private static void createJson(final Path path) {
     Databases.createJsonDatabase(new DatabaseConfiguration(path));
     clearCaches();
     try (final var database = Databases.openJsonDatabase(path)) {
@@ -140,6 +215,28 @@ final class ValidTimeSplitCrashConformance {
     }
   }
 
+  private static void createXml(final Path path) {
+    Databases.createXmlDatabase(new DatabaseConfiguration(path));
+    clearCaches();
+    try (final var database = Databases.openXmlDatabase(path)) {
+      database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
+                                                   .storageType(StorageType.FILE_CHANNEL)
+                                                   .validTimePaths("@validFrom", "@validTo")
+                                                   .build());
+      try (final var session = database.beginResourceSession(RESOURCE); final var wtx = session.beginNodeTrx()) {
+        session.getWtxIndexController(wtx.getRevisionNumber()).createIndexes(XmlIndexOracle.definitions(), wtx);
+        wtx.insertSubtreeAsFirstChild(XmlShredder.createStringReader(XML_BEFORE), XmlNodeTrx.Commit.No);
+        wtx.commit();
+      }
+    }
+  }
+
+  private static String serialize(final XmlResourceSession session, final int revision) {
+    final ByteArrayOutputStream out = new ByteArrayOutputStream();
+    XmlSerializer.newBuilder(session, out, revision).build().call();
+    return out.toString(StandardCharsets.UTF_8);
+  }
+
   private static void crash(final Path base, final Path crashed, final List<Op> ops, final long boundary,
       final Fate fate, final boolean marker) throws IOException {
     final Set<Long> kept = new HashSet<>();
@@ -155,8 +252,42 @@ final class ValidTimeSplitCrashConformance {
         CrashStateMaterializer.materialize(ops, REVISIONS, boundary, kept, torn), marker);
   }
 
-  /** @return the newest revision after the crash */
-  private static int check(final Path crashed, final String after, final boolean isUpdate) {
+  private static int checkXml(final Path crashed, final String after, final boolean isUpdate) {
+    clearCaches();
+    try (final var database = Databases.openXmlDatabase(crashed);
+        final var session = database.beginResourceSession(RESOURCE)) {
+      final int newest = session.getMostRecentRevisionNumber();
+      assertEquals(XML_BEFORE, serialize(session, 1));
+      assertXmlIndexesAgree(session, 1);
+      if (newest == 2) {
+        assertEquals(after, serialize(session, 2));
+        assertXmlIndexesAgree(session, 2);
+      }
+      try (final var wtx = session.beginNodeTrx()) {
+        if (newest == 2) {
+          wtx.revertTo(1);
+          wtx.commit();
+        }
+        split(wtx, isUpdate);
+        wtx.commit();
+      }
+      final int last = session.getMostRecentRevisionNumber();
+      assertEquals(newest == 2
+          ? 4
+          : 2, last);
+      assertEquals(after, serialize(session, last));
+      assertXmlIndexesAgree(session, last);
+      return newest;
+    }
+  }
+
+  private static void assertXmlIndexesAgree(final XmlResourceSession session, final int revision) {
+    try (final var rtx = session.beginNodeReadOnlyTrx(revision)) {
+      XmlIndexOracle.assertIndexesAgree(rtx);
+    }
+  }
+
+  private static int checkJson(final Path crashed, final String after, final boolean isUpdate) {
     clearCaches();
     try (final var database = Databases.openJsonDatabase(crashed);
         final var session = database.beginResourceSession(RESOURCE)) {
