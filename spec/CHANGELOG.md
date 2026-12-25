@@ -8,7 +8,7 @@
   The history of a node lists every revision in which the node changed, also the revisions between
   a revert's target and the revert, and the revert itself; a reader completes the stored
   record-to-revisions entry from the last-revert revisions and does the work of one lookup when
-  there was no revert. A temporal axis yields every revision of its range that holds the node; a
+  there was no revert, or when the node was created after the last one. A temporal axis yields every revision of its range that holds the node; a
   gap that a revert opened or closed does not end it. The maintainer decided VER-208 on
   2026-12-24; it replaces the rule of 2026-11-16 in `docs/TEMPORAL_FUNCTIONS_SPEC.md` that
   `jn:past`, `jn:future` and `jn:all-times` stop at the first revision without the node. A history copy publishes the last-revert revision of every
