@@ -91,10 +91,6 @@ public final class StringNode extends AbstractFlyweightNode
   // Hash function for computing node hashes (mutable for singleton reuse)
   private LongHashFunction hashFunction;
 
-  // DeweyID support (lazily parsed)
-  private SirixDeweyID sirixDeweyID;
-  private byte[] deweyIDBytes;
-
   // FSST Compression support (for columnar string storage)
   /** Whether the stored value is FSST compressed */
   private boolean isCompressed;
@@ -112,7 +108,6 @@ public final class StringNode extends AbstractFlyweightNode
   private long valueOffset; // Offset where value starts (after metadata)
 
   // ==================== FLYWEIGHT BINDING (LeanStore page-direct access) ====================
-  private MemorySegment page;
   private long recordBase;
   private long dataRegionStart;
   private int slotIndex;
@@ -238,6 +233,7 @@ public final class StringNode extends AbstractFlyweightNode
     if (!valueParsed) {
       readPayloadFromPage();
     }
+    loadDeweyID();
     this.page = null;
     this.ownerPage = null;
   }
@@ -482,15 +478,6 @@ public final class StringNode extends AbstractFlyweightNode
     return FIELD_COUNT;
   }
 
-  /**
-   * Set DeweyID fields directly after creation, bypassing write-through. The DeweyID is already in
-   * the page trailer -- this just sets the Java cache fields.
-   */
-  public void setDeweyIDAfterCreation(final SirixDeweyID id, final byte[] bytes) {
-    this.sirixDeweyID = id;
-    this.deweyIDBytes = bytes;
-  }
-
   @Override
   public NodeKind getKind() {
     return NodeKind.STRING_VALUE;
@@ -544,28 +531,6 @@ public final class StringNode extends AbstractFlyweightNode
   @Override
   public void setTypeKey(final int typeKey) {
     // Not supported for JSON nodes
-  }
-
-  @Override
-  public void setDeweyID(final SirixDeweyID id) {
-    final var owner = this.ownerPage;
-    if (owner != null) {
-      final long nk = this.nodeKey;
-      final int slot = this.slotIndex;
-      unbind();
-      this.sirixDeweyID = id;
-      this.deweyIDBytes = null;
-      owner.resizeRecord(this, nk, slot);
-      return;
-    }
-    this.sirixDeweyID = id;
-    this.deweyIDBytes = null;
-  }
-
-  @Override
-  public void setDeweyIDBytes(final byte[] bytes) {
-    this.deweyIDBytes = bytes;
-    this.sirixDeweyID = null;
   }
 
   @Override
@@ -1087,22 +1052,6 @@ public final class StringNode extends AbstractFlyweightNode
   @Override
   public void setWriteSingleton(final boolean writeSingleton) {
     this.writeSingleton = writeSingleton;
-  }
-
-  @Override
-  public SirixDeweyID getDeweyID() {
-    if (deweyIDBytes != null && sirixDeweyID == null) {
-      sirixDeweyID = new SirixDeweyID(deweyIDBytes);
-    }
-    return sirixDeweyID;
-  }
-
-  @Override
-  public byte[] getDeweyIDAsBytes() {
-    if (deweyIDBytes == null && sirixDeweyID != null) {
-      deweyIDBytes = sirixDeweyID.toBytes();
-    }
-    return deweyIDBytes;
   }
 
   @Override

@@ -78,9 +78,8 @@ public final class XmlNodeReadOnlyTrxImpl extends
    * @param pageReadTransaction {@link StorageEngineReader} to interact with the page layer
    * @param documentNode the document node
    */
-  XmlNodeReadOnlyTrxImpl(final InternalResourceSession<XmlNodeReadOnlyTrx, XmlNodeTrx> resourceSession,
-      final int trxId, final StorageEngineReader pageReadTransaction,
-      final ImmutableXmlNode documentNode) {
+  XmlNodeReadOnlyTrxImpl(final InternalResourceSession<XmlNodeReadOnlyTrx, XmlNodeTrx> resourceSession, final int trxId,
+      final StorageEngineReader pageReadTransaction, final ImmutableXmlNode documentNode) {
     super(trxId, pageReadTransaction, documentNode, resourceSession, new ItemListImpl());
   }
 
@@ -91,13 +90,13 @@ public final class XmlNodeReadOnlyTrxImpl extends
     final NodeKind kind = getKind();
     // $CASES-OMITTED$
     return switch (kind) {
-      case ELEMENT -> ImmutableElement.of((ElementNode) getCurrentNode());
-      case TEXT -> ImmutableText.of((TextNode) getCurrentNode());
-      case COMMENT -> ImmutableComment.of((CommentNode) getCurrentNode());
-      case PROCESSING_INSTRUCTION -> ImmutablePI.of((PINode) getCurrentNode());
-      case ATTRIBUTE -> ImmutableAttributeNode.of((AttributeNode) getCurrentNode());
-      case NAMESPACE -> ImmutableNamespace.of((NamespaceNode) getCurrentNode());
-      case XML_DOCUMENT -> ImmutableXmlDocumentRootNode.of((XmlDocumentRootNode) getCurrentNode());
+      case ELEMENT -> ImmutableElement.of((ElementNode) takeCurrentNode());
+      case TEXT -> ImmutableText.of((TextNode) takeCurrentNode());
+      case COMMENT -> ImmutableComment.of((CommentNode) takeCurrentNode());
+      case PROCESSING_INSTRUCTION -> ImmutablePI.of((PINode) takeCurrentNode());
+      case ATTRIBUTE -> ImmutableAttributeNode.of((AttributeNode) takeCurrentNode());
+      case NAMESPACE -> ImmutableNamespace.of((NamespaceNode) takeCurrentNode());
+      case XML_DOCUMENT -> ImmutableXmlDocumentRootNode.of((XmlDocumentRootNode) takeCurrentNode());
       default -> throw new IllegalStateException("Node kind not known!");
     };
   }
@@ -114,12 +113,10 @@ public final class XmlNodeReadOnlyTrxImpl extends
 
   @Override
   public ImmutableValueNode getValueNode() {
-    assertNotClosed();
-    final ValueNode valueNode = currentValueNodeOrNull();
-    if (valueNode == null) {
-      throw new IllegalStateException("Current node is no value node.");
+    if (getNode() instanceof ImmutableValueNode valueNode) {
+      return valueNode;
     }
-    return (ImmutableValueNode) valueNode;
+    throw new IllegalStateException("Current node is no value node.");
   }
 
   @Override
@@ -495,32 +492,29 @@ public final class XmlNodeReadOnlyTrxImpl extends
    * instanceof covers all cases.
    */
   private NameNode currentNameNodeOrNull() {
-    return getCurrentNode() instanceof NameNode nameNode ? nameNode : null;
+    return takeCurrentNode() instanceof NameNode nameNode
+        ? nameNode
+        : null;
   }
 
   /**
-   * Live-view variant of {@link #currentNameNodeOrNull()} — no snapshot allocation. The returned
-   * node must be consumed before the next cursor move and never retained.
+   * Live-view variant of {@link #currentNameNodeOrNull()} — no snapshot allocation. The returned node
+   * must be consumed before the next cursor move and never retained.
    */
   private NameNode currentNameNodeViewOrNull() {
-    return getCurrentNodeView() instanceof NameNode nameNode ? nameNode : null;
+    return getCurrentNodeView() instanceof NameNode nameNode
+        ? nameNode
+        : null;
   }
 
   /**
-   * Live-view variant of {@link #currentValueNodeOrNull()} — no snapshot allocation. The returned
-   * node must be consumed before the next cursor move and never retained.
+   * Live view of a value-bearing node — no snapshot allocation. The returned node must be consumed
+   * before the next cursor move and never retained.
    */
   private ValueNode currentValueNodeViewOrNull() {
-    return getCurrentNodeView() instanceof ValueNode valueNode ? valueNode : null;
-  }
-
-  /**
-   * Snapshot-based variant for callers whose result escapes the current cursor position
-   * ({@link #getValueNode()}); every value-bearing kind implements {@link ValueNode}, so a single
-   * instanceof covers all cases.
-   */
-  private ValueNode currentValueNodeOrNull() {
-    return getCurrentNode() instanceof ValueNode valueNode ? valueNode : null;
+    return getCurrentNodeView() instanceof ValueNode valueNode
+        ? valueNode
+        : null;
   }
 
   @Override

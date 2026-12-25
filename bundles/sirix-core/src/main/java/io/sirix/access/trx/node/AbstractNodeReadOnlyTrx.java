@@ -17,6 +17,7 @@ import io.sirix.cache.PageGuard;
 import io.sirix.cache.ShardedPageCache;
 import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexType;
+import io.sirix.node.AbstractFlyweightNode;
 import io.sirix.node.NodeKind;
 import io.sirix.node.SirixDeweyID;
 import io.sirix.node.interfaces.DataRecord;
@@ -39,7 +40,6 @@ import io.sirix.node.json.ObjectNode;
 import io.sirix.node.json.NullNode;
 import io.sirix.node.json.StringNode;
 import io.sirix.node.interfaces.FlyweightNode;
-import io.sirix.node.interfaces.Node;
 import io.sirix.node.xml.AttributeNode;
 import io.sirix.node.xml.CommentNode;
 import io.sirix.node.xml.ElementNode;
@@ -306,6 +306,25 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     }
 
     return currentNode;
+  }
+
+  /**
+   * The current node for a caller that may keep it (JAPI-114): nothing this transaction does later
+   * changes it. In a write transaction that is a copy of its own. The node {@link #getCurrentNode()}
+   * returns there can be the object an edit left under the cursor, which the next edit of a node of
+   * that kind binds to its own record, or the one an edit is still going to change.
+   *
+   * @return the current node, never to be changed again
+   */
+  @SuppressWarnings("unchecked")
+  protected final N takeCurrentNode() {
+    if (cachedWriter == null) {
+      return getCurrentNode();
+    }
+    final ImmutableNode live = currentNode != null
+        ? currentNode
+        : currentSingleton;
+    return (N) ((FlyweightNode) live).toSnapshot();
   }
 
   /**
@@ -847,11 +866,10 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
       fn.bind(slottedPage, recordBase, nodeKey, slotOffset);
       // Propagate FSST symbol table for compressed string nodes
       propagateFsstToFlyweight(fn, page, reader);
-      // Propagate DeweyID from page to flyweight node (stored inline after record data).
-      // setDeweyIDBytes stores raw bytes lazily — no SirixDeweyID parsing until getDeweyID() called.
-      // MUST always set (even null) to clear stale DeweyID from previous singleton reuse.
-      if (resourceConfig.areDeweyIDsStored && fn instanceof Node node) {
-        node.setDeweyIDBytes(page.getDeweyIdAsByteArray(slotOffset));
+      // Leave the DeweyID, which lies behind the record, on the page until it is asked for. This also
+      // drops the one of the node the singleton was bound to before.
+      if (resourceConfig.areDeweyIDsStored) {
+        ((AbstractFlyweightNode) fn).leaveDeweyIDOnPage();
       }
     } else {
       // Legacy format: populate from serialized data (NO ALLOCATION beyond the view the parser
@@ -1016,11 +1034,10 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
       fn.bind(slottedPage, recordBase, nodeKey, slotOff);
       // Propagate FSST symbol table for compressed string nodes
       propagateFsstToFlyweight(fn, page, reader);
-      // Propagate DeweyID from page to flyweight node (stored inline after record data).
-      // setDeweyIDBytes stores raw bytes lazily — no SirixDeweyID parsing until getDeweyID() called.
-      // MUST always set (even null) to clear stale DeweyID from previous singleton reuse.
-      if (resourceConfig.areDeweyIDsStored && fn instanceof Node node) {
-        node.setDeweyIDBytes(page.getDeweyIdAsByteArray(slotOff));
+      // Leave the DeweyID, which lies behind the record, on the page until it is asked for. This also
+      // drops the one of the node the singleton was bound to before.
+      if (resourceConfig.areDeweyIDsStored) {
+        ((AbstractFlyweightNode) fn).leaveDeweyIDOnPage();
       }
     } else {
       // Legacy format: populate from serialized data (NO ALLOCATION)
@@ -1233,10 +1250,10 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
       // Fresh strings may already be FSST-compressed in the page. The cursor singleton is distinct
       // from the factory singleton that performed the write, so propagate the page table again.
       propagateFsstToFlyweight(fn, page, storageEngineReader);
-      // Propagate DeweyID lazily — no SirixDeweyID parsing until getDeweyID() called.
-      // MUST always set (even null) to clear stale DeweyID from previous singleton reuse.
-      if (resourceConfig.areDeweyIDsStored && fn instanceof Node node) {
-        node.setDeweyIDBytes(page.getDeweyIdAsByteArray(slotOffset));
+      // Leave the DeweyID, which lies behind the record, on the page until it is asked for. This also
+      // drops the one of the node the singleton was bound to before.
+      if (resourceConfig.areDeweyIDsStored) {
+        ((AbstractFlyweightNode) fn).leaveDeweyIDOnPage();
       }
     } else {
       // Legacy format: populate singleton from serialized data (NO ALLOCATION)

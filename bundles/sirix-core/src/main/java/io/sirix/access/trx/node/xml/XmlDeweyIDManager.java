@@ -7,7 +7,6 @@ import io.sirix.exception.SirixException;
 import io.sirix.index.IndexType;
 import io.sirix.node.SirixDeweyID;
 import io.sirix.node.interfaces.DataRecord;
-import io.sirix.node.interfaces.FlyweightNode;
 import io.sirix.node.interfaces.Node;
 import io.sirix.node.interfaces.StructNode;
 import io.sirix.node.xml.ElementNode;
@@ -15,20 +14,20 @@ import io.sirix.node.xml.ElementNode;
 final class XmlDeweyIDManager extends AbstractDeweyIDManager<InternalXmlNodeTrx> {
   private final InternalXmlNodeTrx nodeTrx;
 
-  private final StorageEngineWriter storageEngineWriter;
-
   public XmlDeweyIDManager(InternalXmlNodeTrx nodeTrx) {
     super(nodeTrx);
     this.nodeTrx = nodeTrx;
-    this.storageEngineWriter = nodeTrx.getStorageEngineWriter();
   }
 
   /**
-   * Compute the new DeweyIDs.
+   * Compute the new DeweyIDs. A record prepared for modification is the one its page stores, on the
+   * page or beside it, so setting its DeweyID is all there is to do.
    *
    * @throws SirixException if anything went wrong
    */
   public void computeNewDeweyIDs() {
+    // Asked for with every move: a commit replaces the engine of the transaction.
+    final StorageEngineWriter storageEngineWriter = nodeTrx.getStorageEngineWriter();
     SirixDeweyID id;
     if (nodeTrx.hasLeftSibling() && nodeTrx.hasRightSibling()) {
       id = SirixDeweyID.newBetween(nodeTrx.getLeftSiblingDeweyID(), nodeTrx.getRightSiblingDeweyID());
@@ -42,12 +41,10 @@ final class XmlDeweyIDManager extends AbstractDeweyIDManager<InternalXmlNodeTrx>
 
     final long nodeKey = nodeTrx.getNodeKey();
 
-    final StructNode root =
-        nodeTrx.getStorageEngineWriter().prepareRecordForModification(nodeKey, IndexType.DOCUMENT, -1);
+    final StructNode root = storageEngineWriter.prepareRecordForModification(nodeKey, IndexType.DOCUMENT, -1);
     root.setDeweyID(id);
-    persistUpdatedRecord(root);
 
-    adaptNonStructuralNodes(root);
+    adaptNonStructuralNodes(storageEngineWriter, root);
 
     if (root.hasFirstChild()) {
       nodeTrx.moveTo(root.getFirstChildKey());
@@ -100,7 +97,6 @@ final class XmlDeweyIDManager extends AbstractDeweyIDManager<InternalXmlNodeTrx>
         final Node node =
             storageEngineWriter.prepareRecordForModification(nodeTrx.getNodeKey(), IndexType.DOCUMENT, -1);
         node.setDeweyID(deweyID);
-        persistUpdatedRecord(node);
 
         previousNodeKey = node.getNodeKey();
       }
@@ -109,7 +105,7 @@ final class XmlDeweyIDManager extends AbstractDeweyIDManager<InternalXmlNodeTrx>
     nodeTrx.moveTo(nodeKey);
   }
 
-  public void adaptNonStructuralNodes(DataRecord root) {
+  private void adaptNonStructuralNodes(final StorageEngineWriter storageEngineWriter, final DataRecord root) {
     if (nodeTrx.isElement()) {
       final ElementNode element = (ElementNode) root;
       for (int i = 0, attLength = element.getAttributeCount(); i < attLength; i++) {
@@ -127,7 +123,6 @@ final class XmlDeweyIDManager extends AbstractDeweyIDManager<InternalXmlNodeTrx>
         final Node node =
             storageEngineWriter.prepareRecordForModification(nodeTrx.getNodeKey(), IndexType.DOCUMENT, -1);
         node.setDeweyID(deweyID);
-        persistUpdatedRecord(node);
 
         nodeTrx.moveToParent();
       }
@@ -141,12 +136,12 @@ final class XmlDeweyIDManager extends AbstractDeweyIDManager<InternalXmlNodeTrx>
           nodeTrx.moveToNamespace(i - 1);
           deweyID = SirixDeweyID.newBetween(nodeTrx.getDeweyID(), null);
         }
+        nodeTrx.moveToParent();
         nodeTrx.moveToNamespace(i);
 
         final Node node =
             storageEngineWriter.prepareRecordForModification(nodeTrx.getNodeKey(), IndexType.DOCUMENT, -1);
         node.setDeweyID(deweyID);
-        persistUpdatedRecord(node);
 
         nodeTrx.moveToParent();
       }
@@ -192,13 +187,4 @@ final class XmlDeweyIDManager extends AbstractDeweyIDManager<InternalXmlNodeTrx>
     }
     return id;
   }
-
-  private void persistUpdatedRecord(final DataRecord record) {
-    if (record instanceof FlyweightNode fn && fn.isWriteSingleton() && fn.getOwnerPage() != null) {
-      return; // Bound write singleton — mutations already on heap via inlined setters
-    }
-    // Ensure the mutated record is stored in the TIL's modified page.
-    storageEngineWriter.persistRecord(record, IndexType.DOCUMENT, -1);
-  }
-
 }

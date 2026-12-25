@@ -701,7 +701,7 @@ final class JsonNodeFactoryImpl implements JsonNodeFactory {
   /**
    * Bind the correct write singleton to a slotted page slot for zero-allocation modification. Reads
    * the nodeKindId from the page directory, selects the matching singleton, unbinds if currently
-   * bound elsewhere, binds to the slot, and propagates DeweyID.
+   * bound elsewhere, and binds to the slot. The DeweyID stays on the page until it is asked for.
    *
    * @param page the KeyValueLeafPage containing the slotted page
    * @param offset the slot index (0-1023)
@@ -713,77 +713,75 @@ final class JsonNodeFactoryImpl implements JsonNodeFactory {
     if (slottedPage == null || !PageLayout.isSlotPopulated(slottedPage, offset)) {
       return null;
     }
-    // The write singleton binds straight onto the heap and the DeweyID trailer is read out of it,
-    // so the slot's records have to be in the page before either happens.
+    // The write singleton binds straight onto the heap and reads the DeweyID trailer out of it on
+    // demand, so the slot's records have to be in the page first.
     page.ensureChunkFor(offset);
     final int nodeKindId = PageLayout.getDirNodeKindId(slottedPage, offset);
     final int heapOffset = PageLayout.getDirHeapOffset(slottedPage, offset);
     final long recordBase = PageLayout.heapAbsoluteOffset(heapOffset);
-    final byte[] deweyIdBytes = page.getDeweyIdAsByteArray(offset);
 
-    // Concrete-type switch eliminates 3 itable stubs per bind (bind, setDeweyIDBytes, setOwnerPage).
+    // Concrete-type switch eliminates 2 itable stubs per bind (bind, setOwnerPage).
     // Each case is monomorphic — JVM can inline directly.
-    // setDeweyIDBytes stores raw bytes lazily (no SirixDeweyID parsing).
-    // No setOwnerPage(null) needed — setDeweyIDBytes doesn't trigger resize.
+    // The DeweyID stays on the page until it is asked for; a page without DeweyIDs has none to read.
     return switch (nodeKindId) {
       case 24 -> { // OBJECT
         reusableObjectNode.bind(slottedPage, recordBase, nodeKey, offset);
-        reusableObjectNode.setDeweyIDBytes(deweyIdBytes);
+        reusableObjectNode.leaveDeweyIDOnPage();
         reusableObjectNode.setOwnerPage(page);
         yield reusableObjectNode;
       }
       case 25 -> { // ARRAY
         reusableArrayNode.bind(slottedPage, recordBase, nodeKey, offset);
-        reusableArrayNode.setDeweyIDBytes(deweyIdBytes);
+        reusableArrayNode.leaveDeweyIDOnPage();
         reusableArrayNode.setOwnerPage(page);
         yield reusableArrayNode;
       }
       case 27 -> { // BOOLEAN_VALUE
         reusableBooleanNode.bind(slottedPage, recordBase, nodeKey, offset);
-        reusableBooleanNode.setDeweyIDBytes(deweyIdBytes);
+        reusableBooleanNode.leaveDeweyIDOnPage();
         reusableBooleanNode.setOwnerPage(page);
         yield reusableBooleanNode;
       }
       case 28 -> { // NUMBER_VALUE
         reusableNumberNode.bind(slottedPage, recordBase, nodeKey, offset);
-        reusableNumberNode.setDeweyIDBytes(deweyIdBytes);
+        reusableNumberNode.leaveDeweyIDOnPage();
         reusableNumberNode.setOwnerPage(page);
         yield reusableNumberNode;
       }
       case 29 -> { // NULL_VALUE
         reusableNullNode.bind(slottedPage, recordBase, nodeKey, offset);
-        reusableNullNode.setDeweyIDBytes(deweyIdBytes);
+        reusableNullNode.leaveDeweyIDOnPage();
         reusableNullNode.setOwnerPage(page);
         yield reusableNullNode;
       }
       case 30 -> { // STRING_VALUE
         reusableStringNode.bind(slottedPage, recordBase, nodeKey, offset);
-        reusableStringNode.setDeweyIDBytes(deweyIdBytes);
+        reusableStringNode.leaveDeweyIDOnPage();
         reusableStringNode.setOwnerPage(page);
         reusableStringNode.setFsstSymbolTable(page.getFsstSymbolTable());
         yield reusableStringNode;
       }
       case 31 -> { // JSON_DOCUMENT
         reusableJsonDocumentRootNode.bind(slottedPage, recordBase, nodeKey, offset);
-        reusableJsonDocumentRootNode.setDeweyIDBytes(deweyIdBytes);
+        // The DeweyID of a document node is always the root ID, which the singleton has.
         reusableJsonDocumentRootNode.setOwnerPage(page);
         yield reusableJsonDocumentRootNode;
       }
       case 48 -> { // OBJECT_NAMED_BOOLEAN
         reusableObjectNamedBooleanNode.bind(slottedPage, recordBase, nodeKey, offset);
-        reusableObjectNamedBooleanNode.setDeweyIDBytes(deweyIdBytes);
+        reusableObjectNamedBooleanNode.leaveDeweyIDOnPage();
         reusableObjectNamedBooleanNode.setOwnerPage(page);
         yield reusableObjectNamedBooleanNode;
       }
       case 49 -> { // OBJECT_NAMED_NUMBER
         reusableObjectNamedNumberNode.bind(slottedPage, recordBase, nodeKey, offset);
-        reusableObjectNamedNumberNode.setDeweyIDBytes(deweyIdBytes);
+        reusableObjectNamedNumberNode.leaveDeweyIDOnPage();
         reusableObjectNamedNumberNode.setOwnerPage(page);
         yield reusableObjectNamedNumberNode;
       }
       case 50 -> { // OBJECT_NAMED_STRING
         reusableObjectNamedStringNode.bind(slottedPage, recordBase, nodeKey, offset);
-        reusableObjectNamedStringNode.setDeweyIDBytes(deweyIdBytes);
+        reusableObjectNamedStringNode.leaveDeweyIDOnPage();
         reusableObjectNamedStringNode.setOwnerPage(page);
         // Same as the STRING_VALUE case: insert-time encoding means fused values can sit
         // compressed on the heap mid-transaction, and decoding them needs the page's table.
@@ -792,19 +790,19 @@ final class JsonNodeFactoryImpl implements JsonNodeFactory {
       }
       case 51 -> { // OBJECT_NAMED_NULL
         reusableObjectNamedNullNode.bind(slottedPage, recordBase, nodeKey, offset);
-        reusableObjectNamedNullNode.setDeweyIDBytes(deweyIdBytes);
+        reusableObjectNamedNullNode.leaveDeweyIDOnPage();
         reusableObjectNamedNullNode.setOwnerPage(page);
         yield reusableObjectNamedNullNode;
       }
       case 52 -> { // OBJECT_NAMED_OBJECT
         reusableObjectNamedObjectNode.bind(slottedPage, recordBase, nodeKey, offset);
-        reusableObjectNamedObjectNode.setDeweyIDBytes(deweyIdBytes);
+        reusableObjectNamedObjectNode.leaveDeweyIDOnPage();
         reusableObjectNamedObjectNode.setOwnerPage(page);
         yield reusableObjectNamedObjectNode;
       }
       case 53 -> { // OBJECT_NAMED_ARRAY
         reusableObjectNamedArrayNode.bind(slottedPage, recordBase, nodeKey, offset);
-        reusableObjectNamedArrayNode.setDeweyIDBytes(deweyIdBytes);
+        reusableObjectNamedArrayNode.leaveDeweyIDOnPage();
         reusableObjectNamedArrayNode.setOwnerPage(page);
         yield reusableObjectNamedArrayNode;
       }

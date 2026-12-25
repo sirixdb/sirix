@@ -1947,6 +1947,7 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
    * @throws SirixException if Sirix fails to get the path class record
    */
   public long getPCR() {
+    moveRtx();
     return rtx.getPathNodeKey();
   }
 
@@ -1957,6 +1958,7 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
    *         configuration)
    */
   public SirixDeweyID getDeweyID() {
+    moveRtx();
     return rtx.getDeweyID();
   }
 }

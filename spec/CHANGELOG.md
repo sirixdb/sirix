@@ -2,6 +2,11 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [JAPI-114](JAPI-java-api.md#japi-114--deweyid-of-a-cursor-position). It writes down which
+  DeweyID a cursor position has, that a node taken from the cursor keeps the one it had, and that a
+  DeweyID nobody asks for costs no allocation. A node taken from the cursor keeps all of its fields,
+  and a rollback leaves the cursor on a node that exists. The conformance test of
+  [VER-302](VER-versioning-bitemporal.md#ver-302--restore-window-is-not-retention) exists now.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every

@@ -8314,6 +8314,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
           fsstStringFlyweight().bind(slottedPage, recordBase, nodeKey, i);
           fsstStringFlyweight().setOwnerPage(this); // Enable write-through
+          fsstStringFlyweight().leaveDeweyIDOnPage(); // The rewrite takes it along
           try {
             byte[] originalValue = fsstStringFlyweight().getRawValueWithoutDecompression();
             if (originalValue != null && originalValue.length > 0 && !fsstStringFlyweight().isCompressed()) {
@@ -8341,6 +8342,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
           final ObjectNamedStringNode fused = fsstFusedStringFlyweight();
           fused.bind(slottedPage, recordBase, nodeKey, i);
           fused.setOwnerPage(this); // Enable write-through
+          fused.leaveDeweyIDOnPage(); // The rewrite takes it along
           try {
             final byte[] originalValue = fused.getRawValueWithoutDecompression();
             if (originalValue != null && originalValue.length > 0 && !fused.isCompressed()) {

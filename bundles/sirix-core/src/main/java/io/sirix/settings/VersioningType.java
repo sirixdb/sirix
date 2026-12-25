@@ -475,13 +475,6 @@ public enum VersioningType {
       assert noFragmentIsLazy(pages);
       final T firstPage = pages.getFirst();
       final long recordPageKey = firstPage.getPageKey();
-      final var previousPageFragmentKeys = new ArrayList<PageFragmentKey>(reference.getPageFragments().size() + 1);
-      previousPageFragmentKeys.add(new PageFragmentKeyImpl(firstPage.getRevision(), reference.getKey(),
-          (int) storageEngineReader.getDatabaseId(), (int) storageEngineReader.getResourceId()));
-      for (int i = 0, previousRefKeysSize = reference.getPageFragments().size(); i < previousRefKeysSize
-          && previousPageFragmentKeys.size() < revToRestore - 1; i++) {
-        previousPageFragmentKeys.add(reference.getPageFragments().get(i));
-      }
 
       // Update pageFragments on original reference.
       // NOTE (F7, re-deferred 2026-06-10): resetting this chain to empty on a full dump
@@ -493,11 +486,12 @@ public enum VersioningType {
       // Versioning/diff). The chain reset must be gated on the SAME predicate the serializer
       // uses to emit a full bitmap snapshot (shouldStoreBitmapFullSnapshot); aligning the two
       // is a storage-format-adjacent change to make deliberately, not a patch.
-      reference.setPageFragments(previousPageFragmentKeys);
+      reference.setPageFragments(olderFragments(firstPage, reference, revToRestore, storageEngineReader));
 
       final T completePage = firstPage.newInstance(recordPageKey, firstPage.getIndexType(), storageEngineReader);
       final T modifiedPage = firstPage.newInstance(recordPageKey, firstPage.getIndexType(), storageEngineReader);
-      final boolean isFullDump = pages.size() == revToRestore;
+      // A store written with a longer chain than its window has to keep the records of all of it.
+      final boolean isFullDump = pages.size() >= revToRestore;
 
       final KeyValueLeafPage completeKvp = (KeyValueLeafPage) completePage;
       final KeyValueLeafPage modifiedKvp = (KeyValueLeafPage) modifiedPage;
@@ -738,19 +732,16 @@ public enum VersioningType {
     public <V extends DataRecord, T extends KeyValuePage<V>> PageContainer combineRecordPagesForModification(
         final List<T> pages, final int revToRestore, final StorageEngineReader storageEngineReader,
         final PageReference reference, final TransactionIntentLog log) {
+      if (revToRestore == 1) {
+        // Every fragment leaves a window of one, so each write is a full dump.
+        return INCREMENTAL.combineRecordPagesForModification(pages, revToRestore, storageEngineReader, reference, log);
+      }
       assert noFragmentIsLazy(pages);
       final T firstPage = pages.getFirst();
       final long recordPageKey = firstPage.getPageKey();
-      final var previousPageFragmentKeys = new ArrayList<PageFragmentKey>(reference.getPageFragments().size() + 1);
-      previousPageFragmentKeys.add(new PageFragmentKeyImpl(firstPage.getRevision(), reference.getKey(),
-          (int) storageEngineReader.getDatabaseId(), (int) storageEngineReader.getResourceId()));
-      for (int i = 0, previousRefKeysSize = reference.getPageFragments().size(); i < previousRefKeysSize
-          && previousPageFragmentKeys.size() < revToRestore - 1; i++) {
-        previousPageFragmentKeys.add(reference.getPageFragments().get(i));
-      }
 
       // Update pageFragments on original reference
-      reference.setPageFragments(previousPageFragmentKeys);
+      reference.setPageFragments(olderFragments(firstPage, reference, revToRestore, storageEngineReader));
 
       // Only create TWO pages instead of THREE - use bitmap instead of temp page
       // This saves 64KB allocation per combine operation
@@ -1145,6 +1136,32 @@ public enum VersioningType {
     // (non-string or explicitly raw). Malformed table-dependent strings throw from the copier, so
     // this raw copy is safe even when SLIDING_SNAPSHOT's bulk seed bound the target to another table.
     dst.copySlotFromPage(src, offset);
+  }
+
+  /**
+   * The fragments a read combines with the one about to be written: the newest committed one, then
+   * the older ones, one fewer than the restore window holds in all. A window of one therefore names
+   * none, and the fragment about to be written has to hold every record of the page (VER-302).
+   *
+   * @param newestPage the newest committed fragment
+   * @param reference the reference of the page, whose key is still that fragment's
+   * @param revToRestore the versioning window
+   * @param storageEngineReader reader that knows the database and the resource
+   * @return the keys of the older fragments, newest first
+   */
+  private static List<PageFragmentKey> olderFragments(final KeyValuePage<?> newestPage, final PageReference reference,
+      final int revToRestore, final StorageEngineReader storageEngineReader) {
+    final List<PageFragmentKey> previous = reference.getPageFragments();
+    final int count = Math.min(revToRestore - 1, previous.size() + 1);
+    final List<PageFragmentKey> fragments = new ArrayList<>(count);
+    if (count > 0) {
+      fragments.add(new PageFragmentKeyImpl(newestPage.getRevision(), reference.getKey(),
+          (int) storageEngineReader.getDatabaseId(), (int) storageEngineReader.getResourceId()));
+    }
+    for (int i = 0; i < count - 1; i++) {
+      fragments.add(previous.get(i));
+    }
+    return fragments;
   }
 
   /**

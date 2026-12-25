@@ -314,7 +314,7 @@ public final class JsonNodeReadOnlyTrxImpl extends
   public ImmutableNode getNode() {
     assertNotClosed();
 
-    final var currentNode = getCurrentNode();
+    final var currentNode = takeCurrentNode();
     // $CASES-OMITTED$
     return switch (currentNode.getKind()) {
       case OBJECT -> ImmutableObjectNode.of((ObjectNode) currentNode);

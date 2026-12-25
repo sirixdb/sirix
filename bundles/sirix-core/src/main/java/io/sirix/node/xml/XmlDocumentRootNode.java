@@ -93,9 +93,6 @@ public final class XmlDocumentRootNode extends AbstractDocumentRootNode
 
   // ==================== FLYWEIGHT BINDING (LeanStore page-direct access) ====================
 
-  /** Page MemorySegment when bound (null = primitive mode). */
-  private MemorySegment page;
-
   /** Absolute byte offset of this record in the page (after HEAP_START + heapOffset). */
   private long recordBase;
 
@@ -199,6 +196,7 @@ public final class XmlDocumentRootNode extends AbstractDocumentRootNode
     this.childCount = readSignedLongField(NodeFieldLayout.XDOCROOT_CHILD_COUNT);
     this.descendantCount = readDescendantCountField();
     this.hash = readLongField(NodeFieldLayout.XDOCROOT_HASH);
+    loadDeweyID();
     this.ownerPage = null;
     this.page = null;
   }
@@ -648,9 +646,7 @@ public final class XmlDocumentRootNode extends AbstractDocumentRootNode
               readDeltaField(NodeFieldLayout.XDOCROOT_LAST_CHILD_KEY, nk),
               readSignedLongField(NodeFieldLayout.XDOCROOT_CHILD_COUNT), readDescendantCountField(), hashFunction);
       snapshot.hash = readLongField(NodeFieldLayout.XDOCROOT_HASH);
-      if (deweyIDBytes != null) {
-        snapshot.deweyIDBytes = deweyIDBytes.clone();
-      }
+      snapshot.deweyIDBytes = getDeweyIDAsBytes().clone();
       if (sirixDeweyID != null) {
         snapshot.sirixDeweyID = sirixDeweyID;
       }
@@ -659,9 +655,7 @@ public final class XmlDocumentRootNode extends AbstractDocumentRootNode
     final XmlDocumentRootNode snapshot =
         new XmlDocumentRootNode(nodeKey, firstChildKey, lastChildKey, childCount, descendantCount, hashFunction);
     snapshot.hash = this.hash;
-    if (deweyIDBytes != null) {
-      snapshot.deweyIDBytes = deweyIDBytes.clone();
-    }
+    snapshot.deweyIDBytes = getDeweyIDAsBytes().clone();
     if (sirixDeweyID != null) {
       snapshot.sirixDeweyID = sirixDeweyID;
     }

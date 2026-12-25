@@ -52,7 +52,7 @@ public final class ImmutableObjectNode extends AbstractImmutableJsonStructuralNo
 
   @Override
   public NodeKind getKind() {
-    return NodeKind.ARRAY;
+    return NodeKind.OBJECT;
   }
 
   @Override
