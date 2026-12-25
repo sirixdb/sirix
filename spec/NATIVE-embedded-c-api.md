@@ -708,16 +708,16 @@ explicitly mean inherit). No unchecked JVM properties or environment overrides.
 Resource creation persists these explicit settings; other persisted settings use
 the 1.0 engine format profile and are reported by `resource_info`. Opening reads
 persisted settings, never reapplies creation defaults. Valid-time paths for JSON
-use the engine's configured JSON field paths. XML paths are namespace-qualified
-child/attribute paths relative to each record element, with EQNames
-`Q{uri}local` (empty URI allowed); a final `@Q{uri}local` selects an attribute.
-Path components are separated by `/` outside EQName braces; URI slashes inside
-braces are part of the name. Empty components, invalid NCNames and braces inside
-a URI are rejected. No predicates, wildcards or dynamic expressions are allowed.
-The record set is
-the document element's element children; absent/unparseable bounds are unbounded.
-This XML adapter is required work in the XML parity issue, not existing engine
-behavior. Both endpoints are scalar dateTime values parsed as instants.
+use the engine's configured JSON field paths. An XML path is one step relative to
+the record element, as [CONF-112](CONF-configuration.md#conf-112--valid-time-paths-of-an-xml-resource)
+defines it: `Q{uri}local` (empty URI allowed) or `local` selects a direct child
+element, and a leading `@` selects an attribute. Slashes inside the braces are part
+of the name. Paths with several steps, invalid NCNames and braces inside a URI are
+rejected. No predicates, wildcards or dynamic expressions are allowed. The record
+set and the reading of absent or unparseable bounds are those of
+[VER-402](VER-versioning-bitemporal.md#ver-402--xml-valid-time-records). The engine
+implements both; exposing them through this library is required work in the XML
+parity issue. Both endpoints are scalar dateTime values parsed as instants.
 
 `runtime_info`, `resource_info` and `cursor_item_info` write one UTF-8 JSON record,
 without NUL. Null destination with capacity zero is a size probe. Insufficient

@@ -73,10 +73,9 @@ final class ValidTimeBounds {
    * zeros.
    */
   static String format(final long micros) {
-    final long microOfSecond = Math.floorMod(micros, MICROS_PER_SECOND);
-    final String text =
-        Instant.ofEpochSecond(Math.floorDiv(micros, MICROS_PER_SECOND), microOfSecond * NANOS_PER_MICRO).toString();
-    if (microOfSecond == 0) {
+    final Instant instant = toInstant(micros);
+    final String text = instant.toString();
+    if (instant.getNano() == 0) {
       return text;
     }
     int end = text.length() - 1; // Instant writes the fraction in groups of three digits
@@ -84,6 +83,11 @@ final class ValidTimeBounds {
       end--;
     }
     return text.substring(0, end) + 'Z';
+  }
+
+  static Instant toInstant(final long micros) {
+    return Instant.ofEpochSecond(Math.floorDiv(micros, MICROS_PER_SECOND),
+        Math.floorMod(micros, MICROS_PER_SECOND) * NANOS_PER_MICRO);
   }
 
   private static long micros(final long second, final int nanos) {

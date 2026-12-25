@@ -2,7 +2,9 @@ package io.sirix.rest
 
 import io.brackit.query.QueryException
 import io.netty.handler.codec.http.HttpResponseStatus
+import io.sirix.exception.SirixPreconditionFailedException
 import io.sirix.rest.crud.PreconditionFailureException
+import io.sirix.rest.crud.preconditionFailureOf
 import io.vertx.core.Handler
 import io.vertx.core.http.HttpHeaders
 import io.vertx.core.http.HttpServerResponse
@@ -97,6 +99,8 @@ internal fun routerFailureHandler(): Handler<RoutingContext> = Handler { failure
     // REST-211: a refused conditional write, 412 or 428, never reported as 400.
     val preconditionFailure =
         generateSequence(failure) { it.cause }.filterIsInstance<PreconditionFailureException>().firstOrNull()
+            ?: generateSequence(failure) { it.cause }.filterIsInstance<SirixPreconditionFailedException>()
+                .firstOrNull()?.let(::preconditionFailureOf)
     val resolvedStatus = when {
         statusCode > 0 && statusCode != HttpResponseStatus.INTERNAL_SERVER_ERROR.code() -> statusCode
         preconditionFailure != null -> preconditionFailure.statusCode

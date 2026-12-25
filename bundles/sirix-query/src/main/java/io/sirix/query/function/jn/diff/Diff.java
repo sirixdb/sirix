@@ -215,7 +215,7 @@ public final class Diff extends AbstractFunction {
    * @param json the JSON string to parse
    * @return the parsed Brackit item
    */
-  static Item parseJsonToBrackitItem(final String json) {
+  public static Item parseJsonToBrackitItem(final String json) {
     if (json == null) {
       throw new QueryException(JSONFun.ERR_PARSING_ERROR, (Object) "JSON input must not be null");
     }
