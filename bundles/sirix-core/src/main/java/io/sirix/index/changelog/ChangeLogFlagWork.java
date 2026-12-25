@@ -11,7 +11,7 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 final class ChangeLogFlagWork {
   /** A map that grew beyond this many changes is not kept: clearing it costs its capacity. */
-  private static final int KEPT_CHANGES = 256;
+  static final int KEPT_CHANGES = 256;
   private static final AtomicReference<ChangeLogFlagWork> SPARE = new AtomicReference<>();
 
   final ChangeLogFlagBlock.Index index = new ChangeLogFlagBlock.Index();

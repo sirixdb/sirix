@@ -29,7 +29,9 @@ import java.util.function.BiConsumer;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -419,6 +421,7 @@ final class ChangeLogStorageTest {
       }
       try (ChangeLogStorage last = new ChangeLogStorage(writer.getStorageEngineWriter(), 0)) {
         final long before = last.slotsRead();
+        assertEquals(1, before, "opening reads the header");
         assertNull(last.provenance(500));
         assertEquals(before, last.slotsRead());
       }
@@ -542,6 +545,73 @@ final class ChangeLogStorageTest {
     inStorage(directory, 2, (writer, log) -> {
       assertThrows(IllegalArgumentException.class, () -> log.provenance(1, flags(3, ChangeLogSlab.NON_DOUBLE)));
       assertNull(log.provenance(1));
+    });
+  }
+
+  /** Two blocks have a part of the same number; a lookup never takes the one of the other block. */
+  @Test
+  void lookupsAlternateBetweenBlocks(@TempDir final Path directory) {
+    final int columns = 6000;
+    inStorage(directory, columns, (writer, log) -> {
+      for (int block = 0; block < 2; block++) {
+        log.provenance(block * 1024L, numbered(columns, 1 + block));
+      }
+      log.close();
+      try (ChangeLogStorage next = new ChangeLogStorage(writer.getStorageEngineWriter(), 0)) {
+        for (int i = 0; i < 6; i++) {
+          final byte[] flags = Objects.requireNonNull(next.provenance((i & 1) * 1024L));
+          assertEquals(1 + (i & 1) << 1, flags[1]);
+        }
+      }
+    });
+  }
+
+  /** A part outside part 0 that is missing or too short is refused after one read of it. */
+  @ParameterizedTest
+  @ValueSource(ints = {0, 2047})
+  void damagedRowPartsAreRefusedByReadersAndWriters(final int length, @TempDir final Path directory) {
+    final int columns = 6000;
+    inStorage(directory, columns, (writer, log) -> {
+      log.provenance(3, numbered(columns, 1));
+      log.close();
+      try (ChangeLogStorage damaged = new ChangeLogStorage(writer.getStorageEngineWriter(), 0)) {
+        damaged.put(HexFormat.of().parseHex("01" + "00000000000000" + "0001"), new byte[length]);
+        final long before = damaged.slotsRead();
+        assertThrows(IllegalStateException.class, () -> damaged.provenance(3));
+        assertEquals(2, damaged.slotsRead() - before, "part 0 and the damaged part");
+        damaged.provenance(3, numbered(columns, 2));
+        assertThrows(IllegalStateException.class, damaged::close);
+      }
+    });
+  }
+
+  /** The work area of a log goes to the next one, empty; one that became large gives its lists up. */
+  @Test
+  void theWorkAreaIsHandedOnEmpty(@TempDir final Path directory) {
+    inStorage(directory, 3, (writer, log) -> {
+      final ChangeLogFlagWork work = ChangeLogFlagWork.take(3);
+      work.release();
+      final var changes = work.changes;
+      for (int record = 0; record < ChangeLogFlagWork.KEPT_CHANGES; record++) {
+        log.provenance(record, flags(3, ChangeLogSlab.NON_DOUBLE));
+      }
+      log.close();
+      final ChangeLogFlagWork small = ChangeLogFlagWork.take(6000);
+      assertSame(work, small);
+      assertSame(changes, small.changes);
+      assertEquals(0, small.changes.size());
+      assertEquals(0, small.block.records());
+      small.release();
+      try (ChangeLogStorage next = new ChangeLogStorage(writer.getStorageEngineWriter(), 0)) {
+        for (int record = 0; record <= ChangeLogFlagWork.KEPT_CHANGES; record++) {
+          next.provenance(record, flags(3, ChangeLogSlab.UNREPRESENTABLE));
+        }
+      }
+      final ChangeLogFlagWork large = ChangeLogFlagWork.take(3);
+      assertSame(work, large);
+      assertNotSame(changes, large.changes);
+      assertEquals(0, large.records.length);
+      large.release();
     });
   }
 

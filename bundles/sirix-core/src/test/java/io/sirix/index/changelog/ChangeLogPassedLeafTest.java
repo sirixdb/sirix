@@ -14,6 +14,7 @@ import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -198,6 +199,45 @@ final class ChangeLogPassedLeafTest {
     assertTrue(largest <= ChangeLogStorage.LEAF_BYTES, largest + " bytes in one leaf");
     assertTrue(largest > ChangeLogStorage.LEAF_BYTES / 2, largest + " bytes in the largest leaf");
     check(path);
+  }
+
+  /**
+   * An entry that fills a leaf to the last byte of its limit stays in it, also when the bytes of
+   * replaced slots have to be given up for it; one byte more splits the leaf.
+   */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aLeafIsFilledToItsLimit(final boolean replaced, @TempDir final Path directory) throws IOException {
+    final int part = 1_500;
+    final int exact =
+        part + ChangeLogStorage.LEAF_BYTES - largestAfterFilling(directory.resolve("part"), part, replaced);
+    assertTrue(exact > part);
+    assertEquals(ChangeLogStorage.LEAF_BYTES, largestAfterFilling(directory.resolve("exact"), exact, replaced));
+    assertTrue(largestAfterFilling(directory.resolve("more"), exact + 1, replaced) < ChangeLogStorage.LEAF_BYTES);
+  }
+
+  /** The bytes of the largest leaf after a last slot of {@code last} bytes has come into it. */
+  private int largestAfterFilling(final Path directory, final int last, final boolean replaced) throws IOException {
+    final Path path = create(VersioningType.FULL, directory);
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
+        JsonResourceSession session = database.beginResourceSession("data");
+        JsonNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertObjectAsFirstChild();
+      try (ChangeLogStorage log = new ChangeLogStorage(writer.getStorageEngineWriter(), 0)) {
+        // Chunks 0 to 15 get a leaf of their own; the others share a leaf and all but the last key byte.
+        for (int chunk = 0; chunk < 31; chunk++) {
+          log.put(ChangeLogStorage.slabKey(1, chunk), bytes(960));
+        }
+        if (replaced) {
+          for (int length = 560; length <= 960; length += 100) {
+            log.put(ChangeLogStorage.slabKey(1, 30), bytes(length));
+          }
+        }
+        log.put(ChangeLogStorage.slabKey(1, 31), bytes(last));
+      }
+      writer.commit();
+    }
+    return ChangeLogCensusMain.largestLeaf(path.resolve("resources/data/data/sirix.data"));
   }
 
   private static Map<Integer, List<String>> stored(final Path path) throws IOException {

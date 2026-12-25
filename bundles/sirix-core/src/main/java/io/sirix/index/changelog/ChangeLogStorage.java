@@ -26,7 +26,6 @@ import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.LongAdder;
-import java.util.function.Predicate;
 
 /**
  * One revision-owned change-log tree per source projection. Values are bounded inline HOT slots.
@@ -56,7 +55,6 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
   static final int LEAF_BYTES = 16_384;
   /** The change log keeps nothing beside its leaves. */
   private static final long NO_SIDE_REFERENCE = -1;
-  private static final Predicate<byte[]> NO_SIDE_REFERENCES = _ -> false;
   private static final byte[] NEXT_AGGREGATE_ID = {5, -1, -1, -1, -1};
   private byte[] keyBuffer = new byte[16];
   private final HOTTrieReader reader;
@@ -76,7 +74,6 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
   // once.
   private long heldBlock = -1;
   private int heldNumber;
-  private int heldBytes;
   private static volatile WriteWork lastWrite = new WriteWork(0, 0, 0);
 
   public record WriteWork(int records, int bytes, long slots) {
@@ -282,9 +279,7 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
     // Either the rows share one part, or a row begins its parts and fills all but the last.
     final int from = ChangeLogFlagBlock.rowInGroup(row, columns);
     for (int at = 0, part = first; at < work.row.length; at += CHUNK_BYTES, part++) {
-      if (holdFlagPart(work, block, part) != Math.min(CHUNK_BYTES, stored - at)) {
-        throw new IllegalStateException("Malformed change-log flag block");
-      }
+      holdFlagPart(work, block, part, Math.min(CHUNK_BYTES, stored - at));
       System.arraycopy(work.part, from, work.row, at, Math.min(CHUNK_BYTES, work.row.length - at));
     }
   }
@@ -330,10 +325,10 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
         : leaf.valueRef(entry);
   }
 
-  /** Copy a part of a block outside part 0 to the work area; its length, or -1 if there is none. */
-  private int holdFlagPart(final ChangeLogFlagWork work, final long block, final int number) {
+  /** Copy a part of a block outside part 0, which must have {@code length} bytes, to the work area. */
+  private void holdFlagPart(final ChangeLogFlagWork work, final long block, final int number, final int length) {
     if (block == heldBlock && number == heldNumber) {
-      return heldBytes;
+      return;
     }
     final byte[] key = flagKey(block, number);
     for (int attempt = 0; attempt < STABLE_READ_ATTEMPTS; attempt++) {
@@ -341,16 +336,14 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
       final HOTLeafPage leaf = reader.navigateToLeaf(rootReference, key);
       try {
         final long part = slot(leaf, key);
-        final int size = HOTLeafPage.refLength(part);
-        // A longer one is damaged, which its length shows the caller.
-        if (size > 0 && size <= CHUNK_BYTES) {
-          MemorySegment.copy(leaf.slots(), ValueLayout.JAVA_BYTE, part >>> Integer.SIZE, work.part, 0, size);
+        if (HOTLeafPage.refLength(part) != length) {
+          throw new IllegalStateException("Malformed change-log flag block");
         }
+        MemorySegment.copy(leaf.slots(), ValueLayout.JAVA_BYTE, part >>> Integer.SIZE, work.part, 0, length);
         if (reader.validateCurrentLeaf()) {
           heldBlock = block;
           heldNumber = number;
-          heldBytes = size;
-          return size;
+          return;
         }
       } catch (final RuntimeException failure) {
         if (reader.validateCurrentLeaf()) {
@@ -362,12 +355,10 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
   }
 
   /** A copy of a part of a block outside part 0. */
-  private byte @Nullable [] flagPart(final long block, final int number) {
+  private byte[] flagPart(final long block, final int number, final int length) {
     final ChangeLogFlagWork work = flagWork();
-    final int size = holdFlagPart(work, block, number);
-    return size < 0
-        ? null
-        : Arrays.copyOf(work.part, size);
+    holdFlagPart(work, block, number, length);
+    return Arrays.copyOf(work.part, length);
   }
 
   /**
@@ -466,7 +457,7 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
           if (present) {
             flags.loadRows(flags.storedRowsInside()
                 ? ChangeLogFlagBlock.NO_PARTS
-                : number -> flagPart(block, number));
+                : (number, length) -> flagPart(block, number, length));
           }
           return;
         }
@@ -615,8 +606,7 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
    * slot would load up to a whole versioning window (FMT-237).
    */
   static byte @Nullable [] read(final HOTTrieReader reader, final PageReference root, final byte[] key) {
-    final HOTLeafEntry entry =
-        reader.readProjectionEntry(root, key, NO_SIDE_REFERENCE, HOTReadIntent.POINT, NO_SIDE_REFERENCES);
+    final HOTLeafEntry entry = reader.readProjectionEntry(root, key, NO_SIDE_REFERENCE, HOTReadIntent.POINT);
     return entry == null || entry.value().length == 0
         ? null
         : entry.value();

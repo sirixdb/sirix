@@ -32,7 +32,7 @@ final class ChangeLogFlagBlock {
   /** The row number of a record the block does not hold. */
   static final int ABSENT = -1;
   /** For a block whose rows lie in part 0. */
-  static final Parts NO_PARTS = number -> null;
+  static final Parts NO_PARTS = (number, length) -> null;
   /** Values packed at a time. A multiple of eight, so that every run but the last ends at a byte. */
   static final int LANE = 64;
 
@@ -44,10 +44,11 @@ final class ChangeLogFlagBlock {
   private static final int FLAGS =
       ChangeLogSlab.UNREPRESENTABLE | ChangeLogSlab.NON_INTEGRAL | ChangeLogSlab.NON_DOUBLE;
 
-  /** Slots of a stored block by part number; null where there is none. */
+  /** Slots of a stored block by part number. */
   @FunctionalInterface
   interface Parts {
-    byte @Nullable [] part(int number);
+    /** A part that must have {@code length} bytes; null or bytes of another length if it does not. */
+    byte @Nullable [] part(int number, int length);
   }
 
   /** The fields of a stored part 0. Reused from lookup to lookup; nothing here allocates. */
@@ -212,12 +213,11 @@ final class ChangeLogFlagBlock {
     reset(columns);
   }
 
-  /** Make this the empty block of a log with {@code columns} columns. */
+  /** Make this block, which must be {@link #clear}, the one of a log with {@code columns} columns. */
   void reset(final int columns) {
     if (columns < 1 || columns > 65_535) {
       throw new IllegalArgumentException("Invalid change-log column count");
     }
-    clear();
     this.columns = columns;
     rowBytes = rowBytes(columns);
     rowsPerPart = rowsPerPart(columns);
@@ -280,7 +280,7 @@ final class ChangeLogFlagBlock {
   }
 
   private static byte[] part(final Parts parts, final int number, final int length) {
-    final byte[] bytes = parts.part(number);
+    final byte[] bytes = parts.part(number, length);
     if (bytes == null || bytes.length != length) {
       throw damaged();
     }
@@ -338,7 +338,7 @@ final class ChangeLogFlagBlock {
     rows = 0;
     indexLength = 0;
     if (parts != null && !stored.rowsInside) {
-      Arrays.fill(groups, 0, (stored.rows - 1) / rowsPerPart + 1, null);
+      Arrays.fill(groups, 0, groups(stored.rows), null);
     }
     storedLength = 0;
     storedRecords = 0;
@@ -405,12 +405,9 @@ final class ChangeLogFlagBlock {
     }
     // The kind is the last value: one bit, above it two of its own and the unused ones.
     final long kindAt = (long) columns * FLAG_BITS;
+    final int first = from + (int) (kindAt >>> 3);
     final int last = from + rowBytes - 1;
-    int kind = (packed[from + (int) (kindAt >>> 3)] & 0xff) >>> (kindAt & 7);
-    if (from + (int) (kindAt >>> 3) != last) {
-      kind |= (packed[last] & 0xff) << (Byte.SIZE - (int) (kindAt & 7));
-    }
-    return any != 0 && kind <= 1;
+    return any != 0 && (packed[first] & 0xff) >>> (kindAt & 7) <= 1 && (first == last || packed[last] == 0);
   }
 
   int records() {
@@ -578,7 +575,12 @@ final class ChangeLogFlagBlock {
   }
 
   private int parts(final int count) {
-    return 1 + (count + rowsPerPart - 1) / rowsPerPart * rowParts;
+    return 1 + groups(count) * rowParts;
+  }
+
+  /** Groups of rows that share their parts among {@code count} rows outside part 0. */
+  private int groups(final int count) {
+    return (count + rowsPerPart - 1) / rowsPerPart;
   }
 
   /** Parts the block has now: none without records, one if the rows fit part 0. */
@@ -602,13 +604,12 @@ final class ChangeLogFlagBlock {
         : parts(stored.rows);
   }
 
-  /** Whether the bytes of a part differ from the ones that were loaded. */
+  /** Whether the bytes of one of the {@link #parts} differ from the ones that were loaded. */
   boolean changed(final int part) {
     if (part >= storedParts()) {
       return true;
     }
     if (part == 0) {
-      index();
       return !Arrays.equals(index, 0, indexLength, storedIndex, 0, storedLength);
     }
     final int first = (part - 1) / rowParts * rowsPerPart;

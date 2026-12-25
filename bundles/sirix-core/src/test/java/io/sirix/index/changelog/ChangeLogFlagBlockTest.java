@@ -291,7 +291,7 @@ final class ChangeLogFlagBlockTest {
     for (int round = 0; round < 200; round++) { // the first rounds load classes
       final long before = threads.getCurrentThreadAllocatedBytes();
       block.loadIndex(index);
-      block.loadRows(part -> stored[part].clone());
+      block.loadRows((part, _) -> stored[part].clone());
       block.set(700, row);
       written = 0;
       for (int part = 0, parts = block.parts(); part < parts; part++) {
@@ -324,6 +324,94 @@ final class ChangeLogFlagBlockTest {
     }
   }
 
+  /** Flags that several records have stay one row when one of the records gets them again. */
+  @Test
+  void equalFlagsStayShared() {
+    for (final int count : new int[] {3, 300}) {
+      final ChangeLogFlagBlock block = new ChangeLogFlagBlock(20);
+      for (int i = 0; i < count; i++) {
+        block.set(i, packed(numbered(20, i + 1)));
+      }
+      block.set(count, packed(numbered(20, 3)));
+      final byte[][] stored = parts(block);
+      final ChangeLogFlagBlock again = load(stored, 20);
+      again.set(count, packed(numbered(20, 3)));
+      assertChangedParts(again, stored.length);
+    }
+  }
+
+  /** A record that gets the flags of another one gives its own row up, whichever row it shares. */
+  @Test
+  void aRecordJoinsTheFirstRow() {
+    final ChangeLogFlagBlock block = new ChangeLogFlagBlock(20);
+    for (int i = 0; i < 3; i++) {
+      block.set(i, packed(numbered(20, i + 1)));
+    }
+    final ChangeLogFlagBlock joined = load(parts(block), 20);
+    joined.set(1, packed(numbered(20, 1)));
+    final byte[][] stored = parts(joined);
+    assertEquals(2, stored[0][1], "rows");
+    for (int i = 0; i < 3; i++) {
+      assertArrayEquals(numbered(20, i == 1
+          ? 1
+          : i + 1), lookup(stored, 20, i));
+    }
+  }
+
+  /** All 1,024 records of a block are exceptional; one of them changes, then one is removed. */
+  @Test
+  void aFullBlockChangesAndLosesRecords() {
+    final ChangeLogFlagBlock block = new ChangeLogFlagBlock(20);
+    for (int i = 0; i < ChangeLogFlagBlock.RECORDS; i++) {
+      block.set(i, packed(numbered(20, i == 0
+          ? 9
+          : 1 + i % 2)));
+    }
+    final ChangeLogFlagBlock full = load(parts(block), 20);
+    full.set(0, packed(numbered(20, 1)));
+    full.set(5, null);
+    assertEquals(ChangeLogFlagBlock.RECORDS - 1, full.records());
+    final byte[][] stored = parts(full);
+    for (int i = 0; i < ChangeLogFlagBlock.RECORDS; i++) {
+      assertArrayEquals(i == 5
+          ? null
+          : numbered(20, 1 + i % 2), lookup(stored, 20, i), "record " + i);
+    }
+  }
+
+  /** A row of three parts: a flag changes the part it lies in and no other. */
+  @ParameterizedTest
+  @CsvSource({"1,1", "7000,2", "11000,3"})
+  void aFlagOfAWideRowChangesOnePart(final int column, final int part) {
+    final int columns = 11_000;
+    assertEquals(3, ChangeLogFlagBlock.rowParts(columns));
+    final byte[] row = new byte[columns + 1];
+    row[0] = OBJECT;
+    row[1] = ChangeLogSlab.NON_DOUBLE;
+    final ChangeLogFlagBlock block = new ChangeLogFlagBlock(columns);
+    block.set(1, packed(row));
+    final ChangeLogFlagBlock changed = load(parts(block), columns);
+    row[column] |= ChangeLogSlab.UNREPRESENTABLE;
+    changed.set(1, packed(row));
+    assertChangedParts(changed, 4, part);
+    assertArrayEquals(row, lookup(parts(changed), columns, 1));
+  }
+
+  /** Three rows take two bits a number, which leaves room for a fourth that does not exist. */
+  @Test
+  void aNumberBehindTheLastRowIsRefused() {
+    final ChangeLogFlagBlock block = new ChangeLogFlagBlock(2);
+    for (int i = 0; i < 3; i++) {
+      block.set(i, packed(numbered(2, i + 1)));
+    }
+    final byte[][] stored = parts(block);
+    final int numbers = stored[0].length - 3 * ChangeLogFlagBlock.rowBytes(2) - 1;
+    assertEquals(0b10_01_00, stored[0][numbers]);
+    stored[0][numbers] = 0b11_01_00;
+    assertThrows(IllegalStateException.class, () -> lookup(stored, 2, 2));
+    assertThrows(IllegalStateException.class, () -> load(stored, 2));
+  }
+
   /** Rows go back into part 0 as soon as they fit, also equal ones. */
   @Test
   void rowsReturnToTheFirstPart() {
@@ -339,7 +427,9 @@ final class ChangeLogFlagBlockTest {
     final byte[][] stored = parts(shrunk);
     assertEquals(1, stored.length);
     assertEquals(11, shrunk.storedParts());
+    assertFalse(shrunk.storedRowsInside());
     final ChangeLogFlagBlock last = load(stored, 20);
+    assertTrue(last.storedRowsInside());
     assertEquals(201, last.records());
     for (int i = 0; i < 200; i++) {
       assertArrayEquals(numbered(20, i + 1), lookup(stored, 20, i));
@@ -360,7 +450,7 @@ final class ChangeLogFlagBlockTest {
   private static ChangeLogFlagBlock counting(final byte[][] stored, final int columns, final int[] reads) {
     final ChangeLogFlagBlock block = new ChangeLogFlagBlock(columns);
     block.loadIndex(ChangeLogTestData.nativeCopy(stored[0]));
-    block.loadRows(part -> {
+    block.loadRows((part, _) -> {
       reads[0]++;
       return stored[part];
     });
@@ -400,6 +490,12 @@ final class ChangeLogFlagBlockTest {
     block.set(7, packed(rows[3]));
     for (int part = 0; part < 3; part++) {
       assertFalse(block.changed(part), "part " + part);
+    }
+    block.set(8, packed(rows[2]));
+    load(block, parts(one));
+    assertChangedParts(block, 7);
+    for (int record = 0; record < 3; record++) {
+      assertArrayEquals(rows[record], lookup(parts(block), columns, record));
     }
   }
 

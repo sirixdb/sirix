@@ -41,8 +41,8 @@ final class ChangeLogSlabEncoder {
   private final Output out;
 
   private final List<byte[]> shapes = new ArrayList<>(2);
-  private final Object2IntOpenCustomHashMap<byte[]> shapeNumbers =
-      new Object2IntOpenCustomHashMap<>(1, ByteArrays.HASH_STRATEGY);
+  /** The numbers of the shapes, from the second one on. */
+  private @Nullable Object2IntOpenCustomHashMap<byte[]> shapeNumbers;
   private final int[] shapeOf;
   /** What each column stores of the entries of each shape, column by column; empty for one shape. */
   private byte[] stored = {};
@@ -59,7 +59,6 @@ final class ChangeLogSlabEncoder {
     shapeOf = new int[entries.size()];
     lane = new long[Math.max(kinds.length, 2 * entries.size())];
     out = new Output(64 + entries.size(), MAX_BYTES);
-    shapeNumbers.defaultReturnValue(-1);
     boolean text = false;
     for (final byte kind : kinds) {
       text |= kind == ChangeLogSlab.STRING || kind == ChangeLogSlab.STRING_SET;
@@ -124,7 +123,7 @@ final class ChangeLogSlabEncoder {
     byte[] shape = new byte[1 + 2 * columns];
     for (int i = 0; i < shapeOf.length; i++) {
       describe(entries.get(i), shape);
-      int number = shapeNumbers.putIfAbsent(shape, shapes.size());
+      int number = shapeNumber(shape);
       if (number < 0) {
         number = shapes.size();
         shapes.add(shape);
@@ -174,6 +173,25 @@ final class ChangeLogSlabEncoder {
       lane[i] = shapeOf[i];
     }
     out.packed(lane, shapeOf.length, bits(count - 1L));
+  }
+
+  /** The number of a shape, or -1 if it is new; it then has the next one. */
+  private int shapeNumber(final byte[] shape) {
+    if (shapes.isEmpty()) {
+      return -1;
+    }
+    Object2IntOpenCustomHashMap<byte[]> numbers = shapeNumbers;
+    if (numbers == null) {
+      // Most slabs have one shape and need no map.
+      if (Arrays.equals(shape, shapes.get(0))) {
+        return 0;
+      }
+      numbers = new Object2IntOpenCustomHashMap<>(ByteArrays.HASH_STRATEGY);
+      numbers.defaultReturnValue(-1);
+      numbers.put(shapes.get(0), 0);
+      shapeNumbers = numbers;
+    }
+    return numbers.putIfAbsent(shape, shapes.size());
   }
 
   /**

@@ -5039,22 +5039,20 @@ public abstract class AbstractHOTIndexWriter<K> {
         return null;
       }
     }
-    if (exceedsLeafLimit(leaf, keyBuf, keyLen, valueLen)) {
-      return splitLeafAndDischargeOverflow(navResult, leaf, keyBuf, keyLen, valueBuf, valueLen, projectionValue);
-    }
+    final boolean fits = !exceedsLeafLimit(leaf, keyBuf, keyLen, valueLen);
     // Fast path: the entry fits the bucket. The leaf is mutated in place — already in the TIL.
     // No indirect structure changes, so no structural validation scope is needed (return null).
     // Both leaf APIs consume the valid key prefix directly. The serializer's spare buffer capacity
     // never participates in ordering and no exact-size key array is created on this path.
-    if (indexType.hasOpaqueValues()
+    if (fits && (indexType.hasOpaqueValues()
         ? leaf.putOrReplace(keyBuf, keyLen, projectionValue)
-        : leaf.mergeWithNodeRefs(keyBuf, keyLen, valueBuf, valueLen)) {
+        : leaf.mergeWithNodeRefs(keyBuf, keyLen, valueBuf, valueLen))) {
       return null;
     }
     // The bucket is full. compact() only repacks the physically present entries; tombstones remain
     // because removing them without also publishing a complete version boundary could resurrect an
     // older value. Retry the merge once if the bounded, leaf-local repack reclaimed space.
-    if (leaf.compact() > 0 && (indexType.hasOpaqueValues()
+    if (fits && leaf.compact() > 0 && (indexType.hasOpaqueValues()
         ? leaf.putOrReplace(keyBuf, keyLen, projectionValue)
         : leaf.mergeWithNodeRefs(keyBuf, keyLen, valueBuf, valueLen))) {
       return null;

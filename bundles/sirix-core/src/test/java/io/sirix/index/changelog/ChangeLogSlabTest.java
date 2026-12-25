@@ -19,6 +19,8 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /** FMT-237: frozen bytes, limits and damaged bytes of a slab. */
@@ -322,6 +324,23 @@ final class ChangeLogSlabTest {
     assertRefused(head + largest + "01" + "01" + "02");
     assertRefused(head + "00" + "02" + smallest + "08"); // quotient 2 times 2^64 - 1
     assertRefused(head + "01" + "01" + smallest + "02"); // -1 plus 2^64 - 1
+  }
+
+  /** Entries that changed the same columns share one mask after decoding. */
+  @Test
+  void entriesOfOneShapeShareTheirMask() {
+    final List<Entry> entries = new ArrayList<>();
+    for (int i = 0; i < 6; i++) {
+      final Row row = new Row(true, 1);
+      row.flags[0] = (byte) (i & 1);
+      entries.add(new Entry(i, new long[] {i & 1}, null, row));
+    }
+    final List<Entry> decoded =
+        ChangeLogSlab.decode(new ChangeLogSlab(0, 1, 0, new byte[] {1}, entries).encode()).entries();
+    for (int i = 2; i < 6; i++) {
+      assertSame(decoded.get(i & 1).changed(), decoded.get(i).changed());
+    }
+    assertNotSame(decoded.get(0).changed(), decoded.get(1).changed());
   }
 
   /** More shapes than a small slab has, each used again in the opposite order. */

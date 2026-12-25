@@ -143,7 +143,7 @@ final class ChangeLogFlagBlockPropertyTest {
     if (index.rowsInside()) {
       return ChangeLogFlagBlock.decodeRow(slots, index.rowAt(row), columns, lane);
     }
-    return ChangeLogFlagBlock.decodeRow(ChangeLogFlagBlock.readGroup(part -> part < stored.length
+    return ChangeLogFlagBlock.decodeRow(ChangeLogFlagBlock.readGroup((part, _) -> part < stored.length
         ? stored[part]
         : null, row, index.rows(), columns), ChangeLogFlagBlock.rowInGroup(row, columns), columns, lane);
   }
@@ -166,7 +166,7 @@ final class ChangeLogFlagBlockPropertyTest {
     if (stored.length != 0) {
       final MemorySegment index = ChangeLogTestData.nativeCopy(stored[0]);
       block.loadIndex(index);
-      block.loadRows(part -> part < stored.length
+      block.loadRows((part, _) -> part < stored.length
           ? stored[part]
           : null);
     }
