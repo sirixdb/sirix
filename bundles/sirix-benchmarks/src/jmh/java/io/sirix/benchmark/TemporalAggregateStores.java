@@ -10,6 +10,7 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.AbstractResourceSession;
 import io.sirix.access.trx.node.json.JsonIndexController;
 import io.sirix.api.Database;
+import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.index.IndexDef;
@@ -206,6 +207,18 @@ final class TemporalAggregateStores {
       derived.drain();
       if (derived.failure() != null || derived.lag() != 0) {
         throw new IllegalStateException("Aggregates are not up to date", derived.failure());
+      }
+    }
+
+    /**
+     * Where the last revision of the records or of their aggregates ends in its file. The length of the
+     * file says less, because it grows by large steps.
+     */
+    long end(final boolean aggregates) {
+      try (StorageEngineReader reader = aggregates
+          ? derived.openSummaryReader()
+          : session.beginStorageEngineReader()) {
+        return reader.getReader().getRevisionFileData(reader.getRevisionNumber()).offset();
       }
     }
 

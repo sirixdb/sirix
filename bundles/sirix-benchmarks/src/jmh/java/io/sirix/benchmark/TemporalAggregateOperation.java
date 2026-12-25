@@ -55,7 +55,12 @@ abstract class TemporalAggregateOperation implements AutoCloseable {
   /** Completes one run, outside every measurement. */
   void complete() {}
 
-  /** Bytes in the files of the store that the operation writes, or 0 if it writes none. */
+  /** Whether runs change the store, so that both builds have to do equally many. */
+  boolean writes() {
+    return false;
+  }
+
+  /** Bytes that the runs so far have stored, up to a constant. */
   long storedBytes() {
     return 0;
   }
@@ -298,8 +303,13 @@ abstract class TemporalAggregateOperation implements AutoCloseable {
     }
 
     @Override
+    boolean writes() {
+      return true;
+    }
+
+    @Override
     long storedBytes() {
-      return size(directory);
+      return writer.end(publication);
     }
 
     @Override
@@ -334,13 +344,14 @@ abstract class TemporalAggregateOperation implements AutoCloseable {
     long run() {
       try (Database<JsonResourceSession> database = Databases.openJsonDatabase(directory);
           TemporalAggregateStores.Writer writer = TemporalAggregateStores.Writer.load(database, shape, records)) {
+        stored += writer.end(false) + writer.end(true);
         return shape.rows();
       }
     }
 
     @Override
-    void complete() {
-      stored += size(directory);
+    boolean writes() {
+      return true;
     }
 
     @Override
@@ -364,16 +375,6 @@ abstract class TemporalAggregateOperation implements AutoCloseable {
       if (resource.lag() != 0) {
         throw new IllegalStateException("Aggregates are not up to date", resource.failure());
       }
-    }
-  }
-
-  private static long size(final Path directory) {
-    try (Stream<Path> files = Files.walk(directory)) {
-      return files.filter(file -> file.getFileName().toString().equals("sirix.data"))
-                  .mapToLong(file -> file.toFile().length())
-                  .sum();
-    } catch (final IOException failure) {
-      throw new UncheckedIOException(failure);
     }
   }
 

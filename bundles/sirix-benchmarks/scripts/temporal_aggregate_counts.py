@@ -6,9 +6,10 @@
 For each operation and arm the directory holds `<operation>-<arm>.out` with what the process counted
 itself and, where the processor has counters, `<operation>-<arm>-counters.out` with
 `<operation>-<arm>-counters.perf`, the output of `perf stat -x,`. All figures are per run of the
-operation. Exit status 1 if a read of the candidate allocates more or reads more chunks than the
-baseline: both numbers are exact, so any increase is one. Counters of the processor vary with the
-decisions of the compiler and are marked, not judged.
+operation. Exit status 1 if a read of the candidate reads more chunks or heads than the baseline, or
+if one below the query level allocates more: these numbers are exact, so any increase is one. What a
+whole query allocates and what the processor counts vary with the decisions of the compiler; both are
+marked, not judged.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from pathlib import Path
 
 ARMS = ("baseline", "candidate")
 SUFFIX = "-baseline.out"
+QUERIES = "sh1-q"
 WRITES = ("commit-", "publish-", "load-")
 # Bytes per run that one more or one less collection of thread-local buffers explains.
 ALLOCATION_SLACK = 1.0
@@ -88,7 +90,8 @@ def main(arguments: list[str]) -> int:
             if old == new == 0:
                 continue
             mark = "  MORE" if new > old * (1 + MARK / 100) else ""
-            exact = name in ("allocated", "chunks", "heads") and not operation.startswith(WRITES)
+            exact = name in ("chunks", "heads") or (name == "allocated" and not operation.startswith(QUERIES))
+            exact = exact and not operation.startswith(WRITES)
             if exact and new > old + (ALLOCATION_SLACK if name == "allocated" else 0):
                 failures.append(f"{operation}: {name} {old:.1f} -> {new:.1f}")
                 mark = "  FAIL"

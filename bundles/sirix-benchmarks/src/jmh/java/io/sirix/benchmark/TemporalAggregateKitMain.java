@@ -45,7 +45,7 @@ import java.util.SplittableRandom;
  */
 public final class TemporalAggregateKitMain {
   private static final int POINTS_PER_GROUP = 64;
-  /** Runs of a warm-up at least, and the most of an operation that lets its store grow. */
+  /** Runs of a warm-up, however long one takes. */
   private static final int LEAST_WARM_UP = 3;
 
   private TemporalAggregateKitMain() {}
@@ -159,8 +159,7 @@ public final class TemporalAggregateKitMain {
     try (TemporalAggregateOperation operation = TemporalAggregateOperation.open(name, stores, work);
         PerfControl perf = PerfControl.open()) {
       final long end = System.nanoTime() + warmUpSeconds * 1_000_000_000L;
-      // A writing operation changes its store, so both builds have to do the same number of runs.
-      final boolean writes = operation.storedBytes() != 0 || name.startsWith("load/");
+      final boolean writes = operation.writes();
       for (int run = 0; writes
           ? run < runs
           : run < LEAST_WARM_UP || System.nanoTime() < end; run++) {

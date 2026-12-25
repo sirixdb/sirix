@@ -43,7 +43,7 @@
 #   PERF                 the perf binary, default perf
 #   MIN_PAIRS, MAX_PAIRS pairs of a campaign, default 10 (the least CONV-302 allows) and 40; fewer
 #                        than 10 only test the kit, and no verdict is given
-#   JMH_WARM, JMH_COLD, JMH_WRITE  JMH arguments of the three campaigns
+#   JMH_WARM, JMH_COLD, JMH_WRITE, JMH_LOAD  JMH arguments of the campaigns; bulk loads have their own
 #   MAX_BUSY_PERCENT     default 5
 #   MIN_FREE_GIB         free disk space below which no stage starts, default 25
 #   RUNNER               passed to the ledger as `--runner`
@@ -256,7 +256,9 @@ runs_of() { # <operation>: counted runs, enough to drown the two marks around th
     sh1/q[78]) runs=400 ;;
     sh1/q*) runs=40 ;;
     load/*) runs=5 ;;
-    *) runs=60 ;;
+    # What single commits store depends on the leaf they fill, so their mean needs many of them.
+    */1) runs=200 ;;
+    *) runs=40 ;;
   esac
   runs=$((runs / count_scale))
   echo $((runs > 2 ? runs : 2))
@@ -320,27 +322,54 @@ busy() { # percent of processor time in use over two seconds
   awk -v a="$a" -v b="$b" 'BEGIN{split(a,x," ");split(b,y," ");printf "%d", 100*(y[1]-x[1])/(y[2]-x[2]+1)}'
 }
 
-measure() { # <campaign> <arm> <pair>: all operations of a campaign in one JMH run, one fresh process each
-  local name=$1 arm=$2 pair=$3 list options=()
-  case $name in
-    warm) list=("${warm_operations[@]}") options=(${JMH_WARM:--wi 3 -w 2 -i 5 -r 1}) ;;
-    cold) list=("${cold_operations[@]}") options=(${JMH_COLD:--wi 10 -i 20}) ;;
-    write) list=("${write_operations[@]}") options=(${JMH_WRITE:--wi 40 -i 60}) ;;
-  esac
-  mapfile -t list < <(matching "${list[@]}")
-  ((${#list[@]})) || fail "ONLY='$only' matches no operation of $name"
-  # An eviction cannot drop pages that are not written yet.
-  sync
+jmh() { # <campaign> <arm> <result file> <JMH arguments> <operations...>
+  local name=$1 arm=$2 result=$3 options list
+  read -r -a options <<< "$4"
+  shift 4
+  list=$(IFS=,; echo "$*")
   "${pin[@]}" "$java" "${flags[@]}" -jar "$out/$arm.jar" "TemporalAggregateBenchmark.$name\$" \
-    -p "operation=$(IFS=,; echo "${list[*]}")" "${options[@]}" -f 1 -t 1 -foe true \
+    -p "operation=$list" "${options[@]}" -f 1 -t 1 -foe true \
     -jvmArgsAppend "${flags[*]} -Xms$heap -Xmx$heap -Dsirix.aggregateBench.stores=$out/stores-$arm \
 -Dsirix.aggregateBench.work=$out/work -Dsirix.aggregateBench.evict=$evict" \
-    -rf json -rff "$run/$pair-$arm.json" > "$run/$pair-$arm.log" 2>&1 ||
-    fail "$name with $arm failed: $run/$pair-$arm.log"
+    -rf json -rff "$result" > "${result%.json}.log" 2>&1 || fail "$name with $arm failed: ${result%.json}.log"
+}
+
+measure() { # <campaign> <arm> <pair>: every operation of a campaign, each in a fresh process
+  local name=$1 arm=$2 pair=$3 list loads=()
+  # An eviction cannot drop pages that are not written yet.
+  sync
+  case $name in
+    warm)
+      mapfile -t list < <(matching "${warm_operations[@]}")
+      jmh warm "$arm" "$run/$pair-$arm.json" "${JMH_WARM:--wi 3 -w 2 -i 5 -r 1}" "${list[@]}"
+      ;;
+    cold)
+      mapfile -t list < <(matching "${cold_operations[@]}")
+      jmh cold "$arm" "$run/$pair-$arm.json" "${JMH_COLD:--wi 10 -i 20}" "${list[@]}"
+      ;;
+    write)
+      mapfile -t list < <(matching "${write_operations[@]}" | grep -v '^load/')
+      mapfile -t loads < <(matching "${write_operations[@]}" | grep '^load/')
+      ((${#list[@]} == 0)) || jmh write "$arm" "$run/$pair-$arm-commits.json" "${JMH_WRITE:--wi 40 -i 60}" "${list[@]}"
+      ((${#loads[@]} == 0)) || jmh write "$arm" "$run/$pair-$arm-loads.json" "${JMH_LOAD:--wi 4 -i 6}" "${loads[@]}"
+      merge "$run/$pair-$arm.json" "$run/$pair-$arm"-*.json
+      ;;
+  esac
+}
+
+merge() { # <destination> <json files...>: one JSON array of all the results
+  python3 - "$@" << 'PY'
+import json
+import sys
+from pathlib import Path
+rows = [row for name in sys.argv[2:] for row in json.loads(Path(name).read_text())]
+Path(sys.argv[1]).write_text(json.dumps(rows))
+PY
 }
 
 campaign() { # <warm|cold|write>
-  local name=$1 pair order load rejected
+  local name=$1 pair order load rejected operations=${1}_operations[@]
+  [[ -n $(matching "${!operations}") ]] || fail "ONLY='$only' matches no operation of $name"
   need build stores answers
   mkdir -p "$out/work"
   run=$out/$name-$(date -u +%Y%m%dT%H%M%SZ)

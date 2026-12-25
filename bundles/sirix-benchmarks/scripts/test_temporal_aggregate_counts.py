@@ -53,11 +53,18 @@ class TableTest(unittest.TestCase):
     def test_a_read_that_allocates_or_reads_more_fails(self) -> None:
         for figure in ("allocated", "chunks"):
             with self.subTest(figure):
-                self.write("sh1-q4", "baseline", **{figure: 100})
-                self.write("sh1-q4", "candidate", **{figure: 102})
+                self.write("sh1-sums-last-point", "baseline", **{figure: 100})
+                self.write("sh1-sums-last-point", "candidate", **{figure: 102})
                 status, table = self.table()
                 self.assertEqual(1, status)
-                self.assertIn(f"FAIL: a read does more than the baseline: sh1-q4: {figure} 100.0 -> 102.0", table)
+                self.assertIn(f"FAIL: a read does more than the baseline: sh1-sums-last-point: {figure} 100.0 -> 102.0", table)
+
+    def test_a_query_may_allocate_differently_but_not_read_more(self) -> None:
+        self.write("sh1-q4", "baseline", allocated=1000, chunks=4)
+        self.write("sh1-q4", "candidate", allocated=1010, chunks=4)
+        self.assertEqual(0, self.table()[0])
+        self.write("sh1-q4", "candidate", allocated=1000, chunks=5)
+        self.assertEqual(1, self.table()[0])
 
     def test_a_commit_that_allocates_or_stores_more_is_marked(self) -> None:
         self.write("commit-20000-1", "baseline", allocated=100, stored=100)
