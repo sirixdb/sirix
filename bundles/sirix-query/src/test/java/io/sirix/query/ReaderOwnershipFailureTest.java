@@ -34,7 +34,9 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -42,6 +44,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -198,6 +201,8 @@ final class ReaderOwnershipFailureTest {
         final var failure = assertThrows(IllegalStateException.class,
             () -> collection.openRevisions("r", first, Instant.now().plusSeconds(60)));
         assertEquals("revision 3 cannot be read", failure.getMessage());
+        assertEquals(List.of("the close reports an error", "the close reports an error"),
+            Stream.of(failure.getSuppressed()).map(Throwable::getMessage).toList(), "one error of each open reader");
         readers.assertUnchanged("a range whose readers report an error when they are closed");
       }
     }
@@ -224,6 +229,49 @@ final class ReaderOwnershipFailureTest {
         }
         assertEquals("revision 1 cannot be read", cause.getMessage());
         readers.assertUnchanged("a history whose readers report an error when they are closed");
+      }
+    }
+  }
+
+  /**
+   * The caller is interrupted while its tasks open the revisions. The interrupt stays visible to it,
+   * and no reader a task opened meanwhile is left.
+   */
+  @Test
+  @Verifies("QRY-804")
+  void anInterruptedItemHistoryClosesEveryReader() throws Exception {
+    try (final var store = threeRevisions(true);
+        final var context = SirixQueryContext.createWithJsonStore(store);
+        final var chain = SirixCompileChain.createWithJsonStore(store)) {
+      final JsonResourceSession session = store.lookup("db").getDatabase().beginResourceSession("r");
+      final JsonDBItem node = (JsonDBItem) new Query(chain, "jn:doc('db','r').x").evaluate(context);
+      final Thread caller = Thread.currentThread();
+      final AtomicBoolean first = new AtomicBoolean(true);
+      final JsonResourceSession interrupting = mock(JsonResourceSession.class, delegatesTo(session));
+      doAnswer(begin -> {
+        final JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(begin.<Integer>getArgument(0));
+        if (Thread.currentThread() != caller && first.compareAndSet(true, false)) {
+          caller.interrupt();
+          while (caller.isInterrupted()) {
+            Thread.onSpinWait(); // until the caller has noticed, so that it does not find the task finished
+          }
+        }
+        return reader;
+      }).when(interrupting).beginNodeReadOnlyTrx(anyInt());
+      context.bind(new QNm("item"), over(node, interrupting));
+
+      try (final var readers = new OpenReaders(session, 3)) {
+        final RuntimeException failure;
+        final boolean interrupted;
+        try {
+          failure = assertThrows(RuntimeException.class, () -> TemporalReaderFixture.run(chain, context,
+              "declare variable $item external; sdb:item-history($item)"));
+        } finally {
+          interrupted = Thread.interrupted();
+        }
+        assertInstanceOf(InterruptedException.class, failure.getCause());
+        assertTrue(interrupted, "the caller still sees that it was interrupted");
+        readers.assertUnchanged("an interrupted history");
       }
     }
   }
