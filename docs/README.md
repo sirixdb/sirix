@@ -56,6 +56,7 @@ reports help readers understand and use those contracts.
 | [HOT_INDEX_SPECIFICATION.md](HOT_INDEX_SPECIFICATION.md) | Spec | The HOT index as the code stands, and which of the older HOT documents are stale. |
 | [PROJECTION_INDEXES.md](PROJECTION_INDEXES.md) | Guide | The user-facing feature: what a columnar projection index is, how to create one in JSONiq, and which analytical queries it accelerates. Start here. |
 | [TEMPORAL_AGGREGATE_INDEX.md](TEMPORAL_AGGREGATE_INDEX.md) | Guide | Declaring and maintaining versioned grouped point aggregates over a covering projection, with admission and fallback rules. |
+| [TEMPORAL_AGGREGATE_BYTES.md](TEMPORAL_AGGREGATE_BYTES.md) | Report | Stored bytes, chunk reads and allocations of the temporal aggregate structure, counted lane by lane. |
 | [PROJECTION_INDEX_INCREMENTAL_MAINTENANCE.md](PROJECTION_INDEX_INCREMENTAL_MAINTENANCE.md) | Reference | Normative contract for the V0 storage format: exact record lookup, document-order routing, and local update/delete/insert/move maintenance. |
 | [SEGMENT_PROJECTION_INDEXES.md](SEGMENT_PROJECTION_INDEXES.md) | Reference | Specification of the projection storage format, dictionaries, sorted views, read structures, query routes and I/O layer, with the 2026 ClickBench/JSONBench campaign record, its measured results and open questions. |
 | [INDEX_ROUTED_ROW_SOURCE.md](INDEX_ROUTED_ROW_SOURCE.md) | Reference | Admission and fallback contract for index-selected projection rows, grouped computed lets and column-side joins. |

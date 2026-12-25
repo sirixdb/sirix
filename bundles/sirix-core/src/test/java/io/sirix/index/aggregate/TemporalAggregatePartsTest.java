@@ -6,7 +6,6 @@ import org.junit.jupiter.api.Test;
 
 import java.math.BigInteger;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -33,9 +32,7 @@ final class TemporalAggregatePartsTest {
     @Override
     public byte[] read(final long part, final int chunk) {
       reads++;
-      final byte[] bytes = Objects.requireNonNull(parts.get(part));
-      final int from = chunk * TemporalAggregateParts.CHUNK_BYTES;
-      return Arrays.copyOfRange(bytes, from, Math.min(bytes.length, from + TemporalAggregateParts.CHUNK_BYTES));
+      return TemporalAggregateParts.chunk(Objects.requireNonNull(parts.get(part)), chunk);
     }
   }
 

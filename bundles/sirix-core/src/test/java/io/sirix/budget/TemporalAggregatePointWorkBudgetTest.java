@@ -1,0 +1,171 @@
+package io.sirix.budget;
+
+import com.sun.management.ThreadMXBean;
+import io.sirix.index.aggregate.AggregateSummary;
+import io.sirix.index.aggregate.TemporalAggregateParts;
+import io.sirix.index.aggregate.TemporalAggregateSpec;
+import io.sirix.spec.Verifies;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
+
+import java.lang.management.ManagementFactory;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.SplittableRandom;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Work of aggregate point reads over fixed parts: chunks read, bytes allocated and bytes stored.
+ *
+ * <p>
+ * The limits are the counts of the replaced eight-byte form (format 5) for the same histories, so
+ * the narrow form can never cost a read more than that form did.
+ */
+@Isolated
+final class TemporalAggregatePointWorkBudgetTest {
+  private static final long DAY = 1L << 27;
+  private static final int EXTREMA = TemporalAggregateSpec.MIN | TemporalAggregateSpec.MAX;
+
+  /** Work of one series of reads. */
+  record Work(long bytes, long chunks, long allocated, long answers) {
+  }
+
+  /** Many small groups with extrema over whole days: one checkpoint and four corrections each. */
+  @Test
+  @Verifies("FMT-605")
+  void smallGroupsOverWholeDays() {
+    assertWithin(new Work(786_208, 24_667, 26_379_792, 8_886_194_823_843_967_427L), smallGroups());
+  }
+
+  static Work smallGroups() {
+    final TemporalAggregateParts parts = parts(new TemporalAggregateSpec.Lane(1, -1, EXTREMA));
+    final Series series = new Series(parts);
+    for (int group = 0; group < 200; group++) {
+      final SplittableRandom random = new SplittableRandom(group);
+      final List<long[]> rows = new ArrayList<>();
+      final TemporalAggregateParts.Builder checkpoint = parts.builder();
+      for (int row = 0; row < 12; row++) {
+        final long from = 19_723 + random.nextInt(4) * 90L;
+        rows.add(new long[] {from * DAY, (from + 30 + random.nextInt(4) * 60L) * DAY, 500 + random.nextInt(9_500)});
+        checkpoint.add(rows.getLast()[0], rows.getLast()[1], new long[] {rows.getLast()[2]}, 1, 1);
+      }
+      series.part(checkpoint.encode(true));
+      for (int commit = 0; commit < 4; commit++) {
+        final TemporalAggregateParts.Builder correction = parts.builder();
+        for (int change = 0; change < 2; change++) {
+          final long[] row = rows.get(random.nextInt(rows.size()));
+          correction.add(row[0], row[1], new long[] {row[2]}, 1, -1);
+          row[2] = 500 + random.nextInt(9_500);
+          correction.add(row[0], row[1], new long[] {row[2]}, 1, 1);
+        }
+        series.part(correction.encode(false));
+      }
+      series.read(random, 19_700 * DAY, 20_100 * DAY, 20);
+    }
+    return series.work();
+  }
+
+  /** Large groups with sums and extrema whose intervals start and end at any second. */
+  @Test
+  @Verifies("FMT-605")
+  void largeGroupsOverTimesOfDay() {
+    assertWithin(new Work(8_245_264, 75_019, 156_691_624, -8_046_963_647_172_960_758L), largeGroups());
+  }
+
+  static Work largeGroups() {
+    final TemporalAggregateParts parts =
+        parts(new TemporalAggregateSpec.Lane(1), new TemporalAggregateSpec.Lane(2, -1, TemporalAggregateSpec.SUM));
+    final Series series = new Series(parts);
+    for (int group = 0; group < 6; group++) {
+      final SplittableRandom random = new SplittableRandom(1000 + group);
+      final TemporalAggregateParts.Builder checkpoint = parts.builder();
+      for (int row = 0; row < 600; row++) {
+        change(checkpoint, random);
+      }
+      series.part(checkpoint.encode(true));
+      for (int commit = 0; commit < 5; commit++) {
+        final TemporalAggregateParts.Builder correction = parts.builder();
+        for (int change = 0; change < 1 + 30 * commit; change++) {
+          change(correction, random);
+        }
+        series.part(correction.encode(false));
+      }
+      series.read(random, 17_900 * DAY, 21_000 * DAY, 300);
+    }
+    return series.work();
+  }
+
+  private static void change(final TemporalAggregateParts.Builder builder, final SplittableRandom random) {
+    final long from = (18_000 + random.nextLong(2_900)) * DAY + random.nextLong(86_400) * 1_000;
+    final long to = from + (1 + random.nextLong(400)) * DAY;
+    builder.add(from, to, new long[] {100 + random.nextInt(500_000), random.nextInt(1_000) * 17L},
+        random.nextInt(10) == 0
+            ? 2
+            : 3,
+        1);
+  }
+
+  private static TemporalAggregateParts parts(final TemporalAggregateSpec.Lane... lanes) {
+    return new TemporalAggregateParts(new TemporalAggregateSpec(0, List.of(0), List.of(lanes)), 49);
+  }
+
+  private static void assertWithin(final Work limit, final Work actual) {
+    assertEquals(limit.answers(), actual.answers(), "The answers do not depend on the stored form");
+    assertTrue(actual.chunks() <= limit.chunks(), "Chunks read: " + actual + " against " + limit);
+    assertTrue(actual.allocated() <= limit.allocated(), "Bytes allocated: " + actual + " against " + limit);
+    assertTrue(actual.bytes() <= limit.bytes(), "Bytes stored: " + actual + " against " + limit);
+  }
+
+  /** The parts of one group after the other, with a reader for all of them. */
+  private static final class Series {
+    private static final ThreadMXBean THREADS = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+    private final List<byte[]> stored = new ArrayList<>();
+    private final TemporalAggregateParts.PointReader reader;
+    private int firstOfGroup;
+    private long bytes;
+    private long chunks;
+    private long allocated;
+    private long answers;
+
+    private Series(final TemporalAggregateParts parts) {
+      reader = parts.reader((part, chunk) -> {
+        chunks++;
+        return TemporalAggregateParts.chunk(stored.get((int) part), chunk);
+      });
+    }
+
+    private void part(final byte[] part) {
+      stored.add(part);
+      bytes += part.length;
+    }
+
+    /** Reads the group whose parts were added since the last call. */
+    private void read(final SplittableRandom random, final long first, final long last, final int points) {
+      final long[] ids = new long[stored.size() - firstOfGroup];
+      for (int at = 0; at < ids.length; at++) {
+        ids[at] = firstOfGroup + at;
+      }
+      firstOfGroup = stored.size();
+      reader.point(ids, first);
+      for (int at = 0; at < points; at++) {
+        final long point = random.nextLong(first, last);
+        final long before = THREADS.getCurrentThreadAllocatedBytes();
+        final AggregateSummary answer = reader.point(ids, point);
+        allocated += THREADS.getCurrentThreadAllocatedBytes() - before;
+        answers = 31 * answers + answer.count();
+        for (int lane = 0; lane < answer.lanes(); lane++) {
+          answers = 31 * answers + answer.present(lane);
+          answers = 31 * answers + answer.min(lane);
+          answers = 31 * answers + answer.max(lane);
+          answers = 31 * answers + answer.sum(lane).longValue();
+        }
+      }
+    }
+
+    private Work work() {
+      return new Work(bytes, chunks, allocated, answers);
+    }
+  }
+}

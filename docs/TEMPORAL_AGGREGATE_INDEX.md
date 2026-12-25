@@ -73,6 +73,15 @@ frequency prefix; checkpoints and larger deltas use the time tree. Equal frequen
 an indexed part share their encoded bytes. The format uses 2,048-byte HOT chunks; indexed point
 reads load only the chunks reached by binary search and the compressed tree path.
 
+Every number of a part is stored as the difference to the smallest one of its column, in just enough
+bits ([FMT-601](../spec/FMT-disk-format.md#fmt-601--aggregate-parts-in-narrow-columns)). A point
+read decodes the single fields it needs in the chunk; it never unpacks a column. These reads touch
+few numbers that lie far apart (a binary search, a tree path), so they use the scalar decoder. A part
+never changes after it is written. A later change that needs more bits is stored in a new part with
+wider columns, so no value is ever cut
+([limits](../spec/FMT-disk-format.md#fmt-604--aggregate-part-chunks-limits-and-refusals)).
+[TEMPORAL_AGGREGATE_BYTES.md](TEMPORAL_AGGREGATE_BYTES.md) holds the counted sizes.
+
 `TemporalAggregateDomain` uses a 27-bit millisecond-of-day radix under the UTC epoch day, keeping
 day boundaries aligned without losing arbitrary millisecond precision. Its admitted instant range
 matches `IntervalDomain`. Fixed coordinates allow new endpoints without changing the canonical
@@ -119,9 +128,10 @@ mapping at its end. The batch reads a fixed published high watermark; catalogue 
 batch so declaring revisions have a snapshot.
 Intermediate revisions use the query-time tail combining described below.
 
-Maintainer catch-up appends immutable signed delta parts. Group heads also record checkpoint and
-delta byte counts. Groups with more than sixteen parts or delta bytes above half the checkpoint
-become fold candidates. A separate derived commit folds candidates when idle; sustained publication
+Maintainer catch-up appends immutable signed delta parts. Group heads also record the
+weight of the checkpoint and of the deltas: the count of numbers in them, whatever their widths. Groups
+with more than sixteen parts or a delta weight above half that of the checkpoint become fold candidates.
+Tiers follow the weight too, so the width of a column never changes how often parts are merged. A separate derived commit folds candidates when idle; sustained publication
 forces a separate fold after 64 revisions, or earlier to leave room for batch replay after a crash, within
 the existing 91-part representation. Maintainer catch-up never folds old parts. A fold reads only
 its candidate groups and atomically republishes the mapping for the same source revision. Signed
@@ -293,6 +303,8 @@ own the switches that omit these declarations.
 
 ## Verification
 
+The FMT-601 to FMT-605 conformance tests pin the bytes of parts, heads and keys, read every column
+width, refuse damaged bytes, and compare random histories with a plain model.
 `TemporalAggregatePartsTest` compares randomized signed parts and checkpoint folds with an independent scan oracle, checks
 both interval boundaries and deletion of extrema, and preserves prior snapshots.
 `TemporalAggregateIndexTest` exercises a non-SH1 resource, persistent historical roots, updates,

@@ -5,14 +5,15 @@ import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 import java.io.ByteArrayOutputStream;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongArrays;
 import it.unimi.dsi.fastutil.longs.Long2LongRBTreeMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectRBTreeMap;
+import io.sirix.index.aggregate.TemporalAggregatePacking.Output;
+import io.sirix.page.pax.HeapBits;
+import io.sirix.page.pax.HeapBits.Appender;
 import org.jspecify.annotations.Nullable;
 
 import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
-import java.lang.invoke.MethodHandles;
-import java.lang.invoke.VarHandle;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -21,59 +22,89 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
-/** Immutable group parts: endpoint prefix sums and compact, signed extrema-frequency vectors. */
+import static io.sirix.index.aggregate.TemporalAggregatePacking.bits;
+import static io.sirix.index.aggregate.TemporalAggregatePacking.octetAt;
+import static io.sirix.index.aggregate.TemporalAggregatePacking.signedSize;
+import static io.sirix.index.aggregate.TemporalAggregatePacking.unsignedAt;
+import static io.sirix.index.aggregate.TemporalAggregatePacking.unsignedSize;
+
+/**
+ * Immutable group parts: endpoint prefix sums and compact, signed extrema-frequency vectors.
+ *
+ * <p>
+ * FMT-601 and FMT-604 own the stored bytes. Every number is a base and a difference of just enough
+ * bits, and every read decodes the one field it needs where it lies.
+ */
 public final class TemporalAggregateParts {
   public static final int CHUNK_BYTES = 2048;
   public static final int FAN_IN = 16;
   public static final int MAX_TIERS = 6;
   public static final int MAX_PARTS = 1 + (FAN_IN - 1) * MAX_TIERS;
-  private static final VarHandle LONG_BE = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.BIG_ENDIAN);
-  private static final VarHandle INT_BE = MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.BIG_ENDIAN);
-  private static final int MAGIC = 0x54415031;
-  private static final int DELTA_MAGIC = 0x54414431;
+  /** Neighbouring chunks share eight bytes, so a field of up to 64 bits never needs both. */
+  private static final int CHUNK_STRIDE = CHUNK_BYTES - Long.BYTES;
+  private static final long STRIDE_BITS = (long) CHUNK_STRIDE << 3;
+  /**
+   * Largest shift and widest column of coordinates and identities, for a domain of 2^62 (FMT-604).
+   */
+  private static final int MAX_SHIFT = 62;
+  private static final int COORDINATE_BITS = 63;
+  private static final byte[] NO_BYTES = {};
+  private static final long[] NO_VALUES = {};
+  private static final int TREE = 1;
+  private static final int CANDIDATES = 2;
   public static final int MAX_RAW_CHANGES = 64;
-  private static final int HEADER_BYTES = 32;
   private static final int CANDIDATE_LIMIT = 32;
 
   @FunctionalInterface
   public interface Store {
-    byte[] read(long part, int chunk);
+    /** The bytes of one chunk, or null if it is not stored; a reader refuses the part then. */
+    byte @Nullable [] read(long part, int chunk);
   }
 
-  private final TemporalAggregateSpec spec;
+  /** Number of chunks that hold a part of this length. */
+  public static int chunkCount(final int length) {
+    return Math.max(1, (int) (((long) length - Long.BYTES + CHUNK_STRIDE - 1) / CHUNK_STRIDE));
+  }
+
+  /** The bytes of one chunk of an encoded part. */
+  public static byte[] chunk(final byte[] part, final int chunk) {
+    final int start = Math.multiplyExact(chunk, CHUNK_STRIDE);
+    return Arrays.copyOfRange(part, start, (int) Math.min(part.length, (long) start + CHUNK_BYTES));
+  }
+
   private final int height;
   private final int lanes;
-  private final int sumsBytes;
-  private final int nodeBytes;
-  private final int[] frequencyOffsets;
+  /** Whether a lane keeps extrema. */
+  private final boolean[] extrema;
+  /** Whether a lane keeps a sum. */
+  private final boolean[] summed;
+  private final int extremaLanes;
+  /** Totals of all lanes at one endpoint: one for each lane, and two more for its sum. */
+  private final int totalsPerEndpoint;
 
   public TemporalAggregateParts(final TemporalAggregateSpec spec, final int height) {
-    this.spec = Objects.requireNonNull(spec);
+    Objects.requireNonNull(spec);
     if (height < 2 || height > 62) {
       throw new IllegalArgumentException("Invalid aggregate domain height");
     }
     this.height = height;
     lanes = spec.lanes().size();
-    int sums = Long.BYTES;
-    int node = 16;
-    frequencyOffsets = new int[lanes];
-    Arrays.fill(frequencyOffsets, -1);
+    extrema = new boolean[lanes];
+    summed = new boolean[lanes];
+    int withExtrema = 0;
+    int totals = lanes;
     for (int lane = 0; lane < lanes; lane++) {
-      sums += Long.BYTES;
-      if (hasSum(lane)) {
-        sums += 2 * Long.BYTES;
+      extrema[lane] = spec.lanes().get(lane).hasExtrema();
+      if (extrema[lane]) {
+        withExtrema++;
       }
-      if (spec.lanes().get(lane).hasExtrema()) {
-        frequencyOffsets[lane] = node;
-        node += 16;
+      summed[lane] = (spec.lanes().get(lane).operations() & TemporalAggregateSpec.SUM) != 0;
+      if (summed[lane]) {
+        totals += 2;
       }
     }
-    sumsBytes = sums;
-    nodeBytes = node;
-  }
-
-  private boolean hasSum(final int lane) {
-    return (spec.lanes().get(lane).operations() & TemporalAggregateSpec.SUM) != 0;
+    extremaLanes = withExtrema;
+    totalsPerEndpoint = totals;
   }
 
   /** Signed prefix arithmetic; only a final checkpoint or query result needs nonnegative counts. */
@@ -88,7 +119,7 @@ public final class TemporalAggregateParts {
         }
         final int offset = 1 + 3 * lane;
         data[offset] = Math.addExact(data[offset], sign);
-        if (hasSum(lane)) {
+        if (summed[lane]) {
           final long value = values[lane];
           addWide(offset + 1, sign > 0
               ? value
@@ -151,17 +182,6 @@ public final class TemporalAggregateParts {
         }
       }
     }
-
-    private void write(final ByteBuffer buffer) {
-      buffer.putLong(data[0]);
-      for (int lane = 0; lane < lanes; lane++) {
-        final int offset = 1 + 3 * lane;
-        buffer.putLong(data[offset]);
-        if (hasSum(lane)) {
-          buffer.putLong(data[offset + 1]).putLong(data[offset + 2]);
-        }
-      }
-    }
   }
 
   private static final class Node {
@@ -208,7 +228,7 @@ public final class TemporalAggregateParts {
       endpoint(from).row(values, mask, sign);
       endpoint(to).row(values, mask, -sign);
       for (int lane = 0; lane < lanes; lane++) {
-        if (frequencyOffsets[lane] >= 0 && (mask & (1L << lane)) != 0) {
+        if (extrema[lane] && (mask & (1L << lane)) != 0) {
           frequency(new SignedInterval(lane, from, to, values[lane]), sign);
         }
       }
@@ -327,8 +347,8 @@ public final class TemporalAggregateParts {
         final long length = unsigned(in);
         final long value = signed(in);
         final long count = signed(in);
-        if (frequencyOffsets[lane] < 0 || from < 0 || length <= 0 || from >= (1L << height)
-            || length > (1L << height) - from || count == 0) {
+        // An interval that starts at or after the end of the domain leaves no positive length.
+        if (!extrema[lane] || from < 0 || length <= 0 || length > (1L << height) - from || count == 0) {
           throw new IllegalStateException("Invalid temporal summary multiplicity");
         }
         frequency(new SignedInterval(lane, from, from + length, value), count);
@@ -367,7 +387,7 @@ public final class TemporalAggregateParts {
     for (int lane = 0; lane < lanes; lane++) {
       final int offset = 1 + 3 * lane;
       signed(out, sums.data[offset]);
-      if (hasSum(lane)) {
+      if (summed[lane]) {
         signed(out, sums.data[offset + 1]);
         signed(out, sums.data[offset + 2]);
       }
@@ -380,7 +400,7 @@ public final class TemporalAggregateParts {
     for (int lane = 0; lane < lanes; lane++) {
       final int offset = 1 + 3 * lane;
       sums.data[offset] = signed(in);
-      if (hasSum(lane)) {
+      if (summed[lane]) {
         sums.data[offset + 1] = signed(in);
         sums.data[offset + 2] = signed(in);
       }
@@ -440,6 +460,18 @@ public final class TemporalAggregateParts {
     private long endpointsWritten;
     private long summaryNodesRead;
     private long summaryNodesWritten;
+    private long weight;
+    /** The part merged last. A tier merge reads up to sixteen parts through it. */
+    private @Nullable Part merged;
+
+    /**
+     * Numbers that make up the content of the part encoded last: every coordinate, total, identity,
+     * link, vector reference, value and frequency counts as one, a 128-bit sum as two. The weight does
+     * not depend on the widths, so narrower columns do not make parts merge more or less often.
+     */
+    public long weight() {
+      return weight;
+    }
 
     public long endpointsRead() {
       return endpointsRead;
@@ -447,6 +479,13 @@ public final class TemporalAggregateParts {
 
     public long endpointsWritten() {
       return endpointsWritten;
+    }
+
+    /** How often the merged parts looked up a chunk because a field was not in the current one. */
+    long chunkTurns() {
+      return merged == null
+          ? 0
+          : merged.turns;
     }
 
     public long summaryNodesRead() {
@@ -464,11 +503,11 @@ public final class TemporalAggregateParts {
       }
       endpoint(from).row(values, mask, sign);
       endpoint(to).row(values, mask, -sign);
-      boolean extrema = false;
+      boolean candidate = false;
       for (int lane = 0; lane < lanes; lane++) {
-        extrema |= frequencyOffsets[lane] >= 0 && (mask & (1L << lane)) != 0;
+        candidate |= extrema[lane] && (mask & (1L << lane)) != 0;
       }
-      if (!extrema) {
+      if (!candidate) {
         return;
       }
       if (raw != null && raw.size() < MAX_RAW_CHANGES) {
@@ -490,7 +529,7 @@ public final class TemporalAggregateParts {
 
     private void frequencies(final long from, final long to, final long[] values, final long mask, final int sign) {
       for (int lane = 0; lane < lanes; lane++) {
-        if (frequencyOffsets[lane] >= 0 && (mask & (1L << lane)) != 0) {
+        if (extrema[lane] && (mask & (1L << lane)) != 0) {
           frequencyInterval(from, to, lane, values[lane], sign);
         }
       }
@@ -544,46 +583,82 @@ public final class TemporalAggregateParts {
     }
 
     public void merge(final Store store, final long partId) {
-      final Part part = new Part(store, partId);
+      Part part = merged;
+      if (part == null) {
+        part = new Part();
+        merged = part;
+      }
+      try {
+        part.open(store, partId);
+        mergeOpened(part);
+      } finally {
+        // The part stays for the next merge, but not the bytes it read.
+        part.release();
+      }
+    }
+
+    private void mergeOpened(final Part part) {
       materializeRaw();
-      Sums previous = new Sums();
+      // Prefixes become differences again. The first row has no predecessor to subtract or allocate.
+      Sums previous = null;
+      Sums current = new Sums();
       endpointsRead += part.endpointCount;
-      for (int i = 0; i < part.endpointCount; i++) {
-        final Sums current = part.sums(i);
-        final Sums difference = current.copy();
-        difference.add(previous, true);
-        endpoint(part.point(i)).add(difference, false);
+      long before = -1;
+      for (int row = 0; row < part.endpointCount; row++) {
+        final long coordinate = part.coordinate(row);
+        if (coordinate <= before || coordinate > (1L << height)) {
+          throw new IllegalStateException("Temporal aggregate endpoints do not ascend within the domain");
+        }
+        before = coordinate;
+        Arrays.fill(current.data, 0);
+        part.addSums(row, current);
+        final Sums target = endpoint(coordinate);
+        target.add(current, false);
+        final Sums spare;
+        if (previous == null) {
+          spare = part.endpointCount == 1
+              ? current
+              : new Sums();
+        } else {
+          target.add(previous, true);
+          spare = previous;
+        }
         previous = current;
+        current = spare;
       }
       if (part.raw) {
-        for (int lane = 0; lane < lanes; lane++) {
-          if (frequencyOffsets[lane] < 0) {
-            continue;
-          }
-          final RawVector vector = part.rawVector(lane);
-          summaryNodesRead += vector.size;
-          for (int at = 0; at < vector.size; at++) {
-            final int offset = vector.start + 32 * at;
-            final long from = part.longAt(offset);
-            final long to = part.longAt(offset + 8);
-            final long value = part.longAt(offset + 16);
-            final long sign = part.longAt(offset + 24);
-            validateInterval(from, to, sign);
-            frequencyInterval(from, to, lane, value, sign);
-          }
-        }
-        return;
+        mergeCandidates(part);
+      } else {
+        mergeNodes(part);
       }
+    }
+
+    private void mergeCandidates(final Part part) {
+      for (int lane = 0; lane < lanes; lane++) {
+        if (!extrema[lane]) {
+          continue;
+        }
+        final int size = part.columns[lane].candidates;
+        summaryNodesRead += size;
+        for (int at = 0; at < size; at++) {
+          part.candidate(part.columns[lane], at);
+          frequencyInterval(part.coordinate(part.candidateFrom), part.coordinate(part.candidateTo), lane,
+              part.candidateValue, part.candidateSign);
+        }
+      }
+    }
+
+    private void mergeNodes(final Part part) {
       summaryNodesRead += part.nodeCount;
-      for (int index = 0; index < part.nodeCount; index++) {
-        final int offset = part.nodeOffset(index);
-        final long id = part.longAt(offset);
+      for (int row = 0; row < part.nodeCount; row++) {
+        final long node = part.nodeStart(row);
+        final long id = part.identity(node);
         Node target = null;
         for (int lane = 0; lane < lanes; lane++) {
-          if (frequencyOffsets[lane] < 0) {
+          if (!extrema[lane]) {
             continue;
           }
-          final Vector vector = part.vector(index, lane);
+          final Vector vector = part.vector(node, lane);
           if (vector == null) {
             continue;
           }
@@ -614,7 +689,7 @@ public final class TemporalAggregateParts {
         // bounded raw multiset without expanding it into canonical time nodes.
         for (final IntervalChange change : raw) {
           for (int lane = 0; lane < lanes; lane++) {
-            if (frequencyOffsets[lane] < 0 || (change.mask & (1L << lane)) == 0) {
+            if (!extrema[lane]) {
               continue;
             }
             long count = 0;
@@ -639,9 +714,27 @@ public final class TemporalAggregateParts {
       return true;
     }
 
+    /**
+     * The bytes of FMT-601. Totals, nodes and vectors are laid out in full before the first byte is
+     * written.
+     */
     public byte[] encode(final boolean checkpoint) {
-      final List<Long> points = new ArrayList<>(endpoints.size());
-      final List<Sums> prefixes = new ArrayList<>(endpoints.size());
+      final Totals totals = totals(checkpoint);
+      endpointsWritten += totals.size;
+      if (!checkpoint && raw != null && !raw.isEmpty()) {
+        return encodeCandidates(totals, raw);
+      }
+      materializeRaw();
+      return encodeTree(totals, checkpoint);
+    }
+
+    /** Prefix sums at every endpoint that changes them or ends a candidate of a small delta. */
+    private Totals totals(final boolean checkpoint) {
+      final long[] ends = checkpoint || raw == null
+          ? NO_VALUES
+          : ends(raw);
+      int next = 0;
+      final Totals totals = new Totals(endpoints.size());
       final Sums accumulated = new Sums();
       long[] previous = new long[accumulated.data.length];
       for (final var entry : endpoints.long2ObjectEntrySet()) {
@@ -649,18 +742,34 @@ public final class TemporalAggregateParts {
         if (checkpoint) {
           accumulated.validate();
         }
-        if (!Arrays.equals(previous, accumulated.data)) {
-          points.add(entry.getLongKey());
+        final long coordinate = entry.getLongKey();
+        if (next < ends.length && ends[next] == coordinate || !Arrays.equals(previous, accumulated.data)) {
           final Sums prefix = accumulated.copy();
-          prefixes.add(prefix);
+          totals.add(coordinate, prefix);
           previous = prefix.data;
         }
+        while (next < ends.length && ends[next] <= coordinate) {
+          next++;
+        }
       }
-      endpointsWritten += points.size();
-      if (!checkpoint && raw != null && !raw.isEmpty()) {
-        return encodeRaw(points, prefixes);
+      totals.settle();
+      return totals;
+    }
+
+    /** The ends of all candidates in ascending order, the order in which the endpoints are visited. */
+    private static long[] ends(final List<IntervalChange> candidates) {
+      final long[] ends = new long[2 * candidates.size()];
+      int at = 0;
+      for (final IntervalChange candidate : candidates) {
+        ends[at++] = candidate.from;
+        ends[at++] = candidate.to;
       }
-      materializeRaw();
+      Arrays.sort(ends);
+      return ends;
+    }
+
+    /** Nodes with values, and the nodes above two halves that both have some, by ascending identity. */
+    private List<Node> compactTree() {
       final long[] existing = nodes.keySet().toLongArray();
       for (final long id : existing) {
         if (!nodes.get(id).hasValues()) {
@@ -694,128 +803,498 @@ public final class TemporalAggregateParts {
                 : node.right;
       }
       final List<Node> compact = new ArrayList<>(nodes.size());
-      final Long2IntOpenHashMap positions = new Long2IntOpenHashMap(nodes.size());
-      positions.defaultReturnValue(-1);
       for (final Node node : nodes.values()) {
         if (node.head == node.id) {
-          positions.put(node.id, compact.size());
           compact.add(node);
         }
       }
       summaryNodesWritten += compact.size();
-      final int nodeStart = Math.addExact(HEADER_BYTES, Math.multiplyExact(points.size(), Long.BYTES + sumsBytes));
-      final int valuesStart = Math.addExact(nodeStart, Math.multiplyExact(compact.size(), nodeBytes));
-      int length = valuesStart;
-      final Map<FrequencyValues, Integer> unique = new HashMap<>();
-      final FrequencyValues[][] vectors = new FrequencyValues[compact.size()][lanes];
-      for (int index = 0; index < compact.size(); index++) {
-        for (int lane = 0; lane < lanes; lane++) {
-          final Long2LongRBTreeMap values = compact.get(index).frequencies[lane];
-          if (values == null || values.isEmpty()) {
-            continue;
-          }
-          final long[] encoded = new long[Math.multiplyExact(values.size(), 2)];
-          int at = 0;
-          long count = 0;
-          for (final var entry : values.long2LongEntrySet()) {
-            if (checkpoint && entry.getLongValue() < 0) {
-              throw new IllegalStateException("Negative checkpoint value frequency");
-            }
-            count = Math.addExact(count, entry.getLongValue());
-            encoded[at++] = entry.getLongKey();
-            encoded[at++] = count;
-          }
-          final FrequencyValues vector = new FrequencyValues(encoded);
-          vectors[index][lane] = vector;
-          if (!unique.containsKey(vector)) {
-            unique.put(vector, length);
-            length = Math.addExact(length, Math.multiplyExact(encoded.length, Long.BYTES));
-          }
-        }
-      }
-      final ByteBuffer buffer = ByteBuffer.allocate(length);
-      final Node root = nodes.get(1);
-      buffer.putInt(MAGIC)
-            .putInt(height)
-            .putLong(length)
-            .putInt(points.size())
-            .putInt(compact.size())
-            .putInt(root == null
-                ? -1
-                : positions.get(root.head))
-            .putInt(lanes);
-      for (final long point : points) {
-        buffer.putLong(point);
-      }
-      for (final Sums prefix : prefixes) {
-        prefix.write(buffer);
-      }
-      for (int index = 0; index < compact.size(); index++) {
-        final Node node = compact.get(index);
-        buffer.putLong(node.id).putInt(positions.get(node.left)).putInt(positions.get(node.right));
-        for (int lane = 0; lane < lanes; lane++) {
-          if (frequencyOffsets[lane] >= 0) {
-            final FrequencyValues vector = vectors[index][lane];
-            buffer.putLong(vector == null
-                ? 0
-                : unique.get(vector))
-                  .putLong(vector == null
-                      ? 0
-                      : vector.values.length / 2);
-          }
-        }
-      }
-      for (final var entry : unique.entrySet()) {
-        buffer.position(entry.getValue());
-        for (final long value : entry.getKey().values) {
-          buffer.putLong(value);
-        }
-      }
-      return buffer.array();
+      return compact;
     }
 
-    private byte[] encodeRaw(final List<Long> points, final List<Sums> prefixes) {
-      final List<IntervalChange> changes = Objects.requireNonNull(raw);
-      final int directory = Math.addExact(HEADER_BYTES, Math.multiplyExact(points.size(), Long.BYTES + sumsBytes));
-      int length = directory + nodeBytes - 16;
-      final int[] counts = new int[lanes];
-      for (int lane = 0; lane < lanes; lane++) {
-        if (frequencyOffsets[lane] >= 0) {
-          for (final IntervalChange change : changes) {
-            if ((change.mask & (1L << lane)) != 0) {
-              counts[lane]++;
-            }
+    private byte[] encodeTree(final Totals totals, final boolean checkpoint) {
+      final List<Node> compact = compactTree();
+      if (compact.isEmpty()) {
+        weight = totals.weight();
+        final Output out = header(TREE, totals, 1, totals.bits()).unsigned(0);
+        totals.describe(out);
+        final Appender packed = out.packed();
+        totals.write(packed);
+        packed.finish();
+        return out.bytes();
+      }
+      final TreeVectors vectors = new TreeVectors(compact.size());
+      final Long2IntOpenHashMap links = new Long2IntOpenHashMap(compact.size());
+      final Range identities = new Range();
+      for (int row = 0; row < compact.size(); row++) {
+        final Node node = compact.get(row);
+        links.put(node.id, row + 1);
+        identities.include(node.id);
+        for (int lane = 0; lane < lanes; lane++) {
+          final Long2LongRBTreeMap values = node.frequencies[lane];
+          if (values != null && !values.isEmpty()) {
+            vectors.add(row, lane, values, checkpoint);
           }
-          summaryNodesWritten += counts[lane];
-          length = Math.addExact(length, Math.multiplyExact(counts[lane], 32));
         }
       }
-      final ByteBuffer bytes = ByteBuffer.allocate(length);
-      bytes.putInt(DELTA_MAGIC).putInt(height).putLong(length).putInt(points.size()).putInt(0).putInt(-1).putInt(lanes);
-      for (final long point : points) {
-        bytes.putLong(point);
+      vectors.place();
+      weight = totals.weight() + (long) compact.size() * (2 + 2L * extremaLanes) + 2 * vectors.entryCount;
+      final int linkWidth = bits(compact.size());
+      final int identityWidth = identities.width();
+      final long rowBits = identityWidth + 2L * linkWidth + vectors.rowBits();
+      final int own = unsignedSize(compact.size()) + unsignedSize(vectors.bits) + 1 + unsignedSize(identities.base())
+          + vectors.descriptorBytes();
+      final Output out =
+          header(TREE, totals, own, totals.bits() + compact.size() * rowBits + vectors.bits).unsigned(compact.size())
+                                                                                            .unsigned(vectors.bits);
+      totals.describe(out);
+      out.octet(identityWidth).unsigned(identities.base());
+      vectors.describe(out);
+      final Appender packed = out.packed();
+      totals.write(packed);
+      for (int row = 0; row < compact.size(); row++) {
+        final Node node = compact.get(row);
+        // No stored node has the identity 0, so a missing child gives the link 0.
+        packed.append(node.id - identities.base(), identityWidth)
+              .append(links.get(node.left), linkWidth)
+              .append(links.get(node.right), linkWidth);
+        vectors.writeRow(packed, row);
       }
-      for (final Sums prefix : prefixes) {
-        prefix.write(bytes);
-      }
-      int vectorStart = directory + nodeBytes - 16;
+      vectors.writeEntries(packed);
+      packed.finish();
+      return out.bytes();
+    }
+
+    private byte[] encodeCandidates(final Totals totals, final List<IntervalChange> changes) {
+      final Range[] values = new Range[lanes];
+      final int[] counts = new int[lanes];
+      final int rankWidth = bits(totals.size - 1L);
+      long size = totals.bits();
+      int own = extremaLanes;
+      int candidates = 0;
       for (int lane = 0; lane < lanes; lane++) {
-        if (frequencyOffsets[lane] < 0) {
+        if (!extrema[lane]) {
           continue;
         }
-        bytes.position(directory + frequencyOffsets[lane] - 16);
-        bytes.putLong(vectorStart).putLong(counts[lane]);
-        final int column = lane;
-        changes.sort(Comparator.comparingLong(change -> change.values[column]));
-        bytes.position(vectorStart);
+        final Range range = new Range();
+        int count = 0;
         for (final IntervalChange change : changes) {
           if ((change.mask & (1L << lane)) != 0) {
-            bytes.putLong(change.from).putLong(change.to).putLong(change.values[lane]).putLong(change.sign);
+            count++;
+            range.include(change.values[lane]);
           }
         }
-        vectorStart = bytes.position();
+        values[lane] = range;
+        counts[lane] = count;
+        candidates += count;
+        size += count * (2L * rankWidth + range.width() + 1);
+        if (count != 0) {
+          own += range.descriptorBytes();
+        }
       }
-      return bytes.array();
+      summaryNodesWritten += candidates;
+      weight = totals.weight() + 2L * extremaLanes + 4L * candidates;
+      final Output out = header(CANDIDATES, totals, own, size);
+      for (int lane = 0; lane < lanes; lane++) {
+        if (extrema[lane]) {
+          out.octet(counts[lane]);
+        }
+      }
+      totals.describe(out);
+      for (int lane = 0; lane < lanes; lane++) {
+        if (counts[lane] != 0) {
+          values[lane].describe(out);
+        }
+      }
+      final Appender packed = out.packed();
+      totals.write(packed);
+      for (int lane = 0; lane < lanes; lane++) {
+        if (counts[lane] == 0) {
+          continue;
+        }
+        final int column = lane;
+        changes.sort(Comparator.<IntervalChange>comparingLong(change -> change.values[column])
+                               .thenComparingLong(IntervalChange::from)
+                               .thenComparingLong(IntervalChange::to)
+                               .thenComparing(IntervalChange::sign, Comparator.reverseOrder()));
+        final long base = values[lane].base();
+        final int width = values[lane].width();
+        for (final IntervalChange change : changes) {
+          if ((change.mask & (1L << lane)) != 0) {
+            packed.append(totals.rank(change.from), rankWidth)
+                  .append(totals.rank(change.to), rankWidth)
+                  .append(change.values[lane] - base, width)
+                  .append(change.sign >>> Integer.SIZE - 1, 1);
+          }
+        }
+      }
+      packed.finish();
+      return out.bytes();
+    }
+
+    /**
+     * A slot of the final size with the fields common to both kinds.
+     *
+     * @param own the header and descriptor bytes that only this kind has
+     */
+    private Output header(final int kind, final Totals totals, final int own, final long packedBits) {
+      return new Output(3 + unsignedSize(totals.size) + totals.descriptorBytes() + own, packedBits).octet(kind)
+                                                                                                   .octet(height)
+                                                                                                   .octet(lanes)
+                                                                                                   .unsigned(
+                                                                                                       totals.size);
+    }
+  }
+
+  /** Smallest value and needed width of one column of 64-bit numbers. */
+  private static final class Range {
+    private long smallest = Long.MAX_VALUE;
+    private long largest = Long.MIN_VALUE;
+
+    private void include(final long value) {
+      smallest = Math.min(smallest, value);
+      largest = Math.max(largest, value);
+    }
+
+    /** An empty column, which stores no row, has the base 0 and no width. */
+    private long base() {
+      return smallest > largest
+          ? 0
+          : smallest;
+    }
+
+    private int width() {
+      return smallest > largest
+          ? 0
+          : bits(largest - smallest);
+    }
+
+    private int descriptorBytes() {
+      return 1 + signedSize(base());
+    }
+
+    private void describe(final Output out) {
+      out.octet(width()).signed(base());
+    }
+  }
+
+  /**
+   * The endpoint and sums tables of one part. {@link #settle()} passes over one column after the
+   * other with local variables, so a part of many lanes needs no object for each of its columns.
+   */
+  private final class Totals {
+    private final long[] coordinates;
+    private final Sums[] prefixes;
+    private int size;
+    private long union;
+    private int shift;
+    private int coordinateWidth;
+    private long coordinateBase;
+    private int countWidth;
+    private long countBase;
+    private int rowBits;
+    private int descriptorBytes;
+    /**
+     * For each lane the smallest number of missing values, then the low and the high word of the
+     * smallest sum.
+     */
+    private final long[] bases = new long[3 * lanes];
+    /** For each lane the width of the numbers of missing values, then the width of the sums. */
+    private final byte[] widths = new byte[2 * lanes];
+
+    private Totals(final int capacity) {
+      coordinates = new long[capacity];
+      prefixes = new Sums[capacity];
+    }
+
+    private void add(final long coordinate, final Sums prefix) {
+      coordinates[size] = coordinate;
+      prefixes[size++] = prefix;
+      union |= coordinate;
+    }
+
+    /** The header counts as four numbers. */
+    private long weight() {
+      return 4 + (long) size * (2 + totalsPerEndpoint);
+    }
+
+    private int rank(final long coordinate) {
+      return Arrays.binarySearch(coordinates, 0, size, coordinate);
+    }
+
+    /** Fixes shift, bases and widths after the last endpoint. */
+    private void settle() {
+      if (size == 0) {
+        return;
+      }
+      shift = union == 0
+          ? 0
+          : Long.numberOfTrailingZeros(union);
+      coordinateBase = coordinates[0] >>> shift;
+      coordinateWidth = TemporalAggregatePacking.bits((coordinates[size - 1] >>> shift) - coordinateBase);
+      long smallest = Long.MAX_VALUE;
+      long largest = Long.MIN_VALUE;
+      for (int row = 0; row < size; row++) {
+        final long count = prefixes[row].data[0];
+        smallest = Math.min(smallest, count);
+        largest = Math.max(largest, count);
+      }
+      countBase = smallest;
+      countWidth = TemporalAggregatePacking.bits(largest - smallest);
+      rowBits = coordinateWidth + countWidth;
+      descriptorBytes = 3 + unsignedSize(coordinateBase) + signedSize(countBase);
+      for (int lane = 0; lane < lanes; lane++) {
+        settleMissing(lane);
+        if (summed[lane]) {
+          settleSums(lane);
+        }
+      }
+    }
+
+    private void settleMissing(final int lane) {
+      final int offset = 1 + 3 * lane;
+      long smallest = Long.MAX_VALUE;
+      long largest = Long.MIN_VALUE;
+      for (int row = 0; row < size; row++) {
+        final long[] data = prefixes[row].data;
+        final long missing = Math.subtractExact(data[0], data[offset]);
+        smallest = Math.min(smallest, missing);
+        largest = Math.max(largest, missing);
+      }
+      final int width = TemporalAggregatePacking.bits(largest - smallest);
+      bases[3 * lane] = smallest;
+      widths[2 * lane] = (byte) width;
+      rowBits += width;
+      descriptorBytes += 1 + signedSize(smallest);
+    }
+
+    /** The sums have 128 bits, each a high and a low word. */
+    private void settleSums(final int lane) {
+      final int offset = 2 + 3 * lane;
+      final long[] first = prefixes[0].data;
+      long smallestLow = first[offset];
+      long smallestHigh = first[offset + 1];
+      long largestLow = smallestLow;
+      long largestHigh = smallestHigh;
+      for (int row = 1; row < size; row++) {
+        final long[] data = prefixes[row].data;
+        final long low = data[offset];
+        final long high = data[offset + 1];
+        if (compare(high, low, smallestHigh, smallestLow) < 0) {
+          smallestHigh = high;
+          smallestLow = low;
+        } else if (compare(high, low, largestHigh, largestLow) > 0) {
+          largestHigh = high;
+          largestLow = low;
+        }
+      }
+      final long high = highDifference(largestHigh, largestLow, smallestHigh, smallestLow);
+      final int width = high == 0
+          ? TemporalAggregatePacking.bits(largestLow - smallestLow)
+          : Long.SIZE + TemporalAggregatePacking.bits(high);
+      bases[3 * lane + 1] = smallestLow;
+      bases[3 * lane + 2] = smallestHigh;
+      widths[2 * lane + 1] = (byte) width;
+      rowBits += width;
+      descriptorBytes += 1 + signedSize(smallestLow) + signedSize(describedHigh(smallestHigh, smallestLow));
+    }
+
+    private static int compare(final long leftHigh, final long leftLow, final long rightHigh, final long rightLow) {
+      return leftHigh == rightHigh
+          ? Long.compareUnsigned(leftLow, rightLow)
+          : Long.compare(leftHigh, rightHigh);
+    }
+
+    private static long highDifference(final long high, final long low, final long baseHigh, final long baseLow) {
+      return high - baseHigh - (Long.compareUnsigned(low, baseLow) < 0
+          ? 1
+          : 0);
+    }
+
+    /** The high word of the smallest sum, less what the sign of its low word says already. */
+    private static long describedHigh(final long high, final long low) {
+      return high - (low >> 63);
+    }
+
+    private int descriptorBytes() {
+      return descriptorBytes;
+    }
+
+    private void describe(final Output out) {
+      if (size == 0) {
+        return;
+      }
+      out.octet(shift).octet(coordinateWidth).unsigned(coordinateBase).octet(countWidth).signed(countBase);
+      for (int lane = 0; lane < lanes; lane++) {
+        out.octet(widths[2 * lane]).signed(bases[3 * lane]);
+        if (summed[lane]) {
+          final long low = bases[3 * lane + 1];
+          out.octet(widths[2 * lane + 1] & 0xFF).signed(low).signed(describedHigh(bases[3 * lane + 2], low));
+        }
+      }
+    }
+
+    /** Bits of both tables. */
+    private long bits() {
+      return (long) rowBits * size;
+    }
+
+    private void write(final Appender packed) {
+      for (int row = 0; row < size; row++) {
+        packed.append((coordinates[row] >>> shift) - coordinateBase, coordinateWidth);
+      }
+      for (int row = 0; row < size; row++) {
+        final long[] data = prefixes[row].data;
+        final long count = data[0];
+        packed.append(count - countBase, countWidth);
+        for (int lane = 0; lane < lanes; lane++) {
+          final int offset = 3 * lane;
+          packed.append(count - data[offset + 1] - bases[offset], widths[2 * lane]);
+          if (summed[lane]) {
+            writeSum(packed, data, lane);
+          }
+        }
+      }
+    }
+
+    private void writeSum(final Appender packed, final long[] data, final int lane) {
+      final int offset = 3 * lane + 1;
+      final long low = data[offset + 1];
+      final long baseLow = bases[offset];
+      final int width = widths[2 * lane + 1] & 0xFF;
+      if (width < Long.SIZE + 1) {
+        packed.append(low - baseLow, width);
+      } else {
+        packed.append(low - baseLow, Long.SIZE)
+              .append(highDifference(data[offset + 2], low, bases[offset + 1], baseLow), width - Long.SIZE);
+      }
+    }
+  }
+
+  /** The frequency vectors of a tree part. Equal vectors of one lane share their entries. */
+  private final class TreeVectors {
+    private final FrequencyValues[][] rows;
+    private final Map<FrequencyValues, FrequencyValues> unique = new HashMap<>();
+    /** Distinct vectors in the order of their first use. */
+    private final List<FrequencyValues> distinct = new ArrayList<>();
+    private final Range[] sizes = new Range[lanes];
+    private final Range[] values = new Range[lanes];
+    private final Range[] excess = new Range[lanes];
+    private long bits;
+    private long entryCount;
+
+    private TreeVectors(final int nodeCount) {
+      rows = new FrequencyValues[nodeCount][lanes];
+      for (int lane = 0; lane < lanes; lane++) {
+        if (extrema[lane]) {
+          sizes[lane] = new Range();
+          sizes[lane].include(0);
+          values[lane] = new Range();
+          excess[lane] = new Range();
+        }
+      }
+    }
+
+    private void add(final int row, final int lane, final Long2LongRBTreeMap frequencies, final boolean checkpoint) {
+      final long[] entries = new long[Math.multiplyExact(frequencies.size(), 2)];
+      int at = 0;
+      long count = 0;
+      for (final var entry : frequencies.long2LongEntrySet()) {
+        if (checkpoint && entry.getLongValue() < 0) {
+          throw new IllegalStateException("Negative checkpoint value frequency");
+        }
+        count = Math.addExact(count, entry.getLongValue());
+        entries[at++] = entry.getLongKey();
+        // Values that occur once each count up by one, so only what goes beyond that is stored.
+        entries[at] = count - (at >>> 1) - 1;
+        at++;
+      }
+      final FrequencyValues candidate = new FrequencyValues(lane, entries);
+      final FrequencyValues known = unique.putIfAbsent(candidate, candidate);
+      if (known != null) {
+        rows[row][lane] = known;
+        return;
+      }
+      rows[row][lane] = candidate;
+      distinct.add(candidate);
+      sizes[lane].include(entries.length / 2);
+      entryCount += entries.length / 2;
+      for (int entry = 0; entry < entries.length; entry += 2) {
+        values[lane].include(entries[entry]);
+        excess[lane].include(entries[entry + 1]);
+      }
+    }
+
+    /** Gives every distinct vector its bit offset, now that all widths are known. */
+    private void place() {
+      final int[] widths = new int[lanes];
+      for (int lane = 0; lane < lanes; lane++) {
+        if (extrema[lane]) {
+          widths[lane] = values[lane].width() + excess[lane].width();
+        }
+      }
+      for (final FrequencyValues vector : distinct) {
+        vector.start = bits;
+        bits += (long) widths[vector.lane] * (vector.entries.length / 2);
+      }
+    }
+
+    /** Bits of the vector fields of one node row. */
+    private int rowBits() {
+      int rowBits = 0;
+      for (int lane = 0; lane < lanes; lane++) {
+        if (extrema[lane]) {
+          rowBits += TemporalAggregatePacking.bits(bits) + sizes[lane].width();
+        }
+      }
+      return rowBits;
+    }
+
+    private int descriptorBytes() {
+      int bytes = 0;
+      for (int lane = 0; lane < lanes; lane++) {
+        if (extrema[lane]) {
+          bytes += 1 + values[lane].descriptorBytes() + excess[lane].descriptorBytes();
+        }
+      }
+      return bytes;
+    }
+
+    private void describe(final Output out) {
+      for (int lane = 0; lane < lanes; lane++) {
+        if (extrema[lane]) {
+          out.octet(sizes[lane].width());
+          values[lane].describe(out);
+          excess[lane].describe(out);
+        }
+      }
+    }
+
+    private void writeRow(final Appender packed, final int row) {
+      final int startWidth = TemporalAggregatePacking.bits(bits);
+      for (int lane = 0; lane < lanes; lane++) {
+        if (extrema[lane]) {
+          final FrequencyValues vector = rows[row][lane];
+          if (vector == null) {
+            packed.append(0, startWidth).append(0, sizes[lane].width());
+          } else {
+            packed.append(vector.start, startWidth).append(vector.entries.length / 2, sizes[lane].width());
+          }
+        }
+      }
+    }
+
+    private void writeEntries(final Appender packed) {
+      for (final FrequencyValues vector : distinct) {
+        final long valueBase = values[vector.lane].base();
+        final int valueWidth = values[vector.lane].width();
+        final long excessBase = excess[vector.lane].base();
+        final int excessWidth = excess[vector.lane].width();
+        final long[] entries = vector.entries;
+        for (int entry = 0; entry < entries.length; entry += 2) {
+          packed.append(entries[entry] - valueBase, valueWidth).append(entries[entry + 1] - excessBase, excessWidth);
+        }
+      }
     }
   }
 
@@ -824,22 +1303,18 @@ public final class TemporalAggregateParts {
   private record IntervalChange(long from, long to, long[] values, long mask, int sign) {
   }
 
-  private void validateInterval(final long from, final long to, final long sign) {
-    if (from < 0 || from >= to || to > (1L << height) || (sign != -1 && sign != 1)) {
-      throw new IllegalStateException("Invalid raw temporal aggregate change");
-    }
-  }
-
-  private record RawVector(int start, int size) {
-  }
-
   private static final class FrequencyValues {
-    private final long[] values;
+    private final int lane;
+    /** For each value, ascending, the value and its excess count. */
+    private final long[] entries;
     private final int hash;
+    /** Bit offset of the first entry in the vector table. */
+    private long start;
 
-    private FrequencyValues(final long[] values) {
-      this.values = values;
-      hash = Arrays.hashCode(values);
+    private FrequencyValues(final int lane, final long[] entries) {
+      this.lane = lane;
+      this.entries = entries;
+      hash = Arrays.hashCode(entries);
     }
 
     @Override
@@ -849,153 +1324,457 @@ public final class TemporalAggregateParts {
 
     @Override
     public boolean equals(final Object other) {
-      return other instanceof FrequencyValues vector && Arrays.equals(values, vector.values);
+      return other instanceof FrequencyValues vector && lane == vector.lane && Arrays.equals(entries, vector.entries);
     }
   }
 
+  /** Where the columns of one lane lie in the open part, and how to decode them. */
+  private static final class LaneColumns {
+    // No width exceeds 128. Merging a part of 16 lanes allocates 16 of these objects, so they stay
+    // small.
+    private short missingWidth;
+    private long missingBase;
+    private short sumWidth;
+    private long sumLow;
+    private long sumHigh;
+    /** Distance of the vector reference from the start of a node row. */
+    private int reference;
+    private short sizeWidth;
+    private short valueWidth;
+    private long valueBase;
+    private short excessWidth;
+    private long excessBase;
+    private int candidates;
+    private long candidateStart;
+    /** Values and frequency prefixes of the candidates at one coordinate; reused by every read. */
+    private long[] selected = NO_VALUES;
+  }
+
+  /**
+   * One stored part, read where it lies. The object is reused for the parts of later reads, so a read
+   * allocates neither columns nor headers. All positions are bit offsets from the start of the part.
+   */
   private final class Part {
-    private final Store store;
-    private final long id;
-    private final Int2ObjectOpenHashMap<byte[]> chunks = new Int2ObjectOpenHashMap<>();
-    private final int length;
-    private final int endpointCount;
-    private final int nodeCount;
-    private final int nodeStart;
-    private final int root;
-    private final boolean raw;
+    private @Nullable Store store;
+    private final LaneColumns[] columns = new LaneColumns[lanes];
+    private long id;
+    private byte @Nullable [] first;
+    /** Chunks after the first one. Most parts have none, and most reads of the others need one. */
+    private @Nullable Int2ObjectOpenHashMap<byte[]> later;
+    private int length;
+    private int lastChunk;
+    /** The chunk of the last field, and the positions at which a field may start in it. */
+    private byte[] window = NO_BYTES;
+    private long windowStart;
+    /** Counted beside a lookup only, never for a field in the current chunk. */
+    private long turns;
+    private boolean raw;
+    private int endpointCount;
+    private int nodeCount;
+    private long endpointsStart;
+    private int shift;
+    private int coordinateWidth;
+    private long coordinateBase;
+    private long sumsStart;
+    private int sumsRow;
+    private int countWidth;
+    private long countBase;
+    private long nodesStart;
+    private int nodeRow;
+    private int identityWidth;
+    private long identityBase;
+    private int linkWidth;
+    private int startWidth;
+    private long vectorsStart;
+    private long vectorBits;
+    private int rankWidth;
+    private int candidateFrom;
+    private int candidateTo;
+    private long candidateValue;
+    private int candidateSign;
 
-    private Part(final Store store, final long id) {
-      this.store = store;
-      this.id = id;
-      final byte[] first = Objects.requireNonNull(store.read(id, 0), "Missing temporal aggregate part");
-      if (first.length < HEADER_BYTES) {
-        throw new IllegalStateException("Truncated temporal aggregate part");
-      }
-      chunks.put(0, first);
-      final ByteBuffer header = ByteBuffer.wrap(first);
-      final int magic = header.getInt();
-      raw = magic == DELTA_MAGIC;
-      if ((magic != MAGIC && !raw) || header.getInt() != height) {
-        throw new IllegalStateException("Invalid temporal aggregate part format/domain");
-      }
-      length = Math.toIntExact(header.getLong());
-      endpointCount = header.getInt();
-      nodeCount = header.getInt();
-      root = header.getInt();
-      if (header.getInt() != lanes || length < HEADER_BYTES || endpointCount < 0 || nodeCount < 0 || root < -1
-          || root >= nodeCount || first.length != Math.min(length, CHUNK_BYTES)) {
-        throw new IllegalStateException("Invalid temporal aggregate part dimensions");
-      }
-      nodeStart = Math.addExact(HEADER_BYTES, Math.multiplyExact(endpointCount, Long.BYTES + sumsBytes));
-      if ((raw && (nodeCount != 0 || root != -1)) || Math.addExact(nodeStart, raw
-          ? nodeBytes - 16
-          : Math.multiplyExact(nodeCount, nodeBytes)) > length) {
-        throw new IllegalStateException("Truncated temporal aggregate node directory");
-      }
-    }
-
-    private byte[] at(final int offset, final int width) {
-      if (offset < 0 || offset > length - width || (offset & (width - 1)) != 0) {
-        throw new IllegalStateException("Invalid temporal aggregate part offset");
-      }
-      final int chunk = offset / CHUNK_BYTES;
-      byte[] bytes = chunks.get(chunk);
-      if (bytes == null) {
-        bytes = Objects.requireNonNull(store.read(id, chunk), "Missing temporal aggregate chunk");
-        if (bytes.length != Math.min(CHUNK_BYTES, length - chunk * CHUNK_BYTES)) {
-          throw new IllegalStateException("Invalid temporal aggregate chunk length");
-        }
-        chunks.put(chunk, bytes);
-      }
-      return bytes;
-    }
-
-    private long longAt(final int offset) {
-      return (long) LONG_BE.get(at(offset, Long.BYTES), offset % CHUNK_BYTES);
-    }
-
-    private int intAt(final int offset) {
-      return (int) INT_BE.get(at(offset, Integer.BYTES), offset % CHUNK_BYTES);
-    }
-
-    private long point(final int index) {
-      return longAt(HEADER_BYTES + index * Long.BYTES);
-    }
-
-    private Sums sums(final int index) {
-      int offset = HEADER_BYTES + endpointCount * Long.BYTES + index * sumsBytes;
-      final Sums result = new Sums();
-      result.data[0] = longAt(offset);
-      offset += Long.BYTES;
+    private Part() {
       for (int lane = 0; lane < lanes; lane++) {
-        final int target = 1 + 3 * lane;
-        result.data[target] = longAt(offset);
-        offset += Long.BYTES;
-        if (hasSum(lane)) {
-          result.data[target + 1] = longAt(offset);
-          result.data[target + 2] = longAt(offset + Long.BYTES);
-          offset += 2 * Long.BYTES;
+        columns[lane] = new LaneColumns();
+      }
+    }
+
+    private void open(final Store source, final long part) {
+      store = source;
+      id = part;
+      final byte[] bytes = source.read(part, 0);
+      if (bytes == null) {
+        throw new IllegalStateException("Missing temporal aggregate part");
+      }
+      first = bytes;
+      final int kind = octetAt(bytes, 0);
+      raw = kind == CANDIDATES;
+      if ((kind != TREE && !raw) || octetAt(bytes, 1) != height || octetAt(bytes, 2) != lanes) {
+        throw new IllegalStateException("Invalid temporal aggregate part format, domain or lanes");
+      }
+      // The position stays in a local variable: a point read opens every part of its group, and a load
+      // and a store for each of the descriptors would cost more than the binary search.
+      int at = 3;
+      final long endpoints = limited(unsignedAt(bytes, at), Integer.MAX_VALUE);
+      at += unsignedSize(endpoints);
+      endpointCount = (int) endpoints;
+      nodeCount = 0;
+      vectorBits = 0;
+      if (raw) {
+        if (endpointCount < 2) {
+          throw new IllegalStateException("Temporal aggregate candidates without endpoints");
+        }
+        at = readCandidateCounts(bytes, at);
+      } else {
+        final long nodes = limited(unsignedAt(bytes, at), Integer.MAX_VALUE);
+        at += unsignedSize(nodes);
+        nodeCount = (int) nodes;
+        if (nodeCount != 0) {
+          vectorBits = limited(unsignedAt(bytes, at), (long) Integer.MAX_VALUE * Byte.SIZE);
+          at += unsignedSize(vectorBits);
         }
       }
-      return result;
-    }
-
-    private int nodeOffset(final int index) {
-      if (index < 0 || index >= nodeCount) {
-        throw new IllegalStateException("Invalid temporal aggregate node index");
+      sumsRow = 0;
+      coordinateWidth = 0;
+      if (endpointCount != 0) {
+        at = describeTotals(bytes, at);
       }
-      return nodeStart + index * nodeBytes;
+      nodeRow = 0;
+      if (nodeCount != 0) {
+        at = describeTree(bytes, at);
+      }
+      if (raw) {
+        at = describeCandidates(bytes, at);
+      }
+      locate(bytes, (long) at << 3);
     }
 
-    private @Nullable Vector vector(final int index, final int lane) {
-      final int offset = nodeOffset(index) + frequencyOffsets[lane];
-      final int start = Math.toIntExact(longAt(offset));
-      final int size = Math.toIntExact(longAt(offset + Long.BYTES));
-      if (size < 0 || (size > 0
-          && (start < nodeStart + nodeCount * nodeBytes || start > length - Math.multiplyExact(size, 16)))) {
+    private int readCandidateCounts(final byte[] bytes, final int offset) {
+      int at = offset;
+      for (int lane = 0; lane < lanes; lane++) {
+        if (extrema[lane]) {
+          columns[lane].candidates = width(bytes, at++, MAX_RAW_CHANGES);
+        }
+      }
+      return at;
+    }
+
+    /** Derives from the descriptors where every table starts and where the part ends. */
+    private void locate(final byte[] stored, final long tables) {
+      endpointsStart = tables;
+      sumsStart = endpointsStart + (long) endpointCount * coordinateWidth;
+      nodesStart = sumsStart + (long) endpointCount * sumsRow;
+      vectorsStart = nodesStart + (long) nodeCount * nodeRow;
+      long end = vectorsStart + vectorBits;
+      if (raw) {
+        rankWidth = bits(endpointCount - 1L);
+        for (int lane = 0; lane < lanes; lane++) {
+          final LaneColumns column = columns[lane];
+          if (extrema[lane]) {
+            column.candidateStart = end;
+            end += (long) column.candidates * candidateRow(column);
+          }
+        }
+      }
+      final long bytes = (end + 7) >>> 3;
+      if (bytes > Integer.MAX_VALUE || stored.length != Math.min(bytes, CHUNK_BYTES)) {
+        throw new IllegalStateException("Invalid temporal aggregate part length");
+      }
+      length = (int) bytes;
+      lastChunk = chunkCount(length) - 1;
+      select(0, stored);
+    }
+
+    private int describeTotals(final byte[] bytes, final int offset) {
+      shift = width(bytes, offset, MAX_SHIFT);
+      coordinateWidth = width(bytes, offset + 1, COORDINATE_BITS);
+      coordinateBase = limited(unsignedAt(bytes, offset + 2), Long.MAX_VALUE);
+      int at = offset + 2 + unsignedSize(coordinateBase);
+      countWidth = width(bytes, at++, Long.SIZE);
+      long number = unsignedAt(bytes, at);
+      at += unsignedSize(number);
+      countBase = TemporalAggregatePacking.signed(number);
+      int row = countWidth;
+      for (int lane = 0; lane < lanes; lane++) {
+        final LaneColumns column = columns[lane];
+        final int missingWidth = width(bytes, at++, Long.SIZE);
+        column.missingWidth = (short) missingWidth;
+        number = unsignedAt(bytes, at);
+        at += unsignedSize(number);
+        column.missingBase = TemporalAggregatePacking.signed(number);
+        row += missingWidth;
+        if (summed[lane]) {
+          final int sumWidth = width(bytes, at++, 2 * Long.SIZE);
+          column.sumWidth = (short) sumWidth;
+          number = unsignedAt(bytes, at);
+          at += unsignedSize(number);
+          final long low = TemporalAggregatePacking.signed(number);
+          column.sumLow = low;
+          number = unsignedAt(bytes, at);
+          at += unsignedSize(number);
+          column.sumHigh = TemporalAggregatePacking.signed(number) + (low >> 63);
+          row += sumWidth;
+        }
+      }
+      sumsRow = row;
+      return at;
+    }
+
+    private int describeTree(final byte[] bytes, final int offset) {
+      identityWidth = width(bytes, offset, COORDINATE_BITS);
+      identityBase = limited(unsignedAt(bytes, offset + 1), Long.MAX_VALUE);
+      int at = offset + 1 + unsignedSize(identityBase);
+      linkWidth = bits(nodeCount);
+      startWidth = bits(vectorBits);
+      int row = identityWidth + 2 * linkWidth;
+      for (int lane = 0; lane < lanes; lane++) {
+        if (extrema[lane]) {
+          final LaneColumns column = columns[lane];
+          column.reference = row;
+          column.sizeWidth = (short) width(bytes, at++, Integer.SIZE - 1);
+          row += startWidth + column.sizeWidth;
+          column.valueWidth = (short) width(bytes, at++, Long.SIZE);
+          long number = unsignedAt(bytes, at);
+          at += unsignedSize(number);
+          column.valueBase = TemporalAggregatePacking.signed(number);
+          column.excessWidth = (short) width(bytes, at++, Long.SIZE);
+          number = unsignedAt(bytes, at);
+          at += unsignedSize(number);
+          column.excessBase = TemporalAggregatePacking.signed(number);
+        }
+      }
+      nodeRow = row;
+      return at;
+    }
+
+    private int describeCandidates(final byte[] bytes, final int offset) {
+      int at = offset;
+      for (int lane = 0; lane < lanes; lane++) {
+        final LaneColumns column = columns[lane];
+        if (extrema[lane] && column.candidates != 0) {
+          column.valueWidth = (short) width(bytes, at++, Long.SIZE);
+          final long number = unsignedAt(bytes, at);
+          at += unsignedSize(number);
+          column.valueBase = TemporalAggregatePacking.signed(number);
+        }
+      }
+      return at;
+    }
+
+    private static int width(final byte[] bytes, final int offset, final int limit) {
+      final int value = octetAt(bytes, offset);
+      if (value > limit) {
+        throw new IllegalStateException("Temporal aggregate width or count above its limit");
+      }
+      return value;
+    }
+
+    private static long limited(final long value, final long limit) {
+      if (value < 0 || value > limit) {
+        throw new IllegalStateException("Temporal aggregate number above its limit");
+      }
+      return value;
+    }
+
+    /** Drops every chunk, so that a reader kept between reads holds no stored bytes. */
+    private void release() {
+      first = null;
+      window = NO_BYTES;
+      windowStart = 0;
+      if (later != null) {
+        later.clear();
+      }
+    }
+
+    private void select(final int chunk, final byte[] bytes) {
+      window = bytes;
+      windowStart = (long) chunk * CHUNK_STRIDE << 3;
+    }
+
+    /** One packed field. A column without width reads nothing, not even its chunk. */
+    private long field(final long position, final int width) {
+      if (width == 0) {
+        return 0;
+      }
+      long offset = position - windowStart;
+      // Only the last chunk has fields that start in its last eight bytes; turning to it again is cheap.
+      if (Long.compareUnsigned(offset, STRIDE_BITS) >= 0) {
+        turnTo((int) Math.min((position >>> 3) / CHUNK_STRIDE, lastChunk));
+        offset = position - windowStart;
+      }
+      return HeapBits.decodeAt(window, offset, width);
+    }
+
+    private void turnTo(final int chunk) {
+      turns++;
+      if (chunk == 0) {
+        select(0, Objects.requireNonNull(first));
+        return;
+      }
+      if (later == null) {
+        later = new Int2ObjectOpenHashMap<>();
+      }
+      byte[] bytes = later.get(chunk);
+      if (bytes == null) {
+        bytes = Objects.requireNonNull(store).read(id, chunk);
+        if (bytes == null || bytes.length != Math.min(CHUNK_BYTES, length - chunk * CHUNK_STRIDE)) {
+          throw new IllegalStateException("Missing temporal aggregate chunk or invalid chunk length");
+        }
+        later.put(chunk, bytes);
+      }
+      select(chunk, bytes);
+    }
+
+    private long coordinate(final int row) {
+      return (coordinateBase + field(endpointsStart + (long) row * coordinateWidth, coordinateWidth)) << shift;
+    }
+
+    /** Number of endpoints at or before a coordinate. The part has just been opened. */
+    private int endpointsThrough(final long point) {
+      // Comparing stored differences saves the addition and the shift for every probed endpoint.
+      final long target = (point >>> shift) - coordinateBase;
+      if (target < 0) {
+        return 0;
+      }
+      int from = 0;
+      int to = endpointCount;
+      final long lastStart = endpointsStart + (endpointCount - 1L) * coordinateWidth;
+      if (lastStart > STRIDE_BITS) {
+        final int last = (int) ((lastStart - 1) / STRIDE_BITS);
+        final int chunk = chunkThrough(target, last);
+        from = chunk == 0
+            ? 0
+            : firstEndpoint(chunk);
+        to = chunk == last
+            ? endpointCount
+            : firstEndpoint(chunk + 1);
+        turnTo(chunk);
+      }
+      return from + HeapBits.countThrough(window, endpointsStart + (long) from * coordinateWidth - windowStart,
+          coordinateWidth, to - from, target);
+    }
+
+    /** The last chunk whose first endpoint is at or before a stored difference, or chunk 0. */
+    private int chunkThrough(final long target, final int last) {
+      int low = 0;
+      int high = last;
+      while (low < high) {
+        final int middle = (low + high + 1) >>> 1;
+        if (field(endpointsStart + (long) firstEndpoint(middle) * coordinateWidth, coordinateWidth) <= target) {
+          low = middle;
+        } else {
+          high = middle - 1;
+        }
+      }
+      return low;
+    }
+
+    /**
+     * The first endpoint after the start of a later chunk. One that starts with the chunk is whole in
+     * the chunk before, too, and is counted there.
+     */
+    private int firstEndpoint(final int chunk) {
+      return (int) ((chunk * STRIDE_BITS - endpointsStart) / coordinateWidth) + 1;
+    }
+
+    private void addSums(final int row, final Sums target) {
+      final long[] data = target.data;
+      long position = sumsStart + (long) row * sumsRow;
+      final long count = countBase + field(position, countWidth);
+      position += countWidth;
+      data[0] = Math.addExact(data[0], count);
+      for (int lane = 0; lane < lanes; lane++) {
+        final LaneColumns column = columns[lane];
+        final int offset = 1 + 3 * lane;
+        final long missing = column.missingBase + field(position, column.missingWidth);
+        position += column.missingWidth;
+        data[offset] = Math.addExact(data[offset], count - missing);
+        if (summed[lane]) {
+          final int width = column.sumWidth;
+          final long low = column.sumLow + field(position, Math.min(width, Long.SIZE));
+          final long carry = Long.compareUnsigned(low, column.sumLow) < 0
+              ? 1
+              : 0;
+          final long high = column.sumHigh + carry + field(position + Long.SIZE, Math.max(0, width - Long.SIZE));
+          position += width;
+          target.addWide(offset + 1, low, high);
+        }
+      }
+    }
+
+    private long nodeStart(final int row) {
+      return nodesStart + (long) row * nodeRow;
+    }
+
+    private long identity(final long node) {
+      final long identity = identityBase + field(node, identityWidth);
+      if (identity <= 0 || identity >>> height > 1) {
+        throw new IllegalStateException("Invalid temporal aggregate segment identity");
+      }
+      return identity;
+    }
+
+    private @Nullable Vector vector(final long node, final int lane) {
+      final LaneColumns column = columns[lane];
+      final int size = (int) field(node + column.reference + startWidth, column.sizeWidth);
+      if (size == 0) {
+        return null;
+      }
+      final long start = field(node + column.reference, startWidth);
+      final int entry = column.valueWidth + column.excessWidth;
+      if ((entry == 0 && size > 1) || start + (long) size * entry > vectorBits) {
         throw new IllegalStateException("Invalid temporal aggregate frequency vector");
       }
-      return size == 0
-          ? null
-          : new Vector(this, start, size);
+      return new Vector(this, column, vectorsStart + start, size);
     }
 
-    private RawVector rawVector(final int lane) {
-      final int directory = nodeStart + frequencyOffsets[lane] - 16;
-      final int start = Math.toIntExact(longAt(directory));
-      final int size = Math.toIntExact(longAt(directory + Long.BYTES));
-      if (size < 0 || size > MAX_RAW_CHANGES || start < nodeStart + nodeBytes - 16 || start > length - size * 32) {
-        throw new IllegalStateException("Invalid temporal aggregate candidate vector");
+    private int candidateRow(final LaneColumns column) {
+      return 2 * rankWidth + column.valueWidth + 1;
+    }
+
+    /** Loads one candidate of a lane. A lane is read from its first candidate on. */
+    private void candidate(final LaneColumns column, final int index) {
+      final long position = column.candidateStart + (long) index * candidateRow(column);
+      final long previous = candidateValue;
+      // A point read looks at every candidate, so fields that fit into one number are read together.
+      final long ranks = field(position, 2 * rankWidth);
+      candidateFrom = (int) (ranks & (1L << rankWidth) - 1);
+      candidateTo = (int) (ranks >>> rankWidth);
+      final int width = column.valueWidth;
+      final long start = position + 2 * rankWidth;
+      final long sign;
+      if (width < Long.SIZE) {
+        final long value = field(start, width + 1);
+        candidateValue = column.valueBase + (value & (1L << width) - 1);
+        sign = value >>> width;
+      } else {
+        candidateValue = column.valueBase + field(start, width);
+        sign = field(start + width, 1);
       }
-      return new RawVector(start, size);
+      candidateSign = 1 - 2 * (int) sign;
+      if (candidateFrom >= candidateTo || candidateTo >= endpointCount) {
+        throw new IllegalStateException("Invalid temporal aggregate candidate interval");
+      }
+      if (index != 0 && candidateValue < previous) {
+        throw new IllegalStateException("Unsorted temporal aggregate candidates");
+      }
     }
 
-    private @Nullable Vector rawAt(final int lane, final long point) {
-      final RawVector vector = rawVector(lane);
-      final long[] selected = new long[vector.size * 2];
+    /** Candidates that cover a coordinate, given the number of endpoints at or before it. */
+    private @Nullable Vector candidatesAt(final LaneColumns column, final int through) {
+      final int count = column.candidates;
+      column.selected = LongArrays.ensureCapacity(column.selected, 2 * count, 0);
+      final long[] selected = column.selected;
       int size = 0;
       long prefix = 0;
-      long previous = Long.MIN_VALUE;
-      for (int index = 0; index < vector.size; index++) {
-        final int offset = vector.start + 32 * index;
-        final long from = longAt(offset);
-        final long to = longAt(offset + 8);
-        final long value = longAt(offset + 16);
-        final long sign = longAt(offset + 24);
-        validateInterval(from, to, sign);
-        if (value < previous) {
-          throw new IllegalStateException("Unsorted temporal aggregate candidates");
-        }
-        previous = value;
-        if (from <= point && point < to) {
-          prefix = Math.addExact(prefix, sign);
-          if (size > 0 && selected[(size - 1) * 2] == value) {
-            selected[(size - 1) * 2 + 1] = prefix;
-          } else {
-            selected[size * 2] = value;
-            selected[size * 2 + 1] = prefix;
-            size++;
+      for (int index = 0; index < count; index++) {
+        candidate(column, index);
+        if (candidateFrom < through && candidateTo >= through) {
+          prefix += candidateSign;
+          if (size == 0 || selected[(size - 1) * 2] != candidateValue) {
+            selected[size++ * 2] = candidateValue;
           }
+          selected[(size - 1) * 2 + 1] = prefix;
         }
       }
       return size == 0
@@ -1004,72 +1783,70 @@ public final class TemporalAggregateParts {
     }
 
     private void point(final long point, final Sums sums, final List<List<Vector>> vectors) {
-      int low = 0;
-      int high = endpointCount;
-      while (low < high) {
-        final int mid = (low + high) >>> 1;
-        if (point(mid) <= point) {
-          low = mid + 1;
-        } else {
-          high = mid;
-        }
-      }
-      if (low != 0) {
-        sums.add(sums(low - 1), false);
+      final int through = endpointsThrough(point);
+      if (through != 0) {
+        addSums(through - 1, sums);
       }
       if (raw) {
         for (int lane = 0; lane < lanes; lane++) {
-          if (frequencyOffsets[lane] >= 0) {
-            final Vector vector = rawAt(lane, point);
+          if (extrema[lane]) {
+            final Vector vector = candidatesAt(columns[lane], through);
             if (vector != null) {
               vectors.get(lane).add(vector);
             }
           }
         }
-        return;
+      } else if (nodeCount != 0) {
+        descend(point, vectors);
       }
-      int index = root;
-      for (int visited = 0; index >= 0; visited++) {
-        if (visited > height) {
-          throw new IllegalStateException("Cyclic temporal aggregate part");
-        }
-        final int offset = nodeOffset(index);
-        final long id = longAt(offset);
-        final int depth = Long.SIZE - 1 - Long.numberOfLeadingZeros(id);
-        final int shift = height - depth;
-        if (id <= 0 || shift < 0) {
-          throw new IllegalStateException("Invalid temporal aggregate segment identity");
-        }
-        final long lower = (id - (1L << depth)) << shift;
-        if (point < lower || point - lower >= (1L << shift)) {
+    }
+
+    private void descend(final long point, final List<List<Vector>> vectors) {
+      int row = 0;
+      for (int visited = 0; visited <= height; visited++) {
+        final long node = nodeStart(row);
+        final long identity = identity(node);
+        final int depth = Long.SIZE - 1 - Long.numberOfLeadingZeros(identity);
+        final int below = height - depth;
+        final long lower = (identity - (1L << depth)) << below;
+        if (point < lower || point - lower >= (1L << below)) {
           return;
         }
         for (int lane = 0; lane < lanes; lane++) {
-          if (frequencyOffsets[lane] >= 0) {
-            final Vector vector = vector(index, lane);
+          if (extrema[lane]) {
+            final Vector vector = vector(node, lane);
             if (vector != null) {
               vectors.get(lane).add(vector);
             }
           }
         }
-        if (shift == 0) {
+        if (below == 0) {
           return;
         }
-        index = intAt(offset + (point - lower < (1L << (shift - 1))
-            ? 8
-            : 12));
+        final int side = (int) ((point >>> (below - 1)) & 1);
+        final long link = field(node + identityWidth + (long) side * linkWidth, linkWidth);
+        if (link == 0) {
+          return;
+        }
+        if (link > nodeCount) {
+          throw new IllegalStateException("Invalid temporal aggregate node index");
+        }
+        row = (int) link - 1;
       }
+      throw new IllegalStateException("Cyclic temporal aggregate part");
     }
   }
 
   private static final class Vector {
     private final @Nullable Part part;
+    private final @Nullable LaneColumns column;
     private final long @Nullable [] selected;
-    private final int start;
+    private final long start;
     private final int size;
 
-    private Vector(final Part part, final int start, final int size) {
+    private Vector(final Part part, final LaneColumns column, final long start, final int size) {
       this.part = part;
+      this.column = column;
       this.start = start;
       this.size = size;
       selected = null;
@@ -1079,19 +1856,29 @@ public final class TemporalAggregateParts {
       this.selected = selected;
       this.size = size;
       part = null;
+      column = null;
       start = 0;
     }
 
     private long value(final int index) {
-      return selected == null
-          ? Objects.requireNonNull(part).longAt(start + 16 * index)
-          : selected[2 * index];
+      if (selected != null) {
+        return selected[2 * index];
+      }
+      final LaneColumns lane = Objects.requireNonNull(column);
+      return lane.valueBase
+          + Objects.requireNonNull(part)
+                   .field(start + (long) index * (lane.valueWidth + lane.excessWidth), lane.valueWidth);
     }
 
     private long prefix(final int index) {
-      return selected == null
-          ? Objects.requireNonNull(part).longAt(start + 16 * index + Long.BYTES)
-          : selected[2 * index + 1];
+      if (selected != null) {
+        return selected[2 * index + 1];
+      }
+      final LaneColumns lane = Objects.requireNonNull(column);
+      return lane.excessBase + index + 1
+          + Objects.requireNonNull(part)
+                   .field(start + (long) index * (lane.valueWidth + lane.excessWidth) + lane.valueWidth,
+                       lane.excessWidth);
     }
 
     private long frequency(final int index) {
@@ -1229,6 +2016,7 @@ public final class TemporalAggregateParts {
   public final class PointReader {
     private final Store store;
     private final Sums sums = new Sums();
+    private final List<Part> opened = new ArrayList<>();
     private final List<List<Vector>> vectors = new ArrayList<>(lanes);
     private final AggregateSummary summary = new AggregateSummary(lanes);
 
@@ -1250,8 +2038,13 @@ public final class TemporalAggregateParts {
       }
       Arrays.fill(sums.data, 0L);
       try {
-        for (final long id : parts) {
-          new Part(store, id).point(point, sums, vectors);
+        for (int at = 0; at < parts.length; at++) {
+          if (at == opened.size()) {
+            opened.add(new Part());
+          }
+          final Part part = opened.get(at);
+          part.open(store, parts[at]);
+          part.point(point, sums, vectors);
         }
         if (tail != null) {
           tail.point(point, sums, vectors);
@@ -1265,7 +2058,7 @@ public final class TemporalAggregateParts {
           if (present == 0) {
             minimum = Long.MAX_VALUE;
             maximum = Long.MIN_VALUE;
-          } else if (frequencyOffsets[lane] >= 0) {
+          } else if (extrema[lane]) {
             minimum = extreme(vectors.get(lane), present, false);
             maximum = extreme(vectors.get(lane), present, true);
           } else {
@@ -1276,7 +2069,10 @@ public final class TemporalAggregateParts {
         }
         return summary;
       } finally {
-        // Vectors retain part chunks; release them after evaluation, including on corruption.
+        // Parts and vectors retain chunks; release them after evaluation, including on corruption.
+        for (int at = 0; at < opened.size(); at++) {
+          opened.get(at).release();
+        }
         for (int lane = 0; lane < lanes; lane++) {
           vectors.get(lane).clear();
         }

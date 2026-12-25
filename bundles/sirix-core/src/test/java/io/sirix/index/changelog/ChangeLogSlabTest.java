@@ -98,11 +98,11 @@ final class ChangeLogSlabTest {
     row.numbers[0] = 42;
     row.text[1] = "x";
     row.numbers[2] = 1;
-    assertArrayEquals(HexFormat.of().parseHex("0101000000000000002a020000000178030100"),
+    assertArrayEquals(HexFormat.of().parseHex("01412a8101780500"),
         ChangeLogGroupKey.encode(row, kinds, List.of(0, 1, 2, 3)));
-    row.text[1] = "x".repeat(2023);
-    assertEquals(2041, Objects.requireNonNull(ChangeLogGroupKey.encode(row, kinds, List.of(0, 1, 2, 3))).length);
-    row.text[1] = "x".repeat(2031);
+    row.text[1] = "x".repeat(2040);
+    assertEquals(2048, Objects.requireNonNull(ChangeLogGroupKey.encode(row, kinds, List.of(0, 1, 2, 3))).length);
+    row.text[1] = "x".repeat(2041);
     assertNull(ChangeLogGroupKey.encode(row, kinds, List.of(0, 1, 2, 3)));
     row.flags[0] |= ChangeLogSlab.UNREPRESENTABLE;
     assertNull(ChangeLogGroupKey.encode(row, kinds, List.of(0)));
@@ -117,15 +117,15 @@ final class ChangeLogSlabTest {
     row.numbers[0] = Long.MIN_VALUE;
     row.numbers[3] = Long.MAX_VALUE;
     row.text[1] = "\u00e9";
-    assertArrayEquals(HexFormat.of().parseHex("010180000000000000000200000002c3a90300017fffffffffffffff"),
+    assertArrayEquals(HexFormat.of().parseHex("013880000000000000008102c3a904487fffffffffffffff"),
         ChangeLogGroupKey.encode(row, kinds, List.of(0, 1, 2, 3)));
-    row.text[1] = "\u00e9".repeat(1011);
-    assertEquals(2048, Objects.requireNonNull(ChangeLogGroupKey.encode(row, kinds, List.of(0, 1, 2, 3))).length);
     row.text[1] = "\u00e9".repeat(1012);
+    assertEquals(2047, Objects.requireNonNull(ChangeLogGroupKey.encode(row, kinds, List.of(0, 1, 2, 3))).length);
+    row.text[1] = "\u00e9".repeat(1013);
     assertNull(ChangeLogGroupKey.encode(row, kinds, List.of(0, 1, 2, 3)));
     row.flags[1] = 0;
     row.numbers[2] = -1;
-    assertArrayEquals(HexFormat.of().parseHex("01018000000000000000000301017fffffffffffffff"),
+    assertArrayEquals(HexFormat.of().parseHex("013880000000000000000005487fffffffffffffff"),
         ChangeLogGroupKey.encode(row, kinds, List.of(0, 1, 2, 3)));
   }
 

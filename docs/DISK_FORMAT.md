@@ -246,7 +246,7 @@ host byte order:
 - Deliberate big-endian defined byte sequences: `compactDir` uses explicit byte composition on
   stream reads and a byte-swapped LE-short access on `MemorySegment`; in-blob column length
   prefixes use explicit shifts. HOT discriminative keys use BE loads for lexicographic
-  `compareUnsigned`. Temporal aggregate slot payloads, part headers and summary scalars, and
+  `compareUnsigned`. Temporal aggregate headers, revision mappings and summary scalars, and
   change-log keys and headers also use explicit big-endian encoding.
   These are defined wire byte sequences, not host-order dependent.
 - The superblock's endianness check remains as a fail-fast guard for headers written by
@@ -430,16 +430,18 @@ fail-fast lookups, never ordinals.
   counters are persisted. This unreleased layout deliberately replaces the earlier three-map V0
   draft in place; there are no persisted databases requiring a compatibility branch.
 - **Temporal aggregate HOT slots** (`IndexType` id 12, container `PageKind` id 18): revision-root
-  reference offset 11. All fixed-width slot and part payload scalars are big-endian.
-  Prefix 0 holds format 5, the part-id allocator and unsupported-row count;
-  prefix 1 maps typed grouping values to `(live rows i64, checkpoint tier i32, part count i32,
-  checkpoint bytes i64, delta bytes i64)`
-  followed by `(part id i64, tier u8)` pairs. The first part is the checkpoint; each lower tier holds
-  fewer than sixteen deltas. There are at most six delta tiers and 91 parts, within one inline slot. Prefix 3 maps `(part id, chunk number)` to at most 2,048 opaque bytes. Parts hold sorted
-  endpoint prefix counts and signed 128-bit sums, a compressed canonical time-cover tree and
-  deduplicated sorted signed value-frequency prefixes for declared extrema (`TAP1` magic). Small
-  deltas use `TAD1` magic and at most 64 sorted `(from, to, value, sign)` candidates per extrema lane
-  instead of a time-tree directory. Prefix 4 in physical aggregate tree zero maps a source revision
+  reference offset 11. Prefix 0 holds format 6 (i32), the part-id allocator and the
+  unsupported-row count (both i64), all big-endian. Prefix 1 maps typed grouping values to a group
+  head, and prefix 3 maps a part id and a chunk number to at most 2,048 bytes of a part.
+  [FMT-601 to FMT-605](../spec/FMT-disk-format.md#temporal-aggregate-slots-fmt-601-to-fmt-605) own
+  the bytes of parts, heads and keys. In short: a part stores each number as the difference to the
+  smallest one of its column, in just enough bits, 0 to 64 for a number and 0 to 128 for a sum. A tree
+  part holds sorted endpoint prefix counts and sums, a compressed canonical time-cover tree and
+  deduplicated value-frequency prefixes for declared extrema; a small delta holds at most 64
+  candidates per extrema lane instead of the tree. Neighbouring chunks repeat eight bytes, so that
+  reading one field never needs two chunks. The first part of a head is the checkpoint; each lower
+  tier holds fewer than sixteen deltas. There are at most six delta tiers and 91 parts, within one
+  inline slot. Prefix 4 in physical aggregate tree zero maps a source revision
   `(prefix u8=4, source revision i32)` to `(source revision i32, derived revision i32, projection id i32,
   mapping format i32=1, source timestamp i64, source identity high i64, source identity low i64)`.
   Source revision -1 stores the latest maintained source revision as i32. These mappings and the
@@ -475,8 +477,9 @@ fail-fast lookups, never ordinals.
   Slabs are written only while a declared aggregate consumes the projection; the first-revision
   header does not imply gap-free coverage. Redeclaration rebuilds the flag blocks, retaining
   earlier slabs and historical roots.
-  `ChangeLogSlabTest` and `ChangeLogFlagBlockTest` pin format 5 with golden byte fixtures. Earlier
-  formats are rejected; this unreleased layout has no backward-compatibility reader.
+  `ChangeLogSlabTest` and `ChangeLogFlagBlockTest` pin format 5 with golden byte fixtures. The group
+  keys of the operands below use the encoding of FMT-603. Earlier formats are rejected; this unreleased
+  layout has no backward-compatibility reader.
   Compact temporal operands use prefix 7 `(revision i32, aggregate id i32)` for a 60-byte header:
   `TAS1` magic, revision, represented base, aggregate id, group count, block count, chunk count,
   total serialized bytes including the header (all i32), signed unsupported-row delta (i64),

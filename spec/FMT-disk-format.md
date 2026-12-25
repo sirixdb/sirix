@@ -7,7 +7,7 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-Persistent file identity, geometry, page framing, strict readers, feature negotiation, salts, golden pins, the single-format baseline with its export/import path, the descendant-count field of container records (FMT-501), the identity of the update-diff sidecar cache (FMT-218), the one number type tag table of every number payload (FMT-219), the reservations made before the freeze, a codec ID for Zstandard (FMT-220), an indirect-page flag for a later reference form (FMT-221), and a store feature bit and three page-extension tags for access-group encryption (FMT-222, FMT-223), the retired identifiers (FMT-224), the identifiers, feature bits and extension tags reserved for erasure, retention and ledger hashes (FMT-225), the reserved header fields (FMT-226), the compatibility rules after 1.0 (FMT-403), the rule that every persisted structure has one form (FMT-404), and format-relevant HOT decisions, including the runtime safety of HOT writes against page-cache eviction (FMT-304), which persists no bytes of its own but protects the HOT format decisions kept here. Commit ordering belongs to TXN; persisted JSON settings belong to CONF. Full index algorithms remain P1.
+Persistent file identity, geometry, page framing, strict readers, feature negotiation, salts, golden pins, the single-format baseline with its export/import path, the descendant-count field of container records (FMT-501), the slots of temporal aggregates (FMT-601 to FMT-605), the identity of the update-diff sidecar cache (FMT-218), the one number type tag table of every number payload (FMT-219), the reservations made before the freeze, a codec ID for Zstandard (FMT-220), an indirect-page flag for a later reference form (FMT-221), and a store feature bit and three page-extension tags for access-group encryption (FMT-222, FMT-223), the retired identifiers (FMT-224), the identifiers, feature bits and extension tags reserved for erasure, retention and ledger hashes (FMT-225), the reserved header fields (FMT-226), the compatibility rules after 1.0 (FMT-403), the rule that every persisted structure has one form (FMT-404), and format-relevant HOT decisions, including the runtime safety of HOT writes against page-cache eviction (FMT-304), which persists no bytes of its own but protects the HOT format decisions kept here. Commit ordering belongs to TXN; persisted JSON settings belong to CONF. Full index algorithms remain P1.
 
 ## Requirements
 
@@ -1804,8 +1804,10 @@ The forms removed with this requirement:
 | value-dictionary header record (record kind 39) | a 12-byte trailer without the rank-table key | refuses every trailer length other than 0 and 20 |
 | path-statistics trailer of a path-summary record | a record that ends before the page-key bitmap length | refuses the truncated record |
 | number region of a record page | encodings 0 and 1, without per-tag bounds | refuses them as it refuses any encoding it does not know |
-| change-log header and slab | format 4, entries as rows | refuses every format other than 5 |
 | change-log flags | two slots per exceptional record, keys of 13 bytes | never looks these keys up; the header of format 4 is refused first |
+| change-log header and slab | format 4, entries as rows | refuses every format other than 5 |
+| group keys of temporal aggregates and of the change log | item codes 1, 2 and 3 with eight-byte integers and four-byte string lengths; change-log slab format 4 | refuses the codes (FMT-603) and the slab format |
+| temporal aggregate slots | format 5: parts with the `TAP1` and `TAD1` magic, heads and part keys with eight-byte numbers | refuses the header slot, and each such part and head by itself (FMT-602, FMT-604) |
 
 **Acceptance criteria.** For each row write, by hand, an image in the removed form and require a
 refusal; write the image a 1.0 writer emits for the same content and require that it reads back.
@@ -1849,6 +1851,251 @@ A path-summary record (`NodeKind.PATH`) MUST follow the same rule. It carries on
 field, encoded as above, exactly when `descendantCounts` is true, and none when it is false.
 `hashKind` MUST NOT influence it. This is the only layout of these kinds: under FMT-401 no reader
 exists for images written under the earlier rule, which tied the field to `hashKind`.
+
+## Temporal aggregate slots (FMT-601 to FMT-605)
+
+A temporal aggregate index stores its groups as slots of a HOT tree (`IndexType` id 12). The slots
+are derived data: they live in the hidden `<source>$derived` resource and can be rebuilt from the
+source (TXN-612). The first byte of a slot key selects the slot's kind: 0 header, 1 group head, 3
+part chunk, 4 revision mapping. FMT-601 to FMT-603 fix the bytes of the kinds that grow with the
+data. The header slot keeps its form, `[format:i32 BE = 6][next part id:i64 BE][unsupported rows:i64 BE]`,
+and so does the revision mapping ([DISK_FORMAT.md](../docs/DISK_FORMAT.md#2-pages)).
+
+The maintainer accepted the layout choices of FMT-601 to FMT-605 on 2026-12-25; they are listed in
+[TEMPORAL_AGGREGATE_BYTES.md](../docs/TEMPORAL_AGGREGATE_BYTES.md#decided-choices). They can be changed
+until the 1.0 format is frozen, and they hold on one condition: no measurable slowdown against the
+eight-byte form, for reads and for commits. Timing is still to come;
+[Work compared with main](../docs/TEMPORAL_AGGREGATE_BYTES.md#work-compared-with-main) lists every
+operation that does more work than before.
+
+These notations are used below.
+
+- `bits(v)` is the smallest `w` with `v < 2^w`, taking `v` as unsigned. `bits(0)` is 0.
+- `uv` is an unsigned LEB128 number of minimal length, at most ten bytes.
+- `sv` is a signed 64-bit number, zigzag encoded and written as `uv`.
+- A *packed field* of `w` bits holds the low `w` bits of an unsigned number. Bit `k` of a packed
+  region is bit `k mod 8`, counted from the least significant, of its byte `k / 8`. Fields follow
+  each other without gaps, and a field may cross bytes.
+- A *column* `(w, base)` stores the value `v` as the packed field `v - base` of `w` bits. The
+  subtraction and the addition that undoes it are modulo 2^64, or modulo 2^128 for a sum. A column of
+  width 0 stores no bit: every value equals `base`.
+
+### FMT-601 — Aggregate parts in narrow columns
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [TemporalAggregateParts.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateParts.java); [HeapBits.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/HeapBits.java):`decodeAt`, `countThrough`, `Appender`
+- **Verified by:** [TemporalAggregatePartFormatConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartFormatConformanceTest.java):`treePartBytesArePinned`, `candidatePartBytesArePinned`, `aPartWithoutContentHasOnlyItsHeader`, `everyWidthReadsBackInEveryColumn`, `sumsOfEveryWidthUpTo128BitsAreExact`; [TemporalAggregatePartPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartPropertyTest.java):`partsHaveTheBytesAndAnswersOfThePlainModel`.
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** The two fixtures were computed by hand from this text. The plain model of the other tests ([TemporalAggregatePartImage.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartImage.java)) was written from this text and shares no code with the encoder. The frozen corpus (FMT-208) has no resource with a temporal aggregate yet.
+
+A part MUST be the bytes `[kind:u8][height:u8][lanes:u8][endpoints:uv]`, then the fields of its kind,
+then its column descriptors, then one packed region that starts at the next byte. Unused bits of the
+last byte MUST be zero.
+
+`kind` is 1 for a *tree* part and 2 for a *candidate* part. `height` is the height of the coordinate
+domain and `lanes` the number of declared lanes. Lanes keep their declared order everywhere. A *sum
+lane* is a lane declared with `sum`, an *extrema lane* one declared with `min` or `max`.
+
+| Kind | Fields after `endpoints` |
+|---|---|
+| 1 | `[nodes:uv]`, and if `nodes` is not 0 `[vector bits:uv]` |
+| 2 | for each extrema lane `[candidates:u8]`, 0 to 64 |
+
+The column descriptors follow in this order. A descriptor whose condition does not hold is absent.
+
+| Descriptor | Present | Bytes |
+|---|---|---|
+| endpoint coordinates | `endpoints > 0` | `[shift:u8][width:u8][base >> shift:uv]` |
+| record counts | `endpoints > 0` | `[width:u8][base:sv]` |
+| for each lane, missing values | `endpoints > 0` | `[width:u8][base:sv]` |
+| after it, for a sum lane, sums | `endpoints > 0` | `[width:u8][base low:sv][base high - (base low >> 63):sv]` |
+| node identities | `nodes > 0` | `[width:u8][base:uv]` |
+| for each extrema lane, vector sizes, values and excess counts | `nodes > 0` | `[size width:u8][width:u8][base:sv][width:u8][base:sv]` |
+| for each extrema lane, candidate values | its `candidates > 0` | `[width:u8][base:sv]` |
+
+The packed region holds these tables, in this order. Every table is a sequence of rows, and every row
+holds its fields next to each other, so one row lies in one place.
+
+| Table | Rows | Fields of a row |
+|---|---|---|
+| endpoints | `endpoints` | the coordinate, shifted right by `shift` |
+| sums | `endpoints` | record count; for each lane its missing values and, for a sum lane, the low `min(w, 64)` and then the high `w - min(w, 64)` bits of its sum |
+| nodes | `nodes` | identity; left child + 1 and right child + 1, each `bits(nodes)` wide, 0 for none; for each extrema lane the start of its vector, `bits(vector bits)` wide, and its size |
+| vectors (kind 1) | the entries of every distinct vector | value; excess count |
+| candidates (kind 2) | for each extrema lane its `candidates` | from rank and to rank, each `bits(endpoints - 1)` wide; value; one sign bit, 1 for a removal |
+
+The meaning of the values is this.
+
+- Endpoints are strictly ascending coordinates. The sums row of an endpoint holds the totals over all
+  changes at or before it. An endpoint whose totals equal those before it MUST be absent, unless it is
+  an end of a candidate. *Missing values* are the record count minus the number of records that have
+  a value in the lane.
+- Node rows are ordered by ascending identity, so row 0 is the root. A node of identity `i` at depth
+  `d = bits(i) - 1` covers the coordinates `[(i - 2^d) << (height - d), (i - 2^d + 1) << (height - d))`.
+- The start of a vector is a bit offset from the start of the vector table; it is 0 for size 0.
+  Equal vectors of one lane MUST share their entries, and distinct vectors lie in the order of their
+  first use, by node and then by lane. Entries ascend strictly by value. The *excess
+  count* of entry `k`, counted from 0, is the sum of the frequencies of entries 0 to `k`, minus `k + 1`.
+- A candidate's interval runs from the endpoint at its from rank to the endpoint at its to rank. A
+  candidate part MUST store an endpoint for both ends of every candidate, also where the totals do not
+  change. Candidates ascend by value, then by from rank, by to rank and by sign bit.
+
+`shift` MUST be the largest shift that loses no bit of any endpoint, and 0 if the only endpoint is 0.
+Every base MUST be the smallest value of its column, in signed order, and every width the smallest that
+holds every difference. Equal content therefore has equal bytes. A reader relies on none of these
+three rules: it MUST decode every width in range exactly.
+
+**Acceptance criteria.** Pin the bytes of one part of each kind, written by hand. For every width from
+0 to 64, and for sums from 0 to 128, a part that needs this width returns every value exactly.
+
+### FMT-602 — Aggregate group heads in narrow columns
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [TemporalAggregateStorage.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateStorage.java):`GroupHead`
+- **Verified by:** [TemporalAggregateHeadFormatConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateHeadFormatConformanceTest.java):`headBytesArePinned`, `headsRoundTripWithTheBytesOfThePlainModel`, `aTierFollowsTheWeightInStepsOfSixteen`, `damagedHeadsAreRefused`, `aHeadInTheEightByteFormIsRefused`; [TemporalAggregateMaintenanceWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/TemporalAggregateMaintenanceWorkBudgetTest.java):`tierCascadesBoundTotalWorkAcrossPublicationsAndBarriers` (the tiers that follow the weight).
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Decoding a head of few parts and encoding any head take more instructions than the eight-byte form; the counts and how often they occur are in [Work compared with main](../docs/TEMPORAL_AGGREGATE_BYTES.md#work-compared-with-main). Timing is still to come.
+
+The value of a group-head slot MUST be
+`[parts:u8][rows:uv][checkpoint weight:uv][delta weight:uv][base:uv][width:u8]`, then one packed region
+with a row for each part: the part id as the column `(width, base)`, then its tier in 3 bits. Unused
+bits of the last byte MUST be zero, and the value MUST end there.
+
+The first part is the checkpoint, and its tier is the checkpoint tier, 1 to 6. `parts` is 1 to 91.
+`base` MUST be the smallest part id and `width` the smallest that holds every difference. The limits of
+the tier directory do not change: the tier of every later part is below the checkpoint tier, and fewer
+than 16 later parts share a tier.
+
+The *weight* of a part counts the 64-bit numbers of its content, whatever their widths: 4 for the
+header; for each endpoint 2, 1 for each lane and 2 more for each sum lane; for each node of a tree part
+2, and 2 for each extrema lane; 2 for each entry of a distinct vector; in a candidate part 2 for each
+extrema lane and 4 for each candidate. This is the size of the part in the replaced eight-byte form,
+divided by 8. The checkpoint weight is that of the first part and the delta weight the sum over the
+later ones. The tier of a new part MUST follow its weight `W`: `min(5, floor(log2(ceil(W / 256)) / 4))`
+or the tier above the one that was merged into it, whichever is higher, and one more for a checkpoint. It MUST
+NOT follow the stored bytes: narrower columns would then merge checkpoints after fewer changes and
+read and write more numbers for the same history.
+
+A reader MUST refuse a head whose length differs from the length its fields give, whose unused bits are
+not zero, or whose fields break one of these limits.
+
+**Acceptance criteria.** Pin the bytes of a head with one part and of one with several. Every head
+round-trips against a plain model. Every truncation and every extension of a head is refused.
+
+### FMT-603 — Aggregate slot keys
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [TemporalAggregateStorage.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateStorage.java):`partKey`; [ChangeLogGroupKey.java](../bundles/sirix-core/src/main/java/io/sirix/index/changelog/ChangeLogGroupKey.java)
+- **Verified by:** [TemporalAggregateKeyFormatConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateKeyFormatConformanceTest.java):`partKeyBytesArePinned`, `partKeysSortByPartAndThenByChunk`, `integerItemsArePinnedAtEveryLength`, `integerItemsSortByValue`, `everyItemKindIsPinnedAndReadsBack`, `stringItemsKeepTheirLengthOrderAndTheSizeLimit`, `itemsAfterAStringOfAnyScriptReadBack`, `aGroupKeyStartsWithItsPrefix`, `columnsOutsideTheSchemaAreRefused`, `damagedAndReplacedItemsAreRefused`; [ChangeLogSlabTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogSlabTest.java):`typedGroupKeysRetainCanonicalBytesAndEnforceInlineSize`, `typedGroupKeysPreserveSignedNumbersAndUtf8AtTheSizeBoundary`; [TemporalAggregateGroupColumnsTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateGroupColumnsTest.java):`everyColumnTypeHasItsItemInTheStoredKey`, `aGroupValueOfAnotherTypeIsNotServable`; [TemporalAggregateGroupTypesTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/TemporalAggregateGroupTypesTest.java):`groupsOfEveryTypeReturnTheirValues`
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Writing a key with numbers takes more instructions than the eight-byte form; the counts are in [Work compared with main](../docs/TEMPORAL_AGGREGATE_BYTES.md#work-compared-with-main). Timing is still to come.
+
+`ou(v)` is the *ordered unsigned* form `[n:u8]` followed by the `n` significant bytes of `v`, most
+significant first; `n` is 0 for `v = 0`. Its unsigned byte order is the order of the numbers.
+
+The key of a part chunk MUST be `[3]`, `ou(part id)`, `ou(chunk number)`.
+
+The key of a group MUST be `[1]` followed by one item for each grouping column in declared order:
+
+| Item | Bytes |
+|---|---|
+| missing value | `00` |
+| boolean | `04` for false, `05` for true |
+| integer `v >= 0` | `40 + n`, then the `n` significant bytes of `v`, most significant first; `40` for 0 |
+| integer `v < 0` | `40 - n`, then the low `n` bytes of `v`, most significant first, with the smallest `n >= 1` for which `-(256^n) <= v` |
+| string of `m` UTF-8 bytes | `80 + n`, then the `n` significant bytes of `m`, most significant first, then the `m` bytes |
+
+The codes are hexadecimal. Every other item code is unassigned, and the codes 1, 2 and 3 of the
+replaced form stay unassigned. Within one column integers sort by value, and strings by length and then
+by bytes. The change log stores the same group keys in its group operands, so both structures MUST use
+this one encoding.
+
+A reader MUST refuse an unassigned code, an item that is not in its shortest form, an item that ends
+outside the key, and bytes after the last item. A group whose key would exceed 2,048 bytes is not
+servable, as before.
+
+**Acceptance criteria.** Pin the keys of the smallest and largest value of every length. For any two
+integers the order of the keys is the order of the values. Every key in the replaced form is refused.
+
+### FMT-604 — Aggregate part chunks, limits and refusals
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [TemporalAggregateParts.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateParts.java); [TemporalAggregateStorage.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateStorage.java); [TemporalAggregateIndexes.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateIndexes.java):`header`
+- **Verified by:** [TemporalAggregatePartFormatConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartFormatConformanceTest.java):`chunkCountsAndOverlapFollowTheRule`, `fieldsAroundChunkBoundariesReadOneChunkEach`, `fieldsInTheLastBytesOfThePartReadBack`, `aPartLongerThanTheLargestArrayIsRefused`, `aValueOutsideTheRangeOfAColumnWidensIt`, `countsBeyond64BitsFailInsteadOfWrapping`, `headersThatDoNotFitTheDeclarationAreRefused`, `everyTruncationAndExtensionIsRefused`, `aMissingOrShortLaterChunkIsRefused`, `numbersAndWidthsOutsideTheirLimitsAreRefused`, `candidatesOutsideTheirLimitsAreRefused`, `damagedTreeNodesAreRefused`, `damagedVectorsAreRefused`, `endpointsOutOfOrderOrOutsideTheDomainAreRefusedByAFold`, `combinedTotalsBelowZeroAreRefused`; [TemporalAggregateStorageStrategyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateStorageStrategyTest.java):`everyRevisionKeepsItsAnswers`.
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** The reader's length limit is pinned with the first chunk of such a part. No test builds a part of more than 2^31 - 1 bytes; the writer's refusal is checked by reading the code.
+
+**Chunks.** A part of `L` bytes MUST be stored in `max(1, ceil((L - 8) / 2040))` chunks. Chunk `i`
+holds the bytes from `2040 * i` up to `2040 * i + 2048` or the end of the part. Neighbouring chunks
+therefore repeat 8 bytes, and every packed field that starts in the first 2,040 bytes of a chunk also
+ends in it. A read of one field MUST read one chunk only. The header and the descriptors always lie in
+chunk 0: with 16 lanes they take fewer than 1,000 bytes.
+
+**Overflow of a narrow column.** No value is ever cut, rounded or saturated. A writer computes base and
+width from the values it stores, and takes the width they need: up to 64 bits for a number and up to
+128 bits for a sum. If a later change needs more bits, the part that holds it has a wider column; a
+stored part never changes. The arithmetic on record counts and on frequencies stays checked in 64
+bits: a count that would exceed it fails the maintenance transaction with `ArithmeticException` and
+nothing of that transaction is published. A sum is exact in 128 bits. A part whose packed region would
+need more than 2^31 - 1 bytes is refused by the writer in the same way.
+
+**Refusals.** A reader MUST throw `IllegalStateException`, and MUST NOT return an answer, when it meets
+
+- a header slot whose format is not 6;
+- a part whose kind is not 1 or 2, or whose height or lane count is not that of the declaration;
+- a descriptor that ends outside chunk 0, a number not in the shortest `uv` form, or a width above its
+  limit: 62 for `shift`, 63 for coordinates and identities, 31 for vector sizes, 128 for sums and 64 for
+  every other column;
+- an endpoint count or a node count above 2^31 - 1;
+- a candidate count above 64, or a candidate part with fewer than two endpoints;
+- a chunk that is missing, or whose length differs from the one the header gives;
+- a child outside the node table, a node that lies outside the domain, or a descent of more than
+  `height + 1` nodes;
+- a vector that ends outside the vector table, or has more than one entry in a table that stores no
+  bit per entry; candidates whose values do not ascend, and a candidate whose
+  from rank is not below its to rank or whose to rank is not below `endpoints`;
+- while a part is folded, endpoints that do not ascend strictly or lie outside the domain;
+- a combined record count, presence or frequency below zero.
+
+Damage that keeps every one of these rules is not detected here. The page checksum (FMT-202) covers it.
+A refusal poisons only the maintenance of this derived resource, and a query then answers from the
+source (TXN-612). Rebuilding the derived resource replaces the damaged part.
+
+**Acceptance criteria.** Parts of 2,048, 2,049, 4,088 and 4,089 bytes have 1, 2, 2 and 3 chunks. Every
+field that starts at each of the last bits before a chunk boundary reads back. For each refusal, one
+damaged image is refused. A value one above the range of a column widens it and reads back.
+
+### FMT-605 — Answers and read work of the aggregate structure
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [TemporalAggregateParts.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateParts.java):`PointReader`; [TemporalAggregateIndexes.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateIndexes.java)
+- **Verified by:** [TemporalAggregatePartPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartPropertyTest.java):`partsHaveTheBytesAndAnswersOfThePlainModel`; [TemporalAggregatePartFormatConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartFormatConformanceTest.java):`aDeltaIsEmptyOnlyIfItsChangesCancelInEveryLane`, `aTailCountsAValueInItsOwnLane`, `tailIntervalsOutsideTheDomainAreRefused`, `aFoldLooksUpAChunkOncePerRowAndVector`; [TemporalAggregateStorageStrategyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateStorageStrategyTest.java):`everyRevisionKeepsItsAnswers`; [TemporalAggregatePointWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/TemporalAggregatePointWorkBudgetTest.java):`smallGroupsOverWholeDays`, `largeGroupsOverTimesOfDay`.
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** The limits of the work budget are the counts of format 5 for the same histories. Timings are not evidence of this requirement; a paired measurement on a quiet machine is still to come. [Work compared with main](../docs/TEMPORAL_AGGREGATE_BYTES.md#work-compared-with-main) lists what is known to cost more.
+
+The stored form MUST NOT change an answer. For every group and every coordinate, the record count, the
+presence, the 128-bit sum, the minimum and the maximum MUST equal those of the live records, whatever
+the split into checkpoint and deltas, after inserts, updates and deletes, under every versioning
+strategy, after a revert and after a cold reopen.
+
+A point read MUST decode in place: it MUST NOT unpack a column or a table before it reads it. Over the
+histories of the acceptance criteria, point reads MUST NOT read more chunks than they did in the
+eight-byte form (format 5), and MUST NOT allocate more bytes. A fold MUST NOT look up a chunk for every
+field: at most twice for each endpoint, once and once more for each extrema lane for each node, and twice
+for each chunk. The rules for lag, admission and refusal (TXN-612) do not depend on the form.
+
+**Acceptance criteria.** Compare every answer with a plain list of records over random histories. Count
+chunk reads and allocated bytes of point reads over the same parts in both forms.
 
 ## Wire tables (FMT-102, FMT-104, FMT-106, FMT-209)
 
@@ -1946,3 +2193,8 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-403 | See [FMT-403 evidence and remaining gaps](#fmt-403--compatibility-after-10). | partial |
 | FMT-404 | See [FMT-404 evidence and remaining gaps](#fmt-404--one-form-of-every-persisted-structure). | partial |
 | FMT-501 | See [FMT-501 verification](#fmt-501--descendant-count-field-of-container-records). | partial |
+| FMT-601 | See [FMT-601 verification](#fmt-601--aggregate-parts-in-narrow-columns). | partial |
+| FMT-602 | See [FMT-602 verification](#fmt-602--aggregate-group-heads-in-narrow-columns). | partial |
+| FMT-603 | See [FMT-603 verification](#fmt-603--aggregate-slot-keys). | partial |
+| FMT-604 | See [FMT-604 verification](#fmt-604--aggregate-part-chunks-limits-and-refusals). | partial |
+| FMT-605 | See [FMT-605 verification](#fmt-605--answers-and-read-work-of-the-aggregate-structure). | partial |
