@@ -925,7 +925,10 @@ public enum VersioningType {
    * Counterpart of {@link #slotShadowedByNewerOverflowReference(KeyValuePage, long, int)}: an
    * overflow reference in an OLDER fragment is stale when a NEWER fragment stored the record inline
    * again (the value shrank below the overflow threshold). A populated DeweyID-only slot does not
-   * shadow its colocated overflow reference: its record-only length is zero.
+   * shadow its colocated overflow reference: its record-only length is zero. Neither does an empty
+   * slot. The bitmap claims it when a newer record had no room in the target and was moved out, and
+   * its directory entry holds whatever the frame held before. That newer record is a reference of the
+   * target by now, which the callers look for next.
    *
    * @param filledBitmap the bitmap of slot offsets claimed by newer fragments
    * @param recordKey the record key of the overflow reference
@@ -938,8 +941,8 @@ public enum VersioningType {
       return false;
     }
     final MemorySegment slottedPage = target.getSlottedPage();
-    return slottedPage != null && PageLayout.getRecordOnlyLength(slottedPage, offset) > 0
-        && !target.isFusedOverflowDescriptor(offset);
+    return slottedPage != null && PageLayout.isSlotPopulated(slottedPage, offset)
+        && PageLayout.getRecordOnlyLength(slottedPage, offset) > 0 && !target.isFusedOverflowDescriptor(offset);
   }
 
   public static VersioningType fromString(String versioningType) {
