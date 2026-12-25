@@ -1749,11 +1749,12 @@ without them. Page layout, page salts and checksums are those of the importing s
 
 `sirix-cli -l <database> export <file> [-r <resource>] [--allow-plaintext]` MUST write the export of
 the database, or of one resource, to a new file. It MUST refuse a file that exists. When the export
-fails, the file MUST NOT be left behind. `sirix-cli -l <database> import <file> [-r <name>]` MUST
+fails, the file MUST NOT be left behind. It reports success only when the file has been forced to the
+device. `sirix-cli -l <database> import <file> [-r <name>]` MUST
 import the file. It creates the database when the location does not exist and otherwise adds the
 resources to it; `-r` gives the only resource of the file another name. Both MUST print each
-resource with its newest revision, and MUST end with an error and its place when the import refuses
-the file.
+resource with its newest revision, MUST leave neither the database nor the file open, and MUST end
+with an error and its place when the import refuses the file.
 
 ## Wire tables (FMT-102, FMT-104, FMT-106, FMT-209)
 

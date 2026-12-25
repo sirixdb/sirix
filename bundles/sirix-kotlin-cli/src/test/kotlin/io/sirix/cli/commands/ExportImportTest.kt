@@ -18,13 +18,23 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
+import java.nio.ByteBuffer
+import java.nio.MappedByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.channels.FileLock
+import java.nio.channels.ReadableByteChannel
+import java.nio.channels.WritableByteChannel
 import java.nio.charset.StandardCharsets
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption.CREATE_NEW
+import java.nio.file.StandardOpenOption.WRITE
 
 /** The `export` and `import` commands as a shell calls them (FMT-605). */
 @Verifies("FMT-605")
@@ -130,5 +140,65 @@ internal class ExportImportTest {
         val refusal = assertThrows(ExportRefusedException::class.java) { run(copy, "import", file.toString()) }
         assertTrue(refusal.message!!.contains("line"), refusal.message)
         assertFalse(Files.exists(copy))
+    }
+
+    /** The lock of an open database is an open file in it, so this covers the database too. */
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun bothCommandsLeaveNoFileOpen() {
+        run(source, "export", file.toString())
+        assertEquals(listOf<Path>(), openFiles())
+        run(directory.resolve("copy"), "import", file.toString())
+        assertEquals(listOf<Path>(), openFiles())
+        Databases.openJsonDatabase(source).use { assertTrue(openFiles().isNotEmpty(), "test setup: an open one is seen") }
+    }
+
+    private fun openFiles(): List<Path> = Files.list(Path.of("/proc/self/fd")).use { descriptors ->
+        // A descriptor can go away while they are listed.
+        descriptors.toList().mapNotNull { runCatching { Files.readSymbolicLink(it) }.getOrNull() }
+            .filter { it.startsWith(directory.toRealPath()) }
+    }
+
+    @Test
+    fun anExportIsForcedToTheDeviceAfterItsLastByte() {
+        val events = mutableListOf<String>()
+        val channel = RecordingChannel(FileChannel.open(file, CREATE_NEW, WRITE), events)
+        val result = channel.use {
+            writeDurably(it) { out ->
+                out.write(byteArrayOf(1, 2))
+                out.write(byteArrayOf(3))
+                "result"
+            }
+        }
+        assertEquals("result", result)
+        assertEquals(listOf("write 2", "write 1", "force"), events)
+        assertArrayEquals(byteArrayOf(1, 2, 3), Files.readAllBytes(file))
+    }
+
+    private class RecordingChannel(private val file: FileChannel, private val events: MutableList<String>) :
+        FileChannel() {
+        override fun write(source: ByteBuffer): Int = file.write(source).also { events += "write $it" }
+        override fun force(metaData: Boolean) {
+            file.force(metaData)
+            events += "force"
+        }
+        override fun implCloseChannel() = file.close()
+        override fun write(sources: Array<ByteBuffer>, offset: Int, length: Int) = file.write(sources, offset, length)
+        override fun write(source: ByteBuffer, position: Long) = file.write(source, position)
+        override fun read(target: ByteBuffer) = file.read(target)
+        override fun read(targets: Array<ByteBuffer>, offset: Int, length: Int) = file.read(targets, offset, length)
+        override fun read(target: ByteBuffer, position: Long) = file.read(target, position)
+        override fun position() = file.position()
+        override fun position(position: Long): FileChannel = file.position(position)
+        override fun size() = file.size()
+        override fun truncate(size: Long): FileChannel = file.truncate(size)
+        override fun transferTo(position: Long, count: Long, target: WritableByteChannel) =
+            file.transferTo(position, count, target)
+        override fun transferFrom(source: ReadableByteChannel, position: Long, count: Long) =
+            file.transferFrom(source, position, count)
+        override fun map(mode: MapMode, position: Long, size: Long): MappedByteBuffer = file.map(mode, position, size)
+        override fun lock(position: Long, size: Long, shared: Boolean): FileLock = file.lock(position, size, shared)
+        override fun tryLock(position: Long, size: Long, shared: Boolean): FileLock? =
+            file.tryLock(position, size, shared)
     }
 }

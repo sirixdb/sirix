@@ -3,9 +3,9 @@ package io.sirix.cli.commands
 import io.sirix.cli.CliOptions
 import io.sirix.transfer.HistoryExport
 import io.sirix.transfer.TransferredResource
+import java.io.OutputStream
 import java.nio.channels.Channels
 import java.nio.channels.FileChannel
-import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.nio.file.StandardOpenOption.CREATE_NEW
@@ -42,18 +42,18 @@ class Export(
         // Refuses a file that exists, and only what was created here is removed again.
         val channel = FileChannel.open(target, CREATE_NEW, WRITE)
         try {
-            return channel.use {
-                val exported = export.write(Channels.newOutputStream(it))
-                it.force(true)
-                exported
-            }
+            return channel.use { writeDurably(it, export::write) }
         } catch (failure: Throwable) {
-            try {
-                Files.deleteIfExists(target)
-            } catch (cleanupFailure: Exception) {
-                failure.addSuppressed(cleanupFailure)
-            }
+            // A file that cannot be removed has no end line, so an import refuses it.
+            target.toFile().delete()
             throw failure
         }
     }
+}
+
+/** Runs [write] on the end of [channel] and returns when what it wrote is on the device. */
+internal fun <T> writeDurably(channel: FileChannel, write: (OutputStream) -> T): T {
+    val result = write(Channels.newOutputStream(channel))
+    channel.force(true)
+    return result
 }
