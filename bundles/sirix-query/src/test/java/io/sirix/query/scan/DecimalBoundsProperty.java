@@ -4,9 +4,13 @@
 package io.sirix.query.scan;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.sun.management.ThreadMXBean;
+import io.sirix.budget.ZeroAllocationBudget;
 import io.sirix.page.pax.DoubleRegion;
 import io.sirix.spec.Verifies;
 import java.math.BigDecimal;
@@ -17,6 +21,7 @@ import net.jqwik.api.ForAll;
 import net.jqwik.api.Property;
 import net.jqwik.api.Provide;
 import net.jqwik.api.constraints.IntRange;
+import net.jqwik.api.constraints.LongRange;
 
 /**
  * QRY-904 for a decimal column: a value lies within the bounds exactly when the comparison itself
@@ -113,6 +118,35 @@ final class DecimalBoundsProperty {
     } else {
       assertEquals(admits(exact, unscaled, scale) && admits(images, unscaled, scale), admits(both, unscaled, scale));
     }
+  }
+
+  /** {@code x ge 2.5 and x gt 2.5}, in either order. */
+  @Property
+  void aConjunctionOfOneLiteralAdmitsWhatBothSidesAdmit(@ForAll("unscaled") final long literal,
+      @ForAll @IntRange(max = LARGEST_SCALE) final int scale, @ForAll("operators") final int op1,
+      @ForAll("operators") final int op2, @ForAll @LongRange(min = -1, max = 1) final long distance) {
+    final BigDecimal value = BigDecimal.valueOf(literal, scale);
+    final long unscaled = literal + distance;
+    final DecimalBounds first = DecimalBounds.of(op1, value);
+    final DecimalBounds second = DecimalBounds.of(op2, value);
+    assertEquals(admits(first, unscaled, scale) && admits(second, unscaled, scale),
+        admits(DecimalBounds.both(first, second), unscaled, scale));
+  }
+
+  /** A page asks for the bounds of its scale: only the first page of a scale may pay for them. */
+  @Example
+  void aScaleIsConvertedOnce() {
+    final DecimalBounds bounds = DecimalBounds.of(GT, 2.5d);
+    long sum = bounds.lo(2) + bounds.hi(2);
+    final ThreadMXBean counter = ZeroAllocationBudget.counter();
+    final long thread = Thread.currentThread().threadId();
+    final long before = counter.getThreadAllocatedBytes(thread);
+    for (int page = 0; page < 1_000; page++) {
+      sum += bounds.lo(2) + bounds.hi(2);
+    }
+    final long bytes = counter.getThreadAllocatedBytes(thread) - before;
+    assertNotEquals(0L, sum);
+    assertTrue(bytes < 1_000L * ZeroAllocationBudget.LARGEST_MINIMAL_OBJECT_BYTES, "allocated " + bytes);
   }
 
   @Example

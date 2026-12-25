@@ -6017,6 +6017,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    */
   private static final int NUMBER_AGGREGATE_FREE_DECLINES = 4;
 
+  /** Pages answered from columns that pay for one more page that falls back. */
+  private static final int NUMBER_AGGREGATE_PAGES_PER_DECLINE = 8;
+
   /**
    * Scan the scheduled pages for a {@link NumberAggregatePlan}: each page from its number column
    * where that column is complete, from its records otherwise. Both read every occurrence of the
@@ -6035,8 +6038,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     final PageScanSchedule schedule = planPageScan(anchorNameKey, anchorPathNodeKey, totalPages, eff);
     final long scheduleSize = schedule.scheduleSize();
     final long pagesPerWorker = Math.ceilDiv(scheduleSize, (long) eff);
-    // Shared, but touched only by a page that falls back: an answered page costs no atomic.
-    final AtomicInteger declined = new AtomicInteger();
+    // Shared, because the pages that fall back may all lie in one worker's part. One atomic per page.
+    final AtomicInteger allowance =
+        new AtomicInteger(NUMBER_AGGREGATE_FREE_DECLINES * NUMBER_AGGREGATE_PAGES_PER_DECLINE);
 
     parallel(eff, idx -> {
       final IndexLogKey reusableKey = new IndexLogKey(IndexType.DOCUMENT, 0, 0, revision);
@@ -6052,7 +6056,6 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           ? new NumberColumnScratch()
           : null;
       boolean useColumns = columnsEnabled;
-      int served = 0;
       // Record pages are prefetched only once this worker reads nothing else: a prefetched page
       // that the column route then answers would have been read for nothing.
       long[] prefetchWindow = useColumns
@@ -6065,13 +6068,13 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           final int anchorSlots = aggregatePageFromColumns(reader, reusableKey, pk, plan, regionCache, anchorNameKey,
               anchorPathNodeKey, columns, acc);
           if (anchorSlots >= 0) {
-            served++;
+            allowance.incrementAndGet();
             if (recordBuf != null && anchorSlots > 0) {
               recordBuf.add((int) pk);
             }
             continue;
           }
-          if (declined.incrementAndGet() > NUMBER_AGGREGATE_FREE_DECLINES + ((long) served * eff >>> 3)) {
+          if (allowance.addAndGet(-NUMBER_AGGREGATE_PAGES_PER_DECLINE) < 0) {
             useColumns = false;
             prefetchWindow = prefetchWindowOrNull(reader);
             nextPrefetch = j;
@@ -24780,9 +24783,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     }
 
     private static boolean beats(final int order, final boolean max) {
-      return max
-          ? order > 0
-          : order < 0;
+      return Integer.signum(order) == (max
+          ? 1
+          : -1);
     }
   }
 
@@ -26531,14 +26534,13 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       return null;
     }
 
-    /** The position of this very leaf among the decimal and double leaves, or {@code -1}. */
+    /** The position of this very leaf among the tree's decimal and double leaves, which hold it. */
     int fractionLeafIndex(final PredicateNode leaf) {
-      for (int i = 0; i < fractionLeaves.length; i++) {
-        if (fractionLeaves[i] == leaf) {
-          return i;
-        }
+      int i = 0;
+      while (fractionLeaves[i] != leaf) {
+        i++;
       }
-      return -1;
+      return i;
     }
   }
 
@@ -27394,9 +27396,6 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    */
   private record BranchInterval(long lo, long hi, double dlo, double dhi, boolean doublesServable,
       @Nullable DecimalBounds dec) {
-    static final BranchInterval EMPTY =
-        new BranchInterval(1L, 0L, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, true, null);
-
     boolean isEmpty() {
       return noNumberSatisfies(lo, hi, dlo, dhi);
     }
@@ -28718,13 +28717,10 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
      * An {@code xs:double} literal is compared with the double of each stored number (QRY-904), so its
      * decimal bounds admit every decimal that shares a satisfying double.
      *
-     * @param leaf the leaf's index in {@link TreeRoute#fractionLeaves}, or {@code -1}
+     * @param leaf the leaf's index in {@link TreeRoute#fractionLeaves}
      */
     private boolean selectFraction(final long pathNodeKey, final int nameKey, final int matched, final int offset,
         final int count, final String op, final int leaf, final long[] out) {
-      if (leaf < 0) {
-        return false; // never collected: refusing an unknown leaf is the safe direction
-      }
       final MemorySegment dbl = page.doublePayload();
       if (dbl == null || dbl.byteSize() == 0) {
         return false;

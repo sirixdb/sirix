@@ -50,6 +50,11 @@ final class FilteredNumberAggregateWorkBudgetTest {
   private static final int SLOTS_PER_PAGE = 1_024;
   /** Declines the workers of a query take together before the next one stops its worker. */
   private static final int FREE_DECLINES = 4;
+  /**
+   * Four nodes a record, and so one page in twelve holds a decimal: fewer than the answered ones pay
+   * for.
+   */
+  private static final int RECORDS_BETWEEN_DECIMALS = 12 * SLOTS_PER_PAGE / 4;
   /** {@code jn:doc} moves to the document's root array, on the first record page, before any scan. */
   private static final int PAGES_THE_SOURCE_OPENS = 1;
 
@@ -74,6 +79,9 @@ final class FilteredNumberAggregateWorkBudgetTest {
     store("late-decimals", i -> i < RECORDS / 2
         ? Integer.toString(i * 31 % 1_000)
         : i * 31 % 1_000 + ".25");
+    store("rare-decimals", i -> i % RECORDS_BETWEEN_DECIMALS == 0
+        ? i * 31 % 1_000 + ".25"
+        : Integer.toString(i * 31 % 1_000));
   }
 
   @AfterAll
@@ -153,6 +161,20 @@ final class FilteredNumberAggregateWorkBudgetTest {
     final Measured records = cold("late-decimals", 1, false);
     assertTrue(columns.storageReads() <= records.storageReads() + FREE_DECLINES + 1 + served / 8,
         "a fallback may cost one column read: " + columns + ", record route: " + records);
+  }
+
+  /**
+   * Whatever the workers' progress, no worker may stop while the answered pages pay for the others.
+   */
+  @ParameterizedTest
+  @ValueSource(ints = {1, 4})
+  void rareFallbacksStopNoWorker(final int threads) throws Exception {
+    final long rare = Math.ceilDiv(RECORDS, RECORDS_BETWEEN_DECIMALS);
+    cold("rare-decimals", threads, true).work()
+                                        .assertExactly(FILTERED_AGGREGATE_PAGES_DECLINED, rare,
+                                            "a page falls back for its decimal")
+                                        .assertExactly(FILTERED_AGGREGATE_PAGES, pages("rare-decimals") - rare,
+                                            "every other page must be answered from its column");
   }
 
   /** Workers that answer no page share the allowance with those that answer all of theirs. */

@@ -139,13 +139,11 @@ final class DecimalBounds {
     if (b == null) {
       return a;
     }
-    final int order = a.value.compareTo(b.value);
-    if (order == 0) {
-      return a.inclusive
-          ? b
-          : a;
-    }
-    return order > 0 == low
+    final int order = Integer.signum(a.value.compareTo(b.value));
+    final int inwards = low
+        ? 1
+        : -1;
+    return order == inwards || (order == 0 && !a.inclusive)
         ? a
         : b;
   }

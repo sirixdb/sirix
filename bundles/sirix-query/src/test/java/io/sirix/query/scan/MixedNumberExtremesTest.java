@@ -45,6 +45,8 @@ final class MixedNumberExtremesTest {
       "1 2.5 3", "1.5 2 3.5", "-3 -2.5 -1",
       // a double between, below and above exact numbers
       "1 2.5e0 3", "1.5e0 2 3.5e0", "1.25 2.5e0 3.75", "0.5e0 1 2.5 7.5e0",
+      // doubles only
+      "1.5e0 -2.5e0 7.25e0",
       // an integer that no double holds, beside doubles that it exceeds
       "9007199254740993 1.5e0", "-9007199254740993 1.5e0", "9223372036854775807 1.5e0 2.5",
       // a decimal with more digits than a double, and an integer outside the range of a long

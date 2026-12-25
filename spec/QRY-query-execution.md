@@ -803,8 +803,7 @@ lies between two neighbouring doubles.
 
 - A page answered from its number column MUST NOT read the page's records, nor prefetch them.
 - All workers of a query share one allowance of pages that fall back: 4, plus an eighth of the pages
-  answered from columns, which a worker estimates as its own answered pages times the number of
-  workers. A worker whose page falls back beyond the allowance MUST read records only from then on.
+  they have answered from columns so far. A worker whose page falls back beyond the allowance MUST read records only from then on.
   A field that no number column answers therefore costs at most 4 column reads plus one per worker.
 - The column route MUST leave the double column of a page stored in one piece compressed.
 - The column route MUST NOT allocate per value, and the compiled kernel MUST allocate nothing. Nor

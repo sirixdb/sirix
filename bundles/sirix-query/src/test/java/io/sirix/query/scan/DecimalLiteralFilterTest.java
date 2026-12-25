@@ -106,6 +106,33 @@ final class DecimalLiteralFilterTest {
         "(" + between + ") or $r.x gt 9007199254740992.15", between + " and $r.y ge 0", "not(" + between + ")");
   }
 
+  /** Each comparison of a tree has its own literal, over one field and over several. */
+  @ParameterizedTest
+  @ValueSource(strings = {"", "e0"})
+  void aTreeComparesEachLeafWithItsOwnLiteral(final String type) throws Exception {
+    final StringBuilder json = new StringBuilder("[");
+    for (int i = 0; i < 400; i++) {
+      json.append(i == 0
+          ? ""
+          : ",")
+          .append("{\"x\":")
+          .append(i % 20)
+          .append(".25")
+          .append(type)
+          .append(",\"y\":")
+          .append(i % 7)
+          .append(".5")
+          .append(type)
+          .append('}');
+    }
+    fixture.store(RESOURCE, json.append(']').toString());
+    final String low = "$r.x lt 3.25" + type;
+    final String high = "$r.x ge 17.25" + type;
+    final String other = "$r.y gt 4.5" + type;
+    assertAgrees(low + " or " + high, high + " or " + low, low + " or " + other, other + " or " + high,
+        "not(" + low + ") and (" + high + " or " + other + ")", "not(" + other + " or " + low + ")");
+  }
+
   /** Nothing lies between bounds that contradict each other. */
   @ParameterizedTest
   @CsvSource({"5, 4", "5, 5", "2.5, 2.5", "2.5e0, 2.5e0", "2.5, 2.5e0"})

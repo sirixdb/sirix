@@ -243,6 +243,13 @@ final class ColumnFilterDoubleLiteralTest {
     assertEquals(fallbacks, SirixVectorizedExecutor.regionOnlyPageFallbacks(), "a page fell back: " + where);
   }
 
+  /** No number satisfies any branch, so no record has to be read to know it. */
+  @ParameterizedTest
+  @ValueSource(strings = {"1,2,3", "1.5,2.5,3.25", "1.5e0,2.5e0,-3.5e0", "1,2.5,3"})
+  void aDisjunctionOfContradictionsNeedsNoRecords(final String values) throws Exception {
+    anOrdinaryFilterIsStillAnsweredFromTheColumns(values, "($r.x gt 5 and $r.x lt 3) or ($r.x gt 9.5 and $r.x lt 7.5)");
+  }
+
   /** A page stored in several fragments splits its values by type and counts each fragment's own. */
   @ParameterizedTest
   @CsvSource(delimiter = '|',

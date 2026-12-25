@@ -1779,3 +1779,29 @@ Execution failed for task ':sirix-core:numberColumnAvx2AllocationTest'.
 [[mutant.evidence.sources]]
 path = "bundles/sirix-core/src/main/java/io/sirix/page/pax/NumberRegionSimd.java"
 sha256 = "d030de8b0234fb3e3461f6320ee1e6462a53a6a1a7b25bb63b71b45beb4e2a6a"
+
+[[mutant]]
+class = "io.sirix.query.scan.SirixVectorizedExecutor$PageLeafSelector"
+method = "selectDecimalTag"
+descriptor = "(Ljava/lang/foreign/MemorySegment;Lio/sirix/page/pax/DoubleRegion$Header;ILio/sirix/query/scan/DecimalBounds;[J)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanTrueReturnValsMutator"
+indexes = [32]
+description = "replaced boolean return with true for io/sirix/query/scan/SirixVectorizedExecutor$PageLeafSelector::selectDecimalTag"
+kind = "equivalent"
+checked_at = "af15170765b3e6c707cf34146b99a2f0d7621c58"
+justification = """QRY-904: the kernel's answer is replaced by true. DoubleRegionSimd.selectDecTagRange documents
+false only for a tag that is not exact-decimal, and the only caller of this method has tested the tag's
+encoding for exactly that before the call. The kernel therefore answers true for every call."""
+
+[[mutant]]
+class = "io.sirix.query.scan.SirixVectorizedExecutor"
+method = "noNumberSatisfies"
+descriptor = "(JJDD)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [6]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "af15170765b3e6c707cf34146b99a2f0d7621c58"
+justification = """QRY-904: lo > hi becomes lo >= hi. They differ only when lo equals hi. That one integer then
+satisfies the filter, so its double lies within one step of both double bounds, and the second condition,
+which asks for bounds more than one step apart on either side, is false. The result is the same for every filter."""
