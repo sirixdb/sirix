@@ -7,7 +7,7 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-Persistent file identity, geometry, page framing, strict readers, feature negotiation, salts, golden pins, the single-format baseline with its export/import path, the descendant-count field of container records (FMT-501), the identity of the update-diff sidecar cache (FMT-218), the one number type tag table of every number payload (FMT-219), the reservations made before the freeze, a codec ID for Zstandard (FMT-220), an indirect-page flag for a later reference form (FMT-221), and a store feature bit and three page-extension tags for access-group encryption (FMT-222, FMT-223), the retired identifiers (FMT-224), the identifiers, feature bits and extension tags reserved for erasure, retention and ledger hashes (FMT-225), the reserved header fields (FMT-226), the compatibility rules after 1.0 (FMT-403), the rule that every persisted structure has one form (FMT-404), and format-relevant HOT decisions, including the runtime safety of HOT writes against page-cache eviction (FMT-304), which persists no bytes of its own but protects the HOT format decisions kept here. Commit ordering belongs to TXN; persisted JSON settings belong to CONF. Full index algorithms remain P1.
+Persistent file identity, geometry, page framing, strict readers, feature negotiation, salts, golden pins, the single-format baseline with its export/import path, the descendant-count field of container records (FMT-501), the exported form of a history with its export and import (FMT-601 to FMT-605), the identity of the update-diff sidecar cache (FMT-218), the one number type tag table of every number payload (FMT-219), the reservations made before the freeze, a codec ID for Zstandard (FMT-220), an indirect-page flag for a later reference form (FMT-221), and a store feature bit and three page-extension tags for access-group encryption (FMT-222, FMT-223), the retired identifiers (FMT-224), the identifiers, feature bits and extension tags reserved for erasure, retention and ledger hashes (FMT-225), the reserved header fields (FMT-226), the compatibility rules after 1.0 (FMT-403), the rule that every persisted structure has one form (FMT-404), and format-relevant HOT decisions, including the runtime safety of HOT writes against page-cache eviction (FMT-304), which persists no bytes of its own but protects the HOT format decisions kept here. Commit ordering belongs to TXN; persisted JSON settings belong to CONF. Full index algorithms remain P1.
 
 ## Requirements
 
@@ -1379,12 +1379,12 @@ The 1.0 format MUST be the only on-disk format this engine reads or writes. A st
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [JsonSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/serialize/JsonSerializer.java); [XmlSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/service/xml/serialize/XmlSerializer.java); [JsonShredder.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/shredder/JsonShredder.java); [XmlShredder.java](../bundles/sirix-core/src/main/java/io/sirix/service/xml/shredder/XmlShredder.java); [DumpResourceHistory.kt](../bundles/sirix-kotlin-cli/src/main/kotlin/io/sirix/cli/commands/DumpResourceHistory.kt); [RevisionInfo.java](../bundles/sirix-core/src/main/java/io/sirix/api/RevisionInfo.java); [RevisionRootPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/RevisionRootPage.java):`setCommitTimestamp`, `ensureCommitTimestampMicros`
-- **Verified by:** [HistoryPreservingExportImportTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/HistoryPreservingExportImportTest.java):`everyRevisionRoundTripsWithContentAuthorMessageAndTimestamp`, `exportLeavesTheSourceStoreUnchanged` (known content, authors, messages, revision order, already-increasing timestamps and unchanged source files); [CommitTimestampPrecisionConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/CommitTimestampPrecisionConformanceTest.java):`twoCommitsInsideOneMillisecondKeepDistinctOrderedTimestamps`, `suppliedInstantRoundTripsAcrossColdReopen` (microsecond persistence), `aTieAndABackwardsClockStepAreAdjustedToOneMicrosecondAfterThePredecessor` (commit adjustment, not a history-import round trip); [BackupRestoreTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/BackupRestoreTest.java). **Planned:** HistoryExportImportConformance: JSON/XML source histories with equal, regressing and already-increasing timestamps, cascaded adjustments, authors and escaped/empty messages; independent sequential adjustment oracle, original metadata queries for adjusted revisions, unchanged timestamps where possible (including a first timestamp at or before the destination bootstrap), preserved revision order/content, unique time lookup after cold reopen, unavailable/pruned history diagnostics and unchanged source bytes.
-- **Evidence class:** code+test (source inspection of round-trip, microsecond persistence and commit-adjustment tests; complete import conformance and default-lane trace evidence remain incomplete)
-- **Gap/note:** Timestamp persistence follows VER-201's epoch-microsecond contract, and TXN-310's tie/regression adjustment is implemented and covered by the mapped commit conformance test. `setCommitTimestamp` no longer refuses a value below the preceding revision's: `ensureCommitTimestampMicros` adjusts it instead. The history round-trip fixture preserves already-increasing timestamps later than the destination bootstrap and does not exercise adjustment. Separate queryable original-timestamp metadata remains absent from RevisionInfo/RevisionRootPage. Preserving a first imported timestamp at or before the destination bootstrap also remains unimplemented: custom-timestamp resources bootstrap at `Instant.EPOCH`, and subsequent commits adjust against that predecessor. Serializers, shredders and history dumping remain building blocks rather than one export/import tool; full conditional-adjustment import conformance with queryable originals remains unverified.
+- **Code:** [HistoryExport.java](../bundles/sirix-core/src/main/java/io/sirix/transfer/HistoryExport.java); [HistoryImport.java](../bundles/sirix-core/src/main/java/io/sirix/transfer/HistoryImport.java); [RevisionRootPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/RevisionRootPage.java):`setCommitTimestamp`, `ensureCommitTimestampMicros`
+- **Verified by:** the tests of [FMT-601](#fmt-601--exported-form-of-a-history) to [FMT-605](#fmt-605--export-and-import-on-the-command-line); [HistoryPreservingExportImportTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/HistoryPreservingExportImportTest.java):`everyRevisionRoundTripsWithContentAuthorMessageAndTimestamp`, `exportLeavesTheSourceStoreUnchanged` (known content, authors, messages, revision order, already-increasing timestamps and unchanged source files); [CommitTimestampPrecisionConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/CommitTimestampPrecisionConformanceTest.java):`twoCommitsInsideOneMillisecondKeepDistinctOrderedTimestamps`, `suppliedInstantRoundTripsAcrossColdReopen` (microsecond persistence), `aTieAndABackwardsClockStepAreAdjustedToOneMicrosecondAfterThePredecessor` (commit adjustment, not a history-import round trip); [BackupRestoreTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/BackupRestoreTest.java). **Planned:** XML source histories; source histories with equal and regressing timestamps, cascaded adjustments and queries of the original metadata.
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** Implemented for JSON resources by FMT-601 to FMT-605. Open: XML resources, which an export refuses, and the adjustment of tied or regressing source timestamps with the original kept as metadata. The adjustment needs a persisted field that the 1.0 format does not have (VER-205), and no 1.0 store can hold such timestamps (VER-204, TXN-310), so an import refuses a stream that does instead of adjusting it silently. A first timestamp at or before the creation of the copy is preserved: revision 0 is imported with the source's own timestamp.
 
-Export MUST write every revision of a 1.0 resource with its committed content, commit timestamps, authors and messages. Import MUST load them into a newly created 1.0 store in source revision order without dropping revisions. The first imported timestamp MUST retain its source value. For each later revision, if its source timestamp is greater than the preceding imported effective timestamp, import MUST preserve it unchanged; if it would tie or go backwards, import MUST set its effective commit timestamp to the preceding imported timestamp plus 1 microsecond. For every adjusted revision, its original timestamp MUST be preserved as queryable revision metadata. Only necessary timestamp adjustments are permitted; content, authors, messages and revision order MUST be preserved. Open-by-time MUST use the effective strictly increasing timestamps, not the original metadata values (VER-204). The source resource MUST remain unchanged. Unavailable history MUST be reported rather than claiming a complete export or import.
+Export MUST write every revision of a 1.0 resource with its committed content, commit timestamps, authors and messages. Import MUST load them into a newly created 1.0 store in source revision order without dropping revisions. The first imported timestamp MUST retain its source value. For each later revision, if its source timestamp is greater than the preceding imported effective timestamp, import MUST preserve it unchanged; if it would tie or go backwards, import MUST set its effective commit timestamp to the preceding imported timestamp plus 1 microsecond. For every adjusted revision, its original timestamp MUST be preserved as queryable revision metadata. Only necessary timestamp adjustments are permitted; content, authors, messages and revision order MUST be preserved. Open-by-time MUST use the effective strictly increasing timestamps, not the original metadata values (VER-204). The source resource MUST remain unchanged. Unavailable history MUST be reported rather than claiming a complete export or import. The exported form is FMT-601, what an export covers is FMT-602, what an import guarantees is FMT-603, and what of a resource it carries, rebuilds or leaves out is FMT-604.
 
 ### FMT-403 — Compatibility after 1.0
 
@@ -1527,6 +1527,221 @@ field, encoded as above, exactly when `descendantCounts` is true, and none when 
 `hashKind` MUST NOT influence it. This is the only layout of these kinds: under FMT-401 no reader
 exists for images written under the earlier rule, which tied the field to `hashKind`.
 
+### FMT-601 — Exported form of a history
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [HistoryExport.java](../bundles/sirix-core/src/main/java/io/sirix/transfer/HistoryExport.java); [ExportLines.java](../bundles/sirix-core/src/main/java/io/sirix/transfer/ExportLines.java); [ImportLines.java](../bundles/sirix-core/src/main/java/io/sirix/transfer/ImportLines.java)
+- **Verified by:** [ExportedFormConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/transfer/ExportedFormConformanceTest.java) (a reader written from this section alone, with a JSON parser and SHA-256 and nothing of SirixDB, rebuilds every revision); [DamagedExportConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/transfer/DamagedExportConformanceTest.java) (a cut at every line and a changed byte in every line are refused with their place).
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** The form is defined for JSON resources. XML resources are not covered: their records need lines of their own (attributes, namespaces, processing instructions, qualified names), which a later form version adds.
+
+An export is one stream of *lines*: UTF-8 text, each line one JSON object (RFC 8259) without
+insignificant white space, ended by one line feed. It holds one or more resources, one after the
+other. The first member of an object names the kind of the line. No line depends on a later one,
+so the stream can be written and read once from front to back.
+
+| Line | Members after the first, in this order | Meaning |
+|---|---|---|
+| `{"sirixExport":1,…}` | `databaseType` (`"JSON"`) | first line; the number is the form version |
+| `{"resource":"<name>",…}` | `settings` (object, FMT-604), `revisions` (number of the newest one) | begins a resource; the lines up to the next `resource` or `end` line belong to it |
+| `{"revision":<r>,…}` | `committed`, `author`, `message`, `reverted`, `maxNodeKey` | begins revision *r*; the lines up to the next `revision`, `resource` or `end` line describe it |
+| `{"indexes":[…]}` | none | every index definition of this revision; written only when they differ from the revision before |
+| `{"path":<key>,…}`, `{"removedPath":<key>}` | below | an added or changed, or a removed, class of the path summary |
+| `{"removed":<key>}` | none | the node is not part of this revision any more |
+| `{"node":<key>,…}` | below | the node as it is in this revision, added or changed |
+| `{"history":<key>,…}`, `{"removedHistory":<key>}` | `keep`, `add` | the stored node history of a resource that keeps one: the first `keep` revisions of the entry before, followed by the revisions in `add` |
+| `{"check":<n>,…}` | `sha256` | the *n* lines before this one are complete |
+| `{"end":<n>,…}` | `sha256` | last line; the *n* lines before it are the whole export |
+
+**Revisions.** The revisions of a resource MUST follow each other from 0 to `revisions` without a
+gap. `committed` is the effective commit timestamp (VER-201) as an ISO 8601 instant in UTC with all
+its microseconds. `author` is an object with `name` and `id` (a UUID) and is absent when the commit
+recorded no user. `message` is absent when the commit recorded none; an empty message is `""`.
+`reverted` is present, and `true`, exactly when the commit published a revert (FMT-209).
+`maxNodeKey` is the highest node key allocated so far, by a revert left as it was.
+
+**Content.** Revision 0 is the empty resource that its creation committed. It has no content lines.
+Revision 1 lists every node. Every later revision lists the *changes* against the revision directly
+before it: a `node` line holds the complete node, never a part of it, and a node without a line is
+unchanged. Applying the lines of revisions 1 to *r* to an empty map from key to node therefore gives
+exactly the document of revision *r*. Within a revision the lines MUST come in the order of the
+table: `indexes`, path lines, `removed` lines, `node` lines, history lines, each kind by ascending
+key. A key MUST NOT occur twice in one kind of a revision.
+
+**Nodes.** Keys are the node keys of the resource. A member that has the value given here as *absent*
+MUST be left out.
+
+| Member | Value | Absent means |
+|---|---|---|
+| `kind` | `document`, `object`, `array`, `string`, `number`, `boolean`, `null` | never absent |
+| `name` | field name; the node is the field and its value in one | not a field of an object |
+| `nameKey` | key of the name in the dictionary; exactly with `name` | no name |
+| `parent`, `left`, `right`, `first`, `last` | node keys of the parent, the siblings, the first and the last child | there is none |
+| `children`, `descendants` | stored counts | 0, or not stored (FMT-604) |
+| `path` | key of the node's class in the path summary | none |
+| `previous`, `modified` | revision stamps of the node (VER-206) | none |
+| `hash` | node hash, 16 lowercase hexadecimal digits | 0, or not stored |
+| `dewey` | DeweyID, divisions joined by `.` | not stored |
+| `value` | for `string` a string, for `boolean` a boolean, for `number` a JSON number | not one of these kinds |
+| `type` | for `number`: `int`, `long`, `float`, `double`, `integer` (any size) or `decimal` (any size and scale) | not a number |
+
+A `float` or `double` that JSON has no number for is written as the string `"NaN"`, `"Infinity"` or
+`"-Infinity"`. The digits of a number are exact: reading them as the named type gives the stored
+value, and for `decimal` also its scale.
+
+**Paths.** A `path` line has `kind` (the node kind of the class), `name`, `nameKey`, `parent`,
+`left`, `right`, `first`, `last`, `children`, `descendants`, `level`, `references`, `previous` and
+`modified`, with the rules above. Class 0, the root of the summary, has `kind` `document`.
+
+**Checks.** `sha256` is the SHA-256 digest, in lowercase hexadecimal, of every byte of the stream
+before the line that holds it. A `check` line MUST end every revision, and at most 4096 other lines
+may lie between two check lines. `head -n <n> | sha256sum` therefore verifies an export up to its
+line *n* without SirixDB.
+
+**Damage.** A reader MUST refuse a stream whose last line is not an `end` line ended by a line feed,
+that holds bytes after it, whose digest or line count at any `check` or `end` line differs, that
+holds a line, member, value or order this section does not allow, or whose form version it does not
+know. The refusal MUST name the place: the line, or the first and last line between the last
+matching check and the failing one, their byte offsets, and the resource and revision they belong
+to. The digest protects against damage, not against a person who rewrites content and digest.
+
+The form names no page, page key, page offset, fragment or codec of the stored format. A change of
+the disk format MUST NOT change the form version, and a change of this section that a reader of
+version 1 cannot read MUST raise it.
+
+**Why this form.** Counted for *R* revisions of a document of *N* nodes with *C* changed nodes per
+commit: a full copy per revision writes and reads *R·N* nodes; a full first revision with changed
+nodes writes *N + R·C* and is written from the difference of two page tries, which skips every
+subtree both share. A log of the operations would be smaller for moves and renames, but SirixDB does
+not store the operations, and replaying them could not promise the same node keys, revision stamps
+and DeweyIDs. A history per node needs the whole history sorted by node, which no stream in commit
+order can do with bounded memory. Values, not pages, are written, because page images would tie the
+file to one disk format; that is what a backup is (TXN-613). PostgreSQL (`pg_dump`), SQLite
+(`.dump`) and MongoDB (`mongodump`) export the newest state only, so they give no model for a
+history; Dolt and Datomic replay commits or transactions in order, as this form does.
+
+### FMT-602 — Export
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [HistoryExport.java](../bundles/sirix-core/src/main/java/io/sirix/transfer/HistoryExport.java)
+- **Verified by:** [HistoryTransferPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/transfer/HistoryTransferPropertyTest.java); [HistoryExportConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/transfer/HistoryExportConformanceTest.java) (refusals, unchanged source, export beside a writer, readers released); [HistoryTransferWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/HistoryTransferWorkBudgetTest.java) (nodes read per revision, records held in memory).
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** The REST API has no export. An export of a resource with a vector index is refused, because its embeddings are supplied by the caller and cannot be derived from the document.
+
+An export MUST write one resource, or every resource of a database in the order of their names, in
+the form of FMT-601. It covers every revision committed when the export of that resource begins; a
+commit that follows is not part of it and MUST NOT disturb it. The same history MUST always give the
+same bytes. The source MUST stay unchanged.
+
+An export MUST hold a bounded number of nodes in memory, whatever the size of the document, of a
+commit or of the history. For revisions after the first it MUST read only the nodes of record pages
+that differ between the two revisions.
+
+An export MUST refuse, before the first byte of the resource and naming the resource:
+
+- a resource with a revision that was pruned, naming the oldest revision still readable: a history
+  that is not complete is never exported as one;
+- an XML resource, and a resource with a `VECTOR` index;
+- a resource that is stored encrypted, unless the caller states that a plaintext export is wanted;
+  the export holds no key and no ciphertext.
+
+Internal resources that hold the temporal aggregates of another one are not exported (TXN-613). They
+are built again from it. An export of a database with an in-memory resource includes it.
+
+### FMT-603 — Import
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [HistoryImport.java](../bundles/sirix-core/src/main/java/io/sirix/transfer/HistoryImport.java); [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`importRevision`
+- **Verified by:** [HistoryTransferPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/transfer/HistoryTransferPropertyTest.java) (random histories against the source and a plain model; the export of the import has the bytes of the export); [HistoryImportConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/transfer/HistoryImportConformanceTest.java); [DamagedExportConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/transfer/DamagedExportConformanceTest.java) (nothing is left after a refusal); [HistoryTransferWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/HistoryTransferWorkBudgetTest.java).
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** The adjustment of a tied or regressing source timestamp (FMT-402) is not implemented: the original value would need a new persisted field. No 1.0 store has such timestamps (VER-204), so an export never holds them; the import refuses a stream that does. The nodes that one revision after the first load changes are held in memory while that revision is imported.
+
+An import MUST read a stream of FMT-601 and write its resources into a new database or into an
+existing one. It MUST create every resource itself and MUST refuse a name that exists. When a stream
+holds exactly one resource, the caller MAY give it another name.
+
+An import commits the revisions in order, one commit for each, with the revision number, the commit
+timestamp, the author and the message of the source, also for revision 0 and also when the resource
+does not allow callers to supply commit timestamps. Whoever runs the import is recorded nowhere in
+the history. It MUST refuse a revision whose timestamp is not later than that of the revision before
+it, naming the revision.
+
+After an import, every read, query, comparison and history question MUST have the same answer in the
+copy as in the source, in every revision, and an export of the copy MUST have the same bytes as the
+export of the source under the same name. The copy MUST accept further commits, and they MUST
+allocate the node keys that the source would allocate.
+
+An import is complete or it leaves nothing. When it fails for any reason, a resource it created MUST
+be removed, a database it created MUST be removed, and resources that existed before MUST be
+unchanged. It MUST NOT report success before the `end` line was verified.
+
+The first revision that loads content into the empty document MUST be imported with a bounded number
+of nodes in memory, whatever its size. Every other revision MAY hold the nodes it changes. The links,
+kinds, counts and DeweyIDs of the imported nodes MUST be checked against each other before a revision
+is committed; a stream whose nodes form no tree is refused.
+
+### FMT-604 — What an import carries, rebuilds and leaves out
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [ExportedSettings.java](../bundles/sirix-core/src/main/java/io/sirix/transfer/ExportedSettings.java); [HistoryImport.java](../bundles/sirix-core/src/main/java/io/sirix/transfer/HistoryImport.java)
+- **Verified by:** [HistoryTransferPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/transfer/HistoryTransferPropertyTest.java); [HistoryImportConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/transfer/HistoryImportConformanceTest.java); [TransferredIndexesConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/transfer/TransferredIndexesConformanceTest.java).
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** Changing a setting during an import, which CONF-110 names for `descendantCounts`, is not implemented.
+
+**Carried**, because a caller can see them and no computation from the content gives them back: node
+keys and the highest allocated one, the links and stored counts, DeweyIDs, revision stamps, the
+stored node history, name keys, the classes of the path summary with their keys, whether a commit
+published a revert, and the definitions of the secondary indexes with their ids in the revision that
+created, changed or dropped them.
+
+Node hashes are carried too. They depend on the content and on the hash function, which the settings
+name; an import MUST refuse a hash function it does not implement. Computing them again would read
+every ancestor of every change and could only confirm what the digest already protects.
+
+**Rebuilt**, because the content determines them and their stored form belongs to the disk format:
+the secondary indexes of every kind but `VECTOR`, in the revision whose definitions first name them,
+and their maintenance in every later one; the temporal aggregates; and the statistics of the path
+summary. A statistic answers exactly or not at all, so a query gives the same result over rebuilt
+ones. An index id that a revert set free and a later revision used again is built from an empty tree.
+
+**Settings.** `settings` holds the members of CONF-102 under their names, except these:
+`binaryEncoding`, `persistenter`, `resourceID` and `aggregateKernel` describe the store and not the
+data; `resourceUuid` and `incarnationId` are the identity of one installation, and the import gives
+the copy its own, so that no token or cache entry of the source is valid for it; and
+`byteHandlerClasses` is replaced by `byteHandlers`, a list of the handler names `lz4`, `deflate`
+and `encryption`. An import of a resource with `encryption` creates a new key. An unknown,
+missing or repeated member MUST be refused. The database is created with the settings of its own
+defaults; its type is that of the stream.
+
+**Left out:** the update-diff files, which are a cache (FMT-218); a comparison computes its answer
+without them. Page layout, page salts and checksums are those of the importing store.
+
+### FMT-605 — Export and import on the command line
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [Export.kt](../bundles/sirix-kotlin-cli/src/main/kotlin/io/sirix/cli/commands/Export.kt); [Import.kt](../bundles/sirix-kotlin-cli/src/main/kotlin/io/sirix/cli/commands/Import.kt)
+- **Verified by:** [ExportImportTest.kt](../bundles/sirix-kotlin-cli/src/test/kotlin/io/sirix/cli/commands/ExportImportTest.kt).
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** None.
+
+`sirix-cli -l <database> export <file> [-r <resource>] [--allow-plaintext]` MUST write the export of
+the database, or of one resource, to a new file. It MUST refuse a file that exists. When the export
+fails, the file MUST NOT be left behind. `sirix-cli -l <database> import <file> [-r <name>]` MUST
+import the file. It creates the database when the location does not exist and otherwise adds the
+resources to it; `-r` gives the only resource of the file another name. Both MUST print each
+resource with its newest revision, and MUST end with an error and its place when the import refuses
+the file.
+
 ## Wire tables (FMT-102, FMT-104, FMT-106, FMT-209)
 
 | Superblock offset | Width | Meaning |
@@ -1562,7 +1777,7 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 
 ## Deferred release implementation
 
-- FMT-102/401/402: the single-format baseline, the removal of the zero UUID/stride exceptions and history-preserving export/import are decided. The removal and the scoped refusal checks above are implemented here; complete envelope discovery before destructive repair remains task `sirix-repair-format-gate`. Remaining export/import implementation and evidence gaps are owned by [FMT-402](#fmt-402--history-preserving-export-and-import).
+- FMT-102/401/402: the single-format baseline, the removal of the zero UUID/stride exceptions and history-preserving export/import are decided. The removal, the scoped refusal checks above and the export and import of JSON resources (FMT-601 to FMT-605) are implemented here; complete envelope discovery before destructive repair remains task `sirix-repair-format-gate`. Remaining export/import implementation and evidence gaps are owned by [FMT-402](#fmt-402--history-preserving-export-and-import).
 - FMT-302: the numeric bound and indirect-level height convention are decided. Enforcing the key-derived bound and rejecting undefined discriminative positions remain implementation/test gaps, not open product choices.
 - FMT-305: the cross-kind/layout-boundary conformance sweep remains planned; see the [requirement and current evidence](#fmt-305--hot-routable-key-bound). Widening the bound later would need the leading-bit field read as unsigned (8192 bytes) or a per-node base for `MULTI_MASK` extraction positions (65536 bytes), so it is a format decision rather than a later addition.
 - FMT-306: exact stored heights and outer-spine continuity are decided and implemented in the writer and in commit-time normalization. The shared invariant validator checks exact stored heights. Refusing an inexact height on decode and the broader planned conformance case remain implementation/test gaps, not open product choices.
@@ -1619,3 +1834,8 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-403 | See [FMT-403 evidence and remaining gaps](#fmt-403--compatibility-after-10). | partial |
 | FMT-404 | See [FMT-404 evidence and remaining gaps](#fmt-404--one-form-of-every-persisted-structure). | partial |
 | FMT-501 | See [FMT-501 verification](#fmt-501--descendant-count-field-of-container-records). | partial |
+| FMT-601 | See [FMT-601 verification](#fmt-601--exported-form-of-a-history). | partial |
+| FMT-602 | See [FMT-602 verification](#fmt-602--export). | partial |
+| FMT-603 | See [FMT-603 verification](#fmt-603--import). | partial |
+| FMT-604 | See [FMT-604 verification](#fmt-604--what-an-import-carries-rebuilds-and-leaves-out). | partial |
+| FMT-605 | See [FMT-605 verification](#fmt-605--export-and-import-on-the-command-line). | partial |
