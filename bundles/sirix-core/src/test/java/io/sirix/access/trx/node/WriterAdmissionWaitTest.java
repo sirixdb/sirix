@@ -34,6 +34,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -383,6 +384,49 @@ class WriterAdmissionWaitTest {
       owner.commit();
       owner.close();
       admitted(patient).close();
+    }
+    assertPermitIsFree();
+  }
+
+  /** The close waits for a listener that still runs, so the session is closing for longer than the bound. */
+  @Test
+  @Verifies("TXN-105")
+  void aTimeoutTellsThatTheSessionIsClosing() throws Exception {
+    final AbstractResourceSession<?, ?> closing = (AbstractResourceSession<?, ?>) first;
+    closing.getNotifications().setCloseTimeout(Duration.ofSeconds(LIVENESS_SECONDS));
+    final CountDownLatch notified = new CountDownLatch(1);
+    final CountDownLatch endOfNotification = new CountDownLatch(1);
+    closing.addRevisionListener(revision -> {
+      notified.countDown();
+      try {
+        endOfNotification.await();
+      } catch (final InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+    });
+    try (JsonNodeTrx writer = first.beginNodeTrx()) {
+      setValue(writer, 7);
+      writer.commit();
+    }
+    try (JsonNodeTrx owner = second.beginNodeTrx()) {
+      assertTrue(notified.await(LIVENESS_SECONDS, TimeUnit.SECONDS));
+      final Future<AutoCloseable> onClosing = queue(Admission.NODE, first);
+      final CompletableFuture<Thread> closer = new CompletableFuture<>();
+      final Future<?> close = threads.submit(() -> {
+        closer.complete(Thread.currentThread());
+        first.close();
+      });
+      while (closer.get().getState() == Thread.State.RUNNABLE) {
+        Thread.onSpinWait();
+      }
+
+      assertInstanceOf(IllegalStateException.class, failureOf(onClosing));
+      assertFalse(first.isClosed(), "test setup: the session was still closing");
+      endOfNotification.countDown();
+      close.get(LIVENESS_SECONDS, TimeUnit.SECONDS);
+      assertTrue(first.isClosed());
+    } finally {
+      endOfNotification.countDown();
     }
     assertPermitIsFree();
   }

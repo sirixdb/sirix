@@ -21,7 +21,6 @@ import io.vertx.ext.web.multipart.MultipartForm
 import io.vertx.kotlin.coroutines.coAwait
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ThreadContextElement
 import kotlinx.coroutines.launch
@@ -135,7 +134,7 @@ class MultipartResourceUploadTest {
                     failure.set(caught)
                 }
             }.join()
-            assertTrue(cancellation.entered.get(), "positive control: cancellation occurred on entry to the IO context")
+            assertTrue(cancellation.entered.get(), "positive control: cancellation occurred on entry to the import worker")
             assertTrue(failure.get() is CancellationException, "the caller must observe cancellation: ${failure.get()}")
             assertTrue(Files.exists(DescendantCountRestSupport.database(directory, DB)),
                 "positive control: database preparation completed before the import boundary")
@@ -152,7 +151,7 @@ class MultipartResourceUploadTest {
         val entered = AtomicBoolean()
 
         override fun updateThreadContext(context: CoroutineContext) {
-            if (context[ContinuationInterceptor] === Dispatchers.IO) {
+            if (context[ContinuationInterceptor] === RequestDispatchers.writes) {
                 entered.set(true)
                 context[Job]!!.cancel(CancellationException("cancelled before import entry"))
             }

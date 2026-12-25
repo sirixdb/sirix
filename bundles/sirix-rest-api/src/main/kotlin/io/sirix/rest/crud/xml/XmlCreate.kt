@@ -5,6 +5,7 @@ import io.vertx.core.file.OpenOptions
 import io.vertx.ext.auth.User as VertxUser
 import io.vertx.ext.web.RoutingContext
 import io.vertx.kotlin.coroutines.coAwait
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.currentCoroutineContext
 import io.sirix.access.DatabaseConfiguration
@@ -66,15 +67,16 @@ class XmlCreate(
                         withContext(requestContext) {
                             val file = ctx.vertx().fileSystem().open(tempFilePath.toString(), OpenOptions()).coAwait()
                             ctx.request().pipeTo(file).coAwait()
-                        }
-                        // Back on this request's own thread, which holds the resource: the import
-                        // needs no thread that requests waiting for the resource can use up.
-                        database.beginResourceSession(target).use { manager ->
-                            val imported = insertResourceSubtreeAsFirstChild(manager, tempFilePath, ctx)
-                            if (imported.maxNodeKey <= MAX_NODES_TO_SERIALIZE) {
-                                body = serializeResource(manager, imported.revision, ctx)
+                            // Not RequestDispatchers.writes, whose threads may all wait for this resource (REST-225).
+                            withContext(Dispatchers.IO) {
+                                database.beginResourceSession(target).use { manager ->
+                                    val imported = insertResourceSubtreeAsFirstChild(manager, tempFilePath, ctx)
+                                    if (imported.maxNodeKey <= MAX_NODES_TO_SERIALIZE) {
+                                        body = serializeResource(manager, imported.revision, ctx)
+                                    }
+                                    putPublishedToken(ctx, manager.resourceConfig, imported.revision)
+                                }
                             }
-                            putPublishedToken(ctx, manager.resourceConfig, imported.revision)
                         }
                     } finally {
                         Files.deleteIfExists(tempFilePath)

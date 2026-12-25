@@ -20,8 +20,8 @@ internal object RequestDispatchers {
     /**
      * Creates, replaces, updates, reverts and deletes. The limit is the one they had together with the
      * reads on [Dispatchers.IO]. A request that holds a resource runs on one of these threads already
-     * and needs no second one to finish, so requests that wait can use up the limit without
-     * stopping it.
+     * and does the rest of its work there, on the event loop and on [Dispatchers.IO], so requests
+     * that wait can use up the limit without stopping it.
      */
     private const val WRITE_REQUESTS = 64
 
