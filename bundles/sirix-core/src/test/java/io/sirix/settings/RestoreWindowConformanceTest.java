@@ -5,10 +5,12 @@ import com.google.gson.JsonParser;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.api.ResourceSession;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.axis.DescendantAxis;
 import io.sirix.cache.IndexLogKey;
 import io.sirix.cache.PageContainer;
 import io.sirix.cache.TransactionIntentLog;
@@ -19,6 +21,8 @@ import io.sirix.page.PageFragmentKeyImpl;
 import io.sirix.page.PageReference;
 import io.sirix.page.interfaces.PageFragmentKey;
 import io.sirix.page.pax.RegionTable;
+import io.sirix.service.json.serialize.JsonSerializer;
+import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.RestoreWindowHistories.History;
 import io.sirix.settings.RestoreWindowHistories.PageKind;
 import io.sirix.spec.Verifies;
@@ -32,12 +36,14 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.io.IOException;
+import java.io.StringWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -73,6 +79,9 @@ final class RestoreWindowConformanceTest {
 
   /** The newest fragment and the 255 older ones its reference can name. */
   private static final int LONGEST_CHAIN = 256;
+
+  /** Fits into a page on its own; a thousand of them do not fit into one together. */
+  private static final int LARGE_VALUE = 470;
 
   @TempDir
   Path directory;
@@ -266,6 +275,190 @@ final class RestoreWindowConformanceTest {
               reader.getStorageEngineReader().getRecordPage(new IndexLogKey(IndexType.DOCUMENT, 0, 0, revision));
           assertTrue(((KeyValueLeafPage) page.page()).getReferencesMap().isEmpty(),
               "revision " + revision + " keeps the compressed values in the page");
+        }
+      }
+    }
+  }
+
+  static Stream<Arguments> typesWindowsAndCompressions() {
+    final Stream.Builder<Arguments> arguments = Stream.builder();
+    for (final VersioningType type : VersioningType.values()) {
+      for (final int window : new int[] {1, 2, 3}) {
+        for (final StringCompressionType compression : StringCompressionType.values()) {
+          for (final boolean flushEarly : new boolean[] {false, true}) {
+            arguments.add(Arguments.of(type, window, compression, flushEarly));
+          }
+        }
+      }
+    }
+    return arguments.build();
+  }
+
+  /**
+   * VER-301: a page whose records each fit, but no longer fit together once its fragments are merged.
+   * The merge moves some of them out of the page, and the page written from it must keep them.
+   */
+  @ParameterizedTest(
+      name = "{0}, window {1}, {2}, flushed before the commit {3}: records that no longer fit their page together are kept")
+  @MethodSource("typesWindowsAndCompressions")
+  @Verifies("VER-301")
+  void recordsThatOutgrowTheirPageTogetherAreKept(final VersioningType type, final int window,
+      final StringCompressionType compression, final boolean flushEarly) {
+    final int values = 1_000;
+    final int rewritesPerRevision = 200;
+    final int revisions = 7;
+    final Random random = new Random(1);
+    final List<List<String>> model = new ArrayList<>();
+    final List<String> current = new ArrayList<>();
+    for (int i = 0; i < values; i++) {
+      current.add("small-" + i);
+    }
+    model.add(List.copyOf(current));
+    for (int revision = 2; revision <= revisions; revision++) {
+      for (int i = 0; i < rewritesPerRevision; i++) {
+        final var value = new StringBuilder(LARGE_VALUE);
+        while (value.length() < LARGE_VALUE) {
+          value.append((char) ('0' + random.nextInt(75)));
+        }
+        current.set(((revision - 2) * rewritesPerRevision + i) % values, value.toString());
+      }
+      model.add(List.copyOf(current));
+    }
+    assertRewrittenPageKeepsEveryRecord(type, window, compression, flushEarly, model);
+  }
+
+  /**
+   * VER-301: a string that fits its page only while it is compressed. The merge decompresses it and
+   * moves it out of the page, and the page written from it must keep it.
+   */
+  @ParameterizedTest(
+      name = "{0}, window {1}, {2}, flushed before the commit {3}: strings that fit only while compressed are kept")
+  @MethodSource("typesWindowsAndCompressions")
+  @Verifies("VER-301")
+  void stringsThatFitOnlyWhileCompressedAreKept(final VersioningType type, final int window,
+      final StringCompressionType compression, final boolean flushEarly) {
+    final List<List<String>> model = new ArrayList<>();
+    final List<String> current = new ArrayList<>();
+    for (int i = 0; i < 1_100; i++) {
+      current.add(i % 8 == 0
+          ? "y".repeat(Constants.MAX_RECORD_SIZE + 1) + i
+          : "small-" + i);
+    }
+    model.add(List.copyOf(current));
+    for (int revision = 2; revision <= 2 * window + 2; revision++) {
+      current.set(revision, "changed-" + revision);
+      model.add(List.copyOf(current));
+    }
+    assertRewrittenPageKeepsEveryRecord(type, window, compression, flushEarly, model);
+  }
+
+  private void assertRewrittenPageKeepsEveryRecord(final VersioningType type, final int window,
+      final StringCompressionType compression, final boolean flushEarly, final List<List<String>> model) {
+    final Path path = directory.resolve("outgrown");
+    final int values = model.getFirst().size();
+    final long[] keys = new long[values];
+    Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    try (final var database = Databases.openJsonDatabase(path)) {
+      database.createResource(configuration(type, window).stringCompressionType(compression).build());
+      try (final var session = database.beginResourceSession(RESOURCE);
+          final var writer = session.beginNodeTrx(Integer.MAX_VALUE, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)) {
+        final long array = writer.insertArrayAsFirstChild().getNodeKey();
+        for (int i = 0; i < values; i++) {
+          assertTrue(writer.moveTo(array));
+          keys[i] = writer.insertStringValueAsFirstChild(model.getFirst().get(i)).getNodeKey();
+        }
+        writer.commit();
+        for (int revision = 2; revision <= model.size(); revision++) {
+          final List<String> before = model.get(revision - 2);
+          final List<String> after = model.get(revision - 1);
+          for (int i = 0; i < values; i++) {
+            if (!after.get(i).equals(before.get(i))) {
+              assertTrue(writer.moveTo(keys[i]), "value " + i + " while writing revision " + revision);
+              writer.setStringValue(after.get(i));
+            }
+          }
+          if (flushEarly) {
+            writer.getStorageEngineWriter().asyncFlush();
+            writer.getStorageEngineWriter().awaitPendingAsyncFlush();
+          }
+          writer.commit();
+        }
+      }
+    }
+
+    Databases.clearGlobalCaches();
+    try (final var database = Databases.openJsonDatabase(path);
+        final var session = database.beginResourceSession(RESOURCE)) {
+      for (int revision = 1; revision <= model.size(); revision++) {
+        try (final var reader = session.beginNodeReadOnlyTrx(revision)) {
+          int missing = 0;
+          int wrong = 0;
+          for (int i = 0; i < values; i++) {
+            if (!reader.moveTo(keys[i])) {
+              missing++;
+            } else if (!model.get(revision - 1).get(i).equals(reader.getValue())) {
+              wrong++;
+            }
+          }
+          assertEquals("0 missing, 0 wrong", missing + " missing, " + wrong + " wrong", "revision " + revision);
+        }
+      }
+    }
+  }
+
+  static Stream<Arguments> typesAndAutomaticCommits() {
+    return Stream.of(VersioningType.values())
+                 .flatMap(type -> Stream
+                                        .of(AfterCommitState.KEEP_OPEN, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH,
+                                            AfterCommitState.KEEP_OPEN_ASYNC_COMMIT)
+                                        .map(state -> Arguments.of(type, state)));
+  }
+
+  /**
+   * An import that commits by itself every few nodes writes the same page in many revisions, some of
+   * them while the import goes on.
+   */
+  @ParameterizedTest(name = "{0}, {1}: an import with automatic commits and a window of 1 keeps every record")
+  @MethodSource("typesAndAutomaticCommits")
+  void anImportWithAutomaticCommitsKeepsEveryRecord(final VersioningType type, final AfterCommitState state) {
+    final int members = 200;
+    final var document = new StringBuilder("[");
+    for (int i = 0; i < members; i++) {
+      document.append(i == 0
+          ? ""
+          : ",").append("{\"id\":").append(i).append(",\"text\":\"value ").append(i).append("\"}");
+    }
+    document.append(']');
+
+    final Path path = directory.resolve("import");
+    Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    try (final var database = Databases.openJsonDatabase(path)) {
+      database.createResource(configuration(type, 1).build());
+      try (final var session = database.beginResourceSession(RESOURCE);
+          final var writer = session.beginNodeTrx(64, state)) {
+        writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(document.toString()));
+      }
+    }
+
+    Databases.clearGlobalCaches();
+    try (final var database = Databases.openJsonDatabase(path);
+        final var session = database.beginResourceSession(RESOURCE)) {
+      final var stored = new StringWriter();
+      new JsonSerializer.Builder(session, stored).build().call();
+      assertEquals(document.toString(), stored.toString());
+
+      final int latest = session.getMostRecentRevisionNumber();
+      assertTrue(state == AfterCommitState.KEEP_OPEN_ASYNC_FLUSH || latest >= 3, "commits: " + latest);
+      long nodesBefore = 0;
+      for (int revision = 1; revision <= latest; revision++) {
+        try (final var reader = session.beginNodeReadOnlyTrx(revision)) {
+          long nodes = 0;
+          for (final var axis = new DescendantAxis(reader); axis.hasNext(); axis.nextLong()) {
+            nodes++;
+          }
+          assertEquals(reader.getMaxNodeKey(), nodes, "revision " + revision + " reaches every node it holds");
+          assertTrue(nodes >= nodesBefore, "revision " + revision + " lost nodes");
+          nodesBefore = nodes;
         }
       }
     }

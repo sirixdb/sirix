@@ -143,14 +143,14 @@ final class RestoreWindowPropertyTest {
             model = new ArrayList<>();
             format.insertRoot(writer);
             for (int i = 0; i < scenario.initial(); i++) {
-              insert(writer, format, model, value(scenario, i));
+              insert(writer, format, model, value(i));
             }
             commit(writer, model, revisions);
           } else {
             model = new ArrayList<>(revisions.getLast());
           }
           for (; !truncated && index < steps.size() && steps.get(index).kind() != Kind.REOPEN; index++) {
-            truncated = apply(writer, scenario, format, steps.get(index), model, revisions);
+            truncated = apply(writer, format, steps.get(index), model, revisions);
           }
           if (!truncated) {
             // What a step left uncommitted belongs to the last revision of this session.
@@ -165,15 +165,14 @@ final class RestoreWindowPropertyTest {
 
   /** @return whether the step truncated the history, which ends the write transaction */
   private static <R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & NodeCursor> boolean apply(final W writer,
-      final Scenario scenario, final Format<?, R, W> format, final Step step, final List<String> model,
-      final List<List<String>> revisions) {
+      final Format<?, R, W> format, final Step step, final List<String> model, final List<List<String>> revisions) {
     switch (step.kind()) {
-      case INSERT -> insert(writer, format, model, value(scenario, step.seed()));
+      case INSERT -> insert(writer, format, model, value(step.seed()));
       case UPDATE -> {
         if (!model.isEmpty()) {
           final int position = moveToElement(writer, model, step.position());
-          format.setValue(writer, value(scenario, step.seed()));
-          model.set(position, value(scenario, step.seed()));
+          format.setValue(writer, value(step.seed()));
+          model.set(position, value(step.seed()));
         }
       }
       case REMOVE -> {
@@ -236,18 +235,10 @@ final class RestoreWindowPropertyTest {
     return element;
   }
 
-  /**
-   * Short, compressible, or too long for its page.
-   *
-   * <p>
-   * A long value that FSST shrinks to fit the page is drawn for a window of one only. Larger windows
-   * lose it when they write a full page: the merge of several fragments decompresses it and moves it
-   * out of the page, and the page being written copies in-page values only. That defect is older than
-   * VER-307 and has another cause, see the postmortem of 24 December 2026.
-   */
-  private static String value(final Scenario scenario, final int seed) {
+  /** Short, compressible, or longer than a record in a page may be, with and without compression. */
+  private static String value(final int seed) {
     return switch (seed % 8) {
-      case 0 -> scenario.window() == 1 || scenario.compression() == StringCompressionType.NONE
+      case 0 -> seed % 16 == 0
           ? "outside-" + seed + "-" + "y".repeat(Constants.MAX_RECORD_SIZE)
           : incompressible(seed);
       case 1, 2 -> "a compressible value, a compressible value, a compressible value " + seed;

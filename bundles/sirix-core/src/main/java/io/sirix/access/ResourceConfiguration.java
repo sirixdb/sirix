@@ -1762,7 +1762,8 @@ public final class ResourceConfiguration {
      *
      * <p>
      * A larger window stores smaller changes and reads more fragments. With a window of 1 every changed
-     * page is stored in full under every versioning type. {@link VersioningType#FULL} always does so.
+     * page is stored in full under every versioning type. {@link VersioningType#FULL} always does so. A
+     * window above 256 works like one of 256, the most fragments a page can be stored as.
      *
      * @param revisionsToRestore the restore window, at least 1
      * @return reference to the builder object

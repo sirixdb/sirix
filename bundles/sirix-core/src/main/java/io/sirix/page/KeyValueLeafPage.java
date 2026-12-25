@@ -903,7 +903,8 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
       final MemorySegment completeSlottedPage = completePage.getSlottedPage();
       if ((completeSlottedPage == null || !PageLayout.isSlotPopulated(completeSlottedPage, slot))
-          && !completePage.hasSideSlot(slot)) {
+          && !completePage.hasSideSlot(slot)
+          && completePage.getPageReference((recordPageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slot) == null) {
         throw new IllegalStateException("Page " + recordPageKey + " cannot preserve missing slot " + slot);
       }
       copy.copySlotFromPage(completePage, slot);
@@ -1807,6 +1808,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       return;
     }
     if (srcPage == null || !PageLayout.isSlotPopulated(srcPage, slotIndex)) {
+      copyReferenceOnlyRecordFrom(sourcePage, slotIndex);
       return;
     }
     // The bytes come from the SOURCE page's heap, so it is the source that has to have them.
@@ -1901,6 +1903,20 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     removeSideSlot(slotIndex);
     if (sourceCompanion == null) {
       removeOverflowReference(recordKey);
+    }
+  }
+
+  /**
+   * Take over a record that the source holds in an overflow page only, with neither a slot nor a side
+   * image. A fragment merge moves a record there when its decompressed string or the merged frame
+   * grows past its limit. A page that preserves such a record has to name the same overflow page, or
+   * the record is lost with the fragment that held its slot (VER-301).
+   */
+  private void copyReferenceOnlyRecordFrom(final KeyValueLeafPage sourcePage, final int slotIndex) {
+    final long recordKey = (recordPageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slotIndex;
+    final PageReference overflow = sourcePage.getPageReference(recordKey);
+    if (overflow != null) {
+      setPageReference(recordKey, overflow);
     }
   }
 

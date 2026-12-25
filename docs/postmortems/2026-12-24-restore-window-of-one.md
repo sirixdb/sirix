@@ -7,7 +7,10 @@
   revisions read correctly and the third lost most of its records without an error. `FULL` and
   `DIFFERENTIAL` were not affected.
 - Trigger: create a resource with a window of 1 and one of the two versioning types, and commit.
-  Creation commits revision 0, so the pages of revision 1 already have a predecessor.
+  Creation commits revision 0, so the pages of revision 1 already have a predecessor. An import with
+  automatic commits meets it while it runs: with assertions it stopped with an `AssertionError` or with
+  "Transaction is terminal after a durable commit cleanup failure"; without them it stopped with the
+  same message, or finished and stored revisions that miss records.
 - Root cause: a window of n leaves room for n - 1 older fragments. Both types added the previous
   fragment to the new page's list before they looked at the room, so a window of 1 listed one. The
   next read found two fragments where the window allows one. The rule that decides when a full page is
@@ -47,23 +50,20 @@ with windows of 2, 3 and 5. With a window of 1, `INCREMENTAL` and `SLIDING_SNAPS
 - A page that names more fragments than its window admits is refused, on reads and on writes. A
   resource written by an earlier build with a window of 1 may have lost records, and nothing in a page
   says which. The column reader leaves such a page to the record path, which refuses it.
-- Larger windows store and read what they did before. With a fixed clock and fixed identifiers, the
-  twelve page kinds under four versioning types, with and without string compression, gave the same
-  bytes before and after the change for windows of 2, 3, 5 and 8: 384 data files. Reading each
-  revision of them from cold caches (4,224 reads) loaded the same number of fragments and made the
-  same number of read calls.
+- For this repair alone, larger windows store and read what they did before. With a fixed clock and
+  fixed identifiers, the twelve page kinds under four versioning types, with and without string
+  compression, gave the same bytes before and after the change for windows of 2, 3, 5 and 8: 384
+  data files. Reading each revision of them from cold caches (4,224 reads) loaded the same number of
+  fragments and made the same number of read calls.
 
 ## Found on the way
 
+Two more defects of restore windows have their own write-ups: records lost when a merged page no
+longer holds them ([write-up](2026-12-25-records-lost-from-a-merged-page.md)), and windows above 256
+([write-up](2026-12-25-restore-window-above-256.md)).
+
 These have other causes and are not changed here.
 
-- With `StringCompressionType.FSST` and a window of 2 or more, a page can lose strings under every type
-  except `FULL`. It happens to a string that is longer than a record in a page may be, but was
-  compressed to fit. Merging several fragments decompresses it, so it moves out of the page into a
-  record of its own. The page being written is told to keep the slot, but it copies slots only from
-  the merged page, finds none there, and drops the record. In a page of 1,024 records, all 128 such
-  strings were gone from the first full page after a merge, without an error. String compression is off
-  by default.
 - A change to a vector index in a later transaction than the one that created it does not reach the
   disk, under any versioning type and window.
 - The trie from Dewey IDs to record IDs is never created.
