@@ -9,6 +9,7 @@ import net.jqwik.api.Combinators;
 import net.jqwik.api.ForAll;
 import net.jqwik.api.Property;
 import net.jqwik.api.Provide;
+import net.jqwik.api.RandomDistribution;
 import net.jqwik.api.Tuple;
 
 import java.util.Arrays;
@@ -137,6 +138,7 @@ final class HnswGraphDeletionPropertyTest {
     final Arbitrary<Float> coordinate = Arbitraries.integers().between(-2, 2).map(i -> i + 0.5f);
     final Arbitrary<Integer> level = Arbitraries.frequency(Tuple.of(4, 0), Tuple.of(2, 1), Tuple.of(1, 2));
     return Combinators.combine(Arbitraries.of(true, false, false), Arbitraries.integers().between(0, 40), coordinate,
-        coordinate, level).as(Step::new).list().ofMinSize(1).ofMaxSize(60);
+        coordinate, level).as(Step::new).list().ofMinSize(1).ofMaxSize(60).withSizeDistribution(
+            RandomDistribution.uniform());
   }
 }

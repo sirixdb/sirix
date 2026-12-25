@@ -456,7 +456,7 @@ public final class HnswGraph {
       final int count = store.getNeighborCount(host, level);
       final long[] links = Arrays.copyOf(store.getNeighbors(host, level), count);
       int passedOn = 0;
-      while (links[passedOn] <= key) {
+      while (links[passedOn] < key) {
         passedOn++;
       }
       final long next = links[passedOn];
@@ -465,8 +465,6 @@ public final class HnswGraph {
       linkBack(key, host, level);
 
       key = next;
-      hosts.clear();
-      hosts.add(host);
     }
   }
 
@@ -631,8 +629,8 @@ public final class HnswGraph {
 
   private void ensureCapacity(final int count) {
     if (candidateKeys.length < count) {
-      // Never more than the results of an insert or a full list and one more, so this happens once.
-      final int capacity = Math.max(count, Math.max(params.efConstruction(), params.mMax0() + 1));
+      // The most an insert finds, and with common parameters more than a full list: this happens once.
+      final int capacity = Math.max(count, params.efConstruction());
       candidateKeys = new long[capacity];
       candidateDistances = new float[capacity];
       candidateVectors = new float[capacity][];
