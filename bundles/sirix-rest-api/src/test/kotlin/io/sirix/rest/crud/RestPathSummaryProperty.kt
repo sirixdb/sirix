@@ -9,11 +9,8 @@ import io.sirix.api.json.JsonResourceSession
 import io.sirix.api.xml.XmlNodeTrx
 import io.sirix.api.xml.XmlResourceSession
 import io.sirix.io.StorageType
-import io.sirix.rest.crud.RestPathSummaryFixture.Companion.array
 import io.sirix.rest.crud.RestPathSummaryFixture.Companion.assertClasses
-import io.sirix.rest.crud.RestPathSummaryFixture.Companion.key
 import io.sirix.rest.crud.RestPathSummaryFixture.Companion.read
-import io.sirix.rest.crud.RestPathSummaryFixture.Companion.xmlStep
 import io.sirix.service.json.shredder.JsonShredder
 import io.sirix.service.xml.shredder.XmlShredder
 import io.sirix.spec.Verifies
@@ -38,18 +35,11 @@ import net.jqwik.api.Tag
 import net.jqwik.api.constraints.IntRange
 import net.jqwik.api.lifecycle.AfterContainer
 import net.jqwik.api.lifecycle.BeforeContainer
-import org.w3c.dom.Element
-import org.w3c.dom.Node
-import org.w3c.dom.ProcessingInstruction
 import org.xml.sax.InputSource
 import java.io.StringReader
 import java.nio.file.Files
 import java.nio.file.Path
-import javax.xml.XMLConstants
 import javax.xml.parsers.DocumentBuilderFactory
-
-/** The occurrences of each path class of a document. */
-private typealias Classes = MutableMap<List<JsonObject>, Int>
 
 /**
  * REST-501 and REST-502 over a growing history of small random documents: the rows of any revision
@@ -76,7 +66,7 @@ class RestPathSummaryProperty {
                 writer.commit()
             }
         }
-        jsonHistory.add(HashMap<List<JsonObject>, Int>().also { classesOf(Json.decodeValue(document), emptyList(), it) })
+        jsonHistory.add(classesOfJson(Json.decodeValue(document)))
         assertRevisions("json", jsonHistory, earlier)
     }
 
@@ -94,7 +84,7 @@ class RestPathSummaryProperty {
             }
         }
         val root = parser.newDocumentBuilder().parse(InputSource(StringReader(document))).documentElement
-        xmlHistory.add(HashMap<List<JsonObject>, Int>().also { classesOf(root, emptyList(), it) })
+        xmlHistory.add(classesOfXml(root))
         assertRevisions("xml", xmlHistory, earlier)
     }
 
@@ -105,40 +95,6 @@ class RestPathSummaryProperty {
         val revision = earlier % history.size
         val old = client.get(port, "127.0.0.1", "/$db/res/pathSummary?revision=$revision").send().coAwait()
         assertClasses(read(old, revision), history[revision])
-    }
-
-    private fun classesOf(value: Any?, path: List<JsonObject>, classes: Classes) {
-        when (value) {
-            is JsonObject -> for (name in value.fieldNames()) {
-                val member = path.plusElement(key(name))
-                classes.merge(member, 1, Int::plus)
-                classesOf(value.getValue(name), member, classes)
-            }
-            is JsonArray -> {
-                val elements = path.plusElement(array())
-                classes.merge(elements, 1, Int::plus)
-                for (element in value) classesOf(element, elements, classes)
-            }
-        }
-    }
-
-    private fun classesOf(node: Node, path: List<JsonObject>, classes: Classes) {
-        if (node is ProcessingInstruction) {
-            classes.merge(path.plusElement(JsonObject().put("kind", "processingInstruction").put("name", node.target)), 1, Int::plus)
-        }
-        if (node !is Element) return
-        val element = path.plusElement(xmlStep("element", node.localName, node.namespaceURI.orEmpty()))
-        classes.merge(element, 1, Int::plus)
-        for (index in 0 until node.attributes.length) {
-            val attribute = node.attributes.item(index)
-            val step = if (attribute.namespaceURI == XMLConstants.XMLNS_ATTRIBUTE_NS_URI) {
-                xmlStep("namespace", if (attribute.prefix == null) "" else attribute.localName, attribute.nodeValue)
-            } else {
-                xmlStep("attribute", attribute.localName, attribute.namespaceURI.orEmpty())
-            }
-            classes.merge(element.plusElement(step), 1, Int::plus)
-        }
-        for (index in 0 until node.childNodes.length) classesOf(node.childNodes.item(index), element, classes)
     }
 
     @Provide

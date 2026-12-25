@@ -100,8 +100,12 @@ final class StoreBoundExecutorCache implements AutoCloseable {
   /** Set by {@link #close()}; a resolve after close hands back nothing rather than a live pool. */
   private boolean closed;
 
-  /** Identity of a cached executor: the resource it reads and the revision it is pinned to. */
-  private record ExecutorKey(String database, String resource, int revision) {
+  /**
+   * Identity of a cached executor: the resource it reads and the revision it is pinned to. A
+   * truncated or replaced resource issues a revision number again for other content, and only the
+   * incarnation id tells the two apart (TXN-404).
+   */
+  private record ExecutorKey(String database, String resource, long incarnationId, int revision) {
   }
 
   /** A literal {@code jn:doc}/{@code jn:open} lifted from the parsed AST. */
@@ -202,7 +206,8 @@ final class StoreBoundExecutorCache implements AutoCloseable {
     if (revision < 0 || revision > mostRecent) {
       return null;
     }
-    final ExecutorKey key = new ExecutorKey(source.database(), source.resource(), revision);
+    final ExecutorKey key =
+        new ExecutorKey(source.database(), source.resource(), session.getResourceConfig().getIncarnationId(), revision);
     final SirixVectorizedExecutor built;
     final SirixVectorizedExecutor evicted;
     synchronized (lock) {
@@ -467,11 +472,16 @@ final class StoreBoundExecutorCache implements AutoCloseable {
 
   /**
    * Whether an executor for the given resource and revision is currently cached — for tests.
-   * {@code containsKey} does not count as an access, so asking leaves the LRU order untouched.
+   * Iterating the keys does not count as an access, so asking leaves the LRU order untouched.
    */
   boolean isCached(final String database, final String resource, final int revision) {
     synchronized (lock) {
-      return executors.containsKey(new ExecutorKey(database, resource, revision));
+      for (final ExecutorKey key : executors.keySet()) {
+        if (key.revision() == revision && key.database().equals(database) && key.resource().equals(resource)) {
+          return true;
+        }
+      }
+      return false;
     }
   }
 }

@@ -98,7 +98,7 @@ tests = ["io.sirix.access.FormatRepairBoundaryTest", "io.sirix.access.DatabasesI
 
 [[association]]
 class = "io.sirix.access.trx.node.AbstractResourceSession"
-tests = ["io.sirix.budget.ResourceReplacementRetirementWorkBudgetTest", "io.sirix.access.ReadTransactionScopeTest", "io.sirix.access.trx.node.ReadTransactionReleaseFailureTest", "io.sirix.access.ResourceAccessScopeWriteBoundaryTest"]
+tests = ["io.sirix.budget.ResourceReplacementRetirementWorkBudgetTest", "io.sirix.access.ReadTransactionScopeTest", "io.sirix.access.trx.node.ReadTransactionReleaseFailureTest", "io.sirix.access.ResourceAccessScopeWriteBoundaryTest", "io.sirix.index.path.summary.PathSummaryLoadFailureTest"]
 
 # FMT-209 spans public lifecycle operations and kind-local revision-root metadata.
 [[association]]
@@ -312,7 +312,7 @@ tests = ["io.sirix.backup.BackupDerivedResourceTest"]
 
 [[association]]
 class = "io.sirix.cache.BufferManagerImpl"
-tests = ["io.sirix.cache.BackupPressureHandlerTest", "io.sirix.cache.FrameStarvationTest", "io.sirix.cache.BufferManagerImplPressureTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.index.hot.cache.HOTHeapCacheBudgetTest", "io.sirix.cache.BufferManagerImplSharedBudgetTest", "io.sirix.cache.PriorityEvictionTest", "io.sirix.cache.UnifiedFrameBudgetTest", "io.sirix.cache.MemoryConfigurationTest"]
+tests = ["io.sirix.cache.BackupPressureHandlerTest", "io.sirix.cache.FrameStarvationTest", "io.sirix.cache.BufferManagerImplPressureTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.index.hot.cache.HOTHeapCacheBudgetTest", "io.sirix.cache.BufferManagerImplSharedBudgetTest", "io.sirix.cache.PriorityEvictionTest", "io.sirix.cache.UnifiedFrameBudgetTest", "io.sirix.cache.MemoryConfigurationTest", "io.sirix.cache.ReissuedRevisionCacheTest"]
 
 # MEM step 1: the spec-derived tests of the frame transfer, release protocol, re-charge, capacity
 # and slot relief (spec/MEM-memory-pool.md) do not carry the allocator's name.
@@ -895,7 +895,7 @@ tests = ["io.sirix.rest.crud.QueryRevisionPagingTest", "io.sirix.rest.crud.Query
 # QRY-801: every implicit-revision read site and function answers the store's resolver.
 [[association]]
 class = "io.sirix.query.StoreBoundExecutorCache"
-tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.AutoWiredExecutorTest", "io.sirix.query.budget.IndexRoutedGroupWorkBudgetTest"]
+tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.AutoWiredExecutorTest", "io.sirix.query.budget.IndexRoutedGroupWorkBudgetTest", "io.sirix.query.ReissuedRevisionQueryTest"]
 
 [[association]]
 class = "io.sirix.query.compiler.expression.IndexExpr"
@@ -1222,3 +1222,7 @@ tests = ["io.sirix.rest.crud.RestPathSummaryRequestConformance", "io.sirix.rest.
 [[association]]
 class = "io.sirix.rest.crud.PathSummarySerializer"
 tests = ["io.sirix.rest.crud.RestPathSummaryEntriesConformance", "io.sirix.rest.crud.RestPathSummaryErrorConformance", "io.sirix.budget.RestPathSummaryWorkBudgetTest"]
+
+[[association]]
+class = "io.sirix.cache.NamesCache"
+tests = ["io.sirix.cache.ReissuedRevisionCacheTest"]

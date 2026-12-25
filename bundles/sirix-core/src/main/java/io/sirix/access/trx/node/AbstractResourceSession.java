@@ -48,6 +48,7 @@ import io.sirix.index.Indexes;
 import io.sirix.index.hot.HOTCommitNormalizer;
 import io.sirix.index.interval.ValidTimeReadCache;
 import io.sirix.index.path.summary.PathSummaryReader;
+import io.sirix.index.projection.ProjectionIndexCatalog;
 import io.sirix.io.IOStorage;
 import io.sirix.io.Reader;
 import io.sirix.io.RevisionIndex;
@@ -891,6 +892,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
       return new CatalogueRevisions(Arrays.copyOf(revisions, retained), current.listed());
     });
     invalidateIndexControllers(revision + 1);
+    ProjectionIndexCatalog.invalidateAfter(resourceConfig.getResource().toString(), revision);
   }
 
   protected abstract void invalidateIndexControllers(int firstRevision);

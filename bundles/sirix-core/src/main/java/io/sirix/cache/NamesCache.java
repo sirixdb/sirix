@@ -75,5 +75,10 @@ public final class NamesCache implements Cache<NamesCacheKey, Names> {
   }
 
   @Override
+  public ConcurrentMap<NamesCacheKey, Names> asMap() {
+    return cache.asMap();
+  }
+
+  @Override
   public void close() {}
 }

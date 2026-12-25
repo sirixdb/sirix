@@ -819,6 +819,17 @@ public final class BufferManagerImpl implements BufferManager {
                                .removeIf(key -> key.databaseId() == databaseId && key.resourceId() == resourceId);
   }
 
+  /**
+   * Drops the path summaries and name dictionaries of one scope. Both are keyed by a revision number,
+   * and a truncation gives that number to the next commit, which would then be read with the paths
+   * and names of the removed revision (TXN-404).
+   */
+  private void clearRevisionDerivedCaches(final Predicate<PathSummaryCacheKey> pathSummaries,
+      final Predicate<NamesCacheKey> names) {
+    pathSummaryCache.asMap().keySet().removeIf(pathSummaries);
+    namesCache.asMap().keySet().removeIf(names);
+  }
+
   @Override
   public Cache<PathSummaryCacheKey, PathSummaryData> getPathSummaryCache() {
     return pathSummaryCache;
@@ -1140,6 +1151,7 @@ public final class BufferManagerImpl implements BufferManager {
 
   @Override
   public void clearCachesForDatabase(long databaseId) {
+    clearRevisionDerivedCaches(key -> key.databaseId() == databaseId, key -> key.databaseId() == databaseId);
     // try/catch/finally around the WHOLE body, not just around the HOT page sweep. The body's
     // exception is CAPTURED rather than left to propagate on its own, because a bare finally that
     // itself throws discards it outright — not even as a suppressed cause — and the body's failure is
@@ -1252,6 +1264,8 @@ public final class BufferManagerImpl implements BufferManager {
     // (databaseId, resourceId, ...) and a resource recreated with the same ids would otherwise be
     // served its predecessor's verdicts, records and warm markers.
     clearDictionaryCachesForResource(databaseId, resourceId);
+    clearRevisionDerivedCaches(key -> key.databaseId() == databaseId && key.resourceId() == resourceId,
+        key -> key.databaseId() == databaseId && key.resourceId() == resourceId);
     // try/catch/finally around the WHOLE body, not just around the HOT page sweep. The body's
     // exception is CAPTURED rather than left to propagate on its own, because a bare finally that
     // itself throws discards it outright — not even as a suppressed cause — and the body's failure is

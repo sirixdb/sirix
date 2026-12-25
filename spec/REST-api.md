@@ -1302,7 +1302,7 @@ windows and unpaged responses, including results inside a query-plan envelope. X
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [PathSummaryHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/PathSummaryHandler.kt); [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml), `getPathSummary`
-- **Verified by:** [RestPathSummaryRequestConformance.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryRequestConformance.kt), [RestPathSummaryProperty.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryProperty.kt)
+- **Verified by:** [RestPathSummaryRequestConformance.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryRequestConformance.kt), [RestPathSummaryProperty.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryProperty.kt), [RestPathSummaryHistoryProperty.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryHistoryProperty.kt) (rollback, revert, truncation and cold reads in every versioning type)
 - **Evidence class:** code+test (CI verification pending)
 - **Gap/note:** The maintainer approved typed rows as the default response on the existing experimental route before 1.0. The offline suites drive the served route with authentication replaced.
 
@@ -1316,7 +1316,7 @@ _Verify: live HTTP (omitted revision for JSON and XML, explicit historical JSON 
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [PathSummarySerializer.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/PathSummarySerializer.kt); [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml), `PathSummary`
-- **Verified by:** [RestPathSummaryEntriesConformance.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryEntriesConformance.kt), [RestPathSummaryProperty.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryProperty.kt)
+- **Verified by:** [RestPathSummaryEntriesConformance.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryEntriesConformance.kt), [RestPathSummaryProperty.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryProperty.kt), [RestPathSummaryHistoryProperty.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryHistoryProperty.kt) (rollback, revert, truncation and cold reads in every versioning type)
 - **Evidence class:** code+test (CI verification pending)
 - **Gap/note:** `path` serves display clients. The root cursor is internal to the index. The property compares the rows with path classes derived from the document text by an independent parser, for every revision of a growing history.
 
@@ -1624,7 +1624,7 @@ and before 1.0; this stage claims neither timed acceptance nor measured crossove
 | REST-403 | [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt); [QuerySnapshotTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QuerySnapshotTest.kt) | partial |
 | REST-404 | [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt) | partial |
 | REST-405 | [QueryNodeIdentityTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryNodeIdentityTest.kt) | partial |
-| REST-501 | [RestPathSummaryRequestConformance.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryRequestConformance.kt); [RestPathSummaryProperty.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryProperty.kt) | partial |
-| REST-502 | [RestPathSummaryEntriesConformance.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryEntriesConformance.kt); [RestPathSummaryProperty.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryProperty.kt) | partial |
+| REST-501 | [RestPathSummaryRequestConformance.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryRequestConformance.kt); [RestPathSummaryProperty.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryProperty.kt); [RestPathSummaryHistoryProperty.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryHistoryProperty.kt) | partial |
+| REST-502 | [RestPathSummaryEntriesConformance.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryEntriesConformance.kt); [RestPathSummaryProperty.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryProperty.kt); [RestPathSummaryHistoryProperty.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryHistoryProperty.kt) | partial |
 | REST-503 | [RestPathSummaryErrorConformance.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryErrorConformance.kt); [AuthNegativeTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/AuthNegativeTest.kt):`pathSummaryAuthorizesBeforeExistenceOrRevision` | partial |
 | REST-504 | [RestPathSummaryWorkBudgetTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/budget/RestPathSummaryWorkBudgetTest.kt). **Planned:** GUI DWS-191 measurements. | partial |

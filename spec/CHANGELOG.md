@@ -6,6 +6,12 @@
   with clause 5: opening a path summary reads every class of the revision or fails with a
   `SirixIOException`. A record that a stored link names and that cannot be read never yields a
   shorter summary, and none is cached. No new default.
+  Clause 6 says the same for the root of an open summary: a move to it that the storage cannot answer
+  fails, so a path lookup never returns the classes of a subtree as if they were all.
+- Amend [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate): what the process
+  derived from a removed revision, such as its path summary, its names, the columns of its projections
+  and results computed over it, never answers for a later revision that is issued the same number.
+  No new default.
 - Amend [REST-501](REST-api.md#rest-501--path-summary-request-and-revision-selection) and
   [REST-503](REST-api.md#rest-503--empty-summaries-and-refusal): the path summary is JSON whatever
   `Accept` names, and a failure while reading it is a 500 whatever type the engine reports it with.
