@@ -72,6 +72,10 @@ The point read cannot cost less with a hash more, so differences below about 1 %
 count. An estimate from the cost per byte: one HOT leaf and up to three older
 fragments of about 3,000 bytes per page of the document are about 25,000 instructions, 0.1 to 0.2 %. A read of cached pages and a commit do no more hashing: the writer had the hash already.
 
+Decoding a parent page allocates 16 bytes more for each older fragment it names, because the entry holds the
+hash: 217,560 → 250,328 bytes for a full page with two fragments per reference, and nothing more without
+fragments. The kit `parent-page` of the driver names this as a regression.
+
 *Can the hash be taken over bytes that are read anyway?* Yes. It covers the stored frame, which the reader loads
 whole when it verifies; the one path that loads parts of a frame is used only with verification off.
 
