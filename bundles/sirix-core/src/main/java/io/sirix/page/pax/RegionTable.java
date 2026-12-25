@@ -1152,6 +1152,7 @@ public final class RegionTable implements AutoCloseable {
       // Bits still outstanding. When this hits zero the rest of the table is of no interest and the
       // read returns without touching it — which is what makes a bounded, partial page read possible.
       int remaining = kindMask;
+      int seen = 0;
       for (int i = 0; i < count; i++) {
         if (stopWhenSatisfied && remaining == 0) {
           break;
@@ -1161,6 +1162,12 @@ public final class RegionTable implements AutoCloseable {
         final int rawLen = source.readInt();
         if (rawLen < 0 || rawLen > Integer.MAX_VALUE - DECODE_TAIL_SLACK) {
           throw new IllegalStateException("region kind " + kind + " declares invalid rawLen=" + rawLen);
+        }
+        if (kind >= 0 && kind < KIND_COUNT) {
+          if ((seen & 1 << kind) != 0) {
+            throw new IllegalStateException("region kind " + kind + " stands twice in a region table"); // FMT-245
+          }
+          seen |= 1 << kind;
         }
         // Unwanted kind: step over its bytes without touching them. RAW is the raw length;
         // LZ77 stores the encoded length in the int that follows.

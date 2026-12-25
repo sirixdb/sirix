@@ -2,6 +2,9 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [FMT-245](FMT-disk-format.md#fmt-245--the-head-of-a-record-page). A reader refuses a record page with an
+  unknown header flag or structural flag, with a region kind that is there twice, or whose two copies of key,
+  revision and index type differ, and a record page that is not the one its reference stands for.
 - Add [CONF-115](CONF-configuration.md#conf-115--the-names-of-an-index-catalogue) and amend CONF-103. An index
   catalogue has a version and holds only the names of the table; dbsetting.obj holds five members in
   their order. Anything else is refused with its name.

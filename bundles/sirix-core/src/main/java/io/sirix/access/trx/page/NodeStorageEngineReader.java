@@ -2393,6 +2393,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       return null;
     }
     final RegionsOnlyPage page = pageReader.readRegionsOnly(reference, resourceConfig, regionKindMask, regionDeferMask);
+    requireRequestedColumns(indexLogKey, page);
     if (page != null && !page.hasCompleteColumnCoverage()) {
       page.close();
       return null;
@@ -2513,7 +2514,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     }
     hintDurableReferences(fragmentRefs, count - 1);
     try {
-      fragments[0] = pageReader.readRegionsOnly(reference, resourceConfig, regionKindMask, 0);
+      final RegionsOnlyPage newest = pageReader.readRegionsOnly(reference, resourceConfig, regionKindMask, 0);
+      requireRequestedColumns(indexLogKey, newest);
+      fragments[0] = newest;
       if (fragments[0] == null || !fragments[0].hasSlotBitmap() || !fragments[0].hasCompleteColumnCoverage()) {
         closeRegionFragments(fragments);
         return null;
@@ -2799,6 +2802,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
                                    : ref -> (KeyValueLeafPage) pageReader.read(ref, config));
 
       if (page != null) {
+        requireRequestedPage(indexLogKey, page);
         pageReferenceToRecordPage.setPage(page);
         closeCurrentPageGuard();
         currentPageGuard = PageGuard.wrapAlreadyGuarded(page);
@@ -2818,6 +2822,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
                                  ref -> (KeyValueLeafPage) loadDataPageFromDurableStorageAndCombinePageFragments(ref));
 
     if (page != null) {
+      requireRequestedPage(indexLogKey, page);
       pageReferenceToRecordPage.setPage(page);
       closeCurrentPageGuard();
       currentPageGuard = PageGuard.wrapAlreadyGuarded(page);
@@ -2825,6 +2830,35 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     }
 
     return null;
+  }
+
+  /**
+   * FMT-245: the page behind a reference is the one the path to it stands for. Two integer
+   * comparisons for each page a transaction resolves.
+   *
+   * @param page the page, guarded by this call's caller; the guard is released before a refusal
+   */
+  private static void requireRequestedPage(final IndexLogKey requested, final KeyValueLeafPage page) {
+    if (page.getPageKey() != requested.getRecordPageKey() || page.getIndexType() != requested.getIndexType()) {
+      final SirixIOException refusal = foreignPage(requested, page.getIndexType(), page.getPageKey());
+      releaseFragmentGuardAfterFailure(page, refusal);
+      throw refusal;
+    }
+  }
+
+  /** FMT-245 for a page read without its records; columns are decoded from document pages alone. */
+  private static void requireRequestedColumns(final IndexLogKey requested, final @Nullable RegionsOnlyPage page) {
+    if (page != null && page.getPageKey() != requested.getRecordPageKey()) {
+      final long found = page.getPageKey();
+      page.close();
+      throw foreignPage(requested, IndexType.DOCUMENT, found);
+    }
+  }
+
+  private static SirixIOException foreignPage(final IndexLogKey requested, final IndexType foundType,
+      final long foundKey) {
+    return new SirixIOException("Expected record page " + requested.getRecordPageKey() + " of index type "
+        + requested.getIndexType() + " but found record page " + foundKey + " of index type " + foundType);
   }
 
   private void setMostRecentlyReadRecordPage(IndexLogKey indexLogKey, PageReference pageReference,

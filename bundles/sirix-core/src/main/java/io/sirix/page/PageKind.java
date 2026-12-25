@@ -175,12 +175,14 @@ public enum PageKind {
       out[3] = KeyValueLeafPage.NO_FSST_SYMBOL_TABLE_ID;
       out[4] = 0L;
       out[0] = Utils.getVarLong(source); // recordPageKey
-      out[1] = source.readInt(); // revision
-      readSlottedIndexType(source, out[0]);
+      final int revision = source.readInt();
+      out[1] = revision;
+      final IndexType indexType = readSlottedIndexType(source, out[0]);
       // Read the header even when the caller does not need its bitmap: its positive completeness
       // certificate says whether bounded column reads may trust that no value lives in overflow.
       final byte[] headerBitmapBytes = headerBitmapScratch.get();
       source.read(headerBitmapBytes, 0, PageLayout.DISK_HEADER_BITMAP_SIZE);
+      validateHeader(headerBitmapBytes, out[0], revision, indexType);
       out[4] = PageLayout.hasCompleteColumnCoverage(headerBitmapBytes)
           ? 1L
           : 0L;
@@ -193,7 +195,7 @@ public enum PageKind {
       source.readInt(); // onDiskHeapSize
       final int templateCount = source.readByte() & 0xFF;
       if (templateCount > 0) {
-        skipStructuralFlags(source);
+        readStructuralFlags(source, out[0]);
       }
       source.readInt(); // templatePoolBytes
       if (chunkedBody) {
@@ -246,14 +248,14 @@ public enum PageKind {
       final boolean hasOverflowSlotSidecar = (flags & FLAG_OVERFLOW_SLOT_SIDECAR) != 0;
       final long recordPageKey = Utils.getVarLong(source);
       final int revision = source.readInt();
-      // indexType: read (not skipped) so the byte is consumed exactly like the full parse does.
-      readSlottedIndexType(source, recordPageKey);
+      final IndexType indexType = readSlottedIndexType(source, recordPageKey);
 
       // The regions carry their own slot ids, so a single-fragment read needs nothing from here —
       // but a FRAGMENT's populated-slot bitmap decides which fragment owns a slot during versioned
       // reconstruction, and it costs one 160-byte read we are passing over anyway.
       final byte[] headerBitmapBytes = headerBitmapScratch.get();
       source.read(headerBitmapBytes);
+      validateHeader(headerBitmapBytes, recordPageKey, revision, indexType);
       final long[] slotBitmap = new long[PageLayout.BITMAP_WORDS];
       PageLayout.copyBitmapTo(headerBitmapBytes, slotBitmap);
 
@@ -264,7 +266,7 @@ public enum PageKind {
       source.readInt(); // onDiskHeapSize
       final int templateCount = source.readByte() & 0xFF;
       if (templateCount > 0) {
-        skipStructuralFlags(source);
+        readStructuralFlags(source, recordPageKey);
       }
       source.readInt(); // templatePoolBytes
       long fsstSymbolTableId = KeyValueLeafPage.NO_FSST_SYMBOL_TABLE_ID;
@@ -336,6 +338,22 @@ public enum PageKind {
         throw new SirixIOException("page " + pageKey + " holds node history in a slotted record page");
       }
       return indexType;
+    }
+
+    /**
+     * The 160-byte header repeats the key, the revision and the index type that stand before it, and
+     * has no flag this reader does not know (FMT-245).
+     */
+    private static void validateHeader(final byte[] headerBitmap, final long pageKey, final int revision,
+        final IndexType indexType) {
+      if (!PageLayout.repeats(headerBitmap, pageKey, revision, indexType.getID())) {
+        throw new SirixIOException("page " + pageKey + " of revision " + revision + " and index type " + indexType
+            + " has a header that names another page");
+      }
+      if (PageLayout.unknownFlags(headerBitmap) != 0) {
+        throw new SirixIOException("page " + pageKey + " declares unknown header flags 0x"
+            + Integer.toHexString(PageLayout.unknownFlags(headerBitmap)));
+      }
     }
 
     /** Validate the fixed header before it can index any page-sized scratch array. */
@@ -464,6 +482,7 @@ public enum PageKind {
       // PageLayout#getBitmapWord(byte[], int).
       final byte[] headerBitmapBytes = headerBitmapScratch.get();
       source.read(headerBitmapBytes);
+      validateHeader(headerBitmapBytes, recordPageKey, revision, indexType);
       final int populatedCount = PageLayout.getPopulatedCount(headerBitmapBytes);
       validatePopulatedCount(recordPageKey, headerBitmapBytes, populatedCount);
 
@@ -669,20 +688,9 @@ public enum PageKind {
           // [if hashElisionActive] zeroHashBitmap (ceil(populatedCount/8) bytes)
           // [if parentKeyColumnActive] int columnLen + column bytes
           // heap bytes (onDiskHeapSize)
-          final int structuralFlags = source.readByte() & 0xFF;
-          // A second flags byte only exists when one of the levers that did not fit the first is on,
-          // so a page using none of them is byte-identical to what a pre-change writer produced.
-          final int extendedFlags = (structuralFlags & STRUCT_FLAG_EXTENDED) != 0
-              ? source.readByte() & 0xFF
-              : 0;
-          if ((extendedFlags & ~(EXT_FLAG_RIGHT_SIB_COLUMN | EXT_FLAG_LEFT_SIB_COLUMN)) != 0) {
-            throw new SirixIOException("page " + recordPageKey + " declares unknown extended structural flags 0x"
-                + Integer.toHexString(extendedFlags));
-          }
-          if ((structuralFlags & STRUCT_FLAG_EXTENDED) != 0 && extendedFlags == 0) {
-            throw new SirixIOException(
-                "page " + recordPageKey + " announces an extended structural-flags byte that turns nothing on");
-          }
+          final int allFlags = readStructuralFlags(source, recordPageKey);
+          final int structuralFlags = allFlags & 0xFF;
+          final int extendedFlags = allFlags >>> Byte.SIZE;
           rightSibColumnActive = (extendedFlags & EXT_FLAG_RIGHT_SIB_COLUMN) != 0;
           leftSibColumnActive = (extendedFlags & EXT_FLAG_LEFT_SIB_COLUMN) != 0;
           hashElisionActive = (structuralFlags & STRUCT_FLAG_HASH_ELISION) != 0;
@@ -7980,20 +7988,38 @@ public enum PageKind {
   private static final int INJECT_LEFT_SIB_KEY = 6;
 
   /**
-   * Step over a deduplicated body's structural-flags byte — and the extended byte behind it, when the
-   * first one says there is one.
+   * Read the structural flags of a page with templates. A second flags byte only exists when one of
+   * the levers that did not fit the first is on, so a page using none of them is byte-identical to
+   * what a pre-change writer produced.
    *
-   * <p>
-   * Three readers parse this header independently: the full deserialization, the region-table probe
-   * and the regions-only decode. Sharing the step is what keeps a new flag from silently desynching
-   * two of them, which is exactly what an extra byte nobody skipped would do.
-   *
-   * @param source positioned at the structural-flags byte
+   * @return the flags byte, and the extended flags in the bits above it
    */
-  private static void skipStructuralFlags(final BytesIn<?> source) {
-    if ((source.readByte() & STRUCT_FLAG_EXTENDED) != 0) {
-      source.readByte();
+  private static int readStructuralFlags(final BytesIn<?> source, final long pageKey) {
+    final int structuralFlags = source.readByte() & 0xFF;
+    if ((structuralFlags & ~KNOWN_STRUCT_FLAGS) != 0) {
+      throw new SirixIOException(
+          "page " + pageKey + " declares unknown structural flags 0x" + Integer.toHexString(structuralFlags));
     }
+    if ((structuralFlags & STRUCT_FLAG_EXTENDED) == 0) {
+      return structuralFlags;
+    }
+    final int extendedFlags = source.readByte() & 0xFF;
+    if ((extendedFlags & ~KNOWN_EXT_FLAGS) != 0) {
+      throw new SirixIOException(
+          "page " + pageKey + " declares unknown extended structural flags 0x" + Integer.toHexString(extendedFlags));
+    }
+    if (extendedFlags == 0) {
+      throw new SirixIOException(
+          "page " + pageKey + " announces an extended structural-flags byte that turns nothing on");
+    }
+  /** The structural flags a 1.0 reader knows (FMT-245). */
+  private static final int KNOWN_STRUCT_FLAGS = STRUCT_FLAG_HASH_ELISION | STRUCT_FLAG_PARENT_KEY_COLUMN
+      | STRUCT_FLAG_PATH_NODE_KEY_COLUMN | STRUCT_FLAG_VALUE_ELISION | STRUCT_FLAG_NAME_KEY_ELISION
+      | STRUCT_FLAG_DERIVED_ELISION | STRUCT_FLAG_EXTENDED;
+
+  /** The extended structural flags a 1.0 reader knows (FMT-245). */
+  private static final int KNOWN_EXT_FLAGS = EXT_FLAG_RIGHT_SIB_COLUMN | EXT_FLAG_LEFT_SIB_COLUMN;
+
   }
 
   /** Post-codec attribution class: a fused {@code OBJECT_NAMED_*} record. */
@@ -8009,6 +8035,7 @@ public enum PageKind {
   private static final int OBJECT_KIND_ID = 24;
 
   /** Node kind id of {@code ARRAY}. */
+    return structuralFlags | extendedFlags << Byte.SIZE;
   private static final int ARRAY_KIND_ID = 25;
 
   /** Diagnostic-only codec output, sized for whatever section the attribution is measuring. */

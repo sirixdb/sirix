@@ -7,7 +7,7 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-Persistent file identity, geometry, page framing, strict readers, feature negotiation, salts, golden pins, the single-format baseline with its export/import path, the descendant-count field of container records (FMT-501), the reference counts of paths and names (FMT-502), the slots of temporal aggregates (FMT-601 to FMT-605), the identity of the update-diff sidecar cache (FMT-218), the one number type tag table of every number payload (FMT-219), the reservations made before the freeze, a codec ID for Zstandard (FMT-220), an indirect-page flag for a later reference form (FMT-221), and a store feature bit and three page-extension tags for access-group encryption (FMT-222, FMT-223), the retired identifiers (FMT-224), the identifiers, feature bits and extension tags reserved for erasure, retention and ledger hashes (FMT-225), the reserved header fields (FMT-226), the compatibility rules after 1.0 (FMT-403), the rule that every persisted structure has one form (FMT-404), and format-relevant HOT decisions, including the runtime safety of HOT writes against page-cache eviction (FMT-304), which persists no bytes of its own but protects the HOT format decisions kept here. Commit ordering belongs to TXN; persisted JSON settings belong to CONF. Full index algorithms remain P1.
+Persistent file identity, geometry, page framing, strict readers, feature negotiation, salts, golden pins, the single-format baseline with its export/import path, the descendant-count field of container records (FMT-501), the reference counts of paths and names (FMT-502), the slots of temporal aggregates (FMT-601 to FMT-605), the identity of the update-diff sidecar cache (FMT-218), the one number type tag table of every number payload (FMT-219), the reservations made before the freeze, a codec ID for Zstandard (FMT-220), an indirect-page flag for a later reference form (FMT-221), and a store feature bit and three page-extension tags for access-group encryption (FMT-222, FMT-223), the retired identifiers (FMT-224), the identifiers, feature bits and extension tags reserved for erasure, retention and ledger hashes (FMT-225), the reserved header fields (FMT-226), the head of a record page (FMT-245), the compatibility rules after 1.0 (FMT-403), the rule that every persisted structure has one form (FMT-404), and format-relevant HOT decisions, including the runtime safety of HOT writes against page-cache eviction (FMT-304), which persists no bytes of its own but protects the HOT format decisions kept here. Commit ordering belongs to TXN; persisted JSON settings belong to CONF. Full index algorithms remain P1.
 
 ## Requirements
 
@@ -1906,6 +1906,41 @@ that without joined lists. For each damage rule write an image that breaks only 
 that a page without such groups has the image of FMT-241, and that a page read for modification and
 written again without a change of its joined lists keeps them.
 
+### FMT-245 — The head of a record page
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`validateHeader`, `readStructuralFlags`; [PageLayout.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageLayout.java):`repeats`, `unknownFlags`; [RegionTable.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/RegionTable.java):`read`; [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`requireRequestedPage`, `requireRequestedColumns`
+- **Verified by:** [RecordPageHeadConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RecordPageHeadConformanceTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** Written on 2026-12-25 for finding S4 of the [format audit](../docs/FORMAT_FREEZE_AUDIT.md#2-should-be-changed-before-the-freeze). It changes no byte. A page of a HOT index is not covered: its parent knows neither its key nor its revision, so there is nothing to compare with. An older fragment of a record page is not covered either.
+
+A record page states its key, revision and index type in front of its 160-byte header, and the header
+states them again. A reader MUST refuse a record page:
+
+1. whose header has another key, revision or index type than the fields in front of it;
+2. whose header has a flag other than the stored DeweyIDs (bit 0), the string table (bit 1) and the
+   complete column coverage (bit 2);
+3. whose structural flags have bit `0x40`, or whose extended flags have a bit other than `0x01` and
+   `0x02`, or are zero;
+4. whose region table has one region kind twice, whether or not the reader wants that kind.
+
+Each path that reads a record page MUST apply these rules: the read of the whole page, the search for
+its region table and the read of its columns alone.
+
+A reader that follows a reference to the newest fragment of a record page MUST compare the key of the
+page with the key it was looking for, and the index type where it reads the records, and MUST refuse
+another page. The refusal names both. An intact page that a damaged reference or a misplaced write
+puts in the place of another one is found by this even when no checksum is verified. The comparison
+is made once for each page that a transaction resolves and never for a record.
+
+**Acceptance criteria.** For each unknown bit, each empty extended byte and each changed byte of the
+two copies require a refusal from each of the three readers; for a region kind that is there twice a
+refusal with and without interest in it. Point the reference of one record page at another intact page
+of the same index, with its checksum, and require a refusal that names both keys from the record read
+and from the column read, while the other page stays readable in its own place.
+
 ### FMT-301 — HOT fanout legality
 
 - **Level:** MUST
@@ -2756,6 +2791,7 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-242 | See [FMT-242 evidence and remaining gaps](#fmt-242--refusal-of-a-damaged-node-history-page). | partial |
 | FMT-243 | See [FMT-243 evidence and remaining gaps](#fmt-243--node-history-is-read-in-place). | partial |
 | FMT-244 | See [FMT-244 evidence and remaining gaps](#fmt-244--joined-lists-of-a-node-history-page). | partial |
+| FMT-245 | [RecordPageHeadConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RecordPageHeadConformanceTest.java) | partial |
 | FMT-301 | [HOTInvariantValidator.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidator.java); [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java) **Planned:** HOTFanoutConformance: inject one-child nodes at every production constructor/decoder/publish boundary; delete down to one child, cold reopen, then scan and point lookup. | designed |
 | FMT-302 | [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java); [HOTStructuralPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralPropertyTest.java) **Planned:** HOTHeightBoundConformance: independent encoded-key discriminative-position oracle; empty/leaf-only/one-indirect conventions; ascending, descending, shuffled, long common-prefix and variable-length/prefix keys; valid boundaries and malformed repeated/decreasing/undefined/out-of-range leading positions; assert h <= D and D <= 8*L after mutation and cold reopen, across node types; compare lookup/scan with an ordered-map oracle. | designed |
 | FMT-303 | [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`indexTypeIdsArePinned` | partial |
