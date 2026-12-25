@@ -173,7 +173,8 @@ final class UnknownCommitOutcomeQueryTest {
   @Test
   void aStoreFailureKeepsTheReportAsTheCauseOfTheDocumentError() {
     final IOException device = new IOException("EIO");
-    final CommitOutcomeUnknownException unknown = new CommitOutcomeUnknownException(3, Instant.EPOCH, device);
+    final CommitOutcomeUnknownException unknown =
+        new CommitOutcomeUnknownException("shop", "orders", 3, Instant.EPOCH, false, device);
 
     assertSame(unknown, DocumentFailures.of(unknown).getCause());
     assertSame(unknown, CommitOutcomeUnknownException.findIn(DocumentFailures.of(unknown)));

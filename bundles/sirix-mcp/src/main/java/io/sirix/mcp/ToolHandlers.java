@@ -14,6 +14,7 @@ import io.sirix.access.Databases;
 import io.sirix.access.ResourceAccessScope;
 import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.SirixRevisionPrunedException;
+import io.sirix.api.CommitOutcome;
 import io.sirix.api.Database;
 import io.sirix.api.RevisionInfo;
 import io.sirix.api.json.JsonNodeTrx;
@@ -264,6 +265,12 @@ public final class ToolHandlers {
           entries.add(entry);
         }
 
+        if (session.resolveCommitOutcome(session.getMostRecentRevisionNumber() + 1,
+            Instant.EPOCH) == CommitOutcome.UNKNOWN) {
+          // spec: TXN-705 clause 7 -- an overlapping call keeps the failed instance open: the revision after
+          // the head may be on the device, and its absence from this list is no answer.
+          entries.addFirst(Map.of("revision", session.getMostRecentRevisionNumber() + 1, "commitOutcome", "unknown"));
+        }
         return textResult(MAPPER.writeValueAsString(entries));
       }
     });
@@ -745,14 +752,24 @@ public final class ToolHandlers {
   /** The result code of a tool call whose commit has an unknown outcome ({@code spec: TXN-705}). */
   static final String COMMIT_OUTCOME_UNKNOWN = "commit_outcome_unknown";
 
+  /** The result code of a write tool that was refused because of an earlier commit like that. */
+  static final String COMMIT_OUTCOME_REFUSED = "commit_outcome_refused";
+
   /**
    * What the caller of a tool is told then. Each tool call opens and closes the database, so the next
-   * call sees the outcome that occurred.
+   * call sees the outcome that occurred, unless an overlapping call held the database open: then the
+   * history says that it cannot tell.
    */
   static final String COMMIT_OUTCOME_UNKNOWN_MESSAGE =
       "The outcome of the commit is unknown: the revision may or may not exist. Do not repeat the call before "
-          + "reading the history of the resource (sirix_history): the commit happened only if the history lists "
-          + "this revision with this timestamp.";
+          + "reading the history of the resource (sirix_history): once the history does not report an unknown "
+          + "commitOutcome, the commit happened only if it lists this revision with this timestamp.";
+
+  /** What the caller of a refused write tool is told: the revision is not one of its own. */
+  static final String COMMIT_OUTCOME_REFUSED_MESSAGE =
+      "The call was refused and changed nothing in this resource, because the outcome of an earlier commit of the "
+          + "resource is unknown. The revision and the timestamp are those of that earlier commit. Repeat the call "
+          + "once the history of the resource (sirix_history) does not report an unknown commitOutcome.";
 
   @FunctionalInterface
   private interface ToolAction {
@@ -780,10 +797,18 @@ public final class ToolHandlers {
         if (unknown == null) {
           throw e;
         }
-        auditLog.log(toolName, params, "unknown", unknown.getMessage());
+        final boolean refused = unknown.isRefusal();
+        auditLog.log(toolName, params, refused
+            ? "refused"
+            : "unknown", unknown.getMessage());
         LOG.error("Tool {}: the outcome of the commit of revision {} is unknown", toolName, unknown.getRevision(), e);
-        return structuredResult(Map.of("code", COMMIT_OUTCOME_UNKNOWN, "revision", unknown.getRevision(), "timestamp",
-            unknown.getCommitTimestamp().toString(), "message", COMMIT_OUTCOME_UNKNOWN_MESSAGE), true);
+        return structuredResult(Map.of("code", refused
+            ? COMMIT_OUTCOME_REFUSED
+            : COMMIT_OUTCOME_UNKNOWN, "database", unknown.getDatabaseName(), "resource", unknown.getResourceName(),
+            "revision", unknown.getRevision(), "timestamp", unknown.getCommitTimestamp().toString(), "message", refused
+                ? COMMIT_OUTCOME_REFUSED_MESSAGE
+                : COMMIT_OUTCOME_UNKNOWN_MESSAGE),
+            true);
       }
       auditLog.log(toolName, params, Boolean.TRUE.equals(result.isError())
           ? "error"

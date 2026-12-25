@@ -3,6 +3,7 @@ package io.sirix.rest.crud
 import io.sirix.access.Databases
 import io.sirix.io.fault.ForceFaults
 import io.sirix.io.fault.ForceFaults.Loss
+import io.sirix.rest.COMMIT_OUTCOME_REFUSED_MESSAGE
 import io.sirix.rest.COMMIT_OUTCOME_UNKNOWN_MESSAGE
 import io.sirix.spec.Verifies
 import io.vertx.core.buffer.Buffer
@@ -84,6 +85,8 @@ class UnknownCommitOutcomeRestTest {
                         val body = response.bodyAsJsonObject()!!
                         assertEquals(COMMIT_OUTCOME_UNKNOWN_MESSAGE, body.getString("message"))
                         assertEquals("unknown", body.getString("commitOutcome"))
+                        assertEquals("db", body.getString("database"))
+                        assertEquals(resource, body.getString("resource"))
                         assertEquals(2, body.getInteger("revision"))
                         val listed = history[2]
                         if (listed != null) {
@@ -100,6 +103,45 @@ class UnknownCommitOutcomeRestTest {
             }
             assertTrue(unknownOutcomes > 0, "no barrier of the update made its outcome unknown")
             assertTrue(committed in 1 until unknownOutcomes, "the faults must leave both outcomes: $committed")
+        }
+    }
+
+    /**
+     * Clause 7: overlapping requests keep the database instance open, and with it the fence. Until the
+     * last of them ends, the history cannot tell whether the commit happened and says so, and every other
+     * write is refused as one that changed nothing. The database handle of this test is such a request.
+     */
+    @Test
+    fun whileAnotherRequestHoldsTheDatabaseTheHistoryDoesNotPretendToKnow() = runBlocking {
+        OfflineRestServer.withHttp(directory) { client, port ->
+            faults.arm(0, Loss.KEPT)
+            create(client, port, "doc")
+            val unknown = Databases.openJsonDatabase(directory.resolve("sirix-data/db")).use {
+                faults.arm(1, Loss.LOST)
+                val failed = update(client, port, "doc")
+                assertEquals("unknown", failed.bodyAsJsonObject()!!.getString("commitOutcome"), failed.bodyAsString())
+
+                val undecided = historyResponse(client, port, "doc")
+                assertEquals("unknown", undecided.getString("commitOutcome"), undecided.encode())
+                assertEquals(1, undecided.getJsonArray("history").size())
+
+                val refused = update(client, port, "doc")
+                assertEquals(500, refused.statusCode())
+                val body = refused.bodyAsJsonObject()!!
+                assertEquals(COMMIT_OUTCOME_REFUSED_MESSAGE, body.getString("message"))
+                assertEquals("refused", body.getString("commitOutcome"))
+                assertEquals("doc", body.getString("resource"))
+                assertEquals(failed.bodyAsJsonObject()!!.getString("commitTimestamp"), body.getString("commitTimestamp"))
+                faults.arm(0, Loss.KEPT)
+                body
+            }
+
+            // The last holder is gone: now the history knows, and the refused write can be sent again.
+            val decided = historyResponse(client, port, "doc")
+            assertFalse(decided.containsKey("commitOutcome"), decided.encode())
+            assertFalse(decided.getJsonArray("history").any { (it as JsonObject).getInteger("revision") == unknown.getInteger("revision") })
+            assertEquals(200, update(client, port, "doc").statusCode())
+            assertEquals("[[1],0]", read(client, port, "doc"))
         }
     }
 
@@ -201,11 +243,17 @@ class UnknownCommitOutcomeRestTest {
 
     /** The commit timestamp of each revision the history lists, by revision number. */
     private suspend fun history(client: WebClient, port: Int, resource: String): Map<Int, String> {
-        val response = client.get(port, "127.0.0.1", "/db/$resource/history").send().coAwait()
-        assertEquals(200, response.statusCode(), response.bodyAsString())
-        return response.bodyAsJsonObject()!!.getJsonArray("history").associate {
+        val history = historyResponse(client, port, resource)
+        assertFalse(history.containsKey("commitOutcome"), "no request holds the database: ${history.encode()}")
+        return history.getJsonArray("history").associate {
             val entry = it as JsonObject
             entry.getInteger("revision") to entry.getString("revisionTimestamp")
         }
+    }
+
+    private suspend fun historyResponse(client: WebClient, port: Int, resource: String): JsonObject {
+        val response = client.get(port, "127.0.0.1", "/db/$resource/history").send().coAwait()
+        assertEquals(200, response.statusCode(), response.bodyAsString())
+        return response.bodyAsJsonObject()!!
     }
 }

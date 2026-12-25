@@ -13,6 +13,7 @@ import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -95,6 +96,8 @@ final class UnknownCommitOutcomeToolTest {
     assertThat(text(result)).doesNotContain("Operation failed");
     final Map<?, ?> report = (Map<?, ?>) result.structuredContent();
     assertThat(report.get("code")).isEqualTo(ToolHandlers.COMMIT_OUTCOME_UNKNOWN);
+    assertThat(report.get("database")).isEqualTo(DATABASE);
+    assertThat(report.get("resource")).isEqualTo(RESOURCE);
     assertThat(report.get("revision")).isEqualTo(head + 1);
     assertThat(report.get("message")).isEqualTo(ToolHandlers.COMMIT_OUTCOME_UNKNOWN_MESSAGE);
     assertThat(faults.barriersAfterFailure()).as("barriers: %s", faults.trace()).isZero();
@@ -104,7 +107,8 @@ final class UnknownCommitOutcomeToolTest {
 
     // The tool call closed the database, so the history is what a reopened store shows.
     faults.arm(0, Loss.KEPT);
-    final String history = text(tools.history(null, request(Map.of("database", DATABASE, "resource", RESOURCE))));
+    final String history = history();
+    assertThat(history).doesNotContain("commitOutcome");
     final int resolved = newestRevision();
     assertThat(resolved).isBetween(head, head + 1);
     if (resolved == head + 1) {
@@ -120,6 +124,40 @@ final class UnknownCommitOutcomeToolTest {
         : "revert");
     assertThat(next.isError()).as(text(next)).isFalse();
     assertThat(newestRevision()).isEqualTo(resolved + 1);
+  }
+
+  /**
+   * Clause 7: an overlapping call holds the database, and with it the fence. The history says that it
+   * cannot tell, and another write is refused as one that changed nothing and may be repeated.
+   */
+  @Test
+  void whileAnotherCallHoldsTheDatabaseTheHistoryDoesNotPretendToKnow() throws IOException {
+    final int head = newestRevision();
+    try (final var held = Databases.openJsonDatabase(directory.resolve(DATABASE))) {
+      assertThat(held.isOpen()).isTrue();
+      faults.arm(1, Loss.LOST);
+      final Map<?, ?> failed = (Map<?, ?>) call("update").structuredContent();
+      assertThat(failed.get("code")).isEqualTo(ToolHandlers.COMMIT_OUTCOME_UNKNOWN);
+
+      assertThat(history()).contains("\"commitOutcome\":\"unknown\"").contains("\"revision\":" + (head + 1));
+      final CallToolResult refused = call("update");
+      assertThat(refused.isError()).isTrue();
+      final Map<?, ?> report = (Map<?, ?>) refused.structuredContent();
+      assertThat(report.get("code")).isEqualTo(ToolHandlers.COMMIT_OUTCOME_REFUSED);
+      assertThat(report.get("message")).isEqualTo(ToolHandlers.COMMIT_OUTCOME_REFUSED_MESSAGE);
+      assertThat(report.get("resource")).isEqualTo(RESOURCE);
+      assertThat(report.get("timestamp")).isEqualTo(failed.get("timestamp"));
+      assertThat(Files.readAllLines(audit).getLast()).contains("\"status\":\"refused\"");
+      faults.arm(0, Loss.KEPT);
+    }
+
+    assertThat(history()).doesNotContain("commitOutcome").doesNotContain("\"revision\":" + (head + 1));
+    assertThat(call("update").isError()).isFalse();
+    assertThat(newestRevision()).isEqualTo(head + 1);
+  }
+
+  private String history() {
+    return text(tools.history(null, request(Map.of("database", DATABASE, "resource", RESOURCE))));
   }
 
   private CallToolResult call(final String tool) {

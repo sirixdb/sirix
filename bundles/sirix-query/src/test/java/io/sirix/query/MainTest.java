@@ -347,8 +347,8 @@ final class MainTest {
    */
   @Test
   void anUnknownCommitOutcomeIsReportedInItsOwnWordsUnderAnyWrapper() {
-    final CommitOutcomeUnknownException unknown = new CommitOutcomeUnknownException(7,
-        Instant.parse("2026-12-24T08:00:00.123456Z"), new IOException("fsync failed"));
+    final CommitOutcomeUnknownException unknown = new CommitOutcomeUnknownException("shop", "orders", 7,
+        Instant.parse("2026-12-24T08:00:00.123456Z"), false, new IOException("fsync failed"));
     final QueryException wrapped = new QueryException(unknown, new QNm("store failed"));
     for (final RuntimeException failure : new RuntimeException[] {unknown, wrapped,
         new IllegalStateException("apply failed", wrapped)}) {

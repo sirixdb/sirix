@@ -87,10 +87,18 @@ info:
     databases/resources/nodes to 404; stale revert heads to 409 and pruned revert targets to 410; everything unexpected to 500.
 
     A write whose commit has an unknown outcome (the force of the commit failed)
-    is answered 500 with three more members: `commitOutcome` (`"unknown"`),
-    `revision` and `commitTimestamp`. The revision may or may not exist. Do not
-    repeat the request before reading the resource's history: the commit
-    happened only if the history lists that revision with that timestamp.
+    is answered 500 with five more members: `commitOutcome` (`"unknown"`),
+    `database`, `resource`, `revision` and `commitTimestamp`. The revision may or
+    may not exist. Do not repeat the request before reading the resource's
+    history: once the history has no `commitOutcome` member, the commit happened
+    only if it lists that revision with that timestamp.
+
+    Until then every other write to that resource is refused, with status 500,
+    the same members and `commitOutcome` `"refused"`: it changed nothing in that
+    resource, and `revision` names the earlier commit. It may be sent again once
+    the history has no `commitOutcome` member. The server resolves the outcome when no request holds the
+    database open any more; a server that is never idle on that database needs a
+    restart.
 
     ## Cross-origin requests
     A response to an admitted cross-origin request (`cors.allowedOriginPattern`)
@@ -1614,19 +1622,29 @@ components:
           examples: ["revision 7 out of range [1, 3]"]
         commitOutcome:
           type: string
-          enum: [unknown]
+          enum: [unknown, refused]
           description: >-
-            Present only on a 500 for a write whose commit has an unknown outcome:
-            the revision may or may not exist.
+            Present only on a 500. `unknown`: the commit of this request has an unknown
+            outcome, and the revision may or may not exist. `refused`: this write changed
+            nothing in the resource, because an earlier commit of it has an unknown outcome.
+        database:
+          type: string
+          description: With `commitOutcome`, the database of the commit with the unknown outcome.
+        resource:
+          type: string
+          description: With `commitOutcome`, the resource of the commit with the unknown outcome.
         revision:
           type: integer
-          description: With `commitOutcome`, the revision the commit would have created.
+          description: >-
+            With `commitOutcome`, the revision the commit with the unknown outcome would
+            have created.
         commitTimestamp:
           type: string
           format: date-time
           description: >-
             With `commitOutcome`, the commit timestamp of that revision. The commit
-            happened only if the resource's history lists the revision with this timestamp.
+            happened only if the resource's history lists the revision with this timestamp;
+            its absence is an answer only if the history has no `commitOutcome` member.
 
     DatabaseList:
       type: object
@@ -2010,6 +2028,13 @@ components:
               commitMessage:
                 type: string
                 description: Empty string when the commit carried no message.
+        commitOutcome:
+          type: string
+          enum: [unknown]
+          description: >-
+            Present only while the outcome of a commit of this resource is unknown: the
+            revision after the newest one listed may or may not exist, and writes to the
+            resource are refused.
       examples:
         - history:
             - { revision: 2, revisionTimestamp: '2024-01-10T08:00:00Z', author: admin, commitMessage: 'fix prices' }

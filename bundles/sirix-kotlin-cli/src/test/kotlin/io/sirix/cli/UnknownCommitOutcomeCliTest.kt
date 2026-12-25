@@ -94,11 +94,14 @@ internal class UnknownCommitOutcomeCliTest {
 
     @Test
     fun aWrappedUnknownOutcomeIsFoundAndEveryOtherFailurePropagatesUnchanged() {
-        val unknown = CommitOutcomeUnknownException(7, Instant.parse("2026-12-24T08:00:00.123456Z"), IOException("fsync"))
+        val unknown = CommitOutcomeUnknownException(
+            "shop", "orders", 7, Instant.parse("2026-12-24T08:00:00.123456Z"), false, IOException("fsync")
+        )
         val err = ByteArrayOutputStream()
 
         assertEquals(EXIT_COMMIT_OUTCOME_UNKNOWN, run(failing(IllegalStateException("wrapped", unknown)), PrintStream(err)))
         assertTrue(err.toString().contains("revision 7 (commit timestamp 2026-12-24T08:00:00.123456Z)"), err.toString())
+        assertTrue(err.toString().contains("resource 'orders'"), err.toString())
         assertTrue(err.toString().contains("Cause: java.io.IOException: fsync"), err.toString())
 
         val plain = IllegalStateException("resource is missing")

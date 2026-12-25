@@ -104,9 +104,11 @@ internal fun routerFailureHandler(): Handler<RoutingContext> = Handler { failure
         endWithErrorResponse(
             failureRoutingContext.response(),
             HttpResponseStatus.INTERNAL_SERVER_ERROR.code(),
-            COMMIT_OUTCOME_UNKNOWN_MESSAGE,
+            if (unknownOutcome.isRefusal) COMMIT_OUTCOME_REFUSED_MESSAGE else COMMIT_OUTCOME_UNKNOWN_MESSAGE,
             JsonObject()
-                .put("commitOutcome", "unknown")
+                .put("commitOutcome", if (unknownOutcome.isRefusal) "refused" else "unknown")
+                .put("database", unknownOutcome.databaseName)
+                .put("resource", unknownOutcome.resourceName)
                 .put("revision", unknownOutcome.revision)
                 .put("commitTimestamp", unknownOutcome.commitTimestamp.toString())
         )
@@ -156,13 +158,23 @@ internal fun routerFailureHandler(): Handler<RoutingContext> = Handler { failure
 
 /**
  * What a client is told when a commit's durability is unknown (TXN-705): not that the request
- * failed, and not to send it again without looking. The server reopens the database for the next
- * request, so the history of the resource then shows which outcome occurred.
+ * failed, and not to send it again without looking. The server opens the database per request, so the
+ * history of the resource shows which outcome occurred as soon as no overlapping request holds the
+ * database open. Until then the history itself says that it cannot tell.
  */
 internal const val COMMIT_OUTCOME_UNKNOWN_MESSAGE =
     "The outcome of the commit is unknown: the revision may or may not exist. Do not repeat the request " +
-        "before reading the history of the resource: the commit happened only if the history lists " +
-        "this revision with this commit timestamp."
+        "before reading the history of the resource: once the history has no commitOutcome member, the " +
+        "commit happened only if it lists this revision with this commit timestamp."
+
+/**
+ * What a client is told whose write was refused because the commit of an earlier request has an unknown
+ * outcome (TXN-705): the revision in the answer is not one of its own.
+ */
+internal const val COMMIT_OUTCOME_REFUSED_MESSAGE =
+    "The write was refused and changed nothing in this resource, because the outcome of an earlier commit " +
+        "of this resource is unknown. The revision and the commit timestamp are those of that earlier " +
+        "commit. The write may be sent again once the history of the resource has no commitOutcome member."
 
 internal fun endWithErrorResponse(
     response: HttpServerResponse,

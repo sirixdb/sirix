@@ -50,9 +50,11 @@ internal fun run(command: CliCommand, err: PrintStream): Int {
         return 0
     } catch (failure: Exception) {
         val unknown = CommitOutcomeUnknownException.findIn(failure) ?: throw failure
+        // A command is a process of its own and commits one resource at a time, so the commit is its own.
         err.println(
             "The outcome of the commit of revision ${unknown.revision} (commit timestamp " +
-                "${unknown.commitTimestamp}) is unknown: the revision may or may not exist."
+                "${unknown.commitTimestamp}) of resource '${unknown.resourceName}' is unknown: the revision " +
+                "may or may not exist."
         )
         err.println(
             "Do not run the command again before checking: 'resource-history' lists revision " +
