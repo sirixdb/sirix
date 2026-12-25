@@ -85,7 +85,9 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeast;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
@@ -150,6 +152,9 @@ final class IndexRoutedGroupWorkBudgetTest {
           final JsonDBItem observed =
               mock(JsonDBItem.class, withSettings().extraInterfaces(Array.class).defaultAnswer(delegatesTo(document)));
           doReturn(cursor).when(observed).getTrx();
+          // A collection opens a reader per lookup and the routed source closes it (QRY-804); this
+          // double returns one document for every lookup, so the close is only recorded.
+          doNothing().when(cursor).close();
           doReturn(observed).when(collection).getDocument(eq(RES), any(Instant.class));
           try (var ctx = SirixQueryContext.createWithJsonStore(observedStore);
               var referenceChain = SirixCompileChain.createWithJsonStoreWithoutAutoWiring(observedStore);
@@ -202,6 +207,7 @@ final class IndexRoutedGroupWorkBudgetTest {
             // Zero objects: no cursor move and no child-pointer read on the document the opener returns.
             verify(cursor, never()).moveTo(anyLong());
             verify(cursor, never()).getFirstChildKey();
+            verify(cursor, atLeastOnce()).close();
             assertEquals(0, implicitReads.get(), "explicit bitemporal serving must not pin its bootstrap hint");
           }
         }

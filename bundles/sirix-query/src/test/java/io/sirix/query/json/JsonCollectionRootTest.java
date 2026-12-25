@@ -123,10 +123,14 @@ class JsonCollectionRootTest {
     }
   }
 
-  /** Failed imports release their session, including readers borrowed before the failed operation. */
+  /**
+   * An import whose write fails releases its session, with the readers borrowed before it. Once the
+   * write is committed, only the reader of the answer can fail, and that is a lookup: QRY-801 leaves
+   * the session and its readers open.
+   */
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
-  void failedImportsReleaseTheirSessionAtBothTransactionBoundaries(final boolean afterCommit) throws Exception {
+  void failedImportsKeepTheSessionOnceTheirWriteIsCommitted(final boolean afterCommit) throws Exception {
     try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory).build()) {
       final Database<JsonResourceSession> database = store.create("db").getDatabase();
       database.createResource(ResourceConfiguration.newBuilder("root").build());
@@ -149,8 +153,12 @@ class JsonCollectionRootTest {
             () -> collection.importResource("root", reader, new ArrayObject(new QNm[0], new Sequence[0])));
         assertSame(failure, refused);
       }
-      assertTrue(session.isClosed());
-      assertTrue(retainedReader.isClosed());
+      assertEquals(!afterCommit, session.isClosed());
+      assertEquals(!afterCommit, retainedReader.isClosed());
+      if (afterCommit) {
+        assertEquals(1, session.activeTrxCount(), "only the reader borrowed before the import is open");
+        assertSame(session, database.beginResourceSession("root"));
+      }
       try (final JsonResourceSession reopened = database.beginResourceSession("root")) {
         assertEquals(afterCommit
             ? 1

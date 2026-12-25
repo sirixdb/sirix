@@ -254,18 +254,20 @@ public final class SirixGroupAggregateExpr implements Expr {
    */
   private SirixVectorizedExecutor.@Nullable ServedGroups serveRouted(final QueryContext ctx, final Tuple tuple,
       final RoutedSource routed) throws QueryException {
-    final RoutedGroupRequest.ResolvedSource source = RoutedGroupRequest.resolveSource(ctx, tuple, routed);
-    if (canServeTemporalAggregate()) {
-      final SirixVectorizedExecutor.ServedGroups aggregate = TemporalAggregateRoute.serve(ctx, tuple, source.point(),
-          new RoutedGroupRequest(sourcePath, predicateOrNull, groupFields, keyNames, funcs, aggFields, outNames,
-              computedLanes),
-          new TemporalAggregateRoute.OutputOrder(Objects.requireNonNull(orderIndexes), Objects.requireNonNull(orderAsc),
-              Objects.requireNonNull(orderEmptyLeast)));
-      if (aggregate != null) {
-        return aggregate;
+    final RoutedGroupRequest.RoutedRows rows;
+    try (RoutedGroupRequest.ResolvedSource source = RoutedGroupRequest.resolveSource(ctx, tuple, routed)) {
+      if (canServeTemporalAggregate()) {
+        final SirixVectorizedExecutor.ServedGroups aggregate = TemporalAggregateRoute.serve(ctx, tuple, source.point(),
+            new RoutedGroupRequest(sourcePath, predicateOrNull, groupFields, keyNames, funcs, aggFields, outNames,
+                computedLanes),
+            new TemporalAggregateRoute.OutputOrder(Objects.requireNonNull(orderIndexes),
+                Objects.requireNonNull(orderAsc), Objects.requireNonNull(orderEmptyLeast)));
+        if (aggregate != null) {
+          return aggregate;
+        }
       }
+      rows = RoutedGroupRequest.resolve(ctx, tuple, routed, source);
     }
-    final RoutedGroupRequest.RoutedRows rows = RoutedGroupRequest.resolve(ctx, tuple, routed, source);
     if (rows == null) {
       return null;
     }
