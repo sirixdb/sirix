@@ -56,9 +56,6 @@ public final class HOTProjectionImage {
       }
       prefixLength = Short.toUnsignedInt(source.readShort());
       prefixStart = (int) source.position();
-      if (source.remaining() < prefixLength + Integer.BYTES) {
-        throw new IllegalStateException("Truncated projection leaf prefix");
-      }
       source.skip(prefixLength);
       count = HOTLeafBody.requireCount(source.readInt() & Integer.MAX_VALUE);
       // Behind the forms byte; the refs of the body count from there.
@@ -257,9 +254,10 @@ public final class HOTProjectionImage {
 
   public long retainedSizeBytes() {
     final long[] indexed = wordSlots;
-    return 72 + (body == null
+    // This object and the header of its array take 88 bytes.
+    return 88L + bytes.length + (body == null
         ? 0
-        : body.heapBytes()) + 16L + bytes.length
+        : body.heapBytes())
         + (indexed == null || indexed.length == 0
             ? 0
             : 16L + (long) indexed.length * Long.BYTES);
