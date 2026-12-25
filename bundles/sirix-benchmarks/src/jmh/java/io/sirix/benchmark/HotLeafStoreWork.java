@@ -20,7 +20,9 @@ import io.sirix.query.json.BasicJsonDBStore;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.Iterator;
+import java.util.Map;
 import java.util.Set;
 import java.util.SplittableRandom;
 
@@ -70,6 +72,7 @@ public final class HotLeafStoreWork implements AutoCloseable {
   private final SirixQueryContext context;
   private final SirixCompileChain chain;
   private final SplittableRandom random = new SplittableRandom(20261225L);
+  private final Map<String, IndexDef> valueIndexes = new HashMap<>();
 
   /**
    * @param path the database directory
@@ -138,7 +141,15 @@ public final class HotLeafStoreWork implements AutoCloseable {
         indexes.createCASFilter(Set.of(path), key, mode, new JsonPCRCollector(rtx)));
   }
 
+  /**
+   * The value index over {@code path}. It is looked up once: a search visits the definitions in the
+   * order of a hash set, which differs between two stores, and builds a text for each it visits.
+   */
   private IndexDef definition(final String path) {
+    return valueIndexes.computeIfAbsent(path, this::findDefinition);
+  }
+
+  private IndexDef findDefinition(final String path) {
     for (final IndexDef definition : indexes.getIndexes().getIndexDefs()) {
       if (definition.isCasIndex() && definition.getPaths().iterator().next().toString().equals(path)) {
         return definition;
