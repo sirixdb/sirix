@@ -55,8 +55,9 @@ not pointed at it, runs [`tests/release/smoke.sh`](../tests/release/smoke.sh) ag
 downloads from there, and only then publishes
 ([OPS-101 to OPS-106](../spec/OPS-operations.md)).
 
-- [ ] The build depends on no snapshot. Consumers resolve the jars from Maven Central alone, so a
-      snapshot dependency fails the jar smoke test and blocks the release.
+- [ ] The build depends on no snapshot. Consumers resolve the jars from Maven Central alone, so
+      [`release-dependencies.gradle`](../gradle/release-dependencies.gradle) refuses to publish a
+      release with a snapshot dependency, and the jar smoke test would block it too.
 - [ ] Rehearse on the release commit: **Actions > Release > Run workflow**, `tag_name`
       `sirix-<version>` as in `gradle.properties`, and `rehearse`:
   - [ ] `pass`: the run is green, and **Publish what was tested** ran and published nothing.

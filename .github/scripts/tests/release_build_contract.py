@@ -57,7 +57,8 @@ gradle.projectsEvaluated {
                     classified.add(project.name + ':' + artifact.classifier)
                 }
             }
-            if (task.taskDependencies.getDependencies(task)*.name.contains('enableAutomaticMavenCentralPublishing')) {
+            // Only what is declared: resolving the dependencies here would configure other projects' tasks.
+            if (task.dependsOn.any { it instanceof TaskProvider && it.name == 'enableAutomaticMavenCentralPublishing' }) {
                 automatic.add(project.name)
             }
         }
