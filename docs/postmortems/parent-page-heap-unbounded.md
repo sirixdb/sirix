@@ -21,7 +21,7 @@
     behind their references. Read-only transactions now share these pages through the page cache.
   - The first keys that lookups remember in a cached HOT indirect page grew it after it was put in.
 - Fix: a fragment list is one immutable `int` array, 12 bytes an entry and no object per entry; a full
-  indirect page keeps 143,408, 208,944 and 503,856 bytes at windows 3, 8 and 32. The size still grows with the
+  indirect page keeps 143,416, 208,952 and 503,864 bytes at windows 3, 8 and 32. The size still grows with the
   window, so the page cache also has a budget of one eighth of the maximum heap, owned by
   `HeapCacheBudget`. The stored form of the lists is unchanged.
 - Found in review of the fix, before it was merged:
