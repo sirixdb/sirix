@@ -12,6 +12,7 @@ import io.brackit.query.node.parser.NodeSubtreeHandler;
 import io.brackit.query.node.parser.NodeSubtreeParser;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
+import io.sirix.exception.SirixException;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.spec.Verifies;
@@ -22,6 +23,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.InOrder;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -31,6 +33,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * JAPI-304 through the query language: the root element of a stored XML document is replaced while
@@ -334,22 +340,62 @@ final class XmlRootElementQueryTest {
   @CsvSource(delimiter = '|',
       value = {"append|<!--c--><r><a/></r><?q y?><!--v-->", "prepend|<!--v--><!--c--><r><a/></r><?q y?>",
           "append(node)|<!--c--><r><a/></r><?q y?><!--v-->", "prepend(node)|<!--v--><!--c--><r><a/></r><?q y?>"})
-  void aSingleNodeIsPutBelowAReadNode(final String call, final String expected) {
+  void aSingleNodeIsPutBelowTheDocument(final String call, final String expected) {
     storeWith("<!--c-->", "<?q y?>");
-    final Node<?> comment = constructed("<!--v-->");
-    final XmlDBNode document = store.lookup("db").getDocument("r");
+    final int old = mostRecentRevision();
     final Str value = new Str("v");
-    final XmlDBNode inserted = switch (call) {
-      case "append" -> document.append(Kind.COMMENT, null, value);
-      case "prepend" -> document.prepend(Kind.COMMENT, null, value);
-      case "append(node)" -> document.append(comment);
-      default -> document.prepend(comment);
-    };
-    assertEquals("v", inserted.getValue().stringValue(), "the call returns the new node");
-    try (final XmlNodeTrx writer = (XmlNodeTrx) inserted.getTrx()) {
+    for (final boolean ownWriter : new boolean[] {false, true}) {
+      final Node<?> comment = constructed("<!--v-->");
+      final XmlDBNode document = ownWriter
+          ? new XmlDBNode(session().beginNodeTrx(), store.lookup("db"))
+          : store.lookup("db").getDocument("r");
+      final XmlDBNode inserted = switch (call) {
+        case "append" -> document.append(Kind.COMMENT, null, value);
+        case "prepend" -> document.prepend(Kind.COMMENT, null, value);
+        case "append(node)" -> document.append(comment);
+        default -> document.prepend(comment);
+      };
+      assertEquals("v", inserted.getValue().stringValue(), "the call returns the new node");
+      try (final XmlNodeTrx writer = (XmlNodeTrx) inserted.getTrx()) {
+        writer.commit();
+      }
+      assertEquals(expected, document());
+      restore(old);
+    }
+  }
+
+  /** A node that cannot be stored ends the writer, whose content is then unknown. */
+  @Test
+  void aSingleNodeThatCannotBeStoredEndsTheWriter() {
+    storeWith("", "");
+    final XmlNodeTrx writer = mock(XmlNodeTrx.class);
+    when(writer.getResourceSession()).thenReturn(session());
+    when(writer.moveTo(anyLong())).thenReturn(true);
+    final SirixException cause = new SirixException("the node cannot be stored");
+    when(writer.insertCommentAsFirstChild("v")).thenThrow(cause);
+    final XmlDBNode node = new XmlDBNode(writer, store.lookup("db"));
+
+    final DocumentException failure =
+        assertThrows(DocumentException.class, () -> node.append(Kind.COMMENT, null, new Str("v")));
+
+    assertSame(cause, failure.getCause());
+    final InOrder order = inOrder(writer);
+    order.verify(writer).rollback();
+    order.verify(writer).close();
+  }
+
+  /** Clause 8: a node the open writer has deleted is refused, and the writer stays with its owner. */
+  @Test
+  void aCallOnANodeTheOpenWriterDeletedLeavesTheWriterOpen() {
+    storeWith("<!--c-->", "");
+    final XmlDBNode comment = store.lookup("db").getDocument("r").getFirstChild();
+    try (final XmlNodeTrx writer = session().beginNodeTrx()) {
+      assertTrue(writer.moveToFirstChild());
+      writer.remove();
+      assertThrows(DocumentException.class, () -> comment.insertAfter(Kind.COMMENT, null, new Str("v")));
       writer.commit();
     }
-    assertEquals(expected, document());
+    assertEquals("<r><a/></r>", document());
   }
 
   /** Clause 6: the content of a parser may start with a text, which is then the first new node. */

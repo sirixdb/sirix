@@ -169,9 +169,9 @@ final class XmlDiffScript implements DiffObserver {
     for (int i = 0; i < newNodes.size(); i++) {
       final long node = newNodes.getLong(i);
       final int place = oldNodes.indexOf(node);
-      final boolean stays = i != newPlace && place >= 0 && place != oldPlace && (i < newPlace) == (place < oldPlace)
-          && !inserted.contains(node) && !removed.contains(node) && !replaced.containsKey(node)
-          && !moving.contains(node);
+      final boolean stays = i != newPlace && place >= 0
+          && Integer.signum(i - newPlace) == Integer.signum(place - oldPlace) && !inserted.contains(node)
+          && !removed.contains(node) && !replaced.containsKey(node) && !moving.contains(node);
       if (stays) {
         staying.add(node);
       } else if (i != newPlace) {
@@ -186,7 +186,6 @@ final class XmlDiffScript implements DiffObserver {
         diffs.add(new DiffTuple(DiffType.DELETED, newRoot, node, null));
       }
     }
-    newNodes.forEach(replaced::remove);
     inserted.remove(newRoot);
     removed.remove(oldRoot);
     replaced.put(newRoot, oldRoot);

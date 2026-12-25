@@ -1517,13 +1517,9 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
   }
 
   private XmlNodeTrx getWtx() {
-    final boolean opened = opensWriter();
     final XmlNodeTrx wtx = getOrCreateWtx();
+    // A writer opened here shows this node's revision, so only one that was open can lack the node.
     if (!wtx.moveTo(nodeKey)) {
-      if (opened) {
-        wtx.rollback();
-        wtx.close();
-      }
       throw new DocumentException("Node no longer exists: %s", nodeKey);
     }
     return wtx;

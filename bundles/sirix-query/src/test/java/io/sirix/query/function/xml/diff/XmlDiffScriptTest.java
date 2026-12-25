@@ -23,6 +23,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
@@ -157,6 +158,8 @@ final class XmlDiffScriptTest {
   @CsvSource(delimiter = '|',
       value = {"replace|", "insert before|insert nodes <!--n--> before sdb:select-item($doc, 2)",
           "insert behind|insert nodes <!--n--> before sdb:select-item($doc, 5)",
+          "update before|replace value of node sdb:select-item($doc, 1) with \"n\"",
+          "update behind|replace value of node sdb:select-item($doc, 5) with \"n\"",
           "delete before|delete nodes sdb:select-item($doc, 1)", "delete behind|delete nodes sdb:select-item($doc, 5)"})
   void theNodesThatStayBesideAReplacedRootElementAreNotWritten(final String edit, final String operation) {
     // The nodes in document order: 1 and 2 before the root element 3, 5 and 4 behind it.
@@ -169,6 +172,8 @@ final class XmlDiffScriptTest {
       switch (edit) {
         case "insert before" -> at(1, w -> w.insertCommentAsRightSibling("n")).accept(writer);
         case "insert behind" -> at(5, w -> w.insertCommentAsLeftSibling("n")).accept(writer);
+        case "update before" -> at(1, w -> w.setValue("n")).accept(writer);
+        case "update behind" -> at(5, w -> w.setValue("n")).accept(writer);
         case "delete before" -> at(1, XmlNodeTrx::remove).accept(writer);
         case "delete behind" -> at(5, XmlNodeTrx::remove).accept(writer);
         default -> {
@@ -189,6 +194,27 @@ final class XmlDiffScriptTest {
     assertEquals(expected.size(), operations.size(), script);
     final int result = replay.run(RESOURCE, script);
     assertEquals(XmlDiffReplay.nodes(session, 3), XmlDiffReplay.nodes(session, result), script);
+  }
+
+  /**
+   * A document without a root element has none to replace: it is deleted, and inserted on the way
+   * back.
+   */
+  @Test
+  void aRootElementOnlyOneRevisionHasIsDeletedOrInserted() {
+    final XmlResourceSession session = replay.create(RESOURCE, "<!--a--><r/>");
+    try (final XmlNodeTrx writer = session.beginNodeTrx()) {
+      at(2, XmlNodeTrx::remove).accept(writer);
+      writer.commit();
+    }
+    final Map<String, int[]> scripts = Map.of("  delete nodes sdb:select-item($doc, 2)", new int[] {1, 2},
+        "  insert nodes <r/> after sdb:select-item($doc, 1)", new int[] {2, 1});
+    scripts.forEach((operation, revisions) -> {
+      final String script = replay.diff(RESOURCE, revisions[0], revisions[1]);
+      assertEquals(List.of(operation), script.lines().filter(line -> line.startsWith("  ")).toList());
+      final int result = replay.run(RESOURCE, script);
+      assertEquals(XmlDiffReplay.nodes(session, revisions[1]), XmlDiffReplay.nodes(session, result), script);
+    });
   }
 
   /** A comment that is before the old root element and behind the new one changes its place. */
