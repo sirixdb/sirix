@@ -65,6 +65,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
@@ -72,6 +73,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.IntConsumer;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -365,6 +367,48 @@ final class TruncateReaderFenceConformanceTest {
       } finally {
         finish.countDown();
       }
+    }
+  }
+
+  /**
+   * Derived maintenance is told of a revision this way. A truncation lets a running callback finish,
+   * but finds no reader to refuse for.
+   */
+  @ParameterizedTest
+  @EnumSource(Model.class)
+  void aRunningRevisionSignalIsNoReader(final Model model) {
+    try (Fixture fixture = new Fixture(model, StorageType.FILE_CHANNEL)) {
+      final InternalResourceSession<?, ?> session = (InternalResourceSession<?, ?>) fixture.session;
+      final Thread truncating = Thread.currentThread();
+      final CountDownLatch entered = new CountDownLatch(1);
+      final AtomicBoolean started = new AtomicBoolean();
+      final AtomicBoolean decided = new AtomicBoolean();
+      final List<Integer> signalled = new CopyOnWriteArrayList<>();
+      final IntConsumer signal = revision -> {
+        signalled.add(revision);
+        entered.countDown();
+        // Until the truncation waits for this callback, or has been decided without doing so.
+        while (!decided.get() && !(started.get() && isWaiting(truncating))) {
+          Thread.onSpinWait();
+        }
+      };
+      session.addRevisionSignal(signal);
+      try (NodeTrx writer = fixture.session.beginNodeTrx()) {
+        write(writer, "r5");
+        writer.commit();
+        await(entered);
+        started.set(true);
+        writer.truncateTo(TARGET);
+      } finally {
+        decided.set(true);
+      }
+      fixture.awaitIdle();
+      assertEquals(TARGET, fixture.session.getMostRecentRevisionNumber());
+      session.removeRevisionSignal(signal);
+      assertEquals(HEAD + 1, signalled.getFirst());
+      signalled.clear();
+      fixture.commit("again");
+      assertEquals(List.of(), signalled, "a removed signal is not told");
     }
   }
 
