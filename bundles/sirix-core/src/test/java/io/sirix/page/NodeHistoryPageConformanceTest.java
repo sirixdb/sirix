@@ -21,7 +21,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import java.io.IOException;
 import java.lang.foreign.MemorySegment;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -637,6 +639,126 @@ final class NodeHistoryPageConformanceTest {
       }
     }
     assertTrue(spilled > 0, "fixture: entries go to overflow pages");
+  }
+
+  /** Different lists, short and long ones in turn, some of which begin like another. */
+  private static int[] distinctList(final int number) {
+    return number % 2 == 0
+        ? ascending(number / 8, 1 + number / 2 % 4 * 3, 5)
+        : ascending(number / 8, 11 + number / 2 % 4 * 9, 5);
+  }
+
+  /** Fragments that say the same of different nodes: the merged page has every distinct list once. */
+  @ParameterizedTest
+  @ValueSource(ints = {1, 2, 7, 8, 9, 10, 300})
+  void aMergedPageHoldsEachListOnce(final int lists) {
+    final Object[][] fragments = new Object[3][SLOTS];
+    final Object[] expected = new Object[SLOTS];
+    for (int i = 0; i < lists; i++) {
+      expected[i] = fragments[2][i] = distinctList(i);
+      expected[350 + i] = fragments[1][350 + i] = distinctList(lists - 1 - i);
+      expected[700 + i] = fragments[0][700 + i] = distinctList(lists / 2 + i);
+    }
+    final List<KeyValueLeafPage> pages = new ArrayList<>();
+    for (final Object[] fragment : fragments) {
+      pages.add(written(UNSALTED, 5, 7, fragment));
+    }
+    final KeyValueLeafPage merged = KeyValueLeafPage.mergeNodeHistory(pages, 9);
+    final KeyValueLeafPage whole = read(UNSALTED, NodeHistoryImage.of(5, 9, 0, expected, NO_OVERFLOW).bytes());
+    try {
+      assertSays(expected, merged);
+      final long used = NodeHistoryFrame.LANES + PageLayout.getHeapEnd(whole.getSlottedPage());
+      assertEquals(-1, whole.getSlottedPage().asSlice(0, used).mismatch(merged.getSlottedPage().asSlice(0, used)));
+    } finally {
+      pages.forEach(KeyValueLeafPage::close);
+      whole.close();
+      merged.close();
+    }
+  }
+
+  /** What a page under modification says is not all in its slots yet, so it is no fragment to merge. */
+  @Test
+  void aPageUnderModificationIsNotMerged() {
+    final Object[] entries = new Object[SLOTS];
+    entries[7] = list(1, 2);
+    final KeyValueLeafPage working = workingPage(UNSALTED, 5, 7, entries, false);
+    final KeyValueLeafPage encoded = written(UNSALTED, 5, 7, entries);
+    try {
+      assertThrows(IllegalArgumentException.class, () -> KeyValueLeafPage.mergeNodeHistory(List.of(working), 9));
+      assertThrows(IllegalArgumentException.class,
+          () -> KeyValueLeafPage.mergeNodeHistory(List.of(encoded, working), 9));
+    } finally {
+      working.close();
+      encoded.close();
+    }
+  }
+
+  /**
+   * The search for a list starts where few others start: 1,024 lists in a table of 2,048 places. Were
+   * the places not spread, an encode would compare each list with hundreds of others.
+   */
+  @Test
+  void differentListsAreLookedForInDifferentPlaces() {
+    final BitSet shortPlaces = new BitSet();
+    final BitSet longPlaces = new BitSet();
+    for (int i = 0; i < SLOTS; i++) {
+      final int[] list = {i, i + 1, i + 3};
+      shortPlaces.set(NodeHistoryEncoder.placeOfShort(MemorySegment.ofArray(list), 0, list.length));
+      final byte[] packed = NodeHistoryImage.packed(ascending(5, 12 + i % 4, 1 + i));
+      longPlaces.set(NodeHistoryEncoder.placeOfLong(MemorySegment.ofArray(packed), 0, packed.length));
+    }
+    // At random 806 places would be hit.
+    assertTrue(shortPlaces.cardinality() > 700, "short lists start in " + shortPlaces.cardinality() + " places");
+    assertTrue(longPlaces.cardinality() > 700, "long lists start in " + longPlaces.cardinality() + " places");
+  }
+
+  /**
+   * The working page grows while the entries move into it, wherever the end of its memory falls in
+   * the image of a list.
+   */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aWorkingPageGrowsForEntriesThatMove(final boolean deweyIds) {
+    final ResourceConfiguration config =
+        ResourceConfiguration.newBuilder("history").saltRecordPages(false).useDeweyIDs(deweyIds).build();
+    final long pageKey = 3;
+    final Object[] entries = new Object[SLOTS];
+    for (int slot = 0; slot < SLOTS; slot++) {
+      // About 20 KB in long lists, then 46 KB in lists of ten: together more than 64 KB.
+      final int[] list = new int[slot < 20
+          ? 390
+          : 10];
+      for (int i = 0; i < list.length; i++) {
+        list[i] = slot + (i << 20);
+      }
+      entries[slot] = list;
+    }
+    // The image of a list of ten has 46 bytes: each growth moves the end by two or three of them.
+    for (int length = 300; length < 330; length++) {
+      final int[] list = new int[length];
+      for (int i = 0; i < length; i++) {
+        list[i] = i << 20;
+      }
+      entries[0] = list;
+      final KeyValueLeafPage page =
+          read(config, NodeHistoryImage.of(pageKey, 12, 0, entries, NO_OVERFLOW).bytes());
+      final KeyValueLeafPage working = workingPage(config, pageKey, 12);
+      try {
+        final long before = working.getSlottedPage().byteSize();
+        working.copyNodeHistoryRuns(page, page.getSlotBitmap());
+        assertTrue(working.getSlottedPage().byteSize() > before, "fixture: the page grows");
+        for (int slot = 0; slot < SLOTS; slot++) {
+          assertArrayEquals((int[]) entries[slot],
+              assertInstanceOf(RevisionReferencesNode.class, config.recordPersister.deserialize(
+                  new MemorySegmentBytesIn(working.getSlot(slot)), pageKey * SLOTS + slot, null, config))
+                      .getRevisions(),
+              "slot " + slot);
+        }
+      } finally {
+        working.close();
+        page.close();
+      }
+    }
   }
 
   /** Lanes whose end meets the end of the memory frame are still read whole. */

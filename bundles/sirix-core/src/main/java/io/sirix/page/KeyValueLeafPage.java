@@ -4772,7 +4772,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    */
   public static KeyValueLeafPage mergeNodeHistory(final List<? extends KeyValuePage<?>> fragments, final int revision) {
     final KeyValueLeafPage newest = (KeyValueLeafPage) fragments.getFirst();
-    if (fragments.size() == 1) {
+    if (fragments.size() == 1 && newest.nodeHistoryRuns) {
       return ofNodeHistory(newest.recordPageKey, revision, newest.resourceConfig,
           new ConcurrentHashMap<>(newest.references), NodeHistoryFrame.copy(newest.slottedPage, revision));
     }
@@ -4780,6 +4780,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     final Map<Long, PageReference> references = new ConcurrentHashMap<>();
     for (int i = 0; i < fragments.size(); i++) {
       final KeyValueLeafPage fragment = (KeyValueLeafPage) fragments.get(i);
+      if (!fragment.nodeHistoryRuns) {
+        throw new IllegalArgumentException("Fragment " + i + " of page " + newest.recordPageKey + " is not encoded");
+      }
       encoder.add(fragment);
       if (!fragment.references.isEmpty()) {
         for (final Map.Entry<Long, PageReference> entry : fragment.references.entrySet()) {

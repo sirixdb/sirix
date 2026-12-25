@@ -103,7 +103,10 @@ final class NodeHistoryEncoder {
   // Collecting
   // -------------------------------------------------------------------------------------------
 
-  /** Take what {@code page} says of every slot that has no entry yet. */
+  /**
+   * Take what {@code page} says of every slot that has no entry yet. A page under modification is
+   * written alone, so it comes first; fragments that merge are encoded.
+   */
   void add(final KeyValueLeafPage page) {
     final MemorySegment frame = page.getSlottedPage();
     if (page.holdsNodeHistoryRuns()) {
@@ -170,23 +173,20 @@ final class NodeHistoryEncoder {
   }
 
   private void addSlots(final KeyValueLeafPage page, final MemorySegment frame) {
-    hashLists();
     int previous = NOTHING;
     int other = NOTHING;
     for (int wordIndex = 0; wordIndex < PageLayout.BITMAP_WORDS; wordIndex++) {
-      long word = PageLayout.getBitmapWord(frame, wordIndex) & ~inline[wordIndex];
+      long word = PageLayout.getBitmapWord(frame, wordIndex);
+      inline[wordIndex] = word;
       while (word != 0) {
         final int slot = (wordIndex << 6) + Long.numberOfTrailingZeros(word);
         word &= word - 1;
-        if (says[slot] == NOTHING) {
-          final int entry = addRecordImage(page, frame, slot, previous, other);
-          if (entry != previous) {
-            other = previous;
-            previous = entry;
-          }
-          says[slot] = entry;
-          inline[wordIndex] |= 1L << (slot & 63);
+        final int entry = addRecordImage(page, frame, slot, previous, other);
+        if (entry != previous) {
+          other = previous;
+          previous = entry;
         }
+        says[slot] = entry;
       }
     }
   }
@@ -230,7 +230,6 @@ final class NodeHistoryEncoder {
     table[place] = longList
         ? copyLong(frame, from, bytes)
         : copyShort(frame, from, bytes / Integer.BYTES);
-    hashed = lists;
     return lists;
   }
 
@@ -333,7 +332,7 @@ final class NodeHistoryEncoder {
     return (int) (hash >>> Long.SIZE - TABLE_BITS);
   }
 
-  private static int placeOfShort(final MemorySegment frame, final long from, final int count) {
+  static int placeOfShort(final MemorySegment frame, final long from, final int count) {
     long hash = count;
     for (int i = 0; i < count; i++) {
       hash = (hash + frame.get(LE.INT, from + (long) i * Integer.BYTES)) * HASH_FACTOR;
@@ -342,7 +341,7 @@ final class NodeHistoryEncoder {
   }
 
   /** The same for the bytes of a long list, of which there are at least three. */
-  private static int placeOfLong(final MemorySegment source, final long from, final int bytes) {
+  static int placeOfLong(final MemorySegment source, final long from, final int bytes) {
     long hash = bytes;
     int at = 0;
     for (; at <= bytes - Integer.BYTES; at += Integer.BYTES) {
