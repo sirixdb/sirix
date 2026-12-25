@@ -161,6 +161,21 @@ class JsonNetOperationsTest {
   }
 
   @Test
+  void aNodeMovedBackBehindAnInsertedOneKeepsItsNewValue() throws IOException {
+    afterCommit("[1]", writer -> {
+      writer.moveTo(2);
+      writer.setNumberValue(9);
+      writer.moveTo(1);
+      writer.insertObjectAsFirstChild();
+      final long inserted = writer.getNodeKey();
+      writer.moveTo(1);
+      writer.moveSubtreeToFirstChild(2);
+      writer.moveTo(inserted);
+      writer.moveSubtreeToRightSibling(2);
+    }, (session, recorded) -> assertEquals(List.of("insert 3", "update 2"), net(session, recorded)));
+  }
+
+  @Test
   void anUndoneMoveInsideAMovedNodeIsPartOfThatMove() throws IOException {
     afterCommit(ARRAYS, writer -> {
       writer.moveTo(4);
