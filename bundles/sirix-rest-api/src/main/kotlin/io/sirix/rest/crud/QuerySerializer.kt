@@ -11,6 +11,7 @@ import io.sirix.query.SirixQueryContext
 
 class QuerySerializer {
     companion object {
+        /** Serializes one result window, whose bounds the request was already refused for if invalid ([snapshotOf]). */
         fun serializePaginated(
             sirixCompileChain: SirixCompileChain,
             query: String,
@@ -23,7 +24,6 @@ class QuerySerializer {
             serializer: Serializer,
             serialize: (Serializer, Item?) -> Unit
         ): Boolean {
-            requireResultWindowPair(startResultSeqIndex, endResultSeqIndex)
             serializer.use {
                 val sequence =
                     PermissionCheckingQuery(sirixCompileChain, query, keycloak, user, authz)

@@ -1538,10 +1538,10 @@ class = "io.sirix.rest.crud.json.JsonUpdate"
 method = "update$lambda$0"
 descriptor = "(Lio/vertx/ext/web/RoutingContext;Lio/sirix/rest/crud/json/JsonUpdate;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Long;Ljava/lang/String;)Lio/vertx/core/Future;"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [231, 247]
+indexes = [238, 254]
 description = "removed call to kotlin/jdk7/AutoCloseableKt::closeFinally"
 kind = "equivalent"
-checked_at = "9a2cbe7cffb70a633be80f5d9e7625cba8bc1532"
+checked_at = "d57568451121581878a3270394e6d5085751b236"
 justification = """The removed call closes the write transaction at the end of `wtx.use`, on the normal
 and on the exceptional exit. The block sits inside `manager.use`, and closing the resource session
 rolls back and closes every transaction still open on it (AbstractResourceSession.closeQuiescent),
@@ -1551,17 +1551,17 @@ exceptional exit (a refused precondition, a missing node, a malformed body) the 
 the session's rollback both discard the pending change and the same exception reaches the failure
 handler. No status, body, header, revision or persisted byte differs; only the moment the write
 permit is released moves from the end of the block to the end of the enclosing one, within the same
-request. The completed report measured SURVIVED over 35 tests."""
+request. The completed report measured SURVIVED over 37 tests."""
 
 [[mutant]]
 class = "io.sirix.rest.crud.xml.XmlUpdate"
 method = "update$lambda$0"
 descriptor = "(Lio/vertx/ext/web/RoutingContext;Lio/sirix/rest/crud/xml/XmlUpdate;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Long;Ljava/lang/String;)Lio/vertx/core/Future;"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [233, 249]
+indexes = [194, 210]
 description = "removed call to kotlin/jdk7/AutoCloseableKt::closeFinally"
 kind = "equivalent"
-checked_at = "9a2cbe7cffb70a633be80f5d9e7625cba8bc1532"
+checked_at = "d57568451121581878a3270394e6d5085751b236"
 justification = """The same writer scope as JsonUpdate, for XML: the removed call closes the write
 transaction at the end of `wtx.use`, and the enclosing `manager.use` closes the resource session,
 which rolls back and closes every transaction still open on it before the handler answers. Every
@@ -1569,7 +1569,7 @@ XML insertion mode, replace included, has committed on the normal exit, so nothi
 an exceptional exit the pending change is discarded either way and the same exception reaches the
 failure handler. No status, body, header, revision or persisted byte differs; only the moment the
 write permit is released moves to the end of the enclosing block, within the same request. The
-completed report measured SURVIVED over 40 tests."""
+completed report measured SURVIVED over 43 tests."""
 
 # REST-204/REST-212: the two node-key guards of WriteTarget.precondition, from the changed-line
 # PIT report of this change. Their boundary input is the document root, which every factory has
@@ -1615,3 +1615,39 @@ contract admits, returning null for a negative anchor and the same
 WritePrecondition.insertionPointUnchanged otherwise, so the request is answered with the same
 412 or evaluated against the same engine precondition. Cost is identical: one long comparison
 and one conditional jump either way, with no extra step, allocation or read."""
+
+# REST-203: the reads that GET and HEAD share, from the changed-line PIT report of this change.
+[[mutant]]
+class = "io.sirix.rest.crud.ReadResponseKt"
+method = "isReadAsXml"
+descriptor = "(Lio/vertx/ext/web/RoutingContext;Ljava/nio/file/Path;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [211]
+description = "removed call to kotlin/ResultKt::throwOnFailure"
+kind = "equivalent"
+checked_at = "72e4d83f7503405e1151cf8970e650009b69b2e8"
+justification = """The removed call is the one the compiler emits where the function resumes after its only
+suspension, the lookup of the stored type; only a null check and the return follow it. After a successful lookup
+the call does nothing. After a failed one the original throws, and the coroutine machinery resumes the
+caller with that exception. The mutant returns the Result.Failure object it was resumed with instead,
+and the machinery resumes the caller with Result.success(object), which for the inline class Result is
+that same failure: the caller's own throwOnFailure raises the same exception. Status, body and logged
+cause are equal; GetHandlerFormatTest.aFailedFormatLookupIsLoggedWithItsCause observes them for GET and
+HEAD and passes with the mutant. The report of this commit measured SURVIVED."""
+
+[[mutant]]
+class = "io.sirix.rest.crud.ReadResponseKt"
+method = "requireReadable"
+descriptor = "(Lio/sirix/api/ResourceSession;[I)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [42]
+description = "removed call to io/sirix/api/NodeReadOnlyTrx::close"
+kind = "equivalent"
+checked_at = "72e4d83f7503405e1151cf8970e650009b69b2e8"
+justification = """The removed call closes the reader opened only to learn whether the revision can be read.
+Both callers are in AbstractHeadHandler.head, inside database.use: closing the database closes the
+session, and that closes every reader still open on it, before the handler answers and also when it
+throws. The branch is taken only for a session that is not an InternalResourceSession; both sessions of
+the engine are one, so no request to the server reaches it. No status, header, body or persisted byte
+differs; the reader is released at the end of the same request instead of a few calls earlier. The
+report of this commit measured SURVIVED over 4 tests."""
