@@ -1734,16 +1734,24 @@ public final class TemporalAggregateParts {
 
     /** Loads one candidate of a lane. A lane is read from its first candidate on. */
     private void candidate(final LaneColumns column, final int index) {
-      long position = column.candidateStart + (long) index * candidateRow(column);
+      final long position = column.candidateStart + (long) index * candidateRow(column);
       final long previous = candidateValue;
-      candidateFrom = (int) field(position, rankWidth);
-      position += rankWidth;
-      candidateTo = (int) field(position, rankWidth);
-      position += rankWidth;
-      candidateValue = column.valueBase + field(position, column.valueWidth);
-      candidateSign = field(position + column.valueWidth, 1) == 0
-          ? 1
-          : -1;
+      // A point read looks at every candidate, so fields that fit into one number are read together.
+      final long ranks = field(position, 2 * rankWidth);
+      candidateFrom = (int) (ranks & (1L << rankWidth) - 1);
+      candidateTo = (int) (ranks >>> rankWidth);
+      final int width = column.valueWidth;
+      final long start = position + 2 * rankWidth;
+      final long sign;
+      if (width < Long.SIZE) {
+        final long value = field(start, width + 1);
+        candidateValue = column.valueBase + (value & (1L << width) - 1);
+        sign = value >>> width;
+      } else {
+        candidateValue = column.valueBase + field(start, width);
+        sign = field(start + width, 1);
+      }
+      candidateSign = 1 - 2 * (int) sign;
       if (candidateFrom >= candidateTo || candidateTo >= endpointCount) {
         throw new IllegalStateException("Invalid temporal aggregate candidate interval");
       }
