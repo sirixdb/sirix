@@ -28,6 +28,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -35,6 +36,7 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
+import java.util.function.LongFunction;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -275,7 +277,7 @@ final class ProjectionOrderLabelTest {
    * siblings that share its longest prefix with few enough rows are relabelled, below that prefix.
    */
   @Property(tries = 120, shrinking = ShrinkingMode.OFF)
-  void aTooLongLabelIsShortenedWithItsCluster(@ForAll final long seed) {
+  void aTooLongLabelIsShortenedWithItsCluster(@ForAll final long seed) throws ReflectiveOperationException {
     final Random random = new Random(seed);
     // Rows below each sibling: few of them reach a bound exactly, many the widest cluster.
     final int[] mostRows = {1, 2, 5, 5, 9, 5000};
@@ -446,24 +448,31 @@ final class ProjectionOrderLabelTest {
       directory.fullLabel(key, this::node, sink(crowded, new HashSet<>(), null));
     }
 
-    private void shorten(final long key, final Set<Long> relabelled, final long[] rows) {
-      directory.relabelCluster(key, this::node, sink(new LongArrayList(), relabelled, rows));
+    private void shorten(final long key, final Set<Long> relabelled, final long[] rows)
+        throws ReflectiveOperationException {
+      final Method relabelCluster = directory.getClass()
+                                             .getDeclaredMethod("relabelCluster", long.class, LongFunction.class,
+                                                 ProjectionStructuralOrderDirectory.RelabelSink.class);
+      final LongFunction<ImmutableNode> nodes = this::node;
+      relabelCluster.invoke(directory, key, nodes, sink(new LongArrayList(), relabelled, rows));
     }
 
+    /** By reflection, so that these tests also compile against a build without FMT-310 (CONV-308). */
     private static ProjectionStructuralOrderDirectory.RelabelSink sink(final LongArrayList crowded,
         final Set<Long> relabelled, final long @Nullable [] rows) {
-      return new ProjectionStructuralOrderDirectory.RelabelSink() {
-        @Override
-        public void crowded(final long nodeKey) {
-          crowded.add(nodeKey);
-        }
-
-        @Override
-        public long relabelled(final long nodeKey) {
-          assertTrue(relabelled.add(nodeKey), "a sibling is relabelled once");
-          return rows[(int) nodeKey];
-        }
-      };
+      final Class<ProjectionStructuralOrderDirectory.RelabelSink> type =
+          ProjectionStructuralOrderDirectory.RelabelSink.class;
+      return type.cast(
+          Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type}, (sink, method, arguments) -> {
+            final long nodeKey = (Long) arguments[0];
+            if (method.getName().equals("crowded")) {
+              crowded.add(nodeKey);
+              return null;
+            }
+            assertEquals("relabelled", method.getName());
+            assertTrue(relabelled.add(nodeKey), "a sibling is relabelled once");
+            return rows[(int) nodeKey];
+          }));
     }
 
     private Map<Long, int[]> labels() {
