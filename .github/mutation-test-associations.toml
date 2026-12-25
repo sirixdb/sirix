@@ -19,10 +19,6 @@ class = "io.sirix.query.function.xml.diff.XmlDiffScript"
 tests = ["io.sirix.query.function.xml.diff.XmlDiffScriptTest", "io.sirix.query.function.xml.diff.XmlDiffSessionTest"]
 
 [[association]]
-class = "io.sirix.query.function.xml.diff.Diff"
-tests = ["io.sirix.query.function.xml.diff.XmlDiffScriptTest", "io.sirix.query.function.xml.diff.XmlDiffSessionTest", "io.sirix.query.ImplicitRevisionResolverTest"]
-
-[[association]]
 class = "io.sirix.diff.XmlFullDiff"
 tests = ["io.sirix.diff.XmlProcessingInstructionDiffTest"]
 
@@ -996,7 +992,7 @@ tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
 
 [[association]]
 class = "io.sirix.query.function.xml.diff.Diff"
-tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
+tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.function.xml.diff.XmlDiffScriptTest", "io.sirix.query.function.xml.diff.XmlDiffSessionTest"]
 
 [[association]]
 class = "io.sirix.query.compiler.optimizer.walker.json.RevisionData"

@@ -781,7 +781,9 @@ final class JsonConditionalWriteConformanceTest {
       while (session.getMostRecentRevisionNumber() == 1 && System.nanoTime() < deadline) {
         Thread.sleep(20);
       }
-      assertEquals(2, session.getMostRecentRevisionNumber(), "the timed commit ran after the checks");
+      // The timer keeps firing every 100ms while the writer is open, so the revision only has a
+      // lower bound here: asserting an exact number would be the timing claim ruled out above.
+      assertTrue(session.getMostRecentRevisionNumber() >= 2, "the timed commit ran after the checks");
     }
   }
 
