@@ -445,11 +445,10 @@ final class StraddleCanonicityProbe {
         mask &= mask - 1L;
       }
     } else {
-      final byte[] extractionPositions = node.getExtractionPositions();
       final long[] extractionMasks = node.getExtractionMasks();
       final int numExtractionBytes = node.getNumExtractionBytes();
       for (int i = 0; i < numExtractionBytes; i++) {
-        final int keyBytePos = extractionPositions[i] & 0xFF;
+        final int keyBytePos = node.getExtractionBytePosition(i);
         final int chunkIdx = i / 8;
         final int byteOffsetInChunk = i % 8;
         final long byteMask = (extractionMasks[chunkIdx] >>> ((7 - byteOffsetInChunk) * 8)) & 0xFFL;

@@ -1139,7 +1139,7 @@ public final class HOTInvariantValidator {
     if (extractionPositions == null || extractionMasks == null)
       return;
     for (int i = 0; i < numExtractionBytes; i++) {
-      final int keyBytePos = extractionPositions[i] & 0xFF;
+      final int keyBytePos = indirect.getExtractionBytePosition(i);
       final int chunkIdx = i / 8;
       final int byteOffsetInChunk = i % 8;
       // The 8 bits of this byte sit at long-bits ((7-byteOffsetInChunk)*8) .. +7 in
@@ -1280,7 +1280,7 @@ public final class HOTInvariantValidator {
     final int numChunks = extractionMasks.length;
     final long[] gathered = new long[numChunks];
     for (int i = 0; i < numExtractionBytes; i++) {
-      final int keyBytePos = extractionPositions[i] & 0xFF;
+      final int keyBytePos = indirect.getExtractionBytePosition(i);
       final int keyByte = keyBytePos < key.length
           ? (key[keyBytePos] & 0xFF)
           : 0;

@@ -1051,8 +1051,8 @@ public final class HOTIncrementalInsert {
     final int[] bits = scratch.unionBits;
     final int firstByte = bits[0] >>> 3;
     final int lastByte = bits[unionCount - 1] >>> 3;
-    if (lastByte - firstByte >= Long.BYTES && lastByte > 255) {
-      return 0; // MultiMask has u8 byte positions; SingleMask has an int start position.
+    if (!HOTIndirectPage.canNameDiscriminativeBytes(firstByte, lastByte)) {
+      return 0; // MultiMask names a key byte by a u8 distance from its first one.
     }
     final int[] partials = scratch.partials;
     final PageReference[] children = scratch.children;

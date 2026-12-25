@@ -553,8 +553,8 @@ For a compatible compound-child fold, composed sparse partials MUST remain stric
 and unique; acceptance MUST preserve the original two-stage router for every key, including
 absent keys. Reject a fold whose combined sparse requirements alias or reorder slots.
 The merged mask MUST fit the existing wire layout: a SingleMask may start beyond byte 255,
-but MultiMask extraction positions are u8, so a union whose last and first byte positions
-differ by at least eight MUST be refused if its last byte exceeds 255.
+but MultiMask extraction positions are u8 distances from the first byte, so a union whose last and
+first byte positions differ by more than 255 MUST be refused.
 A refused fold preflight MUST NOT publish that fold. Commit normalization MUST reject
 unresolved/non-HOT children, stale transaction ownership, cycles and dirty recursion beyond
 the writer's 64-level spine limit. Any normalization failure MUST make the transaction
@@ -839,7 +839,7 @@ Body fields below follow the shared envelope and any extension block.
 | 8 | u8 | layoutType id |
 | 9 | i32 LE | numChildren |
 | 10a | SINGLE_MASK: u16 LE `initialBytePos`, u64 LE `bitMask`, i16 LE `mostSignificantBitIndex` | the i16 is written but **ignored** on read; the factory recomputes it (`#HOT_INDIRECT_PAGE`: `serializePage` "SingleMask: write initialBytePos + bitMask"; `deserializePage` "SingleMask: read initialBytePos + bitMask" and the `createSpanNode` / `createMultiNode` calls) |
-| 10b | MULTI_MASK: i16 LE `mostSignificantBitIndex`, u16 LE `numExtractionBytes`, `numExtractionBytes` × u8 positions, ⌈n/8⌉ × u64 LE masks | (`#HOT_INDIRECT_PAGE`: `serializePage` "MultiMask: write extraction positions and masks"; `deserializePage` "MultiMask: read extraction positions and masks") |
+| 10b | MULTI_MASK: i16 LE `mostSignificantBitIndex`, u16 LE `numExtractionBytes`, `numExtractionBytes` × u8 distances from key byte `mostSignificantBitIndex >>> 3` (the first is 0, each larger than the one before), ⌈n/8⌉ × u64 LE masks | (`#HOT_INDIRECT_PAGE`: `serializePage` "MultiMask: write extraction positions and masks"; `deserializePage` "MultiMask: read extraction positions and masks") |
 | 11 | numChildren × {u8 \| u16 LE \| i32 LE} | partial keys, width per §2.6.3 (`hot/page/HOTIndirectPage.java#writePartialKeys`; `page/PageKind.java#HOT_INDIRECT_PAGE` ("Read partial keys")) |
 | 12 | reference block | the child references with their fragment chains, as one [reference block](../spec/FMT-disk-format.md#fmt-228--compact-reference-block) of `numChildren` children with hash form 0; a null child is written as a reference without a key (one byte) (`page/ReferenceBlock.java`; `page/PageKind.java#HOT_INDIRECT_PAGE`) |
 

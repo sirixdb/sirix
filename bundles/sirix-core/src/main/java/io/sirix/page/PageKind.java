@@ -5942,6 +5942,7 @@ public enum PageKind {
         for (int i = 0; i < numChunks; i++) {
           extractionMasks[i] = source.readLong();
         }
+        requireExtractionOrder(mostSignificantBitIndex, extractionPositions, extractionMasks);
         totalDiscBits = 0;
         for (final long mask : extractionMasks) {
           totalDiscBits += Long.bitCount(mask);
@@ -6440,6 +6441,28 @@ public enum PageKind {
     REGION_BODY_BYTES_SKIPPED.reset();
     REGION_TABLE_BYTES_READ.reset();
     REGION_PAGES_DECODED.reset();
+  }
+
+  /**
+   * Check the one form of the extraction bytes of a HOT indirect page (FMT-305): distances that start
+   * at zero and increase, counted from the byte of the leading bit, which the first mask byte
+   * repeats.
+   */
+  private static void requireExtractionOrder(final short leadingBit, final byte[] distances, final long[] masks) {
+    if (leadingBit < 0 || distances.length == 0 || distances[0] != 0) {
+      throw new IllegalStateException("Corrupt HOT indirect extraction bytes: " + distances.length
+          + " bytes that do not start at the leading bit " + leadingBit);
+    }
+    if (Long.numberOfLeadingZeros(masks[0]) != (leadingBit & 7)) {
+      throw new IllegalStateException(
+          "Corrupt HOT indirect extraction masks: the first bit is not the leading bit " + leadingBit);
+    }
+    for (int i = 1; i < distances.length; i++) {
+      if ((distances[i] & 0xFF) <= (distances[i - 1] & 0xFF)) {
+        throw new IllegalStateException("Corrupt HOT indirect extraction bytes: distance " + (distances[i] & 0xFF)
+            + " after distance " + (distances[i - 1] & 0xFF));
+      }
+    }
   }
 
   private static void requireFullyConsumed(final BytesIn<?> source) {

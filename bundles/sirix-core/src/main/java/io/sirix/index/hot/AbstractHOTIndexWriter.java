@@ -9675,7 +9675,7 @@ public abstract class AbstractHOTIndexWriter<K> {
   private static int leastSignificantDiscBit(HOTIndirectPage node) {
     if (node.getLayoutType() == HOTIndirectPage.LayoutType.MULTI_MASK) {
       final int last = node.getNumExtractionBytes() - 1; // highest key-byte position
-      final int bytePos = node.getExtractionPositions()[last] & 0xFF;
+      final int bytePos = node.getExtractionBytePosition(last);
       final long[] masks = node.getExtractionMasks();
       final int byteMask = (int) ((masks[last / 8] >>> ((7 - last % 8) * 8)) & 0xFFL);
       // Largest MSB-first bit-in-byte set = 7 - (trailing zeros of the byte mask).

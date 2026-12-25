@@ -2,6 +2,9 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [FMT-305](FMT-disk-format.md#fmt-305--hot-routable-key-bound). An extraction position of a HOT node counts
+  from the key byte of the leading bit and not from the start of the key, so a long common prefix adds no level.
+  A reader refuses distances that do not start at 0 and increase.
 - Amend [FMT-224](FMT-disk-format.md#fmt-224--retired-identifiers). Index type 2 and reference slot 1 of the
   revision root are retired with the tree of changed nodes, which never held a record. A revision root and a
   name page no longer carry its two counters and the number of arrays.

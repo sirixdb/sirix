@@ -188,11 +188,12 @@ public final class HOTIndirectPage implements Page {
   }
 
   /**
-   * Highest key byte a {@code MULTI_MASK} extraction position can name. The layout persists one
-   * position per discriminative key byte in a single byte, so a node routing on a byte above this
-   * cannot be expressed in it at all (FMT-305).
+   * Largest distance a {@code MULTI_MASK} extraction position can name. The layout persists one
+   * position per discriminative key byte in a single byte, counted from the byte of the node's
+   * leading discriminative bit, so a node whose bytes lie further apart cannot be expressed in it at
+   * all (FMT-305).
    */
-  public static final int MAX_EXTRACTION_BYTE_POSITION = 0xFF;
+  public static final int MAX_EXTRACTION_DISTANCE = 0xFF;
 
   /**
    * Whether a node whose discriminative key bytes run from {@code firstByte} to {@code lastByte}
@@ -201,17 +202,17 @@ public final class HOTIndirectPage implements Page {
    * <p>
    * {@code SINGLE_MASK} names one base byte position and an eight-byte window, so it covers any span
    * narrower than eight bytes at any base position. {@code MULTI_MASK} names each discriminative byte
-   * individually in one byte, so it covers a wider span only while every byte stays at or below
-   * {@link #MAX_EXTRACTION_BYTE_POSITION}. A set of bytes outside both is not routable by a single
-   * node: the caller has to split it over levels rather than reduce a position to its field's width,
-   * which would route the node on an unrelated key byte.
+   * individually by its distance from the first one, so it covers any span up to
+   * {@link #MAX_EXTRACTION_DISTANCE}, wherever in the key it starts. A wider set of bytes is not
+   * routable by a single node: the caller has to split it over levels rather than reduce a distance
+   * to its field's width, which would route the node on an unrelated key byte.
    *
    * @param firstByte smallest discriminative key byte of the node
    * @param lastByte largest discriminative key byte of the node
    * @return {@code true} iff a layout can name every byte in that range
    */
   public static boolean canNameDiscriminativeBytes(final int firstByte, final int lastByte) {
-    return lastByte - firstByte < Long.BYTES || lastByte <= MAX_EXTRACTION_BYTE_POSITION;
+    return lastByte - firstByte <= MAX_EXTRACTION_DISTANCE;
   }
 
   /**
@@ -277,7 +278,9 @@ public final class HOTIndirectPage implements Page {
   private short mostSignificantBitIndex;
 
   // MULTI_MASK layout (C++ reference: MultiMaskPartialKeyMapping)
-  // extractionPositions[i] = key byte index to gather for extraction byte i
+  // extractionPositions[i] = key byte to gather for extraction byte i, as the distance from the byte
+  // of
+  // the leading discriminative bit (extractionBase()), so long common prefixes cost no range
   // extractionMasks = PEXT masks packed as 8 bytes per long (LE order)
   private byte[] extractionPositions;
   private long[] extractionMasks;
@@ -507,7 +510,7 @@ public final class HOTIndirectPage implements Page {
    * Private constructor for factory methods.
    */
   private HOTIndirectPage(long pageKey, int revision, int height, NodeType nodeType, int numChildren) {
-    this(pageKey, revision, height, nodeType, numChildren, null, 0);
+    this(pageKey, revision, height, nodeType, numChildren, null, 0, (short) 0);
   }
 
   /**
@@ -515,12 +518,14 @@ public final class HOTIndirectPage implements Page {
    * positions so the SIMD gather state is complete before the page exists anywhere else.
    */
   private HOTIndirectPage(long pageKey, int revision, int height, NodeType nodeType, int numChildren,
-      byte @Nullable [] extractionPositions, int numExtractionBytes) {
-    this(pageKey, revision, height, nodeType, numChildren, extractionPositions, numExtractionBytes, null);
+      byte @Nullable [] extractionPositions, int numExtractionBytes, short mostSignificantBitIndex) {
+    this(pageKey, revision, height, nodeType, numChildren, extractionPositions, numExtractionBytes,
+        mostSignificantBitIndex, null);
   }
 
   private HOTIndirectPage(long pageKey, int revision, int height, NodeType nodeType, int numChildren,
-      byte @Nullable [] extractionPositions, int numExtractionBytes, int @Nullable [] shuffleScratch) {
+      byte @Nullable [] extractionPositions, int numExtractionBytes, short mostSignificantBitIndex,
+      int @Nullable [] shuffleScratch) {
     this.pageKey = pageKey;
     this.revision = revision;
     this.height = height;
@@ -529,6 +534,7 @@ public final class HOTIndirectPage implements Page {
     this.numChildren = numChildren;
     this.childReferences = new PageReference[numChildren];
     this.layoutType = LayoutType.SINGLE_MASK; // Default
+    this.mostSignificantBitIndex = mostSignificantBitIndex;
     this.extractionPositions = extractionPositions;
     this.numExtractionBytes = numExtractionBytes;
     if (extractionPositions == null || numExtractionBytes == 0) {
@@ -565,7 +571,7 @@ public final class HOTIndirectPage implements Page {
       shuffleIndices[i] = (extractionPositions[i] & 0xFF) - minPos;
     }
     gatherShuffle = VectorShuffle.fromValues(BYTE_SPECIES, shuffleIndices);
-    gatherLoadOffset = minPos;
+    gatherLoadOffset = extractionBase() + minPos;
     gatherFitsInVector = true;
     GATHER_CONSTRUCTIONS.increment();
   }
@@ -888,6 +894,7 @@ public final class HOTIndirectPage implements Page {
       totalBits += Long.bitCount(m);
     }
 
+    final int base = extractionBase();
     int result = 0;
     int shift = totalBits;
     for (int chunkIdx = 0; chunkIdx < numChunks; chunkIdx++) {
@@ -897,7 +904,7 @@ public final class HOTIndirectPage implements Page {
       // long-byte position (7 - localIdx) within the word.
       long chunkWord = 0L;
       for (int i = chunkStart; i < chunkEnd; i++) {
-        final int keyBytePos = extractionPositions[i] & 0xFF;
+        final int keyBytePos = base + (extractionPositions[i] & 0xFF);
         final int keyByte = keyBytePos < keyLen
             ? (key[keyBytePos] & 0xFF)
             : 0;
@@ -1195,7 +1202,7 @@ public final class HOTIndirectPage implements Page {
       return false;
     }
     final int numExtractionBytes = getNumExtractionBytes();
-    final int targetByte = beta >> 3;
+    final int targetByte = (beta >> 3) - extractionBase();
     final int b = beta & 7;
     for (int o = 0; o < numExtractionBytes; o++) {
       if ((positions[o] & 0xFF) == targetByte) {
@@ -1311,8 +1318,9 @@ public final class HOTIndirectPage implements Page {
     Objects.checkFromIndexSize(0, count, bits.length);
     int idx = 0;
     if (layoutType == LayoutType.MULTI_MASK) {
+      final int base = extractionBase();
       for (int o = 0; o < numExtractionBytes; o++) {
-        final int bytePos = extractionPositions[o] & 0xFF;
+        final int bytePos = base + (extractionPositions[o] & 0xFF);
         final int byteMask = (int) ((extractionMasks[o / 8] >>> ((7 - o % 8) * 8)) & 0xFFL);
         for (int b = 0; b < 8; b++) {
           if ((byteMask & (1 << (7 - b))) != 0) {
@@ -1331,7 +1339,25 @@ public final class HOTIndirectPage implements Page {
   }
 
   /**
-   * Get extraction byte positions for MultiMask layout.
+   * Key byte from which the extraction positions count: the one of the leading discriminative bit.
+   */
+  private int extractionBase() {
+    return mostSignificantBitIndex >>> 3;
+  }
+
+  /**
+   * Key byte that extraction byte {@code index} of a MultiMask node is gathered from.
+   *
+   * @param index extraction byte, below {@link #getNumExtractionBytes()}
+   * @return the absolute position in the key
+   */
+  public int getExtractionBytePosition(final int index) {
+    return extractionBase() + (extractionPositions[index] & 0xFF);
+  }
+
+  /**
+   * Get extraction byte positions for MultiMask layout, as stored: distances from the byte of
+   * {@link #getMostSignificantBitIndex()}. {@link #getExtractionBytePosition} gives a key byte.
    *
    * @return copy of extraction positions, or null if not MultiMask
    */
@@ -1538,8 +1564,8 @@ public final class HOTIndirectPage implements Page {
     final int firstByte = bits[0] >>> 3;
     final int lastByte = bits[bitCount - 1] >>> 3;
     final boolean multiMask = lastByte - firstByte >= Long.BYTES;
-    if (multiMask && lastByte > 255) {
-      throw new IllegalArgumentException("Folded MultiMask byte positions exceed u8");
+    if (!canNameDiscriminativeBytes(firstByte, lastByte)) {
+      throw new IllegalArgumentException("Folded MultiMask byte distances exceed u8");
     }
     final byte[] positions;
     final long[] masks;
@@ -1552,7 +1578,7 @@ public final class HOTIndirectPage implements Page {
       for (int i = 0; i < bitCount; i++) {
         final int bytePos = bits[i] >>> 3;
         if (bytePos != previousByte) {
-          positions[++extraction] = (byte) bytePos;
+          positions[++extraction] = (byte) (bytePos - firstByte);
           previousByte = bytePos;
         }
         masks[extraction / 8] |= (long) (1 << (7 - (bits[i] & 7))) << ((7 - extraction % 8) * 8);
@@ -1569,14 +1595,13 @@ public final class HOTIndirectPage implements Page {
         : NodeType.MULTI_NODE;
     final HOTIndirectPage page = new HOTIndirectPage(pageKey, revision, height, type, count, positions, multiMask
         ? extractionCount
-        : 0, shuffleScratch);
+        : 0, (short) bits[0], shuffleScratch);
     page.layoutType = multiMask
         ? LayoutType.MULTI_MASK
         : LayoutType.SINGLE_MASK;
     page.initialBytePos = firstByte;
     page.bitMask = singleMask;
     page.extractionMasks = masks;
-    page.mostSignificantBitIndex = (short) bits[0];
     page.partialKeys = Arrays.copyOf(partials, count);
     page.sparsePartialKeys =
         createSparsePartialKeys(page.partialKeys, count, determinePartialKeyWidthFromBitCount(bitCount));
@@ -1591,7 +1616,8 @@ public final class HOTIndirectPage implements Page {
    *
    * @param pageKey the page key
    * @param revision the revision
-   * @param extractionPositions key byte positions to gather (one per extraction byte)
+   * @param extractionPositions key bytes to gather, one per extraction byte, each as its distance
+   *        from the byte of {@code mostSignificantBitIndex}
    * @param extractionMasks PEXT masks per 8-byte chunk (packed LE)
    * @param numExtractionBytes number of extraction bytes used
    * @param partialKeys array of partial keys
@@ -1607,10 +1633,9 @@ public final class HOTIndirectPage implements Page {
       throw new IllegalArgumentException("SpanNode must have 2-16 children");
     }
     HOTIndirectPage page = new HOTIndirectPage(pageKey, revision, height, NodeType.SPAN_NODE, children.length,
-        extractionPositions.clone(), numExtractionBytes);
+        extractionPositions.clone(), numExtractionBytes, mostSignificantBitIndex);
     page.layoutType = LayoutType.MULTI_MASK;
     page.extractionMasks = extractionMasks.clone();
-    page.mostSignificantBitIndex = mostSignificantBitIndex;
     page.partialKeys = partialKeys.clone();
     int totalDiscBits = 0;
     for (final long mask : extractionMasks) {
@@ -1627,7 +1652,8 @@ public final class HOTIndirectPage implements Page {
    *
    * @param pageKey the page key
    * @param revision the revision
-   * @param extractionPositions key byte positions to gather
+   * @param extractionPositions key bytes to gather, one per extraction byte, each as its distance
+   *        from the byte of {@code mostSignificantBitIndex}
    * @param extractionMasks PEXT masks per 8-byte chunk (packed LE)
    * @param numExtractionBytes number of extraction bytes used
    * @param partialKeys array of partial keys
@@ -1643,10 +1669,9 @@ public final class HOTIndirectPage implements Page {
       throw new IllegalArgumentException("MultiNode must have 2-32 children, got: " + children.length);
     }
     HOTIndirectPage page = new HOTIndirectPage(pageKey, revision, height, NodeType.MULTI_NODE, children.length,
-        extractionPositions.clone(), numExtractionBytes);
+        extractionPositions.clone(), numExtractionBytes, mostSignificantBitIndex);
     page.layoutType = LayoutType.MULTI_MASK;
     page.extractionMasks = extractionMasks.clone();
-    page.mostSignificantBitIndex = mostSignificantBitIndex;
     page.partialKeys = partialKeys.clone();
     int totalDiscBits = 0;
     for (final long mask : extractionMasks) {

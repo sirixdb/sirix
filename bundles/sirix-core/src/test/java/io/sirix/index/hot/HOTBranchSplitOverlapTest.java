@@ -194,7 +194,7 @@ final class HOTBranchSplitOverlapTest {
       seedUpperLeaves(storage, index, children, partials, slot, false, expected);
     }
     final HOTIndirectPage root = HOTIndirectPage.createMultiNodeMultiMask(
-        index.incrementAndGetMaxHotPageKey(INDEX_NUMBER), storage.getRevisionNumber(), new byte[] {12, 13, 20},
+        index.incrementAndGetMaxHotPageKey(INDEX_NUMBER), storage.getRevisionNumber(), new byte[] {0, 1, 8},
         new long[] {0x03F8_1400_0000_0000L}, 3, partials, children, 1, (short) 102);
     storage.getLog().put(writer.rootReference, PageContainer.getInstance(root, root));
   }

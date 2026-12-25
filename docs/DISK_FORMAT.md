@@ -646,7 +646,7 @@ CAS prefixes have a fixed 10-byte header (sign-flipped path class, type id), fol
 atomic value's existing order-preserving encoding with `00` escaped as `00 FF`, then `00 00`.
 The value is capped at **236 escaped bytes**, ending before an escape that cannot fit in full.
 This leaves room for the header, terminator, four-byte chunk index and four-byte delta suffix
-within a 256-byte stored key: MultiMask byte positions range from 0 to 255. Over-long values
+within a 256-byte stored key. Over-long values
 share a key and require a document-value re-check. Decimal exact suffixes reserve room for a
 fully escaped eight-byte double prefix and their own terminator; their bound is
 `CASKeySerializer.MAX_DECIMAL_SUFFIX_BYTES`. Capped suffixes also share a key. Candidate

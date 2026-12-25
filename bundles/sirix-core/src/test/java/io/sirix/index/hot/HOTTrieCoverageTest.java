@@ -678,7 +678,7 @@ class HOTTrieCoverageTest {
     @Test
     @DisplayName("MultiMask copy constructor preserves extraction data")
     void testMultiMaskCopyConstructor() {
-      byte[] extractionPositions = {2, 15, 25};
+      byte[] extractionPositions = {0, 13, 23}; // key bytes 2, 15 and 25, from byte 2
       // BE chunk packing: extraction-byte index 0 → long bits 56-63, index 1 → 48-55, etc.
       long[] extractionMasks = {(0x80L << 56) | (0x01L << 48) | (0x40L << 40)};
       int numExtractionBytes = 3;
@@ -769,7 +769,7 @@ class HOTTrieCoverageTest {
       // Extraction byte 1 = key[8], MSB-first bits 6,7 → maskByte 0x03
       // Extraction byte 2 = key[20], MSB-first bits 2,3 → maskByte 0x30
       // BE chunk packing: extraction-byte 0 → long bits 56-63, byte 1 → 48-55, byte 2 → 40-47.
-      byte[] extractionPositions = {1, 8, 20};
+      byte[] extractionPositions = {0, 7, 19}; // key bytes 1, 8 and 20, from byte 1
       long[] extractionMasks = {(0xC0L << 56) | (0x03L << 48) | (0x30L << 40)};
       int numExtractionBytes = 3;
 

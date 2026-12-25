@@ -35,7 +35,7 @@ final class HOTIndirectLevelSplitTest {
 
   private static final int EARLY_BYTE = 10;
 
-  /** Past the highest key byte a {@code MULTI_MASK} extraction position can name. */
+  /** Further from {@link #EARLY_BYTE} than a {@code MULTI_MASK} extraction position can name. */
   private static final int UNNAMEABLE_BYTE = 300;
 
   /** Inside it, so a wide span is still one {@code MULTI_MASK} node. */
@@ -129,11 +129,12 @@ final class HOTIndirectLevelSplitTest {
 
   @Test
   void theExtractionRangeIsTheByteAnExtractionPositionIsStoredIn() {
-    assertEquals(0xFF, HOTIndirectPage.MAX_EXTRACTION_BYTE_POSITION);
-    assertTrue(HOTIndirectPage.canNameDiscriminativeBytes(300, 307), "an eight-byte window at any base");
-    assertFalse(HOTIndirectPage.canNameDiscriminativeBytes(300, 308), "one byte wider than the window");
-    assertTrue(HOTIndirectPage.canNameDiscriminativeBytes(0, 255), "extraction positions up to the last byte");
-    assertFalse(HOTIndirectPage.canNameDiscriminativeBytes(0, 256), "one byte past them");
+    assertEquals(0xFF, HOTIndirectPage.MAX_EXTRACTION_DISTANCE);
+    for (final int first : new int[] {0, 1, 200, 300, 3840}) {
+      assertTrue(HOTIndirectPage.canNameDiscriminativeBytes(first, first + 7), "an eight-byte window at " + first);
+      assertTrue(HOTIndirectPage.canNameDiscriminativeBytes(first, first + 255), "the last distance from " + first);
+      assertFalse(HOTIndirectPage.canNameDiscriminativeBytes(first, first + 256), "one byte past it from " + first);
+    }
   }
 
   /**
