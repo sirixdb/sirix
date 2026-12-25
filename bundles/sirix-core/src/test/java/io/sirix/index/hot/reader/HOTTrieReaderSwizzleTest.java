@@ -52,7 +52,7 @@ final class HOTTrieReaderSwizzleTest {
 
   @Test
   @Verifies("MEM-303")
-  void aPrefetchedParentPageEvictedMeanwhileIsNotPutBackOnItsReference() throws Exception {
+  void aPrefetchedParentPageEvictedMeanwhileIsNotPutBackOnItsReference() {
     HOTTrieReader.setPrefetchParallelismForTest(1);
     final PageReference sibling = stored(3L);
     evictionReleasesThePageBeforeTheLoadReturns();
@@ -62,7 +62,7 @@ final class HOTTrieReaderSwizzleTest {
 
   /** That is what the prefetch is for: the traversal goes on to the sibling without a second load. */
   @Test
-  void aPrefetchedLeafIsNotLoadedAgain() throws Exception {
+  void aPrefetchedLeafIsNotLoadedAgain() {
     HOTTrieReader.setPrefetchParallelismForTest(1);
     final PageReference sibling = stored(3L);
     try (HOTLeafPage prefetched = new HOTLeafPage(3L, 1, IndexType.CAS)) {
@@ -88,7 +88,7 @@ final class HOTTrieReaderSwizzleTest {
   }
 
   /** Returns when the prefetch of the sibling has ended. */
-  private void prefetchWhileReadingTheLeafBeside(final PageReference sibling) throws Exception {
+  private void prefetchWhileReadingTheLeafBeside(final PageReference sibling) {
     try (HOTLeafPage leaf = new HOTLeafPage(9L, 1, IndexType.CAS); HOTTrieReader reader = new HOTTrieReader(storage)) {
       final PageReference first = stored(4L);
       first.setPage(leaf);

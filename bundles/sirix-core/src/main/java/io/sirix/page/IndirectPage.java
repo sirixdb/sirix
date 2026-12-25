@@ -66,6 +66,7 @@ public final class IndirectPage extends AbstractForwardingPage {
    * @throws IllegalStateException if the delegate type is unknown and cannot be copied
    */
   public IndirectPage(final IndirectPage page) {
+    pointsAtRecordPagesOnly = false; // a writer changes the copy, so a read has to find out again
     final Page pageDelegate = page.delegate();
 
     if (pageDelegate instanceof ReferencesPage4 ref) {
