@@ -45,3 +45,17 @@ reach the changed code.
 A lost record cannot be recognised in the page that lacks it: its slot looks like one that was never
 used. The revisions before the loss are not damaged and still hold the value. A resource that may be
 affected can be compared with its earlier revisions, or created again from its source.
+
+What such a resource allows, tried with two resources of 2,000 values that had lost 351 and 656 of them:
+
+- Every other node can be read, and changed on any page, the neighbours of a lost one included. New
+  nodes can be added. The first commit after the loss used up all memory at first. That had its own cause
+  ([write-up](2026-12-25-update-log-of-a-damaged-array.md)).
+- These fail with an error that names the missing node, and change nothing: writing out the whole
+  revision, removing a neighbour of a lost node, and removing the element that contains it.
+- `revertTo` with the last revision before the loss, and a commit, bring every record back in a new
+  revision. Changes made since then are not in it.
+
+A page that has to keep a record found nowhere is not written: the commit fails with "Page N does not
+hold a record in slot M". A resource damaged earlier does not cause this, because a page is asked to keep
+only the records its predecessor holds. No history has caused it.

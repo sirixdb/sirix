@@ -654,8 +654,8 @@ public final class JsonDiffSerializer {
         result = result.replaceFirst("/\\[]", "/[" + pos + "]");
       }
 
-      // Replace remaining unresolved positions with []
-      result = result.replaceAll("/\\[-1]", "/[]");
+      // A position that could not be counted holds its place until the steps behind it are resolved.
+      result = result.replace("/[" + ArrayPositionCache.UNCOUNTABLE_POSITION + "]", "/[]");
 
       return result;
     } finally {
@@ -726,6 +726,11 @@ public final class JsonDiffSerializer {
     private static final int UNKNOWN_POSITION = -1;
 
     /**
+     * An element behind one that the revision names but does not hold, so that it cannot be counted.
+     */
+    private static final int UNCOUNTABLE_POSITION = -2;
+
+    /**
      * Allocated by the first lookup that reaches the walk. A serialization that resolves no array
      * position - no path summary, or no emitted path with an array step - allocates no backing storage
      * at all.
@@ -764,7 +769,7 @@ public final class JsonDiffSerializer {
         positionsByNodeKey = positions;
       } else {
         final int cachedPosition = positions.get(originalNodeKey);
-        if (cachedPosition >= 0) {
+        if (cachedPosition != UNKNOWN_POSITION) {
           return cachedPosition;
         }
       }
@@ -775,11 +780,16 @@ public final class JsonDiffSerializer {
         int anchorPosition = UNKNOWN_POSITION;
         while (rtx.hasLeftSibling()) {
           walkedNodeKeys.add(anchorNodeKey);
-          rtx.moveToLeftSibling();
+          if (!rtx.moveToLeftSibling()) {
+            return markUncountable(positions);
+          }
           anchorNodeKey = rtx.getNodeKey();
           anchorPosition = positions.get(anchorNodeKey);
           if (anchorPosition < 0 && knownPositions != null) {
             anchorPosition = knownPositions.getOrDefault(anchorNodeKey, UNKNOWN_POSITION);
+          }
+          if (anchorPosition == UNCOUNTABLE_POSITION) {
+            return markUncountable(positions);
           }
           if (anchorPosition >= 0) {
             break;
@@ -799,6 +809,14 @@ public final class JsonDiffSerializer {
       } finally {
         rtx.moveTo(originalNodeKey);
       }
+    }
+
+    /** Remember the outcome for the whole walk, so that a later lookup does not repeat it. */
+    private int markUncountable(final Long2IntOpenHashMap positions) {
+      for (int index = walkedNodeKeys.size() - 1; index >= 0; index--) {
+        positions.put(walkedNodeKeys.getLong(index), UNCOUNTABLE_POSITION);
+      }
+      return UNCOUNTABLE_POSITION;
     }
   }
 }

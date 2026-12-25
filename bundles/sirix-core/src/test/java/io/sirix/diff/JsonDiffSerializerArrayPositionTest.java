@@ -6,15 +6,22 @@ import io.sirix.JsonTestHelper;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.index.IndexType;
 import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.spec.Verifies;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
@@ -133,6 +140,61 @@ final class JsonDiffSerializerArrayPositionTest {
       assertEquals("/[2]/items/[1]", pathOf(document, 0));
       assertEquals("/[0]", pathOf(document, 1));
       assertEquals("/[1]/[1]", pathOf(document, 2));
+    }
+  }
+
+  /**
+   * VER-301: a resource written before records were kept can lack an element that its right sibling
+   * still names. A commit goes through, and counts only the positions it can count.
+   */
+  @Test
+  @Verifies("VER-301")
+  void aMissingElementLeavesThePositionsBehindItOpen() throws IOException {
+    final ResourceConfiguration config = ResourceConfiguration.newBuilder(JsonTestHelper.RESOURCE).build();
+    try (
+        final var database = JsonTestHelper.getDatabaseWithResourceConfig(JsonTestHelper.PATHS.PATH1.getFile(), config);
+        final JsonResourceSession session = database.beginResourceSession(JsonTestHelper.RESOURCE);
+        final JsonNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[0,[10,11,12],2,[30,31]]"));
+      assertTrue(writer.moveToDocumentRoot() && writer.moveToFirstChild() && writer.moveToFirstChild());
+      final long outer = writer.getNodeKey();
+      assertTrue(writer.moveToRightSibling() && writer.moveToFirstChild());
+      final long inner = writer.getNodeKey();
+      assertTrue(writer.moveToParent() && writer.moveToRightSibling());
+      final long missing = writer.getNodeKey();
+      assertTrue(writer.moveToRightSibling() && writer.moveToFirstChild() && writer.moveToRightSibling());
+      final long behindTheMissing = writer.getNodeKey();
+      writer.getStorageEngineWriter().removeRecord(missing, IndexType.DOCUMENT, -1);
+      writer.commit();
+      assertFalse(writer.moveTo(missing), "the element is missing");
+
+      assertTrue(writer.moveTo(outer));
+      writer.setNumberValue(1);
+      assertTrue(writer.moveTo(inner) && writer.moveToRightSibling());
+      writer.setNumberValue(110);
+      assertTrue(writer.moveTo(behindTheMissing));
+      writer.setNumberValue(310);
+      assertTrue(writer.moveToLeftSibling());
+      writer.setNumberValue(300);
+      writer.commit();
+      assertEquals(3, session.getMostRecentRevisionNumber());
+
+      final JsonObject log = JsonParser.parseString(
+          Files.readString(config.getResource().resolve("update-operations").resolve("diffFromRev2toRev3.json")))
+                                       .getAsJsonObject();
+      final Map<Long, String> paths = new HashMap<>();
+      for (final var operation : log.getAsJsonArray("diffs")) {
+        final JsonObject update = operation.getAsJsonObject().getAsJsonObject("update");
+        paths.put(update.get("nodeKey").getAsLong(), update.get("path").getAsString());
+      }
+      assertEquals(
+          Map.of(outer, "/[0]", inner + 1, "/[1]/[1]", behindTheMissing, "/[]/[1]", behindTheMissing - 1, "/[]/[0]"),
+          paths);
+
+      assertTrue(writer.moveTo(outer));
+      writer.setNumberValue(2);
+      writer.commit();
+      assertEquals(4, session.getMostRecentRevisionNumber(), "the transaction goes on");
     }
   }
 

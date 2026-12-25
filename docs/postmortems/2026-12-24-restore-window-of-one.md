@@ -49,7 +49,9 @@ with windows of 2, 3 and 5. With a window of 1, `INCREMENTAL` and `SLIDING_SNAPS
   and a window of 1, and stores the page in full. A string stored compressed stays compressed.
 - A page that names more fragments than its window admits is refused, on reads and on writes. A
   resource written by an earlier build with a window of 1 may have lost records, and nothing in a page
-  says which. The column reader leaves such a page to the record path, which refuses it.
+  says which. Some of these resources are complete: a page written twice has both of its fragments, and
+  the update log, which is on by default for JSON, happens to store a changed page in full. They are
+  refused too. The column reader leaves such a page to the record path, which refuses it.
 - For this repair alone, larger windows store and read what they did before. With a fixed clock and
   fixed identifiers, the twelve page kinds under four versioning types, with and without string
   compression, gave the same bytes before and after the change for windows of 2, 3, 5 and 8: 384
