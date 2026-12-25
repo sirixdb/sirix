@@ -79,6 +79,14 @@ class OpenApiContractTest {
         rejected("violates") { check("GET", "/db/res?withMetaData=all&diffAgainst=1", 200, "{}") }
     }
 
+    @Test
+    fun onlyThePageBehindTheSubtreeRootCarriesNoMetadata() {
+        val page = "/db/res?withMetaData=nodeKey&nextTopLevelNodes=2&nodeId=5&startNodeKey="
+        check("GET", page + "5", 200, """{"value":[]}""")
+        rejected("metadata") { check("GET", page + "6", 200, """{"value":[]}""") }
+        rejected("violates") { check("GET", page + "5", 200, """{"value":[1]}""") }
+    }
+
     /** A range covering more than one revision answers the envelope; one revision stays unwrapped. */
     @Test
     fun aMultiRevisionReadIsHeldAgainstTheEnvelope() {

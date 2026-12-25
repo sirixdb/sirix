@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "id": "fail-before-sirix-core-test-io.sirix.service.json.serialize.jsonread-test",
+      "kind": "fail-before",
+      "commit": "f4b1e2436a3dd0c6ee6440e7f81d17aaf464a360",
+      "base": "0f01d501ef29249915fb90a3c9609c55093b2c76",
+      "task": ":sirix-core:test",
+      "filter": "io.sirix.service.json.serialize.JsonRead*Test",
+      "verdict": "proven",
+      "head_exit": 0,
+      "base_exit": 1,
+      "head_tests": 108,
+      "head_failed": 0,
+      "head_skipped": 0,
+      "base_tests": 108,
+      "base_failed": 67
+    },
+    {
+      "id": "fail-before-sirix-rest-api-offlinetest-io.sirix.rest.jsonreadhttptest",
+      "kind": "fail-before",
+      "commit": "f4b1e2436a3dd0c6ee6440e7f81d17aaf464a360",
+      "base": "0f01d501ef29249915fb90a3c9609c55093b2c76",
+      "task": ":sirix-rest-api:offlineTest",
+      "filter": "io.sirix.rest.JsonReadHttpTest",
+      "verdict": "proven",
+      "head_exit": 0,
+      "base_exit": 1,
+      "head_tests": 1,
+      "head_failed": 0,
+      "head_skipped": 0,
+      "base_tests": 1,
+      "base_failed": 1
+    },
+    {
+      "id": "fail-before-sirix-kotlin-cli-test-io.sirix.cli.commands.jsonreadcommandtest",
+      "kind": "fail-before",
+      "commit": "f4b1e2436a3dd0c6ee6440e7f81d17aaf464a360",
+      "base": "0f01d501ef29249915fb90a3c9609c55093b2c76",
+      "task": ":sirix-kotlin-cli:test",
+      "filter": "io.sirix.cli.commands.JsonReadCommandTest",
+      "verdict": "proven",
+      "head_exit": 0,
+      "base_exit": 1,
+      "head_tests": 1,
+      "head_failed": 0,
+      "head_skipped": 0,
+      "base_tests": 1,
+      "base_failed": 1
+    }
+  ]
+}

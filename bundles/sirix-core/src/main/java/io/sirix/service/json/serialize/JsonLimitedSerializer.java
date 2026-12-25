@@ -277,7 +277,8 @@ public final class JsonLimitedSerializer implements Callable<Void> {
       }
 
       // Check if we should visit this node's children
-      boolean willVisitChildren = shouldVisitChildren(rtx) && firstChildFitsNodeLimit(rtx);
+      final boolean mayVisitChildren = shouldVisitChildren(rtx);
+      final boolean willVisitChildren = mayVisitChildren && firstChildFitsNodeLimit(rtx);
 
       // Emit the node (without commas - we handle them above)
       emitNodeWithoutTrailingComma(rtx, willVisitChildren);
@@ -300,6 +301,9 @@ public final class JsonLimitedSerializer implements Callable<Void> {
       } else if (willVisitChildren) {
         // We were going to visit children but terminated - still need to emit end node
         emitEndNode(rtx, true);
+      } else if (mayVisitChildren && !withMetaDataField()) {
+        // Without metadata the first node that does not fit ends the answer (REST-224).
+        shouldTerminate = true;
       }
 
       // Stop if we should terminate
@@ -354,12 +358,12 @@ public final class JsonLimitedSerializer implements Callable<Void> {
 
   /**
    * Whether the first child of {@code rtx} passes the same node-limit pre-check
-   * {@link #visitChildren} applies. With metadata, a container opens its value array and the first
-   * child's object, but only the child closes that object. If the child is cut, the container must be
-   * emitted as a leaf instead to avoid leaving an unmatched opening brace.
+   * {@link #visitChildren} applies. If the child is cut, the container must be emitted as a leaf: its
+   * brackets stay on one line, and with metadata it would otherwise open the first child's object,
+   * which only the child closes.
    */
   private boolean firstChildFitsNodeLimit(JsonNodeReadOnlyTrx rtx) {
-    if (maxNodes <= 0 || !withMetaDataField()) {
+    if (maxNodes <= 0) {
       return true;
     }
     if (nodeCount + 1 > maxNodes) {
@@ -482,7 +486,7 @@ public final class JsonLimitedSerializer implements Callable<Void> {
 
         if (startNodeKey != Fixed.NULL_NODE_KEY.getStandardProperty() && rtx.getNodeKey() == startNodeKey
             && serializeStartNodeWithBrackets) {
-          appendObjectStart(innerHasChildren);
+          appendObjectStart(true);
           hadToAddBracket = true;
         }
 
@@ -531,7 +535,7 @@ public final class JsonLimitedSerializer implements Callable<Void> {
             }
             appendObjectKeyValue(JsonLiterals.QUOTED_CHILD_COUNT, String.valueOf(ChildCounts.get(rtx)));
           }
-          appendObjectEnd(innerHasChildren).appendSeparator();
+          appendObjectEnd(true).appendSeparator();
           appendObjectKey(JsonLiterals.QUOTED_VALUE);
         } else {
           appendObjectKey(quote(StringValue.escape(rtx.getName().stringValue())));
@@ -568,7 +572,7 @@ public final class JsonLimitedSerializer implements Callable<Void> {
               appendObjectEnd(true);
             }
           } else if (hadToAddBracket && isStartNode) {
-            appendObjectEnd(false);
+            appendObjectEnd(true);
           }
           if (printTrailingComma) {
             printCommaIfNeeded(rtx);
@@ -741,7 +745,7 @@ public final class JsonLimitedSerializer implements Callable<Void> {
         } else {
           appendObjectEnd(rtx.hasFirstChild());
           if (hadToAddBracket && isStartNode) {
-            appendObjectEnd(false);
+            appendObjectEnd(true);
           }
         }
       }
@@ -758,7 +762,7 @@ public final class JsonLimitedSerializer implements Callable<Void> {
         } else {
           appendArrayEnd(rtx.hasFirstChild());
           if (hadToAddBracket && isStartNode) {
-            appendObjectEnd(false);
+            appendObjectEnd(true);
           }
         }
       }
@@ -851,10 +855,10 @@ public final class JsonLimitedSerializer implements Callable<Void> {
     // combination. To support it, port the wrap from JsonSerializer#emitRevisionStartNode
     // (+ its start-node bracket suppression) and drop the guard.
     if (emitXQueryResultSequence || revisions.length > 1) {
-      appendObjectStart(rtx.hasChildren())
-                                          .appendObjectKeyValue(JsonLiterals.QUOTED_REVISION_NUMBER,
-                                              Integer.toString(rtx.getRevisionNumber()))
-                                          .appendSeparator();
+      appendObjectStart(true)
+                             .appendObjectKeyValue(JsonLiterals.QUOTED_REVISION_NUMBER,
+                                 Integer.toString(rtx.getRevisionNumber()))
+                             .appendSeparator();
 
       if (serializeTimestamp) {
         appendObjectKeyValue(JsonLiterals.QUOTED_REVISION_TIMESTAMP, quote(DateTimeFormatter.ISO_INSTANT.withZone(
@@ -867,7 +871,7 @@ public final class JsonLimitedSerializer implements Callable<Void> {
 
   private void emitRevisionEndNode(JsonNodeReadOnlyTrx rtx) throws IOException {
     if (emitXQueryResultSequence || revisions.length > 1) {
-      appendObjectEnd(rtx.hasChildren());
+      appendObjectEnd(true);
 
       // Check if there are more revisions
       if (hasMoreRevisionsToSerialize(rtx)) {
@@ -906,34 +910,32 @@ public final class JsonLimitedSerializer implements Callable<Void> {
   // Output Formatting
   // ═══════════════════════════════════════════════════════════════════
 
-  private void indent() throws IOException {
+  private void newLine() throws IOException {
     if (indent) {
-      for (int i = 0; i < currentIndent; i++) {
-        out.append(" ");
-      }
+      startLine();
     }
   }
 
-  private void newLine() throws IOException {
-    if (indent) {
-      out.append("\n");
-      indent();
+  private void startLine() throws IOException {
+    out.append("\n");
+    for (int i = 0; i < currentIndent; i++) {
+      out.append(" ");
     }
   }
 
   private JsonLimitedSerializer appendObjectStart(boolean hasChildren) throws IOException {
     out.append('{');
-    if (hasChildren) {
+    if (hasChildren && indent) {
       currentIndent += indentSpaces;
-      newLine();
+      startLine();
     }
     return this;
   }
 
   private JsonLimitedSerializer appendObjectEnd(boolean hasChildren) throws IOException {
-    if (hasChildren) {
+    if (hasChildren && indent) {
       currentIndent -= indentSpaces;
-      newLine();
+      startLine();
     }
     out.append('}');
     return this;
@@ -941,17 +943,17 @@ public final class JsonLimitedSerializer implements Callable<Void> {
 
   private JsonLimitedSerializer appendArrayStart(boolean hasChildren) throws IOException {
     out.append('[');
-    if (hasChildren) {
+    if (hasChildren && indent) {
       currentIndent += indentSpaces;
-      newLine();
+      startLine();
     }
     return this;
   }
 
   private JsonLimitedSerializer appendArrayEnd(boolean hasChildren) throws IOException {
-    if (hasChildren) {
+    if (hasChildren && indent) {
       currentIndent -= indentSpaces;
-      newLine();
+      startLine();
     }
     out.append(']');
     return this;

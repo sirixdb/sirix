@@ -189,6 +189,15 @@ public final class JsonSerializer extends AbstractSerializer<JsonNodeReadOnlyTrx
   }
 
   /**
+   * The {@code int} the limited serializer counts levels and children with. Neither count reaches
+   * {@link Integer#MAX_VALUE}, so a greater limit limits as little as that one; below 1 is no limit
+   * (REST-224). A plain cast would turn {@code 2^32 + 1} into 1.
+   */
+  private static int toIntLimit(final long limit) {
+    return Math.clamp(limit, 0, Integer.MAX_VALUE);
+  }
+
+  /**
    * Override call() to delegate to JsonLimitedSerializer when appropriate. Delegates when maxLevel,
    * maxChildNodes, or maxNodes are set.
    */
@@ -227,10 +236,10 @@ public final class JsonSerializer extends AbstractSerializer<JsonNodeReadOnlyTrx
         JsonLimitedSerializer.Builder limitedBuilder = new JsonLimitedSerializer.Builder(resourceSession, out,
             effectiveRevisions).startNodeKey(startNodeKey)
                                .maxLevel(hasLevelLimit
-                                   ? (int) maxLevelLimit
+                                   ? toIntLimit(maxLevelLimit)
                                    : 0)
                                .maxChildren(hasChildLimit
-                                   ? (int) maxChildNodesLimit
+                                   ? toIntLimit(maxChildNodesLimit)
                                    : 0)
                                .maxNodes(hasNodeLimit
                                    ? maxNodesLimit
@@ -375,7 +384,7 @@ public final class JsonSerializer extends AbstractSerializer<JsonNodeReadOnlyTrx
             // When the result IS a single fused named structural member, emitRevisionStartNode
             // already opened the wrapping `{` (see wrapRevisionResultInObject); opening another
             // here would double-brace (`"revision":{{…`). Otherwise emit the start-node wrapper.
-            appendObjectStart(innerHasChildren);
+            appendObjectStart(true);
             hadToAddBracket = true;
           }
 
@@ -416,52 +425,40 @@ public final class JsonSerializer extends AbstractSerializer<JsonNodeReadOnlyTrx
               }
               appendObjectKeyValue(JsonLiterals.QUOTED_CHILD_COUNT, String.valueOf(ChildCounts.get(rtx)));
             }
-            appendObjectEnd(innerHasChildren).appendSeparator();
+            appendObjectEnd(true).appendSeparator();
             appendObjectKey(JsonLiterals.QUOTED_VALUE);
-            // iter#32 P2 metadata-mode shape — match legacy OBJECT/ARRAY body behavior:
-            // OBJECT_NAMED_OBJECT (parent of OBJECT_KEY-shaped children) emits `[{` so the
-            // first OBJECT_KEY-shaped child does NOT open its own wrapper (matches legacy OBJECT).
-            // OBJECT_NAMED_ARRAY (parent of STRING_VALUE/etc array elements) emits `[`, and
-            // each child element opens its own `{` via emitMetaData (matches legacy ARRAY).
-            appendArrayStart(innerEmitChildren);
-            if (isNamedObject) {
-              appendObjectStart(innerEmitChildren);
+            // The members of an object are an array of member records: `[{` opens the array and the
+            // first record, whose own case therefore opens none. An object without members has no
+            // record and is the bare `{}` (REST-224). The elements of an array open their own `{`
+            // in emitMetaData.
+            if (isNamedObject && innerEmitChildren) {
+              appendArrayStart(true);
             }
           } else {
             appendQuotedObjectKey(rtx);
             appendColon();
-            // Emit the OBJECT/ARRAY start in the no-metadata path.
-            if (isNamedObject) {
-              appendObjectStart(innerEmitChildren);
-            } else {
-              appendArrayStart(innerEmitChildren);
-            }
+          }
+          if (isNamedObject) {
+            appendObjectStart(innerEmitChildren);
+          } else {
+            appendArrayStart(innerEmitChildren);
           }
 
           if (!innerHasChildren || (visitor != null && ((!hasToSkipSiblings && currentLevel() + 1 > maxLevel())
               || (hasToSkipSiblings && currentLevel() > maxLevel())))) {
+            if (isNamedObject) {
+              appendObjectEnd(false);
+            } else {
+              appendArrayEnd(false);
+            }
+            // Close the wrapper `{` opened above — childless fused records are leaves, so
+            // emitEndNode (which closes it for the with-children case) never runs.
             if (withMetaDataField) {
-              if (isNamedObject) {
-                // Close placeholder first-child `{`, then array-`]`, then outer wrapper `}`.
-                appendObjectEnd(false).appendArrayEnd(false);
-              } else {
-                // Close array-`]`, then outer wrapper `}`.
-                appendArrayEnd(false);
-              }
               if (!isSuppressedStartNodeWrapper(rtx)) {
                 appendObjectEnd(true);
               }
-            } else {
-              if (isNamedObject) {
-                appendObjectEnd(false);
-              } else {
-                appendArrayEnd(false);
-              }
-              // Close the start-node wrapper `{` opened above — childless fused records are
-              // leaves, so emitEndNode (which closes it for the with-children case) never runs.
-              if (hadToAddBracket && rtx.getNodeKey() == startNodeKey) {
-                appendObjectEnd(false);
-              }
+            } else if (hadToAddBracket && rtx.getNodeKey() == startNodeKey) {
+              appendObjectEnd(true);
             }
             printCommaIfNeeded(rtx);
           }
@@ -852,10 +849,10 @@ public final class JsonSerializer extends AbstractSerializer<JsonNodeReadOnlyTrx
           : revisions.length;
 
       if (emitXQueryResultSequence || length > 1) {
-        appendObjectStart(rtx.hasChildren())
-                                            .appendObjectKeyValue(JsonLiterals.QUOTED_REVISION_NUMBER,
-                                                Integer.toString(rtx.getRevisionNumber()))
-                                            .appendSeparator();
+        appendObjectStart(true)
+                               .appendObjectKeyValue(JsonLiterals.QUOTED_REVISION_NUMBER,
+                                   Integer.toString(rtx.getRevisionNumber()))
+                               .appendSeparator();
 
         if (serializeTimestamp) {
           appendObjectKeyValue(JsonLiterals.QUOTED_REVISION_TIMESTAMP, quote(DateTimeFormatter.ISO_INSTANT.withZone(
@@ -950,7 +947,7 @@ public final class JsonSerializer extends AbstractSerializer<JsonNodeReadOnlyTrx
           appendObjectEnd(true);
           wrapRevisionResultInObject = false;
         }
-        appendObjectEnd(rtx.hasChildren());
+        appendObjectEnd(true);
 
         if (hasMoreRevisionsToSerialize(rtx))
           appendSeparator();
@@ -970,34 +967,32 @@ public final class JsonSerializer extends AbstractSerializer<JsonNodeReadOnlyTrx
    *
    * @throws IOException if can't indent output
    */
-  private void indent() throws IOException {
+  private void newLine() throws IOException {
     if (indent) {
-      for (int i = 0; i < currentIndent; i++) {
-        out.ascii(' ');
-      }
+      startLine();
     }
   }
 
-  private void newLine() throws IOException {
-    if (indent) {
-      out.ascii('\n');
-      indent();
+  private void startLine() throws IOException {
+    out.ascii('\n');
+    for (int i = 0; i < currentIndent; i++) {
+      out.ascii(' ');
     }
   }
 
   private JsonSerializer appendObjectStart(final boolean hasChildren) throws IOException {
     out.ascii('{');
-    if (hasChildren) {
+    if (hasChildren && indent) {
       currentIndent += indentSpaces;
-      newLine();
+      startLine();
     }
     return this;
   }
 
   private JsonSerializer appendObjectEnd(final boolean hasChildren) throws IOException {
-    if (hasChildren) {
+    if (hasChildren && indent) {
       currentIndent -= indentSpaces;
-      newLine();
+      startLine();
     }
     out.ascii('}');
     return this;
@@ -1005,16 +1000,16 @@ public final class JsonSerializer extends AbstractSerializer<JsonNodeReadOnlyTrx
 
   private void appendArrayStart(final boolean hasChildren) throws IOException {
     out.ascii('[');
-    if (hasChildren) {
+    if (hasChildren && indent) {
       currentIndent += indentSpaces;
-      newLine();
+      startLine();
     }
   }
 
   private JsonSerializer appendArrayEnd(final boolean hasChildren) throws IOException {
-    if (hasChildren) {
+    if (hasChildren && indent) {
       currentIndent -= indentSpaces;
-      newLine();
+      startLine();
     }
     out.ascii(']');
     return this;

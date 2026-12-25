@@ -733,6 +733,7 @@ paths:
                   - title: Plain document data
                     description: The stored JSON, without metadata (default).
                   - $ref: '#/components/schemas/MetadataWrappedNode'
+                  - $ref: '#/components/schemas/ExhaustedRecordPage'
                   - $ref: '#/components/schemas/DiffReadRecord'
                   - $ref: '#/components/schemas/MultiRevisionEnvelope'
                   - $ref: '#/components/schemas/QueryResult'
@@ -1397,7 +1398,16 @@ components:
     numberOfNodes:
       name: numberOfNodes
       in: query
-      description: 'JSON only: hard cap on the number of nodes serialized.'
+      description: |
+        JSON only: hard cap on the number of nodes serialized, in document
+        order. An array element counts 1 and an object member 2 (its name and
+        its value); the addressed node counts likewise and is always
+        serialized. The first node that would exceed the cap and every node
+        after it are left out, and a container that keeps none of its members
+        is `{}` or `[]`. With `withMetaData` a container whose first member
+        would exceed the cap is written empty and an array element after it may
+        take the node left over. With `nextTopLevelNodes` the cap applies to each
+        record. A value below 1 sets no cap.
       schema: { type: integer, format: int64 }
     withMetaData:
       name: withMetaData
@@ -1434,7 +1444,7 @@ components:
     prettyPrint:
       name: prettyPrint
       in: query
-      description: 'JSON only: indent the output (any value, including empty, enables it).'
+      description: 'JSON only: write each member and element on its own line, indented by two spaces per nesting level (any value, including empty, enables it). A record page (`nextTopLevelNodes`) is not indented.'
       schema: { type: string }
       allowEmptyValue: true
     startResultSeqIndex:
@@ -1897,6 +1907,18 @@ components:
         diff:
           $ref: '#/components/schemas/DiffReadEnvelope'
 
+    ExhaustedRecordPage:
+      type: object
+      description: |
+        The record page (`nextTopLevelNodes`) whose cursor is the subtree root
+        itself (`startNodeKey` = `nodeId`, not 0): nothing follows the root inside its
+        subtree. It names no parent, so it carries no `metadata` in a
+        `withMetaData` read either.
+      required: [value]
+      additionalProperties: false
+      properties:
+        value: { type: array, maxItems: 0 }
+
     MetadataWrappedNode:
       type: object
       description: |
@@ -1917,23 +1939,15 @@ components:
           description: |
             Scalar value, or array of child `MetadataWrappedNode`s. An array
             without members is `[]` and an object without members is `{}`. In a
-            read with `maxLevel` or `maxChildren`, `[]` and `{}` also stand for
-            members that were cut off.
-
-            A read without either of the two writes the empty object of an
-            object member as `[{}]` rather than `{}`. The alternative below
-            accepts that form because the server emits it today; it is a known
-            serializer quirk, not a designed shape, and a client MUST NOT rely
-            on it ([REST-101](https://github.com/sirixdb/sirix/blob/main/spec/REST-api.md#rest-101--one-rest-schema-baseline)
-            records it beside the `numberOfNodes` defect).
+            read with `maxLevel`, `maxChildren` or `numberOfNodes`, `[]` and
+            `{}` also stand for members that were cut off. The parent of a
+            record page (`nextTopLevelNodes`) always holds the array of the
+            page's records, `[]` when there are none
+            ([REST-224](https://github.com/sirixdb/sirix/blob/main/spec/REST-api.md#rest-224--value-and-extent-of-a-json-resource-read)).
           oneOf:
             - type: array
               items:
-                oneOf:
-                  - $ref: '#/components/schemas/MetadataWrappedNode'
-                  - title: 'The empty object of an object member (serializer quirk, not a contract)'
-                    type: object
-                    maxProperties: 0
+                $ref: '#/components/schemas/MetadataWrappedNode'
             - title: The empty or cut-off object
               type: object
               maxProperties: 0
