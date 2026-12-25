@@ -1131,8 +1131,9 @@ key order of those with the shortest value, as a fragment. The chain of fragment
 content it combines are those of a commit that replaced this slot by an equal one. Slots about to leave
 the versioning window are stored again as in every other commit.
 
-*Size of a leaf.* An insert MUST NOT let the slots of a change-log leaf, keys and lengths included, take
-more than 16,384 bytes while the leaf can be split; it splits the leaf instead. A commit stores the slots
+*Size of a leaf.* If a slot would make the slots of its change-log leaf take more than 16,384 bytes, key
+suffixes and lengths included, the insert MUST split the leaf first, unless the leaf has one slot only.
+A half that the new slot joins may be larger by that slot. A commit stores the slots
 of its leaves again that are about to leave the versioning window, so what a small commit stores grows with
 the leaf it ends in. Slab columns take about a quarter of the bytes that stored rows took, so a leaf of this
 size holds about as many slabs as one of 64 KiB did with stored rows. The limit is the writer's; a reader

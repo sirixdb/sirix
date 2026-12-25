@@ -143,6 +143,32 @@ final class ChangeLogPassedLeafTest {
     check(path);
   }
 
+  /** The key of another kind of slot takes the common prefix from every slot of a leaf. */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void aKeyThatShortensThePrefixCountsForEverySlot(final VersioningType versioning, @TempDir final Path directory)
+      throws IOException {
+    final int slots = 160;
+    final int suffixAndLengths = 2 + 4;
+    final Path path = create(versioning, directory);
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
+        JsonResourceSession session = database.beginResourceSession("data");
+        JsonNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertObjectAsFirstChild();
+      commit(writer, log -> {
+        // Chunks 0 to 159 of one revision differ in their last byte only.
+        for (int chunk = 0; chunk < slots; chunk++) {
+          put(log, ChangeLogStorage.slabKey(1, chunk),
+              bytes((ChangeLogStorage.LEAF_BYTES - 200) / slots - suffixAndLengths));
+        }
+      });
+      commit(writer, log -> put(log, new byte[] {9, 1}, bytes(1)));
+    }
+    final int largest = ChangeLogCensusMain.largestLeaf(path.resolve("resources/data/data/sirix.data"));
+    assertTrue(largest <= ChangeLogStorage.LEAF_BYTES, largest + " bytes in one leaf");
+    check(path);
+  }
+
   /**
    * A commit stores again what leaves the versioning window, so no leaf may grow to a full page:
    * neither by many small slabs, nor by a large one, nor by one slot that is replaced again and

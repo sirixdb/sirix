@@ -41,6 +41,7 @@
 #   CANDIDATE (HEAD), BASELINE (the merge base of the candidate and origin/main): the two commits
 #   RECORDS (200000), REVISIONS (100): the store
 #   HEAP (4g): heap of every process that is measured
+#   CPUS: the processors they run on, as `taskset -c` takes them, such as 0-11 for the performance cores
 #   PAIRS: run exactly this many pairs and give no verdict, for trying the kit. Default: the stop rule
 #   MAX_ATTEMPTS (40), MAX_BUSY_PERCENT (5): pairs per stage, and what counts as a busy machine
 #   OPERATIONS: only the operations whose name matches this extended regular expression
@@ -83,6 +84,8 @@ counter=${COUNTER:-perf}
 events=${EVENTS:-instructions:u,cycles:u,cache-misses:u,L1-dcache-load-misses:u}
 wanted=${OPERATIONS:-.}
 java=${JAVA_HOME:+$JAVA_HOME/bin/}java
+pin=()
+[[ -z ${CPUS:-} ]] || pin=(taskset -c "$CPUS")
 common=$root/bundles/sirix-query/bench/common
 ledger=(python3 "$common/bench_ledger.py")
 export SIRIX_BENCH_LEDGER=${SIRIX_BENCH_LEDGER:-$out/ledger.jsonl}
@@ -167,7 +170,7 @@ build() {
 kit() { # <arm> <arguments of ChangeLogKitMain...>
   local arm=$1
   shift
-  "$java" "${flags[@]}" "-Xms$heap" "-Xmx$heap" -cp "$out/$arm.jar" io.sirix.benchmark.ChangeLogKitMain "$@"
+  "${pin[@]}" "$java" "${flags[@]}" "-Xms$heap" "-Xmx$heap" -cp "$out/$arm.jar" io.sirix.benchmark.ChangeLogKitMain "$@"
 }
 
 need() { # <file or directory> <stage that makes it>
@@ -240,7 +243,7 @@ counting_flags=(-Xbatch -XX:+UseSerialGC -XX:CICompilerCount=2 -Dsirix.hot.merge
 under_perf() { # <arm> <operation> <operations> <warm-up>: a line of figures per operation
   local arm=$1 stat=$out/count/$1-$2.stat
   "$perf" stat -x, -e "$events" -o "$stat" --delay=-1 --control="fifo:$out/tmp/control,$out/tmp/ack" -- \
-    "$java" "${flags[@]}" "${counting_flags[@]}" "-Xms$heap" "-Xmx$heap" \
+    "${pin[@]}" "$java" "${flags[@]}" "${counting_flags[@]}" "-Xms$heap" "-Xmx$heap" \
     "-Dsirix.changeLog.perfControl=$out/tmp/control" "-Dsirix.changeLog.perfAck=$out/tmp/ack" \
     -cp "$out/$arm.jar" io.sirix.benchmark.ChangeLogKitMain count "$out/store-$arm" "$2" "$3" "$4" \
     > "$out/count/$arm-$2.out" 2> "$out/count/$arm-$2.log" || die "counting $2 failed, see $out/count/$arm-$2.log"
@@ -320,7 +323,7 @@ PY
 jmh() { # <arm> <result file> <jmh arguments...>
   local arm=$1 result=$2
   shift 2
-  "$java" "${flags[@]}" -Djmh.ignoreLock=true -jar "$out/$arm.jar" "$@" -f 1 -t 1 -foe true \
+  "${pin[@]}" "$java" "${flags[@]}" -Djmh.ignoreLock=true -jar "$out/$arm.jar" "$@" -f 1 -t 1 -foe true \
     -jvmArgsAppend "${flags[*]} -Xms$heap -Xmx$heap -Dsirix.changeLog.store=$out/store-$arm" \
     -rf json -rff "$result" > "${result%.json}.log" 2>&1 || die "a benchmark failed, see ${result%.json}.log"
 }
@@ -438,6 +441,8 @@ else
   echo "$baseline $candidate" > "$out/commits"
 fi
 echo "baseline $baseline, candidate $candidate, below $out"
+# What a later stage lacks should not come out after an hour of building.
+[[ ${stages[*]} == build ]] || require_room 1 $(($(gigabytes "$heap") + 3)) "what was asked for"
 for stage in "${stages[@]}"; do
   begun=$SECONDS
   echo "== $stage"

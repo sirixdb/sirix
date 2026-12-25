@@ -547,11 +547,22 @@ public abstract class AbstractHOTIndexWriter<K> {
     leafByteLimit = bytes;
   }
 
-  /** Whether the entry would take {@code leaf} past {@link #leafByteLimit}, garbage left aside. */
-  private boolean exceedsLeafLimit(final HOTLeafPage leaf, final int keyLen, final int valueLen) {
-    final int free = leafByteLimit - keyLen - valueLen - 2 * Short.BYTES;
-    return leafByteLimit != HOTLeafPage.DEFAULT_SIZE && leaf.getUsedSlotsSize() > free && leaf.canSplit()
-        && (leaf.compact() == 0 || leaf.getUsedSlotsSize() > free);
+  /**
+   * Whether the entry would take {@code leaf} past {@link #leafByteLimit}, garbage left aside. A key
+   * that does not share the whole prefix of the leaf gives the rest of it back to every slot.
+   */
+  private boolean exceedsLeafLimit(final HOTLeafPage leaf, final byte[] key, final int keyLen, final int valueLen) {
+    if (leafByteLimit == HOTLeafPage.DEFAULT_SIZE || !leaf.canSplit()) {
+      return false;
+    }
+    final int prefix = leaf.getCommonPrefixLen();
+    final int mismatch = Arrays.mismatch(leaf.getCommonPrefix(), 0, prefix, key, 0, keyLen);
+    final int shared = mismatch < 0
+        ? prefix
+        : mismatch;
+    final long free = leafByteLimit - (keyLen - shared + valueLen + 2L * Short.BYTES)
+        - (long) (prefix - shared) * leaf.getEntryCount();
+    return leaf.getUsedSlotsSize() > free && (leaf.compact() == 0 || leaf.getUsedSlotsSize() > free);
   }
 
   /**
@@ -5028,7 +5039,7 @@ public abstract class AbstractHOTIndexWriter<K> {
         return null;
       }
     }
-    if (exceedsLeafLimit(leaf, keyLen, valueLen)) {
+    if (exceedsLeafLimit(leaf, keyBuf, keyLen, valueLen)) {
       return splitLeafAndDischargeOverflow(navResult, leaf, keyBuf, keyLen, valueBuf, valueLen, projectionValue);
     }
     // Fast path: the entry fits the bucket. The leaf is mutated in place — already in the TIL.
