@@ -257,6 +257,7 @@ class RestValidTimeSplitTest {
     /** The provider answers over the network, so later. */
     @Test
     @Verifies("VTP-602")
+    @Verifies("VTP-603")
     fun aCallerWhoCannotBeCheckedChangesNothing() = runBlocking {
         val unreachable = Future.failedFuture<User>("the provider is gone")
         serveAs(unreachable, Future.succeededFuture()) { client, port ->
@@ -265,6 +266,8 @@ class RestValidTimeSplitTest {
         val clerk = Future.succeededFuture(userWith("modify"))
         serveAs(clerk, Future.failedFuture("the provider is gone")) { client, port ->
             assertEquals(500, split(client, port, UPDATE).statusCode())
+            // Nor does the caller learn that the request itself is wrong.
+            assertEquals(500, post(client, port, "x..y/$RESOURCE", UPDATE).statusCode())
         }
         assertUnchanged()
         serveAs(clerk, Future.succeededFuture()) { client, port ->

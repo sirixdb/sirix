@@ -1614,3 +1614,39 @@ contract admits, returning null for a negative anchor and the same
 WritePrecondition.insertionPointUnchanged otherwise, so the request is answered with the same
 412 or evaluated against the same engine precondition. Cost is identical: one long comparison
 and one conditional jump either way, with no extra step, allocation or read."""
+
+# VTP-602: the nested scopes of the split route, from the changed-line PIT report of this change.
+[[mutant]]
+class = "io.sirix.rest.crud.ValidTimeSplitHandler"
+method = "handle$lambda$1"
+descriptor = "(Lio/vertx/ext/web/RoutingContext;Ljava/nio/file/Path;Lio/sirix/access/User;Ljava/lang/String;Lio/sirix/rest/crud/ValidTimeSplitHandler;)Lkotlin/Pair;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [136, 152]
+description = "removed call to kotlin/jdk7/AutoCloseableKt::closeFinally"
+kind = "equivalent"
+checked_at = "06972c31bca062840c217f0bb9e2db2930e50bdd"
+justification = """The removed call closes the write transaction at the end of `wtx.use`, on the normal
+and on the exceptional exit. The block sits inside `session.use`, and closing the resource session
+rolls back and closes every transaction still open on it (AbstractResourceSession.closeQuiescent),
+before the handler answers. On the normal exit the split has committed or changed nothing, so the
+rollback discards nothing and the answer is already computed. On an exceptional exit both closes
+discard what was not committed and the same exception reaches the failure handler. No status, body,
+header, revision or persisted byte differs; only the write permit is released at the end of the
+enclosing block instead of this one, within the same request."""
+
+[[mutant]]
+class = "io.sirix.rest.crud.ValidTimeSplitHandler"
+method = "handle$lambda$1"
+descriptor = "(Lio/vertx/ext/web/RoutingContext;Ljava/nio/file/Path;Lio/sirix/access/User;Ljava/lang/String;Lio/sirix/rest/crud/ValidTimeSplitHandler;)Lkotlin/Pair;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [165, 181]
+description = "removed call to kotlin/jdk7/AutoCloseableKt::closeFinally"
+kind = "equivalent"
+checked_at = "06972c31bca062840c217f0bb9e2db2930e50bdd"
+justification = """The removed call closes the resource session at the end of `session.use`. The block
+sits inside `database.use`, and nothing runs between the two ends. Closing the database closes every
+resource session it still has open, which rolls back and closes the session's transactions, before
+the handler answers. The transaction itself has been closed by its own scope. The result is computed
+inside the block, and an exception passes through both scopes unchanged. No status, body, header,
+revision or persisted byte differs, and the test that no database stays open after an answer covers
+the enclosing close, which is not dispositioned."""
