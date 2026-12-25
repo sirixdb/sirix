@@ -71,10 +71,9 @@ class XmlUpdate(location: Path) : AbstractUpdateHandler(location) {
         databaseName: String, resPathName: String, nodeId: Long?, insertionMode: String?,
         resFileToStore: String, ctx: RoutingContext
     ) {
-        val dbFile = location.resolve(databaseName)
-
-        WriteTurns.inTurn(dbFile.resolve(resPathName)) {
+        WriteTurns.inTurn(location.resolve(databaseName).resolve(resPathName)) {
             val sirixDBUser = SirixDBUser.create(ctx)
+            val dbFile = location.resolve(databaseName)
 
             var body: Buffer? = null
 

@@ -484,7 +484,7 @@ Emit the stored fields without further history reads or per-node temporary objec
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [RequestDispatchers.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/RequestDispatchers.kt); [WriteTurns.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/WriteTurns.kt); [AbstractDeleteHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractDeleteHandler.kt), [AbstractCreateHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractCreateHandler.kt), JsonCreate, XmlCreate, JsonUpdate, XmlUpdate, RevertHandler, [AbstractGetHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractGetHandler.kt) `xquery`; [KotlinJsonStreamingShredder.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/KotlinJsonStreamingShredder.kt)
-- **Verified by:** [WaitingWriteRequestTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/WaitingWriteRequestTest.kt) (clauses 1 to 4); [WriteTurnsTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/WriteTurnsTest.kt) (clause 5).
+- **Verified by:** [WaitingWriteRequestTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/WaitingWriteRequestTest.kt) (clauses 1 to 4); [WriteTurnsTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/WriteTurnsTest.kt) (clause 5); [CancelledWriteRequestTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/CancelledWriteRequestTest.kt) (clause 6).
 - **Evidence class:** code+test (local execution)
 - **Gap/note:** Whether a query writes is known only while it runs, so queries share one pool: as many waiting updating queries as that pool has threads delay the next query, but no other request. HEAD and the path summary still run on the server's ordered queue; no request that waits for a writer uses that queue any more.
 
@@ -495,6 +495,7 @@ A request *waits for a writer* while it waits for a resource's writer permit (TX
 3. A delete of a database or resource that waits for a running create or replace MUST take effect after it, and both MUST be answered.
 4. The answers of the operations do not change: a refused wait is answered as before.
 5. Updates and deletes that name the same resource MUST run one after the other, in the order in which the server began to serve them, and those of different resources MUST NOT wait for each other. A request that waits for such a turn MUST NOT occupy a thread. A request that fails or is cancelled MUST pass its turn on.
+6. A create, replace, update, revert, delete or query that is cancelled before its thread begins with it MUST change nothing.
 
 ### REST-301 — Diff-annotated read: request and envelope
 

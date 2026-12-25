@@ -21,7 +21,6 @@ import io.sirix.api.ResourceSession
 import io.sirix.exception.SirixPreconditionFailedException
 import io.sirix.rest.Auth
 import io.sirix.rest.AuthRole
-import java.nio.file.Files
 import java.nio.file.Path
 
 /**
@@ -353,9 +352,6 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
     /** Creating a database waits for every request that holds it (REST-225), and finds it created or not. */
     private suspend fun createDatabaseIfNotExists(dbFile: Path) {
         withContext(RequestDispatchers.writes) {
-            if (!Files.exists(dbFile)) {
-                Files.createDirectories(dbFile.parent)
-            }
             if (!Databases.existsDatabase(dbFile)) {
                 createDatabase(DatabaseConfiguration(dbFile))
             }

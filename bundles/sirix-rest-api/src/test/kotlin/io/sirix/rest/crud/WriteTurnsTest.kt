@@ -61,6 +61,7 @@ class WriteTurnsTest {
         val second = async(start = CoroutineStart.UNDISPATCHED) { WriteTurns.inTurn(resource) { first.end.count } }
         assertEquals("other", WriteTurns.inTurn(other) { "other" })
         assertTrue(second.isActive)
+        assertEquals(1, WriteTurns.resources, "only the resource that is in use is remembered")
         first.end.countDown()
         assertEquals(0L, second.await(), "the second request ran after the first had ended")
         running.join()
