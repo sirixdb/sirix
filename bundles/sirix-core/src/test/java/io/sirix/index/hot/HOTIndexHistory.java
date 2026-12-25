@@ -132,6 +132,12 @@ final class HOTIndexHistory implements AutoCloseable {
     storedNodes.before(call, action);
   }
 
+  /** The stored pages that the open writer has read more than once. */
+  List<Long> readAgain() {
+    writer();
+    return storedNodes.readAgain();
+  }
+
   /** Let the transactions from now on commit by themselves after {@code nodes} node changes. */
   HOTIndexHistory autoCommitting(final int nodes, final AfterCommitState state) {
     autoCommitNodes = nodes;

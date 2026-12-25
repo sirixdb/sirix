@@ -39,6 +39,7 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.SplittableRandom;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.LongStream;
 import java.util.stream.Stream;
@@ -435,6 +436,33 @@ final class HOTUnchangedPageEdgeCaseTest {
       history.commit();
       history.reopen();
       history.verifyAllRevisions();
+    }
+  }
+
+  /**
+   * Keys that branch off high in a trie which grows deeper with every commit: the nodes on the way
+   * are replaced from copies, and the pages below them are looked at to keep the order. No page is
+   * read twice for one key.
+   */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void aBranchReadsNoStoredPageAgain(final VersioningType versioning) {
+    final SplittableRandom random = new SplittableRandom(99);
+    final long[] runs = new long[8];
+    Arrays.setAll(runs, run -> random.nextLong(1L << 40) & -(1L << 16));
+    try (HOTIndexHistory history =
+        new HOTIndexHistory(temporaryDirectory.resolve("database"), HOTIndexKind.PATH, versioning, 3)) {
+      for (final long run : runs) {
+        history.load(LongStream.range(0, 3000).map(i -> run + 2 * i).boxed().toList(), 1);
+      }
+      history.commit();
+      for (int commit = 0; commit < 40; commit++) {
+        history.reopen();
+        final long key = runs[random.nextInt(runs.length)] + 2 * random.nextInt(6000) ^ 1L << random.nextInt(17, 40);
+        history.put(key, 2);
+        assertEquals(List.of(), history.readAgain(), "commit " + commit);
+        history.commit();
+      }
     }
   }
 

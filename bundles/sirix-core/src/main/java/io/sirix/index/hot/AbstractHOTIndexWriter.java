@@ -1121,6 +1121,8 @@ public abstract class AbstractHOTIndexWriter<K> {
     for (int depth = route.privateDepth; depth < count; depth++) {
       final HOTIndirectPage copy = copyStoredNode(route.pathNodes[depth]);
       route.pathNodes[depth] = copy;
+      // The copy knows the children which are resolved already; nothing below it is read again.
+      route.pathRefs[depth].setPage(copy);
       final PageReference childRef = copy.getChildReference(route.pathChildIndices[depth]);
       if (depth + 1 < route.pathDepth) {
         route.pathRefs[depth + 1] = childRef;

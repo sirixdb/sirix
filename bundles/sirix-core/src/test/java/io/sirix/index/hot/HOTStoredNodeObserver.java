@@ -13,6 +13,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -35,6 +36,8 @@ final class HOTStoredNodeObserver implements InvocationHandler {
   private final StorageEngineWriter proxy;
   private final Map<HOTIndirectPage, long[]> childOffsets = new IdentityHashMap<>();
   private final List<Long> loadedNodes = new ArrayList<>();
+  private final Map<Long, Object> handedOut = new HashMap<>();
+  private final List<Long> readAgain = new ArrayList<>();
   private int loadedLeaves;
   private @Nullable String interceptedCall;
   private @Nullable Consumer<StorageEngineWriter> interceptor;
@@ -71,6 +74,14 @@ final class HOTStoredNodeObserver implements InvocationHandler {
     return loadedNodes;
   }
 
+  /**
+   * The offsets of the stored pages, nodes and leaves, that were read more than once. A cache hands
+   * out the page it holds; only a further read makes another one.
+   */
+  List<Long> readAgain() {
+    return List.copyOf(readAgain);
+  }
+
   /** How often a stored leaf was asked for. */
   int loadedLeaves() {
     return loadedLeaves;
@@ -86,11 +97,21 @@ final class HOTStoredNodeObserver implements InvocationHandler {
         method.getName().equals("loadHOTPage") && args[0] instanceof PageReference reference && isStored(reference)
             ? reference
             : null;
+    final long offset =
+        method.getName().startsWith("loadHOTPage") && args[0] instanceof PageReference reference && isStored(reference)
+            ? reference.getKey()
+            : -1;
     final Object result;
     try {
       result = method.invoke(engine, args);
     } catch (final InvocationTargetException failure) {
       throw failure.getCause();
+    }
+    if (offset >= 0) {
+      final Object earlier = handedOut.put(offset, result);
+      if (earlier != null && earlier != result) {
+        readAgain.add(offset);
+      }
     }
     if (stored != null) {
       if (result instanceof HOTIndirectPage node) {
