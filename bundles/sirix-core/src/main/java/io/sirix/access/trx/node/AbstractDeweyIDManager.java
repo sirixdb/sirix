@@ -4,6 +4,7 @@ import io.sirix.api.NodeCursor;
 import io.sirix.api.NodeTrx;
 import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixUsageException;
+import io.sirix.node.DeweyIDEncoder;
 import io.sirix.node.SirixDeweyID;
 
 public abstract class AbstractDeweyIDManager<W extends NodeTrx & NodeCursor> {
@@ -35,8 +36,8 @@ public abstract class AbstractDeweyIDManager<W extends NodeTrx & NodeCursor> {
    */
   protected final SirixDeweyID requireStorable(final SirixDeweyID id) {
     final int[] divisions = id.getDivisionValues();
-    // The record needs the encoded form anyway, and the DeweyID keeps it.
-    if (divisions[divisions.length - 1] >= 0 && id.toBytes().length <= maxIdBytes) {
+    // Counted, not encoded: a move writes most DeweyIDs without ever asking for their byte array.
+    if (divisions[divisions.length - 1] >= 0 && DeweyIDEncoder.encodedLength(divisions) <= maxIdBytes) {
       return id;
     }
     final SirixUsageException refusal = new SirixUsageException("The place needs a DeweyID that cannot be stored: "
