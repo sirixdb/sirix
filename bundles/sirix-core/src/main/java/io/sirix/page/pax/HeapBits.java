@@ -24,7 +24,7 @@ public final class HeapBits {
    * columns of different widths can share one row.
    *
    * <p>
-   * One unaligned load serves every value that starts at least nine bytes before the end of the
+   * One unaligned load serves every value that starts at least eight bytes before the end of the
    * array. The padding above a value that ends in the last bytes may be missing; its own bits may
    * not.
    *
@@ -33,7 +33,7 @@ public final class HeapBits {
   public static long decodeAt(final byte[] packed, final long bitOffset, final int bitWidth) {
     // Compared as a long: a negative or a huge offset must not wrap into the array.
     final long firstByte = bitOffset >>> 3;
-    if (firstByte < packed.length - Long.BYTES) {
+    if (firstByte < packed.length - (Long.BYTES - 1)) {
       final int at = (int) firstByte;
       final int shift = (int) (bitOffset & 7L);
       long value = (long) HEAP_LONG.get(packed, at) >>> shift;
@@ -45,7 +45,7 @@ public final class HeapBits {
     return decodeTail(packed, bitOffset, bitWidth);
   }
 
-  /** A value that starts in the last eight bytes, and therefore ends in them. */
+  /** A value that starts in the last seven bytes, and therefore ends in them, or an empty one. */
   private static long decodeTail(final byte[] packed, final long bitOffset, final int bitWidth) {
     requireInside(packed, bitOffset, bitWidth);
     final int last = packed.length - Long.BYTES;
