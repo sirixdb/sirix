@@ -8,8 +8,10 @@ import io.sirix.node.BytesOut;
 import io.sirix.node.NodeKind;
 import io.sirix.node.RevisionListCodec;
 import io.sirix.node.RevisionReferencesNode;
+import io.sirix.page.pax.BitUnpackSimd;
 import io.sirix.spec.Verifies;
 import me.lemire.integercompression.differential.IntegratedIntCompressor;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -34,6 +36,11 @@ final class RevisionListCodecConformanceTest {
 
   private static final int KIND_FLAG_AND_LENGTH = 6;
 
+  @AfterEach
+  void restoreWarmup() {
+    BitUnpackSimd.resetWarmupForTesting();
+  }
+
   /** What a record of kind 35 says after its kind. */
   private static byte[] record(final int[] revisions) {
     final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer();
@@ -49,13 +56,17 @@ final class RevisionListCodecConformanceTest {
   private static int[] decode(final int... bytes) {
     final byte[] source = new byte[bytes.length + RevisionListCodec.SLACK];
     int[] first = null;
-    // What lies behind a list must not matter: not even bytes that continue it.
+    // What lies behind a list must not matter: not even bytes that continue it. Neither must it whether
+    // the process has decoded enough for vectors.
     for (final int behind : new int[] {0xFF, 0, 1, 0x20}) {
       Arrays.fill(source, (byte) behind);
       for (int i = 0; i < bytes.length; i++) {
         source[i] = (byte) bytes[i];
       }
+      BitUnpackSimd.setWarmupRemainingForTesting(Integer.MAX_VALUE);
       final int[] said = RevisionListCodec.decode(MemorySegment.ofArray(source), 0, bytes.length);
+      BitUnpackSimd.setWarmupRemainingForTesting(0);
+      assertArrayEquals(said, RevisionListCodec.decode(MemorySegment.ofArray(source), 0, bytes.length), "vectors");
       if (behind == 0xFF) {
         first = said;
       } else {
@@ -80,7 +91,10 @@ final class RevisionListCodecConformanceTest {
     final byte[] packed = NodeHistoryImage.packed(revisions);
     assertEquals(1, record[0], "the compression flag");
     assertArrayEquals(packed, Arrays.copyOfRange(record, KIND_FLAG_AND_LENGTH - 1, record.length));
+    BitUnpackSimd.setWarmupRemainingForTesting(Integer.MAX_VALUE);
     assertArrayEquals(revisions, read(record));
+    BitUnpackSimd.setWarmupRemainingForTesting(0);
+    assertArrayEquals(revisions, read(record), "vectors");
     final int before = 4 * new IntegratedIntCompressor().compress(revisions).length;
     assertTrue(packed.length <= before, packed.length + " bytes, " + before + " before");
   }
@@ -304,5 +318,28 @@ final class RevisionListCodecConformanceTest {
           ? "is damaged"
           : "declares " + length + " bytes"), said);
     }
+  }
+
+  /** Whole blocks go through code of their own, which must see a revision beyond an int as well. */
+  @Test
+  void aWholeBlockBeyondAnIntIsRefused() {
+    assertNull(decode(33, 0xFF, 0xFF, 0xFF, 0xFF, 7, 0), "32 gaps of 0 behind the largest revision");
+    assertArrayEquals(list(5, new long[32]), decode(33, 5, 0), "32 gaps of 0");
+
+    // 32 outliers of 31 bits: their sum is beyond 2^35, and its lowest 32 bits are a small number.
+    final int[] block = new int[1 + 1 + 3 + 32 * 36 / 8];
+    block[0] = 33;
+    block[1] = 5;
+    block[2] = 0x20;
+    block[3] = 31;
+    block[4] = 32;
+    for (int i = 0; i < 32; i++) {
+      final long outlier = 1L << 35 | i;
+      for (int bit = 0; bit < 36; bit++) {
+        final int at = i * 36 + bit;
+        block[5 + at / 8] |= (int) (outlier >> bit & 1) << at % 8;
+      }
+    }
+    assertNull(decode(block), "a sum of gaps that wraps around");
   }
 }

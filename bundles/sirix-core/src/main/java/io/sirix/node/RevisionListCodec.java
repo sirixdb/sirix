@@ -30,6 +30,12 @@ public final class RevisionListCodec {
   /** How many gaps at the end of a group decide which periods are looked at one by one. */
   private static final int CHECKED_GAPS = 4;
 
+  /** The widest gaps of which a word holds four behind up to seven other bits. */
+  private static final int WIDEST_OF_FOUR = 14;
+
+  /** From how many revisions before a repetition is copied at least. */
+  private static final int REPEAT_DISTANCE = 16;
+
   /** Gaps that a repetition covers at least and does not hold: fewer save next to nothing. */
   private static final int LEAST_REPEATED = 8;
 
@@ -352,6 +358,7 @@ public final class RevisionListCodec {
     at += varintBytes(first);
     final int[] revisions = new int[count];
     revisions[0] = (int) first;
+    final boolean vectors = BitUnpackSimd.vectorProfitable(count) && RevisionGapVectors.supported();
     long revision = first;
     for (int block = 1; block < count;) {
       final int rest = count - block;
@@ -376,37 +383,57 @@ public final class RevisionListCodec {
         }
         head &= ~REPEATS;
       }
-      if (head >= OUTLIERS) {
-        at = decodeWithOutliers(source, at, end, head, revisions, block, held);
-        if (at == 0) {
+      final int width = head & WIDTH_MASK;
+      final long lane = head < OUTLIERS
+          ? at
+          : at + 2;
+      final long laneEnd = lane + laneBytes(held, width);
+      if (laneEnd > end) {
+        return null;
+      }
+      if (head < OUTLIERS) {
+        at = laneEnd;
+      } else {
+        final int highWidth = source.get(ValueLayout.JAVA_BYTE, at) & 0xFF;
+        final int outliers = source.get(ValueLayout.JAVA_BYTE, at + 1) & 0xFF;
+        if (highWidth == 0 || width + highWidth >= Integer.SIZE || outliers == 0 || outliers > held) {
           return null;
         }
-        for (int i = block; i < block + held; i++) {
-          revision += revisions[i] + 1L;
-          revisions[i] = (int) revision;
-        }
-      } else {
-        final int width = head;
-        final long lane = at;
-        at += laneBytes(held, width);
+        at = laneEnd + laneBytes(outliers, POSITION_BITS + highWidth);
         if (at > end) {
           return null;
         }
-        final long mask = (1L << width) - 1;
-        for (int i = 0; i < held; i++) {
-          revision += BitUnpackSimd.decodeOneLoad(source, lane, width, mask, i) + 1;
-          revisions[block + i] = (int) revision;
+        final long high =
+            putHighBits(source, laneEnd, POSITION_BITS + highWidth, outliers, width, revisions, block, held);
+        if (high < 0 || revision + high > Integer.MAX_VALUE) {
+          return null;
         }
+      }
+      if (vectors && held == BLOCK && width <= RevisionGapVectors.WIDEST) {
+        RevisionGapVectors.addGaps(source, lane, width, revisions, block, BLOCK, (int) revision);
+        // The gaps add less than 2^32, so the lower half of the sum says all of it.
+        revision += revisions[block + BLOCK - 1] - (int) revision & 0xFFFF_FFFFL;
+      } else if (head <= Byte.SIZE && held == BLOCK) {
+        revision = addFullBlock(source, lane, width, revisions, block, revision);
+      } else {
+        revision = addGaps(source, lane, width, revisions, block, held, revision);
       }
       if (period != 0) {
         // Behind a revision beyond an int a difference could be negative and lead back.
         if (revision > Integer.MAX_VALUE) {
           return null;
         }
-        for (int i = block + held; i < block + covered; i++) {
-          revision += revisions[i - period] - revisions[i - period - 1];
-          revisions[i] = (int) revision;
+        // Gaps that repeat add the same in every period.
+        final int last = block + held - 1;
+        final int before = last - period;
+        final int step = revisions[last] - revisions[before];
+        final int repeated = covered - held;
+        final long whole = (long) (repeated / period) * step;
+        revision += whole + revisions[before + repeated % period] - revisions[before];
+        if (revision > Integer.MAX_VALUE) {
+          return null;
         }
+        repeat(revisions, block + held, block + covered, period, step);
       }
       block += covered;
     }
@@ -417,41 +444,115 @@ public final class RevisionListCodec {
   }
 
   /**
-   * Put the gaps of a block with outliers into {@code target}.
+   * Put the high bits of a block's outliers where their revisions will be.
    *
-   * @return where the block ends, or 0 when it breaks a rule
+   * @return their sum, or -1 when the positions do not ascend within the block
    */
-  private static long decodeWithOutliers(final MemorySegment source, final long from, final long end, final int head,
-      final int[] target, final int offset, final int size) {
-    final int width = head & WIDTH_MASK;
-    final int highWidth = source.get(ValueLayout.JAVA_BYTE, from) & 0xFF;
-    final int count = source.get(ValueLayout.JAVA_BYTE, from + 1) & 0xFF;
-    if (highWidth == 0 || width + highWidth >= Integer.SIZE || count == 0 || count > size) {
-      return 0;
-    }
-    final long lane = from + 2;
-    final long outliersAt = lane + laneBytes(size, width);
-    final int outlierWidth = POSITION_BITS + highWidth;
-    final long blockEnd = outliersAt + laneBytes(count, outlierWidth);
-    if (blockEnd > end) {
-      return 0;
-    }
+  private static long putHighBits(final MemorySegment source, final long lane, final int width, final int count,
+      final int lowWidth, final int[] revisions, final int from, final int size) {
     final long mask = (1L << width) - 1;
-    for (int i = 0; i < size; i++) {
-      target[offset + i] = (int) BitUnpackSimd.decodeOneLoad(source, lane, width, mask, i);
-    }
-    final long outlierMask = (1L << outlierWidth) - 1;
+    long sum = 0;
     int previous = -1;
     for (int i = 0; i < count; i++) {
-      final long outlier = BitUnpackSimd.decodeOneLoad(source, outliersAt, outlierWidth, outlierMask, i);
+      final long outlier = BitUnpackSimd.decodeOneLoad(source, lane, width, mask, i);
       final int position = (int) outlier & BLOCK - 1;
       if (position <= previous || position >= size) {
-        return 0;
+        return -1;
       }
       previous = position;
-      target[offset + position] |= (int) (outlier >>> POSITION_BITS) << width;
+      final int high = (int) (outlier >>> POSITION_BITS) << lowWidth;
+      revisions[from + position] = high;
+      sum += high;
     }
-    return blockEnd;
+    return sum;
+  }
+
+  /**
+   * Turn the gaps of a block into its revisions. {@code revisions} holds the high bits of the
+   * outliers there, and 0 for every other gap. One load serves as many gaps as a word holds, because
+   * a lookup decodes the whole list.
+   *
+   * @param revision the revision in front of the block
+   * @return the last revision of the block, which may be beyond an int
+   */
+  private static long addGaps(final MemorySegment source, final long lane, final int width, final int[] revisions,
+      final int from, final int size, final long revision) {
+    final long mask = (1L << width) - 1;
+    long last = revision;
+    int i = 0;
+    if (width <= WIDEST_OF_FOUR) {
+      for (; i <= size - 4; i += 4) {
+        final int bit = i * width;
+        final long gaps = source.get(LE.LONG, lane + (bit >>> 3)) >>> (bit & 7);
+        final int at = from + i;
+        last += (gaps & mask) + revisions[at] + 1;
+        revisions[at] = (int) last;
+        last += (gaps >>> width & mask) + revisions[at + 1] + 1;
+        revisions[at + 1] = (int) last;
+        last += (gaps >>> 2 * width & mask) + revisions[at + 2] + 1;
+        revisions[at + 2] = (int) last;
+        last += (gaps >>> 3 * width & mask) + revisions[at + 3] + 1;
+        revisions[at + 3] = (int) last;
+      }
+    }
+    for (; i < size; i++) {
+      last += BitUnpackSimd.decodeOneLoad(source, lane, width, mask, i) + revisions[from + i] + 1;
+      revisions[from + i] = (int) last;
+    }
+    return last;
+  }
+
+  /**
+   * {@link #addGaps} for a whole block without outliers whose gaps have at most 8 bits: the usual
+   * one.
+   */
+  private static long addFullBlock(final MemorySegment source, final long lane, final int width, final int[] revisions,
+      final int from, final long revision) {
+    final long mask = (1L << width) - 1;
+    long last = revision;
+    // Eight gaps take whole bytes: as many as a gap has bits.
+    for (int i = 0; i < BLOCK; i += 8) {
+      final long gaps = source.get(LE.LONG, lane + (i >>> 3) * width);
+      final int at = from + i;
+      last += (gaps & mask) + 1;
+      revisions[at] = (int) last;
+      last += (gaps >>> width & mask) + 1;
+      revisions[at + 1] = (int) last;
+      last += (gaps >>> 2 * width & mask) + 1;
+      revisions[at + 2] = (int) last;
+      last += (gaps >>> 3 * width & mask) + 1;
+      revisions[at + 3] = (int) last;
+      last += (gaps >>> 4 * width & mask) + 1;
+      revisions[at + 4] = (int) last;
+      last += (gaps >>> 5 * width & mask) + 1;
+      revisions[at + 5] = (int) last;
+      last += (gaps >>> 6 * width & mask) + 1;
+      revisions[at + 6] = (int) last;
+      last += (gaps >>> 7 * width & mask) + 1;
+      revisions[at + 7] = (int) last;
+    }
+    return last;
+  }
+
+  /**
+   * Go on from {@code from} to {@code to} with revisions that grow by {@code step} in each period.
+   */
+  private static void repeat(final int[] revisions, final int from, final int to, final int period, final int step) {
+    int distance = period;
+    int growth = step;
+    int i = from;
+    // A revision that was stored just before is slow to load, so take the ones from some periods
+    // before.
+    while (distance < REPEAT_DISTANCE && i < to) {
+      for (final int stop = Math.min(to, i + distance); i < stop; i++) {
+        revisions[i] = revisions[i - distance] + growth;
+      }
+      distance <<= 1;
+      growth <<= 1;
+    }
+    for (; i < to; i++) {
+      revisions[i] = revisions[i - distance] + growth;
+    }
   }
 
   /**
