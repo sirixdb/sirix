@@ -406,6 +406,7 @@ def zeroAllocationBudgetTest = tasks.register('zeroAllocationBudgetTest', Test) 
         includeTestsMatching 'io.sirix.diff.JsonDiffSidecarIdentityAllocationBudgetTest'
         includeTestsMatching 'io.sirix.io.bytepipe.JavaLz4BlockDecoderAllocationTest'
         includeTestsMatching 'io.sirix.index.projection.ProjectionIntegerFormsAllocationTest'
+        includeTestsMatching 'io.sirix.index.changelog.ChangeLogLookupAllocationBudgetTest'
     }
 }
 
@@ -715,6 +716,7 @@ tasks.named('test', Test).configure {
     exclude 'io/sirix/budget/ReferenceBlockWriteAllocationBudgetTest*.class'
     exclude 'io/sirix/page/HOTLeafCodecAllocationTest*.class'
     exclude 'io/sirix/index/projection/ProjectionIntegerFormsAllocationTest*.class'
+    exclude 'io/sirix/index/changelog/ChangeLogLookupAllocationBudgetTest*.class'
     exclude 'io/sirix/page/HOTLeafRefusalAllocationTest*.class'
     exclude 'io/sirix/index/hot/page/HOTLeafLookupAllocationTest*.class'
     exclude 'io/sirix/io/bytepipe/JavaLz4BlockDecoderAllocationTest*.class'

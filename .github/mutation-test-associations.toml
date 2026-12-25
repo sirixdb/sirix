@@ -1015,7 +1015,7 @@ tests = ["io.sirix.index.path.summary.PathSummaryRevisionContractTest"]
 
 [[association]]
 class = "io.sirix.settings.VersioningType"
-tests = ["io.sirix.access.trx.page.DifferentialPageHistoryTest", "io.sirix.settings.VersioningTypeFsstMetadataCopyTest"]
+tests = ["io.sirix.access.trx.page.DifferentialPageHistoryTest", "io.sirix.settings.VersioningTypeFsstMetadataCopyTest", "io.sirix.settings.FragmentChainRulesTest"]
 
 [[association]]
 class = "io.sirix.index.interval.OrderedStore"
@@ -1221,7 +1221,7 @@ tests = ["io.sirix.budget.ResourceReplacementRetirementWorkBudgetTest", "io.siri
 
 [[association]]
 class = "io.sirix.page.PageKind"
-tests = ["io.sirix.page.LastRevertRevisionEntryTest", "io.sirix.access.LastRevertRevisionConformanceTest", "io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.page.HOTLeafPageNativeWireTest", "io.sirix.page.ProjectionOverflowEncodingTest", "io.sirix.io.filechannel.HOTCompactFragmentReadTest", "io.sirix.io.filechannel.HOTCompactFragmentBatchReadTest", "io.sirix.page.PageKindOverflowFrameBoundsTest", "io.sirix.budget.OverflowPayloadDecodeWorkBudgetTest", "io.sirix.page.DerivedElisionSectionTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.cache.RegionInstallEvictionGuardTest", "io.sirix.page.KeyValueLeafPageRegionDerivationCloseRaceTest", "io.sirix.page.ReservedFormatIdsConformanceTest", "io.sirix.page.chunked.ReservedCodecIdRecordPageTest", "io.sirix.page.ReservedIdentifiersConformanceTest", "io.sirix.access.trx.page.FinalCommitEmptyPipelineTest"]
+tests = ["io.sirix.page.LastRevertRevisionEntryTest", "io.sirix.access.LastRevertRevisionConformanceTest", "io.sirix.page.HOTLeafPageNativeWireTest", "io.sirix.page.ProjectionOverflowEncodingTest", "io.sirix.io.filechannel.HOTCompactFragmentReadTest", "io.sirix.io.filechannel.HOTCompactFragmentBatchReadTest", "io.sirix.page.PageKindOverflowFrameBoundsTest", "io.sirix.budget.OverflowPayloadDecodeWorkBudgetTest", "io.sirix.page.DerivedElisionSectionTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.cache.RegionInstallEvictionGuardTest", "io.sirix.page.KeyValueLeafPageRegionDerivationCloseRaceTest", "io.sirix.page.ReservedFormatIdsConformanceTest", "io.sirix.page.chunked.ReservedCodecIdRecordPageTest", "io.sirix.page.ReservedIdentifiersConformanceTest", "io.sirix.access.trx.page.FinalCommitEmptyPipelineTest", "io.sirix.page.HOTLeafSectionsPropertyTest", "io.sirix.page.HOTLeafLayoutConformanceTest", "io.sirix.page.HOTLeafEnvelopeTest", "io.sirix.page.CompactReferenceBlockTest", "io.sirix.page.CompactReferenceBlockStrictTest"]
 
 # VER-207, VER-208 and TXN-406 are public behaviour over whole histories with reverts; their tests
 # are named after the behaviour, not after the classes that share it.
@@ -1277,10 +1277,6 @@ tests = ["io.sirix.revert.NodeHistoryAcrossRevertsConformanceTest"]
 class = "io.sirix.page.pax.NumberRegionCompact"
 tests = ["io.sirix.page.pax.NumberRegionTest", "io.sirix.page.pax.NumberRegionPerTagForTest"]
 
-[[association]]
-class = "io.sirix.page.PageKind"
-tests = ["io.sirix.page.LastRevertRevisionEntryTest", "io.sirix.access.LastRevertRevisionConformanceTest", "io.sirix.page.HOTLeafSectionsPropertyTest", "io.sirix.page.HOTLeafLayoutConformanceTest", "io.sirix.page.HOTLeafEnvelopeTest", "io.sirix.page.HOTLeafPageNativeWireTest", "io.sirix.page.ProjectionOverflowEncodingTest", "io.sirix.io.filechannel.HOTCompactFragmentReadTest", "io.sirix.io.filechannel.HOTCompactFragmentBatchReadTest", "io.sirix.page.PageKindOverflowFrameBoundsTest", "io.sirix.budget.OverflowPayloadDecodeWorkBudgetTest", "io.sirix.page.DerivedElisionSectionTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.cache.RegionInstallEvictionGuardTest", "io.sirix.page.KeyValueLeafPageRegionDerivationCloseRaceTest", "io.sirix.page.ReservedFormatIdsConformanceTest", "io.sirix.page.chunked.ReservedCodecIdRecordPageTest", "io.sirix.page.ReservedIdentifiersConformanceTest"]
-
 # FMT-210, FMT-211, FMT-217 and FMT-233 to FMT-236 span wire validation, access to stored leaves, cache ownership and mutable leaf operations.
 # HOTLeafBodyWriter*Test names also match this class, which ends its package fallback; keep the package
 # tests that exercise packed reads (exact suffix-probe counts, long-suffix search, side trailers).
@@ -1316,10 +1312,6 @@ tests = ["io.sirix.index.hot.page.HOTProjectionImageTest", "io.sirix.index.hot.p
 [[association]]
 class = "io.sirix.index.interval.HotOrderedStore"
 tests = ["io.sirix.index.interval.HotOrderedStorePostingTest", "io.sirix.index.interval.HotOrderedStoreRangeTest", "io.sirix.index.interval.RelationalIntervalTreeTest", "io.sirix.index.interval.ValidTimeScanWorkTest"]
-
-[[association]]
-class = "io.sirix.page.PageKind"
-tests = ["io.sirix.page.LastRevertRevisionEntryTest", "io.sirix.access.LastRevertRevisionConformanceTest", "io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.page.HOTLeafPageNativeWireTest", "io.sirix.page.ProjectionOverflowEncodingTest", "io.sirix.io.filechannel.HOTCompactFragmentReadTest", "io.sirix.io.filechannel.HOTCompactFragmentBatchReadTest", "io.sirix.page.PageKindOverflowFrameBoundsTest", "io.sirix.budget.OverflowPayloadDecodeWorkBudgetTest", "io.sirix.page.DerivedElisionSectionTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.cache.RegionInstallEvictionGuardTest", "io.sirix.page.KeyValueLeafPageRegionDerivationCloseRaceTest", "io.sirix.page.ReservedFormatIdsConformanceTest", "io.sirix.page.chunked.ReservedCodecIdRecordPageTest", "io.sirix.page.ReservedIdentifiersConformanceTest", "io.sirix.page.CompactReferenceBlockTest", "io.sirix.page.CompactReferenceBlockStrictTest"]
 
 [[association]]
 class = "io.sirix.page.SerializationType"

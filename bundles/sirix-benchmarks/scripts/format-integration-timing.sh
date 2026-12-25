@@ -89,6 +89,9 @@ java=${JAVA_HOME:+$JAVA_HOME/bin/}java
 need_cmd "$java" "set JAVA_HOME to the JDK the build targets"
 # Options from the environment would change what is measured.
 unset JAVA_TOOL_OPTIONS _JAVA_OPTIONS JDK_JAVA_OPTIONS
+needed=$(sed -n 's/.*JavaLanguageVersion\.of(\([0-9]*\)).*/\1/p' "$root/build.gradle" | head -1)
+found=$("$java" -XshowSettings:properties -version 2>&1 | awk '$1 == "java.specification.version" {print $3}')
+((found >= needed)) || die "$java is Java $found, but the build targets Java $needed; set JAVA_HOME"
 export SIRIX_BENCH_LEDGER=${SIRIX_BENCH_LEDGER:-$out/ledger.jsonl}
 export TMPDIR=$out/tmp
 mkdir -p "$TMPDIR"

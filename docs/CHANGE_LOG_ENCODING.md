@@ -177,7 +177,8 @@ operand-block keys, and SH1 100k can come out with one of two trees.
 * The log of the own store, the one with real times of day, shrinks by 81 % (`typed`) and 74 %
   (`text`), that of SH1 by 72 %.
 * Keys, directory entries and lengths of all slots are now 0.14 MB of the SH1 100k log, without those of
-  the operand blocks. That is what FMT-239 can still save.
+  the operand blocks. The sections of FMT-233 to FMT-236, which FMT-239 asks for, have since taken them
+  and more: [the joined format](FORMAT_INTEGRATION.md#bytes) stores 14,327,234 bytes of change-log leaves.
 
 ### A small commit
 
@@ -292,7 +293,7 @@ measurable slowdown. The specification says and the code does what the third col
 |---:|---|---|---|
 | 1 | Record keys per flag block | 1,024 | 256: 10 % more bytes on SH1, less rewritten by a one-record change. 4,096: 15 % more on SH1, 25 % less on the own store, and a one-record change rewrites up to four times as much |
 | 2 | Offsets inside a block | stride and packed residual | Plain 10-bit offsets: 0.9 MB more on SH1. A bitmap: 2.2 MB more, but a lookup needs no search |
-| 3 | Scope of the flag dictionary | one per block | One per leaf, as the study proposed, needs the lane mode of the leaf (FMT-239), and still a key per record: 0.7 million keys on SH1 100k |
+| 3 | Scope of the flag dictionary | one per block | One per leaf, as the study proposed, would need a leaf that knows the parts of a value, which sections do not (FMT-239), and still a key per record: 0.7 million keys on SH1 100k |
 | 4 | A default flag row for the whole log | none | Would remove most flag blocks of SH1, where every record carries flags and few different rows occur; not counted. Then the unexceptional records are the ones that must be stored, and the choice of the default row must be kept right as data changes |
 | 5 | Common divisor in number lanes | yes | Without it 1.55 MB more on SH1. With it one byte per lane where it does not help; the writer divides at most 64 times per lane and multiplies otherwise |
 | 6 | Value dictionary in number lanes | no | 0.8 % less on SH1, nothing on the own store, for a second form of every lane |

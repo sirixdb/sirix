@@ -1,6 +1,5 @@
 package io.sirix.index.changelog;
 
-import com.sun.management.ThreadMXBean;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
@@ -17,7 +16,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import java.lang.management.ManagementFactory;
 import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.util.Arrays;
@@ -190,54 +188,6 @@ final class ChangeLogStorageTest {
           }
         }
       }
-    });
-  }
-
-  /**
-   * FMT-238: a lookup allocates the row it returns, and nothing if the record has no flags. The rows
-   * of eight columns lie in part 0, those of 64 outside. Both logs are one leaf, because the search
-   * in inner nodes uses vectors, whose objects only the JIT compiler removes. The second log has more
-   * than 32 slots: for a smaller leaf whose keys differ in more than eight bytes the tree tries to
-   * build its routing index at every search.
-   */
-  @ParameterizedTest
-  @CsvSource({"8,300", "64,500"})
-  void aLookupAllocatesOnlyTheRowItReturns(final int columns, final int records, @TempDir final Path directory) {
-    final ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
-    inStorage(directory, columns, (writer, log) -> {
-      for (int record = 0; record < records; record++) {
-        // Six columns are enough for 4^6 different rows.
-        final ChangeLogSlab.Row row = flags(columns, ChangeLogSlab.UNREPRESENTABLE);
-        for (int column = 0; column < 6; column++) {
-          row.flags[column] |= (byte) ((record >>> 2 * column & 3) << 2);
-        }
-        log.provenance(record * 2L, row);
-      }
-      log.close();
-      final byte[] expected = new byte[columns + 1];
-      long found = Long.MAX_VALUE;
-      long absent = Long.MAX_VALUE;
-      long row = 0;
-      try (ChangeLogStorage next = new ChangeLogStorage(writer.getStorageEngineWriter(), 0)) {
-        for (int round = 0; round < 20; round++) {
-          final long before = threads.getCurrentThreadAllocatedBytes();
-          for (int record = 0; record < records; record++) {
-            Objects.requireNonNull(next.provenance(record * 2L));
-          }
-          final long between = threads.getCurrentThreadAllocatedBytes();
-          for (int record = 0; record < records; record++) {
-            assertNull(next.provenance(record * 2L + 1));
-          }
-          final long after = threads.getCurrentThreadAllocatedBytes();
-          final byte[] copy = expected.clone();
-          row = threads.getCurrentThreadAllocatedBytes() - after;
-          assertEquals(columns + 1, copy.length);
-          found = Math.min(found, between - before);
-          absent = Math.min(absent, after - between);
-        }
-      }
-      assertEquals(0, absent);
-      assertEquals(records * row, found);
     });
   }
 
@@ -616,13 +566,13 @@ final class ChangeLogStorageTest {
     });
   }
 
-  private static ChangeLogSlab.Row flags(final int columns, final byte flag) {
+  static ChangeLogSlab.Row flags(final int columns, final byte flag) {
     final ChangeLogSlab.Row row = new ChangeLogSlab.Row(true, columns);
     Arrays.fill(row.flags, (byte) (ChangeLogSlab.PRESENT | flag));
     return row;
   }
 
-  private static void inStorage(final Path directory, final int columns,
+  static void inStorage(final Path directory, final int columns,
       final BiConsumer<JsonNodeTrx, ChangeLogStorage> action) {
     final Path path = directory.resolve("log");
     Databases.createJsonDatabase(new DatabaseConfiguration(path));

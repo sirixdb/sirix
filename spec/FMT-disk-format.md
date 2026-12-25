@@ -1428,7 +1428,7 @@ filled the window several times.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [ChangeLogFlagBlock.java](../bundles/sirix-core/src/main/java/io/sirix/index/changelog/ChangeLogFlagBlock.java); [ChangeLogStorage.java](../bundles/sirix-core/src/main/java/io/sirix/index/changelog/ChangeLogStorage.java):`provenance`
-- **Verified by:** [ChangeLogFlagBlockTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogFlagBlockTest.java) (frozen bytes, limits, damaged bytes); [ChangeLogFlagBlockPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogFlagBlockPropertyTest.java) (sequences of changes against a map); [ChangeLogVersioningTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogVersioningTest.java); [ChangeLogStorageTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogStorageTest.java) (wide rows, slots per maintenance, lookups per read)
+- **Verified by:** [ChangeLogFlagBlockTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogFlagBlockTest.java) (frozen bytes, limits, damaged bytes); [ChangeLogFlagBlockPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogFlagBlockPropertyTest.java) (sequences of changes against a map); [ChangeLogVersioningTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogVersioningTest.java); [ChangeLogStorageTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogStorageTest.java) (wide rows, slots per maintenance, lookups per read); [ChangeLogLookupAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogLookupAllocationBudgetTest.java) (a lookup allocates its row only)
 - **Evidence class:** code+test
 - **Gap/note:** Sizes and choices: [CHANGE_LOG_ENCODING.md](../docs/CHANGE_LOG_ENCODING.md); accepted by the maintainer on 2026-12-24, open to change until the 1.0 format is frozen.
 
@@ -1503,7 +1503,7 @@ an unfinished commit under every versioning strategy.
 - **Code:** [HOTLeafBody.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafBody.java); [HOTLeafBodyWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafBodyWriter.java)
 - **Verified by:** [ChangeLogLeafLaneTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogLeafLaneTest.java)
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** After FMT-237 and FMT-238 this concerns few bytes: 0.18 MB of the 55.6 MB counted in [CHANGE_LOG_ENCODING.md](../docs/CHANGE_LOG_ENCODING.md) are keys, directory entries and length fields of other slots than flags, plus those of the flag blocks themselves.
+- **Gap/note:** The bound is a sum over lanes that the leaf does not store in this shape; the test and `ChangeLogCensusMain` compute it from the entries of each leaf.
 
 A leaf of index type 13 MUST store its key suffixes, their lengths and the lengths of its values in
 the sections of FMT-234 and FMT-235, value form 0. Let `n` be the number of slots. The bytes of the
@@ -2650,7 +2650,7 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-236 | See [FMT-236 evidence and remaining gaps](#fmt-236--hot-leaves-are-read-as-stored). | partial |
 | FMT-237 | See [FMT-237 evidence and remaining gaps](#fmt-237--change-log-slab-columns). | partial |
 | FMT-238 | See [FMT-238 evidence and remaining gaps](#fmt-238--change-log-flag-blocks). | partial |
-| FMT-239 | No existing test mapped. **Planned:** ChangeLogLeafLaneTest, disabled until HOT leaves can be stored as lanes. | proposed |
+| FMT-239 | [ChangeLogLeafLaneTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogLeafLaneTest.java) | partial |
 | FMT-240 | See [FMT-240 evidence and remaining gaps](#fmt-240--integer-lane-of-a-projection-column-body). | partial |
 | FMT-241 | See [FMT-241 evidence and remaining gaps](#fmt-241--node-history-page). | partial |
 | FMT-242 | See [FMT-242 evidence and remaining gaps](#fmt-242--refusal-of-a-damaged-node-history-page). | partial |
