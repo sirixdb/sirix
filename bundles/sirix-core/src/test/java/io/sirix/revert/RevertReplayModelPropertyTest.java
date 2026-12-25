@@ -551,11 +551,8 @@ final class RevertReplayModelPropertyTest {
             what + ": history at revision " + revision);
       }
       if (holding.contains(revision)) {
-        try (final R at = session.beginNodeReadOnlyTrx(revision)) {
-          assertEquals(storesHistory
-              ? holding.get(0)
-              : -1, RecordRevisionsLookup.firstRevisionOf(at, key, -1), what + ": first revision at " + revision);
-        }
+        expect(holding, session, revision, key, at -> new AllTimeAxis<>(session, at),
+            what + ": all-time from " + revision);
       }
     }
     final List<Integer> visited = new ArrayList<>();

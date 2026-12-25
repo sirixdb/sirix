@@ -288,7 +288,7 @@ final class HistoryCopyLastRevertConformanceTest {
             ? new int[0]
             : read, "key " + key + " at revision " + revision);
         if (at.moveTo(key)) {
-          assertEquals(first, RecordRevisionsLookup.firstRevisionOf(at, key, -1),
+          assertEquals(first, allTime(session, revision, key).getFirst(),
               "the first revision of key " + key + " at revision " + revision);
         }
       }

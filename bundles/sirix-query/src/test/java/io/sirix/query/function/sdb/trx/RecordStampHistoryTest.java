@@ -1,5 +1,7 @@
 package io.sirix.query.function.sdb.trx;
 
+import io.brackit.query.Query;
+import io.brackit.query.util.serialize.StringSerializer;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
@@ -8,97 +10,116 @@ import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.query.SirixCompileChain;
+import io.sirix.query.SirixQueryContext;
+import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.spec.Verifies;
+import io.brackit.query.util.io.IOUtils;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.List;
+import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** VER-207: what {@code sdb:item-history} opens on a resource without a stored history. */
+/**
+ * VER-207: what {@code sdb:item-history} reports and opens on a resource without a stored history.
+ */
 @Verifies("VER-207")
 final class RecordStampHistoryTest {
 
-  private static final String RESOURCE = "resource";
+  private static final String DATABASE = "database";
 
   private static final long MEMBER = 2;
 
   @TempDir
   Path directory;
 
+  private BasicJsonDBStore store;
+
+  private SirixQueryContext context;
+
+  private SirixCompileChain chain;
+
+  @BeforeEach
+  void open() {
+    Databases.createJsonDatabase(new DatabaseConfiguration(directory.resolve(DATABASE)));
+    store = BasicJsonDBStore.newBuilder().location(directory).build();
+    context = SirixQueryContext.createWithJsonStore(store);
+    chain = SirixCompileChain.createWithJsonStore(store);
+  }
+
   @AfterEach
-  void clearGlobalCaches() {
+  void close() {
+    chain.close();
+    context.close();
+    store.close();
     Databases.clearGlobalCaches();
   }
 
   @Test
   void withoutARevertTheRecordAloneNamesTheOlderRevision() {
-    try (final Database<JsonResourceSession> database = database();
-        final JsonResourceSession session = database.beginResourceSession(RESOURCE)) {
-      try (final JsonNodeTrx writer = session.beginNodeTrx()) {
-        writer.insertObjectAsFirstChild();
-        writer.insertObjectRecordAsFirstChild("a", new StringValue("one"));
-        writer.commit(); // 1
-        write(writer, "two"); // 2
-        writer.commit(); // 3 leaves the member alone
-        write(writer, "four"); // 4
-      }
-      assertEquals(List.of(4, 2, 1), walked(session));
-      assertEquals(0, openedByTheWalk(session), "no revision is opened to find the next one");
-    }
+    resource("one", writer -> {
+    });
+    resource("three", writer -> {
+      write(writer, "two"); // 2
+      writer.commit(); // 3 leaves the member alone
+      write(writer, "four"); // 4
+    });
+    assertEquals("1", history("one"));
+    assertEquals("1 2 4", history("three"));
+    assertEquals(2, opened("three") - opened("one"), "the two further revisions reported, and no other");
   }
 
   /** Revision 5 reverts to 1, revision 6 to 4; revision 7 leaves the member alone. */
   @Test
   void afterARevertTheRevisionsBeforeTheRevertsAreRead() {
-    try (final Database<JsonResourceSession> database = database();
-        final JsonResourceSession session = database.beginResourceSession(RESOURCE)) {
-      try (final JsonNodeTrx writer = session.beginNodeTrx()) {
-        writer.insertObjectAsFirstChild();
-        writer.insertObjectRecordAsFirstChild("a", new StringValue("one"));
-        writer.commit(); // 1
-        write(writer, "two"); // 2
-        writer.commit(); // 3
-        write(writer, "four"); // 4
-        writer.revertTo(1);
-        writer.commit(); // 5
-        writer.revertTo(4);
-        writer.commit(); // 6
-        writer.commit(); // 7
-      }
-      assertEquals(List.of(7, 5, 4, 2, 1), walked(session));
-    }
+    resource("reverted", writer -> {
+      write(writer, "two"); // 2
+      writer.commit(); // 3
+      write(writer, "four"); // 4
+      writer.revertTo(1);
+      writer.commit(); // 5
+      writer.revertTo(4);
+      writer.commit(); // 6
+      writer.commit(); // 7
+    });
+    assertEquals("1 2 4 5 7", history("reverted"));
   }
 
   /** The stamps of a member written by the commit of a revert name the member of the target. */
   @Test
   void aWriteInTheCommitOfARevertFollowsTheRevisionBeforeIt() {
-    try (final Database<JsonResourceSession> database = database();
-        final JsonResourceSession session = database.beginResourceSession(RESOURCE)) {
-      try (final JsonNodeTrx writer = session.beginNodeTrx()) {
-        writer.insertObjectAsFirstChild();
-        writer.insertObjectRecordAsFirstChild("a", new StringValue("one"));
-        writer.commit(); // 1
-        write(writer, "two"); // 2
-        writer.revertTo(1);
-        write(writer, "three"); // 3
-      }
-      assertEquals(List.of(3, 2, 1), walked(session));
-      assertEquals(1, openedByTheWalk(session), "the revision before the revert is opened once");
-    }
+    resource("plain", writer -> {
+      write(writer, "two"); // 2
+      write(writer, "three"); // 3
+    });
+    resource("reverted", writer -> {
+      write(writer, "two"); // 2
+      writer.revertTo(1);
+      write(writer, "three"); // 3
+    });
+    assertEquals("1 2 3", history("reverted"));
+    assertEquals(1, opened("reverted") - opened("plain"), "the revision before the revert is opened once more");
   }
 
-  private Database<JsonResourceSession> database() {
-    final Path path = directory.resolve("database");
-    Databases.createJsonDatabase(new DatabaseConfiguration(path));
-    final Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
-    assertTrue(database.createResource(ResourceConfiguration.newBuilder(RESOURCE).storeNodeHistory(false).build()));
-    return database;
+  /** Revision 1 holds the member; {@code later} commits the others. */
+  private void resource(final String name, final Consumer<JsonNodeTrx> later) {
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(directory.resolve(DATABASE))) {
+      assertTrue(database.createResource(ResourceConfiguration.newBuilder(name).storeNodeHistory(false).build()));
+      try (final JsonResourceSession session = database.beginResourceSession(name);
+          final JsonNodeTrx writer = session.beginNodeTrx()) {
+        writer.insertObjectAsFirstChild();
+        writer.insertObjectRecordAsFirstChild("a", new StringValue("one"));
+        assertEquals(MEMBER, writer.getNodeKey());
+        writer.commit(); // 1
+        later.accept(writer);
+      }
+    }
   }
 
   private static void write(final JsonNodeTrx writer, final String value) {
@@ -107,32 +128,28 @@ final class RecordStampHistoryTest {
     writer.commit();
   }
 
-  private static List<Integer> walked(final JsonResourceSession session) {
-    final RecordStampHistory history = new RecordStampHistory(session, MEMBER);
-    final List<Integer> revisions = new ArrayList<>();
-    int revision = session.getMostRecentRevisionNumber();
-    while (revision != RecordStampHistory.NONE) {
-      revisions.add(revision);
-      try (final JsonNodeReadOnlyTrx at = session.beginNodeReadOnlyTrx(revision)) {
-        assertTrue(at.moveTo(MEMBER));
-        revision = history.olderThan(at);
-      }
+  private String history(final String resource) {
+    final var buffer = IOUtils.createBuffer();
+    try (final var serializer = new StringSerializer(buffer)) {
+      serializer.serialize(new Query(chain, "for $item in sdb:item-history(sdb:select-item(jn:doc('" + DATABASE + "','"
+          + resource + "'), " + MEMBER + ")) return sdb:revision($item)").execute(context));
     }
-    return revisions;
+    return buffer.toString();
   }
 
-  /** The transactions begun by one walk besides those the walk itself reports. */
-  private static int openedByTheWalk(final JsonResourceSession session) {
-    final int before;
-    final int step;
-    try (final JsonNodeReadOnlyTrx first = session.beginNodeReadOnlyTrx();
-        final JsonNodeReadOnlyTrx second = session.beginNodeReadOnlyTrx()) {
-      step = second.getId() - first.getId();
-      before = second.getId();
-    }
-    final int reported = walked(session).size();
+  /** The read transactions one query begins. */
+  private int opened(final String resource) {
+    history(resource);
+    final JsonResourceSession session = store.lookup(DATABASE).getDatabase().beginResourceSession(resource);
+    final int before = nextId(session);
+    final int step = nextId(session) - before;
+    history(resource);
+    return (nextId(session) - before) / step - 2;
+  }
+
+  private static int nextId(final JsonResourceSession session) {
     try (final JsonNodeReadOnlyTrx probe = session.beginNodeReadOnlyTrx()) {
-      return (probe.getId() - before) / step - 1 - reported;
+      return probe.getId();
     }
   }
 }

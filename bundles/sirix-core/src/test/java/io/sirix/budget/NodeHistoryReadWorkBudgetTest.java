@@ -133,17 +133,25 @@ final class NodeHistoryReadWorkBudgetTest {
 
     final WorkCapture.Captured<DataRecord> stored = cold(path, session -> {
       try (final JsonNodeReadOnlyTrx at = session.beginNodeReadOnlyTrx()) {
+        assertTrue(at.moveTo(FIRST_MEMBER));
         return CAPTURE.call(
             () -> at.getStorageEngineReader().getRecord(FIRST_MEMBER, IndexType.RECORD_TO_REVISIONS, 0));
       }
     });
-    final WorkCapture.Captured<Integer> looked = cold(path, session -> {
+    // An all-time axis looks the first revision up when it is created and opens nothing yet.
+    final WorkCapture.Captured<AllTimeAxis<JsonNodeReadOnlyTrx, JsonNodeTrx>> looked = cold(path, session -> {
       try (final JsonNodeReadOnlyTrx at = session.beginNodeReadOnlyTrx()) {
-        return CAPTURE.call(() -> RecordRevisionsLookup.firstRevisionOf(at, FIRST_MEMBER, -1));
+        assertTrue(at.moveTo(FIRST_MEMBER));
+        final WorkCapture.Captured<AllTimeAxis<JsonNodeReadOnlyTrx, JsonNodeTrx>> created =
+            CAPTURE.call(() -> new AllTimeAxis<>(session, at));
+        try (final AllTimeAxis<JsonNodeReadOnlyTrx, JsonNodeTrx> axis = created.result();
+            final JsonNodeReadOnlyTrx first = axis.next()) {
+          assertEquals(1, first.getRevisionNumber());
+        }
+        return created;
       }
     });
     assertNotNull(stored.result());
-    assertEquals(1, looked.result());
     stored.work().assertAtLeast(PAGE_READS, 1, "the control must read the index from storage");
     looked.work()
           .assertExactly(PAGE_READS, stored.work().of(PAGE_READS),
