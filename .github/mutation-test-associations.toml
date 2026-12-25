@@ -1093,6 +1093,14 @@ tests = ["io.sirix.node.ValueDictionaryHeaderLayoutTest"]
 class = "io.sirix.page.pax.NumberRegion"
 tests = ["io.sirix.format.SingleFormConformanceTest"]
 
+[[association]]
+class = "io.sirix.page.pax.NumberRegionSimd"
+tests = ["io.sirix.page.pax.ColumnKernelEquivalenceTest", "io.sirix.page.pax.NumberRegionFilteredAggregateTest"]
+
+[[association]]
+class = "io.sirix.page.pax.NumberRegionDeltaSimd"
+tests = ["io.sirix.page.pax.ColumnKernelEquivalenceTest", "io.sirix.page.pax.NumberRegionAggregateOutputTest", "io.sirix.page.pax.NumberRegionDeltaTest"]
+
 # QRY-802: what a failed shell query releases, and what survives it for the next one.
 [[association]]
 class = "io.sirix.query.Main"
