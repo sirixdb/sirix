@@ -3,7 +3,8 @@
 Spec target: **1.0.0**. Chapter status: **Approved on 23 December 2026**. Code baseline:
 `0f01d501e` (25 December 2026). [Conventions](CONV-conventions.md) define requirement status,
 evidence and conformance. Implemented so far: the interval planner, the range type, the strict reading
-and canonical writing of bounds, and the error codes. No surface performs a split yet. A test named
+and canonical writing of bounds, the error codes, and the compiled patch for JSON records. No surface
+performs a split yet. A test named
 under **Planned** does not exist.
 
 ## Scope
@@ -177,12 +178,12 @@ one record meet, `open-bitemporal` MUST return only the later piece and `valid-a
 ### VTP-203 — The patch
 
 - **Level:** MUST
-- **Status:** proposed
+- **Status:** partial
 - **Since:** 1.0
-- **Code:** new compiled patch
-- **Verified by:** No existing test mapped. **Planned:** ValidTimeSplitPatchTest.
-- **Evidence class:** doc-only (unverified)
-- **Gap/note:** The member names are those of RFC 6902, but this is not JSON Patch: array elements, `move` and `copy` are absent. New operations can be added later.
+- **Code:** [ValidTimeSplitPatch.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeSplitPatch.java):`forJson`, `refuseBounds`, `applyTo`; [JsonPatchOperation.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/JsonPatchOperation.java); [JsonPatchValue.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/JsonPatchValue.java)
+- **Verified by:** [ValidTimeSplitPatchTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/ValidTimeSplitPatchTest.java) (JSON); [ValidTimeSplitPatchProperty.java](../bundles/sirix-core/src/test/java/io/sirix/service/validtime/ValidTimeSplitPatchProperty.java) (JSON). **Planned:** ValidTimeSplitPatchTest over XML records.
+- **Evidence class:** code+test (local execution); decided target has unverified implementation gaps
+- **Gap/note:** The member names are those of RFC 6902, but this is not JSON Patch: array elements, `move` and `copy` are absent. New operations can be added later. The patch for XML records is missing.
 
 A patch MUST be a non-empty array of operations `{"op", "path", "value"}`, applied in order to the
 changed piece only:
@@ -206,6 +207,18 @@ changed piece only:
 An unknown operation or member, a bad path, the empty path, and a path that names a bound or an
 ancestor of one MUST be refused, even when no record is affected. An operation that does not apply to
 an affected record, or a failed `test`, MUST fail the whole call.
+
+For JSON this means in detail:
+
+- A patch text that is not one JSON array, or that gives a member name twice in one object, inside a
+  `value` too, is malformed. So is a path that is not a JSON Pointer (RFC 6901).
+- A path that leads through a bound names it. A bound is never an object, so no such path could apply.
+- An operation does not apply if a member that its path names is absent, except the last one of `add`;
+  if the stored object has that name more than once; or if a step leads into something that is not an
+  object.
+- `replace`, and `add` of an existing member, write nothing if the member already has the value with
+  the same JSON text. Otherwise they keep the member's place among its siblings. A member that `add`
+  creates is the last one.
 
 ### VTP-204 — Copies are exact
 
@@ -567,7 +580,8 @@ None of these creates a revision.
 
 Tests are written from the requirements before the code
 ([CONV-103](CONV-conventions.md#conv-103--specification-before-implementation)). The first seven rows
-exist; ValidTimeSplitOracleProperty covers ranges so far, not stored records.
+exist, and the JSON part of ValidTimeSplitPatchTest and ValidTimeSplitPatchProperty;
+ValidTimeSplitOracleProperty covers ranges so far, not stored records.
 
 | Test | Checks |
 |---|---|
@@ -581,6 +595,7 @@ exist; ValidTimeSplitOracleProperty covers ranges so far, not stored records.
 | JsonValidTimeSplitTest | examples 1–15 with exact keys and responses; a stored null at either end, moved and not moved, in update and delete; both bounds null refused; nested arrays; every value type in a copied payload; every refusal of VTP-101 and 103 |
 | XmlValidTimeSplitTest | examples 16–21; attribute and child-element bounds; an empty attribute and an empty bound element refused; the same prefix for two namespaces and two prefixes for one; adjacent text; processing instructions; leading, trailing and white-space-only text and an empty comment in every piece |
 | ValidTimeSplitPatchTest | each operation on both models; each refusal; a failing `test` on the last record changes nothing |
+| ValidTimeSplitPatchProperty (jqwik) | random records and patches against a plain tree: the same result or the same refused operation; a member that no operation replaces or removes keeps its node key |
 | ValidTimeSplitDiffTest | the diff column of the examples; applying the diff to the old revision gives the new one, for the last sibling too |
 | ValidTimeSplitIndexDifferentialProperty (jqwik) | random splits with commits, rollbacks, a revert and a cold reopen; at every revision VALIDTIME, CAS, NAME and PATH indexes and projections agree with the scan |
 | ValidTimeSplitAtomicityTest | a fault injected after each mutation of a three-record batch: nothing visible, writer rollback-only, next writer works; refusals before the first change leave the writer usable; dirty writer, second split; two sessions with a change to a selected record and to an unrelated one |
@@ -617,7 +632,7 @@ large number, and a new piece selected again.
 | VTP-104 | ValidTimeSplitOracleProperty; ValidTimeSplitFunctionsTest | proposed |
 | VTP-201 | ValidTimeSplitPlannerTest; ValidTimeSplitOracleProperty (ranges; planned: stored records) | partial |
 | VTP-202 | ValidTimeSplitIndexDifferentialProperty; ValidTimeSplitFunctionsTest | proposed |
-| VTP-203 | ValidTimeSplitPatchTest | proposed |
+| VTP-203 | ValidTimeSplitPatchTest; ValidTimeSplitPatchProperty (both JSON; planned: XML records) | partial |
 | VTP-204 | XmlValidTimeSplitTest; JsonValidTimeSplitTest | proposed |
 | VTP-301, VTP-302 | JsonValidTimeSplitTest; XmlValidTimeSplitTest; ValidTimeSplitOracleProperty | proposed |
 | VTP-304 | ValidTimeSplitDiffTest | proposed |

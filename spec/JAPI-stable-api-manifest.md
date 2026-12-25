@@ -105,6 +105,7 @@ individual members below may be weaker. This is not a compiled API artifact.
 | `io.sirix.service.validtime.ValidTimeRange` | stable | [ValidTimeRange.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeRange.java) | `c3cfd9f2b8084d8521742d5585848c7b352632d9314b7647953dd2f1e97f9513` |
 | `io.sirix.service.validtime.ValidTimeSplitError` | stable | [ValidTimeSplitError.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeSplitError.java) | `febb7a1bcaf3aca247da2ba8300c357e17e9acb163cc6072f0f12acb969cd2b4` |
 | `io.sirix.service.validtime.ValidTimeSplitException` | stable | [ValidTimeSplitException.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeSplitException.java) | `138e5a605b06fca1de86750d4ac6f5bb19ff7e1cd1defbfecaa87a19fc644164` |
+| `io.sirix.service.validtime.ValidTimeSplitPatch` | stable | [ValidTimeSplitPatch.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeSplitPatch.java) | `ef2a523830ac87c88d3d8b376f8e2752884f635e18984912b98d0c3e1dc9e6c9` |
 | `io.sirix.diff.DiffFactory` | stable | [DiffFactory.java](../bundles/sirix-core/src/main/java/io/sirix/diff/DiffFactory.java) | `173fc5d09e19ee62bd252d478e1de518a08c24abc9df0b09504e389a44df35a7` |
 | `io.sirix.diff.DiffObserver` | stable | [DiffObserver.java](../bundles/sirix-core/src/main/java/io/sirix/diff/DiffObserver.java) | `2bf91270d9b62a6d48bec6da12f8e3099ea1492e68fc2ef757a36cfe1f961375` |
 | `io.sirix.diff.DiffDepth` | stable | [DiffDepth.java](../bundles/sirix-core/src/main/java/io/sirix/diff/DiffDepth.java) | `8759ee1718d634721faabf4673c9547af3471f8979a818468936bf03e54279fe` |
@@ -1871,6 +1872,15 @@ Source: [ValidTimeSplitException.java](../bundles/sirix-core/src/main/java/io/si
 [stable] public ValidTimeSplitError getCode();
 ```
 
+### io.sirix.service.validtime.ValidTimeSplitPatch
+
+Source: [ValidTimeSplitPatch.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeSplitPatch.java).
+
+```text
+[stable] public final class ValidTimeSplitPatch
+[stable] public static ValidTimeSplitPatch forJson(final String patch);
+```
+
 ## Required API additions not present at this baseline
 
 JAPI-106 requires a normal revision-N success receipt, CommitOutcomeUnknownException
@@ -1885,7 +1895,8 @@ JAPI-111/TXN-311's conditional-write check is recorded above: `NodeTrx.checkPrec
 value type `WritePrecondition` with its target kinds and insertion sides, and
 `SirixPreconditionFailedException` with its failing kind. All three belong to the stable transaction core.
 VTP-601 requires one stable service that splits records of a caller's writer, its compiled patch and its
-result type. Only the range, the error codes and the exception of that interface exist at this baseline.
+result type. The range, the error codes, the exception and the patch for JSON records of that interface
+exist at this baseline; the service, its result type and the patch for XML records do not.
 The new commit-outcome API belongs to the stable transaction core; listener registration
 and callback signatures belong to the labelled expert extension tier.
 

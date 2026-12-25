@@ -1214,3 +1214,16 @@ tests = ["io.sirix.rest.crud.QueryPreconditionScopeTest"]
 [[association]]
 class = "io.sirix.rest.crud.ResourceDeletePolicy"
 tests = ["io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.ConditionalWriteRaceTest", "io.sirix.rest.crud.ResourceDeletePolicyTest"]
+
+# VTP-203: the operations and values of a patch are tested through the patch.
+[[association]]
+class = "io.sirix.service.validtime.JsonPatchOperation"
+tests = ["io.sirix.service.validtime.ValidTimeSplitPatchTest", "io.sirix.service.validtime.ValidTimeSplitPatchProperty"]
+
+[[association]]
+class = "io.sirix.service.validtime.MemberName"
+tests = ["io.sirix.service.validtime.ValidTimeSplitPatchTest"]
+
+[[association]]
+class = "io.sirix.service.validtime.JsonPatchValue"
+tests = ["io.sirix.service.validtime.ValidTimeSplitPatchTest", "io.sirix.service.validtime.ValidTimeSplitPatchProperty"]
