@@ -52,6 +52,11 @@ class SourcesTest(unittest.TestCase):
                 self.assertEqual(1, len(pinned_vectors.findings(text + PINNED)))
 
 
+    def test_a_comment_inside_a_guard_hides_nothing(self):
+        guard = 'if (BYTES /* its lanes */ .length() >= /* all */ 32) {'
+        self.assertEqual([3], [line for line, _ in pinned_vectors.findings(DECIDED + PINNED + guard)])
+
+
 class DecisionTest(unittest.TestCase):
     """VEC-102."""
 
@@ -138,6 +143,7 @@ class GuardTest(unittest.TestCase):
         self.allowed('boolean wide = ByteVector.SPECIES_PREFERRED.vectorBitSize() >= 256;')
         self.allowed('if (key.length() >= 32) {')
         self.allowed('if (keys.BYTES.length() >= 32) {')
+        self.allowed('final String key = name; if (key.length() >= 32) {')
 
 
 class ResultTest(unittest.TestCase):
@@ -150,6 +156,11 @@ class ResultTest(unittest.TestCase):
         self.assertTrue(lines[0].startswith(f'{MAIN}:2: pins a vector species without NativeVectors'), lines)
         self.assertTrue(lines[1].startswith(f'{MAIN}:3: compares the size of a pinned species'), lines)
         self.assertEqual('pinned vectors: 1 source(s), 1 pin a species, 2 finding(s)', lines[2])
+
+    def test_the_line_counts_blank_lines_and_the_lines_of_a_comment(self):
+        for before in ('\n', '/* two\nlines */ ', '// one\n', 'String s = """\n""";'):
+            with self.subTest(before):
+                self.assertEqual([2], [line for line, _ in pinned_vectors.findings(before + PINNED)])
 
     def test_a_kernel_behind_the_decision_passes(self):
         code, output, _ = run({MAIN: DECIDED + PINNED})

@@ -980,7 +980,9 @@ A processor without 256-bit vectors runs another form of the HOT kernels
 that define the kernels' answers with 16-byte vectors; `test` runs them at the machine's width.
 `python3 .github/scripts/pinned_vectors.py` checks the sources: a file that pins a vector species uses
 the shared decision, and no guard compares the size of a pinned species with a constant. Its unit
-tests run it over the repository in the Python tooling job.
+tests run it over the repository in the Python tooling job, and
+[`MUTATION_DISPOSITIONS_PINNED_VECTORS.md`](../.github/scripts/tests/MUTATION_DISPOSITIONS_PINNED_VECTORS.md)
+records its surviving mutants.
 `HotPartialKeyKernelBenchmark` holds the forms of these kernels side by side, and the workflow
 `hot-kernel-bench.yml`, started by hand, prints their ratios to the plain loop on hosted AArch64 and
 x86-64 machines.

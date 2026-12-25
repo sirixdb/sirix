@@ -10,6 +10,11 @@ import jdk.incubator.vector.ByteVector;
  * reports the same lane count on every machine, so its {@code length()} cannot choose the form of a
  * kernel: where the processor's vectors are narrower, the pinned one runs in the Vector API's Java
  * code, which allocates several objects per operation. The preferred species follows the processor.
+ *
+ * <p>
+ * A native image is compiled for the processor its {@code -march} names, and there the preferred
+ * species follows that target. Keep this class out of {@code --initialize-at-build-time}: at build
+ * time the preferred species is the one of the machine that builds the image.
  */
 public final class NativeVectors {
 
