@@ -34,7 +34,8 @@ final class OptimizerStageInventoryTest {
 
   private static final String DOCUMENT = "docs/cost-based-optimizer-design.md";
   private static final String HEADING = "### Stage Inventory\n";
-  private static final Pattern ROW = Pattern.compile("(?m)^\\| (\\d+) \\| `([^`]+)` \\| [^|]+ \\| (yes|no) \\| [^|]+ \\|$");
+  private static final Pattern ROW =
+      Pattern.compile("(?m)^\\| (\\d+) \\| `([^`]+)` \\| [^|]+ \\| (yes|no) \\| [^|]+ \\|$");
   private static final Pattern BUDGET = Pattern.compile("`sirix\\.optimizer\\.maxJoinRelations`, default (\\d+)");
   /** The class name of a stage written as a lambda differs from run to run. */
   private static final String LAMBDA = "SirixOptimizer lambda";
@@ -70,7 +71,10 @@ final class OptimizerStageInventoryTest {
     assertEquals(List.of("mandatory"), stagesRunFor(documented + 1));
   }
 
-  /** The probes that run for a query of {@code relations} loops; the stages of the pipeline itself are off. */
+  /**
+   * The probes that run for a query of {@code relations} loops; the stages of the pipeline itself are
+   * off.
+   */
   private static List<String> stagesRunFor(final int relations) {
     final var optimizer = new SirixOptimizer(null, null, null);
     for (final Stage stage : optimizer.getStages()) {
@@ -82,19 +86,25 @@ final class OptimizerStageInventoryTest {
 
     final AST query = new AST(XQ.FlowrExpr);
     for (int i = 0; i < relations; i++) {
-      query.addChild(new AST(i % 2 == 0 ? XQ.ForBind : XQ.Join));
+      query.addChild(new AST(i % 2 == 0
+          ? XQ.ForBind
+          : XQ.Join));
     }
     optimizer.optimize(null, query);
     return run;
   }
 
   private static String row(final int position, final String name, final boolean sheddable) {
-    return position + ". " + name + (sheddable ? " (join budget can skip it)" : "");
+    return position + ". " + name + (sheddable
+        ? " (join budget can skip it)"
+        : "");
   }
 
   private static String nameOf(final Stage stage) {
     final String name = stage.getClass().getSimpleName();
-    return name.contains("$$Lambda") ? LAMBDA : name;
+    return name.contains("$$Lambda")
+        ? LAMBDA
+        : name;
   }
 
   /** The section of the document from the heading of the inventory to the next heading. */
@@ -102,8 +112,11 @@ final class OptimizerStageInventoryTest {
     final String text = Files.readString(repositoryRoot().resolve(DOCUMENT));
     final int start = text.indexOf(HEADING);
     assertTrue(start >= 0, DOCUMENT + " has a section Stage Inventory");
-    final int end = Stream.of("\n## ", "\n### ", "\n---").mapToInt(mark -> text.indexOf(mark, start + HEADING.length()))
-                          .filter(index -> index >= 0).min().orElse(text.length());
+    final int end = Stream.of("\n## ", "\n### ", "\n---")
+                          .mapToInt(mark -> text.indexOf(mark, start + HEADING.length()))
+                          .filter(index -> index >= 0)
+                          .min()
+                          .orElse(text.length());
     return text.substring(start, end);
   }
 
