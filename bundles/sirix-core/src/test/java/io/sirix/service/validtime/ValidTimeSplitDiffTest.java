@@ -2,6 +2,7 @@ package io.sirix.service.validtime;
 
 import static io.sirix.service.validtime.JsonSplitExample.expand;
 import static io.sirix.service.validtime.JsonSplitExample.portion;
+import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -194,26 +195,31 @@ final class ValidTimeSplitDiffTest {
   private static void apply(final String operation, final JsonNode diff, final Map<Long, Node> nodes) {
     switch (operation) {
       case "insert" -> {
-        final Node anchor = nodes.get(diff.get("insertPositionNodeKey").asLong());
+        final Node anchor = node(nodes, diff, "insertPositionNodeKey");
         final Node inserted = Node.of(diff, anchor, nodes, diff.get("nodeKey").asLong());
         switch (diff.get("insertPosition").asText()) {
           case "asFirstChild" -> anchor.add(0, inserted);
-          case "asLeftSibling" -> anchor.parent.add(anchor.position(), inserted);
-          default -> anchor.parent.add(anchor.position() + 1, inserted);
+          case "asLeftSibling" -> anchor.parent().add(anchor.position(), inserted);
+          default -> anchor.parent().add(anchor.position() + 1, inserted);
         }
       }
-      case "update" -> nodes.get(diff.get("nodeKey").asLong()).value = diff.get("value").toString();
+      case "update" -> node(nodes, diff, "nodeKey").value = diff.get("value").toString();
       case "replace" -> {
-        final Node replaced = nodes.get(diff.get("oldNodeKey").asLong());
+        final Node replaced = node(nodes, diff, "oldNodeKey");
         final Node replacement = Node.of(diff, replaced, nodes, diff.get("newNodeKey").asLong());
-        replaced.parent.add(replaced.position(), replacement);
-        replaced.parent.children.remove(replaced);
+        replaced.parent().add(replaced.position(), replacement);
+        replaced.parent().children.remove(replaced);
       }
       default -> {
-        final Node deleted = nodes.get(diff.get("nodeKey").asLong());
-        deleted.parent.children.remove(deleted);
+        final Node deleted = node(nodes, diff, "nodeKey");
+        deleted.parent().children.remove(deleted);
       }
     }
+  }
+
+  /** The node that a field of an entry names; an entry names only nodes that exist. */
+  private static Node node(final Map<Long, Node> nodes, final JsonNode diff, final String field) {
+    return requireNonNull(nodes.get(diff.get(field).asLong()), field);
   }
 
   /** A plain tree of the old revision that the entries of a diff are applied to. */
@@ -268,8 +274,12 @@ final class ValidTimeSplitDiffTest {
       children.add(position, child);
     }
 
+    Node parent() {
+      return requireNonNull(parent, "the root has no parent");
+    }
+
     int position() {
-      return parent.children.indexOf(this);
+      return parent().children.indexOf(this);
     }
 
     @Override
