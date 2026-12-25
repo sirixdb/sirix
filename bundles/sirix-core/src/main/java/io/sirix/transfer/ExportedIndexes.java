@@ -17,7 +17,9 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 
-/** The index definitions of a revision in an export: the {@code index} elements of the catalogue. */
+/**
+ * The index definitions of a revision in an export: the {@code index} elements of the catalogue.
+ */
 final class ExportedIndexes {
 
   private ExportedIndexes() {}

@@ -54,8 +54,9 @@ class TransferredIndexesConformanceTest {
 
   private static final TransferTestSupport.Edit MORE = (writer, _) -> {
     writer.moveTo(1);
-    writer.insertSubtreeAsLastChild(JsonShredder.createStringReader(
-        "{\"g\":3,\"n\":7,\"t\":\"z\",\"lo\":\"2020-03-01T00:00:00Z\",\"hi\":\"2023-06-01T00:00:00Z\"}"),
+    writer.insertSubtreeAsLastChild(
+        JsonShredder.createStringReader(
+            "{\"g\":3,\"n\":7,\"t\":\"z\",\"lo\":\"2020-03-01T00:00:00Z\",\"hi\":\"2023-06-01T00:00:00Z\"}"),
         JsonNodeTrx.Commit.NO);
   };
 
@@ -151,8 +152,10 @@ class TransferredIndexesConformanceTest {
                                          .toArray(IndexDef[]::new);
     // A projection needs its records, so it is declared where they are loaded.
     assertTransferred(write(directory.resolve("source"), records(), create(others),
-        both((writer, session) -> ((JsonIndexController) session.getWtxIndexController(
-            writer.getRevisionNumber())).createProjectionIndexesAtLoadStart(Set.of(projection(0)), writer),
+        both(
+            (writer,
+                session) -> ((JsonIndexController) session.getWtxIndexController(
+                    writer.getRevisionNumber())).createProjectionIndexesAtLoadStart(Set.of(projection(0)), writer),
             insert(RECORDS)),
         MORE, CHANGE));
   }
@@ -160,8 +163,9 @@ class TransferredIndexesConformanceTest {
   @Test
   void indexesCreatedAndDroppedLaterExistInTheirRevisionsOnly() throws IOException {
     for (final IndexDef definition : everyKind()) {
-      final Path source = write(directory.resolve("source-" + definition.getType() + definition.getID()), records(),
-          insert(RECORDS), both(MORE, create(definition)), CHANGE, drop(definition.getType(), definition.getID()), MORE);
+      final Path source =
+          write(directory.resolve("source-" + definition.getType() + definition.getID()), records(), insert(RECORDS),
+              both(MORE, create(definition)), CHANGE, drop(definition.getType(), definition.getID()), MORE);
       assertTransferred(source);
       try (var database = Databases.openJsonDatabase(directory.resolve("copy"));
           var session = database.beginResourceSession(RESOURCE)) {
@@ -198,8 +202,7 @@ class TransferredIndexesConformanceTest {
         "the internal resource is not exported");
     assertTransferred(source);
     final Path copy = directory.resolve("copy");
-    try (var database = Databases.openJsonDatabase(copy);
-        var session = database.beginResourceSession(RESOURCE)) {
+    try (var database = Databases.openJsonDatabase(copy); var session = database.beginResourceSession(RESOURCE)) {
       DerivedIndexTestSupport.await(session);
     }
     assertTrue(Files.isDirectory(copy.resolve("resources").resolve(RESOURCE + DerivedIndexMaintainer.SUFFIX)));
@@ -230,8 +233,8 @@ class TransferredIndexesConformanceTest {
       final List<String> changed = new ArrayList<>(lines);
       changed.set(line, "{\"indexes\":[" + definitions + "]}");
       final int expected = line + 1;
-      final var refusal =
-          assertThrows(ExportRefusedException.class, () -> load(sealed(changed), directory.resolve("copy")), definitions);
+      final var refusal = assertThrows(ExportRefusedException.class,
+          () -> load(sealed(changed), directory.resolve("copy")), definitions);
       assertTrue(refusal.firstLine() <= expected && expected <= refusal.lastLine(), refusal.getMessage());
       assertFalse(Files.exists(directory.resolve("copy")));
     }

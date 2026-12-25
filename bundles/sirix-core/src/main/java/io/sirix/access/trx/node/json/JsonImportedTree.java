@@ -9,13 +9,13 @@ import org.jspecify.annotations.Nullable;
 import java.util.ArrayList;
 
 /**
- * Checks that the nodes of a loaded document form one tree (FMT-603), in document order and with one
- * frame per open ancestor instead of one per node.
+ * Checks that the nodes of a loaded document form one tree (FMT-603), in document order and with
+ * one frame per open ancestor instead of one per node.
  *
  * <p>
- * Every step follows a link whose other end names the node it came from. A node names one predecessor
- * only, so no node is reached twice; when the number of reached nodes is the number of loaded ones,
- * none is left outside the tree.
+ * Every step follows a link whose other end names the node it came from. A node names one
+ * predecessor only, so no node is reached twice; when the number of reached nodes is the number of
+ * loaded ones, none is left outside the tree.
  */
 final class JsonImportedTree {
 

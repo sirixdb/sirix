@@ -50,7 +50,8 @@ final class JsonIdentityReclassifiedValueTest {
         var copy = to.beginResourceSession("resource");
         var writer = original.beginNodeTrx();
         var importer = copy.beginNodeTrx()) {
-      writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[{\"a\":[\"x\",\"y\"]},{\"a\":[],\"b\":[]}]"), JsonNodeTrx.Commit.NO);
+      writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[{\"a\":[\"x\",\"y\"]},{\"a\":[],\"b\":[]}]"),
+          JsonNodeTrx.Commit.NO);
       original.getWtxIndexController(writer.getRevisionNumber()).createIndexes(Set.of(values), writer);
       writer.commit();
       // Both names have a class already, so the array goes from one to the other.
@@ -76,9 +77,9 @@ final class JsonIdentityReclassifiedValueTest {
 
   private static List<Long> found(final JsonNodeReadOnlyTrx rtx, final String path, final String value) {
     final var controller = rtx.getResourceSession().getRtxIndexController(rtx.getRevisionNumber());
-    final var entries = controller.openCASIndex(rtx.getStorageEngineReader(),
-        controller.getIndexes().getIndexDef(0, IndexType.CAS),
-        controller.createCASFilter(Set.of(path), new Str(value), SearchMode.EQUAL, new JsonPCRCollector(rtx)));
+    final var entries =
+        controller.openCASIndex(rtx.getStorageEngineReader(), controller.getIndexes().getIndexDef(0, IndexType.CAS),
+            controller.createCASFilter(Set.of(path), new Str(value), SearchMode.EQUAL, new JsonPCRCollector(rtx)));
     final List<Long> keys = new ArrayList<>();
     while (entries.hasNext()) {
       final var nodes = entries.next().getNodeKeys().getLongIterator();

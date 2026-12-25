@@ -30,7 +30,8 @@ public interface JsonRevisionStream {
   long maxPathKey();
 
   /** Every index definition of the revision, or {@code null} when none changed. */
-  @Nullable List<IndexDef> definitions();
+  @Nullable
+  List<IndexDef> definitions();
 
   boolean nextPath();
 
@@ -38,12 +39,14 @@ public interface JsonRevisionStream {
   long key();
 
   /** The current class, or {@code null} when it was removed. */
-  @Nullable JsonReplayPathRecord path();
+  @Nullable
+  JsonReplayPathRecord path();
 
   boolean nextNode();
 
   /** The current node, or {@code null} when it was removed. */
-  @Nullable JsonReplayRecord node();
+  @Nullable
+  JsonReplayRecord node();
 
   boolean nextHistory();
 

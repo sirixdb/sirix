@@ -81,8 +81,7 @@ final class SameAnswers {
     return new BasicJsonDiff("database").generateDiff(session, from, to);
   }
 
-  static String text(final JsonResourceSession session, final int revision, final boolean metadata)
-      throws IOException {
+  static String text(final JsonResourceSession session, final int revision, final boolean metadata) throws IOException {
     try (var out = new StringWriter()) {
       final var builder = JsonSerializer.newBuilder(session, out, revision);
       if (metadata) {
@@ -246,8 +245,8 @@ final class SameAnswers {
     }
     final List<BigDecimal> sorted = held.stream().map(BigDecimal.class::cast).sorted().toList();
     if (!statistics.sumDirty && statistics.sumFitsLong()) {
-      assertEquals(0, sorted.stream().reduce(BigDecimal.ZERO, BigDecimal::add)
-                            .compareTo(BigDecimal.valueOf(statistics.sum)), what);
+      assertEquals(0,
+          sorted.stream().reduce(BigDecimal.ZERO, BigDecimal::add).compareTo(BigDecimal.valueOf(statistics.sum)), what);
     }
     if (!statistics.minDirty) {
       assertEquals(0, sorted.getFirst().compareTo(BigDecimal.valueOf(statistics.min)), what);
@@ -339,8 +338,8 @@ final class SameAnswers {
     final var handle = ProjectionIndexCatalog.load(session, revision, definition);
     assertTrue(handle != null, "projection " + definition.getID() + " in revision " + revision);
     final List<Long> rows = new ArrayList<>();
-    for (final byte[] payload : handle.rowGroupPayloads(ProjectionIndexCatalog.rowGroupMaterializer(session, revision,
-        definition.getID(), handle.rowGroupCount()))) {
+    for (final byte[] payload : handle.rowGroupPayloads(
+        ProjectionIndexCatalog.rowGroupMaterializer(session, revision, definition.getID(), handle.rowGroupCount()))) {
       final var page = ProjectionIndexRowGroupPage.deserialize(payload);
       for (int row = 0; row < page.getRowCount(); row++) {
         rows.add(page.recordKeys()[row]);

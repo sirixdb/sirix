@@ -11,9 +11,11 @@ final class PlainDocument {
 
   /** A value, or a field with its value. */
   static final class Item {
-    @Nullable String name;
+    @Nullable
+    String name;
     /** {@code null} for an object or an array. */
-    @Nullable String literal;
+    @Nullable
+    String literal;
     boolean object;
     final List<Item> children = new ArrayList<>();
 

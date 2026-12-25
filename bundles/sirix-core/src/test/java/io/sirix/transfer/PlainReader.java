@@ -72,7 +72,8 @@ final class PlainReader {
       while (export[end] != '\n') {
         end++;
       }
-      final String text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(export, start, end - start)).toString();
+      final String text =
+          StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(export, start, end - start)).toString();
       final JsonObject line = JsonParser.parseString(text).getAsJsonObject();
       final String kind = line.keySet().iterator().next();
       assertTrue(!ended, "a line behind the end");
@@ -175,7 +176,8 @@ final class PlainReader {
       }
       case "removed" -> assertNotNull(nodes.remove(key));
       case "history" -> {
-        final var entry = new ArrayList<>(histories.getOrDefault(key, List.of()).subList(0, line.get("keep").getAsInt()));
+        final var entry =
+            new ArrayList<>(histories.getOrDefault(key, List.of()).subList(0, line.get("keep").getAsInt()));
         line.get("add").getAsJsonArray().forEach(value -> entry.add(value.getAsInt()));
         assertEquals(entry.stream().sorted().toList(), entry);
         histories.put(key, entry);

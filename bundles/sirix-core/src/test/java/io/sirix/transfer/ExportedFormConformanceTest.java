@@ -90,41 +90,43 @@ class ExportedFormConformanceTest {
     final List<String> content = new ArrayList<>(lines.subList(4, lines.size()));
     content.replaceAll(line -> line.replaceAll("\"sha256\":\"[0-9a-f]{64}\"", "\"sha256\":\"…\"")
                                    .replaceAll("\"committed\":\"[^\"]+Z\"", "\"committed\":\"…\""));
-    assertEquals("""
-        {"revision":1,"committed":"…","author":{"name":"ada","id":"00000000-0000-0000-0000-0000000000ad"},"message":"commit 1","maxNodeKey":5,"maxPathKey":3}
-        {"path":0,"kind":"document","first":3,"children":2}
-        {"path":1,"kind":"field","name":"a","nameKey":97,"parent":0,"left":3,"first":2,"children":1,"descendants":1,"level":1,"references":1,"modified":1}
-        {"path":2,"kind":"array","name":"__array__","nameKey":1714299929,"parent":1,"level":2,"references":1,"modified":1}
-        {"path":3,"kind":"field","name":"b","nameKey":98,"parent":0,"right":1,"level":1,"references":1,"modified":1}
-        {"node":0,"kind":"document","first":1,"last":1,"children":1,"descendants":5,"path":0,"previous":0,"modified":0,"dewey":"1"}
-        {"node":1,"kind":"object","parent":0,"first":2,"last":5,"children":2,"descendants":4,"modified":1,"dewey":"1.17"}
-        {"node":2,"kind":"array","name":"a","nameKey":97,"parent":1,"right":5,"first":3,"last":4,"children":2,"descendants":2,"path":2,"modified":1,"dewey":"1.17.17"}
-        {"node":3,"kind":"number","parent":2,"right":4,"modified":1,"dewey":"1.17.17.17","value":1,"type":"int"}
-        {"node":4,"kind":"boolean","parent":2,"left":3,"modified":1,"dewey":"1.17.17.33","value":true}
-        {"node":5,"kind":"string","name":"b","nameKey":98,"parent":1,"left":2,"path":3,"modified":1,"dewey":"1.17.33","value":"x\\u0001\\"\\\\é"}
-        {"history":1,"keep":0,"add":[1]}
-        {"history":2,"keep":0,"add":[1]}
-        {"history":3,"keep":0,"add":[1]}
-        {"history":4,"keep":0,"add":[1]}
-        {"history":5,"keep":0,"add":[1]}
-        {"check":20,"sha256":"…"}
-        {"revision":2,"committed":"…","author":{"name":"ada","id":"00000000-0000-0000-0000-0000000000ad"},"message":"commit 2","maxNodeKey":5,"maxPathKey":3}
-        {"node":0,"kind":"document","first":1,"last":1,"children":1,"descendants":4,"path":0,"previous":0,"modified":0,"dewey":"1"}
-        {"node":1,"kind":"object","parent":0,"first":2,"last":5,"children":2,"descendants":3,"modified":1,"dewey":"1.17"}
-        {"node":2,"kind":"array","name":"a","nameKey":97,"parent":1,"right":5,"first":4,"last":4,"children":1,"descendants":1,"path":2,"previous":1,"modified":2,"dewey":"1.17.17"}
-        {"removed":3}
-        {"node":4,"kind":"boolean","parent":2,"previous":1,"modified":2,"dewey":"1.17.17.33","value":true}
-        {"history":3,"keep":1,"add":[2]}
-        {"check":28,"sha256":"…"}
-        {"end":29,"sha256":"…"}
-        """, String.join("\n", content) + "\n");
+    assertEquals(
+        """
+            {"revision":1,"committed":"…","author":{"name":"ada","id":"00000000-0000-0000-0000-0000000000ad"},"message":"commit 1","maxNodeKey":5,"maxPathKey":3}
+            {"path":0,"kind":"document","first":3,"children":2}
+            {"path":1,"kind":"field","name":"a","nameKey":97,"parent":0,"left":3,"first":2,"children":1,"descendants":1,"level":1,"references":1,"modified":1}
+            {"path":2,"kind":"array","name":"__array__","nameKey":1714299929,"parent":1,"level":2,"references":1,"modified":1}
+            {"path":3,"kind":"field","name":"b","nameKey":98,"parent":0,"right":1,"level":1,"references":1,"modified":1}
+            {"node":0,"kind":"document","first":1,"last":1,"children":1,"descendants":5,"path":0,"previous":0,"modified":0,"dewey":"1"}
+            {"node":1,"kind":"object","parent":0,"first":2,"last":5,"children":2,"descendants":4,"modified":1,"dewey":"1.17"}
+            {"node":2,"kind":"array","name":"a","nameKey":97,"parent":1,"right":5,"first":3,"last":4,"children":2,"descendants":2,"path":2,"modified":1,"dewey":"1.17.17"}
+            {"node":3,"kind":"number","parent":2,"right":4,"modified":1,"dewey":"1.17.17.17","value":1,"type":"int"}
+            {"node":4,"kind":"boolean","parent":2,"left":3,"modified":1,"dewey":"1.17.17.33","value":true}
+            {"node":5,"kind":"string","name":"b","nameKey":98,"parent":1,"left":2,"path":3,"modified":1,"dewey":"1.17.33","value":"x\\u0001\\"\\\\é"}
+            {"history":1,"keep":0,"add":[1]}
+            {"history":2,"keep":0,"add":[1]}
+            {"history":3,"keep":0,"add":[1]}
+            {"history":4,"keep":0,"add":[1]}
+            {"history":5,"keep":0,"add":[1]}
+            {"check":20,"sha256":"…"}
+            {"revision":2,"committed":"…","author":{"name":"ada","id":"00000000-0000-0000-0000-0000000000ad"},"message":"commit 2","maxNodeKey":5,"maxPathKey":3}
+            {"node":0,"kind":"document","first":1,"last":1,"children":1,"descendants":4,"path":0,"previous":0,"modified":0,"dewey":"1"}
+            {"node":1,"kind":"object","parent":0,"first":2,"last":5,"children":2,"descendants":3,"modified":1,"dewey":"1.17"}
+            {"node":2,"kind":"array","name":"a","nameKey":97,"parent":1,"right":5,"first":4,"last":4,"children":1,"descendants":1,"path":2,"previous":1,"modified":2,"dewey":"1.17.17"}
+            {"removed":3}
+            {"node":4,"kind":"boolean","parent":2,"previous":1,"modified":2,"dewey":"1.17.17.33","value":true}
+            {"history":3,"keep":1,"add":[2]}
+            {"check":28,"sha256":"…"}
+            {"end":29,"sha256":"…"}
+            """,
+        String.join("\n", content) + "\n");
   }
 
   @Test
   void aNumberKeepsItsTypeItsDigitsAndItsScale() throws IOException {
-    final List<Number> numbers = List.of(7, -7L, 0.1f, 0.1, 1.0E300, Float.MIN_VALUE, Double.NaN, Double.NEGATIVE_INFINITY,
-        Float.POSITIVE_INFINITY, -0.0, new BigInteger("-123456789012345678901234567890"), new BigDecimal("1.500"),
-        new BigDecimal("1E+3"));
+    final List<Number> numbers = List.of(7, -7L, 0.1f, 0.1, 1.0E300, Float.MIN_VALUE, Double.NaN,
+        Double.NEGATIVE_INFINITY, Float.POSITIVE_INFINITY, -0.0, new BigInteger("-123456789012345678901234567890"),
+        new BigDecimal("1.500"), new BigDecimal("1E+3"));
     final Path source = write(directory.resolve("source"), settings(), insert("[]"), (writer, _) -> {
       for (final Number number : numbers) {
         writer.moveToDocumentRoot();
@@ -138,13 +140,14 @@ class ExportedFormConformanceTest {
                                      .filter(line -> line.contains("\"kind\":\"number\""))
                                      .map(line -> line.substring(line.indexOf("\"value\"")))
                                      .toList();
-    assertEquals(List.of("\"value\":7,\"type\":\"int\"}", "\"value\":-7,\"type\":\"long\"}",
-        "\"value\":0.1,\"type\":\"float\"}", "\"value\":0.1,\"type\":\"double\"}",
-        "\"value\":1.0E300,\"type\":\"double\"}", "\"value\":1.4E-45,\"type\":\"float\"}",
-        "\"value\":\"NaN\",\"type\":\"double\"}", "\"value\":\"-Infinity\",\"type\":\"double\"}",
-        "\"value\":\"Infinity\",\"type\":\"float\"}", "\"value\":-0.0,\"type\":\"double\"}",
-        "\"value\":-123456789012345678901234567890,\"type\":\"integer\"}", "\"value\":1.500,\"type\":\"decimal\"}",
-        "\"value\":1E+3,\"type\":\"decimal\"}"), values);
+    assertEquals(
+        List.of("\"value\":7,\"type\":\"int\"}", "\"value\":-7,\"type\":\"long\"}", "\"value\":0.1,\"type\":\"float\"}",
+            "\"value\":0.1,\"type\":\"double\"}", "\"value\":1.0E300,\"type\":\"double\"}",
+            "\"value\":1.4E-45,\"type\":\"float\"}", "\"value\":\"NaN\",\"type\":\"double\"}",
+            "\"value\":\"-Infinity\",\"type\":\"double\"}", "\"value\":\"Infinity\",\"type\":\"float\"}",
+            "\"value\":-0.0,\"type\":\"double\"}", "\"value\":-123456789012345678901234567890,\"type\":\"integer\"}",
+            "\"value\":1.500,\"type\":\"decimal\"}", "\"value\":1E+3,\"type\":\"decimal\"}"),
+        values);
 
     load(export(source), directory.resolve("copy"));
     try (var database = Databases.openJsonDatabase(directory.resolve("copy"));
@@ -218,7 +221,8 @@ class ExportedFormConformanceTest {
     Databases.createJsonDatabase(new DatabaseConfiguration(source));
     final byte[] export = export(source);
     final String header = "{\"sirixExport\":1,\"databaseType\":\"JSON\"}";
-    assertEquals(List.of(header, "{\"end\":1,\"sha256\":\"" + sha256((header + "\n").getBytes()) + "\"}"), lines(export));
+    assertEquals(List.of(header, "{\"end\":1,\"sha256\":\"" + sha256((header + "\n").getBytes()) + "\"}"),
+        lines(export));
     assertEquals(List.of(), load(export, directory.resolve("copy")));
     assertTrue(Databases.existsDatabase(directory.resolve("copy")));
   }

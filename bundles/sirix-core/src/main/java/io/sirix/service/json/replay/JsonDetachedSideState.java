@@ -192,8 +192,7 @@ public final class JsonDetachedSideState implements JsonReplaySideState {
   private static boolean changesNamespace(final StorageEngineWriter target, final JsonReplayPathRecord path,
       final @Nullable PathNode old) {
     return old == null || old.getParentKey() != path.parent() || old.getPathKind() != path.kind()
-        || old.getLevel() != path.level()
-        || !JsonReplayPaths.name(target, old).getLocalName().equals(path.name());
+        || old.getLevel() != path.level() || !JsonReplayPaths.name(target, old).getLocalName().equals(path.name());
   }
 
   @Override

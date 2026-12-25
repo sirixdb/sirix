@@ -16,7 +16,8 @@
   path (`replayAdditionalIndexKeys`), where a rename changes what belongs to the index, not for an
   index over all paths, where it changes the key.
 - Why tests missed it: the generated replay histories compare the entries of an unfiltered CAS index
-  by class, but the graphs they build do not give an array with values the name of another class.
+  by class, but a rename in them always takes a name that is new (`renamed-<sequence>`), which keeps
+  the class.
 - Fix: the values under an array whose class changes are taken out of the indexes and the path
   statistics under the old class and added under the new one.
 - Regression test: `JsonIdentityReclassifiedValueTest`, which fails on the code before with

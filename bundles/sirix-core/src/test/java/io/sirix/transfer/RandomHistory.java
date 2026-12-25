@@ -43,8 +43,9 @@ record RandomHistory(Settings settings, List<Commit> commits) {
 
   static final String RESOURCE = "resource";
 
-  private static final List<User> AUTHORS = List.of(new User("ada", UUID.fromString("00000000-0000-0000-0000-0000000000ad")),
-      new User("böb \"b\"", UUID.fromString("00000000-0000-0000-0000-0000000000bb")));
+  private static final List<User> AUTHORS =
+      List.of(new User("ada", UUID.fromString("00000000-0000-0000-0000-0000000000ad")),
+          new User("böb \"b\"", UUID.fromString("00000000-0000-0000-0000-0000000000bb")));
 
   /**
    * Two names with the same hash, one that needs an escape and one outside ASCII. The empty name is
@@ -53,8 +54,8 @@ record RandomHistory(Settings settings, List<Commit> commits) {
   private static final List<String> NAMES = List.of("Aa", "BB", "a", "q\"\\", "日");
 
   private static final List<Item> VALUES = List.of(Item.scalar(null, "1"), Item.scalar(null, "\"text\""),
-      Item.scalar(null, "true"), Item.scalar(null, "null"), Item.container(null, false, Item.scalar(null, "2"),
-          Item.scalar(null, "\"zwölf\""), Item.container(null, false)),
+      Item.scalar(null, "true"), Item.scalar(null, "null"),
+      Item.container(null, false, Item.scalar(null, "2"), Item.scalar(null, "\"zwölf\""), Item.container(null, false)),
       Item.container(null, true, Item.scalar("Aa", "3.25"), Item.scalar("BB", "\"\""),
           Item.container("a", false, Item.scalar(null, "false"), Item.scalar(null, "4"))),
       Item.container(null, true), Item.scalar(null, "12345678901234567890123"));
@@ -77,10 +78,12 @@ record RandomHistory(Settings settings, List<Commit> commits) {
 
   static Arbitrary<RandomHistory> histories() {
     final var settings = Combinators.combine(Arbitraries.of(VersioningType.values()), Arbitraries.of(HashType.values()),
-        bool(), Arbitraries.frequency(Tuple.of(4, true), Tuple.of(1, false)), bool(), bool(),
-        bool(), bool()).as(Settings::new);
-    final var edits = Combinators.combine(Arbitraries.of(Kind.values()), Arbitraries.integers().between(0, 40),
-        Arbitraries.integers().between(0, 40), Arbitraries.integers().between(0, 3)).as(Edit::new);
+        bool(), Arbitraries.frequency(Tuple.of(4, true), Tuple.of(1, false)), bool(), bool(), bool(), bool())
+                                    .as(Settings::new);
+    final var edits = Combinators
+                                 .combine(Arbitraries.of(Kind.values()), Arbitraries.integers().between(0, 40),
+                                     Arbitraries.integers().between(0, 40), Arbitraries.integers().between(0, 3))
+                                 .as(Edit::new);
     final var commits = Combinators.combine(edits.list().ofMinSize(0).ofMaxSize(4),
         Arbitraries.integers().between(-1, MESSAGES.size() - 1), Arbitraries.integers().between(0, 9)).as(Commit::new);
     return Combinators.combine(settings, commits.list().ofMinSize(1).ofMaxSize(14)).as(RandomHistory::new);
@@ -206,9 +209,8 @@ record RandomHistory(Settings settings, List<Commit> commits) {
     final var root = storage.getActualRevisionRootPage();
     return definition.getType() == IndexType.PATH && storage.getPathPage(root).isIndexInitialized(definition.getID())
         || definition.getType() == IndexType.CAS && storage.getCASPage(root).isIndexInitialized(definition.getID())
-        || definition.getType() == IndexType.NAME && storage.getNamePage(root)
-                                                            .isSecondaryNameIndexInitialized(
-                                                                DatabaseType.JSON, definition.getID());
+        || definition.getType() == IndexType.NAME
+            && storage.getNamePage(root).isSecondaryNameIndexInitialized(DatabaseType.JSON, definition.getID());
   }
 
   private static IndexDef definition(final int choice, final int id) {
@@ -389,8 +391,8 @@ record RandomHistory(Settings settings, List<Commit> commits) {
     for (int i = 0; i < inside.size(); i++) {
       inside.addAll(inside.get(i).children);
     }
-    final Item parent = select(edit.other(), writer, document, candidate -> candidate.isContainer()
-        && candidate.object == (item.name != null) && !inside.contains(candidate));
+    final Item parent = select(edit.other(), writer, document,
+        candidate -> candidate.isContainer() && candidate.object == (item.name != null) && !inside.contains(candidate));
     if (parent == null || (parent.object && !parent.children.contains(item) && parent.hasField(item.name))) {
       return;
     }

@@ -6,8 +6,8 @@ import org.jspecify.annotations.Nullable;
 import static java.util.Objects.requireNonNull;
 
 /**
- * A class of the path summary, detached from its source: its place, name and reference count, without
- * its statistics. Class 0 is the root of the summary and has only children.
+ * A class of the path summary, detached from its source: its place, name and reference count,
+ * without its statistics. Class 0 is the root of the summary and has only children.
  */
 public record JsonReplayPathRecord(long key, NodeKind kind, @Nullable String name, int nameKey, long parent, long left,
     long right, long firstChild, long lastChild, long childCount, long descendantCount, int level, int references,

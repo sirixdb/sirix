@@ -4,7 +4,9 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 
-/** The number types of an export (FMT-601); each is written with digits that give it back exactly. */
+/**
+ * The number types of an export (FMT-601); each is written with digits that give it back exactly.
+ */
 final class NumberKinds {
 
   private NumberKinds() {}

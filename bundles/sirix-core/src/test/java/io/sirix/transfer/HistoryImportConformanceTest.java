@@ -123,7 +123,8 @@ class HistoryImportConformanceTest {
   @Test
   @Verifies("FMT-603")
   void severalResourcesAreImportedTogetherOrNotAtAll() throws IOException {
-    final Path source = write(directory.resolve("source"), ResourceConfiguration.newBuilder("a"), insert("[1]"), APPEND);
+    final Path source =
+        write(directory.resolve("source"), ResourceConfiguration.newBuilder("a"), insert("[1]"), APPEND);
     add(source, ResourceConfiguration.newBuilder("b"));
     add(source, ResourceConfiguration.newBuilder("c"), insert("{\"x\":null}"));
     final byte[] export = export(source);
@@ -167,8 +168,8 @@ class HistoryImportConformanceTest {
     int next = 0;
     for (int i = 0; i < lines.size(); i++) {
       if (lines.get(i).startsWith("{\"revision\":") && !lines.get(i).startsWith("{\"revision\":0,")) {
-        lines.set(i, lines.get(i)
-                          .replaceFirst("\"committed\":\"[^\"]+\"", "\"committed\":\"" + times.get(next++) + "\""));
+        lines.set(i,
+            lines.get(i).replaceFirst("\"committed\":\"[^\"]+\"", "\"committed\":\"" + times.get(next++) + "\""));
       } else if (lines.get(i).startsWith("{\"revision\":0,")) {
         lines.set(i, lines.get(i).replaceFirst("\"committed\":\"[^\"]+\"", "\"committed\":\"1999-12-31T23:59:59Z\""));
       }
@@ -227,9 +228,7 @@ class HistoryImportConformanceTest {
   }
 
   private static List<String> untimed(final byte[] export) {
-    return lines(export).stream()
-                        .map(line -> line.replaceAll("\"(committed|sha256)\":\"[^\"]+\"", ""))
-                        .toList();
+    return lines(export).stream().map(line -> line.replaceAll("\"(committed|sha256)\":\"[^\"]+\"", "")).toList();
   }
 
   @Test
@@ -255,29 +254,34 @@ class HistoryImportConformanceTest {
                   .repairBulkInsertHashes(true)
                   .regionCompressionType(RegionCompressionType.values()[RegionCompressionType.values().length - 1])
                   .saltRecordPages(true)
-                  .requirePreconditions(true), insert("[{\"from\":\"2020-01-01T00:00:00Z\"}]"));
+                  .requirePreconditions(true),
+        insert("[{\"from\":\"2020-01-01T00:00:00Z\"}]"));
     // The opposite of what can be switched off, too.
-    add(source, ResourceConfiguration.newBuilder("off")
-                                     .buildPathSummary(false)
-                                     .descendantCounts(false)
-                                     .storeChildCount(false)
-                                     .saltRecordPages(false)
-                                     .repairBulkInsertHashes(false)
-                                     .hashType(HashType.NONE)
-                                     .versioningApproach(VersioningType.FULL)
-                                     .byteHandlerPipeline(new ByteHandlerPipeline()), insert("[1]"));
+    add(source,
+        ResourceConfiguration.newBuilder("off")
+                             .buildPathSummary(false)
+                             .descendantCounts(false)
+                             .storeChildCount(false)
+                             .saltRecordPages(false)
+                             .repairBulkInsertHashes(false)
+                             .hashType(HashType.NONE)
+                             .versioningApproach(VersioningType.FULL)
+                             .byteHandlerPipeline(new ByteHandlerPipeline()),
+        insert("[1]"));
     final byte[] export = export(source);
     load(export, directory.resolve("copy"));
 
     assertArrayEquals(export, export(directory.resolve("copy")));
-    try (var from = Databases.openJsonDatabase(source); var to = Databases.openJsonDatabase(directory.resolve("copy"))) {
+    try (var from = Databases.openJsonDatabase(source);
+        var to = Databases.openJsonDatabase(directory.resolve("copy"))) {
       for (final String name : List.of(RESOURCE, "off")) {
         try (var expected = from.beginResourceSession(name); var actual = to.beginResourceSession(name)) {
           final ResourceConfiguration source1 = expected.getResourceConfig();
           final ResourceConfiguration copy = actual.getResourceConfig();
           assertEquals(source1.versioningType, copy.versioningType);
           assertEquals(source1.maxNumberOfRevisionsToRestore, copy.maxNumberOfRevisionsToRestore);
-          assertEquals(source1.byteHandlePipeline.getComponents().size(), copy.byteHandlePipeline.getComponents().size());
+          assertEquals(source1.byteHandlePipeline.getComponents().size(),
+              copy.byteHandlePipeline.getComponents().size());
           assertEquals(source1.storageType, copy.storageType);
           assertEquals(source1.hashType, copy.hashType);
           assertEquals(source1.useTextCompression, copy.useTextCompression);

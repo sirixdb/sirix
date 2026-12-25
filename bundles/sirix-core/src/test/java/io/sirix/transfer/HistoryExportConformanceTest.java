@@ -151,8 +151,7 @@ class HistoryExportConformanceTest {
   void anExportReleasesItsReadersAlsoWhenTheStreamFails() throws IOException {
     final Path source = write(directory.resolve("source"), settings(), insert("[1,2]"), APPEND, APPEND);
     final int length = export(source).length;
-    try (var database = Databases.openJsonDatabase(source);
-        var session = database.beginResourceSession(RESOURCE)) {
+    try (var database = Databases.openJsonDatabase(source); var session = database.beginResourceSession(RESOURCE)) {
       final int open = openReaders(session);
       new HistoryExport(database).write(OutputStream.nullOutputStream());
       assertEquals(open, openReaders(session));
@@ -190,8 +189,8 @@ class HistoryExportConformanceTest {
     // The export holds no key: the copy has one of its own.
     load(export, directory.resolve("copy"));
     final String key = "encryptionKey.json";
-    assertFalse(Arrays.equals(Files.readAllBytes(find(source, key)),
-        Files.readAllBytes(find(directory.resolve("copy"), key))));
+    assertFalse(
+        Arrays.equals(Files.readAllBytes(find(source, key)), Files.readAllBytes(find(directory.resolve("copy"), key))));
     assertArrayEquals(export, export(directory.resolve("copy")));
   }
 
@@ -292,8 +291,7 @@ class HistoryExportConformanceTest {
 
   /** The open node transactions and storage readers. */
   private static int openReaders(final JsonResourceSession session) {
-    return 1000 * session.activeTrxCount()
-        + ((AbstractResourceSession<?, ?>) session).activeStorageEngineReaderCount();
+    return 1000 * session.activeTrxCount() + ((AbstractResourceSession<?, ?>) session).activeStorageEngineReaderCount();
   }
 
   private static Map<String, String> files(final Path database) throws IOException {

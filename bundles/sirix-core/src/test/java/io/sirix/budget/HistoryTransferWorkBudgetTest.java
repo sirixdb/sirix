@@ -45,8 +45,8 @@ final class HistoryTransferWorkBudgetTest {
   /**
    * A changed number touches its record page and the first one, which holds the array and the
    * document; the node histories have the same two. Each holds 1,024 records and is read in both
-   * revisions. Measured: 5,949 to 6,154 records, 9 to 10 pages and 712 to 720 bytes, the same for 8,192
-   * and 32,768 elements.
+   * revisions. Measured: 5,949 to 6,154 records, 9 to 10 pages and 712 to 720 bytes, the same for
+   * 8,192 and 32,768 elements.
    */
   private static final long VISITS_PER_CHANGE = 7_000;
   private static final long PAGES_PER_CHANGE = 12;

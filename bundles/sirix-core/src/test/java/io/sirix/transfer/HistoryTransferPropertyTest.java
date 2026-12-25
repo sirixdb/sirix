@@ -52,7 +52,8 @@ class HistoryTransferPropertyTest {
       final var created = new HistoryImport(new ByteArrayInputStream(export)).into(copy);
       assertEquals(List.of(new TransferredResource(RandomHistory.RESOURCE, model.size() - 1)), created);
       Databases.clearGlobalCaches();
-      assertEquals(new String(export, StandardCharsets.UTF_8), new String(TransferTestSupport.export(copy), StandardCharsets.UTF_8));
+      assertEquals(new String(export, StandardCharsets.UTF_8),
+          new String(TransferTestSupport.export(copy), StandardCharsets.UTF_8));
       try (var sourceDatabase = Databases.openJsonDatabase(source);
           var copyDatabase = Databases.openJsonDatabase(copy);
           var original = sourceDatabase.beginResourceSession(RandomHistory.RESOURCE);
@@ -86,7 +87,10 @@ class HistoryTransferPropertyTest {
     return key;
   }
 
-  /** The lines without those that hold a commit time, an author or a digest: the two next commits differ there. */
+  /**
+   * The lines without those that hold a commit time, an author or a digest: the two next commits
+   * differ there.
+   */
   private static List<String> content(final byte[] export) {
     return new String(export, StandardCharsets.UTF_8).lines()
                                                      .filter(line -> !line.startsWith("{\"revision\"")

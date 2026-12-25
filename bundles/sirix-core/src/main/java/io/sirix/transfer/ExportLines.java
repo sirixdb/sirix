@@ -156,7 +156,8 @@ final class ExportLines {
   /**
    * A JSON string. Only the characters JSON does not allow in one are escaped.
    *
-   * @throws IllegalArgumentException if the text has half of a surrogate pair, which UTF-8 cannot hold
+   * @throws IllegalArgumentException if the text has half of a surrogate pair, which UTF-8 cannot
+   *         hold
    */
   ExportLines value(final String text) throws IOException {
     separate();

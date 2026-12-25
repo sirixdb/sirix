@@ -15,9 +15,9 @@ import java.util.Arrays;
 import static java.util.Objects.requireNonNull;
 
 /**
- * Reads the lines of an export (FMT-601) from front to back. It accepts exactly the written form: one
- * JSON object in a line, no white space, the members in their order. Check lines are verified and
- * skipped. Every refusal names its place.
+ * Reads the lines of an export (FMT-601) from front to back. It accepts exactly the written form:
+ * one JSON object in a line, no white space, the members in their order. Check lines are verified
+ * and skipped. Every refusal names its place.
  */
 final class ImportLines {
 
@@ -461,9 +461,7 @@ final class ImportLines {
   /** A refusal of everything behind the last check that matched. */
   ExportRefusedException range(final String reason, final @Nullable Throwable cause) {
     final long last = Math.max(lineNumber, checkedLine + 1);
-    return new ExportRefusedException(
-        reason + " (lines " + (checkedLine + 1) + " to " + last + ", bytes " + checkedOffset + " to "
-            + Math.max(checkedOffset, nextOffset - 1) + place + ")",
-        checkedLine + 1, last, cause);
+    return new ExportRefusedException(reason + " (lines " + (checkedLine + 1) + " to " + last + ", bytes "
+        + checkedOffset + " to " + Math.max(checkedOffset, nextOffset - 1) + place + ")", checkedLine + 1, last, cause);
   }
 }

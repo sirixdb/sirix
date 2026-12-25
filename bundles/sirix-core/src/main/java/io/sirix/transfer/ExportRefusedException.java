@@ -3,7 +3,9 @@ package io.sirix.transfer;
 import io.sirix.exception.SirixRuntimeException;
 import org.jspecify.annotations.Nullable;
 
-/** An import refuses a damaged, cut off or unknown export; the message names the place (FMT-601). */
+/**
+ * An import refuses a damaged, cut off or unknown export; the message names the place (FMT-601).
+ */
 public final class ExportRefusedException extends SirixRuntimeException {
 
   private static final long serialVersionUID = 1L;

@@ -5227,7 +5227,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     }
   }
 
-  /** Whether the revision root already names the author and message of an imported commit (FMT-603). */
+  /**
+   * Whether the revision root already names the author and message of an imported commit (FMT-603).
+   */
   private boolean credentialsAdopted;
 
   @Override

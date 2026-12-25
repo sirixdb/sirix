@@ -49,7 +49,8 @@ class DamagedExportConformanceTest {
 
   @BeforeEach
   void write3Revisions() throws IOException {
-    final Path source = write(directory.resolve("source"), settings().hashType(HashType.ROLLING).useDeweyIDs(true).storeNodeHistory(true),
+    final Path source = write(directory.resolve("source"),
+        settings().hashType(HashType.ROLLING).useDeweyIDs(true).storeNodeHistory(true),
         insert("{\"a\":[1,\"zwölf\"],\"b\":true}"), (writer, _) -> {
           writer.moveTo(2);
           writer.insertSubtreeAsLastChild(JsonShredder.createStringReader("{\"c\":null}"), JsonNodeTrx.Commit.NO);
@@ -211,9 +212,10 @@ class DamagedExportConformanceTest {
     while (!changed.get(line).contains(match)) {
       line++;
     }
-    changed.set(line, changed.get(line).replace(match, replacement == null
-        ? ""
-        : replacement));
+    changed.set(line, changed.get(line)
+                             .replace(match, replacement == null
+                                 ? ""
+                                 : replacement));
 
     final ExportRefusedException refusal = refuse(sealed(changed));
 
@@ -357,8 +359,8 @@ class DamagedExportConformanceTest {
   /** Neither an import into a new database nor one into an existing database leaves anything. */
   private ExportRefusedException refuse(final byte[] damaged) throws IOException {
     final Path copy = directory.resolve("copy-" + imports++);
-    final ExportRefusedException refusal =
-        assertThrows(ExportRefusedException.class, () -> new HistoryImport(new ByteArrayInputStream(damaged)).into(copy));
+    final ExportRefusedException refusal = assertThrows(ExportRefusedException.class,
+        () -> new HistoryImport(new ByteArrayInputStream(damaged)).into(copy));
     assertFalse(Files.exists(copy), "nothing is left");
     if (imports % 20 == 0) {
       final Path existing = write(copy, settings().storeDiffs(false), insert("[]"));

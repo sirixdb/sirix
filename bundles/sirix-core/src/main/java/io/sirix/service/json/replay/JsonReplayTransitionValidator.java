@@ -366,8 +366,7 @@ public final class JsonReplayTransitionValidator {
         && expected.pathKey() == actual.pathKey() && expected.nameKey() == actual.nameKey()
         // A resource without hashes stores none, and a node computes the one it answers with.
         && (manifest.hashType() == HashType.NONE || expected.hash() == actual.hash())
-        && Objects.equals(expected.deweyID(), actual.deweyID())
-        && Objects.equals(expected.name(), actual.name())
+        && Objects.equals(expected.deweyID(), actual.deweyID()) && Objects.equals(expected.name(), actual.name())
         && Objects.equals(expected.stringValue(), actual.stringValue())
         && Objects.equals(expected.numberValue(), actual.numberValue())
         && expected.booleanValue() == actual.booleanValue()

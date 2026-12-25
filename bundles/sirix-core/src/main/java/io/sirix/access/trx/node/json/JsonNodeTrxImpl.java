@@ -4846,8 +4846,8 @@ final class JsonNodeTrxImpl extends
   private void requirePath(final JsonReplayRecord record) {
     if (record.pathKey() > 0
         && (pathSummaryWriter == null || !pathSummaryWriter.getPathSummary().moveTo(record.pathKey()))) {
-      throw new IllegalStateException("Node " + record.key() + " names path " + record.pathKey()
-          + ", which does not exist");
+      throw new IllegalStateException(
+          "Node " + record.key() + " names path " + record.pathKey() + ", which does not exist");
     }
   }
 
