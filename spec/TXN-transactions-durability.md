@@ -1100,6 +1100,86 @@ If durability cannot be determined, including an I/O error during harden/fsync, 
    that notice inconclusive or one with it conclusive. An embedding application resolves the outcome
    itself (clause 6).
 
+### TXN-706 — A failing disk costs no committed revision
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [FileChannelWriter.java](../bundles/sirix-core/src/main/java/io/sirix/io/filechannel/FileChannelWriter.java):`writeFully`, `ensureDataCapacity`, `ensureRevisionsCapacity`, `writeUberPageReference`; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`commitWritePages`, `serializeIndexDefinitions`, `hardenCommit`; [AbstractIndexController.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractIndexController.java):`serialize`; [AbstractResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractResourceSession.java):`reportUnfinishedCommit`, `truncateToLastSuccessfullyCommittedRevisionIfCommitLockFileExists`; [DerivedIndexMaintainer.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/DerivedIndexMaintainer.java):`close`; [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`closeInMemory`; [JsonDiffSidecar.java](../bundles/sirix-core/src/main/java/io/sirix/diff/JsonDiffSidecar.java):`writeAtomically`
+- **Verified by:** [FailedWriteConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/FailedWriteConformanceTest.java): every file operation of a commit, of a commit that extends its files, of a bulk insertion with each kind of intermediate commit, of a creation and of the commit that recovers fails in turn: refused, cut short, on a disk that stays full, and as a short write that a retry completes; for JSON and XML, with secondary indexes, a projection and a derived aggregate, on `FILE_CHANNEL`, `MEMORY_MAPPED` and, for the files such a resource writes, `IN_MEMORY`; the outcome and the reopened revision of each case are compared with the table of clause 2; an open refuses a store whose intact beacons name a missing revision; each case is followed by the next commit in the same process and by two cold reopens and compared with a run without a failure. [FailedWritePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/FailedWritePropertyTest.java): random sequences of commits, failing operations and reopens against a list of the revisions whose commit returned. [FullDiskTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/FullDiskTest.java): a real process on a small `tmpfs` that commits until the disk is full, where the machine allows such a mount. [UnfinishedCommitLogTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/UnfinishedCommitLogTest.java): clause 5. [MissingDiffFileTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/MissingDiffFileTest.java): clause 6 through `jn:diff`. [NodeTransactionAbortLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/NodeTransactionAbortLifecycleTest.java):`closingAWriterThatAPipelinedCleanupFailureEndedReleasesItAndSaysThatItsWorkIsLost`: the finished writer of clause 3.
+- **Evidence class:** code+test (local execution of the mapped classes)
+- **Gap/note:** Written for issue 1695, whose store was damaged by release 1.0.0-beta7: that release ignored the number of bytes a write had stored and published the beacons of a revision whose root was missing. The release's stores are refused by this version for another reason (FMT-401), so there is no repair route for a store that was damaged that way. The settings files of a database and of a resource are written through streams the fault injection does not reach. A provider backend outside this repository (`IO_URING`, `S3`) is not covered. TXN-305's note on the reuse of a writer without a rollback still applies.
+
+When the storage fails while revision N is committed, the failure MUST cost at most N. Every revision
+whose commit returned MUST stay readable, in the same process and after every later open, and MUST
+answer as before: its document, its indexes, its projections, its derived aggregates and its diff. The
+resource MUST open. This requirement says what is true after each failing step; what a failure is
+called and what a caller has to do about it is TXN-305, TXN-307 and TXN-705.
+
+1. **Every write is checked.** A write that stores fewer bytes than it was given MUST be continued
+   until all bytes are stored or an attempt fails, and a failed attempt MUST fail the step. A commit
+   MUST NOT write a file through an object that hides the failures of its stream (`PrintStream`,
+   `PrintWriter`).
+2. **What is true after each failing step.** The steps of a commit of N, in the order of their
+   writes. A step fails when a write is refused or cut short, when a file cannot be extended or when a
+   force fails. "Ordinary" is TXN-305, "unknown" is TXN-705, and "returns" is TXN-307: N is
+   committed and the commit returns normally. The last column is what the next open finds after the
+   process ended there.
+
+   | Step | Outcome of the commit | What the files hold | Newest revision at the next open |
+   | --- | --- | --- | --- |
+   | 1. creation of the marker `log/.commit` | ordinary | nothing of N | N - 1 |
+   | 2. pages and revision root in `sirix.data`, and the zeros that extend the file for them | ordinary | bytes of N beyond the committed frontier, which nothing refers to (TXN-610) | N - 1 |
+   | 3. revision record in `sirix.revisions`, and the zeros that extend the file for it | ordinary for a buffered write (`FILE_CHANNEL`); unknown for a write-through write (`MEMORY_MAPPED`) and for the force after an extension or a reused record slot | as step 2, and possibly a whole or torn record of N | N - 1 |
+   | 4. index catalogue `indexes/{N}.xml`, its force and that of its directory, in a commit that changes the catalogue | unknown | as step 3, and possibly a whole or torn catalogue of N, which no reader of N - 1 consults and which the next commit of N replaces (TXN-306) | N - 1 |
+   | 5. superblocks and tail-log copies in `sirix.data` | unknown | as step 4 | N - 1 |
+   | 6. force of `sirix.data` | unknown | as step 5 | N - 1 |
+   | 7. SECONDARY beacon | unknown | everything N refers to is durable; PRIMARY names N - 1 | N - 1 |
+   | 8. PRIMARY beacon | unknown | SECONDARY names N; PRIMARY names N - 1, or it is torn | N - 1 with an intact PRIMARY, N with a torn one (FMT-103) |
+   | 9. force of the beacons | unknown | both beacons name N | N; after a power failure N or N - 1 |
+   | 10. removal of the marker | returns | N, and the marker | N |
+   | 11. diff file of N: its temporary file, its bytes, its rename | returns | N without a diff file (clause 6) | N |
+   | 12. the force a page writer issues when it closes (`MEMORY_MAPPED`) | returns when the commit closes it to go on with a new one; no commit is open when the transaction closes, and the close throws | N | N |
+
+   A beacon of N is written only after everything N refers to is durable (steps 1 to 6). No failing
+   step can therefore leave a store whose beacons name a revision that is not complete, and no open
+   can take an incomplete revision for a committed one.
+3. **The next commit in the same process.** After an ordinary failure a `rollback()` MUST make the
+   same writer usable, and its next commit, or that of a new writer, creates N. After an unknown
+   outcome, and after the failed force of step 12, every write is refused until the database is
+   reopened (TXN-705 clause 3). After steps 10
+   and 11 the writer is finished, a new writer commits N + 1. Closing the finished writer MUST release
+   it whatever it holds: a pipelined commit can fail there when the writer has already begun N + 1,
+   whose changes are then lost; the close MUST report that with a `SirixUsageException`. A rollback, the admission of a writer
+   and a close can have to write themselves; while the disk is still full they MAY fail, which is an
+   ordinary failure that costs nothing, and the same call MUST work once there is space again.
+4. **The next commit in a new process.** The open MUST go back to the newest complete revision, the
+   last column of the table. It MUST NOT present a revision whose commit did not reach step 7 and
+   MUST NOT leave out one whose commit returned. The first writer runs recovery (TXN-604), which
+   removes what the failed commit left, and its commit creates the next revision. A failure of any
+   step of that recovery, or of the commit after it, again costs nothing committed, and the next
+   open starts over. When both beacons are intact and name a revision that cannot be read, no failing
+   step of this table produced the store. The open MUST then fail; it MUST NOT go back to an older
+   revision on its own, because that would drop one whose commit returned.
+5. **The log says so.** The first session of a persistent resource in an open database instance MUST
+   log a warning when it finds the marker of a commit that did not finish. The warning names the
+   resource and the revision it opens at. The recovery that a writer runs MUST log the resource and
+   the revision it kept. A resource without a marker logs neither.
+6. **A missing diff file.** The diff file of N is a cache and no part of N (FMT-218, TXN-616). A
+   commit whose diff file cannot be written has therefore committed N: it MUST return normally and
+   log the failure as an error with N. It MUST leave neither a torn diff file nor its temporary
+   file. A later diff of N MUST be the one computed from revisions N - 1 and N, through every
+   interface that answers diffs, and its request MUST NOT fail for the missing file.
+7. **Derived aggregates.** They have a resource and commits of their own (TXN-612), for which clauses
+   1 to 4 hold. A failure there MUST NOT fail a commit of the source or a read of it. Whatever state
+   the failure left their writer in, closing the database MUST succeed, and after the next open they
+   MUST catch up with the source.
+8. **Creation.** A creation that fails at any step MUST leave no resource, or one that opens at a
+   complete revision; repeating what is missing then works.
+9. **Cost.** A commit without a failure writes the same bytes with the same number of writes and
+   forces as without this requirement; only the catalogue of step 4 is now one write. An open pays
+   one test for the marker file for each resource and database instance; a read pays nothing.
+
 ### TXN-801 — Pre-commit hooks
 
 - **Level:** MUST
@@ -1868,6 +1948,7 @@ Both models remain planned. The durability workflow covers the existing crash sc
 | TXN-703 | See [requirement mapping](#txn-703--depth-one-async-commit-pipeline). | partial |
 | TXN-704 | [UnknownCommitOutcomeConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/UnknownCommitOutcomeConformanceTest.java): the pipelined asynchronous commit with every barrier failed in turn (mutate, commit, rollback, revert and a second session are refused with the first cause, no barrier follows, the reopen resolves the outcome), `closeIsTheFirstToLearnOfAFailedPipelinedCommit`, `aNeighbouringResourceKeepsCommitting`; [AsyncFlushFailurePathTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushFailurePathTest.java) **Planned:** a cleanup failure that follows the uncertain force, and the time- and node-count-triggered schedules together. | partial |
 | TXN-705 | See [requirement mapping](#txn-705--unknown-durability-outcome-and-no-fsync-retry). | partial |
+| TXN-706 | See [requirement mapping](#txn-706--a-failing-disk-costs-no-committed-revision). | partial |
 | TXN-801 | See [requirement mapping](#txn-801--pre-commit-hooks). | partial |
 | TXN-802 | See [requirement mapping](#txn-802--post-commit-dispatcher-and-view). | partial |
 | TXN-803 | See [requirement mapping](#txn-803--bounded-listener-shutdown). | partial |

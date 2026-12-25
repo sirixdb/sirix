@@ -2,6 +2,13 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [TXN-706](TXN-transactions-durability.md#txn-706--a-failing-disk-costs-no-committed-revision):
+  what is true after each write, short write, file extension and force of a commit fails, in the
+  order of the writes; what the next commit does in the same and in a new process; that an open goes
+  back to the newest complete revision, says so in the log and refuses a store whose intact beacons
+  name an unreadable revision; that a commit without its diff file returns and a later diff is
+  computed; that closing a finished writer releases it; and that a failure in a derived resource does
+  not keep the database from closing.
 - Specify [TXN-705](TXN-transactions-durability.md#txn-705--unknown-durability-outcome-and-no-fsync-retry)
   in seven clauses and implement it: when the outcome of a commit is unknown (a failed durability
   barrier in any phase, or any failure between the start of hardening and the commit point), the
