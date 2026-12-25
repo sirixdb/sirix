@@ -10,10 +10,11 @@ import org.jspecify.annotations.Nullable;
  * Raises the work limit of the ASM copy inside PIT, and is the agent's entry point.
  *
  * <p>
- * That copy stops computing the stack map frames of a method after 100 million steps, and PIT offers
- * no option for it. PIT computes the frames of a whole class for its coverage and for every mutant, so
- * one long method, changed or not, ends the analysis of its class. The limit guards against hostile
- * class files; the lane reads only the repository's own. The new limit is still finite.
+ * That copy stops computing the stack map frames of a method after 100 million steps, and PIT
+ * offers no option for it. PIT computes the frames of a whole class for its coverage and for every
+ * mutant, so one long method, changed or not, ends the analysis of its class. The limit guards
+ * against hostile class files; the lane reads only the repository's own. The new limit is still
+ * finite.
  *
  * <p>
  * It is one constant of one class. This class patches it before the writer is loaded, and therefore
@@ -58,7 +59,10 @@ public final class FrameComputationLimit implements ClassFileTransformer {
     return raised;
   }
 
-  /** Offset of the one long constant with the pinned limit, or {@code -1} when there is not exactly one. */
+  /**
+   * Offset of the one long constant with the pinned limit, or {@code -1} when there is not exactly
+   * one.
+   */
   static int pinnedLimit(final byte[] bytes) {
     final ByteBuffer file = ByteBuffer.wrap(bytes);
     int found = -1;
