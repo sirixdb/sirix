@@ -31,3 +31,7 @@ section: Fixed
   move to the right of the document root failed half-way and cost the transaction, and on JSON a move
   to its left put the node below the root. Both are refused before anything changes
   ([JAPI-306](spec/JAPI-java-api.md#japi-306--a-refused-move-changes-nothing)).
+- **Many edits of the same nodes work in `KEEP_OPEN_ASYNC_FLUSH`.** After about 256 KiB of changes to one
+  page, a write transaction in that mode failed with an `IndexOutOfBoundsException` when its cursor came
+  to a record that had not fitted into the page, on XML and JSON, with and without DeweyIDs
+  ([TXN-701](spec/TXN-transactions-durability.md#txn-701--async-flush-semantics)).

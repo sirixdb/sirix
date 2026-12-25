@@ -12,6 +12,8 @@
   the transaction as they were.
 - Amend [TXN-309](TXN-transactions-durability.md#txn-309--compound-mutation-boundary): an automatic
   commit does not split a removal that merges two texts either.
+- Amend [TXN-701](TXN-transactions-durability.md#txn-701--async-flush-semantics): the transaction reads
+  what it wrote last, whatever form a record has on its page.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every

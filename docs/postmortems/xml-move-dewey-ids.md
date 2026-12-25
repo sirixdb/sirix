@@ -46,13 +46,30 @@
    cursor there. A move beside the document root was not refused at all: to the right it unlinked the
    node and then failed on the missing parent.
 
+8. **A record read through offsets it does not have.** Found while the automatic modes were tried, and
+   independent of DeweyIDs and of XML. A record in a page has one of two forms: filed under its kind, with
+   a table of field offsets, or in the generic form, filed under kind 0. A page that has no room left keeps
+   a changed record beside its heap, and the next flush of `KEEP_OPEN_ASYNC_FLUSH` writes it in the
+   generic form. `AbstractNodeReadOnlyTrx.bindWritePageSlot`, the cursor of a write transaction, parsed
+   the kind of such a record rightly and then read its fields through the missing table. The read
+   path, the storage reader and both node factories ask for the kind first; this one place did not. It
+   takes many edits of one page: 9 moves of an element with 200 children, or 13 values for each of 480
+   texts. The edits seen failed with an `IndexOutOfBoundsException`, and nothing wrong was stored.
+
 ## Why tests missed it
 
 `UpdateTest` compares the DeweyIDs after single moves of one small document, each in a transaction
 that had not crossed a boundary. The other XML move tests do not read DeweyIDs. No test compared the
 stored DeweyIDs with the document over a sequence of edits, and none removed a node between two texts
 in an auto-committing transaction. The refused moves were tested for the exception only, not for what
-they leave behind, and no test reached a DeweyID of more than a few dozen bytes.
+they leave behind, and no test reached a DeweyID of more than a few dozen bytes. No test edited one page
+in `KEEP_OPEN_ASYNC_FLUSH` until it was full and then read it through the same transaction.
+
+## Without assertions
+
+The kept writer loses no DeweyID silently. Every case tried failed with the `NullPointerException`, and
+the transaction then allows only a rollback. With automatic commits on main, 60 histories each in
+`KEEP_OPEN` and `KEEP_OPEN_ASYNC_COMMIT` failed that way, and every stored revision was right.
 
 ## Other places that keep what a boundary replaces
 
@@ -72,6 +89,13 @@ they leave behind, and no test reached a DeweyID of more than a few dozen bytes.
 | `RankPassDictionaryAppender` | sound: its boundary callback commits and hands it the new writer |
 | `PageBackedVectorStore`, index builders | sound: live for one call that does not commit |
 
+The table comes from reading the code. A walk over the live objects of a write transaction confirms it: from
+the transaction and its session it followed about 30,000 objects after a commit, a rollback, a `revertTo`
+and automatic commits in each mode, with name, path, CAS, projection and valid-time indexes. On main it
+found `XmlDeweyIDManager` and nothing else. Here it found no holder in use. One listener of a passed
+revision's index controller remained in the session's cache; it is cleared before that controller is
+used again. Vector and temporal aggregate indexes were not walked.
+
 The bulk import is reproduced by `BulkJsonTreeAssembler.assemble` of an array of 200 objects in
 `beginNodeTrx(3)`: "Transaction is already closed!". The database's own loader uses
 `KEEP_OPEN_ASYNC_FLUSH`, which keeps the writer, and passes. Asking for the current writer would not
@@ -81,7 +105,7 @@ owns that behaviour.
 
 ## Regression tests
 
-`./gradlew :sirix-core:test --tests '*XmlMoveDeweyIdTest' --tests '*XmlDeweyIdHistoryTest' --tests '*XmlDeweyIdHistoryPropertyTest' --tests '*SirixDeweyIDRelationsTest' --tests '*XmlAutoCommitMoveAndImportTest' --tests '*DeweyIdLengthLimitTest' --tests '*RefusedMoveTest'`
+`./gradlew :sirix-core:test --tests '*XmlMoveDeweyIdTest' --tests '*XmlDeweyIdHistoryTest' --tests '*XmlDeweyIdHistoryPropertyTest' --tests '*SirixDeweyIDRelationsTest' --tests '*XmlAutoCommitMoveAndImportTest' --tests '*DeweyIdLengthLimitTest' --tests '*RefusedMoveTest' --tests '*WriteCursorOnFullPageTest'`
 
 Each class fails on the code before the fix and passes after it; the runs are recorded in
 `.github/evidence/xml-move-dewey-ids.json`. `JsonMoveDeweyIdTest` guards the JSON counterpart.
