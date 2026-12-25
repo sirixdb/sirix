@@ -12,10 +12,15 @@ import io.sirix.budget.ZeroAllocationBudget;
 import io.sirix.budget.ZeroAllocationBudget.Lane;
 import io.sirix.budget.ZeroAllocationBudget.Workload;
 import io.sirix.spec.Verifies;
+import com.sun.management.ThreadMXBean;
 import java.util.Random;
 import java.util.function.LongSupplier;
 import java.util.stream.LongStream;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.MethodOrderer;
+import org.junit.jupiter.api.Order;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -32,6 +37,7 @@ import org.junit.jupiter.params.provider.ValueSource;
  * operations are compiled depends on the width.
  */
 @Isolated
+@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 @Verifies("QRY-905")
 final class NumberRegionFilteredAggregateAllocationTest {
 
@@ -58,7 +64,32 @@ final class NumberRegionFilteredAggregateAllocationTest {
         : -40L);
   }
 
+  /**
+   * Vector operations create objects until they are compiled. This runs first, while nothing is; the
+   * second call is measured, because the first one links the code.
+   */
+  @Test
+  @Order(1)
+  void aCallBeforeTheKernelsAreWarmAllocatesNothing() {
+    final FilteredAggregateFixture column = column(7);
+    BitUnpackSimd.setWarmupRemainingForTesting(Integer.MAX_VALUE);
+    final long lo = column.header.tagMin[0] + 1L;
+    final long hi = column.header.tagMax[0] - 1L;
+    final long[] out = new long[NumberRegionSimd.AGG_SLOTS];
+    final ThreadMXBean counter = ZeroAllocationBudget.counter();
+    final long thread = Thread.currentThread().threadId();
+    long bytes = 0L;
+    for (int call = 0; call < 2; call++) {
+      final long before = counter.getThreadAllocatedBytes(thread);
+      NumberRegionSimd.aggregateMatching(column.payload, column.header, 0, lo, hi, null, out);
+      bytes = counter.getThreadAllocatedBytes(thread) - before;
+    }
+    assertNotEquals(0L, out[NumberRegionSimd.AGG_COUNT], "fixture");
+    assertEquals(0L, bytes);
+  }
+
   @ParameterizedTest
+  @Order(2)
   @ValueSource(ints = {7, 40, 60, 64})
   void aCompiledCallAllocatesNothing(final int width) throws Exception {
     final FilteredAggregateFixture column = column(width);
@@ -88,6 +119,7 @@ final class NumberRegionFilteredAggregateAllocationTest {
    * may allocate for each group, which this budget does not cover.
    */
   @ParameterizedTest
+  @Order(3)
   @ValueSource(ints = {7, 40, 64})
   void aCompiledCallWithoutAFilterAllocatesNothing(final int width) throws Exception {
     assumeTrue(ColumnLoad.LANES >= 4 || width == 64, "unpacking with two lanes");

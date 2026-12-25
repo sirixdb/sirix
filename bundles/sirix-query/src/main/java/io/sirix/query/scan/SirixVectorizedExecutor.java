@@ -24749,9 +24749,6 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
      * between two numbers that share one double does the order decide.
      */
     private Numeric extreme(final boolean max) {
-      final int better = max
-          ? 1
-          : -1;
       final BigDecimal dec = max
           ? decMax
           : decMin;
@@ -24764,22 +24761,28 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       if (longCount == 0 && decCount == 0) {
         return new Dbl(dbl);
       }
-      final boolean integer = decCount == 0 || longCount != 0 && BigDecimal.valueOf(lng).compareTo(dec) * better > 0;
+      final boolean integer = decCount == 0 || longCount != 0 && beats(BigDecimal.valueOf(lng).compareTo(dec), max);
       final BigDecimal exact = integer
           ? BigDecimal.valueOf(lng)
           : dec;
       if (dblCount != 0) {
-        final int order = Double.compare(dbl, exact.doubleValue()) * better;
+        final int order = Double.compare(dbl, exact.doubleValue());
         if (order == 0 && new BigDecimal(dbl).compareTo(exact) != 0) {
           throw new VectorizedRouteRefusedException("the extremes share one double and differ in value");
         }
-        if (order >= 0) {
+        if (order == 0 || beats(order, max)) {
           return new Dbl(dbl);
         }
       }
       return integer
           ? new Int64(lng)
           : new Dec(exact);
+    }
+
+    private static boolean beats(final int order, final boolean max) {
+      return max
+          ? order > 0
+          : order < 0;
     }
   }
 

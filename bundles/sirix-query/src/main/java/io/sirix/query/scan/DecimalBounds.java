@@ -126,21 +126,26 @@ final class DecimalBounds {
   static @Nullable DecimalBounds both(final @Nullable DecimalBounds a, final @Nullable DecimalBounds b) {
     return a == null || b == null
         ? null
-        : new DecimalBounds(narrower(a.low, b.low, 1), narrower(a.high, b.high, -1));
+        : new DecimalBounds(narrower(a.low, b.low, true), narrower(a.high, b.high, false));
   }
 
   /**
-   * The end that admits less; {@code inwards} is the sign of the direction in which an end narrows.
+   * The end that admits less; {@code low} tells which end they are.
    */
-  private static @Nullable End narrower(final @Nullable End a, final @Nullable End b, final int inwards) {
+  private static @Nullable End narrower(final @Nullable End a, final @Nullable End b, final boolean low) {
     if (a == null) {
       return b;
     }
     if (b == null) {
       return a;
     }
-    final int order = a.value.compareTo(b.value) * inwards;
-    return order > 0 || (order == 0 && !a.inclusive)
+    final int order = a.value.compareTo(b.value);
+    if (order == 0) {
+      return a.inclusive
+          ? b
+          : a;
+    }
+    return order > 0 == low
         ? a
         : b;
   }

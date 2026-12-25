@@ -807,7 +807,9 @@ lies between two neighbouring doubles.
   workers. A worker whose page falls back beyond the allowance MUST read records only from then on.
   A field that no number column answers therefore costs at most 4 column reads plus one per worker.
 - The column route MUST leave the double column of a page stored in one piece compressed.
-- The column route MUST NOT allocate per value, and the compiled kernel MUST allocate nothing.
+- The column route MUST NOT allocate per value, and the compiled kernel MUST allocate nothing. Nor
+  may it before the vector kernels are warm: vector operations create an object each until they are
+  compiled, so until then, and always with vectors of fewer than four longs, it reads value by value.
 - The switch of the filtered count, `sirix.scan.regionsOnly`, also switches this route. It is on by
   default and changes no answer.
 - The executor counts the pages it answered from columns and the pages that fell back.

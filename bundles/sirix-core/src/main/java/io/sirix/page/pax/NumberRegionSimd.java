@@ -876,7 +876,7 @@ public final class NumberRegionSimd {
     long minOffset = -1L; // the largest unsigned offset
     long maxOffset = 0L;
     int i = start;
-    if (LANES >= 4 && Math.unsignedMultiplyHigh(span, n) == 0L
+    if (LANES > 2 && Math.unsignedMultiplyHigh(span, n) == 0L
         && (bitWidth == Long.SIZE || BitUnpackSimd.supports(bitWidth)) && BitUnpackSimd.vectorProfitable(n)) {
       final BitUnpackSimd.Plan plan = bitWidth == Long.SIZE
           ? null
