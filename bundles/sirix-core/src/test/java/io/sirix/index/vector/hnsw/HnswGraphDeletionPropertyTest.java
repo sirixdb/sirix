@@ -63,7 +63,7 @@ final class HnswGraphDeletionPropertyTest {
         levels.put(key, step.level);
       }
       verifyAnswers(graph, settings.distance.getDistanceFunction(DIMENSION), left);
-      verifyLayers(store, params, left, levels);
+      verifyLayers(store, settings, left, levels);
     }
   }
 
@@ -85,7 +85,7 @@ final class HnswGraphDeletionPropertyTest {
     }
   }
 
-  private static void verifyLayers(final VectorStore store, final HnswParams params, final TreeMap<Long, float[]> left,
+  private static void verifyLayers(final VectorStore store, final Settings settings, final TreeMap<Long, float[]> left,
       final Map<Long, Integer> levels) {
     final int highest = left.keySet().stream().mapToInt(levels::get).max().orElse(-1);
     assertEquals(highest, store.getMaxLevel());
@@ -96,10 +96,13 @@ final class HnswGraphDeletionPropertyTest {
     }
 
     for (int layer = 0; layer <= highest; layer++) {
+      final int bound = layer == 0
+          ? settings.mMax0
+          : settings.m;
       boolean oldest = true;
       for (final long key : left.keySet()) {
         if (levels.get(key) >= layer) {
-          assertTrue(store.getNeighborCount(key, layer) <= params.maxNeighbors(layer), "a list outgrew its bound");
+          assertTrue(store.getNeighborCount(key, layer) <= bound, "a list outgrew its bound");
           assertTrue(oldest || hasMutualLinkWithAnOlderOne(store, left, key, layer),
               "nothing holds " + key + " on layer " + layer);
           oldest = false;
