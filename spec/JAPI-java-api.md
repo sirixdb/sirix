@@ -69,7 +69,7 @@ Callers MUST confine mutable node-cursor operations to one thread unless an API 
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [NodeCursor.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeCursor.java):`moveTo`; [AbstractNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeReadOnlyTrx.java):`moveTo`; [AbstractNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeReadOnlyTrx.java):`moveToItemList`; [AbstractNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeReadOnlyTrx.java):`moveToLegacy`
-- **Verified by:** [JsonNodeTrxMoveTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/JsonNodeTrxMoveTest.java) **Planned:** CursorMovementConformance: JSON/XML absent/deleted/negative keys from root and non-root, retained historical keys, assert position unchanged.
+- **Verified by:** [JsonNodeTrxMoveTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/JsonNodeTrxMoveTest.java), [UnreadablePageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/damage/UnreadablePageConformanceTest.java) (unreadable pages) **Planned:** CursorMovementConformance: JSON/XML absent/deleted/negative keys from root and non-root, retained historical keys, assert position unchanged.
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Source/test inspection only; the stable manifest is a review baseline, not a published compatibility certification.
 

@@ -1533,14 +1533,17 @@ exists for images written under the earlier rule, which tied the field to `hashK
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`readPage`, `readIndexPage`, `readOverflowPage`, `lookupSlotWithGuard`; [UnreadablePage.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/UnreadablePage.java):`named`, `namedForIndex`; [SirixCorruptionException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixCorruptionException.java):`causeOf`; [AbstractNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeReadOnlyTrx.java):`moveToLegacy`, `moveToSingletonWrite`; [PathSummaryReader.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/PathSummaryReader.java):`moveTo`; [LevelOrderSettingInMemoryInstancesAxis.java](../bundles/sirix-core/src/main/java/io/sirix/axis/pathsummary/LevelOrderSettingInMemoryInstancesAxis.java)
-- **Verified by:** VERIFIED
+- **Verified by:** [UnreadablePageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/damage/UnreadablePageConformanceTest.java) (clauses 1 to 4), [UnreadablePagePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/damage/UnreadablePagePropertyTest.java) (against a plain list of values), [UnreadablePathSummaryTest.java](../bundles/sirix-core/src/test/java/io/sirix/damage/UnreadablePathSummaryTest.java), [UnreadablePageTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/UnreadablePageTest.java), [SirixCorruptionExceptionTest.java](../bundles/sirix-core/src/test/java/io/sirix/exception/SirixCorruptionExceptionTest.java), [UnreadablePageQueryTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/UnreadablePageQueryTest.java), [RequestFailureHandlingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RequestFailureHandlingTest.kt), [UnreadablePageToolTest.java](../bundles/sirix-mcp/src/test/java/io/sirix/mcp/UnreadablePageToolTest.java)
 - **Evidence class:** code+test
-- **Gap/note:** The reference to an overflow page holds no checksum. A flipped bit in its payload that still decodes is therefore not detected, and the changed value is returned. Closing that gap changes the format and is not part of this requirement. A page whose damaged length makes a decoder exhaust the memory ends in an `OutOfMemoryError`, which names no page.
+- **Gap/note:** The reference to an overflow page holds no checksum. A flipped bit in its payload that still decodes is therefore not detected, and the changed value is returned. Closing that gap changes the format and is not part of this requirement. A page whose damaged length makes a decoder exhaust the memory ends in an `OutOfMemoryError`, which names no page. Clause 5 has no test of its own; the projection suites cover the declining routes.
 
 A stored page is *unreadable* when its frame does not lie inside its file, its checksum does not
 match, its image cannot be decoded, it is a page of another kind than its reference requires, or
 the storage fails the read. "The record is absent" and "the page that would hold it is unreadable"
 are two answers.
+
+The clauses hold for reads of an opened resource. A file that is refused while the resource is opened
+fails with the errors of FMT-202 and FMT-204.
 
 1. A read that needs an unreadable page MUST fail. It MUST NOT report the record, value, name,
    index entry or subtree as absent, MUST NOT return an empty or default answer, and MUST NOT repeat
