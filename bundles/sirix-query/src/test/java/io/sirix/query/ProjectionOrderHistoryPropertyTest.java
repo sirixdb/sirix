@@ -12,6 +12,7 @@ import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.json.JsonIndexController;
 import io.sirix.api.Database;
+import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.index.IndexDef;
@@ -37,6 +38,7 @@ import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
@@ -62,11 +64,15 @@ final class ProjectionOrderHistoryPropertyTest {
       "max(for $r in $doc[] return $r.n)", "count(for $r in $doc[] where $r.n > 500 return $r)",
       "for $r in $doc[] let $d := $r.dept group by $d let $c := count($r), $s := sum($r.n) order by $d "
           + "return {\"dept\":$d,\"count\":$c,\"sum\":$s}",
-      "for $r in $doc[] where xs:dateTime($r.lo) le xs:dateTime('2024-01-02T00:00:00Z') "
-          + "and xs:dateTime('2024-01-02T00:00:00Z') lt xs:dateTime($r.hi) "
-          + "let $g := $r.g group by $g let $count := count($r), $sum := sum($r.n) "
-          + "order by $g return {\"g\":$g,\"count\":$count,\"sum\":$sum}",
       "for $r in $doc[] return $r.n", "for $r in $doc[] where $r.n > 900 return $r.dept"};
+
+  /** Later commits follow a second apart: the temporal aggregates serve whole milliseconds. */
+  private static final Instant FIRST_COMMIT = Instant.parse("2024-03-01T00:00:00Z");
+  private static final String VALID_AT = "xs:dateTime('2024-01-02T00:00:00Z')";
+  private static final String VALID_RECORDS =
+      "$doc[] where xs:dateTime($r.lo) le " + VALID_AT + " and " + VALID_AT + " lt xs:dateTime($r.hi) ";
+  private static final String BY_GROUP = " let $g := $r.g group by $g let $count := count($r), $sum := sum($r.n) "
+      + "order by $g return {\"g\":$g,\"count\":$count,\"sum\":$sum}";
 
   @Property(tries = 6, shrinking = ShrinkingMode.OFF)
   void everyRevisionAnswersLikeTheDocument(@ForAll final long seed, @ForAll final VersioningType versioning)
@@ -95,10 +101,10 @@ final class ProjectionOrderHistoryPropertyTest {
         first = session.getMostRecentRevisionNumber();
         for (int commit = 0; commit < commits; commit++) {
           change(writer, records, random);
-          writer.commit();
+          writer.commit(null, FIRST_COMMIT.plusSeconds(1L + commit));
           final int revision = session.getMostRecentRevisionNumber();
-          compare(context, served, generic, revision);
-          compare(context, served, generic, first + random.nextInt(revision - first + 1));
+          compare(session, context, served, generic, revision);
+          compare(session, context, served, generic, first + random.nextInt(revision - first + 1));
         }
       }
       clearCaches();
@@ -108,7 +114,7 @@ final class ProjectionOrderHistoryPropertyTest {
           var served = SirixCompileChain.createWithJsonStore(store);
           var generic = SirixCompileChain.createWithJsonStoreWithoutAutoWiring(store)) {
         for (int revision = first; revision <= session.getMostRecentRevisionNumber(); revision++) {
-          compare(context, served, generic, revision);
+          compare(session, context, served, generic, revision);
         }
       }
     } finally {
@@ -124,31 +130,39 @@ final class ProjectionOrderHistoryPropertyTest {
     Databases.clearGlobalCaches();
   }
 
-  private static void compare(final SirixQueryContext context, final SirixCompileChain served,
-      final SirixCompileChain generic, final int revision) throws Exception {
+  private static void compare(final JsonResourceSession session, final SirixQueryContext context,
+      final SirixCompileChain served, final SirixCompileChain generic, final int revision) throws Exception {
     TemporalAggregateTestSupport.await(context);
     final long before = ProjectionIndexCatalog.servedCount();
-    final long aggregatesBefore = TemporalAggregateRoute.servedCount();
     final List<String> answers = new ArrayList<>(QUERIES.length);
     for (final String query : QUERIES) {
       answers.add(run(served, context, revision, query));
     }
     assertTrue(ProjectionIndexCatalog.servedCount() > before, "revision " + revision + " has to use the projection");
-    assertTrue(TemporalAggregateRoute.servedCount() > aggregatesBefore,
-        "revision " + revision + " has to use the temporal aggregates");
     for (int index = 0; index < QUERIES.length; index++) {
       assertEquals(run(generic, context, revision, QUERIES[index]), answers.get(index),
           "revision " + revision + ": " + QUERIES[index]);
     }
+
+    final String committed;
+    try (JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(revision)) {
+      committed = reader.getRevisionTimestamp().toString();
+    }
+    final long aggregatesBefore = TemporalAggregateRoute.servedCount();
+    final String aggregated = run(served, context, revision, "for $r in jn:open-bitemporal('" + DATABASE + "','"
+        + RESOURCE + "',xs:dateTime('" + committed + "')," + VALID_AT + ")" + BY_GROUP);
+    assertTrue(TemporalAggregateRoute.servedCount() > aggregatesBefore,
+        "revision " + revision + " has to use the temporal aggregates");
+    assertEquals(run(generic, context, revision, "for $r in " + VALID_RECORDS + BY_GROUP), aggregated,
+        "revision " + revision + ": temporal aggregates");
   }
 
   private static String run(final SirixCompileChain chain, final SirixQueryContext context, final int revision,
       final String query) throws Exception {
     try (ByteArrayOutputStream output = new ByteArrayOutputStream();
         PrintWriter writer = new PrintWriter(output, false, StandardCharsets.UTF_8)) {
-      new Query(chain,
-          "let $doc := jn:doc('" + DATABASE + "','" + RESOURCE + "'," + revision + ") return " + query).serialize(
-              context, writer);
+      final String document = "jn:doc('" + DATABASE + "','" + RESOURCE + "'," + revision + ")";
+      new Query(chain, query.replace("$doc", document)).serialize(context, writer);
       writer.flush();
       return output.toString(StandardCharsets.UTF_8);
     }
@@ -163,6 +177,7 @@ final class ProjectionOrderHistoryPropertyTest {
                                                    .validTimePaths("lo", "hi")
                                                    .storageType(StorageType.FILE_CHANNEL)
                                                    .versioningApproach(versioning)
+                                                   .customCommitTimestamps(true)
                                                    .build());
       try (JsonResourceSession session = database.beginResourceSession(RESOURCE);
           JsonNodeTrx writer = session.beginNodeTrx()) {
@@ -181,7 +196,7 @@ final class ProjectionOrderHistoryPropertyTest {
         final JsonIndexController controller = session.getWtxIndexController(writer.getRevisionNumber());
         controller.createIndexes(Set.of(projection), writer);
         TemporalAggregateDeclarations.declare(controller, writer, "/[]", List.of("g"), List.of("count(*)", "sum(n)"));
-        writer.commit();
+        writer.commit(null, FIRST_COMMIT);
       }
     }
     return records;
