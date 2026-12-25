@@ -314,17 +314,26 @@ what was opened. ∎
 
 **Inv 4c (a reader takes the session monitor for its registration only):**
 opening a reader is not free of locks. It takes the monitor that `beginNodeTrx`,
-`closeReadTransaction` and `close()` take, and it holds it for the open check
-and one map insertion.
+`closeReadTransaction` and `close()` take, and it holds it for the open check,
+the registration in the query's scope and one map insertion.
 
 **Pf:** the storage engine reader, the document node and the reader object are
-built before the block that takes the monitor, and the block contains nothing
-but the check and the `nodeTrxMap.put`. Readers that open at the same time thus
-build in parallel and pass the block one after the other. A reader can wait
-there for a writer: `beginNodeTrx` holds the monitor while it creates its
-storage engine writer and its node transaction. It does not hold it while it
-waits for the resource's write lock, so a reader never waits for another write
-transaction to end. ∎
+built before the block that takes the monitor, and so is the lookup of the
+query's scope. The block does three things: it checks that the session is open;
+when the query bound a scope, it hands that scope to the reader (`setScope`
+writes one field) and calls `ReadTransactionScope.enlist`, which adds this
+session to an identity set of participants; and it does the `nodeTrxMap.put`.
+Neither of the two scope steps reads a page or opens storage. `enlist` is
+itself `synchronized`, so the block holds a second monitor, the scope's, inside
+the session's; the reverse order does not occur, because
+`ReadTransactionScope.release` copies its participants under its own monitor
+and leaves it before it calls `closeReadOnlyTrxs` on a session. Readers that
+open at the same time thus build in parallel and pass the block one after the
+other, and readers of one query queue on the scope for the length of a set
+insertion as well. A reader can wait there for a writer: `beginNodeTrx` holds
+the monitor while it creates its storage engine writer and its node
+transaction. It does not hold it while it waits for the resource's write lock,
+so a reader never waits for another write transaction to end. ∎
 
 - **Test (4a + 4b):** `ResourceSessionTest.concurrentReaderOpens_areRaceFreeAndProduceUniqueIds`
   — 16 threads × 64 opens = 1024 concurrent `beginNodeReadOnlyTrx`, asserts
