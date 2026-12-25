@@ -115,6 +115,14 @@ final class HOTLeafLayoutConformanceTest {
       }
       assertRefused(reader, Arrays.copyOf(image, image.length + 1), "one byte more");
     }
+    // From the prefix length on, a missing prefix or entry count is reported as such.
+    for (int length = 11; length < 16; length++) {
+      final byte[] cut = Arrays.copyOf(POSTINGS, length);
+      assertThrows(IllegalStateException.class, () -> reader.read(cut), "cut to " + length);
+      final byte[] projection = cut.clone();
+      projection[8] = PROJECTION[8]; // the index kind
+      assertThrows(IllegalStateException.class, () -> HOTLeafFrames.projectionImage(projection), "cut to " + length);
+    }
   }
 
   @Test

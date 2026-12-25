@@ -56,6 +56,24 @@ final class BitPackingTest {
     }
   }
 
+  /** Every phase of a group, with a plan of its own instead of the one kept for the width. */
+  @Test
+  void aPlanUnpacksEveryWidthInGroups() {
+    final SplittableRandom random = new SplittableRandom(5);
+    final int lanes = BitUnpackSimd.lanes();
+    final long[] group = new long[lanes];
+    for (int width = 1; width <= BitUnpackSimd.MAX_BIT_WIDTH; width++) {
+      final long[] residuals = residuals(random, width, 64 + lanes);
+      // Two vectors are loaded from the word a group starts in.
+      final byte[] column = model(residuals, width, 3, 2 * Long.BYTES * lanes + Long.BYTES);
+      final BitUnpackSimd.Plan plan = new BitUnpackSimd.Plan(width);
+      for (int from = 0; from <= 64; from++) {
+        plan.unpack(MemorySegment.ofArray(column), 3, from).intoArray(group, 0);
+        assertArrayEquals(Arrays.copyOfRange(residuals, from, from + lanes), group, width + " bits from " + from);
+      }
+    }
+  }
+
   @Test
   void keepsOnlyTheBitsOfTheWidth() {
     final byte[] target = new byte[2];

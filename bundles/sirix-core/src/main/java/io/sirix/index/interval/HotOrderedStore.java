@@ -442,11 +442,11 @@ public final class HotOrderedStore implements OrderedStore {
               if (length == COMPOSITE_BYTES) {
                 ok = accumulator.addChunk(leaf, leaf.valueRef(index), 0, trie);
               } else if (length == COMPOSITE_BYTES + PostingDeltas.SUFFIX_BYTES
-                  && PostingDeltas.isDelta(leaf.readKeyIntBE(index, COMPOSITE_BYTES, length) & 0xFFFFFFFFL)) {
+                  && PostingDeltas.isDelta(Integer.toUnsignedLong(leaf.readKeyIntBE(index, COMPOSITE_BYTES, length)))) {
                 // OrderedStore.chunk returns chunk-local low-16-bit references on both sides
                 // of an intersection; expanding either side to document keys would miscompare.
                 ok = accumulator.applyDelta(leaf, leaf.valueRef(index), 0,
-                    leaf.readKeyIntBE(index, COMPOSITE_BYTES, length) & 0xFFFFFFFFL, trie);
+                    Integer.toUnsignedLong(leaf.readKeyIntBE(index, COMPOSITE_BYTES, length)), trie);
               } else {
                 throw new IllegalArgumentException("Malformed VALIDTIME posting chunk key length: " + length);
               }

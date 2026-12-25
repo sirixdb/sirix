@@ -551,28 +551,25 @@ public final class HOTLeafBody {
         | (key & wordCodes[at + 1]) >>> (int) (place >>> LOW_SHIFT);
   }
 
-  /** High-aligned bytes of a key tail, padding only beyond the end of the key. */
+  /**
+   * High-aligned bytes of a key tail, padding only beyond the end of the key. Bit columns give the
+   * whole word that {@code pos} lies in, so callers ask them for multiples of eight.
+   */
   public long keyTailWord(final int index, final int pos) {
     if (!bitKeys) {
       final long span = span(index, leastKey, keyTotal, keyColumn, keyWidth);
       return wordBE(keyPool + (int) (span >>> Integer.SIZE) + pos, (int) span - pos);
     }
-    final int word = pos >>> 3;
-    if (word >= words) {
-      return 0;
-    }
-    final int shift = (pos & 7) << 3;
-    final long high = bitWord(index, word);
-    return shift == 0
-        ? high
-        : high << shift | (word + 1 < words
-            ? bitWord(index, word + 1) >>> (Long.SIZE - shift)
-            : 0);
+    return pos >>> 3 < words
+        ? bitWord(index, pos >>> 3)
+        : 0;
   }
 
   /** One key-tail byte; zero behind the end of the key. */
   int keyTailByte(final int index, final int pos) {
-    return (int) (keyTailWord(index, pos) >>> (Long.SIZE - Byte.SIZE));
+    return bitKeys
+        ? (int) (keyTailWord(index, pos) >>> Long.SIZE - Byte.SIZE - ((pos & 7) << 3)) & 0xff
+        : (int) (keyTailWord(index, pos) >>> Long.SIZE - Byte.SIZE);
   }
 
   /** Big-endian int of four key-tail bytes starting at {@code pos}; the caller checks the range. */

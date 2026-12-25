@@ -259,7 +259,7 @@ public final class HOTProjectionImage {
     final long[] indexed = wordSlots;
     return 72 + (body == null
         ? 0
-        : body.heapBytes()) + ((16L + bytes.length + 7) & ~7L)
+        : body.heapBytes()) + 16L + bytes.length
         + (indexed == null || indexed.length == 0
             ? 0
             : 16L + (long) indexed.length * Long.BYTES);

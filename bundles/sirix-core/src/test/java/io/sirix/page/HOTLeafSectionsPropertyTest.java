@@ -571,6 +571,10 @@ final class HOTLeafSectionsPropertyTest {
       accumulator.addChunk(stored, stored.valueRef(1), 1L << 16);
       assertArrayEquals(new long[] {0, 0xffff, 0x1ffff},
           accumulator.toNodeReferencesAndReset().getNodeKeys().toArray());
+      // A posting that starts with the key collected last does not repeat it.
+      accumulator.addChunk(stored, stored.valueRef(1), 0);
+      accumulator.addChunk(stored, stored.valueRef(1), 0);
+      assertArrayEquals(new long[] {0xffff}, accumulator.toNodeReferencesAndReset().getNodeKeys().toArray());
     }
   }
 

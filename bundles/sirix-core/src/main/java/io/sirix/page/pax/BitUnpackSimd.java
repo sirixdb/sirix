@@ -425,7 +425,7 @@ public final class BitUnpackSimd {
     private final boolean singleLoad;
 
     @SuppressWarnings("unchecked")
-    private Plan(final int bitWidth) {
+    Plan(final int bitWidth) {
       this.bitWidth = bitWidth;
       this.mask = maskFor(bitWidth);
       this.wordSelect = new VectorShuffle[PHASES];
