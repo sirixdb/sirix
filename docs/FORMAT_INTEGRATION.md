@@ -275,6 +275,14 @@ It builds main and this branch once and runs the kits of the parts on these two 
 `cold`, `write`, or a phase and a kit such as `write-hot-leaf`. Its header lists the stages, how long each took,
 and the variables. Start with `count`, which needs no quiet machine.
 
+The checksums of [FMT-249](../spec/FMT-disk-format.md#fmt-249--which-references-carry-a-checksum) have a stage of
+their own, `checksums`. Its arms are the commit before them and the branch, so nothing else differs. It decides whether
+they stay, and does not run unless it is named:
+
+```
+bundles/sirix-benchmarks/scripts/format-integration-timing.sh <directory> checksums
+```
+
 ## Left for a pull request
 
 * Main has these repairs in pull requests of their own, and their version replaces the one here when they are merged:

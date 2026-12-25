@@ -27,9 +27,15 @@ public final class ReferenceBlockImages {
     return reference;
   }
 
-  /** Append one older fragment to {@code reference}. */
+  /** Append one older fragment without a hash to {@code reference}. */
   public static PageReference fragment(final PageReference reference, final int revision, final long key) {
     return reference.addPageFragment(new PageFragmentKeyImpl(revision, key, 0, 0));
+  }
+
+  /** Append one older fragment with a hash to {@code reference}. */
+  public static PageReference fragment(final PageReference reference, final int revision, final long key,
+      final long hash) {
+    return reference.addPageFragment(new PageFragmentKeyImpl(revision, key, 0, 0, true, hash));
   }
 
   public static boolean isRegular(final long key) {
@@ -41,9 +47,8 @@ public final class ReferenceBlockImages {
    *
    * @param children the present children; a {@code null} element is a child a HOT indirect page holds
    *        as absent, stored as a reference without a key
-   * @param hashes {@code false} for a HOT indirect page, which stores no hash
    */
-  public static byte[] block(final List<@Nullable PageReference> children, final boolean hashes) {
+  public static byte[] block(final List<@Nullable PageReference> children) {
     final ByteArrayOutputStream out = new ByteArrayOutputStream();
     if (children.isEmpty()) {
       return out.toByteArray();
@@ -55,7 +60,7 @@ public final class ReferenceBlockImages {
       if (isRegular(key) && key > base) {
         base = key;
       }
-      anyHash |= hashes && child != null && child.hasHash();
+      anyHash |= child != null && child.hasHash();
     }
     uvarint(out, base >>> 3);
     out.write(anyHash
@@ -66,7 +71,7 @@ public final class ReferenceBlockImages {
       final List<PageFragmentKey> fragments = child == null
           ? List.of()
           : child.getPageFragments();
-      final boolean hash = hashes && child != null && child.hasHash();
+      final boolean hash = child != null && child.hasHash();
       final long flags = (fragments.isEmpty()
           ? 0
           : 1)
@@ -107,26 +112,29 @@ public final class ReferenceBlockImages {
         } else {
           svarint(out, (previousKey - fragment.key()) / 8);
         }
+        if (hash) {
+          bigEndian(out, fragment.hash());
+        }
         previousKey = fragment.key();
       }
     }
     return out.toByteArray();
   }
 
-  /** What the fixed-width form took for the same children, in bytes. */
-  public static long fixedWidthBytes(final List<@Nullable PageReference> children, final boolean hashes) {
+  /**
+   * What a fixed-width form with the same fields takes for the same children, in bytes: 10 for a
+   * child and 12 for an older fragment, and 8 more for each of them that carries a hash.
+   */
+  public static long fixedWidthBytes(final List<@Nullable PageReference> children) {
     long bytes = 0;
     for (final PageReference child : children) {
       final int fragments = child == null
           ? 0
           : child.getPageFragments().size();
-      if (hashes) {
-        bytes += (child != null && child.hasHash()
-            ? 18
-            : 10) + 12L * fragments;
-      } else {
-        bytes += 9 + 12L * fragments;
-      }
+      final int hash = child != null && child.hasHash()
+          ? Long.BYTES
+          : 0;
+      bytes += 10 + hash + (12L + hash) * fragments;
     }
     return bytes;
   }
@@ -140,12 +148,12 @@ public final class ReferenceBlockImages {
       final int fragments = child == null
           ? 0
           : child.getPageFragments().size();
-      bytes += (child != null && child.hasHash()
-          ? 13
-          : 5)
-          + (fragments == 0
-              ? 0
-              : 1 + 10L * fragments);
+      final int hash = child != null && child.hasHash()
+          ? Long.BYTES
+          : 0;
+      bytes += 5 + hash + (fragments == 0
+          ? 0
+          : 1 + (10L + hash) * fragments);
     }
     return bytes;
   }

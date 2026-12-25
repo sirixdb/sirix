@@ -841,11 +841,10 @@ Body fields below follow the shared envelope and any extension block.
 | 10a | SINGLE_MASK: u16 LE `initialBytePos`, u64 LE `bitMask`, i16 LE `mostSignificantBitIndex` | the i16 is written but **ignored** on read; the factory recomputes it (`#HOT_INDIRECT_PAGE`: `serializePage` "SingleMask: write initialBytePos + bitMask"; `deserializePage` "SingleMask: read initialBytePos + bitMask" and the `createSpanNode` / `createMultiNode` calls) |
 | 10b | MULTI_MASK: i16 LE `mostSignificantBitIndex`, u16 LE `numExtractionBytes`, `numExtractionBytes` × u8 distances from key byte `mostSignificantBitIndex >>> 3` (the first is 0, each larger than the one before), ⌈n/8⌉ × u64 LE masks | (`#HOT_INDIRECT_PAGE`: `serializePage` "MultiMask: write extraction positions and masks"; `deserializePage` "MultiMask: read extraction positions and masks") |
 | 11 | numChildren × {u8 \| u16 LE \| i32 LE} | partial keys, width per §2.6.3 (`hot/page/HOTIndirectPage.java#writePartialKeys`; `page/PageKind.java#HOT_INDIRECT_PAGE` ("Read partial keys")) |
-| 12 | reference block | the child references with their fragment chains, as one [reference block](../spec/FMT-disk-format.md#fmt-228--compact-reference-block) of `numChildren` children with hash form 0; a null child is written as a reference without a key (one byte) (`page/ReferenceBlock.java`; `page/PageKind.java#HOT_INDIRECT_PAGE`) |
+| 12 | reference block | the child references with their fragment chains, as one [reference block](../spec/FMT-disk-format.md#fmt-228--compact-reference-block) of `numChildren` children with the checksum of every child and older fragment; a null child is written as a reference without a key (one byte) (`page/ReferenceBlock.java`; `page/PageKind.java#HOT_INDIRECT_PAGE`) |
 
 - The children use the same reference block as every other page with child references
-  (`page/SerializationType.java#DATA`), without hashes.
-- **Child references carry no hash** (§3.6).
+  (`page/SerializationType.java#DATA`), checksums included ([FMT-249](../spec/FMT-disk-format.md#fmt-249--which-references-carry-a-checksum)).
 - Child-count validation and its error cases follow §2.8.
 
 #### 3.3.3 Copy-on-write helpers
@@ -963,14 +962,12 @@ Additional HOT details owned by this specification, beyond the scope of `docs/DI
 4. The logical page key in HOT headers vs. the disk key in references (§1.2).
 5. `NamePage` also serializes the HOT allocator map (`page/PageKind.java#NAMEPAGE` (`maxHotPageKeys` in `deserializePage` and `serializePage`)); the document
    lists the CAS, Path, Projection, ValidTime, TemporalAggregate and ChangeLog index pages but not `NamePage` (`docs/DISK_FORMAT.md#2-pages`).
-6. **HOT references are not a complete Merkle chain.** Indirect child references, side-map
-   references, and older fragment keys persist offsets without hashes (`PageKind.HOT_INDIRECT_PAGE`,
-   `PageKind.HOT_LEAF_PAGE`, `NodeStorageEngineReader`). Only a hash-bearing head reference enables
-   the ordinary page checksum check. Referenced posting payloads instead carry a content hash in
-   their leaf marker, with verification owned by
+6. **Checksums.** The references to indirect children, leaves and older fragments carry the XXH3-64 of
+   the stored page ([FMT-249](../spec/FMT-disk-format.md#fmt-249--which-references-carry-a-checksum)), which a
+   reader verifies before it decodes the page. A side-map reference persists an offset only.
+   Referenced posting payloads carry a content hash in their leaf marker, with verification owned by
    [On-disk format](DISK_FORMAT.md#cas-and-validtime-posting-chunks). Projection side-page descriptor
-   hashes are specified in [Segment projection indexes](SEGMENT_PROJECTION_INDEXES.md). These
-   payload checks do not add hashes to indirect child or older fragment references.
+   hashes are specified in [Segment projection indexes](SEGMENT_PROJECTION_INDEXES.md).
 
 ---
 
@@ -2283,7 +2280,7 @@ Read by no `src/main` code, though documents or tests still mention them: `hot.s
 | cached posting list | 256 node keys | `hot/cache/HOTLookupCache.java#MAX_CACHED_NODE_KEYS` |
 | bulk loader memory | ≈ n × (key bytes + 20), all in memory; bulk only into an empty tree | §4.7.2 |
 | deletes | never shrink the tree; tombstones stay until a split or complete dump drops their image from the window | §4.6, §3.5 |
-| stored HOT child references | not hashed; only the newest image of a chain is verifiable | §3.6 |
+| stored HOT child references | 8 bytes of checksum per child and per older fragment | §3.6 |
 
 ### 7.2 Open questions
 
@@ -2299,9 +2296,7 @@ Read by no `src/main` code, though documents or tests still mention them: `hot.s
 4. **Remaining excess height on skewed descending inserts**: see §2.6 for the normalization
    contract, regression bounds and remaining frontier-shape follow-up under issue #1457.
 5. **I5 coverage for oversized mutation scopes** (§5.3 item 2).
-6. **Integrity of HOT subtrees**: indirect children and leaf fragments are unhashed (§3.6), so a torn or
-   misdirected write below the newest leaf image is detected only structurally, if at all.
-7. **Height optimality** under multi-entry leaves is not established; the paper states the structure is
+6. **Height optimality** under multi-entry leaves is not established; the paper states the structure is
    not minimum-height (§5.3 item 3).
 
 ---

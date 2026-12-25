@@ -142,7 +142,8 @@ final class CompactReferenceBlockStrictTest {
 
   @Test
   void aBlockThatEndsEarlyOrLateIsRefused() throws IOException {
-    final byte[] image = hex(TWO + "64 01" + "03 1122334455667788" + "04" + "07 28" + "00 3C" + "08");
+    final byte[] image =
+        hex(TWO + "64 01" + "03 1122334455667788" + "04" + "07 28 1122334455667788" + "00 3C 1122334455667788" + "08");
     readBitmapBody(new ByteArrayBytesIn(image));
     for (int length = 0; length < image.length; length++) {
       final byte[] cut = Arrays.copyOf(image, length);
@@ -161,18 +162,16 @@ final class CompactReferenceBlockStrictTest {
   }
 
   @Test
-  void aHotIndirectPageRefusesAHashForm() throws IOException {
+  void theHashFormOfAHotIndirectPageMustMatchItsChildren() throws IOException {
     final PageReference left = reference(800);
     final PageReference right = reference(160);
     final byte[] image = pageImage(HOTIndirectPage.createBiNode(11L, 5, 3, left, right));
-    final byte[] written = block(Arrays.asList(left, right), false);
+    final byte[] written = block(Arrays.asList(left, right));
     assertArrayEquals(hex("64 00" + "00" + "8005"), written);
     final byte[] prefix = Arrays.copyOf(image, image.length - written.length);
 
     readPage(concat(prefix, hex("64 00" + "00" + "8005")));
-    final IllegalStateException withHash = assertThrows(IllegalStateException.class,
-        () -> readPage(concat(prefix, hex("64 01" + "02 1122334455667788" + "8005"))));
-    assertTrue(withHash.getMessage().contains("hash form 1"), withHash.getMessage());
+    readPage(concat(prefix, hex("64 01" + "02 1122334455667788" + "8005")));
     assertThrows(IllegalStateException.class, () -> readPage(concat(prefix, hex("64 01" + "00" + "8005"))));
     assertThrows(IllegalStateException.class,
         () -> readPage(concat(prefix, hex("64 00" + "02 1122334455667788" + "8005"))));
@@ -207,9 +206,9 @@ final class CompactReferenceBlockStrictTest {
     pages.add(List.of(reference(800)));
     pages.add(List.of(reference(800, 5L), new PageReference(), reference(13), reference(0)));
     final PageReference chained = reference(8_000, -1L);
-    fragment(chained, 9, 7_200);
-    fragment(chained, 9, 6_400);
-    fragment(chained, 7, 80);
+    fragment(chained, 9, 7_200, 1L);
+    fragment(chained, 9, 6_400, -2L);
+    fragment(chained, 7, 80, 0L);
     pages.add(List.of(reference(160), chained));
     final PageReference raw = reference(64);
     fragment(raw, 3, 9);
@@ -230,7 +229,11 @@ final class CompactReferenceBlockStrictTest {
         for (int fragments = random.nextInt(4); fragments > 0; fragments--) {
           key = Math.max(0, key - 8L * random.nextInt(300));
           revision -= random.nextInt(3);
-          fragment(reference, revision, key);
+          if (reference.hasHash()) {
+            fragment(reference, revision, key, random.nextLong());
+          } else {
+            fragment(reference, revision, key);
+          }
         }
         references.add(reference);
       }
@@ -243,7 +246,7 @@ final class CompactReferenceBlockStrictTest {
       final BitSet slots = new BitSet();
       slots.set(0, references.size());
       final byte[] image = bitmapBody(references, slots);
-      final int blockStart = image.length - block(new ArrayList<>(references), true).length;
+      final int blockStart = image.length - block(new ArrayList<>(references)).length;
       for (int position = blockStart; position < image.length; position++) {
         for (int value = 0; value < 256; value++) {
           if ((byte) value == image[position]) {

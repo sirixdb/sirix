@@ -298,8 +298,9 @@ public enum PageKind {
           throw new SirixIOException("overlong-entry bitmap/count mismatch on page " + recordPageKey + ": bitmap="
               + overlongEntries.cardinality() + ", count=" + overlongEntrySize);
         }
-        for (int i = 0; i < overlongEntrySize; i++) {
-          source.readLong();
+        if (overlongEntrySize > 0) {
+          source.skip((long) overlongEntrySize
+              * (Long.BYTES + OverflowReferences.hashBytes(OverflowReferences.readForm(source))));
         }
         final int sideSlotCount = hasOverflowSlotSidecar
             ? skipOverflowSlotSidecar(source, recordPageKey, overlongEntries, slotBitmap)
@@ -1511,12 +1512,16 @@ public enum PageKind {
               + overlongEntriesBitmap.cardinality() + ", count=" + overlongEntrySize);
         }
         final Map<Long, PageReference> references = new LinkedHashMap<>(overlongEntrySize);
+        final int overflowHashForm = overlongEntrySize == 0
+            ? SerializationType.HASH_FORM_NONE
+            : OverflowReferences.readForm(source);
         var setBit = -1;
         for (int index = 0; index < overlongEntrySize; index++) {
           setBit = overlongEntriesBitmap.nextSetBit(setBit + 1);
           final long key = (recordPageKey << Constants.NDP_NODE_COUNT_EXPONENT) + setBit;
           final PageReference reference = new PageReference();
           reference.setKey(source.readLong());
+          OverflowReferences.readHash(source, overflowHashForm, reference);
           references.put(key, reference);
         }
 
@@ -2104,8 +2109,14 @@ public enum PageKind {
       }
       SerializationType.serializeBitSet(sink, overlongEntriesBitmap);
       sink.writeInt(overlongEntriesSortedByKey.size());
+      if (overlongEntriesSortedByKey.isEmpty()) {
+        return;
+      }
+      final int form = OverflowReferences.form(references.values());
+      sink.writeByte((byte) form);
       for (final var entry : overlongEntriesSortedByKey) {
         sink.writeLong(entry.getValue().getKey());
+        OverflowReferences.writeHash(sink, form, entry.getValue());
       }
     }
 
@@ -5975,12 +5986,12 @@ public enum PageKind {
         }
       }
 
-      // Read the child references: one reference block (FMT-228), without hashes. Database and
+      // Read the child references: one reference block (FMT-228). Database and
       // resource ids of the fragment entries are placeholders, patched by
       // PageUtils.fixupPageReferenceIds on the parent's references after this returns.
       final PageReference[] children = new PageReference[numChildren];
       final long referenceBase = ReferenceBlock.readBase(source);
-      final int hashForm = ReferenceBlock.readHashForm(source, false);
+      final int hashForm = ReferenceBlock.readHashForm(source);
       int seen = 0;
       for (int i = 0; i < numChildren; i++) {
         final PageReference ref = new PageReference();
@@ -6047,7 +6058,7 @@ public enum PageKind {
 
       // Write the child references as one reference block (FMT-228). It embeds the fragment lists,
       // so the leaf fragment chain (built by VersioningType.bumpHOTPageFragmentChain at CoW time)
-      // survives the round trip through the parent. A HOT child reference stores no hash.
+      // survives the round trip through the parent.
       final int numChildren = hotIndirect.getNumChildren();
       long summary = 0;
       for (int i = 0; i < numChildren; i++) {
@@ -6056,13 +6067,13 @@ public enum PageKind {
           summary = ReferenceBlock.summarize(summary, ref);
         }
       }
-      ReferenceBlock.writeHeader(sink, summary, false);
+      ReferenceBlock.writeHeader(sink, summary);
       for (int i = 0; i < numChildren; i++) {
         final PageReference ref = hotIndirect.getChildReference(i);
         if (ref == null) {
           ReferenceBlock.writeAbsent(sink);
         } else {
-          ReferenceBlock.writeReference(sink, summary, ref, false);
+          ReferenceBlock.writeReference(sink, summary, ref);
         }
       }
     }

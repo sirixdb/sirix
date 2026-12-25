@@ -85,6 +85,7 @@ final class NodeHistoryPageRefusalConformanceTest {
     breaches.add(new Breach("1: a flag for long lists without one", image -> image.longCount = 0));
     breaches.add(new Breach("1: more long lists than runs", image -> image.longCount = image.codes.length + 1));
     breaches.add(new Breach("1: a flag for overflow pages without one", image -> image.overflowCount = 0));
+    breaches.add(new Breach("1: checksums of overflow pages without their bytes", image -> image.overflowForm = 1));
     breaches.add(new Breach("1: more overflow pages than slots", image -> image.overflowCount = SLOTS + 1));
     breaches.add(new Breach("1: more overflow pages than bytes", image -> image.overflowCount = SLOTS));
     breaches.add(new Breach("1: fewer overflow pages than bytes", image -> image.overflowCount = 1));
@@ -150,6 +151,7 @@ final class NodeHistoryPageRefusalConformanceTest {
     breaches.add(new Breach("7: a long list of 1,018 bytes",
         image -> image.setLongLists(List.of(oversized(1018), NodeHistoryImage.packed(ascending(2, 40))))));
     // Rule 8.
+    breaches.add(new Breach("8: the reserved hash form of overflow pages", image -> image.overflowForm = 2));
     breaches.add(new Breach("8: an overflow slot repeats", image -> image.overflowSlots[1] = 600));
     breaches.add(new Breach("8: an overflow slot of 1,024", image -> image.overflowSlots[1] = SLOTS));
     breaches.add(new Breach("8: an overflow slot with an entry", image -> image.overflowSlots[1] = 1023));
@@ -226,6 +228,11 @@ final class NodeHistoryPageRefusalConformanceTest {
     assertArrayEquals(new int[] {0, 1, 2}, image.starts);
     image.starts[2] = 1;
     assertRefused(image.bytes(), "2: the last start repeats");
+  }
+
+  @Test
+  void theReservedHashFormOfOverflowPagesIsNamed() {
+    assertSaysOfDamage("reserved for a 32-byte digest", image -> image.overflowForm = 2);
   }
 
   /** A list of eleven revisions by its number, and so many bytes in all. */

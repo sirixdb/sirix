@@ -535,7 +535,7 @@ fail-fast lookups, never ordinals.
   predicate spanning two fields needs, 11 Double = the double-typed column the long-only number
   region cannot hold, each tag encoded PLAIN, ALP, ALP-RD or exact-decimal — see
   `page/pax/DoubleRegion` for that region's wire format and what each encoding means for a
-  comparison), overflow pointers, optional FSST symbol table.
+  comparison), overflow pointers with one hash-form byte and their checksums, optional FSST symbol table.
 - **Node-history page** (page kind 21;
   [FMT-241](../spec/FMT-disk-format.md#fmt-241--node-history-page)): the leaf page of the
   record-to-revisions index (index type 3). It stores runs of neighbouring nodes with the same
@@ -760,7 +760,8 @@ A page that holds child references stores them as one **reference block**
 and not decided, see [the comparison](COMPACT_REFERENCE_BLOCK.md)). The block is the base (the
 largest head key of the page, in frames of eight bytes), one hash-form byte, and one entry per
 child in slot order: the distance of its head key to the base, eight bytes of checksum if it
-carries one, and its older fragments as distances to the entry before them. It is the form of the
+carries one, and its older fragments as distances to the entry before them, each with the checksum
+of its own page if the child has one. It is the form of the
 four-reference, bitmap and full containers (`SerializationType.DATA`) and of the children of a HOT
 indirect page; [`ReferenceBlock`](../bundles/sirix-core/src/main/java/io/sirix/page/ReferenceBlock.java)
 is its only writer and reader.
@@ -769,15 +770,15 @@ The hash form is stated once per block: 0 means that no child carries a hash, 1 
 eight-byte XXH3-64 hash in canonical big-endian order behind every child whose hash bit is set.
 Every other value is refused before a child is read. Form 2 is reserved for a future 32-byte
 digest (`FormatReservations.RESERVED_HASH_FORM_DIGEST_256`) and is **not supported**; its refusal
-names the reservation. A HOT indirect page writes form 0 and refuses form 1: its references stay
-offset-only. A reader accepts only the image a writer emits for the references it decodes
+names the reservation. A reader accepts only the image a writer emits for the references it decodes
 ([FMT-229](../spec/FMT-disk-format.md#fmt-229--strict-decoding-of-the-reference-block));
 `CompactReferenceBlockStrictTest` and `StrictReferenceFormatTest` check the refusals.
 
 - Ordinary parent `PageReference`s store the page's XXH3-64 of the compressed payload, verified on
-  read when `verifyChecksumsOnRead` (default true). HOT child, fragment, and side-map references
-  persist offsets without hashes; their integrity limits are specified in
-  [HOT index specification §3.6](HOT_INDEX_SPECIFICATION.md#36-hot-format-and-integrity).
+  read when `verifyChecksumsOnRead` (default true). So do the references to HOT children, to older
+  fragments and to the overflow pages of a record page ([FMT-249](../spec/FMT-disk-format.md#fmt-249--which-references-carry-a-checksum)). The side-map
+  references of a HOT leaf persist offsets; what they name is covered by hashes beside them
+  ([HOT index specification §3.6](HOT_INDEX_SPECIFICATION.md#36-hot-format-and-integrity)).
 - The roots are covered too: both files' superblocks carry an XXH3 checksum, both uber beacon
   slots carry an XXH3 trailer, and revision records and readable RevisionRootPages follow the
   integrity contract in [§1, sirix.revisions](#sirixrevisions).
@@ -787,11 +788,10 @@ offset-only. A reader accepts only the image a writer emits for the references i
   Their configuration and privacy consequences are owned by
   [erasure preparation](ERASURE_PREPARATION.md).
 - These non-cryptographic checksums detect covered accidental corruption, not malicious
-  rewriting. HOT offset-only references do not provide end-to-end payload authentication;
-  subtree hashes and dual beacons do not make this a cryptographic tamper-evident log.
+  rewriting. Subtree hashes and dual beacons do not make this a cryptographic tamper-evident log.
   Keep independent backups and appropriate access controls. The executable coverage includes
-  [`ChecksumVerificationTest`](../bundles/sirix-core/src/test/java/io/sirix/io/ChecksumVerificationTest.java),
-  but does not extend checksum coverage to the offset-only references or length prefixes.
+  [`ChecksumVerificationTest`](../bundles/sirix-core/src/test/java/io/sirix/io/ChecksumVerificationTest.java)
+  and `PageChecksumConformanceTest`, but does not extend checksum coverage to the length prefixes.
 
 ## 4. Storage backends
 

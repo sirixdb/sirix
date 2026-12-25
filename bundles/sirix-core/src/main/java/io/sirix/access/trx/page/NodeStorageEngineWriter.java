@@ -836,6 +836,12 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   private static final class SidePageBatch implements IntComparator {
     private PageReference[] references;
     private long[] diskOffsets;
+    /** With {@link #carriesHash} the checksum of the written page. */
+    private long[] hashes;
+    /**
+     * Whether the parent of the page stores its checksum: a record page does, a HOT side map does not.
+     */
+    private boolean[] carriesHash;
     private long[] localityGroups;
     private int[] writeOrder;
     private boolean needsOrdering;
@@ -847,6 +853,8 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     private SidePageBatch(final int initialCapacity, final MemorySegment payloadStorage) {
       references = new PageReference[initialCapacity];
       diskOffsets = new long[initialCapacity];
+      hashes = new long[initialCapacity];
+      carriesHash = new boolean[initialCapacity];
       localityGroups = new long[initialCapacity];
       writeOrder = new int[initialCapacity];
       this.payloadStorage = payloadStorage;
@@ -863,7 +871,8 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       return page.stagedView(readOnlyPayloadStorage, payloadOffset);
     }
 
-    private void addReserved(final PageReference reference, final int payloadLength, final long localityGroup) {
+    private void addReserved(final PageReference reference, final int payloadLength, final long localityGroup,
+        final boolean withHash) {
       if (size >= references.length) {
         throw new IllegalStateException("Immutable side-page batch slot was not reserved before publication");
       }
@@ -874,6 +883,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       writeOrder[size] = size;
       references[size] = reference;
       diskOffsets[size] = Constants.NULL_ID_LONG;
+      carriesHash[size] = withHash;
       size++;
       payloadBytes += payloadLength;
     }
@@ -889,10 +899,14 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       final int newCapacity = Math.min(MAX_STAGED_SIDE_PAGE_COUNT, Math.max(required, doubled));
       final PageReference[] grownReferences = Arrays.copyOf(references, newCapacity);
       final long[] grownOffsets = Arrays.copyOf(diskOffsets, newCapacity);
+      final long[] grownHashes = Arrays.copyOf(hashes, newCapacity);
+      final boolean[] grownCarriesHash = Arrays.copyOf(carriesHash, newCapacity);
       final long[] grownGroups = Arrays.copyOf(localityGroups, newCapacity);
       final int[] grownOrder = Arrays.copyOf(writeOrder, newCapacity);
       references = grownReferences;
       diskOffsets = grownOffsets;
+      hashes = grownHashes;
+      carriesHash = grownCarriesHash;
       localityGroups = grownGroups;
       writeOrder = grownOrder;
     }
@@ -929,10 +943,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     /** Publish a batch only after every frozen queue has passed validation. */
     private void publishCompletedWrites() {
       for (int i = 0; i < size; i++) {
-        // HOT side-map wire records persist only the offset. Payload integrity is the owning
-        // descriptor's XXH3, so retaining another checksum on every pinned reference would
-        // recreate transaction-long metadata for no read-side benefit.
-        references[i].completePendingPageWrite(diskOffsets[i]);
+        // HOT side-map wire records persist only the offset: the owning descriptor holds the checksum of
+        // the payload. A record page stores the checksum of each of its overflow pages (FMT-249).
+        references[i].completePendingPageWrite(diskOffsets[i], hashes[i], carriesHash[i]);
       }
       clear(false);
     }
@@ -2098,16 +2111,20 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
 
   @Override
   public boolean stageUncommittedOverflowPage(final PageReference reference) {
-    return stageUncommittedOverflowPage(reference, 0L, false);
+    return stageUncommittedOverflowPage(reference, 0L, false, false);
   }
 
   @Override
   public boolean stageUncommittedOverflowPage(final PageReference reference, final long localityGroup) {
-    return stageUncommittedOverflowPage(reference, localityGroup, true);
+    return stageUncommittedOverflowPage(reference, localityGroup, true, false);
   }
 
+  /**
+   * @param withHash whether the page that holds the reference stores the checksum of the overflow
+   *        page
+   */
   private boolean stageUncommittedOverflowPage(final PageReference reference, final long localityGroup,
-      final boolean retainAcrossEpochs) {
+      final boolean retainAcrossEpochs, final boolean withHash) {
     if (isClosed) {
       throw new IllegalStateException("The storage engine writer is already closed");
     }
@@ -2175,7 +2192,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     batch.ensureCapacity(batch.size + 1);
     final OverflowPage nativePage = batch.copyToNative(overflowPage);
     reference.replaceAndBindPendingPageWrite(overflowPage, nativePage);
-    batch.addReserved(reference, payloadLength, localityGroup);
+    batch.addReserved(reference, payloadLength, localityGroup, withHash);
     if (HFT_TELEMETRY_ENABLED) {
       hftStagedSidePages++;
       hftStagedSideBytes += payloadLength;
@@ -3655,6 +3672,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       } else {
         writeUncommittedPage(config, shadowRef, overflowPage, bgBuffer);
       }
+      sidePages.hashes[i] = sidePages.carriesHash[i]
+          ? shadowRef.getHashAsLong()
+          : 0L;
       sidePages.diskOffsets[i] = shadowRef.getKey();
       if ((at & 63) == 63) {
         markAsyncFlushProgress();
@@ -6597,7 +6617,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
         // the live log by now, so a throw here would poison the transaction for a carrier that can
         // still take the resident route: count it and move on.
         BulkAdoptionDiagnostics.carrierRefused();
-      } else if (stageUncommittedOverflowPage(reference)) {
+      } else if (stageUncommittedOverflowPage(reference, 0L, false, true)) {
         BulkAdoptionDiagnostics.carrierStaged();
       } else {
         BulkAdoptionDiagnostics.carrierRefused();

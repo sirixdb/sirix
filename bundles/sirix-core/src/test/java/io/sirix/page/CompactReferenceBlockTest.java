@@ -102,7 +102,8 @@ final class CompactReferenceBlockTest {
 
     // Base 2, hash form 0, the special key 0 (X bit only), distance 0.
     assertImage("0100 03" + "02 00" + "04" + "00", bitmapBody(references, slots(0, 1)));
-    assertSameReferences(references, readBitmapBody(Constants.INP_REFERENCE_COUNT, bitmapBody(references, slots(0, 1))));
+    assertSameReferences(references,
+        readBitmapBody(Constants.INP_REFERENCE_COUNT, bitmapBody(references, slots(0, 1))));
   }
 
   @Test
@@ -112,7 +113,8 @@ final class CompactReferenceBlockTest {
     // No regular head key, so base 0; each child is the special key 1 followed by eight bytes.
     assertImage("0100 07" + "00 00" + "0C 0D00000000000000" + "0C F8FFFFFFFFFFFFFF" + "0C 0000000000000080",
         bitmapBody(references, slots(0, 1, 2)));
-    assertSameReferences(references, readBitmapBody(Constants.INP_REFERENCE_COUNT, bitmapBody(references, slots(0, 1, 2))));
+    assertSameReferences(references,
+        readBitmapBody(Constants.INP_REFERENCE_COUNT, bitmapBody(references, slots(0, 1, 2))));
   }
 
   @Test
@@ -125,20 +127,24 @@ final class CompactReferenceBlockTest {
     // Base 100, hash form 0; F bit; three fragments, not raw; revision 7 and (800 - 640) / 8 = 20;
     // revision step 0 and 30; revision step 2 and 30. Signed values are doubled.
     assertImage("0100 01" + "64 00" + "01" + "06" + "07 28" + "00 3C" + "04 3C", bitmapBody(List.of(child), slots(0)));
-    assertSameReferences(List.of(child), readBitmapBody(Constants.INP_REFERENCE_COUNT, bitmapBody(List.of(child), slots(0))));
+    assertSameReferences(List.of(child),
+        readBitmapBody(Constants.INP_REFERENCE_COUNT, bitmapBody(List.of(child), slots(0))));
   }
 
   @Test
   void aFragmentMayLieAboveItsHeadOrCarryALaterRevision() {
     final PageReference child = reference(80, 0L);
-    fragment(child, 3, 160);
-    fragment(child, 9, 160);
+    fragment(child, 3, 160, 0x0102030405060708L);
+    fragment(child, 9, 160, -2L);
 
     // The order is the writer's duty, so the reader takes negative steps: (80 - 160) / 8 = -10 is
-    // written as 19, the revision step 3 - 9 = -6 as 11, an unchanged key as 0.
-    assertImage("0100 01" + "0A 01" + "03 0000000000000000" + "04" + "03 13" + "0B 00",
+    // written as 19, the revision step 3 - 9 = -6 as 11, an unchanged key as 0. The child has a hash,
+    // so each fragment has one behind its key.
+    assertImage(
+        "0100 01" + "0A 01" + "03 0000000000000000" + "04" + "03 13 0102030405060708" + "0B 00 FFFFFFFFFFFFFFFE",
         bitmapBody(List.of(child), slots(0)));
-    assertSameReferences(List.of(child), readBitmapBody(Constants.INP_REFERENCE_COUNT, bitmapBody(List.of(child), slots(0))));
+    assertSameReferences(List.of(child),
+        readBitmapBody(Constants.INP_REFERENCE_COUNT, bitmapBody(List.of(child), slots(0))));
   }
 
   @Test
@@ -154,7 +160,19 @@ final class CompactReferenceBlockTest {
     // F; two fragments, raw; revision -1 as unsigned 32 bit; key 9; step -1 - MIN = 2^31 - 1; key 0.
     assertImage("0100 03" + "08 00" + "05" + "03" + "01 0800000000000000" + "01" + "05" + "FFFFFFFF0F 0900000000000000"
         + "FEFFFFFF0F 0000000000000000", bitmapBody(references, slots(0, 1)));
-    assertSameReferences(references, readBitmapBody(Constants.INP_REFERENCE_COUNT, bitmapBody(references, slots(0, 1))));
+    assertSameReferences(references,
+        readBitmapBody(Constants.INP_REFERENCE_COUNT, bitmapBody(references, slots(0, 1))));
+  }
+
+  @Test
+  void aHashOfOnlyTheHeadOrOnlyAFragmentIsNotWritten() {
+    final PageReference bareFragment = fragment(reference(800, 5L), 3, 160);
+    final PageReference bareHead = fragment(reference(800), 3, 160, 5L);
+    for (final PageReference child : List.of(bareFragment, bareHead)) {
+      final IllegalStateException refusal =
+          assertThrows(IllegalStateException.class, () -> bitmapBody(List.of(child), slots(0)));
+      assertTrue(refusal.getMessage().contains("160"), refusal.getMessage());
+    }
   }
 
   @Test
@@ -176,30 +194,28 @@ final class CompactReferenceBlockTest {
   }
 
   @Test
-  void aHotIndirectPageStoresItsChildrenAsOneBlockWithoutHashes() throws IOException {
+  void aHotIndirectPageStoresItsChildrenAsOneBlockWithTheirHashes() throws IOException {
     final PageReference left = reference(4_096, 77L);
-    fragment(left, 4, 2_048);
+    fragment(left, 4, 2_048, 78L);
     final PageReference right = reference(1_024);
     final byte[] image = pageImage(HOTIndirectPage.createBiNode(11L, 5, 3, left, right));
 
-    // The block: base 512, hash form 0 although the left child has a checksum in memory; distance 0
-    // with one fragment (revision 4, 256 frames back); distance 3072 (0xC00, as a varint 80 18).
-    final byte[] expected = hex("8004 00" + "01 02 04 8004" + "8018");
-    assertArrayEquals(expected, block(Arrays.asList(left, right), false));
+    // The block: base 512, hash form 1; distance 0 with a hash (77) and one fragment (revision 4, 256
+    // frames back, hash 78); distance 3072 (0xC00, as a varint 80 18) without a hash.
+    final byte[] expected = hex("8004 01" + "03 000000000000004D" + "02 04 8004 000000000000004E" + "8018");
+    assertArrayEquals(expected, block(Arrays.asList(left, right)));
     assertArrayEquals(expected, Arrays.copyOfRange(image, image.length - expected.length, image.length),
         "a HOT indirect page ends with its reference block: " + HEX.formatHex(image));
 
     // Nothing in front of the block depends on the references.
     final byte[] other = pageImage(HOTIndirectPage.createBiNode(11L, 5, 3, reference(8), reference(16)));
-    final byte[] otherBlock = block(Arrays.asList(reference(8), reference(16)), false);
+    final byte[] otherBlock = block(Arrays.asList(reference(8), reference(16)));
     assertArrayEquals(Arrays.copyOfRange(image, 0, image.length - expected.length),
         Arrays.copyOfRange(other, 0, other.length - otherBlock.length));
 
     final HOTIndirectPage read = (HOTIndirectPage) new PagePersister().deserializePage(CONFIGURATION,
         Bytes.wrapForRead(image), SerializationType.DATA);
-    assertEquals(4_096, read.getChildReference(0).getKey());
-    assertTrue(!read.getChildReference(0).hasHash(), "a HOT child reference stores no hash");
-    assertEquals(left.getPageFragments(), read.getChildReference(0).getPageFragments());
+    assertSameReference(left, read.getChildReference(0), "left child");
     assertSameReference(right, read.getChildReference(1), "right child");
   }
 
@@ -228,7 +244,7 @@ final class CompactReferenceBlockTest {
       final String label = "round " + round;
 
       final byte[] bitmap = bitmapBody(references, slots);
-      assertArrayEquals(concat(bitSet(slots), block(asNullable(references), true)), bitmap, label);
+      assertArrayEquals(concat(bitSet(slots), block(asNullable(references))), bitmap, label);
       assertSameReferences(references, readBitmapBody(Constants.INP_REFERENCE_COUNT, bitmap));
 
       final byte[] fullImage = fullBody(full);
@@ -249,7 +265,7 @@ final class CompactReferenceBlockTest {
           offsets.add((short) (index * 3));
         }
         final byte[] fourSlot = fourSlotBody(references, offsets);
-        final byte[] expected = concat(new byte[] {(byte) count}, block(asNullable(references), true));
+        final byte[] expected = concat(new byte[] {(byte) count}, block(asNullable(references)));
         assertArrayEquals(expected, Arrays.copyOfRange(fourSlot, 0, expected.length), label);
         assertEquals(expected.length + 2 * count, fourSlot.length, label);
         final DeserializedReferencesPage4Tuple read =
@@ -268,7 +284,7 @@ final class CompactReferenceBlockTest {
     final byte[] image = pageImage(page);
 
     final byte[] expected = hex("64 00" + "00" + "04");
-    assertArrayEquals(expected, block(Arrays.asList(left, null), false));
+    assertArrayEquals(expected, block(Arrays.asList(left, null)));
     assertArrayEquals(expected, Arrays.copyOfRange(image, image.length - expected.length, image.length),
         HEX.formatHex(image));
 
@@ -279,7 +295,7 @@ final class CompactReferenceBlockTest {
     assertTrue(read.getChildReference(1).getPageFragments().isEmpty());
   }
 
-  /** I1 for a HOT indirect page, whose block carries no hash. */
+  /** I1 for a HOT indirect page. */
   @Test
   void everyHotIndirectPageWritesWhatTheTableSaysAndReadsItBack() throws IOException {
     final Random random = new Random(0x13950);
@@ -288,7 +304,7 @@ final class CompactReferenceBlockTest {
       final PageReference left = randomReference(random, near, round % 5 == 0);
       final PageReference right = randomReference(random, near, round % 5 == 0);
       final byte[] image = pageImage(HOTIndirectPage.createBiNode(round, 5, 3, left, right));
-      final byte[] expected = block(Arrays.asList(left, right), false);
+      final byte[] expected = block(Arrays.asList(left, right));
       assertArrayEquals(expected, Arrays.copyOfRange(image, image.length - expected.length, image.length),
           "round " + round);
 
@@ -298,9 +314,7 @@ final class CompactReferenceBlockTest {
         final PageReference written = child == 0
             ? left
             : right;
-        assertEquals(written.getKey(), read.getChildReference(child).getKey(), "round " + round);
-        assertEquals(written.getPageFragments(), read.getChildReference(child).getPageFragments(), "round " + round);
-        assertTrue(!read.getChildReference(child).hasHash(), "round " + round);
+        assertSameReference(written, read.getChildReference(child), "round " + round);
       }
     }
   }
@@ -336,7 +350,11 @@ final class CompactReferenceBlockTest {
           : Math.max(0, (ReferenceBlockImages.isRegular(key)
               ? key
               : near) - 8L * random.nextInt(1, 5_000));
-      fragment(reference, revision, key);
+      if (reference.hasHash()) {
+        fragment(reference, revision, key, random.nextLong());
+      } else {
+        fragment(reference, revision, key);
+      }
     }
     return reference;
   }
@@ -381,6 +399,8 @@ final class CompactReferenceBlockTest {
     for (int index = 0; index < fragments.size(); index++) {
       assertEquals(fragments.get(index).revision(), actual.getPageFragments().get(index).revision(), label);
       assertEquals(fragments.get(index).key(), actual.getPageFragments().get(index).key(), label);
+      assertEquals(fragments.get(index).hasHash(), actual.getPageFragments().get(index).hasHash(), label);
+      assertEquals(fragments.get(index).hash(), actual.getPageFragments().get(index).hash(), label);
     }
   }
 

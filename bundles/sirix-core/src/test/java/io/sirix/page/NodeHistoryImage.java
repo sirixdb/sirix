@@ -66,7 +66,10 @@ final class NodeHistoryImage {
   long[] commonNumbers = {};
   long overflowCount;
   int[] overflowSlots = {};
+  int overflowForm;
   long[] overflowKeys = {};
+  /** With form 1 the checksum of every overflow page. */
+  long[] overflowHashes = {};
 
   /** The 1-based number of the varint to write with one needless byte, or 0. */
   int paddedVarint;
@@ -380,11 +383,15 @@ final class NodeHistoryImage {
     }
     if ((flags & FLAG_OVERFLOW) != 0) {
       varint(out, overflowCount);
+      out.write(overflowForm);
       for (final int slot : overflowSlots) {
         littleEndian(out, slot, 2);
       }
       for (final long key : overflowKeys) {
         littleEndian(out, key, 8);
+      }
+      for (final long hash : overflowHashes) {
+        littleEndian(out, Long.reverseBytes(hash), 8);
       }
     }
     return out.toByteArray();

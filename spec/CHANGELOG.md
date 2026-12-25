@@ -2,6 +2,8 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [FMT-249](FMT-disk-format.md#fmt-249--which-references-carry-a-checksum) and amend FMT-228 to FMT-230: the
+  children of HOT nodes, older fragments and overflow pages have a checksum in the reference that names them.
 - Add [FMT-248](FMT-disk-format.md#fmt-248--a-page-that-cannot-be-read): a read that needs an unreadable page fails.
   It does not answer that the record does not exist, and it ends.
 - Amend [FMT-305](FMT-disk-format.md#fmt-305--hot-routable-key-bound). An extraction position of a HOT node counts

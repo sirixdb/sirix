@@ -772,9 +772,16 @@ final class NodeHistoryFrame {
     if (count == 0) {
       throw new SirixIOException(damage(pageKey, "its flags announce overflow pages, it has none"));
     }
-    requireRemaining(source, pageKey, count * (Short.BYTES + Long.BYTES));
+    requireRemaining(source, pageKey, 1);
+    final int form = source.readByte() & 0xFF;
+    if (form != SerializationType.HASH_FORM_NONE && form != SerializationType.HASH_FORM_XXH3_64) {
+      throw new SirixIOException(damage(pageKey, "the hash form of its overflow pages is "
+          + FormatReservations.refusedHashFormMessage(form, form + ", which is unknown")));
+    }
+    requireRemaining(source, pageKey, count * (Short.BYTES + Long.BYTES + OverflowReferences.hashBytes(form)));
     final long slotsAt = source.position();
     final long keysAt = slotsAt + (long) count * Short.BYTES;
+    final long hashesAt = keysAt + (long) count * Long.BYTES;
     int previous = -1;
     for (int i = 0; i < count; i++) {
       source.position(slotsAt + (long) i * Short.BYTES);
@@ -784,8 +791,12 @@ final class NodeHistoryFrame {
       }
       previous = slot;
       source.position(keysAt + (long) i * Long.BYTES);
-      references.put((pageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slot,
-          new PageReference().setKey(source.readLong()));
+      final PageReference reference = new PageReference().setKey(source.readLong());
+      if (form != SerializationType.HASH_FORM_NONE) {
+        source.position(hashesAt + (long) i * Long.BYTES);
+        OverflowReferences.readHash(source, form, reference);
+      }
+      references.put((pageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slot, reference);
     }
   }
 

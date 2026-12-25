@@ -116,10 +116,10 @@ public enum SerializationType {
       if (!present) {
         return;
       }
-      ReferenceBlock.writeHeader(out, summary, true);
+      ReferenceBlock.writeHeader(out, summary);
       for (final PageReference pageReference : pageReferences) {
         if (pageReference != null) {
-          ReferenceBlock.writeReference(out, summary, pageReference, true);
+          ReferenceBlock.writeReference(out, summary, pageReference);
         }
       }
     }
@@ -137,7 +137,7 @@ public enum SerializationType {
         return references;
       }
       final long base = ReferenceBlock.readBase(in);
-      final int form = ReferenceBlock.readHashForm(in, true);
+      final int form = ReferenceBlock.readHashForm(in);
       int seen = 0;
       for (; slot >= 0; slot = bitSet.nextSetBit(slot + 1)) {
         final PageReference pageReference = new PageReference();
@@ -174,9 +174,9 @@ public enum SerializationType {
     for (int index = 0; index < size; index++) {
       summary = ReferenceBlock.summarize(summary, pageReferences.get(index));
     }
-    ReferenceBlock.writeHeader(out, summary, true);
+    ReferenceBlock.writeHeader(out, summary);
     for (int index = 0; index < size; index++) {
-      ReferenceBlock.writeReference(out, summary, pageReferences.get(index), true);
+      ReferenceBlock.writeReference(out, summary, pageReferences.get(index));
     }
   }
 
@@ -186,7 +186,7 @@ public enum SerializationType {
       return;
     }
     final long base = ReferenceBlock.readBase(in);
-    final int form = ReferenceBlock.readHashForm(in, true);
+    final int form = ReferenceBlock.readHashForm(in);
     int seen = 0;
     for (int index = 0; index < count; index++) {
       final PageReference reference = new PageReference();

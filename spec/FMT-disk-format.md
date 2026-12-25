@@ -7,7 +7,7 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-Persistent file identity, geometry, page framing, strict readers, feature negotiation, salts, golden pins, the single-format baseline with its export/import path, the descendant-count field of container records (FMT-501), the reference counts of paths and names (FMT-502), the entries of removed names (FMT-503), the slots of temporal aggregates (FMT-601 to FMT-605), the identity of the update-diff sidecar cache (FMT-218), the one number type tag table of every number payload (FMT-219), the reservations made before the freeze, a codec ID for Zstandard (FMT-220), an indirect-page flag for a later reference form (FMT-221), and a store feature bit and three page-extension tags for access-group encryption (FMT-222, FMT-223), the retired identifiers (FMT-224), the identifiers, feature bits and extension tags reserved for erasure, retention and ledger hashes (FMT-225), the reserved header fields (FMT-226), the head of a record page (FMT-245), the check of stored lengths (FMT-246), the last revision number (FMT-247), the answer of a read that meets an unreadable page (FMT-248), the compatibility rules after 1.0 (FMT-403), the rule that every persisted structure has one form (FMT-404), and format-relevant HOT decisions, including the runtime safety of HOT writes against page-cache eviction (FMT-304), which persists no bytes of its own but protects the HOT format decisions kept here. Commit ordering belongs to TXN; persisted JSON settings belong to CONF. Full index algorithms remain P1.
+Persistent file identity, geometry, page framing, strict readers, feature negotiation, salts, golden pins, the single-format baseline with its export/import path, the descendant-count field of container records (FMT-501), the reference counts of paths and names (FMT-502), the entries of removed names (FMT-503), the slots of temporal aggregates (FMT-601 to FMT-605), the identity of the update-diff sidecar cache (FMT-218), the one number type tag table of every number payload (FMT-219), the reservations made before the freeze, a codec ID for Zstandard (FMT-220), an indirect-page flag for a later reference form (FMT-221), and a store feature bit and three page-extension tags for access-group encryption (FMT-222, FMT-223), the retired identifiers (FMT-224), the identifiers, feature bits and extension tags reserved for erasure, retention and ledger hashes (FMT-225), the reserved header fields (FMT-226), the head of a record page (FMT-245), the check of stored lengths (FMT-246), the last revision number (FMT-247), the answer of a read that meets an unreadable page (FMT-248), the references that carry a checksum (FMT-249), the compatibility rules after 1.0 (FMT-403), the rule that every persisted structure has one form (FMT-404), and format-relevant HOT decisions, including the runtime safety of HOT writes against page-cache eviction (FMT-304), which persists no bytes of its own but protects the HOT format decisions kept here. Commit ordering belongs to TXN; persisted JSON settings belong to CONF. Full index algorithms remain P1.
 
 ## Requirements
 
@@ -148,7 +148,7 @@ Persisted page images MUST use the registered page-kind byte followed by binary 
 - **Evidence class:** code+test (focused execution of the mapped checksum suites; mapped tests not yet passed in a default CI lane for this baseline)
 - **Gap/note:** The admission, selection, lifetime and corruption assertions run without a native library. The installed-library assertions, and with them the foreign call itself, are conditional: they are skipped unless a supported host provides libxxhash, so no default lane has executed them for this baseline. Frame-corruption conformance remains planned.
 
-Each ordinary data-page frame MUST begin with a four-byte length prefix followed by the stored page image. Readers MUST reject invalid lengths, truncated frames and enabled checksum mismatches before exposing decoded content. Page checksums MUST protect the stored representation used by the writer, independently of optional node/Merkle hashing. XXH3 checksums and page salts MUST NOT be presented as cryptographic authentication.
+Each ordinary data-page frame MUST begin with a four-byte length prefix followed by the stored page image. Readers MUST reject invalid lengths, truncated frames and enabled checksum mismatches before exposing decoded content. Page checksums MUST protect the stored representation used by the writer (which references carry one: FMT-249), independently of optional node/Merkle hashing. XXH3 checksums and page salts MUST NOT be presented as cryptographic authentication.
 
 Readers MAY verify nonempty, direct, non-mapped FileChannel buffers
 with the system's unseeded XXH3_64bits function on 64-bit Linux. The
@@ -945,7 +945,7 @@ feature bit the core knows or reserves lies in bits 24 to 31. Pin the positions.
 - **Code:** [ReferenceBlock.java](../bundles/sirix-core/src/main/java/io/sirix/page/ReferenceBlock.java):`summarize`, `writeHeader`, `writeReference`, `readBase`, `readHashForm`, `readReference`, `finish`; [SerializationType.java](../bundles/sirix-core/src/main/java/io/sirix/page/SerializationType.java):`DATA`; [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`HOT_INDIRECT_PAGE`
 - **Verified by:** [CompactReferenceBlockTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/CompactReferenceBlockTest.java) (hand-written images of each body and field; the writer against [ReferenceBlockImages.java](../bundles/sirix-core/src/test/java/io/sirix/page/ReferenceBlockImages.java), a second encoder written from the table, for generated pages: I1); [ReferenceBlockWriteAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ReferenceBlockWriteAllocationBudgetTest.java) (writing a block allocates nothing); [ParentPageBytesBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ParentPageBytesBudgetTest.java) (the block of every stored parent page); the frozen store and page images of the format fixtures. **Planned:** a pin of one image per body in GoldenFormatTest.
 - **Evidence class:** code+test (local execution)
-- **Gap/note:** Proposed for issue 1395 and not decided: a paired cold and warm timing against the fixed-width form decides whether this form or the earlier one is frozen ([plan](../docs/COMPACT_REFERENCE_BLOCK.md#timing-plan)). Before this requirement a stored reference took 18 bytes plus 12 bytes for each older fragment (10 plus 12 without a hash; a HOT child 9 plus 12), every child of a page at full width, and each of the three delegate bodies and the HOT indirect page wrote that form with its own loop. A HOT child reference stored no hash before and stores none now. The in-memory reference (key, hash, fragment list) is unchanged, so no reader of a decoded page changes.
+- **Gap/note:** Proposed for issue 1395 and not decided: a paired cold and warm timing against the fixed-width form decides whether this form or the earlier one is frozen ([plan](../docs/COMPACT_REFERENCE_BLOCK.md#timing-plan)). Before this requirement a stored reference took 18 bytes plus 12 bytes for each older fragment (10 plus 12 without a hash; a HOT child 9 plus 12), every child of a page at full width, and each of the three delegate bodies and the HOT indirect page wrote that form with its own loop. The checksums of HOT children and of older fragments came with FMT-249.
 
 A *reference block* stores the child references of one page. For each child it holds the key of
 the child's newest page image (the *head key*), the checksum of that image if the reference
@@ -975,18 +975,21 @@ number of bytes. `svarint` is a signed integer *v* written as the `uvarint` of
 | per child, in slot order | | | |
 | `a` | uvarint | always | bit 0 `F`: older fragments follow; bit 1 `H`: a hash follows; bit 2 `X`: special key. `X` = 0: the head key is base minus `a` with its low three bits cleared. `X` = 1: `a >> 3` is 0 for a reference without a key (key −15) or 1 for a raw key |
 | `key` | i64 little-endian | raw key | the head key |
-| `hash` | 8 bytes | `H` | the XXH3-64 checksum, most significant byte first |
+| `hash` | 8 bytes | `H` | the XXH3-64 checksum of the head, most significant byte first |
 | `nf` | uvarint | `F` | `count << 1 \| R`; count is 1 to 255; `R` = 1: the fragment keys are raw |
 | `rev` | uvarint | `F` | revision of the first fragment, as an unsigned 32-bit number |
 | `fkey` | svarint, or i64 little-endian if `R` | `F` | first fragment: (head key − fragment key) / 8, or the raw key |
+| `fhash` | 8 bytes | `F` and `H` | the XXH3-64 checksum of that fragment, most significant byte first |
 | then count − 1 times | | | |
 | `drev` | svarint | | revision of the previous fragment minus this fragment's revision |
 | `fkey` | svarint, or i64 little-endian if `R` | | (previous fragment key − this fragment key) / 8, or the raw key |
+| `fhash` | 8 bytes | `H` | the checksum of that fragment |
 
 A writer MUST choose the base as defined. It MUST write a regular head key as a difference to
 the base, a reference without a key in the one-byte form, and every other head key raw. It MUST
 set `H` exactly for the references that carry a hash and `form` to 1 exactly when at least one
-child has `H`; the writer of a HOT indirect page MUST write `form` 0 and no hash. It MUST set `F`
+child has `H`. It MUST refuse a reference of which only the head or only some fragments carry a
+hash. It MUST set `F`
 exactly for the references with at least one older fragment, and `R` to 0 exactly when the head
 key and every fragment key of that reference are regular. It MUST refuse to write a reference
 with more than 255 older fragments. A child that a HOT indirect page holds as absent is written as
@@ -1023,7 +1026,7 @@ page:
   whose value does not fit its field (`b` above 2^60 − 1, `nf` above 511, `rev` above 2^32 − 1, a
   revision outside the signed 32-bit range);
 - a `form` other than 0 and 1, naming the reservation for 2 (FMT-225); `form` 1 with no child
-  that has `H`; `H` in a block with `form` 0; `form` 1 in a HOT indirect page;
+  that has `H`; `H` in a block with `form` 0;
 - a difference in `a` that is larger than the base; a base that is not the largest regular head
   key of the block, which includes a base other than 0 in a block without a regular head key;
 - `X` = 1 with `a >> 3` above 1; a raw head key that is regular or is −15;
@@ -1050,13 +1053,14 @@ decodes to a page whose image is exactly the changed bytes.
 - **Code:** [ReferenceBlock.java](../bundles/sirix-core/src/main/java/io/sirix/page/ReferenceBlock.java); [SerializationType.java](../bundles/sirix-core/src/main/java/io/sirix/page/SerializationType.java):`DATA`
 - **Verified by:** [ParentPageBytesBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ParentPageBytesBudgetTest.java) (every stored indirect page and HOT indirect page of twelve commit series against the block of its children, the bound and the fixed-width form: I6)
 - **Evidence class:** code+test (local execution)
-- **Gap/note:** A work budget in bytes (CONV-301). The fixed-width form cost 18 + 12·c bytes per child with c older fragments. What stays is the shape: a parent is still written whole when one child changes, so the bytes of a commit follow the number of children of the parents it touches ([counts](../docs/COMPACT_REFERENCE_BLOCK.md#counted-bytes)).
+- **Gap/note:** A work budget in bytes (CONV-301). The fixed-width form that was replaced cost 18 + 12·c bytes per child with c older fragments and stored no checksum for them. What stays is the shape: a parent is still written whole when one child changes, so the bytes of a commit follow the number of children of the parents it touches ([counts](../docs/COMPACT_REFERENCE_BLOCK.md#counted-bytes)).
 
 The size of a stored reference block MUST depend on nothing but the head keys, hashes and
 fragments of its children. For a block whose keys are all regular and below 2^35 (a data file
 below 32 GiB) it MUST NOT exceed 6 bytes plus, per child, 13 bytes with a hash or 5 without, plus
-1 + 10·c bytes for c older fragments (c at most 63), and it MUST NOT exceed what the fixed-width form took: 18 + 12·c bytes per child with a hash,
-10 + 12·c without, 9 + 12·c for a HOT child. A commit MUST write an indirect page at most once, however
+1 + 10·c bytes for c older fragments (c at most 63), or 1 + 18·c with a hash. It MUST NOT exceed
+what a fixed-width form of the same fields takes: 18 + 20·c bytes per child with a hash and
+10 + 12·c without. A commit MUST write an indirect page at most once, however
 many records below it changed.
 
 **Acceptance criteria.** For series of commits on a tree with about three leaf pages and on a tree
@@ -1706,7 +1710,7 @@ fields below in this order and ends after the last one.
 | starts | R up to 128 runs, else 128 | with at most 128 runs one byte each: the first slot of the run, modulo 256, in ascending slot order. With more a map of the 1,024 slots, in which bit s modulo 8 of byte s / 8 is set when a run starts at slot s |
 | long ends | lane, L+1 values, width bits(B) | only with flag `0x02`: value 0 is 0, value i the number of bytes of the long lists 1 to i |
 | long bytes | B | only with flag `0x02`: each long list as a *packed history* |
-| overflow count, slots, keys | varint, 2 each, 8 each | only with flag `0x04`: how many slots have an overflow page, 1 to 1,024; the slots in ascending order; the keys of their overflow pages in the same order. Such a slot has no entry in the runs |
+| overflow count, hash form, slots, keys, hashes | varint, byte, 2 each, 8 each, 8 each | only with flag `0x04`: how many slots have an overflow page, 1 to 1,024; the hash form of FMT-249; the slots in ascending order; the keys of their overflow pages in the same order; with hash form 1 their checksums in the same order. Such a slot has no entry in the runs |
 
 *Packed history.* The bytes of one long list: a varint n, the number of its revisions, a varint for the
 first revision, and then blocks for the gaps in front of the further revisions, each gap a revision
@@ -2017,6 +2021,39 @@ transaction stays usable for pages it can read.
 of an index, one that no reader accepts. Require the error from a move to the node, from the read of its
 record, from both slot lookups, from a walk of the index and from the opening of a path summary whose record
 is in such a page, and that the reader still reads another node.
+
+### FMT-249 — Which references carry a checksum
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [ReferenceBlock.java](../bundles/sirix-core/src/main/java/io/sirix/page/ReferenceBlock.java):`writeFragments`, `readFragments`; [OverflowReferences.java](../bundles/sirix-core/src/main/java/io/sirix/page/OverflowReferences.java); [PageReference.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageReference.java):`setToFragment`; [VersioningType.java](../bundles/sirix-core/src/main/java/io/sirix/settings/VersioningType.java)
+- **Verified by:** [PageChecksumConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/PageChecksumConformanceTest.java); [CompactReferenceBlockTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/CompactReferenceBlockTest.java); [CompactReferenceBlockStrictTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/CompactReferenceBlockStrictTest.java); [NodeHistoryPageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryPageConformanceTest.java); [OverflowSlotSidecarWireTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/OverflowSlotSidecarWireTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** Written on 2026-12-25 for finding M1 of the [format audit](../docs/FORMAT_FREEZE_AUDIT.md#1-must-be-changed-before-the-freeze). The maintainer decides after a paired timing whether it stays; the commits of this requirement can be removed alone. Not covered: the segment references of a projection, whose descriptors hold a checksum of their own, and a resource that is opened with `verifyChecksumsOnRead` off.
+
+Every stored reference to a page of the same data file MUST carry the checksum of that page's stored
+image: the head and every older fragment of a child in a reference block, HOT children included
+(FMT-228), and every overflow page that a record page or a node-history page names. A reader that has
+verification enabled MUST compare it before a byte of that image is decoded, and a mismatch MUST be
+reported as corruption (FMT-202, FMT-248).
+
+A record page with at least one overflow reference stores one byte behind their count: the *hash form*,
+0 = no reference has a hash, 1 = XXH3-64. With form 1 the eight bytes of the hash, most significant
+byte first, follow each key. A node-history page stores the same byte behind its overflow count and the
+hashes behind the keys (FMT-241). A reader MUST refuse every other form and name the reservation for 2
+(FMT-225). A page without overflow references has none of these bytes. A writer MUST NOT store a page of
+which only some overflow references have a hash.
+
+A copy of a reference, and an older fragment that takes the place of the head in memory, MUST take the
+checksum along with the key.
+
+**Acceptance criteria.** Write a resource with a HOT index, record pages of several fragments and an
+overflow page, in several revisions. For every page frame of the data file change one byte of its image,
+open the store with empty caches and read everything the newest revision holds: the answer is the one of
+the undamaged store or the read fails with a corruption error. Require that error for a leaf of the
+index, for an older fragment of a record page, for an older fragment of an index leaf and for an overflow
+page. Pin the bytes of a reference with a hash in every body.
 
 ### FMT-301 — HOT fanout legality
 
@@ -2910,6 +2947,7 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-246 | [MetadataPageLengthsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/MetadataPageLengthsConformanceTest.java) | partial |
 | FMT-247 | [LastRevisionNumberConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/LastRevisionNumberConformanceTest.java) | partial |
 | FMT-248 | [UnreadablePageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/UnreadablePageConformanceTest.java) | partial |
+| FMT-249 | [PageChecksumConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/PageChecksumConformanceTest.java); [CompactReferenceBlockTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/CompactReferenceBlockTest.java); [CompactReferenceBlockStrictTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/CompactReferenceBlockStrictTest.java); [NodeHistoryPageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryPageConformanceTest.java); [OverflowSlotSidecarWireTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/OverflowSlotSidecarWireTest.java) | partial |
 | FMT-301 | [HOTInvariantValidator.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidator.java); [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java) **Planned:** HOTFanoutConformance: inject one-child nodes at every production constructor/decoder/publish boundary; delete down to one child, cold reopen, then scan and point lookup. | designed |
 | FMT-302 | [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java); [HOTStructuralPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralPropertyTest.java) **Planned:** HOTHeightBoundConformance: independent encoded-key discriminative-position oracle; empty/leaf-only/one-indirect conventions; ascending, descending, shuffled, long common-prefix and variable-length/prefix keys; valid boundaries and malformed repeated/decreasing/undefined/out-of-range leading positions; assert h <= D and D <= 8*L after mutation and cold reopen, across node types; compare lookup/scan with an ordered-map oracle. | designed |
 | FMT-303 | [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`indexTypeIdsArePinned` | partial |

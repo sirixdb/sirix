@@ -112,8 +112,8 @@ final class ParentPageBytesCountTest {
         continue;
       }
       final List<@Nullable PageReference> children = new ArrayList<>(ParentPageStores.children(configuration, page));
-      final long compactBlock = ReferenceBlockImages.block(children, !hot).length;
-      final long fixedWidthBlock = ReferenceBlockImages.fixedWidthBytes(children, !hot);
+      final long compactBlock = ReferenceBlockImages.block(children).length;
+      final long fixedWidthBlock = ReferenceBlockImages.fixedWidthBytes(children);
       final long asCompact = storedFixed
           ? page.image().length - fixedWidthBlock + compactBlock
           : page.image().length;

@@ -692,8 +692,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         if (KeyValueLeafPage.DEBUG_MEMORY_LEAKS && page instanceof KeyValueLeafPage kvl) {
           LOGGER.error(
               "getValue miss: nodeKey={} offset={} on page {} (type={}, pageRev={}, trxRev={}, closed={}, orphaned={}, guards={}, slotPopulated={}, slottedPageNull={})",
-              nodeKey, offset, kvl.getPageKey(), kvl.getIndexType(), kvl.getRevision(), revisionNumber,
-              kvl.isClosed(), kvl.isOrphaned(), kvl.getGuardCount(),
+              nodeKey, offset, kvl.getPageKey(), kvl.getIndexType(), kvl.getRevision(), revisionNumber, kvl.isClosed(),
+              kvl.isOrphaned(), kvl.getGuardCount(),
               kvl.getSlottedPage() != null && PageLayout.isSlotPopulated(kvl.getSlottedPage(), offset),
               kvl.getSlottedPage() == null);
         }
@@ -2501,8 +2501,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     // the bytes in the page cache instead of each waiting its own device round trip.
     final PageReference[] fragmentRefs = new PageReference[count - 1];
     for (int i = 1; i < count; i++) {
-      fragmentRefs[i - 1] =
-          new PageReference().setKey(fragmentKeys.get(i - 1).key()).setDatabaseId(databaseId).setResourceId(resourceId);
+      fragmentRefs[i - 1] = new PageReference().setToFragment(fragmentKeys.get(i - 1))
+                                               .setDatabaseId(databaseId)
+                                               .setResourceId(resourceId);
     }
     hintDurableReferences(fragmentRefs, count - 1);
     try {
@@ -3004,7 +3005,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     checkArgument(pageReference.getKey() != Constants.NULL_ID_LONG, "Page reference must have a durable key");
     final List<KeyValuePage<DataRecord>> pages = new ArrayList<>(1 + pageReference.getPageFragments().size());
     try {
-      final KeyValueLeafPage latestPage = readOwnedRecordPage(pageReference, true);
+      final KeyValueLeafPage latestPage = readOwnedRecordPage(pageReference);
       pages.add(latestPage);
       if (resourceConfig.versioningType != VersioningType.FULL && latestPage.size() != Constants.NDP_NODE_COUNT) {
         readOwnedFragmentChain(pageReference.getPageFragments(), pages);
@@ -3063,12 +3064,12 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     final PageReference[] references = new PageReference[count];
     for (int i = 0; i < count; i++) {
       references[i] =
-          new PageReference().setKey(fragments.get(i).key()).setDatabaseId(databaseId).setResourceId(resourceId);
+          new PageReference().setToFragment(fragments.get(i)).setDatabaseId(databaseId).setResourceId(resourceId);
     }
     hintDurableReferences(references, count);
     if (documentPagesUseTheTrieLane()) {
       for (int i = 0; i < count; i++) {
-        pages.add(readOwnedRecordPage(references[i], false));
+        pages.add(readOwnedRecordPage(references[i]));
       }
       return;
     }
@@ -3089,7 +3090,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   }
 
   KeyValueLeafPage readRecordPageForRewrite(final PageReference reference) {
-    final KeyValueLeafPage page = readOwnedRecordPage(reference, true);
+    final KeyValueLeafPage page = readOwnedRecordPage(reference);
     try {
       if (page.needsGlobalStringResolution()) {
         preserveDictionaryEncoding(page);
@@ -3119,12 +3120,10 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     page.setGlobalStringDictionaries(resolved.encodingView(header));
   }
 
-  private KeyValueLeafPage readOwnedRecordPage(final PageReference sourceReference, final boolean copyHash) {
+  private KeyValueLeafPage readOwnedRecordPage(final PageReference sourceReference) {
     final PageReference directReference =
         new PageReference().setKey(sourceReference.getKey()).setDatabaseId(databaseId).setResourceId(resourceId);
-    if (copyHash) {
-      directReference.copyHashFrom(sourceReference);
-    }
+    directReference.copyHashFrom(sourceReference);
     // Lazily whenever this resource's pages may carry dictionary ids. A converted page expanded
     // eagerly is refused outright — no reader is reachable from deserialization, so its values cannot
     // be produced — and this route is one of the three a document page arrives through. The gate is
@@ -3440,7 +3439,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
           missKeys = new PageFragmentKey[count - i];
         }
         misses[missCount] =
-            new PageReference().setKey(fragment.key()).setDatabaseId(databaseId).setResourceId(resourceId);
+            new PageReference().setToFragment(fragment).setDatabaseId(databaseId).setResourceId(resourceId);
         missKeys[missCount++] = fragment;
       }
       if (missCount > 0) {
@@ -4315,8 +4314,6 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     }
 
     // Load additional fragments from the versioning chain
-    // Note: Fragment keys don't include hashes - only the first fragment can be verified
-    // Future improvement: Store fragment hashes in PageFragmentKey for complete verification
     try {
       loadChainFragmentsGuarded(pageFragments, fragments);
     } catch (final Throwable loadFailed) {
@@ -4418,7 +4415,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         }
         missIndex[missCount] = i;
         misses[missCount++] =
-            new PageReference().setKey(fragmentKey).setDatabaseId(databaseId).setResourceId(resourceId);
+            new PageReference().setToFragment(pageFragments.get(i)).setDatabaseId(databaseId).setResourceId(resourceId);
       }
       if (missCount > 0) {
         final PageReference[] batch = missCount == misses.length
@@ -4851,7 +4848,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         // The cache probe cannot retain its key. Only a miss allocates the owned key that
         // loadPointFragment passes to disk/adoption; every cached older image reuses this probe.
         final PageReference nextReference =
-            LOOKUP_REF.get().setKey(next.key()).setDatabaseId(databaseId).setResourceId(resourceId);
+            LOOKUP_REF.get().setToFragment(next).setDatabaseId(databaseId).setResourceId(resourceId);
         fragment = probeGuardedFragment(cache, nextReference);
         if (fragment == null) {
           if (chainExtent == UNCAPTURED_EXTENT) {
@@ -4897,6 +4894,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     final PageReference ownedKey = allowIndirectHead
         ? cacheKey
         : new PageReference().setKey(cacheKey.getKey()).setDatabaseId(databaseId).setResourceId(resourceId);
+    if (!allowIndirectHead) {
+      ownedKey.copyHashFrom(readReference);
+    }
     final Page loaded = pageReader.readHOTLeafFragment(allowIndirectHead
         ? readReference
         : ownedKey, resourceConfig, committedExtent);

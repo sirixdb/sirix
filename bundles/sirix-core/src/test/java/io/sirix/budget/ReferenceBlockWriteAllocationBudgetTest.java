@@ -47,7 +47,8 @@ final class ReferenceBlockWriteAllocationBudgetTest {
         reference.setHash(0x9E3779B97F4A7C15L * (child + 1));
       }
       for (int fragment = 1; fragment <= child % 4; fragment++) {
-        reference.addPageFragment(new PageFragmentKeyImpl(40 - fragment, 4_096L * (child + 1) - 512L * fragment, 0, 0));
+        reference.addPageFragment(new PageFragmentKeyImpl(40 - fragment, 4_096L * (child + 1) - 512L * fragment, 0, 0,
+            reference.hasHash(), reference.getHashAsLong() + fragment));
       }
       slots[child * 10] = reference;
       bitmap.set(child * 10);

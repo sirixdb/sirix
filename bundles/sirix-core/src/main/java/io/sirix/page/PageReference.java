@@ -234,6 +234,19 @@ public final class PageReference {
   }
 
   /**
+   * Name {@code fragment} as the page of this reference: its key and its checksum, or none.
+   *
+   * @param fragment the fragment to name
+   * @return this instance
+   */
+  public PageReference setToFragment(final PageFragmentKey fragment) {
+    setKey(fragment.key());
+    pageHash = fragment.hash();
+    pageHashPresent = fragment.hasHash();
+    return this;
+  }
+
+  /**
    * Add a page fragment key.
    * 
    * @param key the page fragment key to add.

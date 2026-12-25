@@ -206,7 +206,7 @@ final class StructuralPageNativeWireTest {
       for (int index = 0; index < page.getNumChildren(); index++) {
         children.add(page.getChildReference(index));
       }
-      sink.write(ReferenceBlockImages.block(children, false));
+      sink.write(ReferenceBlockImages.block(children));
 
       if (page.getLayoutType() == HOTIndirectPage.LayoutType.SINGLE_MASK
           && page.getNodeType() == HOTIndirectPage.NodeType.MULTI_NODE) {
@@ -224,14 +224,14 @@ final class StructuralPageNativeWireTest {
       if (delegate instanceof ReferencesPage4 referencesPage) {
         sink.writeByte((byte) 0);
         sink.writeByte((byte) referencesPage.getReferences().size());
-        sink.write(ReferenceBlockImages.block(new ArrayList<>(referencesPage.getReferences()), true));
+        sink.write(ReferenceBlockImages.block(new ArrayList<>(referencesPage.getReferences())));
         for (int index = 0; index < referencesPage.getOffsets().size(); index++) {
           sink.writeShort(referencesPage.getOffsets().getShort(index));
         }
       } else if (delegate instanceof BitmapReferencesPage bitmapPage) {
         sink.writeByte((byte) 1);
         writeLegacyBitmap(sink, bitmapPage.getBitmap());
-        sink.write(ReferenceBlockImages.block(new ArrayList<>(bitmapPage.getReferences()), true));
+        sink.write(ReferenceBlockImages.block(new ArrayList<>(bitmapPage.getReferences())));
       } else if (delegate instanceof FullReferencesPage fullPage) {
         sink.writeByte((byte) 2);
         final List<PageReference> references = fullPage.getReferences();
@@ -248,7 +248,7 @@ final class StructuralPageNativeWireTest {
             present.add(references.get(index));
           }
         }
-        sink.write(ReferenceBlockImages.block(present, true));
+        sink.write(ReferenceBlockImages.block(present));
       } else {
         throw new AssertionError("unexpected delegate " + delegate.getClass());
       }

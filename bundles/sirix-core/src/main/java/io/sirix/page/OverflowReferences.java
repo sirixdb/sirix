@@ -1,0 +1,65 @@
+/*
+ * Copyright (c) 2026, SirixDB. All rights reserved.
+ */
+package io.sirix.page;
+
+import io.sirix.node.BytesIn;
+import io.sirix.node.BytesOut;
+import io.sirix.settings.Constants;
+
+import java.util.Collection;
+
+/**
+ * The checksums of the overflow pages a record page or a node-history page names (FMT-249): one
+ * hash form for all references of the page, and with form 1 eight bytes for each.
+ */
+final class OverflowReferences {
+
+  private OverflowReferences() {}
+
+  /** The hash form of a page with these references: XXH3-64 as soon as one of them has a checksum. */
+  static int form(final Collection<PageReference> references) {
+    for (final PageReference reference : references) {
+      if (reference.hasHash()) {
+        return SerializationType.HASH_FORM_XXH3_64;
+      }
+    }
+    return SerializationType.HASH_FORM_NONE;
+  }
+
+  /**
+   * Write the checksum of one reference of a page with {@code form}, most significant byte first.
+   *
+   * @throws IllegalStateException if only this stored page has no checksum
+   */
+  static void writeHash(final BytesOut<?> out, final int form, final PageReference reference) {
+    if (form == SerializationType.HASH_FORM_NONE) {
+      return;
+    }
+    // A page serialized ahead of its commit may name an overflow page that is not written yet. That
+    // image is never stored: the commit serializes the page again.
+    if (!reference.hasHash() && reference.getKey() != Constants.NULL_ID_LONG) {
+      throw new IllegalStateException("The overflow page at " + reference.getKey() + " has no checksum, others have");
+    }
+    out.writeLong(Long.reverseBytes(reference.getHashAsLong()));
+  }
+
+  /** Read the hash form; an unknown one is refused. */
+  static int readForm(final BytesIn<?> in) {
+    return ReferenceBlock.readHashForm(in);
+  }
+
+  /** Bytes one reference takes behind its key. */
+  static int hashBytes(final int form) {
+    return form == SerializationType.HASH_FORM_NONE
+        ? 0
+        : Long.BYTES;
+  }
+
+  /** Read the checksum of one reference into {@code reference}. */
+  static void readHash(final BytesIn<?> in, final int form, final PageReference reference) {
+    if (form != SerializationType.HASH_FORM_NONE) {
+      reference.setHash(Long.reverseBytes(in.readLong()));
+    }
+  }
+}

@@ -597,6 +597,8 @@ final class NodeHistoryEncoder {
     sink.write(encoded, 0, lanes.length);
     if (overflows > 0) {
       Utils.putVarLong(sink, overflows);
+      final int form = OverflowReferences.form(references.values());
+      sink.writeByte((byte) form);
       for (int slot = 0; slot < says.length; slot++) {
         if (says[slot] == OVERFLOW) {
           sink.writeShort((short) slot);
@@ -605,6 +607,12 @@ final class NodeHistoryEncoder {
       for (int slot = 0; slot < says.length; slot++) {
         if (says[slot] == OVERFLOW) {
           sink.writeLong(references.get((pageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slot).getKey());
+        }
+      }
+      for (int slot = 0; slot < says.length; slot++) {
+        if (says[slot] == OVERFLOW) {
+          OverflowReferences.writeHash(sink, form,
+              references.get((pageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slot));
         }
       }
     }

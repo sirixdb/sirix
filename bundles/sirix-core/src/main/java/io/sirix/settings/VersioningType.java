@@ -263,7 +263,7 @@ public enum VersioningType {
       if (isFullDumpRevision) {
         reference.setPageFragments(List.of());
       } else if (singleFragment) {
-        reference.setPageFragments(List.of(new PageFragmentKeyImpl(firstPage.getRevision(), reference.getKey(),
+        reference.setPageFragments(List.of(PageFragmentKeyImpl.ofNewest(firstPage.getRevision(), reference,
             (int) storageEngineReader.getDatabaseId(), (int) storageEngineReader.getResourceId())));
       }
 
@@ -1240,15 +1240,17 @@ public enum VersioningType {
             + chainKeys.size() + " fragment keys");
       }
       // Replay the first copy-on-write: the combine takes the newest committed fragment's key from the
-      // reference, so hand it that key for the duration and restore the owned fragment's key after.
-      final long ownedKey = reference.getKey();
-      reference.setKey(chainKeys.getFirst().key());
+      // reference, so hand it that key and checksum for the duration and restore the owned fragment's
+      // after.
+      final PageFragmentKey ownedFragment = PageFragmentKeyImpl.ofNewest(owned.getRevision(), reference,
+          reference.getDatabaseId(), reference.getResourceId());
+      reference.setToFragment(chainKeys.getFirst());
       reference.setPageFragments(new ArrayList<>(chainKeys.subList(1, chainKeys.size())));
       try {
         container = combineRecordPagesForModification(committedFragmentsTheFirstCopyOnWriteRead(chain), revToRestore,
             storageEngineReader, reference, log);
       } finally {
-        reference.setKey(ownedKey);
+        reference.setToFragment(ownedFragment);
       }
     }
     final KeyValueLeafPage ownedKvp = (KeyValueLeafPage) owned;
@@ -1851,7 +1853,7 @@ public enum VersioningType {
         // The prior on-disk fragment IS the last full dump. Its key and revision must describe that
         // same physical image; currentRevision belongs exclusively to the new head being written.
         reference.setPageFragments(
-            List.of(new PageFragmentKeyImpl(priorFragmentRevision, priorKey, databaseId, resourceId)));
+            List.of(PageFragmentKeyImpl.ofNewest(priorFragmentRevision, reference, databaseId, resourceId)));
       }
       // else: keep the existing chain (already the last-full-dump anchor); the prior on-disk fragment
       // is a cumulative delta that the writer re-emits, so do NOT advance the anchor to it.
@@ -1871,7 +1873,7 @@ public enum VersioningType {
       final ArrayList<PageFragmentKey> slidingNext =
           new ArrayList<>(Math.min(slidingExistingSize + 1, Math.max(chainCap, 0)));
       if (chainCap > 0) {
-        slidingNext.add(new PageFragmentKeyImpl(priorFragmentRevision, priorKey, databaseId, resourceId));
+        slidingNext.add(PageFragmentKeyImpl.ofNewest(priorFragmentRevision, reference, databaseId, resourceId));
         for (int i = 0; i < slidingExistingSize && slidingNext.size() < chainCap; i++) {
           slidingNext.add(existing.get(i));
         }
@@ -1890,7 +1892,7 @@ public enum VersioningType {
 
     final int existingSize = existing.size();
     final ArrayList<PageFragmentKey> next = new ArrayList<>(existingSize + 1);
-    next.add(new PageFragmentKeyImpl(priorFragmentRevision, priorKey, databaseId, resourceId));
+    next.add(PageFragmentKeyImpl.ofNewest(priorFragmentRevision, reference, databaseId, resourceId));
     for (int i = 0; i < existingSize && next.size() < chainCap; i++) {
       next.add(existing.get(i));
     }
@@ -1916,7 +1918,7 @@ public enum VersioningType {
     final List<PageFragmentKey> listed = reference.getPageFragments();
     final int size = Math.min(room, listed.size() + 1);
     final List<PageFragmentKey> fragments = new ArrayList<>(size);
-    fragments.add(new PageFragmentKeyImpl(newest.getRevision(), reference.getKey(),
+    fragments.add(PageFragmentKeyImpl.ofNewest(newest.getRevision(), reference,
         (int) storageEngineReader.getDatabaseId(), (int) storageEngineReader.getResourceId()));
     for (int i = 0; i < size - 1; i++) {
       fragments.add(listed.get(i));

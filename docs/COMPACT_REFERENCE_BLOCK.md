@@ -185,7 +185,7 @@ operations per batch that the allocation leg needs, and are not judged for alloc
 which is counted and not timed. INCREMENTAL and DIFFERENTIAL: their lists are no longer than
 SLIDING_SNAPSHOT's at the same window. MEMORY_MAPPED storage and block compression: not the
 default; a run can repeat the plan with them. A read through a HOT index, whose indirect pages use
-the same block without checksums: its bytes are checked by the budget test, and no benchmark of
+the same block, without checksums when it was counted: its bytes are checked by the budget test, and no benchmark of
 this plan reads through one. Whether an existing HOT benchmark runs unchanged on both arms is not
 checked.
 
@@ -233,9 +233,10 @@ Each with a recommendation. None is decided.
    not know the offset of its page, so a damaged key that is still a legal offset is caught by the
    checksum of the page it names, not by the decoder. *Recommendation:* add the check where the page
    reader knows the offset, as a separate change after the timing; it is the same for both forms.
-3. **Checksums for the children of a HOT indirect page.** They stay without one, as on `main`; the
-   block has the hash form for them and the reader refuses it for this page kind today.
-   *Recommendation:* a separate decision; it adds eight bytes per child and a verification per read.
+3. **Checksums for the children of a HOT indirect page and for older fragments.** The branch stores them
+   ([FMT-249](../spec/FMT-disk-format.md#fmt-249--which-references-carry-a-checksum)): eight bytes for each and one
+   verification per page read. The counts on this page were made without them. *Recommendation:* decide by
+   the timing of that requirement.
 4. **Which pages use the block.** Every page with child references does, the revision root, the
    index and name pages and HOT indirect pages included, so one writer and one reader exist.
    *Recommendation:* keep it so. A second form for small pages would save no measurable bytes and

@@ -99,7 +99,7 @@ final class ParentPageBytesBudgetTest {
         continue;
       }
       final String where = page.kind() + " at " + page.offset() + " of revision " + page.revision();
-      final byte[] block = ReferenceBlockImages.block(children, !hot);
+      final byte[] block = ReferenceBlockImages.block(children);
       final byte[] stored = hot
           ? Arrays.copyOfRange(page.image(), Math.max(0, page.image().length - block.length), page.image().length)
           : storedBlockOfIndirectPage(page.image());
@@ -111,7 +111,7 @@ final class ParentPageBytesBudgetTest {
         longestList = Math.max(longestList, child.getPageFragments().size());
       }
       final long bound = ReferenceBlockImages.boundBytes(children);
-      final long fixedWidth = ReferenceBlockImages.fixedWidthBytes(children, !hot);
+      final long fixedWidth = ReferenceBlockImages.fixedWidthBytes(children);
       assertTrue(block.length <= bound, where + ": " + block.length + " bytes, bound " + bound);
       assertTrue(block.length <= fixedWidth, where + ": " + block.length + " bytes, fixed width " + fixedWidth);
       mostChildren = Math.max(mostChildren, children.size());

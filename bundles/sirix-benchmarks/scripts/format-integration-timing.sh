@@ -16,6 +16,9 @@
 #   warm    timed pairs over resident pages
 #   cold    timed pairs behind an eviction of the stores
 #   write   timed pairs of commits and loads
+#   checksums  what the checksums of FMT-249 cost alone. Not part of a run without a stage. The arms are
+#           the commit before them and the candidate, in <directory>/checksums; counts, cold and write runs
+#           of the kits that read index leaves, older fragments and overflow pages
 #
 #   kit                 part of the format                 warm            cold   write
 #   change-log          change log (FMT-237 to FMT-239)    steps, reads    cold   writes
@@ -52,6 +55,7 @@
 # Environment:
 #   BASELINE, CANDIDATE  the two commits; default: the merge base of HEAD and origin/main, and HEAD. Fixed
 #                        by the first stage that runs in <directory>
+#   BEFORE_CHECKSUMS     the old arm of `checksums`; default: the parent of the commit that added FMT-249
 #   KITS                 the kits to run, separated by spaces; default: all, in the order of the table
 #   SMALL=1              small stores and one pair per timed stage, for trying the driver. No verdicts
 #   SIRIX_BENCH_LEDGER   the results ledger, default <directory>/ledger.jsonl; RUNNER goes to it
@@ -85,7 +89,7 @@ for kit in "${kits[@]}"; do
 done
 for stage in "${stages[@]}"; do
   case $stage in
-    build | count | warm | cold | write | count-bytes) ;;
+    build | count | warm | cold | write | count-bytes | checksums) ;;
     count-* | warm-* | cold-* | write-*)
       [[ " ${all_kits[*]} " == *" ${stage#*-} "* && $stage != write-parent-page ]] || die "there is no stage '$stage'"
       ;;
@@ -269,8 +273,30 @@ require_conditions() {
     die "timed stages need an entry of this machine in $record; its fingerprint is $fingerprint (CONV-303)"
 }
 for stage in "${stages[@]}"; do
-  case $stage in warm* | cold* | write*) require_conditions && break ;; esac
+  case $stage in warm* | cold* | write* | checksums) require_conditions && break ;; esac
 done
+
+# The driver itself on a pair of its own, so that nothing but the checksums differs.
+checksums() {
+  local before=${BEFORE_CHECKSUMS:-} added kit chosen=() parts=()
+  if [[ -z $before ]]; then
+    added=$(git -C "$root" log --diff-filter=A --format=%H "$candidate" -- \
+      bundles/sirix-core/src/main/java/io/sirix/page/OverflowReferences.java | tail -1)
+    [[ -n $added ]] || die "$candidate has no checksums of FMT-249; name BEFORE_CHECKSUMS"
+    before=$added^
+  fi
+  for kit in hot-leaf projection-forms node-history parent-page; do
+    [[ " ${kits[*]} " == *" $kit "* ]] || continue
+    chosen+=("$kit")
+    parts+=("count-$kit" "cold-$kit")
+  done
+  for kit in hot-leaf projection-forms; do
+    [[ " ${chosen[*]} " != *" $kit "* ]] || parts+=("write-$kit")
+  done
+  ((${#parts[@]})) || die "none of the kits ${kits[*]} reads what FMT-249 changes"
+  env -u BEFORE_CHECKSUMS BASELINE="$before" CANDIDATE="$candidate" KITS="${chosen[*]}" \
+    "$scripts/format-integration-timing.sh" "$out/checksums" "${parts[@]}"
+}
 
 failed=()
 run() { # <stage> <command...>: a stage in a process of its own, so that it can fail alone
@@ -316,6 +342,7 @@ run_stage() { # <phase>-<kit>
 for stage in "${stages[@]}"; do
   case $stage in
     build) run build build ;;
+    checksums) run checksums checksums ;;
     count | warm | cold | write)
       for kit in "${kits[@]}"; do
         [[ $stage-$kit == write-parent-page ]] || run_stage "$stage-$kit"
