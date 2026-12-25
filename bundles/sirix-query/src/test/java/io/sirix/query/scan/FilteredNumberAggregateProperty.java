@@ -22,9 +22,9 @@ import net.jqwik.api.Arbitrary;
 import net.jqwik.api.ForAll;
 import net.jqwik.api.Property;
 import net.jqwik.api.Provide;
+import net.jqwik.api.RandomDistribution;
 import net.jqwik.api.ShrinkingMode;
 import net.jqwik.api.constraints.IntRange;
-import net.jqwik.api.lifecycle.AfterContainer;
 
 /**
  * QRY-903 on random documents: the column route, the record route and the interpreter give the same
@@ -41,19 +41,18 @@ final class FilteredNumberAggregateProperty {
   private static final String[] LOWER = {"ge", "gt"};
   private static final String[] UPPER = {"le", "lt"};
 
-  private static long served;
-  private static long merged;
-
-  /** Agreement alone would also hold if every page had fallen back. */
-  @AfterContainer
-  static void theColumnRouteTookPart() {
-    assertTrue(served > 0, "no page came from its columns");
-    assertTrue(merged > 0, "no page came from the columns of several fragments");
-  }
+  /** Records of three nodes each that reach past the second page of 1,024 nodes. */
+  private static final int MORE_THAN_TWO_PAGES = 700;
 
   @Provide
   Arbitrary<VersioningType> versionings() {
     return Arbitraries.of(VersioningType.class);
+  }
+
+  /** Uniform: the library favours small numbers, and a document of one page has no page to merge. */
+  @Provide
+  Arbitrary<Integer> recordCounts() {
+    return Arbitraries.integers().between(1, 1_800).withDistribution(RandomDistribution.uniform());
   }
 
   /**
@@ -95,9 +94,9 @@ final class FilteredNumberAggregateProperty {
   }
 
   @Property(tries = 40, shrinking = ShrinkingMode.OFF)
-  void everyRouteGivesTheSameAggregate(@ForAll final long seed,
-      @ForAll @IntRange(min = 1, max = 1_800) final int records, @ForAll @IntRange(min = 1, max = 64) final int bits,
-      @ForAll("versionings") final VersioningType versioning) throws Exception {
+  void everyRouteGivesTheSameAggregate(@ForAll final long seed, @ForAll("recordCounts") final int records,
+      @ForAll @IntRange(min = 1, max = 64) final int bits, @ForAll("versionings") final VersioningType versioning)
+      throws Exception {
     final Random random = new Random(seed);
     final Domain domain = Domain.of(random, bits == 63
         ? 64
@@ -114,14 +113,17 @@ final class FilteredNumberAggregateProperty {
         json.append(i == 0
             ? ""
             : ",").append("{\"id\":").append(i);
-        if (random.nextInt(9) != 0) {
+        if (i % 50 == 0 || random.nextInt(9) != 0) {
           json.append(",\"x\":").append(value(random, domain, fractionOneIn));
         }
         json.append('}');
       }
       fixture.store(RESOURCE, json.append(']').toString());
       final String all = "for $r in " + fixture.src(RESOURCE) + " where ";
-      for (int edit = random.nextInt(4); edit > 0; edit--) {
+      // Revision 2 changes a value on every page, so a store with fragments holds each page in two.
+      fixture.update(
+          all + "$r.id mod 50 = 0 return replace json value of $r.x with " + value(random, domain, fractionOneIn));
+      for (int edit = random.nextInt(3); edit > 0; edit--) {
         final int from = random.nextInt(records);
         final String some = all + "$r.id ge " + from + " and $r.id lt " + (from + 1 + random.nextInt(400));
         fixture.update(random.nextBoolean()
@@ -129,8 +131,16 @@ final class FilteredNumberAggregateProperty {
             : some + " and exists($r.x) return replace json value of $r.x with "
                 + value(random, domain, fractionOneIn));
       }
+      final long merged = assertRoutesAgree(fixture, 2, bound(random, domain), bound(random, domain), random, what);
+      // Agreement alone would also hold if every page fell back. Opening the document merges its
+      // first page, so only a later one can show the merge. A fraction or the smallest long sends its
+      // page back to the records.
+      if (versioning != VersioningType.FULL && records >= MORE_THAN_TWO_PAGES && fractionOneIn == 0
+          && domain.base() != Long.MIN_VALUE) {
+        assertTrue(merged > 0, what + ": no page came from the columns of several fragments");
+      }
       final int latest = fixture.mostRecentRevision(RESOURCE);
-      for (int trial = 0; trial < 3; trial++) {
+      for (int trial = 0; trial < 2; trial++) {
         final int revision = 1 + random.nextInt(latest);
         final long lo = bound(random, domain);
         final long hi = bound(random, domain);
@@ -141,23 +151,25 @@ final class FilteredNumberAggregateProperty {
     }
   }
 
-  private static void assertRoutesAgree(final QryFixture fixture, final int revision, final long lo, final long hi,
+  /** @return the pages the column route merged from fragments */
+  private static long assertRoutesAgree(final QryFixture fixture, final int revision, final long lo, final long hi,
       final Random random, final String what) throws Exception {
     final int threads = 1 + random.nextInt(3);
     final String src = fixture.srcAt(RESOURCE, revision);
     final String filter =
         "$r.x " + LOWER[random.nextInt(2)] + ' ' + lo + " and $r.x " + UPPER[random.nextInt(2)] + ' ' + hi;
+    long merged = 0L;
     for (final String function : FUNCTIONS) {
       final String query = query(function, src, filter);
       final Outcome records = cold(fixture, RESOURCE, revision, query, threads, false).outcome();
       assertEquals(fixture.interpreter(query).value(), records.value(), what + " record route: " + query);
       final Run columns = cold(fixture, RESOURCE, revision, query, threads, true);
       assertEquals(records, columns.outcome(), what + " column route: " + query);
-      served += columns.pages().served();
       merged += columns.pages().merged();
     }
     final Outcome counted = fixture.interpreter(query("count", src, "$r.x ge " + lo + " and $r.x le " + hi));
     assertEquals(counted, coldCount(fixture, RESOURCE, revision, lo, hi, threads, true).outcome(),
         what + " count [" + lo + ", " + hi + "] in revision " + revision);
+    return merged;
   }
 }
