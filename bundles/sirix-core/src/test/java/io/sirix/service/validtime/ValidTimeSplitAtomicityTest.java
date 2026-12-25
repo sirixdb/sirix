@@ -18,6 +18,7 @@ import io.sirix.access.trx.node.json.objectvalue.StringValue;
 import io.sirix.api.WritePrecondition;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.api.json.JsonResourceSession;
 import io.sirix.exception.SirixPreconditionFailedException;
 import io.sirix.exception.SirixUsageException;
 import io.sirix.index.IndexDef;
@@ -30,11 +31,13 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.nio.file.Path;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 /**
@@ -90,6 +93,10 @@ final class ValidTimeSplitAtomicityTest {
             return result;
           });
     }
+  }
+
+  private static <T> T proxy(final Class<T> type, final InvocationHandler handler) {
+    return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type}, handler));
   }
 
   private JsonRecords store() {
@@ -215,6 +222,28 @@ final class ValidTimeSplitAtomicityTest {
       ValidTimeSplit.delete(records.wtx, new long[] {2, 12}, 0, 2, portion("Jul", null));
       assertEquals(mutations, records.wtx.getMutationSequence());
       assertEquals(6, split(records.wtx, true).getCreated()); // still without a pending change
+    }
+  }
+
+  @Test
+  @Verifies("VTP-502")
+  void aSplitThatAffectsNothingOpensNoReader() {
+    try (JsonRecords records = store()) {
+      final AtomicInteger readers = new AtomicInteger();
+      final JsonResourceSession session = proxy(JsonResourceSession.class, (ignored, method, arguments) -> {
+        if (method.getName().equals("beginNodeReadOnlyTrx")) {
+          readers.incrementAndGet();
+        }
+        return method.invoke(records.wtx.getResourceSession(), arguments);
+      });
+      final InternalJsonNodeTrx writer = proxy(InternalJsonNodeTrx.class,
+          (ignored, method, arguments) -> method.getName().equals("getResourceSession")
+              ? session
+              : method.invoke(records.wtx, arguments));
+      ValidTimeSplit.delete(writer, new long[] {2, 12}, 0, 2, portion("Jul", null));
+      assertEquals(0, readers.get());
+      ValidTimeSplit.delete(writer, KEYS, 0, 3, portion("Mar", "Jun"));
+      assertTrue(readers.get() > 0, "the counter is live");
     }
   }
 

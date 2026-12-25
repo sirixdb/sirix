@@ -370,7 +370,9 @@ final class JsonValidTimeSplitTest {
     }
   }
 
-  /** A container has a lower key than its records, or a higher one after a record was moved into it. */
+  /**
+   * A container has a lower key than its records, or a higher one after a record was moved into it.
+   */
   @Test
   @Verifies("VTP-101")
   void aContainerThatIsNoRecordIsRefusedForThat() {
