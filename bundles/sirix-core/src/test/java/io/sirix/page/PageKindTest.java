@@ -234,7 +234,8 @@ final class PageKindTest {
   /** Columns are read of document pages; a page of any other index answers "no columns". */
   @Verifies("FMT-227")
   @ParameterizedTest
-  @EnumSource(value = IndexType.class, names = {"DOCUMENT", "RECORD_TO_REVISIONS", "PATH_SUMMARY", "DEWEYID_TO_RECORDID"})
+  @EnumSource(value = IndexType.class,
+      names = {"DOCUMENT", "RECORD_TO_REVISIONS", "PATH_SUMMARY", "DEWEYID_TO_RECORDID"})
   void onlyADocumentPageAnswersAColumnRead(final IndexType indexType) {
     final ResourceConfiguration config = ResourceConfiguration.newBuilder("columns").build();
     final byte[] wire;
