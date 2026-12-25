@@ -575,7 +575,9 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
    * {@code spec: TXN-706} clause 5
    */
   private void reportUnfinishedCommit(final int revision) {
-    if (resourceConfig.getStorageType() != StorageType.IN_MEMORY && Files.exists(getCommitFile())) {
+    // A configuration that belongs to no database has no path and no marker.
+    if (resourceConfig.getStorageType() != StorageType.IN_MEMORY && resourceConfig.resourcePath != null
+        && Files.exists(getCommitFile())) {
       LOGGER.warn("The last commit on resource {} did not finish. The resource opens at revision {}, its newest "
           + "complete revision; this one and all before it are kept. The next write transaction removes what the "
           + "unfinished commit left in the files.", resourceConfig.resourcePath, revision);
