@@ -7,6 +7,7 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.RevisionEpochTracker;
 import io.sirix.access.trx.RevisionEpochTracker.Ticket;
 import io.sirix.access.trx.node.InternalResourceSession;
+import io.sirix.cache.TransactionIntentLog;
 import io.sirix.cache.BufferManager;
 import io.sirix.cache.EmptyCache;
 import io.sirix.cache.ShardedPageCache;
@@ -17,6 +18,7 @@ import io.sirix.io.Reader;
 import io.sirix.io.Writer;
 import io.sirix.io.ram.RAMStorage;
 import io.sirix.index.hot.page.HOTLeafPage;
+import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.OverflowPage;
 import io.sirix.page.PageFragmentKeyImpl;
 import io.sirix.page.PageReference;
@@ -144,6 +146,17 @@ final class DurableBatchReadFailureReleaseTest {
 
     assertTrue(misplaced.isClosed(), "a batch member the caller never receives must be released");
     assertEquals(1, releases.get());
+  }
+
+  /** A page with dictionary ids can only be expanded lazily, and a writer's page may carry them. */
+  @Test
+  void writerReadsAPageItRewritesOnTheLazyRoute() {
+    final KeyValueLeafPage page = mock(KeyValueLeafPage.class);
+    when(disk.readRecordPageLazily(any(PageReference.class), any(ResourceConfiguration.class))).thenReturn(page);
+    try (NodeStorageEngineReader ofWriter = new NodeStorageEngineReader(1, session, new UberPage(), 1, disk, buffers,
+        mock(RevisionRootPageReader.class), mock(TransactionIntentLog.class))) {
+      assertSame(page, ofWriter.readRecordPageForRewrite(new PageReference().setKey(10L)));
+    }
   }
 
   /** A batch fails as a whole; the page at fault is found by reading each one again (FMT-701). */
