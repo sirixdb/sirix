@@ -111,7 +111,9 @@ public class HotPartialKeyKernelBenchmark {
     for (int probe = 0; probe < PROBES; probe++) {
       final int node = probe & NODES - 1;
       final int entry = random.nextInt(entries);
-      subsetProbes[probe] = random.nextInt() | random.nextInt();
+      final int someBits = random.nextInt();
+      final int moreBits = random.nextInt();
+      subsetProbes[probe] = someBits | moreBits;
       byteProbes[probe] = byteNodes[node][entry];
       shortProbes[probe] = shortNodes[node][entry];
       intProbes[probe] = intNodes[node][entry];
@@ -127,7 +129,9 @@ public class HotPartialKeyKernelBenchmark {
       final int filled = i;
       int value;
       do {
-        value = random.nextInt() & random.nextInt() & mask;
+        final int someBits = random.nextInt();
+        final int commonBits = random.nextInt();
+        value = someBits & commonBits & mask;
       } while (value == 0 || contains(values, filled, value));
       values[i] = value;
     }
