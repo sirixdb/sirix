@@ -5,6 +5,7 @@
  */
 package io.sirix.index.hot;
 
+import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.cache.BufferManager;
 import io.sirix.cache.FrameSlotAllocator;
@@ -18,6 +19,7 @@ import io.sirix.page.PathPage;
 import io.sirix.page.RevisionRootPage;
 import io.sirix.page.interfaces.Page;
 import io.sirix.settings.Constants;
+import io.sirix.settings.VersioningType;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
@@ -457,6 +459,81 @@ final class HOTTraversalResolutionTest {
   }
 
   /**
+   * An insert whose way leads over a merged-away leaf goes on in the page that absorbed it. The
+   * transaction owns that page already; only the node above the slot joins the commit (TXN-313).
+   */
+  @Test
+  void anInsertOverAMergedAwayLeafChangesThePageThatAbsorbedIt() {
+    final byte[] key = new byte[Long.BYTES];
+    final TransactionIntentLog log = newLog();
+    try (HOTLeafPage mergeTarget = leafWith(key)) {
+      final StorageEngineWriter engine = insertingStorageEngineWriter(log);
+      final PageReference root = nodeAboveAMergedAwayLeaf(log, mergeTarget, false, engine);
+
+      final AbstractHOTIndexWriter.LeafNavigationResult navigation =
+          new TestIndexWriter(engine).prepareLeafOfTreeForTest(root, key, Long.BYTES);
+
+      final HOTIndirectPage logged = assertInstanceOf(HOTIndirectPage.class, log.get(root).getModified());
+      assertSame(navigation.leafRef(), logged.getChildReference(0));
+      assertSame(mergeTarget, navigation.leaf());
+    } finally {
+      log.close();
+    }
+  }
+
+  /**
+   * The page that absorbed the leaf was stored in the meantime: the insert changes a copy of it,
+   * which the log holds under the slot the insert came by.
+   */
+  @Test
+  void anInsertOverAMergedAwayLeafOwnsACopyOfTheStoredPageThatAbsorbedIt() {
+    final byte[] key = new byte[Long.BYTES];
+    final TransactionIntentLog log = newLog();
+    try (HOTLeafPage mergeTarget = leafWith(key)) {
+      final StorageEngineWriter engine = insertingStorageEngineWriter(log);
+      final PageReference root = nodeAboveAMergedAwayLeaf(log, mergeTarget, true, engine);
+
+      final AbstractHOTIndexWriter.LeafNavigationResult navigation =
+          new TestIndexWriter(engine).prepareLeafOfTreeForTest(root, key, Long.BYTES);
+
+      final HOTIndirectPage logged = assertInstanceOf(HOTIndirectPage.class, log.get(root).getModified());
+      assertSame(navigation.leafRef(), logged.getChildReference(0));
+      assertSame(navigation.leaf(), log.get(logged.getChildReference(0)).getModified());
+      assertNotSame(mergeTarget, navigation.leaf());
+      assertEquals(1, navigation.leaf().getEntryCount(), "the entries of the page that absorbed the leaf");
+    } finally {
+      log.close();
+    }
+  }
+
+  /** The same when that page was split before it was stored, and is a node now. */
+  @Test
+  void anInsertOverAMergedAwayLeafOwnsACopyOfTheStoredNodeThatTookItsPlace() {
+    final byte[] key = new byte[Long.BYTES];
+    final TransactionIntentLog log = newLog();
+    try (HOTLeafPage half = leafWith(key)) {
+      final StorageEngineWriter engine = insertingStorageEngineWriter(log);
+      final PageReference halfReference = new PageReference();
+      log.put(halfReference, PageContainer.getInstance(half, half));
+      final HOTIndirectPage split =
+          HOTIndirectPage.createBiNode(6L, 1, 1, halfReference, new PageReference().setKey(DURABLE_OFFSET + 2), 1);
+      final PageReference root = nodeAboveAMergedAwayLeaf(log, split, true, engine);
+
+      final AbstractHOTIndexWriter.LeafNavigationResult navigation =
+          new TestIndexWriter(engine).prepareLeafOfTreeForTest(root, key, Long.BYTES);
+
+      final HOTIndirectPage logged = assertInstanceOf(HOTIndirectPage.class, log.get(root).getModified());
+      final HOTIndirectPage owned =
+          assertInstanceOf(HOTIndirectPage.class, log.get(logged.getChildReference(0)).getModified());
+      assertNotSame(split, owned);
+      assertSame(navigation.leafRef(), owned.getChildReference(0));
+      assertSame(half, navigation.leaf());
+    } finally {
+      log.close();
+    }
+  }
+
+  /**
    * The same forwarding, one identity erasure later. Once the shared handle has published a durable
    * offset the reference names no entry at all, so only the reloaded page's own key still says the
    * leaf was merged away — and that key is what names the replacement.
@@ -751,6 +828,51 @@ final class HOTTraversalResolutionTest {
     when(leaf.isClosed()).thenAnswer(invocation -> released.get());
     when(leaf.isOrphaned()).thenAnswer(invocation -> released.get());
     return leaf;
+  }
+
+  private static HOTLeafPage leafWith(final byte[] key) {
+    final HOTLeafPage leaf = new HOTLeafPage(5L, 1, IndexType.PATH);
+    assertTrue(leaf.put(key, new byte[] {42}));
+    return leaf;
+  }
+
+  /**
+   * A stored node whose first child is a leaf that was merged into {@code replacement}.
+   *
+   * @param stored whether the log has stored the replacement already
+   */
+  private static PageReference nodeAboveAMergedAwayLeaf(final TransactionIntentLog log, final Page replacement,
+      final boolean stored, final StorageEngineWriter storageEngineWriter) {
+    final HOTLeafPage mergedAwayLeaf = newReleasableLeaf();
+    when(mergedAwayLeaf.getPageKey()).thenReturn(MERGED_AWAY_PAGE_KEY);
+    final PageReference orphan = new PageReference();
+    log.put(orphan, PageContainer.getInstance(mergedAwayLeaf, mergedAwayLeaf));
+    final PageReference sibling = new PageReference().setKey(DURABLE_OFFSET + 1);
+    final HOTIndirectPage node = HOTIndirectPage.createBiNode(1, 1, 0, new PageReference(orphan), sibling, 2);
+    final PageReference replacementReference = new PageReference();
+    log.put(replacementReference, PageContainer.getInstance(replacement, replacement));
+    if (stored) {
+      PageReference.completeTransactionLogReference(replacementReference.transactionLogReference(), REPLACEMENT_OFFSET);
+      assertTrue(replacementReference.refreshTransactionLogReference());
+      when(storageEngineWriter.loadHOTPage(
+          argThat(loaded -> loaded != null && loaded.getKey() == REPLACEMENT_OFFSET))).thenReturn(replacement);
+    }
+    log.releaseOrphanedHOTLeaves(INDEX_SCOPE, replacementReference, List.of(orphan),
+        TransactionIntentLog.RELEASE_SITE_UNKNOWN);
+    final PageReference root = new PageReference().setKey(DURABLE_OFFSET);
+    root.setPage(node);
+    return root;
+  }
+
+  private static StorageEngineWriter insertingStorageEngineWriter(final TransactionIntentLog log) {
+    final StorageEngineWriter storageEngineWriter = mock(StorageEngineWriter.class, RETURNS_DEEP_STUBS);
+    when(storageEngineWriter.getLog()).thenReturn(log);
+    when(storageEngineWriter.getRevisionNumber()).thenReturn(2);
+    when(storageEngineWriter.getActualRevisionRootPage()).thenReturn(mock(RevisionRootPage.class));
+    final ResourceConfiguration configuration =
+        ResourceConfiguration.newBuilder("resource").versioningApproach(VersioningType.FULL).build();
+    when(storageEngineWriter.getResourceSession().getResourceConfig()).thenReturn(configuration);
+    return storageEngineWriter;
   }
 
   private static TransactionIntentLog newLog() {
