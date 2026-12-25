@@ -290,13 +290,40 @@ bundles/sirix-benchmarks/scripts/format-integration-timing.sh <directory> checks
   state). Pull request 1692 has later commits of part 1 than this branch.
 * The mutation report of the joined lists has 156 survivors among 1,868 mutants of the five classes they touch. The 50
   in `NodeHistoryJoiner` are nearly all limits that decide how much the writer tries. Survivors in two other places
-  showed behaviour without a test, which has one now. None of them has a disposition yet, and the dispositions of part 5 for `NodeHistoryEncoder` need new positions, which only the report of the pull request can
-  confirm ([CONV-202](../spec/CONV-conventions.md#conv-202--pr-mutation-verdict-with-dispositions)).
+  showed behaviour without a test, which has one now. None has a disposition yet, and the dispositions of part 5 for
+  `NodeHistoryEncoder` need new positions, which only the report of the pull request can confirm
+  ([CONV-202](../spec/CONV-conventions.md#conv-202--pr-mutation-verdict-with-dispositions)).
 * `jn:load` tests of the query module fail when `io.sirix.query.function.jn.diff.DiffTest` runs before them in the
   same process, on main too.
-* The evidence manifest of part 5 (`.github/evidence/revert-history.json`) names the commit it was recorded on. Its
-  11 entries are stale on every later head and have to be recorded again on the last one
-  ([CONV-307](../spec/CONV-conventions.md#conv-307--evidence-manifest-and-its-freshness-check)).
+* The fail-before evidence of parts 1 and 5 (4 entries in `.github/evidence/hot-unchanged-pages.json`, 7 in
+  `.github/evidence/revert-history.json`) cannot be recorded by the script on this branch. The script puts every test
+  that the change touches on main, and the tests of the other parts do not compile there, so it reports `no-result`
+  ([CONV-308](../spec/CONV-conventions.md#conv-308--mechanical-fail-before-proof)). The manifests therefore keep the
+  entries that the parts proved, and the check of
+  [CONV-307](../spec/CONV-conventions.md#conv-307--evidence-manifest-and-its-freshness-check) calls all 11 stale.
+  The runs were made by hand instead, with the result of the parts' own entries in every class. "Main" is
+  `0f01d501e` with only these 11 classes and the test classes they use; for the HOT classes both are taken from the
+  last commit of part 1, because here their helpers name classes of part 2:
+
+  | Test class | Failed here | Failed on main |
+  |---|---:|---:|
+  | `HOTUnchangedPageCommitTest` | 0 of 28 | 28 of 28 |
+  | `HOTUnchangedPageEdgeCaseTest` | 0 of 327 | 234 of 327 |
+  | `HOTUnchangedPagePropertyTest` | 0 of 1 | 1 of 1 |
+  | `HOTStoredNodeSpliceTest` | 0 of 88 | 42 of 88 |
+  | `NodeHistoryAfterRevertTest` | 0 of 2 | 2 of 2 |
+  | `NodeHistoryAcrossRevertsConformanceTest` | 0 of 31 | 30 of 31 |
+  | `TemporalAxesAcrossRevertsConformanceTest` | 0 of 10 | 9 of 10 |
+  | `HistoryCopyLastRevertConformanceTest` | 0 of 6 | 5 of 6 |
+  | `NodeHistoryAcrossRevertsPropertyTest` | 0 of 1 | 1 of 1 |
+  | `HistoryAfterRevertQueryTest` (1 skipped) | 0 of 8 | 5 of 8 |
+  | `TemporalNavigationTest` | 0 of 828 | 39 of 828 |
+
+  A pull request of the whole branch needs a decision about the two manifests; parts that go to main one by one can
+  prove their entries with the script.
+* Pull request 1704 has got a second repair that this branch lacks: vector indexes whose numbers have gaps lose their
+  highest key at a commit, and the next vector replaces the description of the index. It comes with the merge of main
+  after 1704. The copy constructor of `VectorPage` conflicts there: only this branch copies a third form of the page.
 * Part 1 will get later commits. They replace the refusal of TXN-313, see [above](#decisions-where-the-parts-met).
 * The traceability tool reports the unknown status `implemented` of FMT-307 and FMT-308. That is on main too.
 * One new line has no test: the copy of a vector page in its largest form (`VectorPage`), which a resource reaches with
