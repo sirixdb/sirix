@@ -33,15 +33,14 @@ class JobsWithoutPreinstalledJdkTest(unittest.TestCase):
             for name, job in load(path)['jobs'].items():
                 if not any(re.fullmatch(r'ubuntu-.*-arm', image) for image in runner_images(job)):
                     continue
+                checked += 1
                 with self.subTest(workflow=path.name, job=name):
                     uses = [step.get('uses', '') for step in job['steps']]
                     self.assertEqual([], [use for use in uses if use.startswith(VENDOR_ACTION)])
-                    if ACTION not in uses:
-                        continue  # a job that installs no JDK depends on no vendor
+                    self.assertEqual(1, uses.count(ACTION))
                     checkout = next(i for i, use in enumerate(uses) if use.startswith('actions/checkout@'))
                     self.assertLess(checkout, uses.index(ACTION), 'a local action needs the checkout')
-                    checked += 1
-        self.assertGreater(checked, 0, 'no Linux arm64 job installs a JDK')
+        self.assertGreater(checked, 0, 'no Linux arm64 job found')
 
 
 class SetupJdkActionTest(unittest.TestCase):
@@ -62,7 +61,7 @@ class SetupJdkActionTest(unittest.TestCase):
 
     def test_the_fallback_is_another_vendor_with_the_same_java_version(self):
         self.assertEqual(self.temurin['uses'], self.fallback['uses'])
-        self.assertNotEqual('temurin', self.fallback['with']['distribution'])
+        self.assertEqual('corretto', self.fallback['with']['distribution'])
         self.assertEqual('${{ inputs.java-version }}', self.temurin['with']['java-version'])
         self.assertEqual(self.temurin['with']['java-version'], self.fallback['with']['java-version'])
         self.assertEqual('true', self.action['inputs']['java-version']['required'])
