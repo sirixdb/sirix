@@ -75,6 +75,24 @@ final class RecordStampHistoryTest {
     }
   }
 
+  /** The stamps of a member written by the commit of a revert name the member of the target. */
+  @Test
+  void aWriteInTheCommitOfARevertFollowsTheRevisionBeforeIt() {
+    try (final Database<JsonResourceSession> database = database();
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE)) {
+      try (final JsonNodeTrx writer = session.beginNodeTrx()) {
+        writer.insertObjectAsFirstChild();
+        writer.insertObjectRecordAsFirstChild("a", new StringValue("one"));
+        writer.commit(); // 1
+        write(writer, "two"); // 2
+        writer.revertTo(1);
+        write(writer, "three"); // 3
+      }
+      assertEquals(List.of(3, 2, 1), walked(session));
+      assertEquals(1, openedByTheWalk(session), "the revision before the revert is opened once");
+    }
+  }
+
   private Database<JsonResourceSession> database() {
     final Path path = directory.resolve("database");
     Databases.createJsonDatabase(new DatabaseConfiguration(path));

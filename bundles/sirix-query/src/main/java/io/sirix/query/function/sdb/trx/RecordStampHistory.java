@@ -42,10 +42,11 @@ final class RecordStampHistory {
    * @param at a transaction positioned on the node
    */
   int olderThan(final NodeReadOnlyTrx at) {
-    final int previous = at.getPreviousRevisionNumber();
+    // A node its last write created names no previous revision.
+    final int previous = Math.max(at.getPreviousRevisionNumber(), NONE);
     lastRevert = lastRevertOf(at);
     if (lastRevert == 0) {
-      return Math.max(previous, NONE);
+      return previous;
     }
     final int written = at.getLastModifiedRevisionNumber();
     if (written == 0) {
@@ -53,7 +54,7 @@ final class RecordStampHistory {
       return NONE;
     }
     final int changed = changeOf(written);
-    if (previous < 0 && changed == written) {
+    if (previous == NONE && changed == written) {
       // The commit that wrote the record created the node (VER-104): nothing is older.
       return NONE;
     }
@@ -84,9 +85,10 @@ final class RecordStampHistory {
 
   /**
    * The change that led to the state of the newest revision at or below {@code from} with the node.
+   * The walk ends at the frontier: revision 0 has allocated no key but the document node's.
    */
   private int newestAtOrBelow(final int from) {
-    for (int revision = from; revision > 0; revision--) {
+    for (int revision = from;; revision--) {
       try (final NodeReadOnlyTrx at = session.beginNodeReadOnlyTrx(revision)) {
         if (holds(at)) {
           lastRevert = lastRevertOf(at);
@@ -97,7 +99,6 @@ final class RecordStampHistory {
         }
       }
     }
-    return NONE;
   }
 
   private boolean holds(final NodeReadOnlyTrx at) {
