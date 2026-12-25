@@ -141,7 +141,7 @@ test {
     // io.sirix.index package tree instead; the Linux x86 "remaining" set is cut the same way, with
     // the HOT property classes (which live in that tree) taken out of its index side.
     // docs/CI_CORE_HEADROOM.md owns the measurements. Only this task is partitioned; its isolated
-    // prerequisite test tasks still run in every lane.
+    // prerequisite test tasks run whole, in the non-index lane alone (CONV-504).
     def indexPackageClasses = 'io/sirix/index/**/*.class'
     if (coreTestLane == 'hot-property') {
         include hotPropertyClasses
@@ -590,6 +590,12 @@ gradle.projectsEvaluated {
             // copyTo flattens argument providers (including JaCoCo) into jvmArgs. Keep only
             // explicit arguments here: this fork already has its own task-specific agent provider.
             isolatedTest.jvmArgs = standardTest.jvmArgs
+            // CONV-504: these tasks are not partitioned, so one lane of each platform runs them.
+            // The durability gate is no prerequisite of `test` and never depends on a lane.
+            if (isolatedTest.name != 'durabilityTest') {
+                isolatedTest.enabled = !(providers.gradleProperty('coreTestLane').orNull in
+                        ['hot-property', 'remaining-index', 'index'])
+            }
         }
     }
     configurationStartupTest.configure {
@@ -696,10 +702,14 @@ tasks.register('jacocoMergedReport', JacocoReport) {
         html.required = false
     }
     doFirst {
-        for (final String lane : ['hot-property', 'remaining-index', 'non-index']) {
-            for (final String suite : ['test', 'validTimeDisabledLookupCacheTest',
-                                       'dictionaryReadViewAllocationTest', 'zeroAllocationBudgetTest',
-                                       'topTierAllocationBudgetTest', 'storageEpochStoreIdentityTest']) {
+        // The isolated suites run in the non-index lane only (CONV-504).
+        final Map<String, List<String>> suites = [
+                'hot-property': ['test'], 'remaining-index': ['test'],
+                'non-index': ['test', 'validTimeDisabledLookupCacheTest', 'dictionaryReadViewAllocationTest',
+                              'zeroAllocationBudgetTest', 'topTierAllocationBudgetTest',
+                              'storageEpochStoreIdentityTest']]
+        suites.each { final String lane, final List<String> names ->
+            for (final String suite : names) {
                 final File data = rootProject.layout.buildDirectory
                         .file("sonar-coverage/coverage-core-${lane}/jacoco/${suite}.exec").get().asFile
                 if (!data.isFile() || data.length() == 0) {

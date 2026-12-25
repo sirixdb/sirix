@@ -75,10 +75,10 @@ Without the property, `:sirix-core:test` retains its existing test selection:
 the default runs the complete suite, while `-PexcludeHeavyTests` still excludes
 heavy-tagged tests in the cross-platform jobs.
 
-The `TestCore` matrix has no conditions, `continue-on-error`, tag exclusions or
-reduced workloads. Workflow triggers and the `Build` prerequisite are unchanged,
-so all lanes run on every previously covered pull request, main push, release
-branch push and scheduled run. `fail-fast: false` lets all lanes finish after a failure.
+The `TestCore` matrix has no `continue-on-error`, tag exclusions or reduced workloads. All
+lanes run on every main push, release branch push and scheduled run, and on every pull request
+except one whose files cannot affect them
+([CONV-501](../spec/CONV-conventions.md#conv-501--the-jobs-a-pull-request-runs)). `fail-fast: false` lets all lanes finish after a failure.
 `Deploy` still depends on `TestCore`, which requires all matrix jobs to
 succeed. The cross-platform jobs are cut separately, below.
 
@@ -90,7 +90,7 @@ saving each invocation's log. Check Linux x86 with `hot-property`, `remaining-in
 `-PexcludeHeavyTests` to both the partitioned and unpartitioned invocations.
 Count the test cases Gradle reports as `SKIPPED` within `:sirix-core:test` only,
 excluding output from its isolated prerequisite
-test tasks. Those tasks run in every lane and are outside the partition.
+test tasks. Those tasks are outside the partition and run in the `non-index` lane only.
 Each lane count must be nonzero and their sum must equal
 the unpartitioned count at the same commit with the same test configuration.
 Together with the complementary class filters documented here, this establishes an empty
@@ -123,8 +123,8 @@ is empty and their union is the unpartitioned set. Summing the
 interval between successive test classes' first output lines in run 45062256488 (the same
 imprecise measure as above) gives 714 s for `index` and 689 s for `non-index`.
 
-The same task-only partition guarantee applies here: isolated prerequisite test tasks run in
-every lane rather than being split by `coreTestLane`.
+The same task-only partition guarantee applies here: isolated prerequisite test tasks are not
+split by `coreTestLane`; the `non-index` lane runs all of them.
 
 ## macOS and Linux arm64 core cut, Linux remaining cut (2026-11-23)
 
@@ -162,3 +162,29 @@ Cross-platform job names become `Cross-platform tests (macos-latest / core-index
 `(macos-latest / core-non-index)` and the `ubuntu-24.04-arm` equivalents; on failure the jobs upload
 `test-reports-<os>-<lane>`. Linux `TestCore` lanes upload `coverage-core-<lane>` with the new lane
 names.
+
+## Isolated tasks once per platform, fewer macOS lanes (2026-12-25)
+
+The isolated prerequisite test tasks of `sirix-core` used to run in every core lane: three times on
+Linux x86 and twice on each other platform, about 2.5 minutes a lane, always the same tests. They now
+run in the `non-index` lane alone, and in the unpartitioned task
+([CONV-504](../spec/CONV-conventions.md#conv-504--what-each-platform-runs)). `coreTestLane` disables
+the tasks in the other lanes, so the task graph is unchanged. Enabled test tasks of
+`:sirix-core:test` per lane, read from the task graph with `--dry-run`:
+
+| `coreTestLane` | `test` | Isolated tasks enabled | Isolated tasks disabled |
+| --- | ---: | ---: | ---: |
+| none, `non-index`, `remaining` | 1 | 18 | 0 |
+| `hot-property`, `remaining-index`, `index` | 1 | 0 | 18 |
+
+`jacocoMergedReport` accordingly requires the isolated suites' coverage from the `non-index` lane and
+the coverage of `test` from all three.
+
+On a pull request macOS runs `core-non-index` only; `core-index` and `query` run on macOS for `main`,
+release branches and nightly. The measurement is the last 300 runs of the workflow up to 2026-12-25:
+
+| macOS lane | Median minutes | Median wait for a runner | Runs of the last 100 that found no runner | Failures only macOS found |
+| --- | ---: | ---: | ---: | --- |
+| `core-non-index` | 31.4 | 49 | 33 | all of macOS's |
+| `core-index` | 20.2 | 47 | 39 | none |
+| `query` | 18.9 | 55 | 40 | none |

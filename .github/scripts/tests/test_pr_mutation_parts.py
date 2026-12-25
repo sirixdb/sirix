@@ -1,0 +1,574 @@
+"""A mutation analysis divided over jobs (spec/CONV-conventions.md, CONV-207).
+
+The division is checked against the requirement as a plain model. The divided verdict is checked
+against the undivided one: a stand-in for PIT writes, for a fixed set of mutants, the report and the
+census that the changed-line map of its command asks for, so both ways see the same statuses.
+"""
+import contextlib
+import json
+import math
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from hypothesis import given, settings, strategies as st
+
+from test_pr_mutation_dispositions import (METHODS, SOURCE, census_record, class_file, entry,
+                                           mutant, mutation)
+
+settings.register_profile('parts', max_examples=60, deadline=None, derandomize=True)
+settings.load_profile('parts')
+
+CORE, QUERY, REST = 'sirix-core', 'sirix-query', 'sirix-rest-api'
+OTHER = 'src/main/java/a/Other.java'
+
+
+def selection(sizes):
+    """`sizes`: {module: {source: number of changed lines}} as `select` records it."""
+    return ({module: list(sources) for module, sources in sizes.items()},
+            {module: {source: list(range(1, count + 1)) for source, count in sources.items()}
+             for module, sources in sizes.items()})
+
+
+def flat(part):
+    return [(module, source, line) for module, sources in part.items()
+            for source, lines in sources.items() for line in lines]
+
+
+# @Verifies("CONV-207")
+class DivisionTest(unittest.TestCase):
+    """The requirement's rules 1 to 3 on the changes that decide them."""
+
+    def divide(self, sizes):
+        return mutation.divide(*selection(sizes))
+
+    def test_a_change_of_at_most_400_lines_is_one_part(self):
+        for sizes in ({CORE: {'A': 400}}, {CORE: {'A': 399}, QUERY: {'B': 1}}, {CORE: {'A': 1}}):
+            with self.subTest(sizes=sizes):
+                parts, size = self.divide(sizes)
+                self.assertEqual((len(parts), size), (1, 400))
+
+    def test_a_change_of_3000_lines_is_judged_in_parts_of_at_most_400(self):
+        parts, size = self.divide({CORE: {'A': 2500, 'B': 500}})
+        self.assertEqual((len(parts), size), (8, 400))
+        self.assertEqual({len(flat(part)) for part in parts}, {375})
+
+    def test_one_line_more_than_a_part_holds_makes_a_second_part(self):
+        parts, _ = self.divide({CORE: {'A': 401}})
+        self.assertEqual([len(flat(part)) for part in parts], [201, 200])
+
+    def test_a_large_module_is_dealt_out_and_small_modules_stay_whole_together(self):
+        parts, _ = self.divide({CORE: {'A': 900}, QUERY: {'B': 150}, 'sirix-mcp': {'C': 200}})
+        self.assertEqual([sorted(part) for part in parts],
+                         [[CORE], [CORE], [CORE], ['sirix-mcp', QUERY]])
+
+    def test_the_tenth_part_is_the_last_and_the_parts_grow_instead(self):
+        self.assertEqual([len(self.divide({CORE: {'A': count}})[0]) for count in (4000, 4001)],
+                         [10, 10])
+        parts, size = self.divide({CORE: {'A': 12345}})
+        self.assertEqual((len(parts), size), (10, 1235))
+
+    def test_every_part_names_every_source_of_its_module(self):
+        parts, _ = mutation.divide(*selection({CORE: {'A': 1, 'B': 2, 'C': 0}}), size=1)
+        self.assertEqual([sorted(part[CORE]) for part in parts], [['A', 'B', 'C']] * 3)
+
+    def test_an_empty_selection_has_no_part(self):
+        self.assertEqual(self.divide({}), ([], 400))
+
+    def test_an_impossible_division_is_refused(self):
+        for arguments in ({'size': 0}, {'limit': 0}):
+            with self.subTest(arguments=arguments), self.assertRaises(ValueError):
+                mutation.divide(*selection({CORE: {'A': 1}}), **arguments)
+
+
+SIZES = st.dictionaries(st.sampled_from(sorted(mutation.DIRECTORIES)),
+                        st.dictionaries(st.sampled_from('ABCDE'), st.integers(0, 60), min_size=1),
+                        max_size=6)
+
+
+# @Verifies("CONV-207")
+class DivisionPropertyTest(unittest.TestCase):
+
+    @given(SIZES, st.integers(1, 50), st.integers(1, 8))
+    def test_the_parts_are_a_partition_within_the_stated_bounds(self, sizes, size, limit):
+        selected, changed = selection(sizes)
+        parts, used = mutation.divide(selected, changed, size, limit)
+        lines = [line for part in parts for line in flat(part)]
+        expected = flat(changed)
+        self.assertEqual(sorted(lines), sorted(expected))
+        self.assertEqual(len(lines), len(set(lines)))
+        self.assertLessEqual(len(parts), limit)
+        self.assertTrue(all(len(flat(part)) <= used for part in parts))
+        self.assertGreaterEqual(used, size)
+        self.assertEqual({module for part in parts for module in part}, set(selected))
+        self.assertGreaterEqual(len(parts) * used, len(expected))
+        for module, sources in changed.items():
+            total = sum(map(len, sources.values()))
+            shares = [sum(map(len, part[module].values())) for part in parts if module in part]
+            self.assertEqual(len(shares), max(1, math.ceil(total / used)))
+            self.assertLessEqual(max(shares) - min(shares), 1)
+        if used > size:  # the smallest number of lines that fits the limit
+            with patch.object(mutation, 'PART_LIMIT', limit):
+                self.assertGreater(len(mutation.divide(selected, changed, used - 1, 10 ** 9)[0]),
+                                   limit)
+
+    @given(SIZES, st.randoms(use_true_random=False))
+    def test_the_division_depends_on_the_selection_alone(self, sizes, random):
+        selected, changed = selection(sizes)
+
+        def shuffled(mapping):
+            keys = list(mapping)
+            random.shuffle(keys)
+            return {key: mapping[key] for key in keys}
+        other = {module: random.sample(sources, len(sources))
+                 for module, sources in shuffled(selected).items()}
+        lines = {module: shuffled(sources) for module, sources in shuffled(changed).items()}
+        self.assertEqual(mutation.divide(selected, changed, 7), mutation.divide(other, lines, 7))
+
+
+class Checkout:
+    """A git checkout with two changed core sources, and a stand-in for PIT over fixed mutants."""
+
+    def __init__(self, root):
+        self.root = root
+        module = root / 'bundles/sirix-core'
+        classes = module / 'build/classes/java/main/a'
+        classes.mkdir(parents=True)
+        for source, name in ((SOURCE, 'Foo'), (OTHER, 'Other')):
+            (module / source).parent.mkdir(parents=True, exist_ok=True)
+            (module / source).write_text(f'package a;\nclass {name} {{}}\n')
+            (classes / f'{name}.class').write_bytes(class_file(f'a.{name}', f'{name}.java', METHODS))
+        test = module / 'src/test/java/a/FooAllocationTest.java'
+        test.parent.mkdir(parents=True)
+        test.write_text('package a;\nclass FooAllocationTest {}\n')
+        (root / '.github').mkdir()
+        subprocess.run(['git', 'init', '-q', str(root)], check=True)
+        self.commit()
+        self.mutants, self.commands, self.failing_parts = [], [], ()
+        self.evidence = root / 'evidence'
+
+    def commit(self):
+        subprocess.run(['git', '-C', str(self.root), '-c', 'user.name=t', '-c', 'user.email=t@t',
+                        '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'c'],
+                       check=True)
+
+    def pit(self, command, root, log, timeout):
+        self.commands.append(command)
+        path = Path(next(value.partition('=')[2] for value in command
+                         if value.startswith('-PprMutationChangedLinesFile=')))
+        kept = {(record.split('\t')[1], int(line)) for record in path.read_text().splitlines()[1:]
+                for line in record.split('\t')[2].split()}
+        reported, removed = [], []
+        for status, line, name, index in self.mutants:
+            fields = {'klass': f'a.{name}', 'source': f'{name}.java', 'indexes': (index,)}
+            if (f'{name}.java', line) in kept:
+                reported.append(mutant(status, line, **fields))
+            else:
+                removed.append(census_record(line, **fields))
+        report = path.parent / 'report/mutations.xml'
+        report.parent.mkdir(parents=True, exist_ok=True)
+        report.write_text('<mutations>' + ''.join(reported) + '</mutations>')
+        (path.parent / mutation.CENSUS_FILE).write_text(''.join(line + '\n' for line in removed))
+        return int(len(self.commands) in self.failing_parts)
+
+    def select(self, output, changed, head=None, base=None):
+        output.mkdir(parents=True)
+        dispositions = self.root / mutation.DISPOSITIONS_FILE
+        dispositions.unlink(missing_ok=True)
+        if head is not None:
+            dispositions.write_text(head)
+        (output / 'selection.json').write_text(json.dumps({
+            'modules': {CORE: sorted(changed)}, 'changed_lines': {CORE: changed},
+            'dispositions_base': base}))
+
+    @contextlib.contextmanager
+    def tools(self, size=2):
+        divide = mutation.divide
+        with patch.object(mutation, 'resolve_targets',
+                          return_value=(['a.Foo', 'a.Other'], [])) as self.targets, \
+             patch.object(mutation, 'test_scope', return_value=(['a.FooTest*'], [], {})) as self.scope, \
+             patch.object(mutation, 'execute', side_effect=self.pit), \
+             patch.object(mutation, 'divide', side_effect=lambda selected, changed: divide(
+                 selected, changed, size)):
+            yield
+
+    def whole(self, changed, **dispositions):
+        output = self.root / 'whole/pr-mutation'
+        self.select(output, changed, **dispositions)
+        with self.tools():
+            return self.outcome(mutation.run(self.root, output, 60, True), output)
+
+    def analyse(self, changed, **dispositions):
+        """Every part in an output directory of its own, uploaded and downloaded as CI does."""
+        with self.tools():
+            count = 1
+            number = 0
+            while number < count:
+                number += 1
+                output = self.root / f'job-{number}/pr-mutation'
+                self.select(output, changed, **dispositions)
+                count = len(mutation.divide(*mutation.read_selection(output)[:2])[0])
+                mutation.run_part(self.root, output, 60, True, (number, count))
+                shutil.copytree(output, self.evidence / f'pr-mutation-part-{number}')
+        return count
+
+    def judge(self, changed, **dispositions):
+        output = self.root / 'judge/pr-mutation'
+        self.select(output, changed, **dispositions)
+        with self.tools():
+            return self.outcome(mutation.judge(self.root, output, self.evidence, True), output)
+
+    @staticmethod
+    def outcome(code, output):
+        return code, json.loads((output / 'results.json').read_text()), \
+            (output / 'summary.md').read_text()
+
+
+@contextlib.contextmanager
+def checkout():
+    with tempfile.TemporaryDirectory() as temp:
+        yield Checkout(Path(temp))
+
+
+CHANGED = {SOURCE: [10, 11, 12], OTHER: [20, 21]}
+FOUR = [('KILLED', 10, 'Foo', 1), ('SURVIVED', 11, 'Foo', 7), ('KILLED', 12, 'Foo', 9),
+        ('NO_COVERAGE', 21, 'Other', 3), ('SURVIVED', 11, 'Other', 5)]
+
+
+def verdict(outcome):
+    """What the requirement calls the verdict: the outcome, the counts and every judged mutant."""
+    code, results, _ = outcome
+    changed = [module['changed'] for module in results['modules'] if 'changed' in module]
+    return {
+        'code': code,
+        **{name: sum(part[name] for part in changed)
+           for name in ('total', 'killed', 'survived', 'no_coverage', 'detected')},
+        **{name: sorted(json.dumps(value, sort_keys=True) for part in changed
+                        for value in part[name])
+           for name in ('failing', 'dispositioned_equivalent', 'dispositioned_out_of_lane')},
+        'entries': [(record['class'], record['state'], record['failing'])
+                    for record in results['dispositions']['entries']],
+        'lines': sum(module['changed_line_count'] for module in results['modules'])}
+
+
+# @Verifies("CONV-207")
+class PartRunTest(unittest.TestCase):
+
+    def test_a_part_analyses_its_lines_with_the_whole_test_scope_and_gives_no_verdict(self):
+        with checkout() as work:
+            work.mutants = FOUR
+            self.assertEqual(work.analyse(CHANGED), 3)
+            scopes = {tuple(value for value in command if value.startswith('-PprMutationTests='))
+                      for command in work.commands}
+            self.assertEqual((len(work.commands), len(scopes)), (3, 1))
+            maps = [(work.root / f'job-{number}/pr-mutation/sirix-core' / mutation.CHANGED_LINES_FILE)
+                    .read_text().splitlines()[1:] for number in (1, 2, 3)]
+            self.assertEqual(maps, [['a\tFoo.java\t10', 'a\tOther.java\t20'],
+                                    ['a\tFoo.java\t11', 'a\tOther.java\t21'],
+                                    ['a\tFoo.java\t12', 'a\tOther.java\t']])
+            results = json.loads((work.evidence / 'pr-mutation-part-2/results.json').read_text())
+            self.assertIsNone(results['dispositions'])
+
+    def test_a_part_selects_targets_and_tests_as_the_undivided_run_does(self):
+        def asked(work):
+            return [[tuple(map(repr, call.args[1:])) for call in mock.call_args_list]
+                    for mock in (work.targets, work.scope)]
+        with checkout() as work, work.tools():
+            output = work.root / 'one/pr-mutation'
+            work.select(output, CHANGED)
+            (output / mutation.REQUIREMENT_TESTS_FILE).write_text('{"a.Foo": ["a.RequirementTest"]}')
+            mutation.run(work.root, output, 60, True)
+            whole = asked(work)
+            self.assertIn('a.RequirementTest', str(whole))
+            work.targets.reset_mock()
+            work.scope.reset_mock()
+            for number in (1, 2, 3):
+                mutation.run_part(work.root, output, 60, True, (number, 3))
+            self.assertEqual(asked(work), [calls * 3 for calls in whole])
+
+    def two_modules(self, work):
+        work.mutants = FOUR
+        query = work.root / 'bundles/sirix-query'
+        shutil.copytree(work.root / 'bundles/sirix-core', query)
+        output = work.root / 'one/pr-mutation'
+        work.select(output, {SOURCE: [10, 11]})
+        manifest = json.loads((output / 'selection.json').read_text())
+        manifest['modules'][QUERY] = [OTHER]
+        manifest['changed_lines'][QUERY] = {OTHER: [20]}
+        (output / 'selection.json').write_text(json.dumps(manifest))
+        return output
+
+    def test_a_part_analyses_its_own_modules_only(self):
+        with checkout() as work, work.tools():
+            output = self.two_modules(work)
+            for number, module, sources in ((1, CORE, [SOURCE]), (2, QUERY, [OTHER])):
+                self.assertEqual(mutation.run_part(work.root, output, 60, True, (number, 2)), 0)
+                modules = json.loads((output / 'results.json').read_text())['modules']
+                self.assertEqual([(entry['module'], entry['sources']) for entry in modules],
+                                 [(module, sources)])
+
+    def test_a_part_belongs_to_the_modules_of_its_job(self):
+        with checkout() as work, work.tools():
+            output = self.two_modules(work)
+            self.assertEqual(mutation.run_part(work.root, output, 60, True, (1, 1), skip=[CORE]), 0)
+            modules = json.loads((output / 'results.json').read_text())['modules']
+            self.assertEqual([entry['module'] for entry in modules], [QUERY])
+
+    def test_a_part_that_is_stopped_leaves_the_modules_it_finished(self):
+        with checkout() as work, work.tools(size=3):
+            output = self.two_modules(work)
+            analysed = mutation.execute.side_effect
+
+            def stopped(command, *rest):
+                if work.commands:
+                    raise KeyboardInterrupt
+                return analysed(command, *rest)
+            with patch.object(mutation, 'execute', side_effect=stopped), \
+                    self.assertRaises(KeyboardInterrupt):
+                mutation.run_part(work.root, output, 60, True, (1, 1))
+            modules = json.loads((output / 'results.json').read_text())['modules']
+            self.assertEqual([(entry['module'], entry['state']) for entry in modules],
+                             [(CORE, 'complete')])
+
+    def test_the_identity_of_a_part_changes_with_the_selected_lines_only(self):
+        with checkout() as work:
+            def identity(selected, changed):
+                return mutation.part_identity(work.root, {CORE: selected}, {CORE: changed}, 1, 2)
+            first = identity([SOURCE, OTHER], {SOURCE: [1], OTHER: [2]})
+            self.assertEqual(identity([SOURCE, OTHER], {OTHER: [2], SOURCE: [1]}), first)
+            self.assertNotEqual(identity([SOURCE, OTHER], {SOURCE: [1], OTHER: [3]}), first)
+            self.assertNotEqual(identity([SOURCE], {SOURCE: [1], OTHER: [2]}), first)
+
+    def test_a_part_of_another_division_is_refused(self):
+        with checkout() as work, work.tools():
+            output = work.root / 'one/pr-mutation'
+            work.select(output, CHANGED)
+            with self.assertRaisesRegex(ValueError, 'has 3 part'):
+                mutation.run_part(work.root, output, 60, True, (1, 4))
+
+    def test_an_unfinished_part_fails_its_job(self):
+        with checkout() as work, work.tools():
+            work.mutants, work.failing_parts = FOUR, (1,)
+            output = work.root / 'one/pr-mutation'
+            work.select(output, CHANGED)
+            self.assertEqual(mutation.run_part(work.root, output, 60, True, (1, 3)), 1)
+            self.assertEqual(mutation.run_part(work.root, output, 60, True, (1, 3)), 0)
+
+    def test_the_command_line_names_a_part(self):
+        self.assertEqual(mutation.parse_part('3/10'), (3, 10))
+        self.assertEqual(mutation.parse_part('10/10'), (10, 10))
+        for text in ('0/3', '4/3', '3', '1/0', '-1/2', '1/2/3', ' 1/2'):
+            with self.subTest(text=text), self.assertRaises(mutation.argparse.ArgumentTypeError):
+                mutation.parse_part(text)
+
+    def test_the_matrix_lists_the_parts_of_the_divided_jobs_only(self):
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp)
+
+            def listed(sizes):
+                modules, changed = selection(sizes)
+                (output / 'selection.json').write_text(json.dumps(
+                    {'modules': modules, 'changed_lines': changed}))
+                return mutation.list_parts(output)
+            self.assertEqual(listed({CORE: {'A': 400}, REST: {'B': 400}}), [])
+            self.assertEqual(listed({}), [])
+            self.assertEqual(listed({CORE: {'A': 400}, REST: {'B': 401}}), [
+                {'lane': 'pr-mutation-rest', 'part': '1/2', 'artifact': 'pr-mutation-rest-part-1'},
+                {'lane': 'pr-mutation-rest', 'part': '2/2', 'artifact': 'pr-mutation-rest-part-2'}])
+            self.assertEqual([(entry['lane'], entry['part']) for entry in
+                              listed({CORE: {'A': 500}, QUERY: {'A': 100}, REST: {'B': 1}})],
+                             [('pr-mutation', '1/3'), ('pr-mutation', '2/3'), ('pr-mutation', '3/3')])
+
+
+STATUSES = st.sampled_from(('KILLED', 'SURVIVED', 'NO_COVERAGE', 'TIMED_OUT'))
+MUTANTS = st.lists(st.tuples(STATUSES, st.sampled_from((10, 11, 12, 20, 21)),
+                             st.sampled_from(('Foo', 'Other')), st.integers(1, 9)),
+                   min_size=1, max_size=12, unique_by=lambda value: value[2:])
+
+
+# @Verifies("CONV-207")
+class JudgePartsTest(unittest.TestCase):
+
+    def both(self, work, changed=None, **dispositions):
+        changed = changed or CHANGED
+        whole = work.whole(changed, **dispositions)
+        work.analyse(changed, **dispositions)
+        return whole, work.judge(changed, **dispositions)
+
+    def test_the_divided_verdict_is_the_undivided_one(self):
+        accepted = entry(indexes=[7])
+        stale = entry(**{'class': 'a.Other'}, indexes=[99])
+        elsewhere = entry(**{'class': 'a.Other'}, indexes=[5])
+        cases = {'undisposed': {}, 'accepted': {'head': accepted},
+                 'stale': {'head': stale, 'base': stale},
+                 'off the diff': {'head': elsewhere, 'base': elsewhere},
+                 'to confirm': {'head': accepted, 'base': accepted}, 'invalid': {'head': '[[x]]'}}
+        for name, dispositions in cases.items():
+            with self.subTest(case=name), checkout() as work:
+                work.mutants = FOUR
+                whole, divided = self.both(work, **dispositions)
+                self.assertEqual(verdict(divided), verdict(whole))
+                self.assertEqual(verdict(whole)['code'], 1)
+
+    def test_a_clean_change_stays_clean_and_the_summary_says_how_it_was_divided(self):
+        with checkout() as work:
+            work.mutants = [('KILLED', 10, 'Foo', 1), ('SURVIVED', 11, 'Foo', 7)]
+            whole, divided = self.both(work, head=entry())
+            self.assertEqual(verdict(divided), verdict(whole))
+            self.assertEqual(divided[0], 0)
+            self.assertEqual(divided[1]['division'], {'parts': 3, 'lines': 2})
+            self.assertIn('divided into 3 parts of at most 2 changed lines', divided[2])
+            self.assertIn('sirix-core (part 2 of 3): complete', divided[2])
+            self.assertNotIn('division', whole[1])
+
+    def test_the_divided_result_lists_what_nobody_analysed_as_the_undivided_one(self):
+        def judged(work, name, judge):
+            output = work.root / name / 'pr-mutation'
+            work.select(output, CHANGED)
+            manifest = json.loads((output / 'selection.json').read_text())
+            manifest['modules'][CORE].remove(OTHER)  # a comment-only source
+            manifest['not_built'] = ['bundles/sirix-core/src/main/java/a/Left.java']
+            (output / 'selection.json').write_text(json.dumps(manifest))
+            judge(output)
+            document = json.loads((output / 'results.json').read_text())
+            return {key: value for key, value in document.items()
+                    if key not in ('modules', 'division')}
+        with checkout() as work, work.tools():
+            whole = judged(work, 'whole', lambda output: mutation.run(
+                work.root, output, 60, True, skip=[REST]))
+            divided = judged(work, 'judge', lambda output: mutation.judge(
+                work.root, output, work.evidence, True, skip=[REST]))
+            self.assertEqual(divided, whole)
+            self.assertEqual(whole['comment_only'], {CORE: {OTHER: 2}})
+            self.assertTrue(whole['not_built'] and whole['partition'])
+
+    @settings(max_examples=25)
+    @given(MUTANTS, st.booleans())
+    def test_any_statuses_are_judged_as_undivided(self, mutants, disposed):
+        with checkout() as work:
+            work.mutants = mutants
+            whole, divided = self.both(work, head=entry() if disposed else None)
+            self.assertEqual(verdict(divided), verdict(whole))
+
+    def spoiled(self, spoil):
+        with checkout() as work:
+            work.mutants = [('KILLED', line, 'Foo', line) for line in (10, 11, 12)]
+            work.analyse(CHANGED)
+            spoil(work)
+            return work.judge(CHANGED)
+
+    def test_the_untouched_evidence_of_these_cases_is_clean(self):
+        self.assertEqual(self.spoiled(lambda work: None)[0], 0)
+
+    def test_a_part_without_its_own_evidence_is_never_clean(self):
+        second = 'pr-mutation-part-2'
+
+        def edit(name, change):
+            def spoil(work):
+                path = work.evidence / second / name
+                document = json.loads(path.read_text())
+                change(document)
+                path.write_text(json.dumps(document))
+            return spoil
+
+        def replace_by_the_first(work):
+            shutil.rmtree(work.evidence / second)
+            shutil.copytree(work.evidence / 'pr-mutation-part-1', work.evidence / second)
+        module = 'sirix-core/report/mutations.xml'
+        cases = {
+            'missing': lambda work: shutil.rmtree(work.evidence / second),
+            'no part': lambda work: shutil.rmtree(work.evidence),
+            'twice': replace_by_the_first,
+            'another revision': lambda work: work.commit(),
+            'another selection': edit('part.json', lambda part: part.update(selection='0' * 64)),
+            'another division': edit('part.json', lambda part: part.update(of=4)),
+            'no identity': lambda work: (work.evidence / second / 'part.json').unlink(),
+            'no result': lambda work: (work.evidence / second / 'results.json').unlink(),
+            'not an object': lambda work: (work.evidence / second / 'results.json').write_text('[]'),
+            'another module': edit('results.json',
+                                   lambda value: value['modules'][0].update(module=QUERY)),
+            'unfinished': edit('results.json', lambda value: value['modules'][0].update(
+                executed=False, state='timed out', error='too slow')),
+            'unclear': edit('results.json', lambda value: value['modules'][0].update(executed=None)),
+            'contradicting': edit('results.json',
+                                  lambda value: value['modules'][0].update(executed=False)),
+            'torn report': lambda work: (work.evidence / second / module).write_text('<mutations><m'),
+            'torn census': lambda work: (work.evidence / second / 'sirix-core' / mutation.CENSUS_FILE)
+            .write_text('{'),
+        }
+        reasons = {'missing': 'it left no evidence', 'twice': 'its evidence was made for',
+                   'another revision': 'its evidence was made for',
+                   'another module': 'it does not report exactly its modules',
+                   'not an object': 'the evidence of the part is unusable: '}
+        for name, spoil in cases.items():
+            with self.subTest(case=name):
+                code, results, summary = self.spoiled(spoil)
+                if name in reasons:
+                    part = results['modules'][1]
+                    self.assertEqual((part['state'], part['sources']), ('error', sorted(CHANGED)))
+                    self.assertIn(reasons[name], part['error'])
+                self.assertEqual(code, 1)
+                states = {module['part']: module['state'] for module in results['modules']}
+                self.assertEqual(set(states), {'1 of 3', '2 of 3', '3 of 3'})
+                self.assertNotEqual(states['2 of 3'], 'complete')
+                self.assertIn('sirix-core (part 2 of 3)', summary)
+
+    def test_evidence_of_no_part_is_refused(self):
+        def add(work):
+            shutil.copytree(work.evidence / 'pr-mutation-part-1', work.evidence / 'pr-mutation-part-4')
+        with self.assertRaisesRegex(ValueError, 'pr-mutation-part-4'):
+            self.spoiled(add)
+
+    def test_a_changed_line_mutant_that_every_part_removed_fails(self):
+        # A census explains an empty report of one part; the other parts' censuses refute it.
+        report = 'pr-mutation-part-2/sirix-core/report/mutations.xml'
+        for lose in (lambda work: (work.evidence / report).write_text('<mutations></mutations>'),
+                     lambda work: (work.evidence / report).unlink()):
+            code, results, summary = self.spoiled(lose)
+            self.assertEqual({module['state'] for module in results['modules']}, {'complete'})
+            self.assertEqual(code, 1)
+            self.assertIn('a.Foo:11', summary)
+            self.assertIn('no part measured it', summary)
+
+    def test_only_a_changed_line_mutant_that_nobody_judged_is_named_and_once(self):
+        source = 'src/main/kotlin/a/b/Foo.kt'
+
+        def census(line, index, name='Foo'):
+            record = json.loads(census_record(line, klass=f'a.b.{name}', source=f'{name}.kt',
+                                              indexes=(index,)))
+            return mutation.census_identity(record), {'line': line, 'source': f'{name}.kt'}
+        reported, generated, lost = census(10, 1), census(11, 2), census(12, 3)
+        off_the_diff = dict([census(99, 4), census(10, 5, 'Neighbour')])
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / 'bundles/sirix-core' / source
+            path.parent.mkdir(parents=True)
+            path.write_text('package a.b\nclass Foo\n')
+            # The first part reported one mutant and removed a compiler-generated one (CONV-205);
+            # each part's census holds the mutants of the other part's lines.
+            parts = [{'module': CORE, 'sources': [source], 'state': 'complete',
+                      '_mutants': [{'identity': reported[0]}], '_generated': dict([generated]),
+                      '_census': {**off_the_diff, **dict([lost])}},
+                     {'module': CORE, 'sources': [source], 'state': 'complete', '_mutants': [],
+                      '_generated': {}, '_census': {**off_the_diff, **dict([reported, generated, lost])}}]
+            changed = {CORE: {source: [10, 11, 12]}}
+            found = list(mutation.unmeasured_mutants(Path(temp), parts, changed))
+            self.assertEqual([result is parts[0] for result, _ in found], [True])
+            self.assertTrue(found[0][1].startswith(f'a.b.Foo:12 ({lost[0][3]}) '), found[0][1])
+            parts[1]['state'] = 'timed out'
+            self.assertEqual(list(mutation.unmeasured_mutants(Path(temp), parts, changed)), [])
+
+    def test_a_job_without_a_changed_source_judges_its_entries_only(self):
+        with checkout() as work, work.tools():
+            output = work.root / 'judge/pr-mutation-rest'
+            work.select(output, CHANGED, head=entry())
+            code = mutation.judge(work.root, output, work.evidence, True, only=[REST])
+            results = json.loads((output / 'results.json').read_text())
+            self.assertEqual((code, results['modules']), (0, []))
+            self.assertEqual(results['dispositions']['elsewhere'], 1)
+
+
+if __name__ == '__main__':
+    unittest.main()
