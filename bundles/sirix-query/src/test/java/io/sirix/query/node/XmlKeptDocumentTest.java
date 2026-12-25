@@ -18,8 +18,10 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.lang.ref.WeakReference;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -180,6 +182,23 @@ final class XmlKeptDocumentTest {
     assertFalse(first.getTrx().isClosed());
     assertEquals("first", text(first));
     assertSame(again, collection.getDocument(resource, 1));
+  }
+
+  /** Only the collection could still hold the document, so the collector takes it once it lets go. */
+  @Test
+  @Verifies("QRY-805")
+  void aReleasedResourceLeavesNoDocumentBehind() throws InterruptedException {
+    final WeakReference<XmlDBNode> document = new WeakReference<>(collection.getDocument(resource, 1));
+
+    collection.releaseResourceSession(resource);
+
+    final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+    while (document.get() != null && System.nanoTime() < deadline) {
+      System.gc();
+      Thread.sleep(25);
+    }
+    assertNull(document.get());
+    assertEquals("first", text(collection.getDocument(resource, 1)));
   }
 
   @Test

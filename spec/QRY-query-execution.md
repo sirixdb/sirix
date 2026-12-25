@@ -760,6 +760,9 @@ evaluated, exactly as a collection that kept nothing would:
   evaluated. A later commit or a truncation may change which revision that is, so an instant MUST be
   resolved for every selection and MUST NOT be a key under which a document is kept.
 - A kept document whose reader is closed MUST NOT be answered. The selection opens a new reader.
+- When the collection releases the session of a resource or removes the resource, it MUST let go of the
+  documents it kept for it. A store that creates and removes resources for a long time otherwise holds
+  documents that no selection can be answered with.
 
 Without a truncation and with its reader open, a kept document MUST be answered again, without
 opening another reader. Replacing one MUST NOT close its reader: a caller may still read a retained
