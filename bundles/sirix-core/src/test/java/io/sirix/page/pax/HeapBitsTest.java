@@ -24,7 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 /**
  * Packing and point decoding on heap arrays, against the bits written out by hand and BigInteger.
  */
-final class BitUnpackSimdHeapTest {
+final class HeapBitsTest {
   /** A value and the width it is packed in. */
   private record Field(int width, long value) {
     private long expected() {
@@ -37,11 +37,11 @@ final class BitUnpackSimdHeapTest {
   @Test
   void bitsRunFromTheLeastSignificantBitOfTheFirstByte() {
     final byte[] packed = new byte[3];
-    new BitUnpackSimd.Appender(packed, 0).append(0b101, 3).append(0b1_0000_0011, 9).append(0xABC, 12).finish();
+    new HeapBits.Appender(packed, 0).append(0b101, 3).append(0b1_0000_0011, 9).append(0xABC, 12).finish();
     assertArrayEquals(new byte[] {0b0001_1101, (byte) 0b1100_1000, (byte) 0xAB}, packed);
-    assertEquals(0b101, BitUnpackSimd.decodeAt(packed, 0, 3));
-    assertEquals(0b1_0000_0011, BitUnpackSimd.decodeAt(packed, 3, 9));
-    assertEquals(0xABC, BitUnpackSimd.decodeAt(packed, 12, 12));
+    assertEquals(0b101, HeapBits.decodeAt(packed, 0, 3));
+    assertEquals(0b1_0000_0011, HeapBits.decodeAt(packed, 3, 9));
+    assertEquals(0xABC, HeapBits.decodeAt(packed, 12, 12));
   }
 
   @Test
@@ -53,8 +53,8 @@ final class BitUnpackSimdHeapTest {
           for (final long sample : samples) {
             final Field field = new Field(width, sample);
             final byte[] packed = new byte[(shift + width + 7) / 8 + slack];
-            new BitUnpackSimd.Appender(packed, 0).append(0, shift).append(sample, width).finish();
-            assertEquals(field.expected(), BitUnpackSimd.decodeAt(packed, shift, width));
+            new HeapBits.Appender(packed, 0).append(0, shift).append(sample, width).finish();
+            assertEquals(field.expected(), HeapBits.decodeAt(packed, shift, width));
             assertEquals(BigInteger.valueOf(field.expected()).and(mask(64)).shiftLeft(shift), number(packed),
                 "All other bits are zero");
           }
@@ -73,7 +73,7 @@ final class BitUnpackSimdHeapTest {
     final byte[] packed = new byte[(int) ((bits + 7) / 8)];
     BigInteger model = BigInteger.ZERO;
     long at = start;
-    final BitUnpackSimd.Appender appender = new BitUnpackSimd.Appender(packed, 0);
+    final HeapBits.Appender appender = new HeapBits.Appender(packed, 0);
     for (int bit = 0; bit < start; bit++) {
       appender.append(0, 1);
     }
@@ -86,7 +86,7 @@ final class BitUnpackSimdHeapTest {
     assertEquals(model, number(packed));
     at = start;
     for (final Field field : fields) {
-      assertEquals(field.expected(), BitUnpackSimd.decodeAt(packed, at, field.width()));
+      assertEquals(field.expected(), HeapBits.decodeAt(packed, at, field.width()));
       at += field.width();
     }
   }
@@ -95,7 +95,7 @@ final class BitUnpackSimdHeapTest {
   void heapAndSegmentDecodersReadTheSameColumn(@ForAll @IntRange(min = 1, max = 64) final int width,
       @ForAll final long[] values) {
     final byte[] packed = new byte[(values.length * width + 7) / 8];
-    final BitUnpackSimd.Appender appender = new BitUnpackSimd.Appender(packed, 0);
+    final HeapBits.Appender appender = new HeapBits.Appender(packed, 0);
     for (final long value : values) {
       appender.append(value, width);
     }
@@ -105,7 +105,7 @@ final class BitUnpackSimdHeapTest {
       MemorySegment.copy(packed, 0, segment, ValueLayout.JAVA_BYTE, 0, packed.length);
       for (int index = 0; index < values.length; index++) {
         assertEquals(BitUnpackSimd.decodeAt(segment, 0, width, BitUnpackSimd.maskFor(width), index),
-            BitUnpackSimd.decodeAt(packed, (long) index * width, width));
+            HeapBits.decodeAt(packed, (long) index * width, width));
       }
     }
   }
@@ -113,31 +113,31 @@ final class BitUnpackSimdHeapTest {
   @Test
   void valuesOutsideTheArrayAreRefused() {
     final byte[] packed = new byte[16];
-    assertThrows(IndexOutOfBoundsException.class, () -> BitUnpackSimd.decodeAt(packed, 65, 64));
-    assertThrows(IndexOutOfBoundsException.class, () -> BitUnpackSimd.decodeAt(packed, 128, 1));
-    assertThrows(IndexOutOfBoundsException.class, () -> BitUnpackSimd.decodeAt(packed, -1, 1));
+    assertThrows(IndexOutOfBoundsException.class, () -> HeapBits.decodeAt(packed, 65, 64));
+    assertThrows(IndexOutOfBoundsException.class, () -> HeapBits.decodeAt(packed, 128, 1));
+    assertThrows(IndexOutOfBoundsException.class, () -> HeapBits.decodeAt(packed, -1, 1));
     // Offsets whose byte number needs more than 32 bits: an array index of 32 bits would wrap to 0.
     for (final long wrapping : new long[] {1L << 35, 1L << 36, Long.MAX_VALUE - 63, Long.MIN_VALUE}) {
-      assertThrows(IndexOutOfBoundsException.class, () -> BitUnpackSimd.decodeAt(packed, wrapping, 8));
+      assertThrows(IndexOutOfBoundsException.class, () -> HeapBits.decodeAt(packed, wrapping, 8));
     }
     assertArrayEquals(new byte[16], packed);
-    assertEquals(0, BitUnpackSimd.decodeAt(packed, 128, 0));
-    assertEquals(0, BitUnpackSimd.decodeAt(packed, 64, 64));
+    assertEquals(0, HeapBits.decodeAt(packed, 128, 0));
+    assertEquals(0, HeapBits.decodeAt(packed, 64, 64));
   }
 
   @Test
   void anAppenderStartsAtItsByteAndRefusesWhatDoesNotFit() {
     final byte[] packed = new byte[12];
     Arrays.fill(packed, 0, 3, (byte) 0x7F);
-    new BitUnpackSimd.Appender(packed, 3).append(-1, 64).append(0b11, 2).finish();
+    new HeapBits.Appender(packed, 3).append(-1, 64).append(0b11, 2).finish();
     assertArrayEquals(new byte[] {0x7F, 0x7F, 0x7F, -1, -1, -1, -1, -1, -1, -1, -1, 0b11}, packed);
 
-    assertThrows(IllegalArgumentException.class, () -> new BitUnpackSimd.Appender(packed, 0).append(1, 65));
-    assertThrows(IllegalArgumentException.class, () -> new BitUnpackSimd.Appender(packed, 0).append(1, -1));
-    assertThrows(IndexOutOfBoundsException.class, () -> new BitUnpackSimd.Appender(packed, 13));
-    assertThrows(IndexOutOfBoundsException.class, () -> new BitUnpackSimd.Appender(packed, -1));
-    assertThrows(IndexOutOfBoundsException.class, () -> new BitUnpackSimd.Appender(packed, 5).append(1, 64));
-    assertThrows(IndexOutOfBoundsException.class, () -> new BitUnpackSimd.Appender(packed, 12).append(1, 1).finish());
+    assertThrows(IllegalArgumentException.class, () -> new HeapBits.Appender(packed, 0).append(1, 65));
+    assertThrows(IllegalArgumentException.class, () -> new HeapBits.Appender(packed, 0).append(1, -1));
+    assertThrows(IndexOutOfBoundsException.class, () -> new HeapBits.Appender(packed, 13));
+    assertThrows(IndexOutOfBoundsException.class, () -> new HeapBits.Appender(packed, -1));
+    assertThrows(IndexOutOfBoundsException.class, () -> new HeapBits.Appender(packed, 5).append(1, 64));
+    assertThrows(IndexOutOfBoundsException.class, () -> new HeapBits.Appender(packed, 12).append(1, 1).finish());
   }
 
   @Property(tries = 1000)
@@ -150,7 +150,7 @@ final class BitUnpackSimdHeapTest {
     }
     LongArrays.quickSort(values, Long::compareUnsigned);
     final byte[] packed = new byte[(start + values.length * width + 7) / 8 + slack];
-    final BitUnpackSimd.Appender appender = new BitUnpackSimd.Appender(packed, 0).append(-1, start);
+    final HeapBits.Appender appender = new HeapBits.Appender(packed, 0).append(-1, start);
     for (final long value : values) {
       appender.append(value, width);
     }
@@ -166,22 +166,57 @@ final class BitUnpackSimdHeapTest {
       while (expected < values.length && Long.compareUnsigned(values[expected], bound) <= 0) {
         expected++;
       }
-      assertEquals(expected, BitUnpackSimd.countThrough(packed, start, width, values.length, bound));
+      assertEquals(expected, HeapBits.countThrough(packed, start, width, values.length, bound));
+    }
+  }
+
+  /**
+   * The answer depends neither on where a column starts nor on how much of the array lies behind it.
+   */
+  @Test
+  void aSearchFindsTheSameCountWhereverTheColumnLies() {
+    for (int width = 0; width <= 64; width++) {
+      final long largest = width == 64
+          ? -1L
+          : (1L << width) - 1;
+      final long[] values = {0, largest >>> 1, largest, largest, largest};
+      for (int start = 0; start < 8; start++) {
+        for (int behind = 0; behind <= 9; behind++) {
+          final byte[] packed = new byte[(start + values.length * width + 7) / 8 + behind];
+          final HeapBits.Appender appender = new HeapBits.Appender(packed, 0).append(0, start);
+          for (final long value : values) {
+            appender.append(value, width);
+          }
+          appender.finish();
+          for (final long bound : new long[] {0, largest >>> 1, largest - 1, largest}) {
+            int expected = 0;
+            for (final long value : values) {
+              if (Long.compareUnsigned(value, bound) <= 0) {
+                expected++;
+              }
+            }
+            assertEquals(expected, HeapBits.countThrough(packed, start, width, values.length, bound));
+          }
+        }
+      }
     }
   }
 
   @Test
   void columnsOutsideTheArrayAreNotSearched() {
     final byte[] packed = new byte[16];
-    assertEquals(16, BitUnpackSimd.countThrough(packed, 0, 8, 16, 0));
-    assertEquals(0, BitUnpackSimd.countThrough(packed, 128, 8, 0, 0));
-    assertEquals(9, BitUnpackSimd.countThrough(packed, 128, 0, 9, 0));
-    assertThrows(IndexOutOfBoundsException.class, () -> BitUnpackSimd.countThrough(packed, 1, 8, 16, 0));
-    assertThrows(IndexOutOfBoundsException.class, () -> BitUnpackSimd.countThrough(packed, 0, 8, 17, 0));
-    assertThrows(IndexOutOfBoundsException.class, () -> BitUnpackSimd.countThrough(packed, -1, 8, 1, 0));
-    assertThrows(IllegalArgumentException.class, () -> BitUnpackSimd.countThrough(packed, 0, 65, 1, 0));
-    assertThrows(IllegalArgumentException.class, () -> BitUnpackSimd.countThrough(packed, 0, -1, 1, 0));
-    assertThrows(IllegalArgumentException.class, () -> BitUnpackSimd.countThrough(packed, 0, 8, -1, 0));
+    assertEquals(16, HeapBits.countThrough(packed, 0, 8, 16, 0));
+    assertEquals(0, HeapBits.countThrough(packed, 128, 8, 0, 0));
+    assertEquals(9, HeapBits.countThrough(packed, 128, 0, 9, 0));
+    assertThrows(IndexOutOfBoundsException.class, () -> HeapBits.countThrough(packed, 1, 8, 16, 0));
+    assertThrows(IndexOutOfBoundsException.class, () -> HeapBits.countThrough(packed, 0, 8, 17, 0));
+    // The values that decide this search lie in the array, but not all values of the column do.
+    Arrays.fill(packed, 2, 16, (byte) 1);
+    assertThrows(IndexOutOfBoundsException.class, () -> HeapBits.countThrough(packed, 0, 8, 17, 0));
+    assertThrows(IndexOutOfBoundsException.class, () -> HeapBits.countThrough(packed, -1, 8, 1, 0));
+    assertThrows(IllegalArgumentException.class, () -> HeapBits.countThrough(packed, 0, 65, 1, 0));
+    assertThrows(IllegalArgumentException.class, () -> HeapBits.countThrough(packed, 0, -1, 1, 0));
+    assertThrows(IllegalArgumentException.class, () -> HeapBits.countThrough(packed, 0, 8, -1, 0));
   }
 
   @Provide

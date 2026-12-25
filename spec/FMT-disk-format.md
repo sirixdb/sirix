@@ -1541,7 +1541,9 @@ and so does the revision mapping ([DISK_FORMAT.md](../docs/DISK_FORMAT.md#2-page
 The maintainer accepted the layout choices of FMT-601 to FMT-605 on 2026-12-25; they are listed in
 [TEMPORAL_AGGREGATE_BYTES.md](../docs/TEMPORAL_AGGREGATE_BYTES.md#decided-choices). They can be changed
 until the 1.0 format is frozen, and they hold on one condition: no measurable slowdown against the
-eight-byte form, for reads and for commits.
+eight-byte form, for reads and for commits. Timing is still to come;
+[Work compared with main](../docs/TEMPORAL_AGGREGATE_BYTES.md#work-compared-with-main) lists every
+operation that does more work than before.
 
 These notations are used below.
 
@@ -1560,7 +1562,7 @@ These notations are used below.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [TemporalAggregateParts.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateParts.java); [BitUnpackSimd.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/BitUnpackSimd.java):`decodeAt`, `countThrough`, `Appender`
+- **Code:** [TemporalAggregateParts.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateParts.java); [HeapBits.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/HeapBits.java):`decodeAt`, `countThrough`, `Appender`
 - **Verified by:** [TemporalAggregatePartFormatConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartFormatConformanceTest.java):`treePartBytesArePinned`, `candidatePartBytesArePinned`, `aPartWithoutContentHasOnlyItsHeader`, `everyWidthReadsBackInEveryColumn`, `sumsOfEveryWidthUpTo128BitsAreExact`; [TemporalAggregatePartPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartPropertyTest.java):`partsHaveTheBytesAndAnswersOfThePlainModel`.
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** The two fixtures were computed by hand from this text. The plain model of the other tests ([TemporalAggregatePartImage.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartImage.java)) was written from this text and shares no code with the encoder. The frozen corpus (FMT-208) has no resource with a temporal aggregate yet.
@@ -1633,7 +1635,7 @@ three rules: it MUST decode every width in range exactly.
 - **Code:** [TemporalAggregateStorage.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateStorage.java):`GroupHead`
 - **Verified by:** [TemporalAggregateHeadFormatConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateHeadFormatConformanceTest.java):`headBytesArePinned`, `headsRoundTripWithTheBytesOfThePlainModel`, `aTierFollowsTheWeightInStepsOfSixteen`, `damagedHeadsAreRefused`, `aHeadInTheEightByteFormIsRefused`; [TemporalAggregateMaintenanceWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/TemporalAggregateMaintenanceWorkBudgetTest.java):`tierCascadesBoundTotalWorkAcrossPublicationsAndBarriers` (the tiers that follow the weight).
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** None known.
+- **Gap/note:** Decoding a head of few parts and encoding any head take more instructions than the eight-byte form; the counts and how often they occur are in [Work compared with main](../docs/TEMPORAL_AGGREGATE_BYTES.md#work-compared-with-main). Timing is still to come.
 
 The value of a group-head slot MUST be
 `[parts:u8][rows:uv][checkpoint weight:uv][delta weight:uv][base:uv][width:u8]`, then one packed region
@@ -1669,7 +1671,7 @@ round-trips against a plain model. Every truncation and every extension of a hea
 - **Code:** [TemporalAggregateStorage.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateStorage.java):`partKey`; [ChangeLogGroupKey.java](../bundles/sirix-core/src/main/java/io/sirix/index/changelog/ChangeLogGroupKey.java)
 - **Verified by:** [TemporalAggregateKeyFormatConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateKeyFormatConformanceTest.java):`partKeyBytesArePinned`, `partKeysSortByPartAndThenByChunk`, `integerItemsArePinnedAtEveryLength`, `integerItemsSortByValue`, `everyItemKindIsPinnedAndReadsBack`, `stringItemsKeepTheirLengthOrderAndTheSizeLimit`, `itemsAfterAStringOfAnyScriptReadBack`, `aGroupKeyStartsWithItsPrefix`, `columnsOutsideTheSchemaAreRefused`, `damagedAndReplacedItemsAreRefused`; [ChangeLogSlabTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogSlabTest.java):`typedGroupKeysRetainCanonicalBytesAndEnforceInlineSize`, `typedGroupKeysPreserveSignedNumbersAndUtf8AtTheSizeBoundary`; [TemporalAggregateGroupColumnsTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateGroupColumnsTest.java):`everyColumnTypeHasItsItemInTheStoredKey`, `aGroupValueOfAnotherTypeIsNotServable`; [TemporalAggregateGroupTypesTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/TemporalAggregateGroupTypesTest.java):`groupsOfEveryTypeReturnTheirValues`
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** None known.
+- **Gap/note:** Writing a key with numbers takes more instructions than the eight-byte form; the counts are in [Work compared with main](../docs/TEMPORAL_AGGREGATE_BYTES.md#work-compared-with-main). Timing is still to come.
 
 `ou(v)` is the *ordered unsigned* form `[n:u8]` followed by the `n` significant bytes of `v`, most
 significant first; `n` is 0 for `v = 0`. Its unsigned byte order is the order of the numbers.
@@ -1756,7 +1758,7 @@ damaged image is refused. A value one above the range of a column widens it and 
 - **Code:** [TemporalAggregateParts.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateParts.java):`PointReader`; [TemporalAggregateIndexes.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateIndexes.java)
 - **Verified by:** [TemporalAggregatePartPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartPropertyTest.java):`partsHaveTheBytesAndAnswersOfThePlainModel`; [TemporalAggregatePartFormatConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartFormatConformanceTest.java):`aDeltaIsEmptyOnlyIfItsChangesCancelInEveryLane`, `aTailCountsAValueInItsOwnLane`, `tailIntervalsOutsideTheDomainAreRefused`, `aFoldLooksUpAChunkOncePerRowAndVector`; [TemporalAggregateStorageStrategyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateStorageStrategyTest.java):`everyRevisionKeepsItsAnswers`; [TemporalAggregatePointWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/TemporalAggregatePointWorkBudgetTest.java):`smallGroupsOverWholeDays`, `largeGroupsOverTimesOfDay`.
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** The limits of the work budget are the counts of format 5 for the same histories. Timings are not evidence of this requirement; a paired measurement on a quiet machine is still to come.
+- **Gap/note:** The limits of the work budget are the counts of format 5 for the same histories. Timings are not evidence of this requirement; a paired measurement on a quiet machine is still to come. [Work compared with main](../docs/TEMPORAL_AGGREGATE_BYTES.md#work-compared-with-main) lists what is known to cost more.
 
 The stored form MUST NOT change an answer. For every group and every coordinate, the record count, the
 presence, the 128-bit sum, the minimum and the maximum MUST equal those of the live records, whatever

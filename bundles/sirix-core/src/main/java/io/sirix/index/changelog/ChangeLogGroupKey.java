@@ -6,7 +6,6 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 
@@ -35,12 +34,11 @@ public final class ChangeLogGroupKey {
   /** The code of the empty string. Any other string adds the number of bytes of its length. */
   private static final int STRING_CODE = 0x80;
 
-  private static final VarHandle LONG = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.BIG_ENDIAN);
-  private static final VarHandle INT = MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.BIG_ENDIAN);
-  private static final VarHandle SHORT = MethodHandles.byteArrayViewVarHandle(short[].class, ByteOrder.BIG_ENDIAN);
-
   /** The size of no key: the row has a value that no group key can hold, or too many bytes. */
   private static final int NO_KEY = 0;
+
+  private static final VarHandle INT = MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.BIG_ENDIAN);
+  private static final VarHandle SHORT = MethodHandles.byteArrayViewVarHandle(short[].class, ByteOrder.BIG_ENDIAN);
 
   private ChangeLogGroupKey() {}
 
@@ -137,10 +135,7 @@ public final class ChangeLogGroupKey {
 
   /** Writes one item and returns the offset after it, or -1 if the array cannot hold it. */
   public static int putLong(final byte[] key, final int offset, final long value) {
-    final int length = integerBytes(value);
-    return put(key, offset, value < 0
-        ? INTEGER_CODE - length
-        : INTEGER_CODE + length, value, length);
+    return put(key, offset, integerCode(value), value, integerBytes(value));
   }
 
   /** Writes one item and returns the offset after it, or -1 if the array cannot hold it. */
@@ -166,27 +161,26 @@ public final class ChangeLogGroupKey {
       return -1;
     }
     key[offset] = (byte) code;
-    // At most three stores and no loop: this runs for every row of a bulk load.
-    int at = offset + 1;
-    int rest = length;
-    if (rest == Long.BYTES) {
-      LONG.set(key, at, number);
-      return at + Long.BYTES;
+    putNumber(key, offset + 1, number, length);
+    return offset + 1 + length;
+  }
+
+  /**
+   * Writes the low bytes of a number, the most significant one first. Two stores that may overlap
+   * cover each length without a loop: a commit writes the key of every changed row.
+   */
+  public static void putNumber(final byte[] key, final int offset, final long number, final int length) {
+    // The number at the upper end of a word: Java takes the shift modulo 64.
+    final long upper = number << -(length << 3);
+    if (length >= Integer.BYTES) {
+      INT.set(key, offset, (int) (upper >>> Integer.SIZE));
+      INT.set(key, offset + length - Integer.BYTES, (int) number);
+    } else if (length >= Short.BYTES) {
+      SHORT.set(key, offset, (short) (upper >>> Long.SIZE - Short.SIZE));
+      key[offset + length - 1] = (byte) number;
+    } else if (length != 0) {
+      key[offset] = (byte) number;
     }
-    if (rest >= Integer.BYTES) {
-      rest -= Integer.BYTES;
-      INT.set(key, at, (int) (number >>> (rest << 3)));
-      at += Integer.BYTES;
-    }
-    if (rest >= Short.BYTES) {
-      rest -= Short.BYTES;
-      SHORT.set(key, at, (short) (number >>> (rest << 3)));
-      at += Short.BYTES;
-    }
-    if (rest != 0) {
-      key[at++] = (byte) number;
-    }
-    return at;
   }
 
   private static int integerCode(final long value) {

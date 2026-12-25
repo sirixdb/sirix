@@ -187,6 +187,27 @@ final class TemporalAggregateKeyFormatConformanceTest {
     assertNull(ChangeLogGroupKey.encode(full, string, List.of(0)));
   }
 
+  /** Items share one array with their neighbours, at any distance from its end. */
+  @Test
+  @Verifies("FMT-603")
+  void anItemChangesNoByteBesideIt() {
+    for (int length = 1; length <= 8; length++) {
+      final long value = 0x1122334455667788L >>> 64 - 8 * length;
+      final String positive = "4" + length + "1122334455667788".substring(0, 2 * length);
+      final String negative = "3" + Integer.toHexString(16 - length) + "eeddccbbaa998877".substring(0, 2 * length);
+      for (int before = 0; before <= 9; before++) {
+        for (int after = 0; after <= 9; after++) {
+          final byte[] array = new byte[before + 1 + length + after];
+          Arrays.fill(array, (byte) 0x55);
+          assertEquals(array.length - after, ChangeLogGroupKey.putLong(array, before, value));
+          assertEquals("55".repeat(before) + positive + "55".repeat(after), hex(array));
+          assertEquals(array.length - after, ChangeLogGroupKey.putLong(array, before, ~value));
+          assertEquals("55".repeat(before) + negative + "55".repeat(after), hex(array));
+        }
+      }
+    }
+  }
+
   /** An array with room for exactly the item takes it, and one byte less refuses it. */
   @Test
   @Verifies("FMT-603")

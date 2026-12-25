@@ -23,14 +23,11 @@
 #
 # Start with `count`: it takes minutes, does not need a quiet machine as much as the timing does, and
 # sees a change far below the 4 % that a timing campaign resolves. Then `warm` and `write` matter
-# most: `sh1/sums/last/point` in `cold`, and `publish/1500/1` in `write`, are the cases that cost more
-# than before.
+# most.
 #
-# Durations on a virtual machine with 4 processors, tier t100k: build 3 min, stores 6 to 8 min,
-# answers 25 s, count 12 min (with COUNT_SECONDS=6 and COUNT_SCALE=5; allow 30 min with the
-# defaults). The timing stages ran there with the development tier, one pair and the shortest
-# iterations only: warm 140 s, cold 50 s, write 100 s. With the defaults a pair takes much longer, and
-# a campaign needs 10 to 40 of them: run warm, cold and write over night, or a part of them with ONLY.
+# Durations on 4 processors with TIER=t100k, without processor counters: build 3 to 4 min, stores 6 to
+# 8 min, answers 25 s, count 12 min with COUNT_SECONDS=6 and COUNT_SCALE=5. Counters double `count`,
+# because each operation then runs once more under perf.
 #
 # The kit writes only below <directory>. That includes the two source trees (shared clones, not work
 # trees), Gradle's home, temporary files and, unless SIRIX_BENCH_LEDGER names another one, the
@@ -133,6 +130,10 @@ requirements() {
   for tool in git python3 awk taskset flock; do
     command -v "$tool" > /dev/null || fail "$tool is missing"
   done
+  local needed found
+  needed=$(sed -n 's/.*JavaLanguageVersion\.of(\([0-9]*\)).*/\1/p' "$root/build.gradle" | head -1)
+  found=$("$java" -XshowSettings:properties -version 2>&1 | awk '$1 == "java.specification.version" {print $3}')
+  ((found >= needed)) || fail "$java is Java $found, but the build targets Java $needed; set JAVA_HOME"
   if [[ ! -f $out/commits ]]; then
     local base head
     base=$(git -C "$root" rev-parse --verify --quiet \

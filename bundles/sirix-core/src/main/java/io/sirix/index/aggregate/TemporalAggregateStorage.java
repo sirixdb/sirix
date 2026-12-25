@@ -6,14 +6,18 @@ import io.sirix.api.StorageEngineReader;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.index.IndexType;
 import io.sirix.index.aggregate.TemporalAggregatePacking.Output;
+import io.sirix.index.changelog.ChangeLogGroupKey;
 import io.sirix.index.hot.AbstractHOTIndexWriter;
 import io.sirix.page.PageReference;
 import io.sirix.page.TemporalAggregateIndexPage;
-import io.sirix.page.pax.BitUnpackSimd;
+import io.sirix.page.pax.HeapBits;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
+import java.nio.ByteOrder;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.atomic.LongAdder;
@@ -120,7 +124,9 @@ public final class TemporalAggregateStorage extends AbstractHOTIndexWriter<byte[
    * The directory entry of one group: its row count and its parts, the checkpoint first (FMT-602).
    */
   public static final class GroupHead {
+    private static final VarHandle WORD = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
     private static final int TIER_BITS = 3;
+    private static final int TIER_MASK = (1 << TIER_BITS) - 1;
     private final long rows;
     private final long[] parts;
     private final byte[] tiers;
@@ -208,8 +214,8 @@ public final class TemporalAggregateStorage extends AbstractHOTIndexWriter<byte[
                                                                                       .unsigned(deltaWeight)
                                                                                       .unsigned(base)
                                                                                       .octet(width);
-      final BitUnpackSimd.Appender packed = out.packed();
-      if (width + TIER_BITS <= Long.SIZE) {
+      final HeapBits.Appender packed = out.packed();
+      if (width + TIER_BITS < Long.SIZE + 1) {
         for (int index = 0; index < parts.length; index++) {
           packed.append(parts[index] - base | (long) tiers[index] << width, width + TIER_BITS);
         }
@@ -246,19 +252,22 @@ public final class TemporalAggregateStorage extends AbstractHOTIndexWriter<byte[
       final long[] parts = new long[count];
       final byte[] tiers = new byte[count];
       final long mask = (1L << width) - 1;
+      final int step = width + TIER_BITS;
       long position = (long) at << 3;
-      if (width + TIER_BITS <= Long.SIZE) {
-        for (int index = 0; index < count; index++) {
-          final long field = BitUnpackSimd.decodeAt(value, position, width + TIER_BITS);
+      if (step < Long.SIZE - 5 && value.length > Long.BYTES - 1) {
+        // Eight bytes hold a field of up to 57 bits wherever it starts, and one of 58 bits, which starts
+        // at an even bit. For the last fields the eight bytes end with the head.
+        final int last = value.length - Long.BYTES;
+        for (int index = 0; index < count; index++, position += step) {
+          final int from = Math.min((int) (position >>> 3), last);
+          final long field = (long) WORD.get(value, from) >>> (int) position - (from << 3);
           parts[index] = base + (field & mask);
-          tiers[index] = (byte) (field >>> width);
-          position += width + TIER_BITS;
+          tiers[index] = (byte) (field >>> width & TIER_MASK);
         }
       } else {
-        for (int index = 0; index < count; index++) {
-          parts[index] = base + BitUnpackSimd.decodeAt(value, position, width);
-          tiers[index] = (byte) BitUnpackSimd.decodeAt(value, position + width, TIER_BITS);
-          position += width + TIER_BITS;
+        for (int index = 0; index < count; index++, position += step) {
+          parts[index] = base + HeapBits.decodeAt(value, position, width);
+          tiers[index] = (byte) HeapBits.decodeAt(value, position + width, TIER_BITS);
         }
       }
       try {
@@ -408,9 +417,7 @@ public final class TemporalAggregateStorage extends AbstractHOTIndexWriter<byte[
    */
   private static void ordered(final byte[] key, final int offset, final long value, final int length) {
     key[offset] = (byte) length;
-    for (int at = length; at > 0; at--) {
-      key[offset + at] = (byte) (value >>> ((length - at) << 3));
-    }
+    ChangeLogGroupKey.putNumber(key, offset + 1, value, length);
   }
 
   /**

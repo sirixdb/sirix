@@ -59,6 +59,60 @@ final class TemporalAggregateHeadFormatConformanceTest {
     }
   }
 
+  /** Ids and tiers of one, two and three parts for every width an id may have, up to 63 bits. */
+  @Test
+  @Verifies("FMT-602")
+  void idsOfEveryWidthRoundTrip() {
+    for (int width = 0; width < Long.SIZE; width++) {
+      final long largest = (1L << width) - 1;
+      for (int count = 1; count <= 3; count++) {
+        // An id is at least 1 and at most 2^63 - 1, so the widest ids start at 1 and lose one value.
+        final long base = width == 63
+            ? 0
+            : 1;
+        final long[] ids = {base + largest, 1, Math.max(1, base + (largest >>> 1))};
+        final GroupHead head =
+            new GroupHead(1, 6, Arrays.copyOf(ids, count), Arrays.copyOf(new byte[] {6, 5, 4}, count));
+        final byte[] bytes = head.encode();
+        assertArrayEquals(model(head), bytes);
+        assertArrayEquals(head.parts(), GroupHead.decode(bytes).parts());
+        assertArrayEquals(head.tiers(), GroupHead.decode(bytes).tiers());
+      }
+    }
+  }
+
+  /** Fifteen parts of every tier below the checkpoint are allowed in any order, sixteen of none. */
+  @Test
+  @Verifies("FMT-602")
+  void aTierHasFewerThanSixteenParts() {
+    final int full = TemporalAggregateParts.MAX_PARTS;
+    for (final boolean ascending : new boolean[] {true, false}) {
+      final long[] ids = new long[full];
+      final byte[] tiers = new byte[full];
+      Arrays.setAll(ids, at -> at + 1L);
+      tiers[0] = TemporalAggregateParts.MAX_TIERS;
+      for (int at = 1; at < full; at++) {
+        final int tier = (at - 1) / 15;
+        tiers[at] = (byte) (ascending
+            ? tier
+            : TemporalAggregateParts.MAX_TIERS - 1 - tier);
+      }
+      final GroupHead head = new GroupHead(1, tiers[0], ids, tiers);
+      assertArrayEquals(tiers, GroupHead.decode(head.encode()).tiers());
+    }
+    for (int tier = 0; tier < TemporalAggregateParts.MAX_TIERS; tier++) {
+      final long[] ids = new long[17];
+      final byte[] tiers = new byte[17];
+      Arrays.setAll(ids, at -> at + 1L);
+      Arrays.fill(tiers, (byte) tier);
+      tiers[0] = TemporalAggregateParts.MAX_TIERS;
+      assertThrows(IllegalArgumentException.class,
+          () -> new GroupHead(1, TemporalAggregateParts.MAX_TIERS, ids, tiers));
+      assertEquals(16, new GroupHead(1, TemporalAggregateParts.MAX_TIERS, Arrays.copyOf(ids, 16),
+          Arrays.copyOf(tiers, 16)).parts().length);
+    }
+  }
+
   private static byte[] model(final GroupHead head) {
     final ByteArrayOutputStream out = new ByteArrayOutputStream();
     final long[] ids = head.parts();

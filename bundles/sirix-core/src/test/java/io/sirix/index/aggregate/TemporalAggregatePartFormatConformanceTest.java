@@ -15,6 +15,7 @@ import java.io.ByteArrayOutputStream;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
@@ -289,6 +290,29 @@ final class TemporalAggregatePartFormatConformanceTest {
     }
   }
 
+  /** Sums have 128 bits: a few of the largest values already need columns of 64, 65 and more bits. */
+  @Test
+  @Verifies("FMT-601")
+  void sumsBeyond64BitsAreStoredInFull() {
+    final TemporalAggregateParts parts = parts(8, List.of(SUM));
+    for (final long value : new long[] {Long.MAX_VALUE, Long.MIN_VALUE}) {
+      for (int count = 1; count <= 9; count++) {
+        final List<Change> changes = new ArrayList<>(List.of(new Change(0, 30, List.of(1L), 1)));
+        final TemporalAggregateParts.Builder builder = parts.builder();
+        builder.add(0, 30, new long[] {1}, 1, 1);
+        for (int at = 0; at < count; at++) {
+          changes.add(new Change(10, 20, List.of(value), 1));
+          builder.add(10, 20, new long[] {value}, 1, 1);
+        }
+        final byte[] stored = builder.encode(true);
+        assertArrayEquals(TemporalAggregatePartImage.of(8, List.of(SUM), changes, true).encode(), stored);
+        for (final long point : new long[] {0, 9, 10, 19, 20, 29, 30}) {
+          assertAnswer(parts, new byte[][] {stored}, changes, List.of(SUM), point);
+        }
+      }
+    }
+  }
+
   @Test
   @Verifies("FMT-604")
   void countsBeyond64BitsFailInsteadOfWrapping() {
@@ -348,6 +372,45 @@ final class TemporalAggregatePartFormatConformanceTest {
       image.minimumWidth = 0;
       assertArrayEquals(image.encode(), folded.encode(true));
     }
+  }
+
+  /**
+   * The endpoints of a part may end before, at and behind the start of a chunk. The answer counts
+   * every endpoint at or before the point, so it changes exactly at an endpoint, also at the first of
+   * a chunk.
+   */
+  @Test
+  @Verifies("FMT-604")
+  @Verifies("FMT-605")
+  void anEndpointCountsFromItsOwnCoordinateOnInEveryChunk() {
+    final List<Lane> lanes = List.of(new Lane(false, false));
+    final TemporalAggregateParts parts = parts(14, lanes);
+    final Set<Integer> chunks = new HashSet<>();
+    for (int rows = 1_150; rows < 1_180; rows++) {
+      assertCountsAtEveryEndpoint(parts, lanes, rows, chunks);
+    }
+    for (int rows = 2_315; rows < 2_345; rows++) {
+      assertCountsAtEveryEndpoint(parts, lanes, rows, chunks);
+    }
+    assertTrue(chunks.containsAll(Set.of(1, 2, 3)), "Tables on both sides of a chunk's start: " + chunks);
+  }
+
+  private static void assertCountsAtEveryEndpoint(final TemporalAggregateParts parts, final List<Lane> lanes,
+      final int rows, final Set<Integer> chunks) {
+    final List<Change> changes = new ArrayList<>(rows);
+    for (int row = 0; row < rows; row++) {
+      changes.add(new Change(row * 5L + 3, 16_383, Collections.singletonList(1L), 1));
+    }
+    final byte[] stored = TemporalAggregatePartImage.of(14, lanes, changes, true).encode();
+    // Behind the rows of the endpoints lie their totals; the table alone decides how far a search goes.
+    chunks.add(Math.ceilDiv((rows + 1) * 14, 2_040 * Byte.SIZE));
+    final TemporalAggregateParts.PointReader reader = parts.reader(store(stored));
+    for (int row = 0; row < rows; row++) {
+      assertEquals(row, reader.point(new long[] {1}, row * 5L + 2).count());
+      assertEquals(row + 1, reader.point(new long[] {1}, row * 5L + 3).count());
+    }
+    assertEquals(rows, reader.point(new long[] {1}, 16_382).count());
+    assertEquals(0, reader.point(new long[] {1}, 16_383).count());
   }
 
   /**

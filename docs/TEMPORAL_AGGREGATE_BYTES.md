@@ -119,9 +119,8 @@ Leaf bytes added by the publications after the build, in the time-of-day store:
 | 1 | 3,052 | 1,156 | 319,934 | 390,088 |
 | 200 | 168,185 | 86,099 | 42,233,244 | 14,487,061 |
 
-The sum for one changed record grew. Some publications store a whole leaf again, and leaves that hold
-narrow parts are fuller after the build: such a publication now adds about 60,000 bytes, where several
-of them added 34,000 before.
+The sum for one changed record grew. [Commits of one record](#commits-of-one-record) says why, and why
+the narrow form writes fewer bytes over a longer history.
 
 Point reads, with the same random valid times. The answer hashes of both formats are equal in every
 row. The first SH1 row makes 8,000 reads and not 20, because over 20 reads the loading of classes
@@ -146,8 +145,121 @@ version of the code kept the bytes. `TemporalAggregateMaintenanceWorkBudgetTest`
 checkpoint of 256 or 4,096 rows fell one tier lower and would have been rewritten after 16 or 256
 changes instead of 256 or 4,096.
 
-**Not counted.** Instructions and times. A paired timing of cold and warm aggregate queries on a quiet
-machine must follow before a merge.
+**Not timed.** The paired timing of reads and commits (CONV-302) is still to come. The kit for it is
+[temporal-aggregate-timing.sh](../bundles/sirix-benchmarks/scripts/temporal-aggregate-timing.sh). What
+the format does more often than main is listed next.
+
+## Work compared with main
+
+The condition for this format is that neither reads nor commits become measurably slower. This list
+names every operation known to do more work than main (merge base 1ca9f8879), how often it occurs and
+what was done about it. A smaller size is no excuse for an entry.
+
+The instructions were counted by stepping through the compiled code of one thread, after a warm-up.
+They vary between runs with the decisions of the compiler, so a range is given where runs differed.
+Bytes, chunks and heads come from the `count` stage of the kit, over the same content in both forms.
+
+| Operation | Main | Now | How often |
+|---|---:|---:|---|
+| Decode a head of 1 part, instructions | 400 to 435 | 535 to 550 | each group read, each changed group |
+| 8 parts | 870 to 880 | 845 | |
+| 16 parts | 935 to 1,250 | 1,190 to 1,220 | |
+| 91 parts, the most a head can have | 3,200 to 6,170 | 4,790 to 5,800 | |
+| Encode a head of 1 part, instructions | 220 | 340 to 370 | each changed group |
+| 8 parts | 315 | 600 to 610 | |
+| 16 parts | 410 | 840 to 1,340 | |
+| 91 parts | 1,290 | 2,580 to 3,880 | |
+| Write a group key of two integers | 85 to 90 | 260 to 300 | each group read by key, each changed group |
+| Write a part key | 35 | 105 to 135 | each chunk read or written |
+| List 20 heads with 169 parts, without reading a part | 96,000 to 98,000 | 84,000 to 117,000 | grouped reads |
+| Cold point read of SH1, sums, read calls | 8.7 | 11.0 | first read after the page cache is lost |
+| Cold point read of SH1, extrema, read calls | 23.3 | 24.1 | the same |
+| Cold grouped read of the time-of-day store, bytes read | 13,863,539 | 14,848,758 | the same |
+| Publication of one changed record, 1,500 rows, bytes stored | 13,050 | 22,212 | 40 commits; see [below](#commits-of-one-record) |
+
+**Heads.** Main copied eight bytes per part. A narrow part id needs a shift, a mask and an addition, so
+a head of few parts stays dearer. Decoding copied both arrays a second time and read each field on
+its own; now it copies nothing twice and reads id and tier with one load. The arrays a caller gets
+are still copies. For encoding, joining several fields in one word before storing it was tried and
+took more instructions (2,658 to 3,450 for 91 parts), so it was not kept. A second stored form for
+small heads is ruled out. What is left does not matter for a commit: a publication encodes one head
+for each changed group and tree, at most 4 for one changed record and 177 for 200. For one record that
+is about 1,500 of the 5.0 million instructions of the publication, 0.03 %. The whole publication
+fell from 5.11 to 5.00 million.
+
+**Keys.** Numbers in keys are written without a loop. That took a key of two integers from 340 to
+about 260 instructions and a part key from 120 to about 105. Every point read builds one group key and
+some part keys, and still needs fewer instructions as a whole (next table).
+
+**Listing heads.** Both forms visit the same heads. About 4,000 of the instructions per listing are the
+decoding above; the rest is code of the shared index cursor, which the compiler inlines differently
+from run to run. A grouped query that lists the heads and reads their parts needs fewer instructions.
+
+**Cold reads.** A leaf of narrow parts holds about three times as many parts. More of them changed
+within the three revisions that a leaf is assembled from, so more often a second or third fragment
+of the leaf has to be read. The number of read calls grew in the two point reads above and the
+bytes in one grouped read. In the same reads the other figure fell: 22 % and 45 % fewer bytes, and
+28 % fewer calls. All other cold reads need no more of either. Fewer fragments would need another
+rule for splitting leaves, which all indexes share, so nothing was changed. The timing of these three
+reads is the first to look at.
+
+**Allocation of a publication** is no longer an entry: 564 to 404 kB for one record in 1,500 rows,
+1,060 to 668 kB in 20,000 rows, 20.6 to 16.8 MB for 200 records. The commit before it allocates the same
+within 1 % over 200 commits.
+
+Whole reads, instructions per read, main against now:
+
+| Store and tree | Point read | Grouped read |
+|---|---|---|
+| SH1, sums | 13,339 → 7,913 | 65,723 → 46,931 |
+| SH1, extrema, last revision | 41,378 → 31,391 | |
+| SH1, extrema, first revision | 8,901 → 8,787 | |
+| Time of day, sums | 112,126 → 66,001 | |
+| Time of day, extrema | 101,790 → 69,732 | |
+| One part per group, sums | 6,420 → 5,518 | |
+| One part per group, extrema | 12,025 → 7,960 | |
+| Many deltas, sums | 45,902 to 47,878 → 44,298 to 46,799 | 278,608 to 306,156 → 264,524 to 268,572 |
+| Many deltas, extrema | 118,536 → 80,970 | 2,319,512 → 1,536,843 |
+
+Point reads of many deltas for the sums are level, within the variation of the compiler.
+
+### Commits of one record
+
+Over 24 commits of one record, main stored 319,934 bytes in the time-of-day store and the narrow form
+390,088. The cause is not a wider part but the leaf it lies in. An index leaf is stored again as a whole
+when its last whole image leaves the window of three revisions. Every publication touches the leaf
+with the header, the changed heads and the newest parts. In a small tree that leaf also holds
+checkpoint chunks and all revision mappings, which did not change, and they are stored again with it.
+Parts on main are three to four times as large, so its leaves split earlier and the touched leaf
+kept less of such content. Main has the same effect in smaller stores.
+
+Mean bytes stored per commit of one record, over 200 commits:
+
+| Rows | Main | Now |
+|---:|---:|---:|
+| 1,000 | 18,448 | 18,744 |
+| 1,500 | 16,193 | 20,247 |
+| 2,000 | 15,239 | 18,101 |
+| 3,000 | 17,239 | 20,438 |
+| 4,000 | 18,202 | 14,296 |
+| 5,000 | 18,959 | 17,960 |
+| 6,500 | 19,011 | 14,990 |
+| 10,000 | 22,942 | 15,780 |
+| 20,000 | 39,157 | 19,359 |
+| 30,000 | 48,784 | 16,908 |
+
+The first 24 commits at 20,000 rows still store more, 443,872 against 373,344 bytes in this series.
+Up to 3,000 rows the narrow form stores 2 to 25 % more over the first 200 commits. The difference
+depends on where in its history a store is: the `count` stage begins after its warm-up commits and saw
+16,653 against 25,434 bytes per publication over 200 commits at 1,500 rows. With the commit of the
+record itself, of about 97,000 bytes in both forms, that is 7 % more. Over the first 1,200 commits the
+narrow form stores less there too: 20,554 against 22,343 bytes per commit at 1,500 rows, and 19,840
+against 26,863 at 300 rows.
+
+It was not removed. That would need another split rule for index leaves, which all indexes share, or
+another order of the slots, which is a different layout. The instructions of such a publication did not
+grow (5.11 to 5.00 million at 1,500 rows), and it runs after the commit has returned. The kit times this
+case as `commit/1500/1` and `publish/1500/1`; 1,500 rows are the worst size of the table.
 
 ## Decided choices
 

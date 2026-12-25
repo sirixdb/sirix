@@ -6,12 +6,11 @@ import java.io.ByteArrayOutputStream;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrays;
-import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.Long2LongRBTreeMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectRBTreeMap;
 import io.sirix.index.aggregate.TemporalAggregatePacking.Output;
-import io.sirix.page.pax.BitUnpackSimd;
-import io.sirix.page.pax.BitUnpackSimd.Appender;
+import io.sirix.page.pax.HeapBits;
+import io.sirix.page.pax.HeapBits.Appender;
 import org.jspecify.annotations.Nullable;
 
 import java.nio.ByteBuffer;
@@ -459,11 +458,10 @@ public final class TemporalAggregateParts {
     private @Nullable List<IntervalChange> raw = new ArrayList<>();
     private long endpointsRead;
     private long endpointsWritten;
-    private long chunkTurns;
     private long summaryNodesRead;
     private long summaryNodesWritten;
     private long weight;
-    /** The part merged last. A tier merge reads up to sixteen parts of one store through it. */
+    /** The part merged last. A tier merge reads up to sixteen parts through it. */
     private @Nullable Part merged;
 
     /**
@@ -485,7 +483,9 @@ public final class TemporalAggregateParts {
 
     /** How often the merged parts looked up a chunk because a field was not in the current one. */
     long chunkTurns() {
-      return chunkTurns;
+      return merged == null
+          ? 0
+          : merged.turns;
     }
 
     public long summaryNodesRead() {
@@ -584,18 +584,16 @@ public final class TemporalAggregateParts {
 
     public void merge(final Store store, final long partId) {
       Part part = merged;
-      if (part == null || part.store != store) {
-        part = new Part(store);
+      if (part == null) {
+        part = new Part();
         merged = part;
       }
-      final long turnsBefore = part.turns;
       try {
-        part.open(partId);
+        part.open(store, partId);
         mergeOpened(part);
       } finally {
         // The part stays for the next merge, but not the bytes it read.
         part.release();
-        chunkTurns += part.turns - turnsBefore;
       }
     }
 
@@ -732,14 +730,10 @@ public final class TemporalAggregateParts {
 
     /** Prefix sums at every endpoint that changes them or ends a candidate of a small delta. */
     private Totals totals(final boolean checkpoint) {
-      LongOpenHashSet required = null;
-      if (!checkpoint && raw != null && !raw.isEmpty()) {
-        required = new LongOpenHashSet(2 * raw.size());
-        for (final IntervalChange change : raw) {
-          required.add(change.from);
-          required.add(change.to);
-        }
-      }
+      final long[] ends = checkpoint || raw == null
+          ? NO_VALUES
+          : ends(raw);
+      int next = 0;
       final Totals totals = new Totals(endpoints.size());
       final Sums accumulated = new Sums();
       long[] previous = new long[accumulated.data.length];
@@ -748,14 +742,30 @@ public final class TemporalAggregateParts {
         if (checkpoint) {
           accumulated.validate();
         }
-        if (!Arrays.equals(previous, accumulated.data) || required != null && required.contains(entry.getLongKey())) {
+        final long coordinate = entry.getLongKey();
+        if (next < ends.length && ends[next] == coordinate || !Arrays.equals(previous, accumulated.data)) {
           final Sums prefix = accumulated.copy();
-          totals.add(entry.getLongKey(), prefix);
+          totals.add(coordinate, prefix);
           previous = prefix.data;
+        }
+        while (next < ends.length && ends[next] <= coordinate) {
+          next++;
         }
       }
       totals.settle();
       return totals;
+    }
+
+    /** The ends of all candidates in ascending order, the order in which the endpoints are visited. */
+    private static long[] ends(final List<IntervalChange> candidates) {
+      final long[] ends = new long[2 * candidates.size()];
+      int at = 0;
+      for (final IntervalChange candidate : candidates) {
+        ends[at++] = candidate.from;
+        ends[at++] = candidate.to;
+      }
+      Arrays.sort(ends);
+      return ends;
     }
 
     /** Nodes with values, and the nodes above two halves that both have some, by ascending identity. */
@@ -1152,7 +1162,7 @@ public final class TemporalAggregateParts {
       final long low = data[offset + 1];
       final long baseLow = bases[offset];
       final int width = widths[2 * lane + 1] & 0xFF;
-      if (width <= Long.SIZE) {
+      if (width < Long.SIZE + 1) {
         packed.append(low - baseLow, width);
       } else {
         packed.append(low - baseLow, Long.SIZE)
@@ -1345,7 +1355,7 @@ public final class TemporalAggregateParts {
    * allocates neither columns nor headers. All positions are bit offsets from the start of the part.
    */
   private final class Part {
-    private final Store store;
+    private @Nullable Store store;
     private final LaneColumns[] columns = new LaneColumns[lanes];
     private long id;
     private byte @Nullable [] first;
@@ -1383,16 +1393,16 @@ public final class TemporalAggregateParts {
     private long candidateValue;
     private int candidateSign;
 
-    private Part(final Store store) {
-      this.store = store;
+    private Part() {
       for (int lane = 0; lane < lanes; lane++) {
         columns[lane] = new LaneColumns();
       }
     }
 
-    private void open(final long part) {
+    private void open(final Store source, final long part) {
+      store = source;
       id = part;
-      final byte[] bytes = store.read(part, 0);
+      final byte[] bytes = source.read(part, 0);
       if (bytes == null) {
         throw new IllegalStateException("Missing temporal aggregate part");
       }
@@ -1592,7 +1602,7 @@ public final class TemporalAggregateParts {
         turnTo((int) Math.min((position >>> 3) / CHUNK_STRIDE, lastChunk));
         offset = position - windowStart;
       }
-      return BitUnpackSimd.decodeAt(window, offset, width);
+      return HeapBits.decodeAt(window, offset, width);
     }
 
     private void turnTo(final int chunk) {
@@ -1606,7 +1616,7 @@ public final class TemporalAggregateParts {
       }
       byte[] bytes = later.get(chunk);
       if (bytes == null) {
-        bytes = store.read(id, chunk);
+        bytes = Objects.requireNonNull(store).read(id, chunk);
         if (bytes == null || bytes.length != Math.min(CHUNK_BYTES, length - chunk * CHUNK_STRIDE)) {
           throw new IllegalStateException("Missing temporal aggregate chunk or invalid chunk length");
         }
@@ -1619,29 +1629,52 @@ public final class TemporalAggregateParts {
       return (coordinateBase + field(endpointsStart + (long) row * coordinateWidth, coordinateWidth)) << shift;
     }
 
-    /** Number of endpoints at or before a coordinate. */
+    /** Number of endpoints at or before a coordinate. The part has just been opened. */
     private int endpointsThrough(final long point) {
       // Comparing stored differences saves the addition and the shift for every probed endpoint.
       final long target = (point >>> shift) - coordinateBase;
       if (target < 0) {
         return 0;
       }
-      final byte[] bytes = Objects.requireNonNull(first);
-      if (sumsStart <= (long) bytes.length << 3) {
-        // The whole table lies in the first chunk, as in most parts: no probe has to look for its chunk.
-        return BitUnpackSimd.countThrough(bytes, endpointsStart, coordinateWidth, endpointCount, target);
+      int from = 0;
+      int to = endpointCount;
+      final long lastStart = endpointsStart + (endpointCount - 1L) * coordinateWidth;
+      if (lastStart > STRIDE_BITS) {
+        final int last = (int) ((lastStart - 1) / STRIDE_BITS);
+        final int chunk = chunkThrough(target, last);
+        from = chunk == 0
+            ? 0
+            : firstEndpoint(chunk);
+        to = chunk == last
+            ? endpointCount
+            : firstEndpoint(chunk + 1);
+        turnTo(chunk);
       }
+      return from + HeapBits.countThrough(window, endpointsStart + (long) from * coordinateWidth - windowStart,
+          coordinateWidth, to - from, target);
+    }
+
+    /** The last chunk whose first endpoint is at or before a stored difference, or chunk 0. */
+    private int chunkThrough(final long target, final int last) {
       int low = 0;
-      int high = endpointCount;
+      int high = last;
       while (low < high) {
-        final int mid = (low + high) >>> 1;
-        if (field(endpointsStart + (long) mid * coordinateWidth, coordinateWidth) <= target) {
-          low = mid + 1;
+        final int middle = (low + high + 1) >>> 1;
+        if (field(endpointsStart + (long) firstEndpoint(middle) * coordinateWidth, coordinateWidth) <= target) {
+          low = middle;
         } else {
-          high = mid;
+          high = middle - 1;
         }
       }
       return low;
+    }
+
+    /**
+     * The first endpoint after the start of a later chunk. One that starts with the chunk is whole in
+     * the chunk before, too, and is counted there.
+     */
+    private int firstEndpoint(final int chunk) {
+      return (int) ((chunk * STRIDE_BITS - endpointsStart) / coordinateWidth) + 1;
     }
 
     private void addSums(final int row, final Sums target) {
@@ -2007,10 +2040,10 @@ public final class TemporalAggregateParts {
       try {
         for (int at = 0; at < parts.length; at++) {
           if (at == opened.size()) {
-            opened.add(new Part(store));
+            opened.add(new Part());
           }
           final Part part = opened.get(at);
-          part.open(parts[at]);
+          part.open(store, parts[at]);
           part.point(point, sums, vectors);
         }
         if (tail != null) {
