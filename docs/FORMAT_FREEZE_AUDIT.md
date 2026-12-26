@@ -135,7 +135,9 @@ text node (`access/trx/node/xml/XmlNodeReadOnlyTrxImpl.java:122`): `TextNode` is
 killed 345. Six more, in `NodeHistoryFrame` and `HOTIndirectPage`, die in tests that this run did not select and that are
 now named in `.github/mutation-test-associations.toml`; that was tried with the same changes made by hand. One is recorded as equivalent.
 The lane stays red over four that no test reaches, in lines that the repairs only moved or formatted again: three in the
-diagnostic log line of `getSlottedValue`, one in `getValueNode()` above.
+diagnostic log line of `getSlottedValue`, one in `getValueNode()` above. It also names four
+older entries of `.github/mutation-dispositions.toml` as stale, for `mergeIntoStoredLeaf` and `NodeHistoryEncoder`; the
+integrated format changed those methods, the repairs did not, so their claims are left to that branch.
 
 ## 1. Must be changed before the freeze
 
