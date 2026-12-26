@@ -2,7 +2,8 @@
 
 - Fix / issue: `HnswGraph.delete` and `HnswGraph.searchLayer`; for the second symptom
   `NodeStorageEngineReader.getPageReference`; found by the validation of the
-  [vectors of later commits](2026-12-vectors-of-later-commits.md), before any release.
+  [vectors of later commits](2026-12-vectors-of-later-commits.md). The beta releases up to 1.0.0-beta7
+  have the fault; 1.0 does not read their stores (FMT-401).
 - Symptom: a search found none of three vectors inserted after the only one had been deleted. In larger
   indexes nearly all were lost after everything had been deleted, and up to a tenth after 90 percent. The records
   were stored, and no error was raised. A search in a revision that had no vector index yet threw
