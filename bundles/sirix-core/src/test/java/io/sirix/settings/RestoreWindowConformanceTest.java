@@ -648,6 +648,7 @@ final class RestoreWindowConformanceTest {
   void theRevisionRootsOfAWindowAboveTheFragmentLimitAreTheRevisionsThatExist(final VersioningType type) {
     assertArrayEquals(new int[] {5, 4, 3, 2, 1, 0}, type.getRevisionRoots(5, Integer.MAX_VALUE));
     assertArrayEquals(new int[] {5, 4, 3}, type.getRevisionRoots(5, 3), "a window below the limit is unchanged");
+    assertArrayEquals(new int[] {5}, type.getRevisionRoots(5, 1), "a window of one spans one revision");
   }
 
   @Test

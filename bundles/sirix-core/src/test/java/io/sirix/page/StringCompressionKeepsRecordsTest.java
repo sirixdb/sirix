@@ -5,6 +5,7 @@ import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.json.objectvalue.StringValue;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
+import io.sirix.budget.ZeroAllocationBudget;
 import io.sirix.cache.IndexLogKey;
 import io.sirix.index.IndexType;
 import io.sirix.node.NodeKind;
@@ -21,6 +22,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
@@ -260,6 +262,60 @@ final class StringCompressionKeepsRecordsTest {
       assertArrayEquals(compressed
           ? FSSTCompressor.encode(raw, table)
           : raw, kept);
+    } finally {
+      page.close();
+    }
+  }
+
+  /**
+   * A string that is already compressed is left as it is, and then its DeweyID is not copied either:
+   * a page with DeweyIDs allocates less than one object per string more than the same page without
+   * them.
+   */
+  @ParameterizedTest(name = "member strings {0}: a string left alone costs no copy of its DeweyID")
+  @ValueSource(booleans = {false, true})
+  void aStringLeftAloneCostsNoCopyOfItsDeweyId(final boolean member) {
+    final int strings = 200;
+    final long smallestObject = 16;
+    final long without = bytesOfAPassThatRewritesNothing(member, false, strings);
+    final long with = bytesOfAPassThatRewritesNothing(member, true, strings);
+    assertTrue(with - without < strings * smallestObject, () -> "with DeweyIDs " + with + " bytes, without " + without);
+  }
+
+  /** The least of several passes, so that costs the JVM pays once do not count. */
+  private static long bytesOfAPassThatRewritesNothing(final boolean member, final boolean deweyIds, final int strings) {
+    final Random random = new Random(1);
+    final List<byte[]> values = new ArrayList<>(strings);
+    for (int i = 0; i < strings; i++) {
+      values.add(text(random).getBytes(StandardCharsets.UTF_8));
+    }
+    final byte[] table = FSSTCompressor.buildSymbolTable(values);
+    final var config = ResourceConfiguration.newBuilder(RESOURCE).useDeweyIDs(deweyIds).build();
+    final var page = new KeyValueLeafPage(0, IndexType.DOCUMENT, config, 1, null, null, false);
+    try {
+      for (int slot = 0; slot < strings; slot++) {
+        page.setSlotWithNodeKind(MemorySegment.ofArray(record(member, values.get(slot), false)), slot,
+            kind(member).getId());
+        if (deweyIds) {
+          page.setDeweyId(new byte[] {1, 7, 4}, slot);
+        }
+      }
+      page.setFsstSymbolTable(table);
+      page.compressStringValues();
+      for (int slot = 0; slot < strings; slot++) {
+        assertArrayEquals(record(member, FSSTCompressor.encode(values.get(slot), table), true),
+            page.getSlotAsByteArray(slot), "the first pass compresses every string");
+      }
+
+      final var counter = ZeroAllocationBudget.counter();
+      final long thread = Thread.currentThread().threadId();
+      long least = Long.MAX_VALUE;
+      for (int pass = 0; pass < 50; pass++) {
+        final long before = counter.getThreadAllocatedBytes(thread);
+        page.compressStringValues();
+        least = Math.min(least, counter.getThreadAllocatedBytes(thread) - before);
+      }
+      return least;
     } finally {
       page.close();
     }

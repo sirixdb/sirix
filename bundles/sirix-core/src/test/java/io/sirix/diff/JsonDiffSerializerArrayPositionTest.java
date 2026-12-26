@@ -244,6 +244,46 @@ final class JsonDiffSerializerArrayPositionTest {
     }
   }
 
+  /**
+   * VER-301: every array level above the missing element stays open, not only the nearest one, and
+   * the index counted below it stays on its own level.
+   */
+  @Test
+  @Verifies("VER-301")
+  void everyArrayLevelAboveAMissingElementStaysOpen() {
+    final ResourceConfiguration config =
+        ResourceConfiguration.newBuilder(JsonTestHelper.RESOURCE).storeDiffs(false).build();
+    try (
+        final var database = JsonTestHelper.getDatabaseWithResourceConfig(JsonTestHelper.PATHS.PATH1.getFile(), config);
+        final JsonResourceSession session = database.beginResourceSession(JsonTestHelper.RESOURCE);
+        final JsonNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[0,[10,[20,21]]]"), JsonNodeTrx.Commit.NO);
+      writer.commit();
+
+      assertTrue(writer.moveToDocumentRoot() && writer.moveToFirstChild() && writer.moveToFirstChild());
+      assertTrue(writer.moveToRightSibling());
+      final long middleArray = writer.getNodeKey();
+      assertTrue(writer.moveToFirstChild() && writer.moveToRightSibling() && writer.moveToFirstChild());
+      assertTrue(writer.moveToRightSibling());
+      final long innerNumber = writer.getNodeKey();
+      final List<DiffTuple> diffs = List.of(inserted(innerNumber));
+
+      final JsonObject whole =
+          JsonParser.parseString(new JsonDiffSerializer(database.getName(), session, 1, 1, diffs).serializeSidecar())
+                    .getAsJsonObject();
+      assertEquals("/[1]/[1]/[1]", pathOf(whole, 0));
+
+      writer.getStorageEngineWriter().removeRecord(middleArray, IndexType.DOCUMENT, -1);
+      writer.commit();
+      assertFalse(writer.moveTo(middleArray), "the middle array is missing");
+
+      final JsonObject damaged =
+          JsonParser.parseString(new JsonDiffSerializer(database.getName(), session, 2, 2, diffs).serializeSidecar())
+                    .getAsJsonObject();
+      assertEquals("/[]/[]/[1]", pathOf(damaged, 0));
+    }
+  }
+
   @Test
   void positionsAreIsolatedBetweenRevisions() {
     final ResourceConfiguration config =

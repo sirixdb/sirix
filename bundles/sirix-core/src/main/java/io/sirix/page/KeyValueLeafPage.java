@@ -8342,16 +8342,18 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
           final long nodeKey = (recordPageKey << Constants.NDP_NODE_COUNT_EXPONENT) + i;
 
           fsstStringFlyweight().bind(slottedPage, recordBase, nodeKey, i);
-          // The rewrite replaces the slot, its DeweyID trailer included.
-          fsstStringFlyweight().setDeweyIDBytes(getDeweyIdAsByteArray(i));
           fsstStringFlyweight().setOwnerPage(this); // Enable write-through
           try {
             byte[] originalValue = fsstStringFlyweight().getRawValueWithoutDecompression();
             if (originalValue != null && originalValue.length > 0 && !fsstStringFlyweight().isCompressed()) {
               byte[] compressed = FSSTCompressor.encodeOrNull(originalValue, 0, originalValue.length, parsedSymbols);
-              if (compressed != null
-                  && hasRoomForCompressedCopy(fsstStringFlyweight(), originalValue.length, compressed.length)) {
-                fsstStringFlyweight().setRawValue(compressed, true, fsstSymbolTable);
+              if (compressed != null) {
+                // The rewrite replaces the slot, its DeweyID trailer included. Read here, so that a
+                // string left as it is costs no copy of its DeweyID.
+                fsstStringFlyweight().setDeweyIDBytes(getDeweyIdAsByteArray(i));
+                if (hasRoomForCompressedCopy(fsstStringFlyweight(), originalValue.length, compressed.length)) {
+                  fsstStringFlyweight().setRawValue(compressed, true, fsstSymbolTable);
+                }
               }
             }
           } finally {
@@ -8372,15 +8374,17 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
           final ObjectNamedStringNode fused = fsstFusedStringFlyweight();
           fused.bind(slottedPage, recordBase, nodeKey, i);
-          fused.setDeweyIDBytes(getDeweyIdAsByteArray(i));
           fused.setOwnerPage(this); // Enable write-through
           try {
             final byte[] originalValue = fused.getRawValueWithoutDecompression();
             if (originalValue != null && originalValue.length > 0 && !fused.isCompressed()) {
               final byte[] compressed =
                   FSSTCompressor.encodeOrNull(originalValue, 0, originalValue.length, parsedSymbols);
-              if (compressed != null && hasRoomForCompressedCopy(fused, originalValue.length, compressed.length)) {
-                fused.setRawValue(compressed, true, fsstSymbolTable);
+              if (compressed != null) {
+                fused.setDeweyIDBytes(getDeweyIdAsByteArray(i));
+                if (hasRoomForCompressedCopy(fused, originalValue.length, compressed.length)) {
+                  fused.setRawValue(compressed, true, fsstSymbolTable);
+                }
               }
             }
           } finally {
