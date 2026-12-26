@@ -3409,8 +3409,8 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     Objects.requireNonNull(value);
     Objects.checkIndex(index, entryCount);
     Objects.checkFromIndexSize(0, valueLen, value.length);
-    return switch (NodeReferencesSerializer.mergePackedSingleBitFromSlot(this, valueRef(index), value, 0, valueLen,
-        PACKED_MERGE_SCRATCH.get(), 0)) {
+    // Only the question; the merged value is written once, on the copy that takes it.
+    return switch (NodeReferencesSerializer.packedSingleBitMergePlan(this, valueRef(index), value, 0, valueLen)) {
       case NodeReferencesSerializer.PACKED_MERGE_UNCHANGED -> POSTING_UNION_UNCHANGED;
       case NodeReferencesSerializer.PACKED_MERGE_NOT_APPLICABLE -> decodedPostingUnion(index, value, valueLen);
       default -> null;

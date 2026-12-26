@@ -1354,7 +1354,8 @@ The thresholds and stored layout are owned by
    `leaf.mergeWithNodeRefs(key, value)`; opaque-slot indexes use `putOrReplace`. If it fits, done — no
    structural change, no validation. On a leaf the intent log does not own, `mergeIntoStoredLeaf`
    first decides on the stored page whether the entry changes it (`postingUnion`, `valueEquals`); if
-   not, the operation ends without a copy. The copy enters the log only once it holds the entry.
+   not, the operation ends without a copy. The question writes no merged value; the copy does. The
+   copy enters the log only once it holds the entry.
 2. The leaf repacks itself (`compact()`) before it refuses an entry, so a refusal is final. A copy
    that cannot take the entry is dropped and the reference's fragment chain put back.
 3. `!canSplit()` → `SirixIOException("single value exceeds page capacity")`.

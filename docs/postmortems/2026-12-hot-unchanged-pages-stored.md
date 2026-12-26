@@ -47,6 +47,14 @@
   the boundary the retirement after a failed registration already had
   (`AbstractHOTIndexWriter.closeFreshHOTSubtree`). `HOTStoredLeafReuseTest` retires such a structure
   and requires every stored leaf to be open and to read back, and the rebuilt leaf to be closed.
+- Found in the paired timing of the fix: the first put of a transaction into a path index took 7
+  percent longer (18.7 to 20.0 microseconds), although it read the same pages. Two pieces of work
+  were done twice. The copy of a node was followed by a second walk over its child references, which
+  hands on the pages of inner nodes, also where all children are leaves; and the merged posting list
+  was written on the stored leaf, only to learn whether the posting is new, and again on the copy.
+  The CAS index did the same work, but the fix saves it one page read, which hid the cost. The walk
+  now starts above the lowest level of nodes, where it saves a second read of a node, and the
+  question no longer writes anything. `HOTStoredRouteWorkTest` counts both.
 - Why tests missed it: the tests compared what a reader gets, and that was right. No requirement said
   which pages a commit may store, so nothing counted them.
 - Regression test: `HOTUnchangedPageCommitTest` walks the committed trie before and after each

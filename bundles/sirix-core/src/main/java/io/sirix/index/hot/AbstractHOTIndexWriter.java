@@ -1150,10 +1150,14 @@ public abstract class AbstractHOTIndexWriter<K> {
   /**
    * Copy a stored node with references of its own. The copied references do not carry the resolved
    * page; hand on those of the indirect children, which live on the heap, or each would be read
-   * again.
+   * again. A node of height 1 has none, and it is the one with the most copies: every first put into
+   * a leaf makes one, so its children are not visited a second time.
    */
   private static HOTIndirectPage copyStoredNode(final HOTIndirectPage stored) {
     final HOTIndirectPage copy = new HOTIndirectPage(stored);
+    if (stored.getHeight() == 1) {
+      return copy;
+    }
     for (int slot = 0; slot < stored.getNumChildren(); slot++) {
       final PageReference childRef = stored.getChildReference(slot);
       if (childRef != null && childRef.getPage() instanceof HOTIndirectPage child) {
