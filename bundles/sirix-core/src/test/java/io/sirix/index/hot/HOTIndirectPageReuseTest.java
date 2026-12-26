@@ -29,7 +29,10 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
-/** A routing node of an index is read from the file once for each reference, however many descents pass it. */
+/**
+ * A routing node of an index is read from the file once for each reference, however many descents
+ * pass it.
+ */
 final class HOTIndirectPageReuseTest {
 
   private static final String RESOURCE = "r";
