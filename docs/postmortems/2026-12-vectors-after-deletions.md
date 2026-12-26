@@ -20,10 +20,12 @@
 - Regression test: `HnswGraphDeletionPropertyTest` and `VectorIndexHistoryPropertyTest` compare random
   histories with a map, `VectorIndexDeletionTest` names the cases above,
   `VectorIndexRecallAfterChangesTest` measures the recall after each kind of change and
-  `VectorIndexWorkBudgetTest` counts the work. Against the state before the change (`fa69365`) 32 of
-  the 40 tests of this change fail: 9 of 9 in `VectorIndexDeletionTest`, 17 of 23 in
-  `VectorIndexRecallAfterChangesTest`, 3 of 4 in `VectorIndexWorkBudgetTest` and the three properties, the
-  third being `HnswGraphLinkChoicePropertyTest`; with the change all pass.
+  `VectorIndexWorkBudgetTest` counts the work. Against `main` without the
+  change (`cd4e2fc1c`) 31 or 32 of the 40 tests of this change fail: 8 or 9 of 9 in
+  `VectorIndexDeletionTest`, 17 of 23 in `VectorIndexRecallAfterChangesTest`, 3 of 4 in
+  `VectorIndexWorkBudgetTest` and the three properties, the third being `HnswGraphLinkChoicePropertyTest`;
+  with the change all pass. The number varies because the layer of a vector is drawn at random: one drawn
+  above the deleted entry point takes its place and is found by luck.
   This run was made by hand with `HnswGraph.delete`, which did not exist, replaced by the former
   `VectorStore.markDeleted`: a test source that does not compile at the base cannot be proven by
   `fail_before.py`
