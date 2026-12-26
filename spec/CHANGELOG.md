@@ -2,6 +2,11 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [TXN-313](TXN-transactions-durability.md#txn-313--a-commit-stores-no-hot-page-that-did-not-change).
+  A commit stores no leaf page and no indirect page of a HOT index that the transaction did not
+  change; the new revision keeps the reference, with its key and its fragment chain. The
+  requirement defines what a change is, and holds the table of what each versioning type stores for
+  a changed leaf. No stored byte changes its form.
 - Add [CONV-310](CONV-conventions.md#conv-310--kernels-with-a-pinned-vector-width). A kernel written
   for a fixed vector width runs it only where the processor has that width. Elsewhere it takes a form
   that allocates nothing and returns the same result.

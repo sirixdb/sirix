@@ -104,7 +104,8 @@ failure table and tells the reader where the work went.
 | `sirix-core` `FormatDiscoveryWorkBudgetTest` | format discovery during cold normal opens on FILE_CHANNEL and MEMORY_MAPPED | discovery exceeds the byte, record or envelope bounds owned by the [CONV-301 inventory](../../../../../../../../spec/CONV-conventions.md#official-budget-inventory-conv-301); repeated real discovery is the excess-work positive control; direct complete-window validation also permits one directory read, with two validations as its positive control |
 | `sirix-core` `ChangeLogWorkBudgetTest` | 20 projected row changes beside 256/4096 rows, all versioning types | slab bytes or slots grow with untouched rows; first old cells or represented base revisions disappear across page flushes, explicit barriers, cold reopening or revert; unchanged writer reads rebuild, encode or replay an already-applied batch |
 | `sirix-core` `RefusedOverflowLeafTableTest` | eight unused writer tables, then an actual overflow refusal | unused tables allocate 8 KiB or more; the positive witness fails to allocate the real 1 MiB backing array; concurrent first refusals lose an identity |
-| `sirix-core` `HotWriterLeafRetentionAllocationBudgetTest` | HOT puts that extend a leaf beside a committed neighbour and beside a logged one | reading the committed neighbour allocates, or an ordinary put takes a guard on a leaf of the page cache instead of validating the unheld read |
+| `sirix-core` `HotWriterLeafRetentionAllocationBudgetTest` | HOT puts that extend a leaf beside a committed neighbour and beside a logged one; puts of a posting and of an opaque value a stored leaf already holds | reading the committed neighbour allocates, or an ordinary put takes a guard on a leaf of the page cache instead of validating the unheld read; a put that changes nothing costs more on a stored leaf than on a logged one, or more than one smallest object (TXN-313) |
+| `sirix-core` `HOTStoredRouteWorkTest` | the first put of a transaction into a stored PATH trie with two levels of nodes, at a present and at an absent key; a new posting for a present key under every versioning type | copying the node above the leaf asks the other leaf references for their page, or the merged posting list is written on the stored leaf as well as on the copy (TXN-313) |
 | `sirix-core` `CommitTimestampProbeAllocationBudgetTest` | instant to epoch-microsecond conversion, the per-commit and per-open-by-time probe | the conversion allocates in any window of [CONV-306](../../../../../../../../spec/CONV-conventions.md#conv-306--exact-zero-allocation-budgets); the reverse conversion is the domain control that keeps the zero bound from being vacuous |
 | `sirix-core` `XmlHashFoldAllocationBudgetTest` | ROLLING import and removal over writable records, including the surviving neighbour's left link, one element close, one text and both ancestor walks | any measured byte after warmup in the no-top-tier fork, or any failure to restore the parent hash. Parsing, node creation and initial stack growth are outside the measured region |
 | `sirix-core` `OwnHashAllocationBudgetTest` | the own hash of an XML element, text, comment and processing instruction bound to its page, bound again before every computation as the engine's reusable record is | computing an own hash allocates in any window of [CONV-306](../../../../../../../../spec/CONV-conventions.md#conv-306--exact-zero-allocation-budgets): the hash buffer asks its segment for the backing array, which allocates an `Optional` per hash, or a leaf copies its stored value to the heap before hashing it (24 bytes and more per leaf hash); a text stored compressed, which must be decompressed, is the domain control that keeps the zero bound from being vacuous |
@@ -373,6 +374,16 @@ owns. Their allocation must be equal, and neither may take a guard on a leaf of 
 runs in the same `dictionaryReadViewAllocationTest` fork: in the shared core JVM the first kind read
 24 bytes per put higher (2026-11-18), because it asks the transaction log two more questions and a
 sibling suite's inline mock of `TransactionIntentLog` had instrumented that class.
+Its third case (2026-12-25) bounds a put of the opaque value a stored leaf already holds at one
+smallest object, 16 bytes per put, rather than comparing two arms: the logged arm rewrites the slot
+whatever it held and is no zero baseline, so it is printed and not asserted. The bound is not an
+exact zero, which would belong in a lane of
+[CONV-306](../../../../../../../../spec/CONV-conventions.md#conv-306--exact-zero-allocation-budgets),
+and it holds in a tree whose writer copies the leaf before it decides, because this fork runs before
+every filtered run of `:sirix-core:test` and a red one leaves a fail-before proof (CONV-308) without
+a base arm. Over 257 puts: 0 bytes with the decision before the copy, 888 and in another run 1,464
+without it, and 10,280 when every put copies the value. The positive control is the first put, of a
+key its leaf does not hold, which has to copy that leaf on either tree.
 
 ## Adding a budget test
 

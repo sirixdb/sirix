@@ -1781,3 +1781,35 @@ BUILD FAILED in 12s'''
 [[mutant.evidence.sources]]
 path = "bundles/sirix-core/src/main/java/io/sirix/index/hot/SparsePartialKeys.java"
 sha256 = "b5ebff9a1721bddfedd0582e3c171c2684f9df7aa7ee9f95ef25de7a0473c1f3"
+
+[[mutant]]
+class = "io.sirix.index.hot.AbstractHOTIndexWriter"
+method = "mergeIntoStoredLeaf"
+descriptor = "(Lio/sirix/index/hot/AbstractHOTIndexWriter$LeafNavigationResult;I[BI[BI[B)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanTrueReturnValsMutator"
+indexes = [200]
+description = "replaced boolean return with true for io/sirix/index/hot/AbstractHOTIndexWriter::mergeIntoStoredLeaf"
+kind = "equivalent"
+checked_at = "e8fd5785d6a9ad62c8c951f03e1c3c5f2b2ea0a0"
+justification = """TXN-313: this return is reached only after the same entry was stored in a first copy of the
+same stored leaf (fits is true) and eviction then took the stored leaf before the log could own that copy.
+The leaf that ownLeaf copies now is built from the same immutable stored fragments by the same method, so it
+has the same entries, prefix and free space, and storeEntry with the same key and value succeeds again: the
+original returns true in every case. The mutant keeps the call and replaces only its result by true. No
+result, error, stored page or cost differs."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "valueEquals"
+descriptor = "(I[B)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [49]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "395d2cb0fb07742558c39dbfa0ad5aaf43e06fca"
+justification = """TXN-313: the word loop compares eight bytes while offset <= wordEnd. With < the loop ends
+one step earlier at the single boundary input offset == wordEnd, that is when exactly eight bytes are left, and
+the byte loop below it compares these eight bytes instead. Both loops compare the same bytes of the same slot
+and value for equality, so the result is the same for every value and every length, and no other length is
+affected. Nothing is allocated. The boundary input costs at most eight byte comparisons in place of one word
+comparison, a constant which does not grow with the value."""

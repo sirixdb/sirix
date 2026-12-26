@@ -11,16 +11,19 @@ import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.Database;
+import io.sirix.api.StorageEngineWriter;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.cache.ShardedPageCache;
 import io.sirix.index.IndexType;
+import io.sirix.index.aggregate.TemporalAggregateStorage;
 import io.sirix.index.hot.HOTLongBulkIndexLoader;
 import io.sirix.index.hot.HOTLongIndexWriter;
 import io.sirix.index.hot.PathKeySerializer;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.settings.VersioningType;
 import java.lang.management.ManagementFactory;
+import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.util.Arrays;
 import org.jspecify.annotations.Nullable;
@@ -64,6 +67,21 @@ final class HotWriterLeafRetentionAllocationBudgetTest {
   private static final int PASSES = 5;
   private static final int PUTS_PER_PASS = 32;
 
+  /** Passes over a whole group with puts that change nothing; the last one counts. */
+  private static final int POSTING_PASSES = 40;
+
+  /** The resource of the opaque-value fixture; its index is a temporal aggregate. */
+  private static final String OPAQUE_RESOURCE = "hot-writer-leaf-retention-allocation-opaque";
+
+  /** The value every entry of the opaque fixture holds, and the one the measured puts bring. */
+  private static final byte[] OPAQUE_VALUE = opaqueValue();
+
+  /** The namespace byte a temporal-aggregate slot key carries before its id. */
+  private static final byte OPAQUE_NAMESPACE = 2;
+
+  /** One smallest object per put: the allowance of a put that must copy nothing. */
+  private static final int BYTES_PER_UNCHANGING_PUT = 16;
+
   @TempDir
   Path temporaryDirectory;
 
@@ -83,24 +101,7 @@ final class HotWriterLeafRetentionAllocationBudgetTest {
       bean.setThreadAllocatedMemoryEnabled(true);
     }
     final Path path = temporaryDirectory.resolve("database");
-    assertTrue(Databases.createJsonDatabase(new DatabaseConfiguration(path)));
-    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
-      assertTrue(database.createResource(
-          ResourceConfiguration.newBuilder(RESOURCE).versioningApproach(VersioningType.FULL).build()));
-      try (JsonResourceSession session = database.beginResourceSession(RESOURCE);
-          JsonNodeTrx load = session.beginNodeTrx()) {
-        final HOTLongBulkIndexLoader loader =
-            HOTLongIndexWriter.create(load.getStorageEngineWriter(), IndexType.PATH, INDEX_NUMBER).createBulkLoader();
-        for (int group = 0; group < GROUPS; group++) {
-          for (int ordinal = 0; ordinal < GROUP_KEYS; ordinal++) {
-            loader.add(key(group, ordinal), 1L);
-          }
-        }
-        loader.flush();
-        load.commit();
-      }
-    }
-    Databases.clearGlobalCaches();
+    storeGroups(path);
 
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
         JsonResourceSession session = database.beginResourceSession(RESOURCE);
@@ -149,11 +150,224 @@ final class HotWriterLeafRetentionAllocationBudgetTest {
     }
   }
 
+  /**
+   * TXN-313: a put decides on the stored leaf. One that finds its posting there holds that leaf for
+   * the decision and copies nothing, so it allocates what the same put allocates on a leaf the
+   * transaction owns, whose postings it finds without holding anything. Every put is the first one of
+   * its writer, so nothing an earlier put left behind hides a cost.
+   */
+  @Test
+  @DisplayName("a put that finds its posting in a stored leaf allocates what it allocates on a logged leaf")
+  void findingAPostingInAStoredLeafAllocatesNothing() {
+    final var platformBean = ManagementFactory.getThreadMXBean();
+    assumeTrue(platformBean instanceof ThreadMXBean);
+    final ThreadMXBean bean = (ThreadMXBean) platformBean;
+    assumeTrue(bean.isThreadAllocatedMemorySupported());
+    if (!bean.isThreadAllocatedMemoryEnabled()) {
+      bean.setThreadAllocatedMemoryEnabled(true);
+    }
+    final Path path = temporaryDirectory.resolve("database");
+    storeGroups(path);
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
+        JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        JsonNodeTrx transaction = session.beginNodeTrx()) {
+      final StorageEngineWriter engine = transaction.getStorageEngineWriter();
+      HOTLongIndexWriter.create(engine, IndexType.PATH, INDEX_NUMBER).indexNodeKey(key(3, 0) + 1L, 1L);
+      final long thread = Thread.currentThread().threadId();
+      long stored = 0;
+      long logged = 0;
+      for (int pass = 0; pass < POSTING_PASSES; pass++) {
+        stored = 0;
+        logged = 0;
+        for (int ordinal = 0; ordinal < GROUP_KEYS; ordinal++) {
+          stored += putAllocatedBytes(HOTLongIndexWriter.create(engine, IndexType.PATH, INDEX_NUMBER), key(1, ordinal),
+              bean, thread);
+          logged += putAllocatedBytes(HOTLongIndexWriter.create(engine, IndexType.PATH, INDEX_NUMBER), key(3, ordinal),
+              bean, thread);
+        }
+      }
+      assertEquals(logged, stored, "bytes over " + GROUP_KEYS + " puts of a posting that is there");
+      transaction.rollback();
+    }
+  }
+
+  /**
+   * TXN-313 for an index whose values are opaque bytes: a put of the value the entry already holds
+   * decides on the stored leaf through {@code valueEquals} and copies nothing.
+   *
+   * <p>
+   * The bound is one smallest object per put and not an exact zero. An exact-zero allocation budget
+   * belongs in a lane of CONV-306 and is measured through {@code ZeroAllocationBudget}; this fork is
+   * neither, and a bound in bytes is one of the two kinds that requirement leaves outside itself. The
+   * bound also holds where the writer still copies the leaf into the log before it decides, which it
+   * has to: this fork runs before every filtered run of {@code :sirix-core:test}, so a red one would
+   * leave the fail-before proofs of this change (CONV-308) without a base arm. Measured over
+   * {@link #GROUP_KEYS} puts: 0 bytes with the fix, 888 and in another run 1,464 without it, where
+   * the leaf is in the log and renews its slot memory in a lump now and then, and 10,280 when every
+   * put copies the value.
+   * </p>
+   *
+   * <p>
+   * The logged arm is no baseline to compare the stored one with, because a logged leaf takes the
+   * value through {@code putOrReplace}, which rewrites the slot whatever it held, where an equal
+   * posting leaves the slot alone. Its bytes are measured and printed, not asserted. The first put,
+   * of a key its leaf does not hold, is the positive control: it has to copy that leaf on any tree,
+   * so the bound is a property of the equal value and not of a meter that reads nothing. A put of
+   * another value under a key of the measured group follows the bound and is printed as well: it
+   * copies the stored leaf (2,656 bytes) where the writer decides first, and finds the leaf in the
+   * log, where it costs nothing, where it does not. Both arms run on one writer, because opening a
+   * temporal-aggregate writer prepares its index page, which is work of the opening and not of a put.
+   * </p>
+   */
+  @Test
+  @DisplayName("a put of the value a stored leaf holds stays under one object per put")
+  void puttingTheStoredOpaqueValueAgainCopiesNoLeaf() {
+    final var platformBean = ManagementFactory.getThreadMXBean();
+    assumeTrue(platformBean instanceof ThreadMXBean);
+    final ThreadMXBean bean = (ThreadMXBean) platformBean;
+    assumeTrue(bean.isThreadAllocatedMemorySupported());
+    if (!bean.isThreadAllocatedMemoryEnabled()) {
+      bean.setThreadAllocatedMemoryEnabled(true);
+    }
+    final Path path = temporaryDirectory.resolve("opaque-database");
+    storeOpaqueGroups(path);
+    final byte[][] storedKeys = opaqueKeys(1);
+    final byte[][] loggedKeys = opaqueKeys(3);
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
+        JsonResourceSession session = database.beginResourceSession(OPAQUE_RESOURCE);
+        JsonNodeTrx transaction = session.beginNodeTrx()) {
+      final TemporalAggregateStorage storage =
+          new TemporalAggregateStorage(transaction.getStorageEngineWriter(), INDEX_NUMBER);
+      try {
+        final long thread = Thread.currentThread().threadId();
+        // A key group 3 does not hold yet hands that leaf to the transaction log, and is the
+        // positive control: a put that has to copy a leaf costs far more than one small object.
+        final long copying = putAllocatedBytes(storage, opaqueKey(3, GROUP_KEYS), bean, thread);
+        assertTrue(copying > BYTES_PER_UNCHANGING_PUT,
+            "a put of a key its leaf does not hold must copy it: " + copying + " allocated bytes");
+
+        long stored = 0;
+        long logged = 0;
+        for (int pass = 0; pass < POSTING_PASSES; pass++) {
+          stored = 0;
+          logged = 0;
+          for (int ordinal = 0; ordinal < GROUP_KEYS; ordinal++) {
+            stored += putAllocatedBytes(storage, storedKeys[ordinal], bean, thread);
+            logged += putAllocatedBytes(storage, loggedKeys[ordinal], bean, thread);
+          }
+        }
+        final long bound = (long) BYTES_PER_UNCHANGING_PUT * GROUP_KEYS;
+        assertTrue(stored <= bound, "bytes over " + GROUP_KEYS + " puts of the value that is there: " + stored
+            + " above the bound of " + bound);
+
+        final long changing = putAllocatedBytes(storage, storedKeys[0], otherValue(), bean, thread);
+        System.out.println("[hot-live] opaque puts of the stored value: " + GROUP_KEYS + " puts on a stored leaf="
+            + stored + " allocated bytes against a bound of " + bound + "; on a logged leaf=" + logged
+            + " allocated bytes; the first put of an absent key=" + copying + "; one changing put=" + changing);
+      } finally {
+        storage.close();
+      }
+      transaction.rollback();
+    }
+  }
+
+  private static long putAllocatedBytes(final TemporalAggregateStorage storage, final byte[] key,
+      final ThreadMXBean bean, final long thread) {
+    return putAllocatedBytes(storage, key, OPAQUE_VALUE, bean, thread);
+  }
+
+  private static long putAllocatedBytes(final TemporalAggregateStorage storage, final byte[] key, final byte[] value,
+      final ThreadMXBean bean, final long thread) {
+    final long before = bean.getThreadAllocatedBytes(thread);
+    storage.put(key, value);
+    return bean.getThreadAllocatedBytes(thread) - before;
+  }
+
+  /** Commit the {@link #GROUPS} groups into a temporal-aggregate index and drop the caches. */
+  private static void storeOpaqueGroups(final Path path) {
+    assertTrue(Databases.createJsonDatabase(new DatabaseConfiguration(path)));
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
+      assertTrue(database.createResource(
+          ResourceConfiguration.newBuilder(OPAQUE_RESOURCE).versioningApproach(VersioningType.FULL).build()));
+      try (JsonResourceSession session = database.beginResourceSession(OPAQUE_RESOURCE);
+          JsonNodeTrx load = session.beginNodeTrx()) {
+        final TemporalAggregateStorage storage =
+            new TemporalAggregateStorage(load.getStorageEngineWriter(), INDEX_NUMBER);
+        try {
+          // Ordinal before group, so the first leaf sees all four groups and splits between them
+          // instead of growing as an ascending append would.
+          for (int ordinal = 0; ordinal < GROUP_KEYS; ordinal++) {
+            for (int group = 0; group < GROUPS; group++) {
+              storage.put(opaqueKey(group, ordinal), OPAQUE_VALUE);
+            }
+          }
+        } finally {
+          storage.close();
+        }
+        load.commit();
+      }
+    }
+    Databases.clearGlobalCaches();
+  }
+
+  private static byte[][] opaqueKeys(final int group) {
+    final byte[][] keys = new byte[GROUP_KEYS][];
+    for (int ordinal = 0; ordinal < GROUP_KEYS; ordinal++) {
+      keys[ordinal] = opaqueKey(group, ordinal);
+    }
+    return keys;
+  }
+
+  /** The slot key of {@link #key(int, int)} in the temporal-aggregate namespace. */
+  private static byte[] opaqueKey(final int group, final int ordinal) {
+    return ByteBuffer.allocate(1 + Long.BYTES).put(OPAQUE_NAMESPACE).putLong(key(group, ordinal)).array();
+  }
+
+  /** Longer than one eight-byte stride and not a multiple of it, so the whole compare runs. */
+  private static byte[] opaqueValue() {
+    final byte[] value = new byte[21];
+    for (int index = 0; index < value.length; index++) {
+      value[index] = (byte) (index + 1);
+    }
+    return value;
+  }
+
+  /**
+   * {@link #OPAQUE_VALUE} with its last byte changed: the same length, so only the compare decides.
+   */
+  private static byte[] otherValue() {
+    final byte[] value = OPAQUE_VALUE.clone();
+    value[value.length - 1] ^= (byte) 0xFF;
+    return value;
+  }
+
   private static long putAllocatedBytes(final HOTLongIndexWriter writer, final long key, final ThreadMXBean bean,
       final long thread) {
     final long before = bean.getThreadAllocatedBytes(thread);
     writer.indexNodeKey(key, 1L);
     return bean.getThreadAllocatedBytes(thread) - before;
+  }
+
+  /** Commit the {@link #GROUPS} groups, one leaf each, and drop the caches. */
+  private static void storeGroups(final Path path) {
+    assertTrue(Databases.createJsonDatabase(new DatabaseConfiguration(path)));
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
+      assertTrue(database.createResource(
+          ResourceConfiguration.newBuilder(RESOURCE).versioningApproach(VersioningType.FULL).build()));
+      try (JsonResourceSession session = database.beginResourceSession(RESOURCE);
+          JsonNodeTrx load = session.beginNodeTrx()) {
+        final HOTLongBulkIndexLoader loader =
+            HOTLongIndexWriter.create(load.getStorageEngineWriter(), IndexType.PATH, INDEX_NUMBER).createBulkLoader();
+        for (int group = 0; group < GROUPS; group++) {
+          for (int ordinal = 0; ordinal < GROUP_KEYS; ordinal++) {
+            loader.add(key(group, ordinal), 1L);
+          }
+        }
+        loader.flush();
+        load.commit();
+      }
+    }
+    Databases.clearGlobalCaches();
   }
 
   private static @Nullable HOTLeafPage cachedLeafStartingAt(final ShardedPageCache<HOTLeafPage> cache, final long key) {

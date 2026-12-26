@@ -1,0 +1,4 @@
+---
+kind: row
+---
+| Deciding on the stored page before copying it repeated work of the copy: a second walk over the child references of the copied node, and a merged posting list written once for the question and once for the change. Every budget on pages and allocation held; only a paired timing showed it, for one index, because another index saved a page read at the same place. | When a decision moves in front of a change, count what both do and let the decision answer its question only. Compare the operations that save nothing, not the average of all. Removing the extra work also needs the count of what it was for: the walk saves reads of inner nodes, so it stays where a node has inner nodes below it. | [Unchanged HOT pages](postmortems/2026-12-hot-unchanged-pages-stored.md), `HOTStoredRouteWorkTest`, `HOTUnchangedPageEdgeCaseTest` |
