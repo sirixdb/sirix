@@ -244,3 +244,28 @@ for $a in jn:doc('b','r')[] for $s in $a[] where $s ge 'h' and $s le 'w' return 
 ```
 
 The same omission is observable with XML `xn:scan-cas-index-range`. A separate valid-time example loses id 2 in both the direct interval index and `jn:valid-at` (only 516 returned, versus 2 and 516 from the unindexed resource).
+
+## CI follow-up: proof commit unavailable in checkout
+
+- Symptom: Evidence manifest job 160607149054 rejected both proof entries because
+  commit `159516467b72179d6ce58ba5b4773e5d394e73fe` was absent from its clone.
+- Root cause: both entries retained a local proof commit outside the submitted head's
+  ancestry. Local validation could resolve that object, hiding the CI failure.
+  CONV-307 requires resolvable evidence bindings as well as unchanged executable content.
+- Repair: reran both named proofs on submitted head
+  `7af840fd58f618b7c9ce476c757b006efc0327ff` and base
+  `28f9aae252c651ba7d300360d8b5afb39080459b`, then updated both commit fields.
+  The core test passed once at head and failed once at base with `6800` returning
+  `787f` instead of `76c4`; all three query tests passed at head and failed at base.
+  Each task used `./gradlew --no-daemon --console=plain -Dorg.gradle.jvmargs=-Xmx2g
+  -PtestHeapMin=512m -PtestHeapMax=2g <task> --rerun --tests <filter>` with the task
+  and filter in the manifest. The base arm applied only the two named regression
+  source files: overlaying every changed test also brought in an unrelated test
+  requiring the new `cachedChildLastKey` API and produced no valid test result.
+- Regression check: the existing
+  `FailClosedTest.test_an_evidence_commit_missing_from_the_clone_exits_2` executes
+  the validator against a fixture repository and checks CONV-307's rejection of
+  an unavailable commit. All 123 evidence-manifest tests passed.
+- Lesson: verify proof commits are available through the submitted history; local
+  object availability alone does not establish that CI can resolve them. See
+  [LESSONS.md](../LESSONS.md) and its lesson fragments.
