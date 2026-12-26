@@ -2956,3 +2956,16 @@ justification = """The mutant reads a sixth byte when five have their high bit s
 is, the varint is refused: with a payload other than 0 the value is at least 2^35, beyond an int,
 with payload 0 the varint is not minimal, and with a high bit the loop ends. The byte lies in the
 slack that every caller keeps behind a list."""
+
+[[mutant]]
+class = "io.sirix.access.trx.page.NodeStorageEngineReader"
+method = "getSlottedValue"
+descriptor = "(Lio/sirix/page/interfaces/KeyValuePage;J)Lio/sirix/node/interfaces/DataRecord;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [100]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "b17362bacec32de657d0b4426bd79d91c48d0f50"
+justification = """The condition is KeyValueLeafPage.DEBUG_MEMORY_LEAKS, a constant that a diagnostic
+property sets, and all it guards is one line in the log about a record that a page does not have. The method
+returns null behind it either way. The repair of FMT-248 only moved these lines to the left."""

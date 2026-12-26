@@ -90,7 +90,8 @@ before M1:
 bundles/sirix-benchmarks/scripts/format-integration-timing.sh <directory> checksums
 ```
 
-*To take it out:* revert four commits, newest first: "test(format): checksums of fragments read past the caches
+*To take it out:* revert five commits, newest first: "test(format): an overflow page of the background flush keeps its
+checksum", "test(format): checksums of fragments read past the caches
 and of projection fragments", "Expect the checksum form in the stored bytes of the kill-switch page", "Write both
 fixture archives again for FMT-249" and "Store a checksum in every reference to a page", and take
 `OwnedRecordPageChecksumConformanceTest` out of `.github/mutation-test-associations.toml`. This was tried: it
@@ -117,13 +118,19 @@ decoders of S4 and S5 find only what contradicts itself. The reads without an en
 stored path node, which is legal in the same way. With checksums switched off by the user, M1 checks
 nothing, and the same is true of the last two rows.
 
-**Found on the way and not repaired.** None of the four comes from this branch. (1) `keyForName` of a read
+**Found on the way and not repaired.** None of the five comes from this branch. (1) `keyForName` of a read
 transaction (`access/trx/node/AbstractNodeReadOnlyTrx.java:460`) hashes the name and ignores collisions, so it
 gives the key of the first of two colliding names. (2) A writer reports the name counts of the last commit
 inside an open transaction. (3) `readRevisions` loads the time and offset of every revision when a resource is opened.
 (4) `XmlDiffScriptPropertyTest` found an XML difference whose script cannot be applied ("Couldn't select node"), with
 the seed 6355470259277203292: `<root><a><a/>x</a><a/></root>`, remove node 2, then move it. The integrated format without
-the repairs fails on the same sample.
+the repairs fails on the same sample. (5) `getValueNode()` of an XML transaction throws a `ClassCastException` on a
+text node (`access/trx/node/xml/XmlNodeReadOnlyTrxImpl.java:122`): `TextNode` is no `ImmutableValueNode`.
+
+**Mutation lane.** On the lines that these repairs change, the lane makes 356 mutants of the core module. Those that no
+selected test killed have led to behaviour tests, to code that is gone, or to the names of existing tests in
+`.github/mutation-test-associations.toml`. One is recorded as equivalent. Four that no test reaches lie in lines that the
+repairs only moved or formatted again: three in the diagnostic log line of `getSlottedValue`, one in `getValueNode()` above.
 
 ## 1. Must be changed before the freeze
 
