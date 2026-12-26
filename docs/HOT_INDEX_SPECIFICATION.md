@@ -793,12 +793,9 @@ emits every leaf in mode zero.
   dirty state and native ownership remain unchanged (`PageKind.HOT_LEAF_PAGE.serializePage`).
 - **Sparse vs. full image**: `sparse = versioningType != FULL && completePageRef != null && getDirtyEntryCount() > 0`
   (`PageKind.serializeHOTLeaf`). A sparse image holds only the entries changed since the page was
-  copied from its previous image. A copy without such an entry is stored as a full image: the
-  versioning type asked for one, a segment reference changed, or — a defect of the writer, since an
-  unchanged leaf must not reach the commit — nothing in it changed at all. While Java assertions are
-  on, that last case stops serialization with an error naming the leaf before a byte is written; with
-  them off, as in a user's JVM, the leaf is stored as an image of all its entries and no commit fails
-  ([TXN-313](../spec/TXN-transactions-durability.md#txn-313--a-commit-stores-no-hot-page-that-did-not-change)).
+  copied from its previous image. A copy without such an entry takes the full-image path; the
+  assertion and production fallback for an unchanged copy are specified in
+  [TXN-313](../spec/TXN-transactions-durability.md#txn-313--a-commit-stores-no-hot-page-that-did-not-change).
   Fresh pages from splits and structural rewrites are full images
   with `completeDump = true` (`hot/AbstractHOTIndexWriter.java#registerFreshPage` ("freshLeaf.setCompleteDump(true)"); `hot/page/HOTLeafPage.java#copyAsFreshPage`).
 - Mode-zero materialization reads the u16 directory directly into a `char[]` with writable
@@ -1338,9 +1335,10 @@ The thresholds and stored layout are owned by
       (`HOTStructuralPropertyTest`) built the shape on a projection store with 770 ordinary writes;
       `HOTOrderingGuardTest` pins it with three leaves and one node;
    3. structural changes are validated after publication (§4.8);
-4. every `CONSOLIDATION_INTERVAL = 4096` inserts, together with the first one that changes
-   something (a test may shorten the cadence of the writers it creates through the package-private `setConsolidationIntervalForTesting`), consolidate the direct
-   parent of the route: merge
+4. after `CONSOLIDATION_INTERVAL = 4096` inserts, attempt consolidation when the insert published a
+   structural splice or the TIL owns its routed leaf; otherwise defer the attempt without resetting
+   the counter. A test may shorten the cadence through the package-private
+   `setConsolidationIntervalForTesting`. Consolidate the direct parent of the route: merge
    adjacent leaf pairs under a BiNode up to `CONSOLIDATION_TARGET = 384` entries, never leaves with
    side references (`hot/AbstractHOTIndexWriter.java#CONSOLIDATION_INTERVAL`, `#CONSOLIDATION_TARGET`, `#doMutation`, `#consolidateLeafParent`;
    `hot/HOTIncrementalInsert.java#consolidateNodeLeaves`).
@@ -1826,12 +1824,12 @@ Cases, in order:
 
 | Operation | Cost |
 |---|---|
-| merge without split | O(h) descent, with one page copy per route page the intent log does not own yet + O(log 512) leaf search + the spine-order proof of §4.5.1: two comparisons against the leaf's end entries for a key inside its range, otherwise one upward walk that stops at the first level with a neighbour on the moving side and one descent to that neighbour's facing extreme leaf — every comparison in place, over the serialization buffer and the stored entry; the guard materializes no key arrays, while copy-on-write and leaf updates retain their page-, prefix- and value-dependent allocations (§3.2.2) |
+| merge without split | O(h) descent and deferred route copying (§4.9.2) + O(log 512) leaf search + the spine-order proof of §4.5.1: two comparisons against the leaf's end entries for a key inside its range, otherwise one upward walk that stops at the first level with a neighbour on the moving side and one descent to that neighbour's facing extreme leaf — every comparison in place, over the serialization buffer and the stored entry; the guard materializes no key arrays, while copy-on-write and leaf updates retain their page-, prefix- and value-dependent allocations (§3.2.2) |
 | leaf split | O(entries) union materialization (one `Entry` object per key, `hot/HOTIncrementalInsert.java#splitLeafPage`) + O(h · 32) integration |
 | branch cases | O(32) node re-encoding + guards O(children · h); exact scans ≤ 63 pages |
 | merge after an overflow split | the same O(children · h) cascade pre-check as the branch arms, once per overflow; the merge fast path (no split) still pays the spine-order proof above, and a key that would extend its leaf past a spine neighbour enters the complete-frontier splice without any overflow (`MERGE_SPINE_ORDER_DELEGATED`, §4.5.1) |
 | complete-frontier splice | O(h · 32) child tables + at most one leaf copy for `K`'s boundary and one per side the block's bits cut through (≤ 32 parts), plus one more per child a recanonicalized boundary slice has to split (§4.5.4 case 9) |
-| consolidation | O(32) every 4096 inserts, plus one O(h) route re-validation when it publishes a changed parent (§4.8) |
+| consolidation | O(32) per attempt at the cadence and eligibility of §4.5.1, plus one O(h) route re-validation when it publishes a changed parent (§4.8) |
 
 ### 4.6 Delete
 
