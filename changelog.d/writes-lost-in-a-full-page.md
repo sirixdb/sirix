@@ -11,3 +11,6 @@ section: Fixed
 - **Replacing a member's value and moving JSON records work across an automatic flush.** With
   `KEEP_OPEN_ASYNC_FLUSH`, `replaceObjectRecordValue` could fail with a `ClassCastException`, and a move
   could link the wrong records.
+- **Moves and XML renames work when they make a page grow.** They could, rarely, read their record from
+  memory that already held another page. A JSON or XML move then linked wrong records or failed
+  half-way, and `setName` failed half-way.

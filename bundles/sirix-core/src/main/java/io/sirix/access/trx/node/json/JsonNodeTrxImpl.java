@@ -2960,7 +2960,7 @@ final class JsonNodeTrxImpl extends
         throw new IllegalStateException("Node to move must exist!");
       }
 
-      if (node instanceof StructNode checked) {
+      if (node instanceof StructNode toMove) {
         final NodeKind anchorKind = getKind();
         // play the
         // OBJECT/ARRAY role under fusion, so admit them as valid move anchors.
@@ -2971,12 +2971,11 @@ final class JsonNodeTrxImpl extends
               "Move is not allowed if the anchor node is not an OBJECT, ARRAY, OBJECT_KEY, or JSON_DOCUMENT node!");
         }
 
-        checkMoveAncestors(checked);
+        checkMoveAncestors(toMove);
+        // The check may commit or flush, which releases the page the record was read from.
+        detachFromPage(toMove);
         checkAccessAndCommit();
 
-        // Read the moved record after the check: an auto-commit or a storage epoch there releases
-        // the pages a record read before it is bound to. An async flush keeps the writer.
-        final StructNode toMove = storageEngineWriter.getRecord(fromKey, IndexType.DOCUMENT, -1);
         final StructNode nodeAnchor = nodeReadOnlyTrx.getStructuralNode();
 
         if (nodeAnchor.getFirstChildKey() != toMove.getNodeKey()) {
@@ -3087,13 +3086,12 @@ final class JsonNodeTrxImpl extends
         throw new IllegalStateException("Node to move must exist: " + fromKey);
       }
 
-      if (node instanceof StructNode checked) {
-        checkMoveAncestors(checked);
+      if (node instanceof StructNode toMove) {
+        checkMoveAncestors(toMove);
+        // The check may commit or flush, which releases the page the record was read from.
+        detachFromPage(toMove);
         checkAccessAndCommit();
 
-        // Read the moved record after the check: an auto-commit or a storage epoch there releases
-        // the pages a record read before it is bound to. An async flush keeps the writer.
-        final StructNode toMove = storageEngineWriter.getRecord(fromKey, IndexType.DOCUMENT, -1);
         final StructNode nodeAnchor = nodeReadOnlyTrx.getStructuralNode();
 
         if (nodeAnchor.getRightSiblingKey() != toMove.getNodeKey()) {

@@ -2,7 +2,9 @@
 
 - Fix / issue: descendant counts, step 2 (TXN-901, TXN-902); `XmlNodeTrxImpl.moveSubtreeToFirstChild`
   and `moveSubtreeToRightSibling` now read the moved record, and the anchor, after the check that
-  may commit.
+  may commit. Since 2026-12-26 they read the moved record once, before that check, and copy it out of
+  its page, so that no release of the page can reach it
+  ([fault 6 there](2026-12-25-writes-lost-in-a-full-page.md)).
 - Symptom: In a write transaction with an auto-commit threshold, `moveSubtreeToFirstChild` could
   fail with `recordKey must be >= 0!`, and `moveSubtreeToRightSibling` could leave the document
   with wrong descendant counts (6 stored on the document root for 5 records). Both happened only

@@ -13,6 +13,9 @@
   3. `setName` of an XML element lost the prefix of the new name in a full page.
   4. `replaceObjectRecordValue` failed half-way with a `ClassCastException` after an automatic flush.
   5. A JSON move linked wrong records, or failed half-way, when an automatic flush fell into it.
+  6. A move, in JSON and in XML, could link wrong records or fail half-way when it made the page of
+     the moved record grow and another page took the frame that page gave back. `setName` in XML could
+     fail half-way in the same case. Found on 2026-12-26, when the repairs of 1 to 5 were reviewed.
 - Trigger: A page holds at most 256 KiB, and each rewrite of a record takes new room in it. About 290
   rewrites of one text of 900 characters fill it. The next record that grows is kept outside the page.
   `FullPageWriteTest` holds the smallest sequence for each case.
@@ -31,18 +34,29 @@
   5. Different: the move used a record read before the point where the transaction may flush. The
      check for a changed epoch compared the writer, which an automatic flush keeps. The
      [same fault in XML](xml-move-record-read-before-auto-commit.md) was repaired without it.
+  6. Different: a record read from the writer is bound to the frame of its page. A page that has no
+     room for a longer record moves to a frame of twice the size and gives the former one back. The
+     move went on reading the moved record's links from there, and `setName` read the path of the
+     element through the cursor, which was bound there too. Both kinds of move now copy the record
+     out of its page as soon as they have read it, which repairs 5 as well, and `setName` binds the
+     cursor again.
 - Why tests missed it: Tests of large values used one or two records, and tests of many records used
   small ones, so no page was ever full while a record in it grew. Each record leaves its page only
   once, so a test needs many records at the limit. Fault 1 needs a revision number that takes another
   byte. No test compared all records with a model after each call.
+  Fault 6 needs a page with a few dozen bytes left, and a released frame keeps its bytes until
+  another page takes it, so the wrong read mostly returned the right links. The property and all
+  tests of 1 to 5 pass without its repair, even with released frames wiped.
 - Regression test: `FullPageWriteTest` (1 to 3, and the two reported programs),
-  `PathClassLookupAfterCommitTest` (4), `JsonAutoCommitMoveTest` (5), the property
+  `PathClassLookupAfterCommitTest` (4), `JsonAutoCommitMoveTest` (5), `GrowingPageWriteTest` (6,
+  which wipes released frames), the property
   `FullPageWritePropertyTest.everyWriteTakesEffect`, and `WriteCursorAccessorTest`.
   `./gradlew :sirix-core:test --tests 'io.sirix.access.trx.node.*Write*Test'`.
-  `.github/evidence/writes-lost-in-a-full-page.json` records that the first three fail before the
+  `.github/evidence/writes-lost-in-a-full-page.json` records that the first four fail before the
   change. The property and `WriteCursorAccessorTest` pass there now: they found faults that `main` has
   since repaired, in [string compression](2026-12-25-string-compression-loses-content.md) and in the
   [cursor of a write transaction](2026-12-25-writer-misreads-general-records.md). They stay as a guard.
 - Lesson: Store a record after every change that can resize it, before the next change of the same
-  object. Test each writing operation in a page that is full, against a model of every record. See
+  object. Copy a record out of its page if the operation reads it after a change. Test each writing
+  operation in a page that is full, against a model of every record. See
   [LESSONS.md](../LESSONS.md).

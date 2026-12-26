@@ -196,19 +196,16 @@ final class XmlNodeTrxImpl extends
         throw new IllegalStateException("Node to move must exist!");
       }
 
-      if (node instanceof StructNode && getKind() == NodeKind.ELEMENT) {
-        // Safe to cast (because StructNode is a subtype of Node).
-        checkAncestors((Node) node);
+      if (node instanceof StructNode toMove && getKind() == NodeKind.ELEMENT) {
+        checkAncestors(toMove);
+        // The check may commit or flush, which releases the page the record was read from.
+        detachFromPage(toMove);
         checkAccessAndCommit();
 
-        // Read the moved record after the check: an auto-commit or a storage epoch there releases
-        // the pages a record read before it is bound to.
-        final DataRecord nodeToMove = storageEngineWriter.getRecord(fromKey, IndexType.DOCUMENT, -1);
         final ElementNode nodeAnchor = (ElementNode) nodeReadOnlyTrx.getStructuralNode();
 
         // Check that it's not already the first child.
-        if (nodeAnchor.getFirstChildKey() != nodeToMove.getNodeKey()) {
-          final StructNode toMove = (StructNode) nodeToMove;
+        if (nodeAnchor.getFirstChildKey() != toMove.getNodeKey()) {
           final long movedNodeKey = toMove.getNodeKey();
           final long originalParentKey = toMove.getParentKey();
           pendingStructuralChange = movedNodeKey;
@@ -414,19 +411,18 @@ final class XmlNodeTrxImpl extends
       }
 
       // Save: Every node in the "usual" node page is of type Node.
-      final var node = storageEngineWriter.getRecord(fromKey, IndexType.DOCUMENT, -1);
+      final DataRecord node = storageEngineWriter.getRecord(fromKey, IndexType.DOCUMENT, -1);
       if (node == null) {
         throw new IllegalStateException("Node to move must exist: " + fromKey);
       }
 
       final NodeKind anchorKind = getKind();
-      if (node instanceof StructNode checked && anchorKind != NodeKind.ATTRIBUTE && anchorKind != NodeKind.NAMESPACE) {
-        checkAncestors(checked);
+      if (node instanceof StructNode toMove && anchorKind != NodeKind.ATTRIBUTE && anchorKind != NodeKind.NAMESPACE) {
+        checkAncestors(toMove);
+        // The check may commit or flush, which releases the page the record was read from.
+        detachFromPage(toMove);
         checkAccessAndCommit();
 
-        // Read both records after the check: an auto-commit or a storage epoch there releases the
-        // pages a record read before it is bound to.
-        final StructNode toMove = (StructNode) storageEngineWriter.getRecord(fromKey, IndexType.DOCUMENT, -1);
         final StructNode nodeAnchor = nodeReadOnlyTrx.getStructuralNode();
 
         if (nodeAnchor.getRightSiblingKey() != toMove.getNodeKey()) {
@@ -1984,6 +1980,8 @@ final class XmlNodeTrxImpl extends
 
           // Adapt path summary.
           if (buildPathSummary) {
+            // It reads the record at the cursor, whose page can have grown into another frame.
+            nodeReadOnlyTrx.moveTo(savedNodeKey);
             pathSummaryWriter.adaptPathForChangedNode(node, name, uriKey, prefixKey, localNameKey,
                 PathSummaryWriter.OPType.SETNAME);
           }
