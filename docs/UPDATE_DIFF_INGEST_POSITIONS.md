@@ -33,8 +33,12 @@ elements in 16 batches (17,392 baseline moves, zero with hints).
 
 The streaming shredders share `JsonNodeTrxImpl.adaptForInsert`. That linkage path
 already binds the parent and increments its child count. For a bulk append under
-an array, the updated count minus one is the exact ordinal. Capture piggybacks on
-this existing work, without another cursor move, input pass, or persisted field.
+an array, the updated count minus one is the exact ordinal. On a resource that
+has lost records the count still includes them, so a hinted ordinal counts
+records the revision does not hold
+([VER-301](../spec/VER-versioning-bitemporal.md#ver-301--versioning-strategy-equivalence)).
+Capture piggybacks on this existing work, without another cursor move, input
+pass, or persisted field.
 The primitive node-key-to-int map holds only the current commit's known appends,
 including nested arrays and fused named arrays. It is allocated lazily but not
 incrementally: the first captured append pays a default fastutil table in full,

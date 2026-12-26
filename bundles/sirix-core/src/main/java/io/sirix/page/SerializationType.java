@@ -178,6 +178,12 @@ public enum SerializationType {
     }
   };
 
+  /**
+   * The most older fragments a page reference can name: their number is stored in one byte. Writers
+   * bound the chain by it (VER-307).
+   */
+  public static final int MAX_OLDER_FRAGMENTS = 255;
+
   /** Hash form of a page reference that carries no hash (FMT-207). */
   public static final int HASH_FORM_NONE = 0;
 
@@ -226,9 +232,10 @@ public enum SerializationType {
 
   private static void writePageFragments(BytesOut<?> out, PageReference pageReference) throws IOException {
     final var keys = pageReference.getPageFragments();
-    if (keys.size() > 255) {
+    if (keys.size() > MAX_OLDER_FRAGMENTS) {
       // The count is one byte on the wire — a silent (byte) wrap would mis-frame everything after.
-      throw new IllegalStateException("Too many page fragments to serialize: " + keys.size() + " (max 255)");
+      throw new IllegalStateException(
+          "Too many page fragments to serialize: " + keys.size() + " (max " + MAX_OLDER_FRAGMENTS + ")");
     }
     out.writeByte((byte) keys.size());
     for (int index = 0; index < keys.size(); index++) {

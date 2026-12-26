@@ -2,6 +2,12 @@
 
 `JsonDiffSerializer` resolves array positions by memoizing a left-sibling walk. A lookup stops at
 the first child or a cached sibling and assigns ordinals while unwinding the visited node keys.
+A walk that reaches a sibling the revision names but does not hold stops there instead and memoizes
+the whole visited prefix as uncountable, so the elements behind the missing one cost one walk
+together; the emitted path then leaves that position open, as `/[]`, and leaves open in the same way
+the level of an ancestor the revision no longer holds and every level above it.
+[VER-301](../spec/VER-versioning-bitemporal.md#ver-301--versioning-strategy-equivalence) owns what
+such a path promises.
 The cache key is a node key in one read-only revision; it never depends on a path, field, or value.
 A commit may additionally hand the *new* revision the ordinals a shredder already learned while
 appending, through `serializeSidecar(Long2IntMap)`: a hinted lookup then walks nothing, and every

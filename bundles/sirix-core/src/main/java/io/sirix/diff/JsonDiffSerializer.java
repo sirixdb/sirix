@@ -765,26 +765,34 @@ public final class JsonDiffSerializer {
     final long originalNodeKey = rtx.getNodeKey();
 
     try {
-      for (int i = steps.size() - 1; i >= 0; i--) {
-        final var step = steps.get(i);
-
-        if (step.getAxis() == Path.Axis.CHILD_ARRAY) {
-          // For CHILD_ARRAY steps, we need to get the position of the node within the array.
-          // If our parent is the array, we're already at the array element.
-          // If not, we're deeper inside the structure and need to move up first.
-          // iter#32 P2: OBJECT_NAMED_ARRAY is the fused OBJECT_KEY+ARRAY — treat it identically.
-          final NodeKind pKind = rtx.getParentKind();
-          if (pKind == NodeKind.ARRAY || pKind == NodeKind.OBJECT_NAMED_ARRAY) {
-            // We're directly inside the array, get position then move up
-            positions.add(arrayPositions.positionOf(rtx));
-            rtx.moveToParent();
-          } else {
-            // We're inside a nested structure, move up to the array element first
-            rtx.moveToParent();
-            positions.add(arrayPositions.positionOf(rtx));
-          }
-        } else {
+      int step = steps.size() - 1;
+      for (; step >= 0; step--) {
+        final boolean arrayStep = steps.get(step).getAxis() == Path.Axis.CHILD_ARRAY;
+        final long childNodeKey = rtx.getNodeKey();
+        // A level the revision names but does not hold leaves the cursor where it is. Counting
+        // there would take the number from the level the cursor never left.
+        if (!rtx.moveToParent()) {
+          break;
+        }
+        if (!arrayStep) {
+          continue;
+        }
+        // For CHILD_ARRAY steps, we need to get the position of the node within the array.
+        // If the node we reached is the array, we came from the array element itself.
+        // If not, we were deeper inside the structure and the node we reached is the element.
+        // iter#32 P2: OBJECT_NAMED_ARRAY is the fused OBJECT_KEY+ARRAY — treat it identically.
+        final NodeKind pKind = rtx.getKind();
+        if (pKind == NodeKind.ARRAY || pKind == NodeKind.OBJECT_NAMED_ARRAY) {
+          rtx.moveTo(childNodeKey);
+          positions.add(arrayPositions.positionOf(rtx));
           rtx.moveToParent();
+        } else {
+          positions.add(arrayPositions.positionOf(rtx));
+        }
+      }
+      for (; step >= 0; step--) {
+        if (steps.get(step).getAxis() == Path.Axis.CHILD_ARRAY) {
+          positions.add(ArrayPositionCache.UNCOUNTABLE_POSITION);
         }
       }
 
@@ -798,8 +806,8 @@ public final class JsonDiffSerializer {
         result = result.replaceFirst("/\\[]", "/[" + pos + "]");
       }
 
-      // Replace remaining unresolved positions with []
-      result = result.replaceAll("/\\[-1]", "/[]");
+      // A position that could not be counted holds its place until the steps behind it are resolved.
+      result = result.replace("/[" + ArrayPositionCache.UNCOUNTABLE_POSITION + "]", "/[]");
 
       return result;
     } finally {
@@ -870,6 +878,11 @@ public final class JsonDiffSerializer {
     private static final int UNKNOWN_POSITION = -1;
 
     /**
+     * An element behind one that the revision names but does not hold, so that it cannot be counted.
+     */
+    private static final int UNCOUNTABLE_POSITION = -2;
+
+    /**
      * Allocated by the first lookup that reaches the walk. A serialization that resolves no array
      * position - no path summary, or no emitted path with an array step - allocates no backing storage
      * at all.
@@ -908,7 +921,7 @@ public final class JsonDiffSerializer {
         positionsByNodeKey = positions;
       } else {
         final int cachedPosition = positions.get(originalNodeKey);
-        if (cachedPosition >= 0) {
+        if (cachedPosition != UNKNOWN_POSITION) {
           return cachedPosition;
         }
       }
@@ -919,18 +932,23 @@ public final class JsonDiffSerializer {
         int anchorPosition = UNKNOWN_POSITION;
         while (rtx.hasLeftSibling()) {
           walkedNodeKeys.add(anchorNodeKey);
-          rtx.moveToLeftSibling();
+          if (!rtx.moveToLeftSibling()) {
+            return markUncountable(positions);
+          }
           anchorNodeKey = rtx.getNodeKey();
           anchorPosition = positions.get(anchorNodeKey);
-          if (anchorPosition < 0 && knownPositions != null) {
+          if (anchorPosition == UNKNOWN_POSITION && knownPositions != null) {
             anchorPosition = knownPositions.getOrDefault(anchorNodeKey, UNKNOWN_POSITION);
+          }
+          if (anchorPosition == UNCOUNTABLE_POSITION) {
+            return markUncountable(positions);
           }
           if (anchorPosition >= 0) {
             break;
           }
         }
 
-        if (anchorPosition < 0) {
+        if (anchorPosition == UNKNOWN_POSITION) {
           anchorPosition = 0;
           positions.put(anchorNodeKey, anchorPosition);
         }
@@ -943,6 +961,14 @@ public final class JsonDiffSerializer {
       } finally {
         rtx.moveTo(originalNodeKey);
       }
+    }
+
+    /** Remember the outcome for the whole walk, so that a later lookup does not repeat it. */
+    private int markUncountable(final Long2IntOpenHashMap positions) {
+      for (int index = walkedNodeKeys.size() - 1; index >= 0; index--) {
+        positions.put(walkedNodeKeys.getLong(index), UNCOUNTABLE_POSITION);
+      }
+      return UNCOUNTABLE_POSITION;
     }
   }
 }
