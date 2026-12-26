@@ -20,3 +20,9 @@ nine. Those bytes were replaced by the block the wire table gives for them: base
 00, and one byte 04 per reference without a key. No other byte of either image was touched, and
 no writer produced the new bytes, so both images are still an oracle the current writer did not
 write. 5.bin shrank from 128 to 58 bytes and 13.bin from 47 to 33.
+
+Exception, made by hand for the retired structures (FMT-224): 2.bin and 5.bin. The name page lost
+its number of arrays, four bytes that were zero. The revision root lost the last node key of the
+changed-nodes index (eight bytes ff behind the last node key of the document) and the level of its
+indirect pages (the second of three bytes 00). No other byte was touched, and no writer produced
+the new bytes. 2.bin shrank from 25 to 21 bytes and 5.bin from 58 to 49.
