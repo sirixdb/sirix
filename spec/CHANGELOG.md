@@ -19,6 +19,14 @@
 - Add [CONV-310](CONV-conventions.md#conv-310--kernels-with-a-pinned-vector-width). A kernel written
   for a fixed vector width runs it only where the processor has that width. Elsewhere it takes a form
   that allocates nothing and returns the same result.
+- Add [FMT-701](FMT-disk-format.md#fmt-701--an-unreadable-page-is-an-error-never-an-answer): a read
+  that needs a page which cannot be read fails with an error that names the page and its resource,
+  and never reports the data as absent. The cursor keeps its position, the transaction stays usable
+  and an index build over such a page fails.
+- Amend [JAPI-105](JAPI-java-api.md#japi-105--cursor-movement-failure): `moveTo` returns false for an
+  absent node only; a node on an unreadable page fails the movement.
+- Amend [REST-209](REST-api.md#rest-209--error-status-and-safe-response): an unreadable page answers
+  500 with the message that names it, also when the failure arrives inside a query error.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every

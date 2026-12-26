@@ -35,6 +35,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 
 import java.lang.foreign.Arena;
 import java.util.ArrayList;
@@ -574,6 +575,22 @@ final class HOTProjectionEntryReadTest {
       assertNull(fixture.read());
       assertEquals(List.of(5L, 4L, 3L, 2L, 1L), fixture.reads);
       fixture.assertReleased();
+    }
+  }
+
+  /** The parent's reference holds the checksum of the newest image, so the read must be given it. */
+  @Test
+  void newestImageIsReadWithTheChecksumItsParentRecorded() {
+    try (Fixture fixture = new Fixture(false)) {
+      fixture.add(5).put(KEY, VALUE);
+      fixture.chain.setHash(77L);
+
+      assertArrayEquals(VALUE, fixture.read().value());
+
+      final ArgumentCaptor<PageReference> read = ArgumentCaptor.forClass(PageReference.class);
+      verify(fixture.disk).readHOTLeafFragment(read.capture(), any(ResourceConfiguration.class), eq(Fixture.EXTENT));
+      assertTrue(read.getValue().hasHash());
+      assertEquals(77L, read.getValue().getHashAsLong());
     }
   }
 

@@ -15,7 +15,6 @@ import io.sirix.api.StorageEngineReader;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.cache.PageGuard;
 import io.sirix.cache.ShardedPageCache;
-import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexType;
 import io.sirix.node.NodeKind;
 import io.sirix.node.SirixDeweyID;
@@ -55,7 +54,6 @@ import io.sirix.settings.Fixed;
 import io.sirix.utils.NamePageHash;
 import org.jspecify.annotations.Nullable;
 
-import java.io.UncheckedIOException;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandles;
@@ -1111,7 +1109,13 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
 
     boolean moved = bindWritePageSlot(nodeKey, page, slotOffset, false, writer);
     if (!moved) {
-      moved = moveToLegacyWrite(nodeKey, writer);
+      try {
+        moved = moveToLegacyWrite(nodeKey, writer);
+      } catch (final RuntimeException | Error unreadable) {
+        currentPage = previousPage;
+        currentPageKey = previousPageKey;
+        throw unreadable;
+      }
     }
     if (moved) {
       if (singletonMode) {
@@ -1145,12 +1149,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   }
 
   private boolean moveToLegacyWrite(final long nodeKey, final StorageEngineWriter writer) {
-    DataRecord newNode;
-    try {
-      newNode = writer.getRecord(nodeKey, IndexType.DOCUMENT, -1);
-    } catch (final SirixIOException | UncheckedIOException | IllegalArgumentException e) {
-      newNode = null;
-    }
+    final DataRecord newNode = writer.getRecord(nodeKey, IndexType.DOCUMENT, -1);
     if (newNode == null) {
       return false;
     }
@@ -1456,12 +1455,8 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
    * @return true if the move was successful
    */
   private boolean moveToLegacy(final long nodeKey) {
-    DataRecord newNode;
-    try {
-      newNode = storageEngineReader.getRecord(nodeKey, IndexType.DOCUMENT, -1);
-    } catch (final SirixIOException | UncheckedIOException | IllegalArgumentException e) {
-      newNode = null;
-    }
+    // An unreadable page fails the move; "false" says that there is no such node (JAPI-105, FMT-701).
+    final DataRecord newNode = storageEngineReader.getRecord(nodeKey, IndexType.DOCUMENT, -1);
 
     if (newNode == null) {
       return false;

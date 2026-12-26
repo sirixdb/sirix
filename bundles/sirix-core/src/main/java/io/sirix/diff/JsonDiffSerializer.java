@@ -8,6 +8,7 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.exception.SirixCorruptionException;
 import io.sirix.index.path.summary.PathSummaryReader;
 import io.sirix.node.NodeKind;
 import io.sirix.service.json.serialize.JsonSerializer;
@@ -561,6 +562,9 @@ public final class JsonDiffSerializer {
       return pathFromSummary(rtx, arrayPositions.pathSummary(resourceSession, revisionNumber), pathNodeKey,
           cursorOnFusedNamedArray, arrayPositions);
     } catch (final IllegalStateException e) {
+      if (SirixCorruptionException.causeOf(e) != null) {
+        throw e; // an unreadable path is not an absent one (FMT-701)
+      }
       // Resource may have been closed during concurrent operations or cleanup.
       return null;
     }

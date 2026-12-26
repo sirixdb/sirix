@@ -69,18 +69,14 @@ public final class GetValidFrom extends AbstractFunction {
 
     // If it's a JSON object, try to get the validFrom field
     if (item instanceof JsonDBItem jsonItem && jsonItem instanceof io.brackit.query.jdm.json.Object obj) {
-      try {
-        final var validFromField = new QNm(validTimeConfig.getNormalizedValidFromPath());
-        final Sequence validFromSeq = obj.get(validFromField);
+      final var validFromField = new QNm(validTimeConfig.getNormalizedValidFromPath());
+      final Sequence validFromSeq = obj.get(validFromField);
 
-        if (validFromSeq == null) {
-          return null;
-        }
-
-        return parseDateTime(validFromSeq);
-      } catch (Exception e) {
+      if (validFromSeq == null) {
         return null;
       }
+
+      return parseDateTime(validFromSeq);
     }
 
     return null;

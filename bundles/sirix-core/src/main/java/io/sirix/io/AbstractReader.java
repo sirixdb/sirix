@@ -149,8 +149,7 @@ public abstract class AbstractReader implements Reader {
     final HashAlgorithm hashAlgorithm = resourceConfig.hashAlgorithm;
     final long actualHash = PageHasher.computeLong(compressedData, hashAlgorithm);
     if (actualHash != expectedHash) {
-      throw new SirixCorruptionException(reference.getKey(), "compressed", HashAlgorithm.longToBytes(expectedHash),
-          HashAlgorithm.longToBytes(actualHash));
+      throw SirixCorruptionException.checksumMismatch(reference.getKey(), resourceConfig, expectedHash, actualHash);
     }
 
     if (LOGGER.isTraceEnabled()) {
@@ -182,8 +181,7 @@ public abstract class AbstractReader implements Reader {
     final HashAlgorithm hashAlgorithm = resourceConfig.hashAlgorithm;
     final long actualHash = PageHasher.computeLong(compressedSegment, hashAlgorithm);
     if (actualHash != expectedHash) {
-      throw new SirixCorruptionException(reference.getKey(), "compressed", HashAlgorithm.longToBytes(expectedHash),
-          HashAlgorithm.longToBytes(actualHash));
+      throw SirixCorruptionException.checksumMismatch(reference.getKey(), resourceConfig, expectedHash, actualHash);
     }
 
     if (LOGGER.isTraceEnabled()) {
@@ -200,8 +198,7 @@ public abstract class AbstractReader implements Reader {
     final long expectedHash = reference.getHashAsLong();
     final long actualHash = PageHasher.computeLong(compressedBuffer, resourceConfig.hashAlgorithm);
     if (actualHash != expectedHash) {
-      throw new SirixCorruptionException(reference.getKey(), "compressed", HashAlgorithm.longToBytes(expectedHash),
-          HashAlgorithm.longToBytes(actualHash));
+      throw SirixCorruptionException.checksumMismatch(reference.getKey(), resourceConfig, expectedHash, actualHash);
     }
     if (LOGGER.isTraceEnabled()) {
       LOGGER.trace("Checksum verified for page at key {}", reference.getKey());

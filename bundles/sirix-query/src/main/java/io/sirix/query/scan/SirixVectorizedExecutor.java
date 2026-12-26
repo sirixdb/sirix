@@ -6445,8 +6445,6 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         }
       } while (summary.moveToRightSibling());
       return false;
-    } catch (final RuntimeException e) {
-      return false; // an unreadable summary scopes nothing; never fail a scan over it
     } finally {
       summary.moveTo(saved);
     }

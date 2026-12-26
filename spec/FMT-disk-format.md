@@ -1527,6 +1527,42 @@ field, encoded as above, exactly when `descendantCounts` is true, and none when 
 `hashKind` MUST NOT influence it. This is the only layout of these kinds: under FMT-401 no reader
 exists for images written under the earlier rule, which tied the field to `hashKind`.
 
+### FMT-701 — An unreadable page is an error, never an answer
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`readPage`, `readIndexPage`, `readOverflowPage`, `lookupSlotWithGuard`, `nameUnreadable`; [UnreadablePage.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/UnreadablePage.java):`named`, `namedForIndex`; [SirixCorruptionException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixCorruptionException.java):`causeOf`; [AbstractNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeReadOnlyTrx.java):`moveToLegacy`, `moveToSingletonWrite`; [PathSummaryReader.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/PathSummaryReader.java):`moveTo`; [LevelOrderSettingInMemoryInstancesAxis.java](../bundles/sirix-core/src/main/java/io/sirix/axis/pathsummary/LevelOrderSettingInMemoryInstancesAxis.java); [PathIndexBuilder.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/PathIndexBuilder.java); [NameIndexBuilder.java](../bundles/sirix-core/src/main/java/io/sirix/index/name/NameIndexBuilder.java); [CASIndexBuilder.java](../bundles/sirix-core/src/main/java/io/sirix/index/cas/CASIndexBuilder.java); [JsonDiffSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/diff/JsonDiffSerializer.java); [GetValidFrom.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/sdb/trx/GetValidFrom.java); [GetValidTo.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/sdb/trx/GetValidTo.java); [ToolHandlers.java](../bundles/sirix-mcp/src/main/java/io/sirix/mcp/ToolHandlers.java)
+- **Verified by:** [DurableBatchReadFailureReleaseTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/DurableBatchReadFailureReleaseTest.java) (batched reads), [UnreadablePageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/damage/UnreadablePageConformanceTest.java) (clauses 1 to 4), [EveryDamagedPageTest.java](../bundles/sirix-core/src/test/java/io/sirix/damage/EveryDamagedPageTest.java) (each stored page of a store of three revisions damaged in turn, for all versioning types), [UnreadablePagePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/damage/UnreadablePagePropertyTest.java) (against a plain list of values), [UnreadablePathSummaryTest.java](../bundles/sirix-core/src/test/java/io/sirix/damage/UnreadablePathSummaryTest.java), [UnreadablePageTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/UnreadablePageTest.java), [SirixCorruptionExceptionTest.java](../bundles/sirix-core/src/test/java/io/sirix/exception/SirixCorruptionExceptionTest.java), [UnreadablePageQueryTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/UnreadablePageQueryTest.java), [RequestFailureHandlingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RequestFailureHandlingTest.kt), [UnreadablePageToolTest.java](../bundles/sirix-mcp/src/test/java/io/sirix/mcp/UnreadablePageToolTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** The reference to an overflow page holds no checksum. A flipped bit in its payload that still decodes is therefore not detected, and the changed value is returned. Closing that gap changes the format and is not part of this requirement. A page whose damaged length makes a decoder exhaust the memory ends in an `OutOfMemoryError`, which names no page. Clause 5 has no test of its own; the projection suites cover the declining routes.
+
+A stored page is *unreadable* when its frame does not lie inside its file, its checksum does not
+match, its image cannot be decoded, it is a page of another kind than its reference requires, or
+the storage fails the read. "The record is absent" and "the page that would hold it is unreadable"
+are two answers.
+
+The clauses hold for reads of an opened resource. A file that is refused while the resource is opened
+fails with the errors of FMT-202 and FMT-204.
+
+1. A read that needs an unreadable page MUST fail. It MUST NOT report the record, value, name,
+   index entry or subtree as absent, MUST NOT return an empty or default answer, and MUST NOT repeat
+   the read without a bound. This holds for cursors, path summaries, indexes, comparisons and query
+   functions, in read-only and in write transactions.
+2. The failure MUST be a `SirixCorruptionException` or carry one as a cause. Its message MUST name
+   the offset of the page, the resource and its database, and MUST NOT contain a path of the file
+   system. A `SirixIOException` or `IllegalStateException` of the read MUST keep its type and carry
+   the corruption as a cause. A failure that says nothing about the page, such as a closed
+   transaction, an interrupted read or a pruned revision, MUST stay as it is.
+3. After the failure the cursor MUST stand on the node it stood on before, the transaction MUST
+   answer for every node whose pages are readable, and no page guard or frame of the failed read may
+   remain held.
+4. An operation that builds an index from the document MUST fail when it cannot read or index a
+   record. It MUST NOT leave out the entry and complete.
+5. A route that is only an optimization, such as a projection or a statistic, MAY decline an
+   unreadable page of its own when the answer is then computed exactly from readable pages. A hint,
+   such as a read ahead, MAY ignore the failure.
+
 ## Wire tables (FMT-102, FMT-104, FMT-106, FMT-209)
 
 | Superblock offset | Width | Meaning |
@@ -1619,3 +1655,4 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-403 | See [FMT-403 evidence and remaining gaps](#fmt-403--compatibility-after-10). | partial |
 | FMT-404 | See [FMT-404 evidence and remaining gaps](#fmt-404--one-form-of-every-persisted-structure). | partial |
 | FMT-501 | See [FMT-501 verification](#fmt-501--descendant-count-field-of-container-records). | partial |
+| FMT-701 | See [FMT-701 verification](#fmt-701--an-unreadable-page-is-an-error-never-an-answer). | partial |

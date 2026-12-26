@@ -996,8 +996,10 @@ Additional HOT details owned by this specification, beyond the scope of `docs/DI
    a packed result is first expanded into ordinary slots (`expandForCache`, FMT-210) and then
    adopted into the leaf cache with `getOrLoadAndGuard`; a losing duplicate is retired
    (`#loadHOTLeafPageWithVersioning`, `#expandForCache`, `#adoptCompleteHOTLeaf`).
-6. `SirixIOException` → null, which `HOTTrieReader` turns into
-   `IllegalStateException("HOT structural corruption: ...")` (`hot/reader/HOTTrieReader.java#structuralCorruption`, `#getFirstKeyOfChild`).
+6. An unreadable page fails with an error that names it, never with null
+   ([FMT-701](../spec/FMT-disk-format.md#fmt-701--an-unreadable-page-is-an-error-never-an-answer)). It is an
+   `IllegalStateException` with the `SirixCorruptionException` as its cause, so a route that is only an
+   optimization can decline.
 
 HOT cache sizing, residency and requested-slot admission are owned by
 [Projection read performance](PROJECTION_READ_PERFORMANCE.md#versioned-hot-projection-slot-reads).
