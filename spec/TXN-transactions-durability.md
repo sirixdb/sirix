@@ -1585,10 +1585,10 @@ keep it so:
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [KeyValueLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/KeyValueLeafPage.java):`resizeRecord`, `processEntries`, `compressStringValuesAndCountPendingRecords`, `rewriteIfRoom`; [AbstractNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeReadOnlyTrx.java):`bindWritePageSlot`; [AbstractNodeHashing.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeHashing.java):`persistNode`, `walkMovePath`; [XmlNodeHashing.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeHashing.java):`applyChange`, `closeElement`; [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java):`setName`; [InsertPos.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/InsertPos.java):`processMove`; [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`setBooleanValue`, `moveSubtreeToFirstChild`, `moveSubtreeToRightSibling`
+- **Code:** [KeyValueLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/KeyValueLeafPage.java):`resizeRecord`, `processEntries`; [AbstractNodeHashing.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeHashing.java):`persistNode`, `walkMovePath`; [XmlNodeHashing.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeHashing.java):`applyChange`, `closeElement`; [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java):`setName`; [InsertPos.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/InsertPos.java):`processMove`; [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`setBooleanValue`, `moveSubtreeToFirstChild`, `moveSubtreeToRightSibling`
 - **Verified by:** [FullPageWriteTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/FullPageWriteTest.java) (one case per way a write was lost, and the two reported programs); [FullPageWritePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/FullPageWritePropertyTest.java):`everyWriteTakesEffect` (clauses 1, 2 and 4 on random JSON and XML documents and random changes against a plain model, with the versioning types, string compression, hashes, counts, DeweyIDs and automatic commits varied); [WriteCursorAccessorTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/WriteCursorAccessorTest.java) (clause 4: every accessor without a parameter, for every record kind at every size near a limit, answers through a write cursor what a reader of the reopened resource answers); [JsonAutoCommitMoveTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonAutoCommitMoveTest.java) (clause 1 for a move into which an automatic commit or flush falls).
 - **Evidence class:** code+test (source inspection and focused execution)
-- **Gap/note:** Found on 2026-12-25 while checking the reports [#1694](https://github.com/sirixdb/sirix/issues/1694) and [#1696](https://github.com/sirixdb/sirix/issues/1696) ([write-up](../docs/postmortems/2026-12-25-writes-lost-in-a-full-page.md)). The property does not combine DeweyIDs with string compression, and leaves the order of DeweyIDs after a move to the tests of the requirements on DeweyIDs. No value or name was refused in tests of values up to 40 MiB and names up to 5 MiB; no lower limit is known.
+- **Gap/note:** Found on 2026-12-25 while checking the reports [#1694](https://github.com/sirixdb/sirix/issues/1694) and [#1696](https://github.com/sirixdb/sirix/issues/1696) ([write-up](../docs/postmortems/2026-12-25-writes-lost-in-a-full-page.md)). The property leaves the order of DeweyIDs after a move to the tests of the requirements on DeweyIDs. What string compression has to keep is stated and tested under VER-301. No value or name was refused in tests of values up to 40 MiB and names up to 5 MiB; no lower limit is known.
 
 A record is stored in its page or, when the page has no room for it or it exceeds the size of a
 record in a page, outside it. The page is an implementation detail, so:
@@ -1601,12 +1601,13 @@ record in a page, outside it. The page is an implementation detail, so:
    without string compression, hashes, counts and DeweyIDs, and however many changes and automatic
    commits the transaction already made.
 2. A commit MUST store the state the transaction read before it, and every later reader of the
-   revision, in the same process or after a reopen, MUST see that state. An optional rewrite at
-   commit, such as string compression, that finds no room MUST leave the record as it is.
+   revision, in the same process or after a reopen, MUST see that state. VER-301 states this for
+   the pages a commit combines or compresses.
 3. A change that cannot be stored MUST be refused with an exception that names the limit. A call MUST
    NOT return normally without its effect, and a commit MUST NOT fail because of values the
    transaction accepted.
-4. Where a record is stored and in which of the two record layouts MUST NOT be observable. A field
+4. Where a record is stored and in which of the two record layouts MUST NOT be observable, neither to
+   the writer (TXN-202) nor to a reader. A field
    the resource does not store, such as the child count of a resource without child counts, reads the
    same before and after its record leaves the page, so a hash computed from it stays valid.
 

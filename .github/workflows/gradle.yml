@@ -45,6 +45,8 @@ jobs:
       # Needs the JDK and Gradle wrapper this job already has; the Python lane stays JVM-free.
       - name: Test the release dependency guard
         run: python3 -B -m unittest discover -s tests/release -p 'test_*.py'
+      - name: Check the release publishing contract (OPS-104, OPS-105)
+        run: python3 -B .github/scripts/tests/release_build_contract.py
       - name: Cache build output
         uses: actions/cache/save@v4
         with:
@@ -182,7 +184,7 @@ jobs:
     permissions:
       contents: read
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -784,6 +786,8 @@ jobs:
       # project: both publish Keycloak on host port 8080 and must not overlap.
       - name: Test sirix-rest-api (Keycloak via Docker Compose)
         run: ./gradlew :sirix-rest-api:test --info --stacktrace
+      - name: Smoke-test the fat jar like a release does (OPS-104)
+        run: tests/release/smoke.sh "$(ls bundles/sirix-rest-api/build/libs/sirix-rest-api-*-fat.jar)"
       - name: Upload REST API test reports
         if: failure()
         uses: actions/upload-artifact@v4

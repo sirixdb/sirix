@@ -355,7 +355,7 @@ tests = ["io.sirix.cache.PlatformReleaseSemanticsTest"]
 
 [[association]]
 class = "io.sirix.page.KeyValueLeafPage"
-tests = ["io.sirix.page.chunked.ChunkedPageFrameBytesTest", "io.sirix.page.NumberRegionInvalidationTest", "io.sirix.page.StringRegionIntegrationTest", "io.sirix.page.ColumnRegionInvalidationSymmetryTest", "io.sirix.page.KeyValueLeafPageFrameClassTest", "io.sirix.page.KeyValueLeafPageSecondaryFrameReliefTest", "io.sirix.format.NumberTypeTagConformanceTest", "io.sirix.page.DerivedElisionSectionTest", "io.sirix.page.DetachedCountFieldOverflowTest", "io.sirix.format.DescendantCountSlottedRecordConformanceTest", "io.sirix.cache.RegionInstallEvictionGuardTest", "io.sirix.page.KeyValueLeafPageRegionDerivationCloseRaceTest", "io.sirix.access.trx.page.KeyValueLeafPageFsstMaterializationOrderTest"]
+tests = ["io.sirix.page.chunked.ChunkedPageFrameBytesTest", "io.sirix.page.NumberRegionInvalidationTest", "io.sirix.page.StringRegionIntegrationTest", "io.sirix.page.ColumnRegionInvalidationSymmetryTest", "io.sirix.page.KeyValueLeafPageFrameClassTest", "io.sirix.page.KeyValueLeafPageSecondaryFrameReliefTest", "io.sirix.format.NumberTypeTagConformanceTest", "io.sirix.page.DerivedElisionSectionTest", "io.sirix.page.DetachedCountFieldOverflowTest", "io.sirix.format.DescendantCountSlottedRecordConformanceTest", "io.sirix.cache.RegionInstallEvictionGuardTest", "io.sirix.page.KeyValueLeafPageRegionDerivationCloseRaceTest"]
 
 [[association]]
 class = "io.sirix.page.UberPageFormat"

@@ -52,8 +52,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * records.
  *
  * <p>
- * Moves of XML subtrees with DeweyIDs, and DeweyIDs together with string compression, are left to
- * the tests of the requirements on DeweyIDs.
+ * Moves of XML subtrees with DeweyIDs are left to the tests of the requirements on DeweyIDs.
  */
 @Verifies("TXN-912")
 final class FullPageWritePropertyTest {
@@ -200,9 +199,7 @@ final class FullPageWritePropertyTest {
       return ResourceConfiguration.newBuilder(RESOURCE)
                                   .versioningApproach(settings.versioning())
                                   .maxNumberOfRevisionsToRestore(settings.window())
-                                  .stringCompressionType(settings.deweyIds()
-                                      ? StringCompressionType.NONE
-                                      : settings.compression())
+                                  .stringCompressionType(settings.compression())
                                   .hashType(settings.hashes()
                                       ? HashType.ROLLING
                                       : HashType.NONE)

@@ -46,6 +46,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * TXN-912, last clause: where a record is stored, and in which layout, is not observable. Every
  * accessor without a parameter gives the same answer through the cursor of a write transaction,
  * with the record's page in the transaction or not, as through a reader of the reopened resource.
+ * TXN-202 has the same rule for the owning writer; this checks it for every kind of record.
  */
 @Verifies("TXN-912")
 final class WriteCursorAccessorTest {

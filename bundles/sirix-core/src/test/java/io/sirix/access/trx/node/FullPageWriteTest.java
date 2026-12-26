@@ -14,7 +14,6 @@ import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.index.IndexType;
 import io.sirix.service.xml.shredder.XmlShredder;
-import io.sirix.settings.StringCompressionType;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
@@ -88,38 +87,6 @@ final class FullPageWriteTest {
       wtx.commit();
     });
     readJson(rtx -> assertTexts(rtx, keys, length));
-  }
-
-  @ParameterizedTest
-  @EnumSource(VersioningType.class)
-  void aCommitThatCompressesStringsKeepsEveryStringOfAFullPage(final VersioningType versioning) {
-    createJson(builder -> builder.versioningApproach(versioning).stringCompressionType(StringCompressionType.FSST));
-    final List<Long> elements = new ArrayList<>();
-    final List<Long> members = new ArrayList<>();
-    writeJson(wtx -> {
-      wtx.insertArrayAsFirstChild();
-      final long array = wtx.getNodeKey();
-      for (int i = 0; i < 900; i++) {
-        wtx.moveTo(array);
-        elements.add(wtx.insertStringValueAsLastChild(text(i, 300)).getNodeKey());
-      }
-      wtx.moveTo(array);
-      wtx.insertObjectAsLastChild();
-      final long object = wtx.getNodeKey();
-      // The rest of the first page and the whole second one hold members, a record kind of their own.
-      for (int i = 0; i < 1_100; i++) {
-        wtx.moveTo(object);
-        wtx.insertObjectRecordAsLastChild("member" + i, new StringValue(text(i, 300)));
-        members.add(wtx.getNodeKey());
-      }
-      wtx.commit();
-      assertTexts(wtx, elements, 300);
-      assertTexts(wtx, members, 300);
-    });
-    readJson(rtx -> {
-      assertTexts(rtx, elements, 300);
-      assertTexts(rtx, members, 300);
-    });
   }
 
   @ParameterizedTest

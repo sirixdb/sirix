@@ -1,0 +1,74 @@
+// Resolves the published sirix modules as a user's build does; run by ../smoke-jars.sh.
+plugins {
+    id 'java-base'
+}
+
+def smokeProperty = { String name -> providers.gradleProperty(name).get() }
+def version = smokeProperty('smokeVersion')
+def modules = smokeProperty('smokeModules').split(',') as List
+def output = file(smokeProperty('smokeOutput'))
+def stagedModules = { filter -> modules.each { filter.includeModule('io.sirix', it) } }
+
+repositories {
+    // The modules under test come from the repository under test or from nowhere.
+    exclusiveContent {
+        forRepository {
+            maven {
+                name = 'staged'
+                url = System.getenv('SMOKE_REPOSITORY') ?: 'https://repo.maven.apache.org/maven2/'
+                def token = System.getenv('SMOKE_REPOSITORY_TOKEN')
+                if (token) {
+                    credentials(HttpHeaderCredentials) {
+                        name = 'Authorization'
+                        value = "Bearer ${token}"
+                    }
+                    authentication {
+                        header(HttpHeaderAuthentication)
+                    }
+                }
+            }
+        }
+        filter(stagedModules)
+    }
+    mavenCentral()
+    def extra = System.getenv('SMOKE_EXTRA_REPOSITORY')
+    if (extra) {
+        maven {
+            url = extra
+        }
+    }
+}
+
+def resolutions = modules.collectEntries { module ->
+    def runtime = configurations.create("runtime-${module}") {
+        canBeConsumed = false
+        attributes {
+            attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, Usage.JAVA_RUNTIME))
+            attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category, Category.LIBRARY))
+            attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements, LibraryElements.JAR))
+            attribute(Bundling.BUNDLING_ATTRIBUTE, objects.named(Bundling, Bundling.EXTERNAL))
+        }
+    }
+    dependencies.add(runtime.name, "io.sirix:${module}:${version}")
+    [(module): runtime]
+}
+def fatJar = configurations.create('fatJar') {
+    canBeConsumed = false
+    transitive = false
+}
+dependencies.add(fatJar.name, "io.sirix:sirix-rest-api:${version}:fat")
+
+tasks.register('writeClasspaths') {
+    doLast {
+        output.mkdirs()
+        resolutions.each { module, runtime ->
+            def files = runtime.incoming.artifacts.artifacts
+            new File(output, "${module}.classpath").text = files*.file.join(File.pathSeparator)
+            new File(output, "${module}.jar.path").text = files.find {
+                it.id.componentIdentifier instanceof ModuleComponentIdentifier &&
+                        it.id.componentIdentifier.module == module
+            }.file
+        }
+        new File(output, 'fat.jar.path').text = fatJar.singleFile
+    }
+}
