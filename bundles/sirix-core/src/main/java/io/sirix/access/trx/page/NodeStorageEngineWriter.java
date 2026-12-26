@@ -1949,6 +1949,12 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     if (cachedRecord != null) {
       return cachedRecord;
     }
+    if (page instanceof final KeyValueLeafPage leaf && leaf.getIndexType() == IndexType.RECORD_TO_REVISIONS) {
+      final DataRecord history = leaf.readLongNodeHistory(recordKey);
+      if (history != null) {
+        return history;
+      }
+    }
 
     return storageEngineReader.getValue(page, recordKey);
   }

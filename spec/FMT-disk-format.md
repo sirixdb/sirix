@@ -1844,8 +1844,8 @@ page and compare entries, heap counters, marks and the written image with a plai
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [NodeHistoryJoiner.java](../bundles/sirix-core/src/main/java/io/sirix/page/NodeHistoryJoiner.java):`join`; [NodeHistoryEncoder.java](../bundles/sirix-core/src/main/java/io/sirix/page/NodeHistoryEncoder.java):`write`; [NodeHistoryFrame.java](../bundles/sirix-core/src/main/java/io/sirix/page/NodeHistoryFrame.java):`joinedList`, `checkJoinedLists`; [RevisionListCodec.java](../bundles/sirix-core/src/main/java/io/sirix/node/RevisionListCodec.java):`join`
-- **Verified by:** [NodeHistoryJoinedListsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryJoinedListsConformanceTest.java); [NodeHistoryJoinedListsPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryJoinedListsPropertyTest.java)
+- **Code:** [NodeHistoryJoiner.java](../bundles/sirix-core/src/main/java/io/sirix/page/NodeHistoryJoiner.java):`join`; [NodeHistoryEncoder.java](../bundles/sirix-core/src/main/java/io/sirix/page/NodeHistoryEncoder.java):`write`; [NodeHistoryFrame.java](../bundles/sirix-core/src/main/java/io/sirix/page/NodeHistoryFrame.java):`joinedList`, `checkJoinedLists`; [NodeHistoryCommonLists.java](../bundles/sirix-core/src/main/java/io/sirix/page/NodeHistoryCommonLists.java):`of`, `get`; [SlottedCommonLists.java](../bundles/sirix-core/src/main/java/io/sirix/page/SlottedCommonLists.java):`get`, `with`; [RevisionListCodec.java](../bundles/sirix-core/src/main/java/io/sirix/node/RevisionListCodec.java):`join`
+- **Verified by:** [NodeHistoryJoinedListsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryJoinedListsConformanceTest.java); [NodeHistoryJoinedListsPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryJoinedListsPropertyTest.java); [NodeHistoryCommonListsTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryCommonListsTest.java)
 - **Evidence class:** code+test
 - **Gap/note:** Written on 2026-12-25 on the maintainer's request, after a count of the joined 1.0 format: nodes that were added at different times and then change in the same commits stored up to 2.4 times the bytes of main. Whether it stays is the maintainer's decision, with the counts in [NODE_HISTORY_LAYOUT_STUDY.md](../docs/NODE_HISTORY_LAYOUT_STUDY.md#joined-lists).
 
@@ -1883,7 +1883,19 @@ already had joined lists. Without joined lists, a page on which no two of five s
 eight revisions MUST be written without looking at any other list. A writer MUST NOT compare a list of a page with
 more than a fixed number of common lists, however many the page has.
 
-*Reader.* A lookup of a joined list decodes its own part and its common list and no other list. A merge
+*Reader.* A lookup of a joined list decodes its own part and its common list and no other list. However many
+lookups a loaded page serves, one after the other, it MUST decode a common list for the first of them that needs it
+only: the page keeps the decoded list as long as it lives, and a later lookup copies it and applies the own part.
+Lookups that need the list at the same time for the first time MAY each decode it, and each of them MUST return the
+right revisions. A page keeps at most 65,536 bytes of decoded common lists, counted as 4 bytes for each revision and
+24 for each list: the longest run of its common lists from number 0 on that stays within it. A lookup decodes any
+other common list each time. The size by which a cache charges the page MUST contain the whole of these bytes from
+the time the page is loaded, whether the lists are decoded yet or not, and MUST NOT count them as an allocator frame
+(MEM-202). A page without joined lists keeps nothing and has the size it had. A list that is no packed history is
+refused by every lookup that needs it, and not kept. A lookup of the transaction in a page under modification
+MUST NOT decode the common list of a slot either when the page still keeps the one with the same bytes: such a page
+keeps at most eight lists and 65,536 bytes, their stored bytes included, and starts anew with the next list that finds
+no room. A merge
 of fragments MUST keep joined lists as the fragments hold them, without decoding one. A page under
 modification MUST take the entry of a joined list without decoding it as well: its slot holds the bytes of
 the own part and of the common list side by side. That form exists in memory only; the record of kind 35 in
@@ -1904,7 +1916,11 @@ For arbitrary groups of lists with missed and extra changes compare the written 
 its fragments and a copy into slots with a plain map, and require that the image is never longer than
 that without joined lists. For each damage rule write an image that breaks only this rule. Require
 that a page without such groups has the image of FMT-241, and that a page read for modification and
-written again without a change of its joined lists keeps them.
+written again without a change of its joined lists keeps them. Look every joined list of a page up
+once, overwrite the bytes of its common lists, and count the later lookups that need them: none. Require
+the same revisions from threads that look up a page together, a size of the page that no lookup changes, and
+the limit of the kept lists at its edge. For a page under modification count the lists that lookups of all
+its joined slots decode.
 
 ### FMT-301 — HOT fanout legality
 

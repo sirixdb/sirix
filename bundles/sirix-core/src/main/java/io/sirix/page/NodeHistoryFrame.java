@@ -98,9 +98,13 @@ final class NodeHistoryFrame {
   // Lookup
   // -------------------------------------------------------------------------------------------
 
-  /** What the page says of {@code slot}: a list, a removed node, or {@code null} for no entry. */
-  static @Nullable DataRecord lookup(final MemorySegment frame, final long nodeKey, final int slot,
-      final ResourceConfiguration resourceConfig) {
+  /**
+   * What the page says of {@code slot}: a list, a removed node, or {@code null} for no entry.
+   *
+   * @param frame the frame of {@code page}
+   */
+  static @Nullable DataRecord lookup(final KeyValueLeafPage page, final MemorySegment frame, final long nodeKey,
+      final int slot) {
     final long shape = frame.get(LE.LONG, SHAPE);
     final int code = codeOf(frame, shape, slot);
     if (code == 0) {
@@ -109,7 +113,7 @@ final class NodeHistoryFrame {
     if (code <= shortLists(shape)) {
       return new RevisionReferencesNode(nodeKey, shortList(frame, shape, code - 1));
     }
-    return longListOrRemoved(frame, shape, nodeKey, code, resourceConfig);
+    return longListOrRemoved(page, frame, shape, nodeKey, code);
   }
 
   /** The code of the run that holds {@code slot}, 0 when no run starts at or before it. */
@@ -166,27 +170,67 @@ final class NodeHistoryFrame {
     }
   }
 
-  private static DataRecord longListOrRemoved(final MemorySegment frame, final long shape, final long nodeKey,
-      final int code, final ResourceConfiguration resourceConfig) {
+  private static DataRecord longListOrRemoved(final KeyValueLeafPage page, final MemorySegment frame, final long shape,
+      final long nodeKey, final int code) {
     final int list = code - shortLists(shape) - 1;
     final int joined = list - longLists(frame);
     if (joined >= 0) {
-      return joinedListOrRemoved(frame, list, joined, nodeKey, resourceConfig);
+      return joinedListOrRemoved(page, frame, list, joined, nodeKey);
     }
     final long range = longListRange(frame, list);
     return new RevisionReferencesNode(nodeKey,
         requireDecoded(RevisionListCodec.decode(frame, range & 0xFFFF_FFFFL, range >>> Integer.SIZE), nodeKey));
   }
 
-  private static DataRecord joinedListOrRemoved(final MemorySegment frame, final int list, final int joined,
-      final long nodeKey, final ResourceConfiguration resourceConfig) {
-    if (joined == joinedLists(frame)) {
-      return new DeletedNode(new NodeDelegate(nodeKey, 0, resourceConfig.nodeHashFunction, 0, 0, (SirixDeweyID) null));
+  private static DataRecord joinedListOrRemoved(final KeyValueLeafPage page, final MemorySegment frame, final int list,
+      final int joined, final long nodeKey) {
+    final NodeHistoryCommonLists commonLists = page.commonLists();
+    if (commonLists == null || joined == joinedLists(frame)) {
+      return new DeletedNode(
+          new NodeDelegate(nodeKey, 0, page.resourceConfig().nodeHashFunction, 0, 0, (SirixDeweyID) null));
     }
     final long own = longListRange(frame, list);
-    final long common = commonListRange(frame, joined);
-    return new RevisionReferencesNode(nodeKey, requireDecoded(RevisionListCodec.decodeJoined(frame, own & 0xFFFF_FFFFL,
-        own >>> Integer.SIZE, common & 0xFFFF_FFFFL, common >>> Integer.SIZE), nodeKey));
+    final int[] common = requireDecoded(commonLists.get(frame, commonNumber(frame, joined)), nodeKey);
+    return new RevisionReferencesNode(nodeKey,
+        requireDecoded(RevisionListCodec.join(frame, own & 0xFFFF_FFFFL, own >>> Integer.SIZE, common), nodeKey));
+  }
+
+  /**
+   * The packed or joined list in a slot of a page under modification, read in place.
+   *
+   * @param at where the record image of the slot starts
+   * @param end where it ends
+   * @return {@code null} when the slot holds something else, or something that is no history or lies
+   *         too near to the end of the page to be read here
+   */
+  static @Nullable DataRecord longListInSlot(final KeyValueLeafPage page, final MemorySegment frame, final long at,
+      final long end, final long nodeKey) {
+    final byte form = frame.get(ValueLayout.JAVA_BYTE, at + 1);
+    if (frame.get(ValueLayout.JAVA_BYTE, at) != REVISIONS_KIND || form == 0
+        || end + RevisionListCodec.SLACK > frame.byteSize()) {
+      return null;
+    }
+    final long from = at + REVISIONS_IMAGE_HEADER;
+    final int[] revisions = switch (form) {
+      case 1 -> RevisionListCodec.decode(frame, from, end);
+      case RevisionReferencesNode.JOINED_FORM -> joinedListInSlot(page, frame, from + Short.BYTES, end);
+      default -> null;
+    };
+    return revisions == null
+        ? null
+        : new RevisionReferencesNode(nodeKey, revisions);
+  }
+
+  private static int @Nullable [] joinedListInSlot(final KeyValueLeafPage page, final MemorySegment frame,
+      final long ownAt, final long end) {
+    final long commonAt = ownAt + frame.get(LE.SHORT, ownAt - Short.BYTES);
+    if (commonAt >= end) {
+      return null;
+    }
+    final int[] common = page.commonListOfSlots(commonAt, (int) (end - commonAt));
+    return common == null
+        ? null
+        : RevisionListCodec.join(frame, ownAt, commonAt, common);
   }
 
   private static int[] requireDecoded(final int @Nullable [] revisions, final long nodeKey) {
@@ -325,7 +369,12 @@ final class NodeHistoryFrame {
 
   /** The bytes of the common list that the joined list with this number shares. */
   static long commonListRange(final MemorySegment frame, final int joined) {
-    return longListRange(frame, longLists(frame) + joinedLists(frame) + commonNumber(frame, joined));
+    return commonListRangeOf(frame, commonNumber(frame, joined));
+  }
+
+  /** The bytes of the common list with this number, from 0 on. */
+  static long commonListRangeOf(final MemorySegment frame, final int number) {
+    return longListRange(frame, longLists(frame) + joinedLists(frame) + number);
   }
 
   /** The number of the common list, from 0 on, that the joined list with this number shares. */

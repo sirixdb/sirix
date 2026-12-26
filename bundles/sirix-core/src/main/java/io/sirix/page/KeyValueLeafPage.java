@@ -311,6 +311,12 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   /** The frame holds the runs and lists of FMT-241 instead of a slot directory and a heap. */
   private boolean nodeHistoryRuns;
 
+  /** The decoded common lists of an encoded page, or {@code null} when it has no joined lists. */
+  private @Nullable NodeHistoryCommonLists commonLists;
+
+  /** The common lists that lookups in the slots of this page under modification have decoded. */
+  private SlottedCommonLists slottedCommonLists = SlottedCommonLists.NONE;
+
   /**
    * Hard ceiling for the slotted-page backing memory: the largest {@link FrameSlotAllocator} size
    * class (256 KiB). {@link #growSlottedPage()} doubles the capacity, so any growth past this ceiling
@@ -833,6 +839,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       MemorySegment.copy(slottedPage, 0, freshSegment, 0, slottedPageCapacity);
       copy.setSlottedPage(freshSegment);
       copy.nodeHistoryRuns = nodeHistoryRuns;
+      if (nodeHistoryRuns) {
+        copy.commonLists = NodeHistoryCommonLists.of(freshSegment);
+      }
     }
 
     try {
@@ -4747,7 +4756,59 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    */
   public @Nullable DataRecord readNodeHistory(final long nodeKey) {
     assert nodeHistoryRuns : "a slotted page has no runs";
-    return NodeHistoryFrame.lookup(slottedPage, nodeKey, StorageEngineReader.recordPageOffset(nodeKey), resourceConfig);
+    return NodeHistoryFrame.lookup(this, slottedPage, nodeKey, StorageEngineReader.recordPageOffset(nodeKey));
+  }
+
+  /**
+   * A packed or joined list of node history out of a slot of this page, for the transaction that
+   * modifies the page. The page keeps the common lists that it decodes for this (FMT-244).
+   *
+   * @return {@code null} when the slot has none that can be read this way; the general way reads
+   *         every slot
+   */
+  public @Nullable DataRecord readLongNodeHistory(final long nodeKey) {
+    final MemorySegment page = slottedPage;
+    final int slot = StorageEngineReader.recordPageOffset(nodeKey);
+    if (nodeHistoryRuns || page == null || !PageLayout.isSlotPopulated(page, slot)) {
+      return null;
+    }
+    final int length = PageLayout.getRecordOnlyLength(page, slot);
+    if (length <= NodeHistoryFrame.REVISIONS_IMAGE_HEADER) {
+      return null;
+    }
+    final long at = PageLayout.heapAbsoluteOffset(PageLayout.getDirHeapOffset(page, slot));
+    return NodeHistoryFrame.longListInSlot(this, page, at, at + length, nodeKey);
+  }
+
+  /** The revisions of the common list with these bytes in a slot, {@code null} when they are none. */
+  int @Nullable [] commonListOfSlots(final long from, final int length) {
+    final SlottedCommonLists kept = slottedCommonLists;
+    final int[] revisions = kept.get(slottedPage, from, length);
+    if (revisions != null) {
+      return revisions;
+    }
+    final SlottedCommonLists more = kept.with(slottedPage, from, length);
+    if (more == null) {
+      return null;
+    }
+    if (more.bytes() <= NodeHistoryCommonLists.MOST_BYTES) {
+      slottedCommonLists = more;
+    }
+    return more.newest();
+  }
+
+  /**
+   * The common lists that this encoded page keeps, {@code null} when it has no joined lists
+   * (FMT-244).
+   */
+  @Nullable
+  NodeHistoryCommonLists commonLists() {
+    return commonLists;
+  }
+
+  /** The configuration of the resource that this page belongs to. */
+  ResourceConfiguration resourceConfig() {
+    return resourceConfig;
   }
 
   /** Wrap a filled node-history frame, which the page owns from here on. */
@@ -4758,6 +4819,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
         resourceConfig, resourceConfig.areDeweyIDsStored, resourceConfig.recordPersister, references, null, null, -1);
     page.setSlottedPage(frame);
     page.nodeHistoryRuns = true;
+    page.commonLists = NodeHistoryCommonLists.of(frame);
     return page;
   }
 
@@ -6246,7 +6308,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     // chunk table's lengths, never by decoding: sizing is an accounting question, and asking a page
     // how big it is must not be what expands it.
     long pageBytes = slottedPage != null
-        ? slottedPageCapacity + pendingChunkBytes()
+        ? slottedPageCapacity + pendingChunkBytes() + commonListBytes()
         : 0L;
     final OverflowSlotSidecar sidecar = overflowSlotSidecar;
     if (sidecar != null) {
@@ -6259,15 +6321,28 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   }
 
   /**
+   * What the common lists of this page take on the heap (FMT-244). A cache charges a page once, so
+   * those of an encoded page count before a lookup has decoded them. No cache holds a page whose
+   * slots are still modified, and only its transaction adds lists to it.
+   */
+  private long commonListBytes() {
+    final NodeHistoryCommonLists lists = commonLists;
+    return lists == null
+        ? slottedCommonLists.bytes()
+        : lists.bytes();
+  }
+
+  /**
    * The part of {@link #getActualMemorySize()} that is no allocator frame (MEM-202): the chunks this
-   * page still holds encoded on the heap, and the region payloads its table took from an arena of its
-   * own. The sidecar's chunks and the table's allocator payloads are frames and are not here.
+   * page still holds encoded on the heap, its common lists of node histories, and the region payloads
+   * its table took from an arena of its own. The sidecar's chunks and the table's allocator payloads
+   * are frames and are not here.
    *
    * @return bytes of this page's memory size that are no allocator frame
    */
   public long nonFrameRetainedBytes() {
     final long pending = slottedPage != null
-        ? pendingChunkBytes()
+        ? pendingChunkBytes() + commonListBytes()
         : 0L;
     final RegionTable regions = regionTable;
     return regions == null
