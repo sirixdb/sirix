@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "id": "fail-before-sirix-core-test-io.sirix.index.vector.vectorindexlatercommittest",
+      "kind": "fail-before",
+      "commit": "8eea85118844e80613ce89aa3dfdf4669f812190",
+      "base": "28f9aae252c651ba7d300360d8b5afb39080459b",
+      "task": ":sirix-core:test",
+      "filter": "io.sirix.index.vector.VectorIndexLaterCommitTest",
+      "verdict": "proven",
+      "head_exit": 0,
+      "base_exit": 1,
+      "head_tests": 12,
+      "head_failed": 0,
+      "head_skipped": 0,
+      "base_tests": 12,
+      "base_failed": 12
+    }
+  ]
+}
