@@ -89,6 +89,7 @@ final class XmlNodeHashing extends AbstractNodeHashing<ImmutableXmlNode, XmlNode
       node.setDescendantCount(count + sizeDelta);
       carry = PRIME * carry + node.computeHash(getBytes()) - before;
       node.setHash(node.getHash() + carry);
+      persistNode(node);
       key = node.getParentKey();
     } while (key >= 0);
   }
@@ -163,6 +164,7 @@ final class XmlNodeHashing extends AbstractNodeHashing<ImmutableXmlNode, XmlNode
     }
     final long hash = element.computeHash(getBytes()) + PRIME * open[top + HASH_SUM];
     element.setHash(hash);
+    persistNode(element);
     open[top - FRAME + COUNT] += descendants + 1;
     open[top - FRAME + HASH_SUM] += hash;
   }

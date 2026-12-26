@@ -581,6 +581,7 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
       }
       carry = carry * PRIME + node.computeHash(bytes) - ownHashBefore;
       node.setHash(node.getHash() + carry);
+      persistNode(node);
     }
     path.clear();
     return carry;
@@ -754,8 +755,15 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
     }
   }
 
-  private void persistNode(final Node node) {
-    // Ensure the mutated node is stored in the TIL's modified page.
+  /**
+   * Store a prepared record after its last change. A change that makes the record outgrow its page
+   * moves a copy of it out and leaves {@code node} detached, so what is set on {@code node} after
+   * that change is lost without this call (TXN-912). It returns at once for a record still in its
+   * page.
+   *
+   * @param node the prepared record
+   */
+  protected final void persistNode(final Node node) {
     storageEngineWriter.persistRecord(node, IndexType.DOCUMENT, -1);
   }
 

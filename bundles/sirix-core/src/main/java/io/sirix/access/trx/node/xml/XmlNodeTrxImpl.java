@@ -1980,6 +1980,7 @@ final class XmlNodeTrxImpl extends
           node.setLocalNameKey(localNameKey);
           node.setURIKey(uriKey);
           node.setPrefixKey(prefixKey);
+          installRecord(node);
 
           // Adapt path summary.
           if (buildPathSummary) {

@@ -2960,7 +2960,7 @@ final class JsonNodeTrxImpl extends
         throw new IllegalStateException("Node to move must exist!");
       }
 
-      if (node instanceof StructNode originalToMove) {
+      if (node instanceof StructNode checked) {
         final NodeKind anchorKind = getKind();
         // play the
         // OBJECT/ARRAY role under fusion, so admit them as valid move anchors.
@@ -2971,16 +2971,12 @@ final class JsonNodeTrxImpl extends
               "Move is not allowed if the anchor node is not an OBJECT, ARRAY, OBJECT_KEY, or JSON_DOCUMENT node!");
         }
 
-        checkMoveAncestors(originalToMove);
-        final StorageEngineWriter previousWriter = storageEngineWriter;
+        checkMoveAncestors(checked);
         checkAccessAndCommit();
-        // An intermediate commit replaces the writer and invalidates its flyweight records.
-        // Resolve the source again only when that boundary actually rotated the epoch.
-        @SuppressWarnings("ReferenceEquality")
-        final StructNode toMove = previousWriter == storageEngineWriter
-            ? originalToMove
-            : storageEngineWriter.getRecord(fromKey, IndexType.DOCUMENT, -1);
 
+        // Read the moved record after the check: an auto-commit or a storage epoch there releases
+        // the pages a record read before it is bound to. An async flush keeps the writer.
+        final StructNode toMove = storageEngineWriter.getRecord(fromKey, IndexType.DOCUMENT, -1);
         final StructNode nodeAnchor = nodeReadOnlyTrx.getStructuralNode();
 
         if (nodeAnchor.getFirstChildKey() != toMove.getNodeKey()) {
@@ -3091,17 +3087,13 @@ final class JsonNodeTrxImpl extends
         throw new IllegalStateException("Node to move must exist: " + fromKey);
       }
 
-      if (node instanceof StructNode originalToMove) {
-        checkMoveAncestors(originalToMove);
-        final StorageEngineWriter previousWriter = storageEngineWriter;
+      if (node instanceof StructNode checked) {
+        checkMoveAncestors(checked);
         checkAccessAndCommit();
-        // An intermediate commit replaces the writer and invalidates its flyweight records.
-        // Resolve the source again only when that boundary actually rotated the epoch.
-        @SuppressWarnings("ReferenceEquality")
-        final StructNode toMove = previousWriter == storageEngineWriter
-            ? originalToMove
-            : storageEngineWriter.getRecord(fromKey, IndexType.DOCUMENT, -1);
 
+        // Read the moved record after the check: an auto-commit or a storage epoch there releases
+        // the pages a record read before it is bound to. An async flush keeps the writer.
+        final StructNode toMove = storageEngineWriter.getRecord(fromKey, IndexType.DOCUMENT, -1);
         final StructNode nodeAnchor = nodeReadOnlyTrx.getStructuralNode();
 
         if (nodeAnchor.getRightSiblingKey() != toMove.getNodeKey()) {
@@ -4197,7 +4189,8 @@ final class JsonNodeTrxImpl extends
       final long pathNodeKey = getPathNodeKey();
       moveTo(nodeKey);
 
-      final BooleanValueNode node = (BooleanValueNode) nodeReadOnlyTrx.getStructuralNode();
+      // The cursor's node can be bound to the page's unmodified half; the writer's record never is.
+      BooleanValueNode node = storageEngineWriter.prepareRecordForModification(nodeKey, IndexType.DOCUMENT, -1);
       final boolean statsOn = pathSummaryWriter != null && pathSummaryWriter.isPathStatisticsEnabled();
       final boolean oldValue = statsOn && node.getValue();
       // Remove old value from indexes before mutating the node.
@@ -4205,8 +4198,10 @@ final class JsonNodeTrxImpl extends
       final long oldHash = node.computeHash(bytes);
       node.setValue(value);
 
-      nodeReadOnlyTrx.setCurrentNode(node);
+      // Persist before re-acquiring; see setStringValueFused for the inline-to-overflow case.
       persistUpdatedRecord(node);
+      node = storageEngineWriter.prepareRecordForModification(nodeKey, IndexType.DOCUMENT, -1);
+      nodeReadOnlyTrx.setCurrentNode(node);
       nodeHashing.adaptHashedWithUpdate(oldHash);
 
       // Index new value.
