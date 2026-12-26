@@ -27,19 +27,18 @@ public final class RootElemAddition {
 	 *           if an I/O error occured
 	 */
 	public static void main(final String[] args) throws IOException {
-		final FileWriter writer = new FileWriter(WIKIPEDIA_DOC);
-		writer
-				.write("<mediawiki xmlns='http://www.mediawiki.org/xml/export-0.5/'>");
-		final FileReader reader = new FileReader(args[0]);
-		for (int c, i = 0; (c = reader.read()) != -1; i++) {
-			writer.write(c);
-			if (i % 1_000_000 == 0) {
-				writer.flush();
+		try (final FileWriter writer = new FileWriter(WIKIPEDIA_DOC);
+				final FileReader reader = new FileReader(args[0])) {
+			writer
+					.write("<mediawiki xmlns='http://www.mediawiki.org/xml/export-0.5/'>");
+			for (int c, i = 0; (c = reader.read()) != -1; i++) {
+				writer.write(c);
+				if (i % 1_000_000 == 0) {
+					writer.flush();
+				}
 			}
+			writer.write("</mediawiki>");
+			writer.flush();
 		}
-		reader.close();
-		writer.write("</mediawiki>");
-		writer.flush();
-		writer.close();
 	}
 }
