@@ -983,15 +983,15 @@ public final class HOTIndirectPage implements Page {
   }
 
   /**
-   * Lazily memoized subtree extrema for bound probes. The first numChildren slots store minima,
-   * the remaining numChildren slots store maxima. The keys are immutable in read-only
-   * sessions. PURELY an in-memory memo of derivable data — never serialized, never consulted by
-   * writers (a write transaction can re-point a child {@link PageReference}'s page without touching
-   * this node, which no parent-local invalidation can observe; the trie reader therefore only
-   * reads/fills this when its storage engine is a read-only snapshot, where everything below a
-   * committed reference is immutable — swizzling and eviction reload the same revision's content).
-   * {@code volatile} + {@link AtomicReferenceArray} so concurrent readers sharing this committed page
-   * object publish cached keys safely; racing initializers are idempotent. The in-place mutators
+   * Lazily memoized subtree extrema for bound probes. The first numChildren slots store minima, the
+   * remaining numChildren slots store maxima. The keys are immutable in read-only sessions. PURELY an
+   * in-memory memo of derivable data — never serialized, never consulted by writers (a write
+   * transaction can re-point a child {@link PageReference}'s page without touching this node, which
+   * no parent-local invalidation can observe; the trie reader therefore only reads/fills this when
+   * its storage engine is a read-only snapshot, where everything below a committed reference is
+   * immutable — swizzling and eviction reload the same revision's content). {@code volatile} +
+   * {@link AtomicReferenceArray} so concurrent readers sharing this committed page object publish
+   * cached keys safely; racing initializers are idempotent. The in-place mutators
    * ({@link #setChildReference}, {@link #sortChildrenByFirstKey}) clear it defensively.
    */
   private volatile @Nullable AtomicReferenceArray<byte[]> childFirstKeyCache;

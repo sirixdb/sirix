@@ -814,9 +814,9 @@ emits every leaf in mode zero.
 `pageKey`, `revision`, `nodeType` (final); exact structural `height` (writer-owned mutation only),
 transient `normalizationPending`, `layoutType`, `numChildren`, the mask fields of
 §2.6.1, `mostSignificantBitIndex`, `int[] partialKeys`, `SparsePartialKeys`, `PageReference[]
-childReferences` (`hot/page/HOTIndirectPage.java#pageKey` through `#childReferences`). A per-child first-key memo
-(`childFirstKeyCache`, 32 entries, lazily created, never serialized) is used only by readers without
-an intent log and is cleared by every `setChildReference` (`#childFirstKeyCache`, `#setChildReference`).
+childReferences` (`hot/page/HOTIndirectPage.java#pageKey` through `#childReferences`). The transient
+`childFirstKeyCache` stores subtree extrema; its layout and lifetime follow §4.3.2
+(`hot/page/HOTIndirectPage.java#childFirstKeyCache`, `#setChildReference`).
 
 #### 3.3.2 Serialized layout (`PageKind.HOT_INDIRECT_PAGE`)
 
@@ -1048,7 +1048,6 @@ loop:
   i = page.findChildIndex(key, keyLen)              §2.6.2; −1 → corruption
   child = page.getChildReference(i)                 null → corruption
   [non-advisory backend only] prefetch child i+1    (§4.4.2)
-  pathMsbAtDepth[depth] = page.mostSignificantBitIndex
   pushPath(ref, page, i)                            depth > 64 → "HOT tree exceeds maximum height"
   ref = child
 ```
@@ -2102,7 +2101,7 @@ coverage and the writer's earlier failures.
 
 Readers inside a write transaction resolve TIL modified → TIL complete → swizzle → leaf cache → disk
 (`trx/NodeStorageEngineReader.java#getHOTLeafPage`; `trx/NodeStorageEngineWriter.java#getHOTLeafPage`, `#loadHOTPage`), and three
-memos are disabled for them: the lookup cache, the root memo and the first-key memo
+memos are disabled for them: the lookup cache, the root memo and the subtree-extrema memo
 (`hot/AbstractHOTIndexReader.java#usesTrxIntentLog`, `#getRootReference`; `hot/reader/HOTTrieReader.java#firstKeyCacheEnabled`).
 
 The old revision stays readable because its container page, indirect pages and leaf images are never
