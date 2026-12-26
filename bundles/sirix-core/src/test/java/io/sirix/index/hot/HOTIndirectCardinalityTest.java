@@ -137,16 +137,17 @@ final class HOTIndirectCardinalityTest {
     final long mask = count <= 2
         ? Long.MIN_VALUE
         : 0xF800_0000_0000_0000L;
+    // Extraction byte 0 is the top byte of its mask word; the seven lanes below it hold no key byte.
     return switch (factory) {
       case 0 -> HOTIndirectPage.createSpanNode(1, 1, 0, mask, partials, children);
       case 1 -> HOTIndirectPage.createSpanNode(1, 1, 0, mask, partials, children, 1);
       case 2 -> HOTIndirectPage.createSpanNodeMultiMask(1, 1, new byte[] {0}, new long[] {count <= 2
-          ? 0x80
-          : 0xF8}, 1, partials, children, 1, (short) 0);
+          ? 0x80L << 56
+          : 0xF8L << 56}, 1, partials, children, 1, (short) 0);
       case 3 -> HOTIndirectPage.createMultiNode(1, 1, 0, mask, partials, children, 1);
       case 4 -> HOTIndirectPage.createMultiNodeMultiMask(1, 1, new byte[] {0}, new long[] {count <= 2
-          ? 0x80
-          : 0xF8}, 1, partials, children, 1, (short) 0);
+          ? 0x80L << 56
+          : 0xF8L << 56}, 1, partials, children, 1, (short) 0);
       default -> throw new AssertionError(factory);
     };
   }
