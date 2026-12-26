@@ -181,8 +181,9 @@ RevisionRootPage (one per revision)
 ### 1.3 How this HOT differs from Binna's HOT
 
 The design follows Binna et al., "HOT: A Height Optimized Trie Index for Main-Memory Database
-Systems" (SIGMOD 2018), and ports `HOTSingleThreaded.hpp` routines (for example
-`hot/reader/HOTTrieReader.java#lowerBound`). The differences that matter for reimplementation:
+Systems" (SIGMOD 2018), and ports `HOTSingleThreaded.hpp` routines (for example the PEXT descent of
+`hot/reader/HOTTrieReader.java#navigateToLeaf`; the bit walk of the paper's `lower_bound` is not
+ported, §4.3.2). The differences that matter for reimplementation:
 
 - **Multi-entry, page-sized leaves.** A Binna leaf holds one tuple identifier. A SirixDB leaf holds
   up to 512 sorted entries in a 64 KiB frame (`hot/page/HOTLeafPage.java#MAX_ENTRIES`, `#DEFAULT_SIZE`), so every search
@@ -813,9 +814,9 @@ emits every leaf in mode zero.
 `pageKey`, `revision`, `nodeType` (final); exact structural `height` (writer-owned mutation only),
 transient `normalizationPending`, `layoutType`, `numChildren`, the mask fields of
 §2.6.1, `mostSignificantBitIndex`, `int[] partialKeys`, `SparsePartialKeys`, `PageReference[]
-childReferences` (`hot/page/HOTIndirectPage.java#pageKey` through `#childReferences`). A per-child first-key memo
-(`childFirstKeyCache`, 32 entries, lazily created, never serialized) is used only by readers without
-an intent log and is cleared by every `setChildReference` (`#childFirstKeyCache`, `#setChildReference`).
+childReferences` (`hot/page/HOTIndirectPage.java#pageKey` through `#childReferences`). The transient
+`childFirstKeyCache` stores subtree extrema; its layout and lifetime follow §4.3.2
+(`hot/page/HOTIndirectPage.java#childFirstKeyCache`, `#setChildReference`).
 
 #### 3.3.2 Serialized layout (`PageKind.HOT_INDIRECT_PAGE`)
 
@@ -997,7 +998,7 @@ Additional HOT details owned by this specification, beyond the scope of `docs/DI
    adopted into the leaf cache with `getOrLoadAndGuard`; a losing duplicate is retired
    (`#loadHOTLeafPageWithVersioning`, `#expandForCache`, `#adoptCompleteHOTLeaf`).
 6. `SirixIOException` → null, which `HOTTrieReader` turns into
-   `IllegalStateException("HOT structural corruption: ...")` (`hot/reader/HOTTrieReader.java#structuralCorruption`, `#getFirstKeyOfChild`).
+   `IllegalStateException("HOT structural corruption: ...")` (`hot/reader/HOTTrieReader.java#structuralCorruption`, `#compareFirstKeyOfChild`).
 
 HOT cache sizing, residency and requested-slot admission are owned by
 [Projection read performance](PROJECTION_READ_PERFORMANCE.md#versioned-hot-projection-slot-reads).
@@ -1047,7 +1048,6 @@ loop:
   i = page.findChildIndex(key, keyLen)              §2.6.2; −1 → corruption
   child = page.getChildReference(i)                 null → corruption
   [non-advisory backend only] prefetch child i+1    (§4.4.2)
-  pathMsbAtDepth[depth] = page.mostSignificantBitIndex
   pushPath(ref, page, i)                            depth > 64 → "HOT tree exceeds maximum height"
   ref = child
 ```
@@ -1118,51 +1118,94 @@ or absent, of any length including zero, shorter or longer than every stored key
 | LB3 | The result depends on `S` alone: buffer bytes at or past `searchKeyLen` never take part in routing, comparison or the branch decision |
 | LB4 | A search key that no bit separates from a stored key (one of the two is the other followed only by `0x00` bytes) is still ordered by length (§0.2), and the seek reports a bound or exhaustion instead of failing |
 | LB5 | The returned leaf is positioned on the reader's path stack, so `advanceToNextLeaf()` continues in key order and `range(root, from, to)` returns exactly the stored keys in `[from, to]`, ascending, each once |
-| LB6 | A seek allocates nothing per leaf entry it inspects. Sibling first keys (memoized on a read-only snapshot, materialized by a leftmost descent otherwise) are resolved only on the side of the affected subtree that decides the result, and not at all for an exact hit or a position strictly inside the leaf |
+| LB6 | A seek allocates nothing per leaf entry it inspects, beyond the one result object it returns. Sibling first keys (memoized on a read-only snapshot, compared in place after a leftmost descent on a writer) are resolved only on the side of the routed leaf that decides the result, never for the routed leaf itself, and not at all for an exact hit or a position strictly inside the leaf. A snapshot may also memoize a maximum on a required descent. A warm seek must skip a known spent immediate predecessor when the probe sorts below the routed leaf, and a known spent final sibling when it sorts above. Use strict unsigned comparison over the logical probe length. Writers bypass both caches |
+| LB7 | LB1 to LB5 hold on every tree the writers can publish. The seek decides by key order alone (I8, I12) and never infers the position of a subtree's other keys from its first key and a bit position: with multi-entry leaves a subtree can hold keys on both sides of the bit at which the search key differs from the routed leaf (§4.3.2) |
 
-Preconditions: the tree satisfies §2.8, every BiNode discriminates on the MSDB of the keys below it
-(§2.7), and a stored key that extends another stored key continues with a 1 bit, which is what the
-CAS/VALIDTIME delta suffix guarantees (§2.5). The NAME case of §7.2 item 1 is outside the contract.
+Preconditions: the tree satisfies I8 and I12 of §2.8, so children ascend by first key and their key
+ranges are disjoint. The walk needs no further assumptions about the bit a node discriminates
+on or how a stored key continues another. Two keys that differ at a bit can share a leaf while a
+sibling is told apart from that leaf by a less significant bit, or by a sparse partial key whose zero
+column claims nothing (§4.5.1). Exact lookups of the NAME case of §7.2 item 1 stay outside this
+contract.
 Error case: a route or a sibling first-key resolution that reaches no page or no child is structural
 corruption and throws; it is never reported as exhaustion or answered from the routed leaf. An empty
-root leaf is the empty tree, on which every seek reports exhaustion.
+root leaf is the empty tree, on which every seek reports exhaustion. An empty leaf on a routed or
+probed child path is structural corruption, and the message names that leaf's page key and revision
+so the refused page can be found; a leaf whose emptiness fails stamp validation is a torn read and
+the seek retries instead.
 
-`HOTTrieReaderBoundContractTest`, `HOTTrieReaderBoundPropertyTest` and
-`HOTTrieReaderCasRangeRegressionTest` derive from these requirements (§5.2).
+`HOTTrieReaderBoundContractTest`, `HOTTrieReaderBoundPropertyTest`,
+`HOTTrieReaderCasRangeRegressionTest`, `HOTVersionedBoundPropertyTest` and
+`HOTTrieReaderStraddlingLeafBoundTest` derive from these requirements (§5.2).
 
 #### 4.3.2 Algorithm
 
-`lowerOrUpperBound` adapts Binna §4.2 / `HOTSingleThreaded.hpp` (`lower_bound`) of the paper's reference
-implementation (that file is not in this repository) to multi-entry leaves
-(`hot/reader/HOTTrieReader.java`, `lowerOrUpperBound`):
+`lowerOrUpperBound` (`hot/reader/HOTTrieReader.java`) routes like Binna §4.2 and then decides by key
+order. The bit walk of the paper's `lower_bound` assumes single-entry leaves and is not used:
 
 | Phase | Action |
 |---|---|
-| 1 | PEXT descent recording path, MSB and child index per level |
+| 1 | PEXT descent recording path and child index per level |
 | 2 | `findEntry` in the leaf, validate. Exact hit: lower bound returns it; upper bound advances by one |
 | 2b | insertion point strictly inside the leaf (`0 < insertionPoint < entryCount`) → return (leaf, insertionPoint); does not exist in Binna's single-entry leaves |
 | 2c | otherwise `S` sorts below every entry of the routed leaf (`insertionPoint == 0`) or above every entry (`insertionPoint == entryCount`). A root leaf answers (leaf, 0) or exhaustion. Below a root node the leaf alone decides neither end |
-| mismatch | below: a first key that starts with `S` is the bound, (leaf, 0). Above: `S` equal to the first key followed only by `0x00` bytes has its bound at the first entry of the next leaf. Otherwise `discBit` = DB between `S` and the leaf's first key, computed without allocation, validated |
-| 3 | pop levels while `discBit < pathMsbAtDepth[depth]` |
-| 4 | the affected subtree is the run of children around the matched child whose first key satisfies `DB(matchedFirstKey, siblingFirstKey) > discBit` (strict). Below: extend the run to the left and take its first child. Above: extend it to the right and take the child after it. First keys come from the memo or a leftmost descent, and only that one side is resolved |
-| 5 | past the last child → pop that level and `advanceToNextLeaf()`; otherwise set the stack to the chosen child, descend leftmost and return (leaf, 0) |
+| 3 below (`boundBelowRoutedLeaf`) | from the routed leaf's level upwards: find the last child left of the path's child whose first key is `≤ S` (probe the left neighbour, then child 0, then binary search). None in a node: go up one level. None at the root: the bound is the first stored key. Found: phase 4 on that child, whose successor starts above `S` |
+| 3 above (`boundAfterPathPosition`) | the subtree at the top of the path lies below `S`. No right sibling: pop the level. Right neighbour starts above `S`: its first entry is the bound, and the step hints the cursor's sibling window when `S` has no bit differing from the routed leaf's minimum, or when some popped level's most significant discriminative bit index is at most that differing bit's (§4.4.2; advisory only). Otherwise phase 4 on the last right sibling whose first key is `≤ S` (binary search) |
+| 4 (`boundInFloorSubtree`) | descend along the last child whose first key is `≤ S` (probe the last child, else binary search), pushing the path. In the leaf: exact hit as in phase 2; insertion point inside → (leaf, insertionPoint); `S` above the leaf → the first entry of the next leaf when a later subtree is known to start above `S`, else phase 3 above from the subtree the descent started in, carrying that walk's differing bit unchanged so the resumed ascent hints as an unbroken one would (§4.4.2; advisory only). The descent never hints |
 
 **Why an end position needs the walk.** PEXT routing reads only the discriminative bits of the nodes
 on the path (§2.6), so an absent key is routed by bits that need not decide its position. Take
 one-byte keys, a BiNode on bit 6 over the leaves `{18, 19}` and `{1a, 1b}`: the search key `12`
 has bit 6 set and is routed to `{1a, 1b}`, where its insertion point is 0, yet `18` and `19` are
-`≥ 12` too. `12` differs from `1a` at bit 4, above the node's bit 6, so both leaves form the
-affected subtree and the bound is its first key `18`. Returning (leaf, 0) from the routed leaf, as
-phase 2b did for every `insertionPoint < entryCount` until
-[#1427](https://github.com/sirixdb/sirix/issues/1427), drops `18` and `19` from every scan that
-starts at `12` ([postmortem](postmortems/2026-11-hot-lower-bound-below-leaf.md)). The mirrored case, a
-key routed into a leaf it sorts entirely above, is the `insertionPoint == entryCount` arm.
+`≥ 12` too. Returning (leaf, 0) from the routed leaf, as phase 2b did for every
+`insertionPoint < entryCount` until [#1427](https://github.com/sirixdb/sirix/issues/1427), drops
+`18` and `19` from every scan that starts at `12`
+([postmortem](postmortems/2026-11-hot-lower-bound-below-leaf.md)). The mirrored case, a key routed
+into a leaf it sorts entirely above, is the `insertionPoint == entryCount` arm.
 
-**Direction.** `S` has a 0 at `discBit` exactly when it sorts below the leaf's first key, so the
-insertion point already carries the reference implementation's `searchKeyBit`.
+**Why the walk compares keys and not bits.** The first repair of #1427 took the bit at which `S`
+differs from the routed leaf's first key and treated the siblings whose first key agrees with it
+above that bit as one subtree whose first entry is the bound. That is sound only while every key of a
+sibling lies on the same side of that bit as the sibling's first key. Multi-entry leaves do not keep
+that. Two-byte keys, 36 puts: one node over four leaves, the third holds `6139` and `76c4`, the
+fourth `787f`. `6139` and `76c4` differ at bit 3, yet the node tells the two leaves apart by a less
+significant bit, because `76c4` and `787f` agree through bit 3. `lowerBound(6800)` is routed to the
+leaf of `787f` and differs from `787f` at bit 3; the previous leaf's first key `6139` differs from
+`787f` at bit 3 too, so that leaf was excluded and `787f` returned, past the stored key `76c4`
+([postmortem](postmortems/2026-12-hot-bound-straddling-leaf.md)). The same happens at a bit the node
+does discriminate on when the leaf's sparse partial key has a zero in that column, the shape §4.5.1
+describes. Key order has no such exception: I12 holds for every tree the writer publishes and is what
+the structural validator checks.
 
-`retryingBound` repeats up to 64 times while the internal `RETRY` sentinel is returned. Phase 4
-costs at most 32 first-key resolutions, each at most one leftmost descent.
+`retryingBound` repeats up to 64 times while the internal `RETRY` sentinel is returned.
+For fanout up to 32, phase 3 below compares at most two minima per discarded level and seven at
+the deciding level. Phase 3 above and each level of phase 4 compare at most six minima each.
+Phase 3 above can resume at a higher ancestor after exhausting a last child. A minimum costs one
+memo hit or one leftmost descent. Within one node the search excludes already compared
+children from the binary search, including on a writer with no memo.
+
+**Reusing a subtree maximum.** A read-only snapshot may skip a child whose cached maximum is
+strictly below the logical probe. This proves that every key of the child precedes both bounds.
+Equality still takes the ordinary ordered walk because the maximum itself can answer LB1. A writer
+bypasses both extrema, even when it shares a committed parent with another reader.
+
+* Below the routed leaf, if the immediate left sibling ends before the probe, the answer is the
+  validated routed leaf's slot zero. No page or stack change intervenes. This shortcut applies at
+  the leaf's own level only. The first entry of a higher sibling could be in an earlier leaf.
+* Above the routed leaf, if the final right sibling ends before the probe, I8 and I12 place every
+  other child before the probe too. Pop the level with the same read-ahead rule.
+* During a floor descent, a spent child has the same continuation whether the evidence is its cached
+  maximum or a validated leaf search. With a known higher sibling advance once without read-ahead.
+  Otherwise resume the ascent from the original floor child.
+
+A maximum is learned only when an already required floor search finds the probe past a leaf's last
+entry. Copy that entry in the same stamp-checked read batch. A failed validation discards the copy
+and retries. The leaf maximum is also its parent's maximum exactly when it is the last child.
+Continue this argument up the descent, stopping after recording the first child with a right sibling
+or the child where the descent began. Share the immutable key along this chain. The memo has one
+slot per extremum per child, is discarded on the same updates as the minimum, costs no additional
+page reads and never enters the stored format. Each shortcut costs at most one comparison against a
+cached maximum. No maximum is resolved by a separate traversal.
 
 ### 4.4 Range scan
 
@@ -1190,9 +1233,10 @@ costs at most 32 first-key resolutions, each at most one leftmost descent.
   frame-of-reference posting; encoded posting consumers use the leaf's `valueRef` accessors.
 
 **Leaf to leaf** (`hot/reader/HOTTrieReader.java#advanceToNextLeaf`): from the deepest stack entry
-upwards, take the next child of the parent, hint the sibling window, descend to its leftmost leaf
-(pushing each level); pop levels whose children are exhausted; an empty stack ends the scan.
-Amortized O(1) stack work per leaf plus the popped levels.
+upwards, take the next child of the parent, hint the sibling window (a bound seek stepping out of a
+subtree it checked suppresses that hint, §4.4.2), descend to its leftmost leaf (pushing each level);
+pop levels whose children are exhausted; an empty stack ends the scan. Amortized O(1) stack work per
+leaf plus the popped levels.
 
 #### 4.4.2 Sibling windows and the per-level watermark
 
@@ -1216,6 +1260,68 @@ Amortized O(1) stack work per leaf plus the popped levels.
   (`hot/reader/HOTTrieReader.java#PREFETCH_PARALLELISM_DEFAULT`, `#PREFETCH_LIMIT`, `#prefetchPage`).
 - **Point descents do not hint** on the advisory route: "a point descent has no evidence that the sibling
   is needed next" (`hot/reader/HOTTrieReader.java#navigateToLeafUnchecked`).
+- **A bound seek's step out of a checked subtree does not hint** either, for the same reason: when
+  §4.3.1's end-position walk finds every key of the subtree it descended into below `searchKey`, and
+  a later subtree on the path is known to start above `searchKey`, it steps to that first entry with
+  the window suppressed (`hot/reader/HOTTrieReader.java#firstEntryOfNextLeaf`,
+  `#advanceToNextLeaf(boolean)`). The seek
+  returns there; a cursor that walks on hints its window from the first advance it really takes, as
+  it did before the §4.3.1 repair. Bounded by `HOTBoundSeekReadAheadWorkBudgetTest`, which counts the
+  advisory batches the reader hands the backend: none per warm seek, against one with the window
+  scheduled, while the first advance a scan really takes still hands over exactly one, naming the
+  siblings past the leaf that step delivers; and in bytes by `HOTBoundSeekAllocationBudgetTest`,
+  which is why the two run as one pair — a batch counter cannot see an object allocated without any
+  hint, and a byte count cannot say which path allocated it. Every other hint stands — the leftmost
+  descent's, and the cursor's own advances.
+- **A bound seek that continues a walk the probe was already on does hint**, because that step is the
+  one a cursor takes next rather than a re-position. The case is an absent `searchKey` sorting above
+  every entry of its routed leaf whose end position is the immediate successor in key order
+  (`#boundAfterPathPosition` taking the right neighbour of a node it has not popped). It hands over
+  the siblings past the child it steps into — the window `advanceToNextLeaf` schedules for the same
+  step — in exactly two cases, and hints nothing otherwise:
+  - the routed leaf's minimum equals `searchKey` under zero padding, so `searchKey` has no differing
+    bit at all and routes exactly as that minimum does. This holds **even when no level is popped**:
+    in a flat trie the pre-§4.3.1 reader took `firstEntryOfNextLeaf` for this probe, window and all;
+  - **any** level popped on the way out — exhausted, every child spent — discriminates on a most
+    significant bit index `≤` the first bit at which `searchKey` differs from that minimum, so the
+    probe's place was decided inside that level's subtree rather than by the ancestors' bits alone.
+    The pre-§4.3.1 reader climbed while its mismatch bit was strictly more significant, so one
+    qualifying popped level is enough; the node whose next child is taken is not popped and is not
+    consulted (`hot/reader/HOTTrieReader.java#firstDifferingBit`, `#boundAfterPathPosition`).
+
+  **One seek is one walk and keeps one differing bit.** When the walk's next subtree in key order
+  starts at or below `searchKey` it descends into it (phase 4); if every key of that subtree sorts
+  below `searchKey` as well, and that subtree is the last child of its node, the walk resumes the
+  ascent from the level it left, with the same differing bit it started with. The resumed ascent
+  decides by the two cases above exactly as an unbroken one would — the level it resumes at is spent
+  too, and discriminates no less significantly than anything it descended through, so a level that
+  qualified below it qualifies there. The descent itself hints nothing, and nothing about it is
+  re-derived: a walk that crosses a spent sibling subtree on its way to the successor hands over the
+  same window as one that reaches the successor directly
+  (`hot/reader/HOTTrieReader.java#boundInFloorSubtree`).
+
+  Advisory only: these bits never select a position. The bound is by key order in every case
+  (§4.3.1), including the below-leaf walk, the upper bound's step past an exact match, the leftmost
+  descent and every scan step, none of which this rule changes. A below-leaf walk has no such bit at
+  all — its key sorts below its routed leaf rather than above it — and its phase 4 always has a
+  known successor, so it never reaches a resumed ascent and never hints. Bounded by
+  `HOTBoundSeekReadAheadWorkBudgetTest`'s hand-built tries, whose last two children are durable and
+  unresident: a flat root over the two most significant bits (the zero-padded probe, with and
+  without a stale serialization tail past its logical length, against a probe that differs inside
+  the minimum's own length), and a three-level right spine whose first differing bit falls between
+  the two exhausted levels it climbs out of, so only the upper one qualifies — probed both where the
+  ascent runs straight up and where it first steps through the spent sibling leaf beside the routed
+  one, and against that same crossing one level shallower, where the only popped level discriminates
+  more significantly than the differing bit and the walk hands over nothing. Every shape of the rule
+  at once is bounded by the same suite's family of right spines: one per six-bit mask (64 in all,
+  from the flat root to a six-level spine), each probed with the buffer `{k, 00, 42}` for every
+  `k ≤ 0x44` at all three logical lengths and on both bounds. A `TreeSet` answers all 26,496 probes;
+  the 14,016 answered by the successor are held to the window a model of this rule — the route from
+  the mask's bits, the probe against the routed minimum under zero padding, and the rule applied to
+  the spine levels the ascent pops — derives from the fixture's own bit choices, together with the
+  advance that follows each one, so that exactly one of the seek and that advance hands over a batch.
+  Measured on 2026-12-25: of those 14,016, the reader before the resumed ascent carried the walk's
+  differing bit dropped 2,100 windows across 42 of the 64 shapes, with no bound answer affected.
 - `prefetchLeafPaths(root, keys, keyLen, count)` (`hot/reader/HOTTrieReader.java#prefetchLeafPaths`): for `count ≥ 2` keys on an advisory
   backend, descend all keys level-synchronously; at each level hint all not-yet-resident children of
   the whole frontier in batches of 128, then load them and route each key one level down. Loads use
@@ -1995,7 +2101,7 @@ coverage and the writer's earlier failures.
 
 Readers inside a write transaction resolve TIL modified → TIL complete → swizzle → leaf cache → disk
 (`trx/NodeStorageEngineReader.java#getHOTLeafPage`; `trx/NodeStorageEngineWriter.java#getHOTLeafPage`, `#loadHOTPage`), and three
-memos are disabled for them: the lookup cache, the root memo and the first-key memo
+memos are disabled for them: the lookup cache, the root memo and the subtree-extrema memo
 (`hot/AbstractHOTIndexReader.java#usesTrxIntentLog`, `#getRootReference`; `hot/reader/HOTTrieReader.java#firstKeyCacheEnabled`).
 
 The old revision stays readable because its container page, indirect pages and leaf images are never
@@ -2125,7 +2231,7 @@ Test paths are under `test/` unless noted. Counts are `@Test`-style annotations,
 | Versioning | `HOTVersionedLeafStressTest` (19; soak gated by `-Dhot.soak.run`, `test/index/hot/HOTVersionedLeafStressTest.java#soakWithConcurrentReaders`), `HOTMultiVersionInvariantsTest` (12), `HOTDifferentialVersioningFragmentChainTest` (2), `HOTMultiRevisionFragmentChainTest` (3), `index/hot/page/HOTCompleteDumpMergeTest` (5), `index/hot/page/HOTLeafPageCowTest` (15), `index/hot/page/HOTTombstoneEvictionTest` (3) | per-revision readability, fragment chains under all versioning types, complete-dump boundary, sparse images, tombstones across eviction and split, strict validation every revision for 3 seeds × 15 revisions × 2000 inserts (`test/index/hot/HOTVersionedLeafStressTest.java#interleavedInsertDeleteScaleFuzz`) |
 | Writer mechanics | `HOTRebuildFootprintTest`, `HOTTwoLeafMigrationTest` (9), `HOTStructuralPublicationAtomicityTest` (1), `HOTDirectionOneSplitHalfAtomicityTest` (2), `HOTIncrementalHeightResolutionTest` (2), `HOTProjectionPropagationFallbackTest` (2), `HOTLoneHalfFoldPublicationTest` (5, 4 of them over every `VersioningType`), `HOTDeclinedOverflowFrontierRouteTest` (4), `HOTMergeOverflowPreIntegrateRollbackTest` (1), `HOTOrderingGuardTest` | bounded footprints, fail-closed refusal, poisoning after a failed publication; a key folded into a split's lone indirect half is readable and survives the commit under all four versioning types (§4.5.4 case 2), and a structural put the transaction log cannot produce is refused rather than committed (§4.8); a leaf overflow whose integrate cascade either merge entry's pre-check refuses is routed through the complete frontier instead of failing, each scenario pinning the counter of the entry it claims (§4.5.2 step 7), and a merge-path overflow failing *before* the integration still leaves the transaction unable to commit (§4.5.6); over constructed tries, a pair, a branch placement, a split-half sub-insert and a strand discharge whose new extreme would cross a neighbour decline to the complete frontier instead of publishing an unordered path, a boundary slice whose plain compression would drop a child's more significant bit is rebuilt as a canonical block, and a slice with no canonical block declines its candidate inside the retry loop rather than aborting the insert (§4.5.4) — most fixtures call the predicate or the handler directly and do not claim that an ordinary insertion reaches that candidate for these small tries |
 | Concurrency and lifetime | `HOTLeafWriterGuardTest` (10), `HOTLeafUseAfterCloseTest` (1), `HOTReaderEvictionProgressTest` (4), `HOTPostingDeleteEvictionTest` (1), `index/hot/page/HOTLeafPageStampTest` (10), `access/trx/page/HOTLeafCacheCanonicalizationTest` (11), `index/hot/cache/HOTLookupCache*Test` (34) | stamps, guards, eviction progress, cache canonicalization, lookup-cache key exactness and invalidation |
-| Reader | `HOTTrieReaderPextSeekTest` (5), `HOTRangeScanOrderTest` (2), `HOTTrieReaderBoundContractTest`, `HOTTrieReaderBoundPropertyTest`, `HOTTrieReaderCasRangeRegressionTest` | PEXT seek against an unsigned-lex oracle after cold reopen; each key in range exactly once, ascending; the lower- and upper-bound contract of §4.3.1: on hand-built tries for every probe of their key universe, including search keys routed below or above their leaf and keys no bit separates from a stored key; on bulk-built and writer-built tries against a sorted reference for fixed seeds (fresh seeds in `test/property/HotBoundSeekOracleRandomTest`); and end to end through CAS range filters with absent lower bounds. Each suite asserts that its probes reach the geometry it claims |
+| Reader | `HOTTrieReaderPextSeekTest` (5), `HOTRangeScanOrderTest` (2), `HOTTrieReaderBoundContractTest`, `HOTTrieReaderBoundPropertyTest`, `HOTTrieReaderCasRangeRegressionTest`, `HOTTrieReaderStraddlingLeafBoundTest` (its 40-stream sweep `@Tag("stress")` and `@Tag("heavy")`), `HOTVersionedBoundPropertyTest` | PEXT seek against an unsigned-lex oracle after cold reopen; each key in range exactly once, ascending; the lower- and upper-bound contract of §4.3.1: on hand-built tries for every probe of their key universe, including search keys routed below or above their leaf and keys no bit separates from a stored key; on bulk-built and writer-built tries against a sorted reference for fixed seeds (fresh seeds in `test/property/HotBoundSeekOracleRandomTest`); and end to end through CAS range filters with absent lower bounds. Each suite asserts that its probes reach the geometry it claims |
 | Index builds | `index/JsonCASIndexBuildTest`, `JsonPathAndNameIndexBuildTest`, `JsonIndexDropRecreateVersioningTest` | `STRUCTURAL_VALIDATION_FAILURE` stays zero during real index builds (`test/index/JsonCASIndexBuildTest.java#buildingOverAnExistingRevisionRebuildsNoSubtree`) |
 | Query level (sirix-query) | `HOTIndexJsoniqDifferentialTest` (20), `HOTIndexMemoizationJsoniqTest` (21), `HOTIndexStressTest` (4, `@Tag("stress")`) | JSONiq results with and without indexes; memoization |
 

@@ -415,9 +415,9 @@ leaf-overflow rebuild and the `HOTStraddleException` catch arms; this plan then 
 what remains).
 
 **Out of scope.** `consolidateSubtree` (incremental leaf consolidation, not a rebuild —
-retained). Reader cleanup subsequently removed the lower-bound lex re-descent: seeks now use
-the canonical PEXT route and Binna search-stack walk exclusively, so writer routing invariants
-are mandatory rather than masked on reads.
+retained). Reader cleanup subsequently removed the lower-bound lex re-descent: seeks route by the
+canonical PEXT descent alone, so writer routing invariants are mandatory rather than masked on
+reads. How an absent key is then placed is owned by `HOT_INDEX_SPECIFICATION.md` §4.3.
 
 **Result.** With both plans landed, a HOT insert is a composition of verified incremental
 primitives — `splitLeafPage`, `splitIndirect`, `addEntry`, `addChildAtCombination`,

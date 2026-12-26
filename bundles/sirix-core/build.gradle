@@ -366,6 +366,7 @@ def dictionaryReadViewAllocationTest = tasks.register('dictionaryReadViewAllocat
     filter {
         includeTestsMatching 'io.sirix.index.projection.GlobalValueDictionaryReadViewMissPathTest'
         includeTestsMatching 'io.sirix.budget.HotWriterLeafRetentionAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.budget.HOTBoundSeekAllocationBudgetTest'
         includeTestsMatching 'io.sirix.page.HOTLeafRefusalAllocationTest'
         includeTestsMatching 'io.sirix.index.name.NameIndexRecheckAllocationBudgetTest'
         includeTestsMatching 'io.sirix.page.PageEnvelopeAllocationTest'
@@ -732,6 +733,7 @@ tasks.named('test', Test).configure {
     exclude 'io/sirix/budget/LifecycleLockAllocationBudgetTest*.class'
     exclude 'io/sirix/index/hot/HOTCommitAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/HotWriterLeafRetentionAllocationBudgetTest*.class'
+    exclude 'io/sirix/budget/HOTBoundSeekAllocationBudgetTest*.class'
     exclude 'io/sirix/index/name/NameIndexRecheckAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/CommitTimestampProbeAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/OwnHashAllocationBudgetTest*.class'

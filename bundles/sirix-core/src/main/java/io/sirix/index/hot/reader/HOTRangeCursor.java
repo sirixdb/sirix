@@ -170,8 +170,9 @@ public final class HOTRangeCursor implements Iterator<HOTRangeCursor.Entry>, Aut
    * <p>
    * Reference impl: {@code HOTSingleThreaded::lower_bound} (Binna §4.2). PEXT-routed point-search
    * alone is incorrect for non-existent fromKeys — it lands at a partial-key match which can miss the
-   * lex-position. The proper algorithm walks back up the search stack to the branching depth and
-   * re-positions in the affected-subtree's first child. See
+   * lex-position. The seek therefore places such a key by key order: it walks to the last sibling
+   * subtree whose first key is {@code <= fromKey} and takes the bound inside it, which can be past
+   * that subtree's first key. See
    * {@link HOTTrieReader#lowerBound(io.sirix.page.PageReference, byte[])}.
    * </p>
    */
@@ -182,7 +183,7 @@ public final class HOTRangeCursor implements Iterator<HOTRangeCursor.Entry>, Aut
       currentIndex = 0;
     } else {
       final HOTTrieReader.LowerBoundResult lb = reader.lowerBound(rootRef, fromKey);
-      if (lb == null || lb.leaf == null) {
+      if (lb.leaf == null) {
         exhausted = true;
         return;
       }
@@ -490,7 +491,7 @@ public final class HOTRangeCursor implements Iterator<HOTRangeCursor.Entry>, Aut
     exhausted = false;
     positionedValid = false;
     final HOTTrieReader.LowerBoundResult lb = reader.lowerBound(rootRef, compositeKey);
-    if (lb == null || lb.leaf == null) {
+    if (lb.leaf == null) {
       exhausted = true;
       currentLeaf = null;
       return;

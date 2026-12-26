@@ -12,6 +12,7 @@ import io.brackit.query.jdm.Item;
 import io.brackit.query.jdm.Iter;
 import io.brackit.query.jdm.Sequence;
 import io.brackit.query.jdm.json.Object;
+import io.brackit.query.util.path.PathParser;
 import io.sirix.JsonTestHelper;
 import io.sirix.JsonTestHelper.PATHS;
 import io.sirix.access.DatabaseConfiguration;
@@ -48,6 +49,7 @@ import java.util.Set;
 import java.util.TreeSet;
 
 import static io.brackit.query.util.path.Path.parse;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -120,6 +122,51 @@ public final class ValidTimeIntervalIndexDifferentialTest {
   @DisplayName("interval index == scan == brute force for all t (incl. boundaries) + incremental + persistence")
   void intervalIndexEqualsScanEqualsBruteForce() throws IOException {
     runGate();
+  }
+
+  @Test
+  void absentInstantInsideASiblingLeaf() throws IOException {
+    // All intervals share fork 4000. A stab at 6800 seeks the upper store from that absent endpoint.
+    final List<Record> records = new ArrayList<>();
+    records.add(new Record(1, Instant.EPOCH, Instant.ofEpochMilli(0x6139 - 1)));
+    records.add(new Record(2, Instant.EPOCH, Instant.ofEpochMilli(0x76c4 - 1)));
+    for (int i = 0; i < 513; i++) {
+      records.add(new Record(i + 3, Instant.EPOCH, Instant.ofEpochMilli(0x5000 + i * 977 % 4096 - 1)));
+    }
+    records.add(new Record(516, Instant.EPOCH, Instant.ofEpochMilli(0x787f - 1)));
+    final String json = toJson(records);
+    final var dbPath = sirixPath.resolve(DB_NAME);
+    Databases.createJsonDatabase(new DatabaseConfiguration(dbPath));
+    try (var db = Databases.openJsonDatabase(dbPath)) {
+      for (final String resource : List.of(PLAIN_RESOURCE, INDEXED_RESOURCE)) {
+        createResourceWithValidTime(db, resource);
+        try (var session = db.beginResourceSession(resource); var trx = session.beginNodeTrx()) {
+          if (INDEXED_RESOURCE.equals(resource)) {
+            final var paths = new LinkedHashSet<>(List.of(parse("/[]/" + VALID_FROM, PathParser.Type.JSON),
+                parse("/[]/" + VALID_TO, PathParser.Type.JSON)));
+            final var def = IndexDefs.createValidTimeIdxDef(paths, 0, IndexDef.DbType.JSON);
+            session.getWtxIndexController(trx.getRevisionNumber()).createIndexes(Set.of(def), trx);
+          }
+          trx.insertSubtreeAsFirstChild(JsonShredder.createStringReader(json), JsonNodeTrx.Commit.NO);
+          trx.commit();
+        }
+      }
+    }
+
+    final Instant instant = Instant.ofEpochMilli(0x6800 - 1);
+    try (var store = BasicJsonDBStore.newBuilder().location(sirixPath).build();
+        var context = SirixQueryContext.createWithJsonStore(store);
+        var chain = SirixCompileChain.createWithJsonStore(store)) {
+      final var collection = (JsonDBCollection) store.lookup(DB_NAME);
+      final var plain = idsFromValidAtQuery(chain, context, PLAIN_RESOURCE, instant);
+      assertEquals(bruteForce(records, instant), plain);
+      final var doc = collection.getDocument(INDEXED_RESOURCE);
+      final var scan =
+          ValidTimeIntervalIndex.sequence(doc, instant, new ValidTimeConfig(VALID_FROM, VALID_TO), false, false);
+      assertNotNull(scan);
+      assertAll(() -> assertEquals(plain, idsOfSequence(scan)),
+          () -> assertEquals(plain, idsFromValidAtQuery(chain, context, INDEXED_RESOURCE, instant)));
+    }
   }
 
   private void runGate() throws IOException {

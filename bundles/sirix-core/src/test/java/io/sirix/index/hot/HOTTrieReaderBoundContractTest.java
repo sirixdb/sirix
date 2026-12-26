@@ -35,14 +35,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
  * The lower- and upper-bound contract of {@link HOTTrieReader} (HOT index specification §4.3.1, LB1
- * to LB6) on hand-built tries small enough to check against every probe of their key universe.
+ * to LB7) on hand-built tries small enough to check against every probe of their key universe.
  *
  * <p>
  * PEXT routing reads only the discriminative bits of the nodes on the path, so an absent search key
@@ -110,40 +113,40 @@ final class HOTTrieReaderBoundContractTest {
   }
 
   /**
-   * The same geometry with the top bit set in every key, so the mismatch bit of a probe below the
-   * trie is absolute bit 0: bit 0 is a real mismatch position, not "no mismatch".
+   * The same geometry with the top bit set in every key, so a probe routed into the right leaf can
+   * sort below every stored key: the walk climbs to the first child and takes its first key.
    */
   @Test
-  void mismatchAtBitZeroIsWalkedLikeAnyOtherBit() {
+  void aProbeBelowEveryStoredKeyTakesTheFirstOne() {
     final HOTLeafPage left = leaf(0x98, 0x99);
     final HOTLeafPage right = leaf(0x9A, 0x9B);
     final Trie trie = trie(HOTIndirectPage.createBiNode(nextPageKey++, 1, 6, ref(left), ref(right), 1), left, right);
 
     try (HOTTrieReader reader = reader(true)) {
-      // 12 = 0001 0010 is routed right by bit 6 and differs from 9a at bit 0.
+      // 12 = 0001 0010 is routed right by bit 6 and sorts below every stored key.
       assertSame(right, reader.navigateToLeaf(trie.root, key(0x12)));
       assertSeek(reader, trie, key(0x12), key(0x98), key(0x98));
-      // 9e = 1001 1110 is routed right, sorts above 9b, and differs from 9a at bit 5.
+      // 9e = 1001 1110 is routed right and sorts above every stored key.
       assertSeek(reader, trie, key(0x9E), null, null);
       assertEveryProbeMatchesTheOracle(reader, trie);
     }
   }
 
   /**
-   * A BiNode on bit 0 separates its children at the most significant bit, so a sibling's first key
-   * differs from the matched first key at bit 0: the smallest possible difference is a difference.
+   * A BiNode on bit 0 separates its children at the most significant bit. A probe routed into either
+   * child can fall in the gap between the two leaves, where only key order places it.
    */
   @Test
-  void siblingsThatDifferAtBitZeroAreOutsideTheAffectedSubtree() {
+  void aProbeInTheGapBetweenTwoLeavesTakesTheNextKey() {
     final HOTLeafPage left = leaf(0x10, 0x11);
     final HOTLeafPage right = leaf(0x90, 0x91);
     final Trie trie = trie(HOTIndirectPage.createBiNode(nextPageKey++, 1, 0, ref(left), ref(right), 1), left, right);
 
     try (HOTTrieReader reader = reader(true)) {
-      // 85 is routed right and sorts below 90; the left leaf is not part of its affected subtree.
+      // 85 is routed right and sorts below 90; every key of the left leaf sorts below 85.
       assertSame(right, reader.navigateToLeaf(trie.root, key(0x85)));
       assertSeek(reader, trie, key(0x85), key(0x90), key(0x90));
-      // 30 is routed left and sorts above 11; the right leaf is not part of its affected subtree.
+      // 30 is routed left and sorts above 11; the bound is the right leaf's first key.
       assertSame(left, reader.navigateToLeaf(trie.root, key(0x30)));
       assertSeek(reader, trie, key(0x30), key(0x90), key(0x90));
       assertEveryProbeMatchesTheOracle(reader, trie);
@@ -151,30 +154,30 @@ final class HOTTrieReaderBoundContractTest {
   }
 
   // ======================================================================
-  // Phase 4: the affected subtree is a run of several children.
+  // Below the routed leaf: the last child starting at or below the key is several children left.
   // ======================================================================
 
   /**
    * One node over the bits {1, 5, 6} with the leaves A {10, 11}, B {50, 51}, C {52, 53} and D {54,
-   * 55}. A probe below C or D that differs from them above bit 5 has B, C and D as its affected
-   * subtree and A outside it.
+   * 55}. A probe that sorts below C or D and above every key of A has its bound at B's first key: A
+   * is the last child that starts at or below it, and nothing of A is above it.
    */
   @ParameterizedTest(name = "firstKeyMemo={0}")
   @ValueSource(booleans = {true, false})
-  void seekBelowWalksLeftAcrossTheWholeAffectedSubtreeAndNoFurther(final boolean firstKeyMemo) {
+  void seekBelowStopsAtTheLastChildStartingAtOrBelowTheKey(final boolean firstKeyMemo) {
     final FourLeafNode node = fourLeafNode();
 
     try (HOTTrieReader reader = reader(firstKeyMemo)) {
-      // 42 = 0100 0010: bits 1, 5, 6 = 1, 0, 1 routes to C; it differs from 52 at bit 3.
+      // 42 = 0100 0010: bits 1, 5, 6 = 1, 0, 1 routes to C and sorts below it; A starts below 42.
       assertSame(node.c, reader.navigateToLeaf(node.trie.root, key(0x42)));
       assertSeek(reader, node.trie, key(0x42), key(0x50), key(0x50));
-      // 46 = 0100 0110: bits 1, 5, 6 = 1, 1, 1 routes to D; the run is two children wide to its left.
+      // 46 = 0100 0110: bits 1, 5, 6 = 1, 1, 1 routes to D; A is two children to its left.
       assertSame(node.d, reader.navigateToLeaf(node.trie.root, key(0x46)));
       assertSeek(reader, node.trie, key(0x46), key(0x50), key(0x50));
-      // 5a = 0101 1010 routes to C, sorts above it and above D: the run extends right past D.
+      // 5a = 0101 1010 routes to C and sorts above D too: no child of the node starts above it.
       assertSame(node.c, reader.navigateToLeaf(node.trie.root, key(0x5A)));
       assertSeek(reader, node.trie, key(0x5A), null, null);
-      // 30 routes to A and sorts above it; B differs from A at bit 1, above the mismatch bit 2.
+      // 30 routes to A and sorts above it; B starts above 30, so its first key is the bound.
       assertSame(node.a, reader.navigateToLeaf(node.trie.root, key(0x30)));
       assertSeek(reader, node.trie, key(0x30), key(0x50), key(0x50));
 
@@ -183,18 +186,19 @@ final class HOTTrieReaderBoundContractTest {
   }
 
   /**
-   * LB6: phase 4 resolves first keys only on the side that decides the result. The first-key memo of
-   * the branching node records exactly which children a seek resolved.
+   * LB6: an end position resolves first keys only on the side that decides the result, and never the
+   * routed leaf's own. The first-key memo of the node records exactly which children a seek resolved.
    */
   @Test
   void aSeekResolvesSiblingFirstKeysOnlyOnTheDecidingSide() {
     final FourLeafNode below = fourLeafNode();
     try (HOTTrieReader reader = reader(true)) {
-      // Below C: C itself, B (inside the run) and A (the child that ends it); never D.
+      // Below C: B (starts above the key) and A (the last child that starts at or below it); never
+      // C itself, whose first entry the routed leaf already compared, and never D.
       assertSeek(reader, below.trie, key(0x42), key(0x50), key(0x50));
       assertNotNull(below.node.cachedChildFirstKey(0));
       assertNotNull(below.node.cachedChildFirstKey(1));
-      assertNotNull(below.node.cachedChildFirstKey(2));
+      assertNull(below.node.cachedChildFirstKey(2), "a seek must not resolve the routed leaf's first key");
       assertNull(below.node.cachedChildFirstKey(3), "a seek below the routed leaf must not resolve a right sibling");
     }
 
@@ -204,7 +208,7 @@ final class HOTTrieReaderBoundContractTest {
       assertSame(above.b, reader.navigateToLeaf(above.trie.root, key(0x59)));
       assertSeek(reader, above.trie, key(0x59), null, null);
       assertNull(above.node.cachedChildFirstKey(0), "a seek above the routed leaf must not resolve a left sibling");
-      assertNotNull(above.node.cachedChildFirstKey(1));
+      assertNull(above.node.cachedChildFirstKey(1), "a seek must not resolve the routed leaf's first key");
       assertNotNull(above.node.cachedChildFirstKey(2));
       assertNotNull(above.node.cachedChildFirstKey(3));
     }
@@ -229,17 +233,17 @@ final class HOTTrieReaderBoundContractTest {
   }
 
   // ======================================================================
-  // Phase 3: the mismatch bit lies above the node the leaf hangs under.
+  // Below the routed leaf: every key of the node it hangs under sorts above the probe.
   // ======================================================================
 
   /**
    * A root BiNode on bit 1 over the leaf A {10, 11} and an inner node on the bits {5, 6} over B, C
-   * and D. A probe routed to D that differs from it at bit 3 has the whole inner node as its affected
-   * subtree, so the walk leaves the inner node and the bound is the inner node's leftmost key.
+   * and D. A probe routed to D that sorts below every key of the inner node climbs out of that node
+   * and takes the first key after A, which is the inner node's leftmost key.
    */
   @ParameterizedTest(name = "firstKeyMemo={0}")
   @ValueSource(booleans = {true, false})
-  void seekBelowLeavesTheNodeWhoseBitsAllLieBelowTheMismatch(final boolean firstKeyMemo) {
+  void seekBelowClimbsOutOfANodeWhoseKeysAllSortAbove(final boolean firstKeyMemo) {
     final HOTLeafPage a = leaf(0x10, 0x11);
     final HOTLeafPage b = leaf(0x50, 0x51);
     final HOTLeafPage c = leaf(0x52, 0x53);
@@ -249,7 +253,7 @@ final class HOTTrieReaderBoundContractTest {
     final Trie trie = trie(HOTIndirectPage.createBiNode(nextPageKey++, 1, 1, ref(a), ref(inner), 2), a, b, c, d);
 
     try (HOTTrieReader reader = reader(firstKeyMemo)) {
-      // 46 = 0100 0110 routes to D and differs from 54 at bit 3, above the inner node's bits 5 and 6.
+      // 46 = 0100 0110 routes to D and sorts below every key of the inner node.
       assertSame(d, reader.navigateToLeaf(trie.root, key(0x46)));
       final HOTTrieReader.LowerBoundResult lower = reader.lowerBound(trie.root, key(0x46));
       assertSame(b, lower.leaf);
@@ -259,15 +263,313 @@ final class HOTTrieReaderBoundContractTest {
       assertSame(d, reader.advanceToNextLeaf());
       assertNull(reader.advanceToNextLeaf());
 
-      // 7f routes to D, sorts above it and differs at bit 2: the bound lies past the whole trie.
+      // 7f routes to D and sorts above every stored key: the bound lies past the whole trie.
       assertSame(d, reader.navigateToLeaf(trie.root, key(0x7F)));
       assertSeek(reader, trie, key(0x7F), null, null);
-      // 30 routes to A, sorts above it and differs at bit 2: the bound is the inner node's first key.
+      // 30 routes to A and sorts above it: the bound is the inner node's first key.
       assertSame(a, reader.navigateToLeaf(trie.root, key(0x30)));
       assertSeek(reader, trie, key(0x30), key(0x50), key(0x50));
-      // 56 routes to D, sorts above it and differs at bit 6: the mismatch stays inside the inner node.
+      // 56 routes to D and sorts above it; no later child of the inner node or the root is greater.
       assertSame(d, reader.navigateToLeaf(trie.root, key(0x56)));
       assertSeek(reader, trie, key(0x56), null, null);
+
+      assertEveryProbeMatchesTheOracle(reader, trie);
+    }
+  }
+
+  // ======================================================================
+  // LB7: the bound lies inside the sibling node, past its first key.
+  // ======================================================================
+
+  @Test
+  void cursorRestartsFollowTheNewPathAndCanRecoverFromExhaustion() {
+    final HOTLeafPage left = leaf(0x61, 0x76);
+    final HOTLeafPage right = leaf(0x78);
+    final PageReference root = ref(HOTIndirectPage.createBiNode(nextPageKey++, 1, 4, ref(left), ref(right), 1));
+    try (var reader = reader(true); var cursor = reader.range(root, key(0x68), null)) {
+      final var initial = cursor.next().keyBytes();
+      assertEquals("76", HEX.formatHex(initial));
+      cursor.restartAtComposite(key(0x79));
+      assertFalse(cursor.hasNext());
+      cursor.restartAtComposite(key(0x78));
+      assertEquals("78", HEX.formatHex(cursor.next().keyBytes()));
+      assertFalse(cursor.hasNext());
+      cursor.restartAtComposite(key(0x68));
+      assertEquals("76", HEX.formatHex(cursor.next().keyBytes()));
+      assertEquals("78", HEX.formatHex(cursor.next().keyBytes()));
+      assertFalse(cursor.hasNext());
+    }
+  }
+
+  /**
+   * LB7 requires only ordered disjoint runs. Exercise that stronger precondition separately from
+   * writer fixtures. The routing bits intentionally point at the opposite run even for stored keys.
+   * In particular, equality at a child minimum still has to distinguish lower from upper bound.
+   */
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void boundsRequireOnlyOrderedDisjointChildren(final boolean firstKeyMemo) {
+    final List<byte[]> ordered = new ArrayList<>();
+    final PageReference[] children = new PageReference[8];
+    for (int i = 0; i < children.length; i++) {
+      final PageReference[] group = new PageReference[4];
+      for (int j = 0; j < group.length; j++) {
+        final int first = (i << 5) | (j << 3) | (7 - i);
+        final byte[] minimum = key(first);
+        final byte[] extension = key(first, 0);
+        ordered.add(minimum);
+        ordered.add(extension);
+        group[j] = ref(leaf(minimum, extension));
+      }
+      children[i] =
+          ref(HOTIndirectPage.createSpanNode(nextPageKey++, 1, 0, bitMask(3, 4), new int[] {0, 1, 2, 3}, group, 1));
+    }
+    final PageReference root = ref(HOTIndirectPage.createSpanNode(nextPageKey++, 1, 0, bitMask(5, 6, 7),
+        new int[] {0, 1, 2, 3, 4, 5, 6, 7}, children, 2));
+    final Trie trie = new Trie(root, ordered);
+    try (var reader = reader(firstKeyMemo)) {
+      for (final byte[] stored : ordered) {
+        assertTrue(reader.navigateToLeaf(root, stored).findEntry(stored) < 0);
+        assertSeekMatchesOracle(reader, trie, stored);
+        assertRange(reader, trie, stored, null);
+      }
+    }
+  }
+
+  @Test
+  void aWriterSkipsAlreadyComparedChildrenDuringTheFloorDescent() {
+    final HOTLeafPage first = leaf(0x60, 0x61);
+    final HOTLeafPage second = spy(leaf(0x72, 0x73));
+    final HOTLeafPage right = leaf(0x78);
+    final HOTIndirectPage inner = HOTIndirectPage.createBiNode(nextPageKey++, 1, 6, ref(first), ref(second), 1);
+    final Trie trie =
+        trie(HOTIndirectPage.createBiNode(nextPageKey++, 1, 4, ref(inner), ref(right), 2), first, second, right);
+    final byte[] probe = key(0x68);
+    try (var reader = reader(false)) {
+      assertSame(second, reader.lowerBound(trie.root, probe).leaf);
+      verify(second).compareKeyWithBound(0, probe, 1);
+    }
+  }
+
+  @Test
+  void aCachedMinimumCannotSubstituteForAnUnresolvableFloorPage() {
+    for (final Page page : new Page[] {null, mock(Page.class)}) {
+      final PageReference missing = new PageReference();
+      missing.setPage(page);
+      final HOTIndirectPage node = HOTIndirectPage.createBiNode(nextPageKey++, 1, 4, missing, ref(leaf(0x78)), 1);
+      node.cacheChildFirstKey(0, key(0x61));
+      try (var reader = reader(true)) {
+        assertCorruption(() -> reader.lowerBound(ref(node), key(0x68)));
+      }
+    }
+  }
+
+  /**
+   * A page on the floor descent that reports no children is structural corruption, as on every other
+   * descent of this reader: the memoized minimum carries the seek past the sibling comparison, and
+   * the descent has to refuse that page instead of indexing into it (§4.3.1 error case).
+   */
+  @Test
+  void anEmptyIndirectPageOnTheFloorDescentIsCorruption() {
+    final HOTIndirectPage floorNode =
+        spy(HOTIndirectPage.createBiNode(nextPageKey++, 1, 6, ref(leaf(0x61)), ref(leaf(0x66)), 1));
+    when(floorNode.getNumChildren()).thenReturn(0);
+    final HOTIndirectPage root = HOTIndirectPage.createBiNode(nextPageKey++, 1, 4, ref(floorNode), ref(leaf(0x78)), 2);
+    root.cacheChildFirstKey(0, key(0x61));
+    try (var reader = reader(true)) {
+      // 68 is routed to the right leaf and sorts below it, so its bound lies in the floor subtree.
+      assertCorruption(() -> reader.lowerBound(ref(root), key(0x68)));
+      assertCorruption(() -> reader.upperBound(ref(root), key(0x68)));
+    }
+  }
+
+  @Test
+  void aColdSeekLoadsEachRequiredLeafOnlyOnce() {
+    final PageReference left = new PageReference().setKey(101);
+    final PageReference right = new PageReference().setKey(102);
+    final PageReference root = ref(HOTIndirectPage.createBiNode(nextPageKey++, 1, 4, left, right, 1));
+    final StorageEngineReader storage = mock(StorageEngineReader.class);
+    final HOTLeafPage answer = leaf(0x61, 0x76);
+    when(storage.loadHOTPage(left)).thenReturn(answer);
+    when(storage.loadHOTPage(right)).thenReturn(leaf(0x78));
+    try (var reader = new HOTTrieReader(storage)) {
+      final var lower = reader.lowerBound(root, key(0x68));
+      assertSame(answer, lower.leaf);
+      assertEquals(1, lower.indexInLeaf);
+      assertSame(answer, reader.upperBound(root, key(0x68)).leaf);
+      verify(storage).loadHOTPage(left);
+      verify(storage).loadHOTPage(right);
+    }
+  }
+
+  @Test
+  void aWarmGapSkipsItsSpentNeighbourButStillFindsTheMaximumOnEquality() {
+    final HOTLeafPage left = spy(leaf(0x61, 0x68));
+    final HOTLeafPage right = leaf(0x78);
+    final HOTIndirectPage node = HOTIndirectPage.createBiNode(nextPageKey++, 1, 4, ref(left), ref(right), 1);
+    final PageReference root = ref(node);
+    final byte[] probe = key(0x69);
+    try (var reader = reader(true)) {
+      assertSame(right, reader.lowerBound(root, probe).leaf);
+      assertSame(right, reader.upperBound(root, probe).leaf);
+      assertSame(right, reader.currentLeafPage());
+      assertNull(reader.advanceToNextLeaf());
+      verify(left).findEntry(probe, 1);
+      final var lower = reader.lowerBound(root, buffer(0xff, 0x68), 1);
+      assertSame(left, lower.leaf);
+      assertEquals(1, lower.indexInLeaf);
+      assertSame(right, reader.advanceToNextLeaf());
+      assertSame(right, reader.upperBound(root, key(0x68)).leaf);
+      final HOTLeafPage replacement = leaf(0x61, 0x71);
+      node.setChildReference(0, ref(replacement));
+      assertSame(replacement, reader.lowerBound(root, probe).leaf);
+    }
+  }
+
+  @Test
+  void aWarmGapKeepsTheValidatedLeafEvenIfItsReferenceIsCleared() {
+    final HOTLeafPage right = spy(leaf(0x78));
+    final PageReference rightRef = ref(right).setKey(102);
+    final PageReference root = ref(HOTIndirectPage.createBiNode(nextPageKey++, 1, 4, ref(leaf(0x61)), rightRef, 1));
+    final StorageEngineReader storage = mock(StorageEngineReader.class);
+    when(storage.loadHOTPage(rightRef)).thenReturn(leaf(0x78));
+    try (var reader = new HOTTrieReader(storage)) {
+      final byte[] probe = key(0x68);
+      assertSame(right, reader.lowerBound(root, probe).leaf);
+      // Removing the swizzle leaves the stamp valid. Resolving the same reference again
+      // would load a second copy even though the routed leaf already holds the answer.
+      doAnswer(invocation -> {
+        final Object result = invocation.callRealMethod();
+        assertTrue(rightRef.clearPageIfSame(right));
+        return result;
+      }).when(right).findEntry(probe, 1);
+      assertSame(right, reader.upperBound(root, probe).leaf);
+      assertNull(rightRef.getPage());
+      assertTrue(reader.validateCurrentLeaf());
+    }
+  }
+
+  @Test
+  void aWriterCannotUseASnapshotsOldMaximum() {
+    final HOTLeafPage left = leaf(0x61);
+    final HOTLeafPage right = leaf(0x78);
+    final PageReference root = ref(HOTIndirectPage.createBiNode(nextPageKey++, 1, 4, ref(left), ref(right), 1));
+    try (var snapshot = reader(true)) {
+      assertSame(right, snapshot.lowerBound(root, key(0x68)).leaf);
+    }
+    try (var writer = reader(false)) {
+      assertTrue(left.put(key(0x71), VALUE));
+      assertSame(left, writer.lowerBound(root, key(0x68)).leaf);
+    }
+  }
+
+  @Test
+  void aSpentLeafInsideTheFloorSubtreeDoesNotProveTheWholeSubtreeSpent() {
+    final HOTLeafPage first = leaf(0x61);
+    final HOTLeafPage second = leaf(0x73);
+    final HOTLeafPage right = leaf(0x78);
+    final HOTIndirectPage inner = HOTIndirectPage.createBiNode(nextPageKey++, 1, 6, ref(first), ref(second), 1);
+    final PageReference root = ref(HOTIndirectPage.createBiNode(nextPageKey++, 1, 4, ref(inner), ref(right), 2));
+    try (var reader = reader(true)) {
+      assertSame(second, reader.lowerBound(root, key(0x68)).leaf);
+      assertSame(second, reader.upperBound(root, key(0x69)).leaf);
+      assertSame(right, reader.advanceToNextLeaf());
+    }
+  }
+
+  @Test
+  void aWarmProbeAboveTheLastSubtreeSkipsItsEntireRightEdge() {
+    final HOTLeafPage left = leaf(0x61);
+    final HOTLeafPage last = leaf(0x6A);
+    final HOTIndirectPage right = spy(HOTIndirectPage.createBiNode(nextPageKey++, 1, 6, ref(leaf(0x68)), ref(last), 1));
+    final PageReference root = ref(HOTIndirectPage.createBiNode(nextPageKey++, 1, 4, ref(left), ref(right), 2));
+    try (var reader = reader(true)) {
+      final byte[] probe = key(0x70);
+      assertSame(left, reader.navigateToLeaf(root, probe));
+      assertNull(reader.lowerBound(root, probe).leaf);
+      clearInvocations(right);
+      assertNull(reader.upperBound(root, probe).leaf);
+      verifyNoInteractions(right);
+      assertSame(last, reader.lowerBound(root, key(0x69)).leaf);
+    }
+  }
+
+  @Test
+  void aWriterSeekSeesTheNewSiblingMinimum() {
+    final HOTLeafPage left = leaf(0x76);
+    final HOTLeafPage right = leaf(0x78);
+    final HOTIndirectPage node = HOTIndirectPage.createBiNode(nextPageKey++, 1, 4, ref(left), ref(right), 1);
+    final PageReference root = ref(node);
+    try (var reader = reader(false)) {
+      assertEquals(0, reader.lowerBound(root, key(0x68)).indexInLeaf);
+      assertTrue(left.put(key(0x61), VALUE));
+      final var lower = reader.lowerBound(root, key(0x68));
+      assertSame(left, lower.leaf);
+      assertEquals(1, lower.indexInLeaf);
+      assertNull(node.cachedChildFirstKey(0));
+    }
+  }
+
+  @Test
+  void anEmptyChildIsCorruptionOnEitherRoute() {
+    final HOTLeafPage empty = new HOTLeafPage(90_001L, 7, IndexType.CAS);
+    leaves.add(empty);
+    final PageReference root = ref(HOTIndirectPage.createBiNode(nextPageKey++, 1, 4, ref(empty), ref(leaf(0x78)), 1));
+    try (var reader = reader(true)) {
+      // 61 is routed into the empty leaf itself; 68 is routed right and compares it as the sibling
+      // minimum that decides its bound. Both name the refused page (§4.3.1 error case).
+      assertCorruption(() -> reader.lowerBound(root, key(0x61)), "page key 90001, revision 7");
+      assertCorruption(() -> reader.upperBound(root, key(0x68)), "page key 90001, revision 7");
+    }
+  }
+
+  /** Bit 4 routes 70 left, but the right leaf spans both values of bit 3. */
+  @ParameterizedTest(name = "firstKeyMemo={0}")
+  @ValueSource(booleans = {true, false})
+  void seekAboveTheRoutedLeafLandsInsideTheNextLeaf(final boolean firstKeyMemo) {
+    final HOTLeafPage left = leaf(0x60, 0x61);
+    final HOTLeafPage right = leaf(0x68, 0x78);
+    final Trie trie = trie(HOTIndirectPage.createBiNode(nextPageKey++, 1, 4, ref(left), ref(right), 1), left, right);
+    try (HOTTrieReader reader = reader(firstKeyMemo)) {
+      assertSame(left, reader.navigateToLeaf(trie.root, key(0x70)));
+      assertSeek(reader, trie, key(0x70), key(0x78), key(0x78));
+      assertKeys(List.of(key(0x78)), scan(reader, trie.root, key(0x70), key(0x78)), "range(70, 78)");
+      assertEveryProbeMatchesTheOracle(reader, trie);
+    }
+  }
+
+  /**
+   * A root node on the bits {2, 4} over the leaf X {40, 41}, an inner node on the bits {3, 6} with
+   * the leaves A {60, 61}, B {62, 63} and C {70, 71}, and the leaf R {78, 79}. The tree is well
+   * formed, and it is the shape incremental inserts into multi-entry leaves build: the root tells the
+   * inner node and R apart by bit 4 although the inner node's keys differ at the more significant bit
+   * 3. A probe routed to R that differs from it at bit 3 has its bound inside the inner node, past
+   * the inner node's first key, so the first key and the mismatch bit cannot place it.
+   */
+  @ParameterizedTest(name = "firstKeyMemo={0}")
+  @ValueSource(booleans = {true, false})
+  void aBoundInsideTheSiblingNodeIsFoundByKeyOrder(final boolean firstKeyMemo) {
+    final HOTLeafPage x = leaf(0x40, 0x41);
+    final HOTLeafPage a = leaf(0x60, 0x61);
+    final HOTLeafPage b = leaf(0x62, 0x63);
+    final HOTLeafPage c = leaf(0x70, 0x71);
+    final HOTLeafPage r = leaf(0x78, 0x79);
+    final HOTIndirectPage inner = HOTIndirectPage.createSpanNode(nextPageKey++, 1, 0, bitMask(3, 6),
+        new int[] {0, 1, 2}, new PageReference[] {ref(a), ref(b), ref(c)}, 1);
+    final Trie trie = trie(HOTIndirectPage.createSpanNode(nextPageKey++, 1, 0, bitMask(2, 4), new int[] {0, 2, 3},
+        new PageReference[] {ref(x), ref(inner), ref(r)}, 2), x, a, b, c, r);
+
+    try (HOTTrieReader reader = reader(firstKeyMemo)) {
+      // 68 = 0110 1000 has the bits 2 and 4 set, is routed to R and sorts below it; 70 and 71 are
+      // >= 68 and lie in the last leaf of the inner node, whose first key 60 is below 68.
+      assertSame(r, reader.navigateToLeaf(trie.root, key(0x68)));
+      final HOTTrieReader.LowerBoundResult lower = reader.lowerBound(trie.root, key(0x68));
+      assertSame(c, lower.leaf);
+      assertEquals(0, lower.indexInLeaf);
+      // LB5: from C the scan continues with R.
+      assertSame(r, reader.advanceToNextLeaf());
+      assertNull(reader.advanceToNextLeaf());
+      assertSeek(reader, trie, key(0x68), key(0x70), key(0x70));
 
       assertEveryProbeMatchesTheOracle(reader, trie);
     }
@@ -279,7 +581,7 @@ final class HOTTrieReaderBoundContractTest {
 
   /**
    * A search key the routed leaf's first key merely extends is ordered before it by length, and the
-   * bound is that first key: with a zero continuation there is no mismatch bit to walk with.
+   * bound is that first key: no stored key sorts between the two.
    */
   @Test
   void aSearchKeyTheFirstKeyExtendsStaysAtThatKey() {
@@ -334,7 +636,7 @@ final class HOTTrieReaderBoundContractTest {
       assertSeek(reader, trie, key(0x10, 0x00, 0x00), key(0x50), key(0x50));
       assertSeek(reader, trie, key(0x50, 0x00), null, null);
       assertSeek(reader, trie, key(0x50, 0x00, 0x00, 0x00), null, null);
-      // A continuation with a set bit has a mismatch bit and takes the walk.
+      // A continuation with a set bit sorts above the leaf's only key: the next leaf's is the bound.
       assertSeek(reader, trie, key(0x10, 0x00, 0x01), key(0x50), key(0x50));
       assertSeek(reader, trie, key(0x10, 0x01), key(0x50), key(0x50));
       assertSeek(reader, trie, key(0x50, 0x00, 0x01), null, null);
@@ -423,16 +725,26 @@ final class HOTTrieReaderBoundContractTest {
     assertTrue(failure.getMessage().contains("HOT structural corruption"), failure.getMessage());
   }
 
+  /** The diagnostic must also name the refused page, so the operator can find it. */
+  private static void assertCorruption(final Executable seek, final String detail) {
+    final IllegalStateException failure = assertThrows(IllegalStateException.class, seek);
+    assertTrue(failure.getMessage().contains("HOT structural corruption"), failure.getMessage());
+    assertTrue(failure.getMessage().contains(detail), failure.getMessage());
+  }
+
   // ======================================================================
   // Torn reads: the routed leaf is reclaimed under the seek.
   // ======================================================================
 
-  /** Which of the seek's two read batches of the routed leaf is disturbed, and how. */
+  /**
+   * Which of the seek's two validated read batches is disturbed, and how: the routed leaf's insertion
+   * point, or the insertion point in the leaf an end position is resolved in.
+   */
   enum Disturbance {
     FIRST_BATCH_RECLAIMED(true, true, false), FIRST_BATCH_FAILS_WHILE_RECLAIMED(true, true,
         true), FIRST_BATCH_FAILS_ON_STABLE_BYTES(true, false, true), SECOND_BATCH_RECLAIMED(false, true,
             false), SECOND_BATCH_FAILS_WHILE_RECLAIMED(false, true,
-                true), SECOND_BATCH_FAILS_ON_STABLE_BYTES(false, false, true);
+                true), SECOND_BATCH_FAILS_ON_STABLE_BYTES(false, false, true), MAXIMUM_RECLAIMED(false, true, false);
 
     private final boolean firstBatch;
     private final boolean reclaims;
@@ -447,9 +759,10 @@ final class HOTTrieReaderBoundContractTest {
 
   /**
    * The reader reads unpinned leaves and validates their stamp before a decision escapes. A leaf
-   * reclaimed under either read batch of the seek, the insertion point or the mismatch bit, makes the
-   * seek start over on guarded copies and still return the bound. A read that fails on stable bytes
-   * is corruption and is reported, never retried.
+   * reclaimed under either read batch of the seek, the routed leaf's insertion point or the insertion
+   * point in the leaf that precedes it in key order, makes the seek start over on guarded copies and
+   * still return the bound. A read that fails on stable bytes is corruption and is reported, never
+   * retried.
    */
   @ParameterizedTest(name = "{0}")
   @EnumSource(Disturbance.class)
@@ -467,22 +780,44 @@ final class HOTTrieReaderBoundContractTest {
 
         final StorageEngineReader storage = mock(StorageEngineReader.class);
         when(storage.loadHOTPageAndGuard(root)).thenReturn(rootPage);
-        when(storage.loadHOTPage(leftRef)).thenAnswer(_ -> leafCopy(arena, copies, 0x18, 0x19));
-        when(storage.loadHOTPageAndGuard(leftRef)).thenAnswer(_ -> guarded(leafCopy(arena, copies, 0x18, 0x19)));
-        when(storage.loadHOTPage(rightRef)).thenAnswer(
-            _ -> disturbed(leafCopy(arena, copies, 0x1A, 0x1B), disturbance, armed, readFailure));
-        when(storage.loadHOTPageAndGuard(rightRef)).thenAnswer(
-            _ -> guarded(disturbed(leafCopy(arena, copies, 0x1A, 0x1B), disturbance, armed, readFailure)));
+        // First batch: 12 is routed to the right leaf {1A, 1B} and sorts below every stored key.
+        // Second batch: 1A is routed to the right leaf {1E, 1F} and sorts below it, while the left
+        // leaf starts below 1A, so the seek reads the left leaf's insertion point before it answers.
+        final int[] right = disturbance.firstBatch
+            ? new int[] {0x1A, 0x1B}
+            : new int[] {0x1E, 0x1F};
+        final int probe = disturbance.firstBatch
+            ? 0x12
+            : 0x1A;
+        final int bound = disturbance.firstBatch
+            ? 0x18
+            : 0x1E;
+        when(storage.loadHOTPage(leftRef)).thenAnswer(_ -> disturbance.firstBatch
+            ? leafCopy(arena, copies, 0x18, 0x19)
+            : disturbed(leafCopy(arena, copies, 0x18, 0x19), disturbance, armed, readFailure));
+        when(storage.loadHOTPageAndGuard(leftRef)).thenAnswer(_ -> guarded(disturbance.firstBatch
+            ? leafCopy(arena, copies, 0x18, 0x19)
+            : disturbed(leafCopy(arena, copies, 0x18, 0x19), disturbance, armed, readFailure)));
+        when(storage.loadHOTPage(rightRef)).thenAnswer(_ -> disturbance.firstBatch
+            ? disturbed(leafCopy(arena, copies, right), disturbance, armed, readFailure)
+            : leafCopy(arena, copies, right));
+        when(storage.loadHOTPageAndGuard(rightRef)).thenAnswer(_ -> guarded(disturbance.firstBatch
+            ? disturbed(leafCopy(arena, copies, right), disturbance, armed, readFailure)
+            : leafCopy(arena, copies, right)));
 
         try (HOTTrieReader reader = new HOTTrieReader(storage)) {
-          // 12 is routed to the right leaf and sorts below it, so the seek runs both read batches.
           if (disturbance.reclaims) {
-            final HOTTrieReader.LowerBoundResult lower = reader.lowerBound(root, key(0x12));
+            final HOTTrieReader.LowerBoundResult lower = reader.lowerBound(root, key(probe));
             assertNotNull(lower.leaf, "the retried seek must still find the bound");
-            assertKey(key(0x18), lower.leaf.getKey(lower.indexInLeaf), "lowerBound(12) after a reclaimed leaf");
+            assertKey(key(bound), lower.leaf.getKey(lower.indexInLeaf), "lowerBound after a reclaimed leaf");
             assertEquals(1, lower.leaf.getGuardCount(), "after a torn read the reader guards the leaf it returns");
+            if (disturbance == Disturbance.MAXIMUM_RECLAIMED) {
+              // The torn copy said 17. Reusing it for the gap seek would skip the guarded retry
+              // of the left subtree, leaving the snapshot with the wrong maximum.
+              assertKey(key(0x19), rootPage.cachedChildLastKey(0), "only the validated maximum may be published");
+            }
           } else {
-            final byte[] searchKey = key(0x12);
+            final byte[] searchKey = key(probe);
             assertSame(readFailure,
                 assertThrows(IllegalStateException.class, () -> reader.lowerBound(root, searchKey)));
           }
@@ -518,8 +853,10 @@ final class HOTTrieReaderBoundContractTest {
   }
 
   /**
-   * Disturb the last read of one batch, once: the entry count closes the first batch, the mismatch
-   * bit the second. Reclaiming closes the copy, which is what moves its stamp.
+   * Disturb one read batch, once: the entry count closes the routed leaf's batch, and the entry
+   * search is the batch of the leaf an end position is resolved in (the leaf is attached to the
+   * routed leaf for the first batch and to its left sibling for the second). Reclaiming closes the
+   * copy, which is what moves its stamp.
    */
   private static HOTLeafPage disturbed(final HOTLeafPage leaf, final Disturbance disturbance, final boolean[] armed,
       final IllegalStateException readFailure) {
@@ -535,12 +872,16 @@ final class HOTTrieReaderBoundContractTest {
       if (disturbance.fails) {
         throw readFailure;
       }
-      return result;
+      return disturbance == Disturbance.MAXIMUM_RECLAIMED
+          ? key(0x17)
+          : result;
     };
-    if (disturbance.firstBatch) {
+    if (disturbance == Disturbance.MAXIMUM_RECLAIMED) {
+      doAnswer(answer).when(leaf).getLastKey();
+    } else if (disturbance.firstBatch) {
       doAnswer(answer).when(leaf).getEntryCount();
     } else {
-      doAnswer(answer).when(leaf).msdbWith(anyInt(), any(byte[].class), anyInt());
+      doAnswer(answer).when(leaf).findEntry(any(byte[].class), anyInt());
     }
     return leaf;
   }

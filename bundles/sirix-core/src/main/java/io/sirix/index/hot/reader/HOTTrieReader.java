@@ -30,7 +30,6 @@ package io.sirix.index.hot.reader;
 
 import io.sirix.api.StorageEngineReader;
 import io.sirix.index.hot.cache.HOTMiniPageCache.ReadScope;
-import io.sirix.index.hot.DiscriminativeBitComputer;
 import io.sirix.index.hot.page.HOTIndirectPage;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.index.hot.page.HOTLeafEntry;
@@ -95,6 +94,21 @@ public final class HOTTrieReader implements AutoCloseable {
    * </p>
    */
   private static final int MAX_TREE_HEIGHT = 64;
+
+  /**
+   * {@link #firstDifferingBit} for a search key that is the routed leaf's minimum followed only by
+   * zero bytes: it differs at no bit, so every subtree it was routed into decided its place (§4.4.2).
+   * Above every real bit index, so it qualifies at every level the walk leaves.
+   */
+  private static final int NO_DIFFERING_BIT = Integer.MAX_VALUE;
+
+  /**
+   * The read-ahead answer of a walk that has no bit at which the search key leaves a routed leaf's
+   * minimum, because the key sorts below that leaf rather than above it: a step out of a subtree such
+   * a walk only checked re-positions rather than walking on, so it schedules no sibling window
+   * (§4.4.2). Below every real bit index, so no level it leaves qualifies.
+   */
+  private static final int NO_READ_AHEAD = Integer.MIN_VALUE;
 
   /**
    * Cursor sibling-prefetch window. Tunable via {@code -Dsirix.hot.prefetch.window=N}. Default 16
@@ -206,8 +220,6 @@ public final class HOTTrieReader implements AutoCloseable {
     private final PageReference[] references = new PageReference[MAX_TREE_HEIGHT];
     private final HOTIndirectPage[] nodes = new HOTIndirectPage[MAX_TREE_HEIGHT];
     private final int[] childIndices = new int[MAX_TREE_HEIGHT];
-    /** Binna lower/upper-bound backtracking needs the MSB captured during routed descent. */
-    private final short[] mostSignificantBits = new short[MAX_TREE_HEIGHT];
     /** Exclusive sibling-hint watermark, preventing repeated prefetch of a visited window. */
     private final int[] prefetchedUntil = new int[MAX_TREE_HEIGHT];
   }
@@ -267,9 +279,9 @@ public final class HOTTrieReader implements AutoCloseable {
    */
   public HOTTrieReader(StorageEngineReader storageEngineReader) {
     this.storageEngineReader = Objects.requireNonNull(storageEngineReader);
-    // Child-first-key memoization is sound ONLY on a read-only snapshot: everything below a
+    // Child key memoization is sound ONLY on a read-only snapshot: everything below a
     // committed PageReference is immutable (swizzle/evict cycles reload identical content), so
-    // a subtree's first key is a constant of the parent page object. A WRITE transaction can
+    // subtree extrema are constant for the life of the parent. A WRITE transaction can
     // re-point a child reference's page without touching the parent node, which no
     // parent-local invalidation can observe — so writer-backed readers never touch the cache.
     //
@@ -302,7 +314,7 @@ public final class HOTTrieReader implements AutoCloseable {
     return spanScratch;
   }
 
-  /** See the constructor — memoized first-key probes are restricted to read-only snapshots. */
+  /** See the constructor — memoized extrema are restricted to read-only snapshots. */
   private final boolean firstKeyCacheEnabled;
 
   /**
@@ -439,35 +451,23 @@ public final class HOTTrieReader implements AutoCloseable {
    * </p>
    *
    * <p>
-   * Algorithm (5 phases, adapted for multi-entry leaves):
+   * Algorithm (adapted for multi-entry leaves):
    * </p>
    * <ol>
    * <li><b>PEXT-routed descent with stack.</b> Use the existing
    * {@link #navigateToLeaf(PageReference, byte[])} machinery — captures
-   * {@code (parentNode, childIdx, mostSignificantBitIndex)} at every level. Lands at a candidate leaf
-   * chosen by partial-key match, which may not be the lex-correct leaf when {@code searchKey} doesn't
-   * exist.</li>
-   * <li><b>Position in the candidate leaf, then mismatch-bit detection.</b> An absent
-   * {@code searchKey} whose insertion point lies strictly inside the candidate leaf has its bound at
-   * that position. Otherwise it sorts below or above the whole leaf, which the leaf alone cannot
-   * place: compute the first absolute bit position where {@code searchKey} differs from the leaf's
-   * first key (every entry of the leaf shares the partial-key prefix above the disc bit, hence the
-   * mismatch info). A first key that merely extends {@code searchKey}, and a {@code searchKey} that
-   * is the first key followed only by zero bytes, are answered directly without requiring such a
-   * bit.</li>
-   * <li><b>Walk stack up to branching depth.</b> Pop levels while the disc bit lies below the level's
-   * most-significant disc bit — bits above the disc bit already matched perfectly, so those levels
-   * routed correctly; bits at or above the disc bit determine where {@code searchKey} actually
-   * branches.</li>
-   * <li><b>Compute affected subtree at branching depth.</b> Find the contiguous run of siblings
-   * sharing the matched entry's bit-prefix above the disc bit. HOT children are stored lex-sorted by
-   * first-key, so disc-bit-prefix groups are contiguous in child-index order. Walk outward from the
-   * matched index using {@link DiscriminativeBitComputer#computeDifferingBit} on first-keys, on the
-   * one side that decides the bound.</li>
-   * <li><b>Position at next entry.</b> If the searchKey's bit at the disc position is 1 (it sorts
-   * above the candidate leaf), lower-bound is one past the affected subtree; if 0 (it sorts below),
-   * it is the first index of the affected subtree. Descend leftmost from there. If the next index
-   * falls past the branching node's last child, bubble up via {@link #advanceToNextLeaf()}.</li>
+   * {@code (parentNode, childIdx)} at every level. Lands at a candidate leaf chosen by partial-key
+   * match, which may not be the lex-correct leaf when {@code searchKey} doesn't exist.</li>
+   * <li><b>Position in the candidate leaf.</b> An exact hit, or an absent {@code searchKey} whose
+   * insertion point lies strictly inside the candidate leaf, is decided by that leaf: a leaf holds a
+   * contiguous run of the sorted key set (I12).</li>
+   * <li><b>End positions are decided by key order, not by bits.</b> A {@code searchKey} that sorts
+   * below or above the whole candidate leaf is placed by comparing it with the first keys of sibling
+   * subtrees, which are ascending with disjoint ranges (I8, I12): walk towards the key, find the last
+   * subtree whose first key is {@code <= searchKey}, and take the bound inside it or right after it.
+   * Bits cannot place such a key: a multi-entry leaf can hold keys on both sides of the bit at which
+   * the search key differs from the routed leaf, so a subtree's first key says nothing about where
+   * its other keys lie (specification §4.3.2).</li>
    * </ol>
    *
    * @param rootRef root of the HOT subtree
@@ -486,9 +486,8 @@ public final class HOTTrieReader implements AutoCloseable {
    *
    * <p>
    * This overload is the canonical seek for reusable serialization buffers. Tail bytes outside the
-   * valid prefix never participate in PEXT routing, leaf insertion-point lookup, mismatch-bit
-   * detection, or the final branch decision, so callers do not need to allocate an exactly-sized
-   * array before every seek.
+   * valid prefix never participate in PEXT routing, leaf insertion-point lookup, or sibling
+   * comparisons, so callers do not need to allocate an exactly-sized array before every seek.
    * </p>
    *
    * @param rootRef root of the HOT subtree
@@ -564,6 +563,15 @@ public final class HOTTrieReader implements AutoCloseable {
   }
 
   /**
+   * Names the page a refused leaf was loaded from, for a structural-corruption diagnostic. Both
+   * values are the leaf object's own immutable identity, so they cannot be torn; the emptiness they
+   * report on is the stamp-validated read.
+   */
+  private static String leafIdentity(final HOTLeafPage leaf) {
+    return ": page key " + leaf.getPageKey() + ", revision " + leaf.getRevision();
+  }
+
+  /**
    * A non-null HOT root denotes a materialized trie, including the valid empty-root-leaf state.
    * Consequently, a missing page, child, or routing decision below that root is corruption rather
    * than key absence. Keep that distinction explicit so point lookups and ranges never turn a broken
@@ -573,8 +581,8 @@ public final class HOTTrieReader implements AutoCloseable {
     return new IllegalStateException("HOT structural corruption: " + detail);
   }
 
-  // Sonar S3776: the range-seek hot path kept as one compiled unit (JMH-measured).
-  // Splitting it changes what the compiler inlines on every lower/upper-bound seek.
+  // Sonar S3776: one batch of unpinned-leaf reads decides every arm below, and the single stamp
+  // validation that covers that batch cannot be split away from the decisions derived from it.
   @SuppressWarnings("java:S3776")
   private LowerBoundResult lowerOrUpperBound(final PageReference rootRef, final byte[] searchKey,
       final int searchKeyLen, final boolean isLowerBound) {
@@ -603,8 +611,9 @@ public final class HOTTrieReader implements AutoCloseable {
       if (isLowerBound) {
         return new LowerBoundResult(candidateLeaf, exact);
       }
-      // upper_bound: step past the exact match.
-      return advanceOneFrom(candidateLeaf, exact);
+      // upper_bound: step past the exact match, onto a leaf the seek has not seen — a step the
+      // cursor's read-ahead window belongs to, exactly as before the §4.3.1 repair.
+      return advanceOneFrom(candidateLeaf, exact, candidateEntryCount, true);
     }
 
     // Phase 2b: insertion point strictly inside the candidate. Sirix's HOT leaves are multi-entry
@@ -614,7 +623,9 @@ public final class HOTTrieReader implements AutoCloseable {
     // bound for lower_bound and, with no entry equal to {@code searchKey}, for upper_bound too.
     // Binna's reference (single-TID leaves) has no such case.
     if (candidateEntryCount == 0) {
-      // Shouldn't happen — empty leaves aren't part of a populated trie.
+      if (pathDepth != 0) {
+        throw structuralCorruption("route reaches an empty non-root leaf" + leafIdentity(candidateLeaf));
+      }
       return LowerBoundResult.EXHAUSTED;
     }
     final int insertionPoint = -(exact + 1);
@@ -635,11 +646,22 @@ public final class HOTTrieReader implements AutoCloseable {
           : LowerBoundResult.EXHAUSTED;
     }
 
-    final int discBit;
+    // Phase 3: decide the end position by key order. Children are ascending by first key and their
+    // ranges are disjoint (I8, I12), and that is all this relies on. Bits must not be asked: a
+    // multi-entry leaf can hold keys on both sides of the bit at which searchKey differs from the
+    // routed leaf, so a sibling whose first key lies on the far side of that bit can still hold
+    // the bound.
+    if (belowLeaf) {
+      return boundBelowRoutedLeaf(candidateLeaf, searchKey, searchKeyLen, isLowerBound);
+    }
+    // One more read of the same leaf, for the read-ahead decision only (§4.4.2): a step that
+    // continues a walk searchKey was already on hints, one that re-positions does not, and the bit
+    // at which searchKey leaves the routed leaf's minimum is what tells them apart. A torn read here
+    // could only misdirect advice, but it is validated like every other leaf read so a torn byte
+    // cannot surface as corruption.
+    final int differingBit;
     try {
-      // Allocation-free: the leaf compares its first slot's common-prefix + off-heap suffix in
-      // place and honors searchKeyLen, including zero padding beyond the logical end.
-      discBit = mismatchBitWithFirstKey(candidateLeaf, searchKey, searchKeyLen, belowLeaf);
+      differingBit = firstDifferingBit(candidateLeaf, searchKey, searchKeyLen);
     } catch (RuntimeException e) {
       if (validateCurrentLeaf()) {
         throw e;
@@ -649,186 +671,301 @@ public final class HOTTrieReader implements AutoCloseable {
     if (!validateCurrentLeaf()) {
       return LowerBoundResult.RETRY;
     }
-    if (discBit == NO_MISMATCH_BIT) {
-      // Nothing is stored between searchKey and the candidate's first key, so the bound is that key
-      // (searchKey sorts before it) or the entry after this leaf (searchKey sorts after it).
-      return belowLeaf
-          ? new LowerBoundResult(candidateLeaf, 0)
-          : firstEntryOfNextLeaf();
-    }
-
-    // Phase 3: walk stack up while discBit is BELOW the level's most-significant disc bit.
-    // (Smaller absoluteBitIndex = "more significant" = earlier in key.) The C++ reference
-    // condition is `significantBitIdx < mostSignificantBitIndexes[depth]`; we mirror it.
-    final TraversalPath path = traversalPath();
-    int branchingDepth = pathDepth - 1; // start at parent of the leaf
-    while (branchingDepth > 0 && discBit < path.mostSignificantBits[branchingDepth]) {
-      branchingDepth--;
-    }
-
-    // Phase 4: at the branching depth, find the end of the affected subtree that decides the bound.
-    // HOT writers sort children by first-key (lex), so the affected subtree (children that share
-    // matched's bit value at {@code discBit} AND all higher-significance disc bits) is a contiguous
-    // run in child-index order around the matched child. searchKey has a 0 at discBit exactly when
-    // it sorts below the candidate's first key, so belowLeaf carries the reference's searchKeyBit:
-    // below → the bound is the FIRST entry of the run, above → the entry AFTER the run. Only that
-    // side is resolved: every first-key probe can cost a leftmost descent, and the other side's
-    // extent changes nothing.
-    final HOTIndirectPage branchingNode = path.nodes[branchingDepth];
-    final int matchedIdx = path.childIndices[branchingDepth];
-    final int numChildren = branchingNode.getNumChildren();
-    final byte[] matchedFirstKey = getFirstKeyOfChild(branchingNode, matchedIdx);
-    int nextChildIdx;
-    if (belowLeaf) {
-      nextChildIdx = matchedIdx;
-      while (nextChildIdx > 0
-          && inAffectedSubtree(matchedFirstKey, getFirstKeyOfChild(branchingNode, nextChildIdx - 1), discBit)) {
-        nextChildIdx--;
-      }
-    } else {
-      nextChildIdx = matchedIdx + 1;
-      while (nextChildIdx < numChildren
-          && inAffectedSubtree(matchedFirstKey, getFirstKeyOfChild(branchingNode, nextChildIdx), discBit)) {
-        nextChildIdx++;
-      }
-    }
-
-    // Phase 5: position at the lower-bound child. For upper_bound on a non-exact match the answer
-    // is the same as lower_bound (the first key strictly greater than searchKey), because no leaf
-    // entry equals searchKey.
-    if (nextChildIdx >= numChildren) {
-      // Past the last child of the branching node — bubble up. That level is exhausted, so pop it
-      // and let the advanceToNextLeaf() machinery continue with the next sibling further up.
-      pathDepth = branchingDepth;
-      return firstEntryOfNextLeaf();
-    }
-
-    // Update path so subsequent advanceToNextLeaf() walks correctly: replace the branching
-    // child with nextChildIdx, then descend leftmost into it.
-    path.childIndices[branchingDepth] = nextChildIdx;
-    pathDepth = branchingDepth + 1;
-    final PageReference nextRef = branchingNode.getChildReference(nextChildIdx);
-    if (nextRef == null) {
-      throw structuralCorruption("lower-bound child " + nextChildIdx + " has no reference");
-    }
-    final HOTLeafPage targetLeaf = descendToLeftmostLeaf(nextRef);
-    return new LowerBoundResult(targetLeaf, 0);
+    return boundAfterPathPosition(searchKey, searchKeyLen, isLowerBound, differingBit);
   }
 
   /**
-   * {@link #mismatchBitWithFirstKey} result when no bit separates the search key from the first key.
-   */
-  private static final int NO_MISMATCH_BIT = -1;
-
-  /**
-   * The absolute bit at which {@code searchKey} first differs from {@code leaf}'s first key, or
-   * {@link #NO_MISMATCH_BIT} when the leaf decides the bound without the walk. Keys are compared as
-   * zero-padded bit strings, so a key and the same key followed by {@code 0x00} bytes have no
-   * differing bit although they are ordered by length; {@link HOTLeafPage#msdbWith} requires one.
+   * The absolute, MSB-first bit at which {@code searchKey} — absent, and sorting above every entry of
+   * the routed {@code leaf} — leaves that leaf's minimum, or {@link #NO_DIFFERING_BIT} when it is
+   * that minimum followed only by zero bytes and so has no differing bit at all.
    *
-   * <ul>
-   * <li>Below the leaf: a first key that merely extends {@code searchKey} is the smallest stored key
-   * with that prefix. A smaller one would be separated from it at a bit past {@code searchKey}'s end,
-   * where {@code searchKey} reads 0 and would have been routed to the smaller key's side.</li>
-   * <li>Above the leaf: {@code searchKey} equal to the first key followed only by zero bytes routes
-   * exactly as that key does, and every key between the two is such a zero continuation as well and
-   * shares their leaf. The bound is therefore the entry after this leaf.</li>
-   * </ul>
+   * <p>
+   * Only the logical bytes {@code searchKey[0..searchKeyLen)} count; a longer serialization buffer
+   * may carry a stale tail. No length needs a separate case: a {@code searchKey} shorter than the
+   * minimum compares above it (the prefix comparison is then against the minimum's own first bytes
+   * and reads nonzero), and one no longer than the minimum that matches it everywhere would be the
+   * minimum itself, which {@code findEntry} has already excluded on this arm — so
+   * {@link HOTLeafPage#msdbWith} always finds a differing bit wherever this returns one.
+   * </p>
    *
-   * @param belowLeaf whether {@code searchKey} sorts below every entry of {@code leaf}; otherwise it
-   *        sorts above every entry
+   * <p>
+   * Advisory only. The bound is selected by key order in every case (§4.3.1); this decides solely
+   * whether a step out of the routed subtree schedules the cursor's sibling read-ahead window
+   * (§4.4.2), as the pre-§4.3.1 trie did.
+   * </p>
    */
-  private static int mismatchBitWithFirstKey(final HOTLeafPage leaf, final byte[] searchKey, final int searchKeyLen,
-      final boolean belowLeaf) {
-    if (belowLeaf) {
-      if (leaf.compareKeyPrefix(0, searchKey, searchKeyLen) == 0) {
-        return NO_MISMATCH_BIT;
+  private static int firstDifferingBit(final HOTLeafPage leaf, final byte[] searchKey, final int searchKeyLen) {
+    final int firstKeyLen = leaf.getKeyLength(0);
+    if (leaf.compareKeyWithBound(0, searchKey, Math.min(firstKeyLen, searchKeyLen)) == 0) {
+      // searchKey starts with the minimum; scan the rest of its logical bytes for a set bit.
+      int tail = firstKeyLen;
+      while (tail < searchKeyLen && searchKey[tail] == 0) {
+        tail++;
       }
-    } else {
-      final int firstKeyLen = leaf.getKeyLength(0);
-      if (leaf.compareKeyWithBound(0, searchKey, Math.min(firstKeyLen, searchKeyLen)) == 0) {
-        // searchKey starts with the first key; scan the rest of its valid bytes for a set bit.
-        int tail = firstKeyLen;
-        while (tail < searchKeyLen && searchKey[tail] == 0) {
-          tail++;
-        }
-        if (tail == searchKeyLen) {
-          return NO_MISMATCH_BIT;
-        }
+      if (tail == searchKeyLen) {
+        return NO_DIFFERING_BIT;
       }
     }
     return leaf.msdbWith(0, searchKey, searchKeyLen);
   }
 
   /**
-   * Whether a sibling belongs to the affected subtree of the matched child for the mismatch bit
-   * {@code discBit} (Binna §4.2): its first key agrees with the matched child's first key on every
-   * bit up to and including {@code discBit}. A sibling that differs at or above {@code discBit} lies
-   * on the other side of a BiNode the search key's position is decided at or above.
+   * {@code searchKey} sorts below every entry of the routed leaf. Walk left, and up while a node's
+   * first key is still above it, to the last subtree whose first key is {@code <= searchKey}; the
+   * bound is inside that subtree or the first entry after it.
    */
-  private static boolean inAffectedSubtree(final byte[] matchedFirstKey, final byte[] siblingFirstKey,
-      final int discBit) {
-    final int diff = DiscriminativeBitComputer.computeDifferingBit(matchedFirstKey, siblingFirstKey);
-    // diff < 0 ⇒ identical first keys (never on a well-formed trie); treated as in-subtree.
-    return diff < 0 || diff > discBit;
+  private LowerBoundResult boundBelowRoutedLeaf(final HOTLeafPage candidate, final byte[] searchKey,
+      final int searchKeyLen, final boolean isLowerBound) {
+    final TraversalPath path = traversalPath();
+    for (int depth = pathDepth - 1; depth >= 0; depth--) {
+      final HOTIndirectPage node = path.nodes[depth];
+      final int routed = path.childIndices[depth];
+      if (routed == 0) {
+        continue; // the node starts with its routed child, which starts above searchKey
+      }
+      // No page has been visited since the validated route. If its immediate predecessor
+      // ends before the probe, the route already has the right stamp and continuation path.
+      if (depth == pathDepth - 1 && endsBefore(node, routed - 1, searchKey, searchKeyLen)) {
+        return new LowerBoundResult(candidate, 0);
+      }
+      final int floor;
+      if (compareFirstKeyOfChild(node, routed - 1, searchKey, searchKeyLen) <= 0) {
+        floor = routed - 1; // the usual case: the bound is next to the routed child
+      } else if (routed == 1 || compareFirstKeyOfChild(node, 0, searchKey, searchKeyLen) > 0) {
+        continue; // the whole node starts above searchKey
+      } else {
+        floor = lastChildStartingAtOrBelow(node, 0, routed - 2, searchKey, searchKeyLen);
+      }
+      // The child after the floor child starts above searchKey: it was probed, or it is the routed one.
+      path.childIndices[depth] = floor;
+      pathDepth = depth + 1;
+      return boundInFloorSubtree(searchKey, searchKeyLen, isLowerBound, true, NO_READ_AHEAD);
+    }
+    // Every subtree on the path starts above searchKey: the bound is the first stored key.
+    final PageReference first = path.nodes[0].getChildReference(0);
+    if (first == null) {
+      throw structuralCorruption("lower-bound child 0 has no reference");
+    }
+    path.childIndices[0] = 0;
+    pathDepth = 1;
+    return new LowerBoundResult(descendToLeftmostLeaf(first), 0);
+  }
+
+  /**
+   * Every key of the subtree at the top of the path stack sorts below {@code searchKey}. Take the
+   * next subtree in key order: when it starts above {@code searchKey} its first entry is the bound;
+   * otherwise the bound is in, or right after, the last sibling that starts at or below it.
+   *
+   * @param differingBit the bit at which {@code searchKey} leaves the routed leaf's minimum
+   *        ({@link #firstDifferingBit}), {@link #NO_DIFFERING_BIT} when there is none, or
+   *        {@link #NO_READ_AHEAD} for a walk that never left a leaf's minimum behind. One seek is one
+   *        walk and keeps one value, including where the ascent resumes after a spent subtree. It
+   *        decides, and decides only, whether taking the next subtree carries the cursor's sibling
+   *        window (§4.4.2); the bound itself is by key order in every case.
+   */
+  private LowerBoundResult boundAfterPathPosition(final byte[] searchKey, final int searchKeyLen,
+      final boolean isLowerBound, final int differingBit) {
+    final TraversalPath path = traversalPath();
+    // searchKey's place is decided inside a subtree whose root discriminates at or above the bit it
+    // differs at; a zero continuation has no differing bit and is decided inside every subtree it was
+    // routed into, including when nothing is popped at all.
+    boolean walkOn = differingBit == NO_DIFFERING_BIT;
+    while (pathDepth > 0) {
+      final int depth = pathDepth - 1;
+      final HOTIndirectPage node = path.nodes[depth];
+      final int lastChild = node.getNumChildren() - 1;
+      final int next = path.childIndices[depth] + 1;
+      if (next > lastChild || endsBefore(node, lastChild, searchKey, searchKeyLen)) {
+        // searchKey sorts above this whole node; continue with its right siblings. This level is
+        // spent, so if it decided searchKey's place the step out of it continues searchKey's walk.
+        walkOn |= differingBit >= node.getMostSignificantBitIndex();
+        pathDepth--;
+        continue;
+      }
+      if (compareFirstKeyOfChild(node, next, searchKey, searchKeyLen) > 0) {
+        final PageReference nextRef = node.getChildReference(next);
+        if (nextRef == null) {
+          throw structuralCorruption("lower-bound child " + next + " has no reference");
+        }
+        path.childIndices[depth] = next;
+        if (walkOn) {
+          // Continuing the walk searchKey was already on, so this step carries the cursor's window:
+          // the siblings after the one it descends into, exactly as advanceToNextLeaf hints them.
+          prefetchSiblingWindow(node, next + 1, lastChild + 1, depth);
+        }
+        return new LowerBoundResult(descendToLeftmostLeaf(nextRef), 0);
+      }
+      final int floor = lastChildStartingAtOrBelow(node, next, lastChild, searchKey, searchKeyLen);
+      path.childIndices[depth] = floor;
+      return boundInFloorSubtree(searchKey, searchKeyLen, isLowerBound, floor < lastChild, differingBit);
+    }
+    return LowerBoundResult.EXHAUSTED;
+  }
+
+  /** A strict comparison leaves equality to the ordinary lower/upper bound logic. */
+  private boolean endsBefore(final HOTIndirectPage node, final int child, final byte[] key, final int len) {
+    if (!firstKeyCacheEnabled) {
+      return false;
+    }
+    final byte @Nullable [] maximum = node.cachedChildLastKey(child);
+    return maximum != null && Arrays.compareUnsigned(maximum, 0, maximum.length, key, 0, len) < 0;
+  }
+
+  /**
+   * The subtree at the top of the path stack starts at or below {@code searchKey}. Descend along the
+   * last child whose first key is {@code <= searchKey} and take the bound from that leaf, or from the
+   * entry after it when {@code searchKey} sorts above the leaf.
+   *
+   * @param successorStartsAbove whether the leaf that follows this subtree in key order is known to
+   *        start above {@code searchKey}
+   * @param differingBit the walk's read-ahead answer, carried unchanged for the ascent this descent
+   *        may resume — see {@link #boundAfterPathPosition}. Read only there: with a known successor,
+   *        and so always on the below-leaf walk that passes {@link #NO_READ_AHEAD}, this descent ends
+   *        without resuming an ascent. The descent itself never hints.
+   */
+  private LowerBoundResult boundInFloorSubtree(final byte[] searchKey, final int searchKeyLen,
+      final boolean isLowerBound, boolean successorStartsAbove, final int differingBit) {
+    final TraversalPath path = traversalPath();
+    final int entryDepth = pathDepth;
+    while (true) {
+      final HOTIndirectPage parent = path.nodes[pathDepth - 1];
+      final int index = path.childIndices[pathDepth - 1];
+      if (endsBefore(parent, index, searchKey, searchKeyLen)) {
+        if (successorStartsAbove) {
+          return firstEntryOfNextLeaf(false);
+        }
+        pathDepth = entryDepth;
+        return boundAfterPathPosition(searchKey, searchKeyLen, isLowerBound, differingBit);
+      }
+      final PageReference ref = parent.getChildReference(index);
+      if (ref == null) {
+        throw structuralCorruption("lower-bound floor child has no reference");
+      }
+      final Page page = loadPage(ref);
+      if (page instanceof HOTLeafPage leaf) {
+        final int found;
+        final int entryCount;
+        final byte @Nullable [] maximum;
+        try {
+          found = leaf.findEntry(searchKey, searchKeyLen);
+          entryCount = leaf.getEntryCount();
+          maximum = firstKeyCacheEnabled && found == -(entryCount + 1)
+              ? leaf.getLastKey()
+              : null;
+        } catch (RuntimeException e) {
+          if (validateCurrentLeaf()) {
+            throw e;
+          }
+          return LowerBoundResult.RETRY;
+        }
+        if (!validateCurrentLeaf()) {
+          return LowerBoundResult.RETRY;
+        }
+        if (found >= 0) {
+          return isLowerBound
+              ? new LowerBoundResult(leaf, found)
+              : advanceOneFrom(leaf, found, entryCount, false);
+        }
+        final int insertionPoint = -(found + 1);
+        if (insertionPoint < entryCount) {
+          return new LowerBoundResult(leaf, insertionPoint);
+        }
+        if (maximum != null) {
+          // The validated last slot is also the maximum of each enclosing child subtree
+          // until a right sibling intervenes. Share one immutable copy along that edge.
+          for (int d = pathDepth - 1; d >= entryDepth - 1; d--) {
+            final HOTIndirectPage ancestor = path.nodes[d];
+            final int slot = path.childIndices[d];
+            ancestor.cacheChildLastKey(slot, maximum);
+            if (slot != ancestor.getNumChildren() - 1) {
+              break;
+            }
+          }
+        }
+        if (successorStartsAbove) {
+          // A later child on the path is known to exist. Stepping back out of the subtree this seek
+          // examined is positioning, not scanning: the siblings beyond the successor are hinted by
+          // the first step a cursor really takes, not by every seek that passes a spent subtree.
+          return firstEntryOfNextLeaf(false);
+        }
+        // searchKey sorts above the whole subtree this descent started in, and that subtree is the
+        // last child of its node: continue to the right of it by key order. That is the same walk
+        // resumed one level up, not a new one, so it carries the bit it started with: the level it
+        // resumes at is spent too, and discriminates no less significantly than anything below it.
+        pathDepth = entryDepth;
+        return boundAfterPathPosition(searchKey, searchKeyLen, isLowerBound, differingBit);
+      }
+      if (!(page instanceof HOTIndirectPage node)) {
+        throw structuralCorruption("lower-bound floor child resolves to " + (page == null
+            ? "no page"
+            : page.getClass().getName()));
+      }
+      // Usually searchKey sorts above the whole subtree, so try the last child first. Child 0 starts
+      // at or below searchKey: its first key is the node's.
+      final int numChildren = node.getNumChildren();
+      if (numChildren == 0) {
+        throw structuralCorruption("lower-bound floor descent reached an empty indirect page");
+      }
+      final int lastChild = numChildren - 1;
+      final int child;
+      if (lastChild == 0 || compareFirstKeyOfChild(node, lastChild, searchKey, searchKeyLen) <= 0) {
+        child = lastChild;
+      } else {
+        child = lastChildStartingAtOrBelow(node, 0, lastChild - 1, searchKey, searchKeyLen);
+        successorStartsAbove = true;
+      }
+      pushPath(ref, node, child);
+    }
+  }
+
+  /**
+   * The last child in {@code [low, high]} whose first key is {@code <= searchKey}; child {@code low}
+   * is known to be one. First keys ascend with the child index (I8), so a binary search finds it.
+   */
+  private int lastChildStartingAtOrBelow(final HOTIndirectPage node, int low, int high, final byte[] searchKey,
+      final int searchKeyLen) {
+    while (low < high) {
+      final int middle = (low + high + 1) >>> 1;
+      if (compareFirstKeyOfChild(node, middle, searchKey, searchKeyLen) <= 0) {
+        low = middle;
+      } else {
+        high = middle - 1;
+      }
+    }
+    return low;
   }
 
   /**
    * Entry 0 of the leaf after the path stack's current position, or exhaustion past the last leaf.
-   */
-  private LowerBoundResult firstEntryOfNextLeaf() {
-    final HOTLeafPage next = advanceToNextLeaf();
-    if (next == null) {
-      return LowerBoundResult.EXHAUSTED;
-    }
-    return new LowerBoundResult(next, 0);
-  }
-
-  /**
-   * Step one entry forward from {@code (leaf, idx)}, advancing across leaves via the path stack when
-   * the leaf is exhausted. Used for upper_bound stepping past an exact match.
-   */
-  private LowerBoundResult advanceOneFrom(HOTLeafPage leaf, int idx) {
-    // The entry count is a leaf-content read on an unpinned page; validate before the
-    // stay-or-advance decision escapes. leaf is the reader's current leaf on every call path.
-    final int count;
-    try {
-      count = leaf.getEntryCount();
-    } catch (RuntimeException e) {
-      if (validateCurrentLeaf()) {
-        throw e;
-      }
-      return LowerBoundResult.RETRY;
-    }
-    if (!validateCurrentLeaf()) {
-      return LowerBoundResult.RETRY;
-    }
-    if (idx + 1 < count) {
-      return new LowerBoundResult(leaf, idx + 1);
-    }
-    final HOTLeafPage next = advanceToNextLeaf();
-    if (next == null) {
-      return LowerBoundResult.EXHAUSTED;
-    }
-    return new LowerBoundResult(next, 0);
-  }
-
-  /**
-   * Resolve the lex-smallest key under {@code parent}'s child {@code childIdx}, descending leftmost
-   * when the child is itself an indirect page. Mirrors writer-side first-key resolution but reuses
-   * this reader's {@link #loadPage} to swizzle on cold pages.
    *
-   * <p>
-   * Cost: at most one full leftmost descent of the subtree per call. For typical fanout-32 HOT trees,
-   * the lower_bound walk-outward at the branching depth fires this O(run-length) times, with run
-   * length bounded by {@code numChildren ≤ 32}.
-   * </p>
+   * @param readAhead whether the step may schedule the cursor's sibling window — see
+   *        {@link #advanceToNextLeaf(boolean)}
    */
-  private byte[] getFirstKeyOfChild(HOTIndirectPage parent, int childIdx) {
+  private LowerBoundResult firstEntryOfNextLeaf(final boolean readAhead) {
+    final HOTLeafPage next = advanceToNextLeaf(readAhead);
+    return next == null
+        ? LowerBoundResult.EXHAUSTED
+        : new LowerBoundResult(next, 0);
+  }
+
+  /** Step past an exact match using the count from the same validated leaf read. */
+  private LowerBoundResult advanceOneFrom(final HOTLeafPage leaf, final int index, final int entryCount,
+      final boolean readAhead) {
+    return index + 1 < entryCount
+        ? new LowerBoundResult(leaf, index + 1)
+        : firstEntryOfNextLeaf(readAhead);
+  }
+
+  /**
+   * Compare the least key in a child subtree with the logical probe. Immutable snapshots memoize the
+   * key on first use. A writer can change the minimum, so compare its current slot in place.
+   */
+  private int compareFirstKeyOfChild(final HOTIndirectPage parent, final int childIdx, final byte[] searchKey,
+      final int searchKeyLen) {
     if (firstKeyCacheEnabled) {
       final byte[] cached = parent.cachedChildFirstKey(childIdx);
       if (cached != null) {
-        return cached;
+        return Arrays.compareUnsigned(cached, 0, cached.length, searchKey, 0, searchKeyLen);
       }
     }
     // The materialized first key is read off an unpinned leaf and — worse — memoized into the
@@ -849,13 +986,20 @@ public final class HOTTrieReader implements AutoCloseable {
           throw structuralCorruption("child " + childIdx + " references an unresolved page");
         }
         if (page instanceof HOTLeafPage leaf) {
-          final int entryCount;
           final byte @Nullable [] firstKey;
+          final int comparison;
           try {
-            entryCount = leaf.getEntryCount();
-            firstKey = entryCount == 0
-                ? null
-                : leaf.getFirstKey();
+            if (leaf.getEntryCount() == 0) {
+              throw structuralCorruption(
+                  "indirect child " + childIdx + " resolves to an empty leaf" + leafIdentity(leaf));
+            }
+            if (firstKeyCacheEnabled) {
+              firstKey = leaf.getFirstKey();
+              comparison = Arrays.compareUnsigned(firstKey, 0, firstKey.length, searchKey, 0, searchKeyLen);
+            } else {
+              firstKey = null;
+              comparison = leaf.compareKeyWithBound(0, searchKey, searchKeyLen);
+            }
           } catch (RuntimeException e) {
             if (validateCurrentLeaf()) {
               throw e;
@@ -865,13 +1009,10 @@ public final class HOTTrieReader implements AutoCloseable {
           if (!validateCurrentLeaf()) {
             break;
           }
-          if (entryCount == 0 || firstKey == null) {
-            throw structuralCorruption("indirect child " + childIdx + " resolves to an empty leaf");
-          }
-          if (firstKeyCacheEnabled) {
+          if (firstKey != null) {
             parent.cacheChildFirstKey(childIdx, firstKey);
           }
-          return firstKey;
+          return comparison;
         }
         if (!(page instanceof HOTIndirectPage indirect)) {
           throw structuralCorruption("child " + childIdx + " resolves to " + page.getClass().getName());
@@ -885,7 +1026,7 @@ public final class HOTTrieReader implements AutoCloseable {
         }
       }
     }
-    throw stampRetriesExhausted("getFirstKeyOfChild");
+    throw stampRetriesExhausted("compareFirstKeyOfChild");
   }
 
   /**
@@ -1042,10 +1183,6 @@ public final class HOTTrieReader implements AutoCloseable {
         }
       }
 
-      // Record path for parent-based range traversal. Capture the per-level MSB so a
-      // subsequent {@link #lowerOrUpperBound} call can walk back up to the branching depth
-      // (Binna §4.2). Cheap: a single short read from the indirect page.
-      traversalPath().mostSignificantBits[pathDepth] = hotNode.getMostSignificantBitIndex();
       pushPath(currentRef, hotNode, childIndex);
 
       currentRef = childRef;
@@ -1108,6 +1245,19 @@ public final class HOTTrieReader implements AutoCloseable {
    * @return the next leaf, or null if no more leaves
    */
   public @Nullable HOTLeafPage advanceToNextLeaf() {
+    return advanceToNextLeaf(true);
+  }
+
+  /**
+   * {@link #advanceToNextLeaf()}, with the cursor's read-ahead left to the caller.
+   *
+   * @param readAhead whether to schedule the sibling window beyond the leaf this steps to. A scan
+   *        reads that window next, so it pays for itself; a bound seek that only steps back out of a
+   *        subtree it examined returns here, so its window would be one advisory batch per seek for
+   *        pages nobody asked for.
+   * @return the next leaf, or null if no more leaves
+   */
+  private @Nullable HOTLeafPage advanceToNextLeaf(final boolean readAhead) {
     // Pop back up the tree until we find an unvisited sibling
     final TraversalPath path = traversalPath();
     while (pathDepth > 0) {
@@ -1128,7 +1278,9 @@ public final class HOTTrieReader implements AutoCloseable {
         // hands the window to the kernel as one readahead batch (or, opted in, each
         // fires on a separate virtual thread). The per-level watermark makes this
         // one batch per window of leaves, not one per leaf.
-        prefetchSiblingWindow(parent, nextChildIdx + 1, numChildren, parentIdx);
+        if (readAhead) {
+          prefetchSiblingWindow(parent, nextChildIdx + 1, numChildren, parentIdx);
+        }
 
         return descendToLeftmostLeaf(nextChildRef);
       }

@@ -288,6 +288,12 @@ tests = ["io.sirix.index.name.NameIndexLongSharedPrefixRoutingTest"]
 class = "io.sirix.index.hot.HOTIndexWriter"
 tests = ["io.sirix.index.name.NameIndexLongSharedPrefixRoutingTest", "io.sirix.index.hot.HOTSharedMutationRouteTest"]
 
+# §4.4.2: which walk schedules the sibling read-ahead window. The name-matched bound suites read
+# answers, and an answer is the same with or without a hint; only this one observes the hint.
+[[association]]
+class = "io.sirix.index.hot.reader.HOTTrieReader"
+tests = ["io.sirix.budget.HOTBoundSeekReadAheadWorkBudgetTest"]
+
 [[association]]
 class = "io.sirix.index.name.NameIndex"
 tests = ["io.sirix.index.name.NameIndexLongSharedPrefixRoutingTest"]
