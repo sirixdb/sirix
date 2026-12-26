@@ -149,8 +149,8 @@ values through widening, shrinking and materialization.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [VersioningType.java](../bundles/sirix-core/src/main/java/io/sirix/settings/VersioningType.java):`combineRecordPages`; [VersioningType.java](../bundles/sirix-core/src/main/java/io/sirix/settings/VersioningType.java):`combineRecordPagesForModification`; [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`setObjectKeyName`; [KeyValueLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/KeyValueLeafPage.java):`copySlotFromPage`
-- **Verified by:** [VersioningTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/VersioningTest.java); [ProjectionSideReferenceVersioningMatrixTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionSideReferenceVersioningMatrixTest.java); [JsonDiffOverflowVersioningTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffOverflowVersioningTest.java); [VersioningTypeFsstMetadataCopyTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/VersioningTypeFsstMetadataCopyTest.java); [FusedMemberRenameTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/FusedMemberRenameTest.java) and [FusedArrayRenameQueryTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/FusedArrayRenameQueryTest.java) cover retained member renames, including successive edits in one transaction; `recordsThatOutgrowTheirPageTogetherAreKept` and `stringsThatFitOnlyWhileCompressedAreKept` in [RestoreWindowConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/RestoreWindowConformanceTest.java) cover records that leave a combined page, and [SlotCopyRefusalTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/SlotCopyRefusalTest.java) a record that is missing. **Planned:** VersioningDifferentialConformance: independent tree model, identical seeded stream under all four strategies and both persistent backends; compare every revision after reopen, not only current head.
+- **Code:** [VersioningType.java](../bundles/sirix-core/src/main/java/io/sirix/settings/VersioningType.java):`combineRecordPages`; [VersioningType.java](../bundles/sirix-core/src/main/java/io/sirix/settings/VersioningType.java):`combineRecordPagesForModification`; [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`setObjectKeyName`; [KeyValueLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/KeyValueLeafPage.java):`copySlotFromPage`; [KeyValueLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/KeyValueLeafPage.java):`compressStringValues`; [KeyValueLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/KeyValueLeafPage.java):`setRecord`; [JsonDiffSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/diff/JsonDiffSerializer.java):`positionOf`; [JsonDiffSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/diff/JsonDiffSerializer.java):`resolveArrayPositions`
+- **Verified by:** [VersioningTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/VersioningTest.java); [ProjectionSideReferenceVersioningMatrixTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionSideReferenceVersioningMatrixTest.java); [JsonDiffOverflowVersioningTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffOverflowVersioningTest.java); [VersioningTypeFsstMetadataCopyTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/VersioningTypeFsstMetadataCopyTest.java); [FusedMemberRenameTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/FusedMemberRenameTest.java) and [FusedArrayRenameQueryTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/FusedArrayRenameQueryTest.java) cover retained member renames, including successive edits in one transaction; `recordsThatOutgrowTheirPageTogetherAreKept` and `stringsThatFitOnlyWhileCompressedAreKept` in [RestoreWindowConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/RestoreWindowConformanceTest.java) cover records that leave a combined page, and [SlotCopyRefusalTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/SlotCopyRefusalTest.java) a record that is missing; [StringCompressionKeepsRecordsTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/StringCompressionKeepsRecordsTest.java) covers pages whose strings are compressed when they are written, and `aMissingElementLeavesThePositionsBehindItOpen` and `aMissingElementBetweenTwoArraysLeavesThePositionsAboveItOpen` in [JsonDiffSerializerArrayPositionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerArrayPositionTest.java) a resource that lacks a record, as a sibling and as an ancestor, whose cost `elementsBehindAMissingOneCostOneWalkTogether` and `elementsBehindAMissingOneCostOneWalkTogetherWithIngestHints` in [JsonDiffArrayPositionWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/JsonDiffArrayPositionWorkBudgetTest.java) bound without and with the ordinals an ingesting commit hands over. **Planned:** VersioningDifferentialConformance: independent tree model, identical seeded stream under all four strategies and both persistent backends; compare every revision after reopen, not only current head.
 - **Evidence class:** code+test (source inspection and local rename regression runs)
 - **Gap/note:** The rename regressions exercise all four strategies. General seeded differential conformance remains planned.
 
@@ -161,6 +161,21 @@ decompressed, and records that each fitted no longer fit together. A record that
 page MUST be stored outside it, and every page written from the combined one MUST name it there,
 whether the commit or an earlier flush writes the page, and whether or not the transaction changed
 that record. Writing a page MUST fail if a record it has to keep is in neither place.
+
+Writing a page compresses its strings when the resource uses string compression. That MUST NOT change
+what the page holds: every record keeps its value and its DeweyID. A string for whose compressed copy
+the page has no room MUST stay in it uncompressed, and so MUST a string whose record is too long for a
+page even then. A record that moves to a page with another symbol
+table, or with none, as a rename does, MUST NOT take along bytes that only its former table can read.
+
+A resource written before these rules were kept can lack records that their siblings or their
+descendants still name. Its other nodes MUST stay readable and writable. The update log of such a
+commit MUST leave the position of an array element open, as `[]`, when the elements before it cannot
+be counted. It MUST leave it open in the same way on the level of an ancestor that the revision names
+but does not hold, and on every level above that one. A position MUST NOT be taken from a level other
+than the one it names.
+An element appended to such an array carries the position that the child count of the array gives. That
+count still includes the elements the revision does not hold.
 
 A DIFFERENTIAL record page between full dumps MUST retain the same full base and publish a
 cumulative delta. A sparse edit MUST NOT add a store feature requirement.
@@ -258,7 +273,7 @@ Revert MUST stage retained historical state for a new commit and preserve interv
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [VersioningType.java](../bundles/sirix-core/src/main/java/io/sirix/settings/VersioningType.java):`olderFragmentKeys`; [VersioningType.java](../bundles/sirix-core/src/main/java/io/sirix/settings/VersioningType.java):`requireWithinRestoreWindow`; [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`getRecordPageFragmentRegions`; [SerializationType.java](../bundles/sirix-core/src/main/java/io/sirix/page/SerializationType.java):`MAX_OLDER_FRAGMENTS`
+- **Code:** [VersioningType.java](../bundles/sirix-core/src/main/java/io/sirix/settings/VersioningType.java):`olderFragmentKeys`; [VersioningType.java](../bundles/sirix-core/src/main/java/io/sirix/settings/VersioningType.java):`requireWithinRestoreWindow`; [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`getRecordPageFragmentRegions`; [SerializationType.java](../bundles/sirix-core/src/main/java/io/sirix/page/SerializationType.java):`MAX_OLDER_FRAGMENTS`; [VersioningType.java](../bundles/sirix-core/src/main/java/io/sirix/settings/VersioningType.java):`getRevisionRoots`
 - **Verified by:** [RestoreWindowConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/RestoreWindowConformanceTest.java); [RestoreWindowPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/RestoreWindowPropertyTest.java); [AsyncFlushOwnedFragmentChainTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushOwnedFragmentChainTest.java)
 - **Evidence class:** code+test (CI verification pending)
 - **Gap/note:** The tests write through the core API. Creating a resource is the only way to set the window. The REST server and the MCP server open resources with the window they were created with, and have no test of their own for it.
@@ -272,7 +287,8 @@ pages that a transaction writes ahead of its commit.
 
 A page reference stores the number of older fragments in one byte, so a page names at most 255 of
 them. A window above 256 MUST store pages as a window of 256 does. It MUST NOT make a commit or a read
-fail, and the memory a read needs MUST NOT grow with the value of the window.
+fail, and the memory a read needs MUST NOT grow with the value of the window. The memory needed to list
+the revisions that a window spans MUST be bounded by the number of revisions that exist.
 
 For n = 1 one stored page restores a page. Every changed page MUST then be stored in full and name no
 older fragment, under every versioning type.

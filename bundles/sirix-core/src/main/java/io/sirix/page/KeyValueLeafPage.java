@@ -1099,6 +1099,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       if (fn.isBound()) {
         fn.unbind();
       }
+      decompressStringOfAnotherTable(record);
     }
 
     ensureRecords();
@@ -5376,6 +5377,20 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     }
   }
 
+  /**
+   * Compressed strings are readable only with the symbol table their page is bound to. A record that
+   * a cursor read elsewhere, such as the member a rename starts from, can be compressed while this
+   * page has no table or another one: a page merged from several fragments has none. It is kept raw
+   * then, and compressed again when the page is written with a table (VER-301).
+   */
+  private void decompressStringOfAnotherTable(final DataRecord record) {
+    if (isCompressedStringRecord(record) && !Arrays.equals(record instanceof StringNode string
+        ? string.getFsstSymbolTable()
+        : ((ObjectNamedStringNode) record).getFsstSymbolTable(), fsstSymbolTable)) {
+      canonicalizeOverflowString(record);
+    }
+  }
+
   private void requireFsstTableForOverflow(final byte @Nullable [] symbolTable, final long nodeKey) {
     if (symbolTable == null || symbolTable.length == 0) {
       throw new IllegalStateException(
@@ -8327,13 +8342,18 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
           final long nodeKey = (recordPageKey << Constants.NDP_NODE_COUNT_EXPONENT) + i;
 
           fsstStringFlyweight().bind(slottedPage, recordBase, nodeKey, i);
+          fsstStringFlyweight().setOwnerPage(this); // Enable write-through
           try {
             byte[] originalValue = fsstStringFlyweight().getRawValueWithoutDecompression();
             if (originalValue != null && originalValue.length > 0 && !fsstStringFlyweight().isCompressed()) {
               byte[] compressed = FSSTCompressor.encodeOrNull(originalValue, 0, originalValue.length, parsedSymbols);
               if (compressed != null) {
-                fsstStringFlyweight().setRawValue(compressed, true, fsstSymbolTable);
-                rewriteIfRoom(fsstStringFlyweight(), nodeKey, i);
+                // The rewrite replaces the slot, its DeweyID trailer included. Read here, so that a
+                // string left as it is costs no copy of its DeweyID.
+                fsstStringFlyweight().setDeweyIDBytes(getDeweyIdAsByteArray(i));
+                if (hasRoomForCompressedCopy(fsstStringFlyweight(), originalValue.length, compressed.length)) {
+                  fsstStringFlyweight().setRawValue(compressed, true, fsstSymbolTable);
+                }
               }
             }
           } finally {
@@ -8345,7 +8365,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
             continue;
           }
           // Fused OBJECT_NAMED_STRING — on real JSON these hold nearly all string bytes, and
-          // skipping them was why FSST used to be a no-op end to end. Same rewrite
+          // skipping them was why FSST used to be a no-op end to end. Same write-through rewrite
           // as above; the region builder later copies whatever form the slot ends up in,
           // verbatim, so heap and region stay bit-identical for value elision.
           final int heapOff = PageLayout.getDirHeapOffset(slottedPage, i);
@@ -8354,14 +8374,17 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
           final ObjectNamedStringNode fused = fsstFusedStringFlyweight();
           fused.bind(slottedPage, recordBase, nodeKey, i);
+          fused.setOwnerPage(this); // Enable write-through
           try {
             final byte[] originalValue = fused.getRawValueWithoutDecompression();
             if (originalValue != null && originalValue.length > 0 && !fused.isCompressed()) {
               final byte[] compressed =
                   FSSTCompressor.encodeOrNull(originalValue, 0, originalValue.length, parsedSymbols);
               if (compressed != null) {
-                fused.setRawValue(compressed, true, fsstSymbolTable);
-                rewriteIfRoom(fused, nodeKey, i);
+                fused.setDeweyIDBytes(getDeweyIdAsByteArray(i));
+                if (hasRoomForCompressedCopy(fused, originalValue.length, compressed.length)) {
+                  fused.setRawValue(compressed, true, fsstSymbolTable);
+                }
               }
             }
           } finally {
@@ -8372,27 +8395,6 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       }
     }
     return encoded;
-  }
-
-  /**
-   * Append a slot's record with its compressed value, or leave the slot as it is.
-   *
-   * <p>
-   * A rewrite appends at the heap end, and a page at its largest frame can lack that room. The slot
-   * then keeps its raw value, which is a complete record (TXN-912). {@link #resizeRecord} would move
-   * the page's one reused flyweight into {@code records[]} instead, where the next slot's bind
-   * overwrites it.
-   * </p>
-   *
-   * @param rewritten the page's reused flyweight, unbound, holding the compressed value
-   * @param nodeKey the node's key
-   * @param slot the slot index within the page (0-1023)
-   */
-  private void rewriteIfRoom(final FlyweightNode rewritten, final long nodeKey, final int slot) {
-    addedReferences = false;
-    clearSerializedCache();
-    // A refusal leaves the directory, the bitmap and the raw record untouched.
-    serializeToHeap(rewritten, nodeKey, slot);
   }
 
   /**
@@ -8457,6 +8459,23 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    */
   private boolean compressedRecordFitsInline(final FlyweightNode node, final int rawLength,
       final int compressedLength) {
+    return compressedRecordSize(node, rawLength, compressedLength) <= PageConstants.MAX_RECORD_SIZE;
+  }
+
+  /**
+   * Whether the heap can still take the compressed copy of a string it holds raw. The copy is
+   * appended and the raw bytes stay behind as garbage, so a page can run out of room before it is
+   * shorter. Without this room the string stays raw where it is (VER-301): the append would hand the
+   * record to {@code records[]}, and what it would hand over is the one flyweight the compression
+   * pass binds to every slot in turn.
+   */
+  private boolean hasRoomForCompressedCopy(final FlyweightNode node, final int rawLength, final int compressedLength) {
+    return compressedRecordSize(node, rawLength, compressedLength) <= MAX_SLOTTED_PAGE_CAPACITY - PageLayout.HEAP_START
+        - cachedHeapEnd;
+  }
+
+  /** The most bytes a slot needs for {@code node} once its string is compressed, DeweyID included. */
+  private long compressedRecordSize(final FlyweightNode node, final int rawLength, final int compressedLength) {
     final byte[] deweyId = areDeweyIDsStored
         ? node.getDeweyIDAsBytes()
         : null;
@@ -8465,8 +8484,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
             ? 0
             : deweyId.length) + PageLayout.DEWEY_ID_TRAILER_SIZE
         : 0;
-    final long compressedEstimate = (long) node.estimateSerializedSize() - rawLength + compressedLength + deweyOverhead;
-    return compressedEstimate <= PageConstants.MAX_RECORD_SIZE;
+    return (long) node.estimateSerializedSize() - rawLength + compressedLength + deweyOverhead;
   }
 
   /**

@@ -1226,8 +1226,9 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
       return fallbackToLegacy && moveToLegacy(nodeKey);
     }
 
-    // Bind singleton to page data (zero allocation)
-    if (singleton instanceof FlyweightNode fn) {
+    // Bind singleton to page data (zero allocation). Kind 0 marks a record inline in its generic form,
+    // because its flyweight form is too long for a slot: those bytes have no offset table to bind to.
+    if (nodeKindId > 0 && singleton instanceof FlyweightNode fn) {
       final long recordBase = PageLayout.heapAbsoluteOffset(heapOffset);
       fn.bind(sp, recordBase, nodeKey, slotOffset);
       // Fresh strings may already be FSST-compressed in the page. The cursor singleton is distinct

@@ -583,7 +583,9 @@ public enum VersioningType {
 
     @Override
     public int[] getRevisionRoots(final int previousRevision, final int revsToRestore) {
-      final List<Integer> retVal = new ArrayList<>(revsToRestore);
+      // VER-307: the window can be far larger than the number of revisions that exist, and a list
+      // sized from it exhausts memory. The limit of a page only bounds the initial size.
+      final List<Integer> retVal = new ArrayList<>(maxOlderFragments(revsToRestore) + 1);
       for (int i = previousRevision, until = previousRevision - revsToRestore; i > until && i >= 0; i--) {
         retVal.add(i);
       }
@@ -883,7 +885,9 @@ public enum VersioningType {
 
     @Override
     public int[] getRevisionRoots(final int previousRevision, final int revsToRestore) {
-      final List<Integer> retVal = new ArrayList<>(revsToRestore);
+      // VER-307: the window can be far larger than the number of revisions that exist, and a list
+      // sized from it exhausts memory. The limit of a page only bounds the initial size.
+      final List<Integer> retVal = new ArrayList<>(maxOlderFragments(revsToRestore) + 1);
       for (int i = previousRevision, until = previousRevision - revsToRestore; i > until && i >= 0; i--) {
         retVal.add(i);
       }
@@ -925,7 +929,10 @@ public enum VersioningType {
    * Counterpart of {@link #slotShadowedByNewerOverflowReference(KeyValuePage, long, int)}: an
    * overflow reference in an OLDER fragment is stale when a NEWER fragment stored the record inline
    * again (the value shrank below the overflow threshold). A populated DeweyID-only slot does not
-   * shadow its colocated overflow reference: its record-only length is zero.
+   * shadow its colocated overflow reference: its record-only length is zero. Neither does an empty
+   * slot. The bitmap claims it when a newer record had no room in the target and was moved out, and
+   * its directory entry holds whatever the frame held before. That newer record is a reference of the
+   * target by now, which the callers look for next.
    *
    * @param filledBitmap the bitmap of slot offsets claimed by newer fragments
    * @param recordKey the record key of the overflow reference
@@ -937,9 +944,17 @@ public enum VersioningType {
     if ((filledBitmap[offset >>> 6] & (1L << (offset & 63))) == 0) {
       return false;
     }
-    final MemorySegment slottedPage = target.getSlottedPage();
+    final MemorySegment slottedPage = slottedPageHolding(target, offset);
     return slottedPage != null && PageLayout.getRecordOnlyLength(slottedPage, offset) > 0
         && !target.isFusedOverflowDescriptor(offset);
+  }
+
+  /** The slotted page of {@code target}, or {@code null} if that slot of it is empty. */
+  private static @Nullable MemorySegment slottedPageHolding(final KeyValueLeafPage target, final int offset) {
+    final MemorySegment slottedPage = target.getSlottedPage();
+    return slottedPage != null && PageLayout.isSlotPopulated(slottedPage, offset)
+        ? slottedPage
+        : null;
   }
 
   public static VersioningType fromString(String versioningType) {

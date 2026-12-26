@@ -46,6 +46,7 @@ import java.util.Map;
 import java.util.Random;
 import java.util.stream.Stream;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -636,6 +637,18 @@ final class RestoreWindowConformanceTest {
       }
       pages.forEach(KeyValueLeafPage::close);
     }
+  }
+
+  /**
+   * A window spans at most the revisions that exist. The memory the answer takes follows their
+   * number, not the value of the window.
+   */
+  @ParameterizedTest(name = "{0}: the revision roots of an unbounded window are the revisions that exist")
+  @EnumSource(value = VersioningType.class, names = {"INCREMENTAL", "SLIDING_SNAPSHOT"})
+  void theRevisionRootsOfAWindowAboveTheFragmentLimitAreTheRevisionsThatExist(final VersioningType type) {
+    assertArrayEquals(new int[] {5, 4, 3, 2, 1, 0}, type.getRevisionRoots(5, Integer.MAX_VALUE));
+    assertArrayEquals(new int[] {5, 4, 3}, type.getRevisionRoots(5, 3), "a window below the limit is unchanged");
+    assertArrayEquals(new int[] {5}, type.getRevisionRoots(5, 1), "a window of one spans one revision");
   }
 
   @Test

@@ -21,5 +21,7 @@
 ## The change
 
 A chain holds at most 255 older fragments, whatever the window. A window above 256 therefore works like
-a window of 256. The reader sizes its list by the fragments of the page. Nothing changes for windows up
-to 256.
+a window of 256. The reader sizes its list by the fragments of the page, and `getRevisionRoots`, which
+names the revisions a window spans, takes that limit as the initial size of its list instead of the
+window; the list itself follows the revisions that exist. Nothing changes for windows up to 256, and no
+result changes.
