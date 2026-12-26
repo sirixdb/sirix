@@ -270,7 +270,7 @@ tests = ["io.sirix.index.hot.SubsetSearchPropertyTest"]
 
 [[association]]
 class = "io.sirix.index.hot.AbstractHOTIndexWriter"
-tests = ["io.sirix.index.name.NameIndexLongSharedPrefixRoutingTest", "io.sirix.index.hot.HOTBranchRouteGuardTest", "io.sirix.index.hot.HOTDirectionOneSplitHalfAtomicityTest", "io.sirix.index.hot.HOTTraversalResolutionTest"]
+tests = ["io.sirix.index.name.NameIndexLongSharedPrefixRoutingTest", "io.sirix.index.hot.HOTBranchRouteGuardTest", "io.sirix.index.hot.HOTDirectionOneSplitHalfAtomicityTest", "io.sirix.index.hot.HOTTraversalResolutionTest", "io.sirix.index.hot.HOTConstructedShapeIntegrationTest"]
 
 [[association]]
 class = "io.sirix.index.hot.NameKeySerializer"

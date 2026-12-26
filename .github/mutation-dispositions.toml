@@ -1797,3 +1797,19 @@ The leaf that ownLeaf copies now is built from the same immutable stored fragmen
 has the same entries, prefix and free space, and storeEntry with the same key and value succeeds again: the
 original returns true in every case. The mutant keeps the call and replaces only its result by true. No
 result, error, stored page or cost differs."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "valueEquals"
+descriptor = "(I[B)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [49]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "395d2cb0fb07742558c39dbfa0ad5aaf43e06fca"
+justification = """TXN-313: the word loop compares eight bytes while offset <= wordEnd. With < the loop ends
+one step earlier at the single boundary input offset == wordEnd, that is when exactly eight bytes are left, and
+the byte loop below it compares these eight bytes instead. Both loops compare the same bytes of the same slot
+and value for equality, so the result is the same for every value and every length, and no other length is
+affected. Nothing is allocated. The boundary input costs at most eight byte comparisons in place of one word
+comparison, a constant which does not grow with the value."""
