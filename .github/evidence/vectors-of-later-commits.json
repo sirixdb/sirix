@@ -4,18 +4,18 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.index.vector.vectorindexlatercommittest",
       "kind": "fail-before",
-      "commit": "edb8be2e8d14581d5c2047739566b56fb29eaae7",
-      "base": "0f01d501ef29249915fb90a3c9609c55093b2c76",
+      "commit": "8eea85118844e80613ce89aa3dfdf4669f812190",
+      "base": "28f9aae252c651ba7d300360d8b5afb39080459b",
       "task": ":sirix-core:test",
       "filter": "io.sirix.index.vector.VectorIndexLaterCommitTest",
       "verdict": "proven",
       "head_exit": 0,
       "base_exit": 1,
-      "head_tests": 11,
+      "head_tests": 12,
       "head_failed": 0,
       "head_skipped": 0,
-      "base_tests": 11,
-      "base_failed": 11
+      "base_tests": 12,
+      "base_failed": 12
     }
   ]
 }

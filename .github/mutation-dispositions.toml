@@ -1673,3 +1673,210 @@ justification = """`key` is one of the vectors the deleted one was linked with a
 one. The two forms differ only if the deleted vector was linked with itself. VER-501 forbids it: no list
 names its owner, which HnswGraphDeletionPropertyTest checks after every step. For every other key `>` and
 `>=` agree, so the same vectors look for a new place, with the same reads and writes."""
+
+# JAPI-306: the one undetected mutant of the net effect of recorded operations.
+[[mutant]]
+class = "io.sirix.diff.JsonNetOperations"
+method = "keepLongestRuns"
+descriptor = "([I[J[J[Z)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [209]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "a1331bf2ee95a3c33d3e339451de1aebb9221670"
+justification = """JAPI-306 clause 2: the search places a node's old rank among the ranks of
+the runs found so far, all from one group. The members of a group are different named nodes
+with one parent and one nearest unnamed left sibling in the old revision, and locate() counts
+the named siblings between that sibling and the node, so no two members have the same rank.
+No node is a candidate twice: a node is gone once it is replaced, so one replacement names it,
+and of its deletes only the one index() kept is a candidate. The comparison therefore never
+meets equal values, and < and <= take the same branch at each step: same result, same number of
+steps, no other effect. JsonNetOperationsTest and JsonDiffReplayPropertyTest run the search over
+several groups and orders."""
+
+# FMT-218: the log line of the catch arm that turns an unusable commit file into a recomputed diff.
+[[mutant]]
+class = "io.sirix.rest.crud.DiffHandler"
+method = "readPublicCompactSidecar"
+descriptor = "(Ljava/nio/file/Path;Lio/sirix/api/json/JsonResourceSession;Ljava/lang/String;Ljava/lang/String;IILio/sirix/service/json/serialize/DiffReadWork;)Ljava/lang/String;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [94]
+description = "removed call to io/sirix/utils/LogWrapper::warn"
+kind = "equivalent"
+checked_at = "a1331bf2ee95a3c33d3e339451de1aebb9221670"
+justification = """A commit file whose operations no longer fit the stored revisions is a rebuildable
+cache (FMT-218): the arm gives up on it and the caller computes the diff. Removing the log leaves
+that control flow as it is: the message is still built, the arm still returns null and the caller
+still recomputes, so response, error, persisted state and reads are the same. No requirement
+specifies the log line; CONV-205 leaves such a call out of the lane's domain (shape L1), which
+the lane's filter does not do yet. The behaviour is asserted by
+DiffCacheIdentityHttpTest#filteredRequestsUseEligibleSidecarsAndRecomputeInvalidFragments, which
+requests the diff without a filter over a commit file that names a missing node and requires the
+computed operations."""
+
+# CONV-310: the width decision of the HOT search. Its forms return the same mask, so only the lookup
+# budget in a JVM of the narrower width can tell which one ran.
+[[mutant]]
+class = "io.sirix.index.hot.SparsePartialKeys"
+method = "searchBytes"
+descriptor = "(B)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [20]
+description = "negated conditional"
+kind = "killed-out-of-lane"
+checked_at = "b5452a93c43fd6a584270ca7bc7f426c7b1467fd"
+test = "io.sirix.index.hot.page.HOTNodeLookupAllocationTest#aLookupInOneMaskAllocatesNothing"
+justification = """NativeVectors.WIDTH_256 is negated: a processor with 128-bit vectors runs the search in the pinned
+256-bit species, which allocates in the Vector API's Java code on every lookup, and a wider processor runs
+the form without vectors. Every form returns the same mask (SubsetSearchPropertyTest), so only allocation shows the
+mutant. The budget runs in a clean JVM with 16-byte vectors, which the lane's instrumented JVM is not, and
+fails there (evidence below)."""
+
+[mutant.evidence]
+patch = '''
+--- a/bundles/sirix-core/src/main/java/io/sirix/index/hot/SparsePartialKeys.java
++++ b/bundles/sirix-core/src/main/java/io/sirix/index/hot/SparsePartialKeys.java
+@@ -196,7 +196,7 @@
+       return ByteLaneSearch.subset(byteEntries, numEntries, densePartialKey);
+     }
+     final int matching;
+-    if (NativeVectors.WIDTH_256) {
++    if (!NativeVectors.WIDTH_256) {
+       // Full SIMD path: compare all 32 entries at once
+       ByteVector searchReg = ByteVector.broadcast(BYTE_SPECIES, densePartialKey);
+       ByteVector haystack = ByteVector.fromArray(BYTE_SPECIES, byteEntries, 0);
+'''
+command = ["./gradlew", "--max-workers=1", "-q", ":sirix-core:hotLeafNarrowVectorAllocationTest", "--tests", "io.sirix.index.hot.page.HOTNodeLookupAllocationTest"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+warning: [incubating] using incubating module(s): jdk.incubator.vector
+1 warning
+WARNING: Using incubator modules: jdk.incubator.vector
+
+36 tests completed, 8 failed
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':sirix-core:hotLeafNarrowVectorAllocationTest'.
+> There were failing tests. See the report at: <the local Gradle HTML report of the :sirix-core:hotLeafNarrowVectorAllocationTest run>
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+BUILD FAILED in 12s'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-core/src/main/java/io/sirix/index/hot/SparsePartialKeys.java"
+sha256 = "b5ebff9a1721bddfedd0582e3c171c2684f9df7aa7ee9f95ef25de7a0473c1f3"
+
+[[mutant]]
+class = "io.sirix.index.hot.SparsePartialKeys"
+method = "searchShorts"
+descriptor = "(S)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [4]
+description = "negated conditional"
+kind = "killed-out-of-lane"
+checked_at = "b5452a93c43fd6a584270ca7bc7f426c7b1467fd"
+test = "io.sirix.index.hot.page.HOTNodeLookupAllocationTest#aLookupInOneMaskAllocatesNothing"
+justification = """NativeVectors.WIDTH_256 is negated: a processor with 128-bit vectors runs the search in the pinned
+256-bit species, which allocates in the Vector API's Java code on every lookup, and a wider processor runs
+the form without vectors. Every form returns the same mask (SubsetSearchPropertyTest), so only allocation shows the
+mutant. The budget runs in a clean JVM with 16-byte vectors, which the lane's instrumented JVM is not, and
+fails there (evidence below)."""
+
+[mutant.evidence]
+patch = '''
+--- a/bundles/sirix-core/src/main/java/io/sirix/index/hot/SparsePartialKeys.java
++++ b/bundles/sirix-core/src/main/java/io/sirix/index/hot/SparsePartialKeys.java
+@@ -226,7 +226,7 @@
+    */
+   private int searchShorts(short densePartialKey) {
+     final int matching;
+-    if (NativeVectors.WIDTH_256) {
++    if (!NativeVectors.WIDTH_256) {
+       // Process 16 entries at a time
+       ShortVector searchReg = ShortVector.broadcast(SHORT_SPECIES, densePartialKey);
+ 
+'''
+command = ["./gradlew", "--max-workers=1", "-q", ":sirix-core:hotLeafNarrowVectorAllocationTest", "--tests", "io.sirix.index.hot.page.HOTNodeLookupAllocationTest"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+warning: [incubating] using incubating module(s): jdk.incubator.vector
+1 warning
+WARNING: Using incubator modules: jdk.incubator.vector
+
+36 tests completed, 12 failed
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':sirix-core:hotLeafNarrowVectorAllocationTest'.
+> There were failing tests. See the report at: <the local Gradle HTML report of the :sirix-core:hotLeafNarrowVectorAllocationTest run>
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+BUILD FAILED in 13s'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-core/src/main/java/io/sirix/index/hot/SparsePartialKeys.java"
+sha256 = "b5ebff9a1721bddfedd0582e3c171c2684f9df7aa7ee9f95ef25de7a0473c1f3"
+
+[[mutant]]
+class = "io.sirix.index.hot.SparsePartialKeys"
+method = "searchInts"
+descriptor = "(I)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [4]
+description = "negated conditional"
+kind = "killed-out-of-lane"
+checked_at = "b5452a93c43fd6a584270ca7bc7f426c7b1467fd"
+test = "io.sirix.index.hot.page.HOTNodeLookupAllocationTest#aLookupInOneMaskAllocatesNothing"
+justification = """NativeVectors.WIDTH_256 is negated: a processor with 128-bit vectors runs the search in the pinned
+256-bit species, which allocates in the Vector API's Java code on every lookup, and a wider processor runs
+the form without vectors. Every form returns the same mask (SubsetSearchPropertyTest), so only allocation shows the
+mutant. The budget runs in a clean JVM with 16-byte vectors, which the lane's instrumented JVM is not, and
+fails there (evidence below)."""
+
+[mutant.evidence]
+patch = '''
+--- a/bundles/sirix-core/src/main/java/io/sirix/index/hot/SparsePartialKeys.java
++++ b/bundles/sirix-core/src/main/java/io/sirix/index/hot/SparsePartialKeys.java
+@@ -265,7 +265,7 @@
+    */
+   private int searchInts(int densePartialKey) {
+     final int matching;
+-    if (NativeVectors.WIDTH_256) {
++    if (!NativeVectors.WIDTH_256) {
+       IntVector searchReg = IntVector.broadcast(INT_SPECIES, densePartialKey);
+       int result = 0;
+ 
+'''
+command = ["./gradlew", "--max-workers=1", "-q", ":sirix-core:hotLeafNarrowVectorAllocationTest", "--tests", "io.sirix.index.hot.page.HOTNodeLookupAllocationTest"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+warning: [incubating] using incubating module(s): jdk.incubator.vector
+1 warning
+WARNING: Using incubator modules: jdk.incubator.vector
+
+36 tests completed, 12 failed
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':sirix-core:hotLeafNarrowVectorAllocationTest'.
+> There were failing tests. See the report at: <the local Gradle HTML report of the :sirix-core:hotLeafNarrowVectorAllocationTest run>
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+BUILD FAILED in 12s'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-core/src/main/java/io/sirix/index/hot/SparsePartialKeys.java"
+sha256 = "b5ebff9a1721bddfedd0582e3c171c2684f9df7aa7ee9f95ef25de7a0473c1f3"

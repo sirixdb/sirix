@@ -901,11 +901,6 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
         continue;
       }
 
-      final MemorySegment completeSlottedPage = completePage.getSlottedPage();
-      if ((completeSlottedPage == null || !PageLayout.isSlotPopulated(completeSlottedPage, slot))
-          && !completePage.hasSideSlot(slot)) {
-        throw new IllegalStateException("Page " + recordPageKey + " cannot preserve missing slot " + slot);
-      }
       copy.copySlotFromPage(completePage, slot);
     }
 
@@ -1104,6 +1099,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       if (fn.isBound()) {
         fn.unbind();
       }
+      decompressStringOfAnotherTable(record);
     }
 
     ensureRecords();
@@ -1774,6 +1770,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    *
    * @param sourcePage the source page to copy from
    * @param slotIndex the slot index to copy
+   * @throws IllegalStateException if the source holds no record in that slot, in any stored form
    */
   public void copySlotFromPage(final KeyValueLeafPage sourcePage, final int slotIndex) {
     if (sourcePage == null) {
@@ -1807,6 +1804,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       return;
     }
     if (srcPage == null || !PageLayout.isSlotPopulated(srcPage, slotIndex)) {
+      copyReferenceOnlyRecordFrom(sourcePage, slotIndex);
       return;
     }
     // The bytes come from the SOURCE page's heap, so it is the source that has to have them.
@@ -1902,6 +1900,23 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     if (sourceCompanion == null) {
       removeOverflowReference(recordKey);
     }
+  }
+
+  /**
+   * Take over a record that the source holds in an overflow page only, with neither a slot nor a side
+   * image. A fragment merge moves a record there when its decompressed string or the merged frame
+   * grows past its limit. A page that preserves such a record has to name the same overflow page, or
+   * the record is lost with the fragment that held its slot. A source that does not hold the record
+   * at all is refused for the same reason (VER-301).
+   */
+  private void copyReferenceOnlyRecordFrom(final KeyValueLeafPage sourcePage, final int slotIndex) {
+    final long recordKey = (recordPageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slotIndex;
+    final PageReference overflow = sourcePage.getPageReference(recordKey);
+    if (overflow == null) {
+      throw new IllegalStateException("Page " + recordPageKey + " does not hold a record in slot " + slotIndex);
+    }
+    setPageReference(recordKey, overflow);
+    clearSlotPreservation(slotIndex);
   }
 
   private void removeOverflowReference(final long recordKey) {
@@ -5362,6 +5377,20 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     }
   }
 
+  /**
+   * Compressed strings are readable only with the symbol table their page is bound to. A record that
+   * a cursor read elsewhere, such as the member a rename starts from, can be compressed while this
+   * page has no table or another one: a page merged from several fragments has none. It is kept raw
+   * then, and compressed again when the page is written with a table (VER-301).
+   */
+  private void decompressStringOfAnotherTable(final DataRecord record) {
+    if (isCompressedStringRecord(record) && !Arrays.equals(record instanceof StringNode string
+        ? string.getFsstSymbolTable()
+        : ((ObjectNamedStringNode) record).getFsstSymbolTable(), fsstSymbolTable)) {
+      canonicalizeOverflowString(record);
+    }
+  }
+
   private void requireFsstTableForOverflow(final byte @Nullable [] symbolTable, final long nodeKey) {
     if (symbolTable == null || symbolTable.length == 0) {
       throw new IllegalStateException(
@@ -8319,7 +8348,12 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
             if (originalValue != null && originalValue.length > 0 && !fsstStringFlyweight().isCompressed()) {
               byte[] compressed = FSSTCompressor.encodeOrNull(originalValue, 0, originalValue.length, parsedSymbols);
               if (compressed != null) {
-                fsstStringFlyweight().setRawValue(compressed, true, fsstSymbolTable);
+                // The rewrite replaces the slot, its DeweyID trailer included. Read here, so that a
+                // string left as it is costs no copy of its DeweyID.
+                fsstStringFlyweight().setDeweyIDBytes(getDeweyIdAsByteArray(i));
+                if (hasRoomForCompressedCopy(fsstStringFlyweight(), originalValue.length, compressed.length)) {
+                  fsstStringFlyweight().setRawValue(compressed, true, fsstSymbolTable);
+                }
               }
             }
           } finally {
@@ -8347,7 +8381,10 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
               final byte[] compressed =
                   FSSTCompressor.encodeOrNull(originalValue, 0, originalValue.length, parsedSymbols);
               if (compressed != null) {
-                fused.setRawValue(compressed, true, fsstSymbolTable);
+                fused.setDeweyIDBytes(getDeweyIdAsByteArray(i));
+                if (hasRoomForCompressedCopy(fused, originalValue.length, compressed.length)) {
+                  fused.setRawValue(compressed, true, fsstSymbolTable);
+                }
               }
             }
           } finally {
@@ -8422,6 +8459,23 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    */
   private boolean compressedRecordFitsInline(final FlyweightNode node, final int rawLength,
       final int compressedLength) {
+    return compressedRecordSize(node, rawLength, compressedLength) <= PageConstants.MAX_RECORD_SIZE;
+  }
+
+  /**
+   * Whether the heap can still take the compressed copy of a string it holds raw. The copy is
+   * appended and the raw bytes stay behind as garbage, so a page can run out of room before it is
+   * shorter. Without this room the string stays raw where it is (VER-301): the append would hand the
+   * record to {@code records[]}, and what it would hand over is the one flyweight the compression
+   * pass binds to every slot in turn.
+   */
+  private boolean hasRoomForCompressedCopy(final FlyweightNode node, final int rawLength, final int compressedLength) {
+    return compressedRecordSize(node, rawLength, compressedLength) <= MAX_SLOTTED_PAGE_CAPACITY - PageLayout.HEAP_START
+        - cachedHeapEnd;
+  }
+
+  /** The most bytes a slot needs for {@code node} once its string is compressed, DeweyID included. */
+  private long compressedRecordSize(final FlyweightNode node, final int rawLength, final int compressedLength) {
     final byte[] deweyId = areDeweyIDsStored
         ? node.getDeweyIDAsBytes()
         : null;
@@ -8430,8 +8484,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
             ? 0
             : deweyId.length) + PageLayout.DEWEY_ID_TRAILER_SIZE
         : 0;
-    final long compressedEstimate = (long) node.estimateSerializedSize() - rawLength + compressedLength + deweyOverhead;
-    return compressedEstimate <= PageConstants.MAX_RECORD_SIZE;
+    return (long) node.estimateSerializedSize() - rawLength + compressedLength + deweyOverhead;
   }
 
   /**

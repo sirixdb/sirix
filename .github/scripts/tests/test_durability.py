@@ -88,7 +88,10 @@ class DurabilityTest(unittest.TestCase):
     def test_publication_requires_the_reusable_job(self):
         jobs = self.workflow('release')['jobs']
         self.assertEqual('./.github/workflows/durability.yml', jobs['durability']['uses'])
-        self.assertEqual('durability', jobs['release']['needs'])
+        # Nothing is signed, uploaded or published before the recovery tests passed.
+        for job in ['stage-jars', 'stage-image', 'stage-binaries', 'publish']:
+            self.assertIn('durability', jobs[job]['needs'], job)
+            self.assertNotIn('if', jobs[job], job)
 
     @staticmethod
     def workflow(name):
