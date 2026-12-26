@@ -204,7 +204,7 @@ strictly interior insertion point and the routed leaf asserted identical by refe
 equality is exact at both vector widths: 24/24 on the ordinary fork JVM, 328/328 and 632/632
 narrow, against 464/328 on the reader that scheduled the window (6fe423cd).
 
-[Lesson](../LESSONS.md) · [lesson fragment](../lessons.d/hot-bound-straddling-leaf.md).
+[Lesson](../LESSONS.md).
 Derive shortcuts from validated writer invariants. Test missing keys against sorted order
 and pin the leaf geometry that makes each shortcut unsafe.
 
