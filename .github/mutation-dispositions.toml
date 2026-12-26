@@ -1615,6 +1615,65 @@ WritePrecondition.insertionPointUnchanged otherwise, so the request is answered 
 412 or evaluated against the same engine precondition. Cost is identical: one long comparison
 and one conditional jump either way, with no extra step, allocation or read."""
 
+[[mutant]]
+class = "io.sirix.index.vector.hnsw.HnswGraph"
+method = "attach"
+descriptor = "(JILit/unimi/dsi/fastutil/longs/LongArrayList;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [71]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "a76cebc7b0cac03adba5ac9eb04a8e81e594d3db"
+justification = """The loop looks for the first link of the host to a vector younger than
+`key`, so the two forms differ only for a link to `key` itself. There is none: the loop is entered only
+after attachToAny returned false for this key, and attachToAny returns true as soon as one of the hosts
+lists the key, because addLink answers true for a link that exists. For every other link `<` and
+`<=` agree, so the same link is passed on, the same lists are written and the same number of links is
+compared, one long comparison each."""
+
+[[mutant]]
+class = "io.sirix.index.vector.hnsw.HnswGraph"
+method = "attachToAny"
+descriptor = "(JILit/unimi/dsi/fastutil/longs/LongArrayList;)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [85]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "a76cebc7b0cac03adba5ac9eb04a8e81e594d3db"
+justification = """The condition picks the vectors older than `key` from the links of a
+host. The two forms differ only for a link of the host to `key` itself. The line is reached only when
+addLink(host, key) answered false, and addLink answers true at its start if the host lists the
+key already. So no link compared here equals `key`, both forms add the same hosts in the same order, and the
+work is one long comparison per link either way."""
+
+[[mutant]]
+class = "io.sirix.index.vector.hnsw.HnswGraph"
+method = "hasOlderLink"
+descriptor = "(JIJ)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [37]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "a76cebc7b0cac03adba5ac9eb04a8e81e594d3db"
+justification = """`older` is a link of `key` and the condition asks for one to an older vector.
+The two forms differ only if a vector lists itself. VER-501 forbids it: no list names its owner, which
+HnswGraphDeletionPropertyTest checks after every step. For every other link `<` and `<=` agree, so the
+result, the lists read by hasLink and the number of comparisons are the same."""
+
+[[mutant]]
+class = "io.sirix.index.vector.hnsw.HnswGraph"
+method = "unlink"
+descriptor = "(JI)[J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [92]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "a76cebc7b0cac03adba5ac9eb04a8e81e594d3db"
+justification = """`key` is one of the vectors the deleted one was linked with and `nodeKey` the deleted
+one. The two forms differ only if the deleted vector was linked with itself. VER-501 forbids it: no list
+names its owner, which HnswGraphDeletionPropertyTest checks after every step. For every other key `>` and
+`>=` agree, so the same vectors look for a new place, with the same reads and writes."""
+
 # JAPI-306: the one undetected mutant of the net effect of recorded operations.
 [[mutant]]
 class = "io.sirix.diff.JsonNetOperations"

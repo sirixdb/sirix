@@ -3564,12 +3564,20 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       case CAS, PATH -> throw new IllegalArgumentException(indexType + " secondary indexes use HOT storage");
       case NAME -> getNamePage(revisionRoot).getNameDictionaryReference(databaseType(), index);
       case PATH_SUMMARY -> getPathSummaryPage(revisionRoot).getIndirectPageReference(index);
-      case VECTOR -> getVectorPage(revisionRoot).getIndirectPageReference(index);
+      case VECTOR -> hasVectorPage(revisionRoot)
+          ? getVectorPage(revisionRoot).getIndirectPageReference(index)
+          : null;
       case PROJECTION, VALIDTIME, TEMPORAL_AGGREGATE, CHANGE_LOG ->
         throw new IllegalArgumentException(indexType + " indexes use HOT storage");
       default ->
         throw new IllegalStateException("Only defined for node, path summary, text value and attribute value pages!");
     };
+  }
+
+  /** The page with the roots of the vector indexes is written with the first index of a resource. */
+  private static boolean hasVectorPage(final RevisionRootPage revisionRoot) {
+    final PageReference reference = revisionRoot.getVectorPageReference();
+    return reference.getKey() != Constants.NULL_ID_LONG || reference.getLogKey() != Constants.NULL_ID_INT;
   }
 
   /**

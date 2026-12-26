@@ -2,6 +2,11 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [VER-501](VER-versioning-bitemporal.md#ver-501--a-vector-index-finds-every-vector-that-is-not-deleted)
+  to [VER-504](VER-versioning-bitemporal.md#ver-504--work-of-the-vector-index-does-not-grow-with-the-vectors-deleted-before),
+  the first requirements for vector indexes: every vector that is not deleted can be found whatever was
+  deleted before, a revision without the index finds nothing, the recall with the default parameters,
+  and bounds for the work of a search, an insertion and a deletion. A vector index with `M` 1 is refused.
 - Add [JAPI-306](JAPI-java-api.md#japi-306--a-flat-json-diff-applied-to-the-first-revision-yields-the-second):
   the flat JSON diff of any two revisions, applied to the first, yields the second, node keys
   included, and holds no operation without effect. A diff served from the file a commit wrote serves

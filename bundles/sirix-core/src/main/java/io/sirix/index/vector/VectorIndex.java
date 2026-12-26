@@ -36,9 +36,11 @@ import io.sirix.index.IndexDef;
 /**
  * Interface for vector index lifecycle operations: creation, insertion, and k-NN search.
  *
- * <p>Implementations are responsible for managing the underlying HNSW graph and
- * PageBackedVectorStore. Vector indexes are typically populated explicitly via
- * {@link #insertVector} rather than through automatic document change listeners.</p>
+ * <p>
+ * Implementations are responsible for managing the underlying HNSW graph and PageBackedVectorStore.
+ * Vector indexes are typically populated explicitly via {@link #insertVector} rather than through
+ * automatic document change listeners.
+ * </p>
  *
  * @author Johannes Lichtenberger
  */
@@ -47,8 +49,8 @@ public interface VectorIndex {
   /**
    * Creates the vector index tree and initializes metadata.
    *
-   * @param writer       the storage engine writer for page-level operations
-   * @param indexDef      the index definition (must be of type VECTOR)
+   * @param writer the storage engine writer for page-level operations
+   * @param indexDef the index definition (must be of type VECTOR)
    * @param databaseType the database type (JSON or XML)
    * @throws IllegalArgumentException if indexDef is not a vector index
    */
@@ -57,49 +59,50 @@ public interface VectorIndex {
   /**
    * Inserts a vector embedding into the HNSW graph for the given document node.
    *
-   * @param writer          the storage engine writer
-   * @param indexDef        the vector index definition
+   * @param writer the storage engine writer
+   * @param indexDef the vector index definition
    * @param documentNodeKey the document node key this vector belongs to
-   * @param vector          the float embedding vector (must match indexDef dimension)
+   * @param vector the float embedding vector (must match indexDef dimension)
    * @throws IllegalArgumentException if vector dimension does not match indexDef
    */
-  void insertVector(StorageEngineWriter writer, IndexDef indexDef,
-      long documentNodeKey, float[] vector);
+  void insertVector(StorageEngineWriter writer, IndexDef indexDef, long documentNodeKey, float[] vector);
 
   /**
-   * Searches for the k nearest neighbors to the query vector using the default efSearch.
+   * Searches for the k nearest neighbors to the query vector using the default efSearch. A revision
+   * that does not have the index finds nothing.
    *
-   * @param reader   the storage engine reader for the target revision
+   * @param reader the storage engine reader for the target revision
    * @param indexDef the vector index definition
-   * @param query    the query vector (must match indexDef dimension)
-   * @param k        the number of nearest neighbors to return
+   * @param query the query vector (must match indexDef dimension)
+   * @param k the number of nearest neighbors to return
    * @return the search result containing document node keys and distances
    * @throws IllegalArgumentException if k <= 0 or query dimension does not match
    */
-  VectorSearchResult searchKnn(StorageEngineReader reader, IndexDef indexDef,
-      float[] query, int k);
+  VectorSearchResult searchKnn(StorageEngineReader reader, IndexDef indexDef, float[] query, int k);
 
   /**
-   * Searches for the k nearest neighbors to the query vector with a caller-provided efSearch.
+   * Searches for the k nearest neighbors to the query vector with a caller-provided efSearch. The
+   * answer is exact if efSearch is at least the number of vectors that are not deleted. A revision
+   * that does not have the index finds nothing.
    *
-   * @param reader   the storage engine reader for the target revision
+   * @param reader the storage engine reader for the target revision
    * @param indexDef the vector index definition
-   * @param query    the query vector (must match indexDef dimension)
-   * @param k        the number of nearest neighbors to return
+   * @param query the query vector (must match indexDef dimension)
+   * @param k the number of nearest neighbors to return
    * @param efSearch the efSearch parameter to override the index default
    * @return the search result containing document node keys and distances
    * @throws IllegalArgumentException if k <= 0 or efSearch <= 0 or query dimension does not match
    */
-  VectorSearchResult searchKnn(StorageEngineReader reader, IndexDef indexDef,
-      float[] query, int k, int efSearch);
+  VectorSearchResult searchKnn(StorageEngineReader reader, IndexDef indexDef, float[] query, int k, int efSearch);
 
   /**
-   * Tombstone-deletes a vector from the HNSW graph. The vector node is marked as deleted
-   * and excluded from future search results, but remains in the graph for neighbor traversal.
+   * Deletes a vector. No search finds it from this revision on, and those it was linked with are
+   * linked to each other. Its record stays, marked as deleted. Deleting a deleted vector changes
+   * nothing.
    *
-   * @param writer       the storage engine writer
-   * @param indexDef     the vector index definition
-   * @param hnswNodeKey  the HNSW-internal node key of the vector to delete
+   * @param writer the storage engine writer
+   * @param indexDef the vector index definition
+   * @param hnswNodeKey the HNSW-internal node key of the vector to delete
    * @throws IllegalArgumentException if the node key does not exist
    */
   void deleteVector(StorageEngineWriter writer, IndexDef indexDef, long hnswNodeKey);
