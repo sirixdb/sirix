@@ -160,6 +160,29 @@ final class VectorIndexLaterCommitTest {
     }
   }
 
+  /**
+   * The writer hands out the page that its commit writes, and a reader keeps the one of its revision.
+   */
+  @Test
+  void aChangeToThePageOfTheIndexesBelongsToTheCommitThatMakesIt() {
+    try (Database<JsonResourceSession> database = databaseWithResource(VersioningType.SLIDING_SNAPSHOT);
+        JsonResourceSession session = database.beginResourceSession("r");
+        JsonNodeTrx writer = session.beginNodeTrx()) {
+      vectors.createIndex(writer.getStorageEngineWriter(), definitions[0], DatabaseType.JSON);
+      vectors.insertVector(writer.getStorageEngineWriter(), definitions[0], 1, vector(1));
+      writer.commit();
+
+      // Nothing else touches the index in this commit, so only the getter can have copied the page.
+      final StorageEngineWriter engine = writer.getStorageEngineWriter();
+      engine.getVectorPage(engine.getActualRevisionRootPage()).incrementAndGetMaxNodeKey(0);
+      writer.commit();
+
+      // Key 0 is the root of the index, key 1 its description and key 2 the vector.
+      assertEquals(2, highestKey(session, 1));
+      assertEquals(3, highestKey(session, 2));
+    }
+  }
+
   /** Such an index was stored before the repair. A new vector must not replace its description. */
   @Test
   void anIndexStoredWithoutItsHighestKeyRefusesAVector() {
@@ -224,6 +247,13 @@ final class VectorIndexLaterCommitTest {
 
       assertEquals(Set.of(1L), documents(session, 1));
       assertEquals(Set.of(1L, 3L), documents(session, 2));
+    }
+  }
+
+  private static long highestKey(final JsonResourceSession session, final int revision) {
+    try (JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(revision)) {
+      final StorageEngineReader engine = reader.getStorageEngineReader();
+      return engine.getVectorPage(engine.getActualRevisionRootPage()).getMaxNodeKey(0);
     }
   }
 
