@@ -7,6 +7,9 @@
   change; the new revision keeps the reference, with its key and its fragment chain. The
   requirement defines what a change is, and holds the table of what each versioning type stores for
   a changed leaf. No stored byte changes its form.
+- Add [CONV-310](CONV-conventions.md#conv-310--kernels-with-a-pinned-vector-width). A kernel written
+  for a fixed vector width runs it only where the processor has that width. Elsewhere it takes a form
+  that allocates nothing and returns the same result.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every
@@ -16,6 +19,27 @@
   requirement-derived tests: a changed main source that CONV-205 keeps out of mutation, whether its
   bundle is outside the build or its changes are only comments and white space, selects no test.
 
+- Change [QRY-801](QRY-query-execution.md#qry-801--one-resolver-answers-every-implicit-revision) and
+  [QRY-804](QRY-query-execution.md#qry-804--every-reader-a-query-opens-has-one-owner), decided by the
+  maintainer on 2026-12-24: a lookup that fails to open its reader closes only what it opened. It
+  no longer releases the shared session or any document the collection has cached, the one of the
+  revision it failed on included. The error is the same. A failed write may still close the session
+  of its resource.
+- Add [TXN-205](TXN-transactions-durability.md#txn-205--a-failed-reader-open-leaves-the-session-usable):
+  a failed open of a read transaction, a path summary or a storage reader releases everything it
+  acquired and leaves the session usable, also after an interrupted read closed a shared file
+  channel or a grown file could not be mapped.
+- Add [QRY-804](QRY-query-execution.md#qry-804--every-reader-a-query-opens-has-one-owner): in
+  sirix-query the database handle owns a resource session, and the code that opens a reader closes
+  it on success, refusal and exception unless the value it returns reads through it. Closing one
+  leaves the session and the readers of other threads open. QRY-803 stays the `jn:diff` case.
+- Amend [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact): `copySubtreeAs`
+  refuses a source on an attribute or a namespace, and every copy, refused or not, closes the read
+  transaction it opened on the source's session.
+- Add [QRY-803](QRY-query-execution.md#qry-803--jndiff-releases-the-read-transactions-it-opens):
+  `jn:diff` closes every read transaction it opens, on both routes and when it fails, and closes
+  nothing it did not open. The other functions found keeping a document's reader are named in its
+  note and not claimed.
 - Add [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
   After every write and every commit, every link a path node stores resolves in both directions,
   every record with a path names a live path node of its kind and name below its parent's, every
@@ -34,6 +58,12 @@
   summary, and any doubt counts as changed code. Its dispositions entries are judged as before and
   are never told to remap or delete a mutant the lane did not measure. The scheduled full-scope
   report (CONV-206) is unchanged and still mutates every source its window changed.
+- Add the [VTP](VTP-valid-time-split.md) chapter: update and delete of a JSON or XML record for a part of
+  its valid time. An update keeps the record's node key on the changed piece; a delete ends the record
+  and every remaining piece is a new one. The response maps originals to pieces; nothing about the
+  origin is stored, and no stored byte changes. The interface is stable from 1.0. The interval planner,
+  the range type, the strict reading and canonical writing of bounds and the error codes are
+  implemented; no surface performs a split yet.
 - Add [QRY-901](QRY-query-execution.md#qry-901--an-xndiff-script-applied-to-the-first-revision-yields-the-second)
   and [QRY-902](QRY-query-execution.md#qry-902--a-diff-borrows-the-session-of-the-resource): the update
   script of `xn:diff`, run on the first revision, yields the second, and a diff leaves the session of
@@ -132,6 +162,10 @@
 - Clarify [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope): the L1 exclusion's
   stated reason. Requirements such as TXN-904 and NATIVE-508 do specify log output; each is verified
   by its own check rather than by the mutation lane. The shape, the filter and the census are unchanged.
+
+- Add the [OPS](OPS-operations.md) chapter with its distribution scope, OPS-101 to OPS-106: supported platforms per
+  artifact, native archives, one profile per release, a smoke test of every staged artifact with exact expected output,
+  promotion of exactly what was tested, and a rehearsal that proves a broken artifact blocks the release.
 
 - Clarify [FMT-202](FMT-disk-format.md#fmt-202--page-framing-and-checksum-scope).
   A reader may verify nonempty, direct, non-mapped FileChannel buffers with the system's

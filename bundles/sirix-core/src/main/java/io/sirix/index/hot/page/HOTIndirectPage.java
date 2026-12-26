@@ -34,6 +34,7 @@ import io.sirix.index.hot.SparsePartialKeys;
 import io.sirix.node.BytesOut;
 import io.sirix.page.interfaces.Page;
 import io.sirix.settings.Constants;
+import io.sirix.utils.NativeVectors;
 import jdk.incubator.vector.ByteVector;
 import jdk.incubator.vector.VectorShuffle;
 import jdk.incubator.vector.VectorSpecies;
@@ -322,11 +323,12 @@ public final class HOTIndirectPage implements Page {
    * constructor returns and shared by every copy-on-write copy of an unchanged layout. Final fields:
    * complete routing state exists before a page reference can expose the page, and it never changes,
    * so a lookup reads no flag and no separate holder. {@code gatherShuffle} is null on the scalar
-   * path (no extraction bytes, or a span wider than the vector).
+   * path (no extraction bytes, a span wider than the vector, or a processor whose vectors are
+   * narrower, where the shuffle would run in allocating Java code, CONV-310).
    */
   private final @Nullable VectorShuffle<Byte> gatherShuffle;
   private final int gatherLoadOffset; // min extraction position (start of load window)
-  private final boolean gatherFitsInVector; // true if span ≤ 32 bytes
+  private final boolean gatherFitsInVector; // true if span ≤ 32 bytes and such a vector is native
 
   /** Work counter: shuffles built; a copy of an unchanged layout builds none. */
   private static final LongAdder GATHER_CONSTRUCTIONS = new LongAdder();
@@ -548,8 +550,8 @@ public final class HOTIndirectPage implements Page {
         maxPos = pos;
     }
     final int vectorLen = BYTE_SPECIES.length();
-    if (maxPos - minPos + 1 > vectorLen) {
-      // Span exceeds vector width (>32 bytes for AVX2) — use scalar fallback
+    if (!NativeVectors.WIDTH_256 || maxPos - minPos + 1 > vectorLen) {
+      // No such vector, or the span exceeds it (>32 bytes for AVX2) — use the scalar gather
       gatherShuffle = null;
       gatherLoadOffset = 0;
       gatherFitsInVector = false;
@@ -772,9 +774,10 @@ public final class HOTIndirectPage implements Page {
    * Compute partial key using MultiMask layout.
    *
    * <p>
-   * Dispatches to SIMD path (vpshufb gather) when extraction positions span ≤32 key bytes, otherwise
-   * falls back to scalar. The SIMD path uses {@code ByteVector.rearrange()} which compiles to vpshufb
-   * on x86 AVX2 — a single-cycle byte shuffle instruction.
+   * Dispatches to SIMD path (vpshufb gather) when extraction positions span ≤32 key bytes and the
+   * processor has 256-bit vectors, otherwise falls back to scalar. The SIMD path uses
+   * {@code ByteVector.rearrange()} which compiles to vpshufb on x86 AVX2 — a single-cycle byte
+   * shuffle instruction.
    * </p>
    *
    * <p>

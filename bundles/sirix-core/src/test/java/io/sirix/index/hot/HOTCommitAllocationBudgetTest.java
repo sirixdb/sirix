@@ -17,6 +17,7 @@ import io.sirix.index.hot.page.HOTIndirectPage;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.page.PageReference;
 import io.sirix.page.interfaces.Page;
+import io.sirix.utils.NativeVectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
@@ -295,8 +296,13 @@ final class HOTCommitAllocationBudgetTest {
       // Established factories are an independent allocating control, but may also allocate a
       // temporary shuffle array depending on JVM escape analysis. The fold's exact graph budget
       // excludes that temporary workspace on every JVM.
-      final long pinnedGraphBytes = childBit == 72
+      // A graph with two key bytes further apart than a word owns its gather shuffle, 64 bytes, but
+      // only where 256-bit vectors are native (CONV-310).
+      final long twoMaskGraphBytes = NativeVectors.WIDTH_256
           ? 352L
+          : 288L;
+      final long pinnedGraphBytes = childBit == 72
+          ? twoMaskGraphBytes
           : 240L;
       assertTrue(outputBytes >= pinnedGraphBytes * ITERATIONS,
           "independent factory must allocate at least the required output graph");

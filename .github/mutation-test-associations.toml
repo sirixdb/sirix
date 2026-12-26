@@ -249,8 +249,24 @@ tests = ["io.sirix.index.hot.HOTIndirectLevelSplitTest", "io.sirix.index.name.Na
 
 [[association]]
 class = "io.sirix.index.hot.page.HOTIndirectPage"
-# FMT-306's routing-work contract is asserted outside the page's package.
-tests = ["io.sirix.index.hot.HOTIndirectLevelSplitTest", "io.sirix.budget.HOTLookupShapeWorkBudgetTest"]
+# FMT-306's routing-work contract is asserted outside the page's package. CONV-310: the gather's
+# suites are named after what they check, not after the page.
+tests = [
+  "io.sirix.index.hot.HOTIndirectLevelSplitTest",
+  "io.sirix.budget.HOTLookupShapeWorkBudgetTest",
+  "io.sirix.index.hot.page.HOTGatherPublicationTest",
+  "io.sirix.index.hot.page.HOTNodeRoutingPropertyTest",
+]
+
+# CONV-310: the suite that holds every form of the subset search to one answer is named after the
+# search, so neither the storage nor the form for narrower vectors reaches it by name.
+[[association]]
+class = "io.sirix.index.hot.SparsePartialKeys"
+tests = ["io.sirix.index.hot.SubsetSearchPropertyTest"]
+
+[[association]]
+class = "io.sirix.index.hot.NarrowSubsetSearch"
+tests = ["io.sirix.index.hot.SubsetSearchPropertyTest"]
 
 [[association]]
 class = "io.sirix.index.hot.AbstractHOTIndexWriter"

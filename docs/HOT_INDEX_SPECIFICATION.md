@@ -457,7 +457,7 @@ into a *dense partial key*:
 | Layout (id) | Stored fields | Extraction |
 |---|---|---|
 | `SINGLE_MASK` (0) | `initialBytePos` (int in memory, u16 on disk) and a 64-bit `bitMask` over the 8-byte big-endian window starting there | `Long.compress(getKeyWordAt(key, initialBytePos, keyLen), bitMask)` — PEXT (`hot/page/HOTIndirectPage.java#computeDensePartialKey`) |
-| `MULTI_MASK` (1) | `extractionPositions[]` (key byte indices, u8 each) and `extractionMasks[]` (one u64 per 8 extraction bytes) | gather the extraction bytes into big-endian chunk words, compress each with its mask, concatenate MSB-first (SIMD `vpshufb` if the span is ≤ 32 bytes, otherwise scalar) (`hot/page/HOTIndirectPage.java#computeMultiMaskPartialKey`, `#computeMultiMaskPartialKeySIMD`, `#computeMultiMaskPartialKeyScalar`) |
+| `MULTI_MASK` (1) | `extractionPositions[]` (key byte indices, u8 each) and `extractionMasks[]` (one u64 per 8 extraction bytes) | gather the extraction bytes into big-endian chunk words, compress each with its mask, concatenate MSB-first (SIMD `vpshufb` if the span is ≤ 32 bytes and the processor has 256-bit vectors, otherwise scalar) (`hot/page/HOTIndirectPage.java#computeMultiMaskPartialKey`, `#computeMultiMaskPartialKeySIMD`, `#computeMultiMaskPartialKeyScalar`) |
 
 - Enum ids are explicit stable bytes, not ordinals (`hot/page/HOTIndirectPage.java#NodeType` and `#LayoutType`, each with `getID` and
   `fromID`).
@@ -479,12 +479,15 @@ from the node's root to child `i` are set, all other bits of `D` are 0
 1. `SINGLE_MASK` and `initialBytePos ≥ keyLen` → child 0.
 2. `dense = extract(key)`.
 3. `matchMask = SparsePartialKeys.search(dense)`: bit `i` is set iff `(dense & sparse[i]) == sparse[i]`.
-   The storage arrays always have 32 elements so one 256-bit vector load covers all entries; byte
+   The storage arrays always have 32 elements so whole vector blocks can be loaded; byte
    keys with at most eight live entries use the allocation-free machine-word lanes in
-   `ByteLaneSearch.subset`; byte-key nodes with more entries use one `ByteVector.SPECIES_256` compare,
-   short keys up to two, int keys up to four
-   (`hot/SparsePartialKeys.java#MAX_ENTRIES`, `#BYTE_SPECIES`, `#SHORT_SPECIES`, `#INT_SPECIES`, `#search`, `#searchBytes`, `#searchShorts`, `#searchInts`). The scalar fallbacks are unreachable
-   because the species lengths are constants (`#searchBytes`, `#searchShorts`, `#searchInts`).
+   `ByteLaneSearch.subset`. On a processor with 256-bit vectors, byte-key nodes with more entries use
+   one `ByteVector.SPECIES_256` compare, short keys up to two, int keys up to four
+   (`hot/SparsePartialKeys.java#MAX_ENTRIES`, `#BYTE_SPECIES`, `#SHORT_SPECIES`, `#INT_SPECIES`, `#search`, `#searchBytes`, `#searchShorts`, `#searchInts`). With
+   narrower vectors (AArch64 NEON) the search compares byte keys eight at a time in a machine word and
+   wider keys one by one without branches (`hot/NarrowSubsetSearch.java#search`). The choice is one
+   constant per process taken from the width the processor prefers (`utils/NativeVectors.java#WIDTH_256`), and every form returns
+   the same mask ([CONV-310](../spec/CONV-conventions.md#conv-310--kernels-with-a-pinned-vector-width)).
 4. `matchMask == 0` → `NOT_FOUND` (−1), which callers treat as structural corruption.
 5. Prefer a match whose partial key equals `dense`; otherwise take the highest set bit of `matchMask`.
 
