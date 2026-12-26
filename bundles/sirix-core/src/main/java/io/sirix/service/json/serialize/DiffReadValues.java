@@ -6,10 +6,10 @@ import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.node.NodeKind;
 import io.sirix.node.json.NumberNode;
 import io.sirix.node.json.ObjectNamedNumberNode;
+import io.sirix.service.json.JsonNumber;
 
 import java.io.IOException;
 import java.util.Arrays;
-import java.util.Objects;
 
 /** Exact endpoint comparison using request-owned integral scratch. */
 final class DiffReadValues {
@@ -34,10 +34,9 @@ final class DiffReadValues {
     final byte oldType = integral(oldReader, 0);
     final byte newType = integral(newReader, 1);
     if (oldType != PrimitiveNumberValue.NONE && newType != PrimitiveNumberValue.NONE) {
-      // Preserve the existing type-sensitive Number.equals contract.
-      return oldType != newType || integers[0] != integers[1];
+      return integers[0] != integers[1];
     }
-    return !Objects.equals(oldReader.getNumberValue(), newReader.getNumberValue());
+    return !JsonNumber.sameValue(oldReader.getNumberValue(), newReader.getNumberValue());
   }
 
   void number(final JsonNodeReadOnlyTrx reader, final DiffReadJsonWriter writer) throws IOException {

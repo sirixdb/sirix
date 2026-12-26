@@ -11,6 +11,50 @@ public final class JsonNumber {
 
   private JsonNumber() {}
 
+  /**
+   * Whether two stored numbers are the same JSON number: whether the texts they are served as denote
+   * one decimal number (JAPI-307). The Java class, the scale, the notation and the sign of zero do
+   * not count. Two integral numbers of at most 64 bits are compared without allocation.
+   *
+   * @param first a stored number
+   * @param second a stored number
+   * @return {@code true} if both denote the same number
+   */
+  public static boolean sameValue(final Number first, final Number second) {
+    if (isLongIntegral(first) && isLongIntegral(second)) {
+      return first.longValue() == second.longValue();
+    }
+    if (first.equals(second)) {
+      return true;
+    }
+    if (!isFinite(first) || !isFinite(second)) {
+      // JSON has no text for these, and BigDecimal has no value for them.
+      return !isFinite(first) && !isFinite(second) && Double.compare(first.doubleValue(), second.doubleValue()) == 0;
+    }
+    return decimal(first).compareTo(decimal(second)) == 0;
+  }
+
+  private static boolean isLongIntegral(final Number number) {
+    return number instanceof Integer || number instanceof Long || number instanceof Short || number instanceof Byte;
+  }
+
+  private static boolean isFinite(final Number number) {
+    return switch (number) {
+      case Double value -> Double.isFinite(value);
+      case Float value -> Float.isFinite(value);
+      default -> true;
+    };
+  }
+
+  /** The number the served text denotes; for a binary fraction that is its shortest decimal text. */
+  private static BigDecimal decimal(final Number number) {
+    return switch (number) {
+      case BigDecimal value -> value;
+      case BigInteger value -> new BigDecimal(value);
+      default -> new BigDecimal(number.toString());
+    };
+  }
+
   private static Number stringDecimal(final String stringValue) {
     try {
       final BigDecimal exact = new BigDecimal(stringValue);

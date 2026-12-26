@@ -5,18 +5,23 @@ import io.sirix.access.Databases;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
+import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.cache.IndexLogKey;
 import io.sirix.index.IndexType;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageReference;
 import io.sirix.settings.Constants;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.util.Locale;
+import java.util.Random;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -26,12 +31,12 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * REST-308 and REST-302 clauses 2 to 4 on documents that span several leaf pages of one trie
- * height, where the computed source takes its candidates from page-level change evidence: value
- * updates on a leaf other than the first, growth into new leaves, a revert that removes them again,
- * and updates of a record too large for an inline slot image. Every compared pair must answer byte
- * for byte as the full comparison does and as the composed commit diffs do wherever every step has
- * a file.
+ * REST-308 and REST-302 clauses 2 to 4 on documents that span several leaf pages of one trie height
+ * or outgrow their trie, where the computed source takes its candidates from page-level change
+ * evidence: value updates on a leaf other than the first, growth into new leaves, a revert that
+ * removes them again, and updates of a record too large for an inline slot image. Every compared
+ * pair must answer byte for byte as the full comparison does and as the composed commit diffs do
+ * wherever every step has a file.
  */
 @Isolated
 final class CoreDiffReadPageEvidenceTest extends CoreDiffReadFixture {
@@ -169,6 +174,53 @@ final class CoreDiffReadPageEvidenceTest extends CoreDiffReadFixture {
   }
 
   /**
+   * Array elements whose values lie around the largest inline record. They are stored in a slot of
+   * their kind, in a slot that names no kind, as a removed record is, or outside the page with their
+   * DeweyID alone in the slot. Each is updated and none may be taken for a removed one.
+   */
+  @PlannedCoreDiffRead({"REST-302", "REST-308"})
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void updatesOfRecordsAroundTheInlineLimitAreFound(final boolean deweyIds) throws Exception {
+    final int shortest = Constants.MAX_RECORD_SIZE - 80;
+    final int count = 120;
+    final StringBuilder json = new StringBuilder("[");
+    for (int index = 0; index < count; index++) {
+      json.append(index == 0
+          ? "\""
+          : ",\"").append(text(shortest + index, 1)).append('"');
+    }
+    final Consumer<JsonNodeTrx> updates = writer -> {
+      at(writer, 0);
+      int index = 0;
+      do {
+        writer.setStringValue(text(shortest + index++, 2));
+      } while (writer.moveToRightSibling());
+      writer.commit();
+    };
+    final String resource = "limit";
+    if (deweyIds) {
+      historyWithDeweyIds(resource, HashType.ROLLING, json.append(']').toString(), updates);
+    } else {
+      history(resource, HashType.ROLLING, true, json.append(']').toString(), updates);
+    }
+    final CoreDiffRead.Response computed = respond(resource, 1, 2, new CoreDiffRead.Request());
+    assertFields(diff(computed.json()), "totalChangeCounts", counts(0, count, 0, 0));
+    final CoreDiffRead.Request recorded = new CoreDiffRead.Request().steps(steps(resource, 1, 2));
+    assertEquals(computed.body(), respond(resource, 1, 2, recorded).body(), "computed and recorded differ");
+  }
+
+  /** Letters no other seed has at the same place, in an order that does not compress. */
+  private static String text(final int length, final int seed) {
+    final Random random = new Random(length);
+    final StringBuilder text = new StringBuilder(length);
+    for (int index = 0; index < length; index++) {
+      text.append((char) ('a' + (random.nextInt(26) + seed) % 26));
+    }
+    return text.toString();
+  }
+
+  /**
    * One read without the fixture's reconciliation of observed positionings with the engine's document
    * visits: the engine counts a positioning on a record without an inline image twice, the cursor
    * move and the record lookup it delegates to, so that one-to-one reconciliation does not hold here.
@@ -186,6 +238,102 @@ final class CoreDiffReadPageEvidenceTest extends CoreDiffReadFixture {
   private static int total(final JsonObject counts) {
     return counts.get("inserted").getAsInt() + counts.get("updated").getAsInt() + counts.get("deleted").getAsInt()
         + counts.get("replaced").getAsInt();
+  }
+
+  /**
+   * r1 holds fewer records than one leaf; r2 updates one, renames another and appends enough for a
+   * taller trie; r3 updates a record of each leaf; r4 reverts to r1, back to the smaller trie. Pairs
+   * of different heights answer as the full comparison does, in both directions of the change.
+   */
+  @PlannedCoreDiffRead({"REST-302", "REST-308", "REST-309"})
+  @ParameterizedTest
+  @EnumSource(value = HashType.class, names = {"NONE", "ROLLING"})
+  void comparisonsAcrossAGrowthOfTheTrieAgreeWithTheFullComparisonAndTheComposedSteps(final HashType hash)
+      throws Exception {
+    final String resource = "growth-" + hash.name().toLowerCase(Locale.ROOT);
+    final int initial = Constants.NDP_NODE_COUNT - 100;
+    final long[] keys = new long[3];
+    history(resource, hash, true, "{\"m\":true,\"n\":" + numbers(initial) + "}", writer -> {
+      keys[0] = at(writer);
+      keys[1] = at(writer, 1, 700);
+      writer.setNumberValue(-1);
+      at(writer, 0);
+      writer.setObjectKeyName("renamed");
+      at(writer, 1, initial - 1);
+      for (int value = 0; value < 300; value++) {
+        writer.insertNumberValueAsRightSibling(value);
+      }
+      keys[2] = writer.getNodeKey();
+      writer.commit();
+      at(writer, 1, 3);
+      writer.setNumberValue(-3);
+      assertTrue(writer.moveTo(keys[2]));
+      writer.setNumberValue(-4);
+      writer.commit();
+      writer.revertTo(1);
+      writer.commit();
+    });
+    final int low = inspect(resource, 1, CoreDiffReadPageEvidenceTest::height);
+    assertTrue(low < inspect(resource, 2, CoreDiffReadPageEvidenceTest::height), "revision 2 must need a taller trie");
+    assertEquals(low, (int) inspect(resource, 4, CoreDiffReadPageEvidenceTest::height),
+        "revision 4 must need it no more");
+
+    final int[][] pairs = {{1, 2}, {1, 3}, {2, 4}, {3, 4}, {1, 4}};
+    final JsonObject[] expected =
+        {counts(300, 2, 0, 0), counts(300, 3, 0, 0), counts(0, 2, 300, 0), counts(0, 3, 300, 0), counts(0, 0, 0, 0)};
+    for (int index = 0; index < pairs.length; index++) {
+      final int[] pair = pairs[index];
+      final String name = pair[0] + ".." + pair[1];
+      final CoreDiffRead.Response computed = respond(resource, pair[0], pair[1], new CoreDiffRead.Request());
+      final CoreDiffRead.Response oracle =
+          respond(resource, pair[0], pair[1], new CoreDiffRead.Request().scope(keys[0], false));
+      assertEquals(oracle.body(), computed.body(), "computed and full comparison differ for revisions " + name);
+      assertFields(diff(computed.json()), "totalChangeCounts", expected[index]);
+      if (everyStepHasAFile(resource, pair[0], pair[1])) {
+        final CoreDiffRead.Request recorded = new CoreDiffRead.Request().steps(steps(resource, pair[0], pair[1]));
+        assertEquals(computed.body(), respond(resource, pair[0], pair[1], recorded).body(),
+            "computed and composed steps differ for revisions " + name);
+      }
+    }
+  }
+
+  /**
+   * A document of more than 1,024 leaves needs a third trie level, and its leaves behind the first
+   * 1,024 lie below another child of the root. A change there is found, in the growth and after it.
+   */
+  @PlannedCoreDiffRead({"REST-302", "REST-308", "REST-309"})
+  @Test
+  void changesBehindTheFirstMillionRecordsAreFound() throws Exception {
+    final String resource = "million";
+    final int leaves = Constants.INP_REFERENCE_COUNT;
+    final int initial = leaves * Constants.NDP_NODE_COUNT - 100;
+    final long[] last = new long[1];
+    history(resource, HashType.NONE, true, "{\"n\":" + numbers(initial) + "}", writer -> {
+      assertTrue(writer.moveToDocumentRoot());
+      assertTrue(writer.moveToFirstChild());
+      assertTrue(writer.moveToFirstChild());
+      assertTrue(writer.moveToLastChild());
+      for (int value = 0; value < 300; value++) {
+        writer.insertNumberValueAsRightSibling(value);
+      }
+      last[0] = writer.getNodeKey();
+      writer.commit();
+      writer.setNumberValue(-1);
+      writer.commit();
+    });
+    assertTrue(last[0] >> Constants.NDP_NODE_COUNT_EXPONENT >= leaves, "the last record must lie behind those leaves");
+    assertTrue(inspect(resource, 1, CoreDiffReadPageEvidenceTest::height) < inspect(resource, 2,
+        CoreDiffReadPageEvidenceTest::height), "revision 2 must need a taller trie");
+    final int[][] pairs = {{1, 2}, {2, 3}, {1, 3}};
+    final JsonObject[] expected = {counts(300, 0, 0, 0), counts(0, 1, 0, 0), counts(300, 0, 0, 0)};
+    for (int index = 0; index < pairs.length; index++) {
+      final int[] pair = pairs[index];
+      final CoreDiffRead.Response computed = respond(resource, pair[0], pair[1], new CoreDiffRead.Request());
+      assertFields(diff(computed.json()), "totalChangeCounts", expected[index]);
+      final CoreDiffRead.Request recorded = new CoreDiffRead.Request().steps(steps(resource, pair[0], pair[1]));
+      assertEquals(respond(resource, pair[0], pair[1], recorded).body(), computed.body(),
+          "computed and composed steps differ for revisions " + pair[0] + ".." + pair[1]);
+    }
   }
 
   private void assertOneHeight(final String resource, final int revisions) {

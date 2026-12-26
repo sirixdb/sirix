@@ -582,6 +582,12 @@ abstract class AbstractDiff<R extends NodeReadOnlyTrx & NodeCursor, W extends No
     if (depth.getOldDepth() > depth.getNewDepth()) { // Check if node has been deleted.
       diff = DiffType.DELETED;
       emitDiffs(diff);
+    } else if (depth.getNewDepth() > depth.getOldDepth()) {
+      // The old children of the new node's parent are exhausted, so the old cursor stands beside or
+      // behind that parent. Its siblings say nothing about a node of another child list: matching a
+      // node moved here against them would delete and re-insert the ones in between.
+      diff = DiffType.INSERTED;
+      emitDiffs(diff);
     } else if (checkUpdate(newRtx, oldRtx)) { // Check if node has been updated.
       diff = DiffType.UPDATED;
       final DiffDepth diffDepth = new DiffDepth(depth.getNewDepth(), depth.getOldDepth());
@@ -611,7 +617,8 @@ abstract class AbstractDiff<R extends NodeReadOnlyTrx & NodeCursor, W extends No
         FoundMatchingNode found = FoundMatchingNode.FALSE;
 
         while (oldRtx.hasRightSibling() && moveToRightSibling(oldRtx) && found == FoundMatchingNode.FALSE) {
-          if (checkNodeNamesOrValuesAndNodeKeys(newRtx, oldRtx)) {
+          // By its key alone: a node that also got a new name or value is still that node.
+          if (newRtx.getNodeKey() == oldRtx.getNodeKey()) {
             found = FoundMatchingNode.TRUE;
           }
         }
@@ -669,18 +676,6 @@ abstract class AbstractDiff<R extends NodeReadOnlyTrx & NodeCursor, W extends No
    * @return true if nodes are "equal", otherwise false
    */
   abstract boolean checkNodes(final R newRtx, final R oldRtx);
-
-  /**
-   * Check if nodes are equal excluding subtrees, excluding namespaces and attributes if full diffing
-   * is done.
-   *
-   * @param newRtx transactional cursor on new revision
-   * @param oldRtx transactional cursor on old revision
-   * @return true if nodes are "equal", otherwise false
-   */
-  private boolean checkNodeNamesOrValuesAndNodeKeys(R newRtx, R oldRtx) {
-    return newRtx.getNodeKey() == oldRtx.getNodeKey() && checkNodeNamesOrValues(newRtx, oldRtx);
-  }
 
   /**
    * Emit non structural diffs, that is for XML attribute- and namespace- nodes.
