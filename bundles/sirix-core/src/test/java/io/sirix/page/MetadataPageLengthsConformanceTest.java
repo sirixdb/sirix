@@ -215,6 +215,9 @@ final class MetadataPageLengthsConformanceTest {
       assertThrows(IllegalStateException.class, () -> new ByteArrayBytesIn(bytes).readBigInteger());
       assertThrows(IllegalStateException.class, () -> Bytes.wrapForRead(bytes).readUtf8());
     }
+    // A number has at least one byte.
+    assertThrows(IllegalStateException.class, () -> Bytes.wrapForRead(new byte[8]).readBigInteger());
+    assertThrows(IllegalStateException.class, () -> new ByteArrayBytesIn(new byte[8]).readBigInteger());
     final byte[] exact = with(new byte[8], 0, 4);
     assertEquals(0, Bytes.wrapForRead(exact).readBigInteger().signum());
     assertEquals(0, new ByteArrayBytesIn(exact).readBigInteger().signum());

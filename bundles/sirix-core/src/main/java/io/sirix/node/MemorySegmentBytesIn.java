@@ -79,7 +79,7 @@ public class MemorySegmentBytesIn implements BytesIn<MemorySegment> {
   @Override
   public BigInteger readBigInteger() {
     int length = readInt();
-    if (length < 0 || length > remaining()) {
+    if (length <= 0 || length > remaining()) {
       throw new IllegalStateException("Invalid BigInteger length: " + length);
     }
     byte[] bytes = new byte[length];

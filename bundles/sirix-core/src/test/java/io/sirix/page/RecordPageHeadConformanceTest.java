@@ -141,6 +141,18 @@ final class RecordPageHeadConformanceTest {
   }
 
   @Test
+  @DisplayName("a region kind that this version does not define is stepped over, however often it stands there")
+  void unknownRegionKindsAreSteppedOver() {
+    for (final byte unknown : new byte[] {RegionTable.KIND_COUNT, Byte.MAX_VALUE, -1}) {
+      final byte[] table =
+          {3, 0, 0, 0, unknown, 0, 1, 0, 0, 0, 7, unknown, 0, 1, 0, 0, 0, 8, RegionTable.KIND_STRING, 0, 1, 0, 0, 0, 9};
+      try (final RegionTable read = RegionTable.read(Bytes.wrapForRead(table), RegionTable.ALL_KINDS)) {
+        assertEquals(1, read.payload(RegionTable.KIND_STRING).byteSize());
+      }
+    }
+  }
+
+  @Test
   @DisplayName("an intact page of another place is refused by the record read and the column read")
   void intactPageOfAnotherPlace() {
     final Path database = create(true);

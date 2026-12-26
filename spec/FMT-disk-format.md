@@ -1937,7 +1937,8 @@ states them again. A reader MUST refuse a record page:
    complete column coverage (bit 2);
 3. whose structural flags have bit `0x40`, or whose extended flags have a bit other than `0x01` and
    `0x02`, or are zero;
-4. whose region table has one region kind twice, whether or not the reader wants that kind.
+4. whose region table has one region kind of this version twice, whether or not the reader wants that
+   kind. A kind that this version does not define is stepped over, however often it stands there.
 
 Each path that reads a record page MUST apply these rules: the read of the whole page, the search for
 its region table and the read of its columns alone.

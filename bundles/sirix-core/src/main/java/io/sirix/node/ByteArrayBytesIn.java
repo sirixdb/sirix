@@ -174,7 +174,7 @@ public final class ByteArrayBytesIn implements BytesIn<byte[]> {
   @Override
   public BigInteger readBigInteger() {
     int length = readInt();
-    if (length < 0 || length > remaining()) {
+    if (length <= 0 || length > remaining()) {
       throw new IllegalStateException("Invalid BigInteger length: " + length);
     }
     byte[] bytes = new byte[length];

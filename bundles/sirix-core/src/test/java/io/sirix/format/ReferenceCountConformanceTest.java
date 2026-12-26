@@ -120,4 +120,17 @@ final class ReferenceCountConformanceTest {
     assertEquals(3, path.getReferences());
     assertEquals(3, name.getValue());
   }
+
+  @Test
+  @DisplayName("a count that is 0 is not lowered")
+  void nothingUnusedIsCountedDown() {
+    final PathNode path = pathNode(1);
+    path.decrementReferenceCount();
+    assertThrows(IllegalStateException.class, path::decrementReferenceCount);
+    assertEquals(0, path.getReferences());
+    final HashCountEntryNode name = new HashCountEntryNode(1L, 1);
+    name.decrementValue();
+    assertThrows(IllegalStateException.class, name::decrementValue);
+    assertEquals(0, name.getValue());
+  }
 }
