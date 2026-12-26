@@ -432,7 +432,7 @@ go in as it is, and a smaller size does not excuse it.
 
 One row differs from what was accepted: the encoding of lists of more than 10 revisions. The accepted
 one did not hold the condition for the bytes of a commit, so it was replaced on the same day. The
-maintainer has not confirmed this yet.
+maintainer confirmed its own widths and repetitions on 2026-12-26.
 
 | Choice | Recommendation | What the other choice costs |
 | --- | --- | --- |
