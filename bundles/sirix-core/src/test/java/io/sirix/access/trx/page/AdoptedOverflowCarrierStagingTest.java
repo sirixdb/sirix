@@ -21,6 +21,7 @@ import io.sirix.index.IndexType;
 import io.sirix.io.SharedArenas;
 import io.sirix.io.StorageType;
 import io.sirix.page.KeyValueLeafPage;
+import io.sirix.page.PageReference;
 import io.sirix.settings.Constants;
 import io.sirix.settings.VersioningType;
 import java.io.ByteArrayInputStream;
@@ -255,6 +256,9 @@ final class AdoptedOverflowCarrierStagingTest {
         assertEquals(truthPerPage[pk], slots.length,
             where + ": page " + pk + " slot index disagrees with the document");
         indexed += slots.length;
+        for (final PageReference overflow : kv.getReferencesMap().values()) {
+          assertTrue(overflow.hasHash(), where + ": an overflow page of page " + pk + " has no checksum (FMT-249)");
+        }
         for (final int slot : slots) {
           if (kv.isFusedOverflowDescriptor(slot)) {
             descriptors++;
