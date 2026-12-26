@@ -238,7 +238,7 @@ tests = ["io.sirix.index.hot.HOTIndirectLevelSplitTest", "io.sirix.index.name.Na
 [[association]]
 class = "io.sirix.index.hot.page.HOTIndirectPage"
 # FMT-306's routing-work contract is asserted outside the page's package.
-tests = ["io.sirix.index.hot.HOTIndirectLevelSplitTest", "io.sirix.budget.HOTLookupShapeWorkBudgetTest", "io.sirix.index.hot.HOTExtractionDistancePropertyTest"]
+tests = ["io.sirix.index.hot.HOTIndirectLevelSplitTest", "io.sirix.budget.HOTLookupShapeWorkBudgetTest", "io.sirix.index.hot.HOTCompatibleChildFoldTest", "io.sirix.index.hot.HOTExtractionDistancePropertyTest"]
 
 [[association]]
 class = "io.sirix.index.hot.AbstractHOTIndexWriter"
@@ -1330,7 +1330,7 @@ tests = ["io.sirix.access.TextFileChecksumConformanceTest"]
 # FMT-241/249: the overflow section of a node-history page is tested through the page.
 [[association]]
 class = "io.sirix.page.NodeHistoryFrame"
-tests = ["io.sirix.page.NodeHistoryPageConformanceTest"]
+tests = ["io.sirix.page.NodeHistoryPageConformanceTest", "io.sirix.page.NodeHistoryPageRefusalConformanceTest"]
 
 # FMT-503: removed names are tested against a model of the slots and through a store.
 [[association]]

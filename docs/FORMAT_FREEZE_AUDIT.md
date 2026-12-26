@@ -131,10 +131,11 @@ the seed 6355470259277203292: `<root><a><a/>x</a><a/></root>`, remove node 2, th
 the repairs fails on the same sample. (5) `getValueNode()` of an XML transaction throws a `ClassCastException` on a
 text node (`access/trx/node/xml/XmlNodeReadOnlyTrxImpl.java:122`): `TextNode` is no `ImmutableValueNode`.
 
-**Mutation lane.** On the lines that these repairs change, the lane makes 356 mutants of the core module. Those that no
-selected test killed have led to behaviour tests, to code that is gone, or to the names of existing tests in
-`.github/mutation-test-associations.toml`. One is recorded as equivalent. Four that no test reaches lie in lines that the
-repairs only moved or formatted again: three in the diagnostic log line of `getSlottedValue`, one in `getValueNode()` above.
+**Mutation lane.** On the lines that these repairs change, the lane makes 356 mutants of the core module. Its last run
+killed 345. Six more, in `NodeHistoryFrame` and `HOTIndirectPage`, die in tests that this run did not select and that are
+now named in `.github/mutation-test-associations.toml`; that was tried with the same changes made by hand. One is recorded as equivalent.
+The lane stays red over four that no test reaches, in lines that the repairs only moved or formatted again: three in the
+diagnostic log line of `getSlottedValue`, one in `getValueNode()` above.
 
 ## 1. Must be changed before the freeze
 
