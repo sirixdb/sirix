@@ -744,8 +744,7 @@ final class HOTTrieReaderBoundContractTest {
     FIRST_BATCH_RECLAIMED(true, true, false), FIRST_BATCH_FAILS_WHILE_RECLAIMED(true, true,
         true), FIRST_BATCH_FAILS_ON_STABLE_BYTES(true, false, true), SECOND_BATCH_RECLAIMED(false, true,
             false), SECOND_BATCH_FAILS_WHILE_RECLAIMED(false, true,
-                true), SECOND_BATCH_FAILS_ON_STABLE_BYTES(false, false, true),
-    MAXIMUM_RECLAIMED(false, true, false);
+                true), SECOND_BATCH_FAILS_ON_STABLE_BYTES(false, false, true), MAXIMUM_RECLAIMED(false, true, false);
 
     private final boolean firstBatch;
     private final boolean reclaims;
