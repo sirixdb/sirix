@@ -83,9 +83,32 @@ Every subtree is a contiguous run in the global unsigned lexicographic order.
    combines fragments and resolves transaction log references. A physical posting slot may
    remain after deletion, with logical iteration suppressing the empty value. Compare live
    minima in place on a writer, since an earlier seek may precede a change in the same
-   transaction. Immutable readers may memoize validated minima. A failed lifetime stamp
+   transaction. Immutable readers may memoize validated minima and maxima. A failed lifetime stamp
    discards the read before publication and retries. The range cursor seeks through the same
    public bound methods.
+
+### A snapshot can reuse the end of a subtree
+
+Repeated gap probes exposed the cost of searching the same predecessor and then stepping back
+to the same routed leaf. On the resident movie title index, 100,000 warm probes below their
+routed leaves made 78,167 floor searches on the first ordered implementation. Some leaves cannot
+pack their discriminative bits into a single PEXT mask. A repeated search there can allocate
+scratch space again in `buildPextIndex`. Even with the page in memory this costs extra work.
+
+A floor search that runs past the last slot has already established a useful fact. Copy the
+maximum within that leaf's validated read batch. It is the maximum of the child just visited.
+It is also the maximum one level higher if that child is the last one. I8 and I12 justify
+repeating this argument up the right edge, stopping at the first other child or the top of
+the descent. Publishing past a right sibling could hide a key in that sibling. No extra page
+is read to learn a maximum.
+
+Only a maximum **strictly below** the probe lets us skip a subtree. Equality could be the lower
+bound itself. When the immediate left sibling of the routed leaf passes this test and the
+probe precedes that leaf, slot zero of the validated leaf is already the answer. At a higher
+level the routed subtree could start in an earlier leaf, so use the ordinary successor walk.
+Above the routed leaf a spent final sibling proves the whole level spent. Resume the same
+ascent with the original read-ahead decision. A writer must bypass both extrema even when the
+parent object has not changed, since the transaction may have modified its child.
 
 ## What reached callers on main
 

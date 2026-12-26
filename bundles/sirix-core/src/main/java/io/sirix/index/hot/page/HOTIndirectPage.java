@@ -971,7 +971,7 @@ public final class HOTIndirectPage implements Page {
     // UNCONDITIONAL volatile store, deliberately not guarded by a `!= null` pre-check. The guard
     // would be a check-then-act on a field a concurrent reader publishes: a reader inside
     // cacheChildFirstKey can observe null, this writer can then observe null and skip the clear,
-    // and the reader's subsequent store installs a memo holding the PRE-rewrite first key that
+    // and the reader's subsequent store installs a memo holding the PRE-rewrite extremum that
     // nothing will ever invalidate — after which a lower-bound sibling probe can use stale range
     // metadata and skip a subtree that holds in-range keys. The store also supplies the release edge
     // that publishes
@@ -980,7 +980,8 @@ public final class HOTIndirectPage implements Page {
   }
 
   /**
-   * Lazily memoized subtree first-key per child, for lower-bound sibling probes in read-only
+   * Lazily memoized subtree extrema for bound probes. The first numChildren slots store minima,
+   * the remaining numChildren slots store maxima. The keys are immutable in read-only
    * sessions. PURELY an in-memory memo of derivable data — never serialized, never consulted by
    * writers (a write transaction can re-point a child {@link PageReference}'s page without touching
    * this node, which no parent-local invalidation can observe; the trie reader therefore only
@@ -1008,12 +1009,29 @@ public final class HOTIndirectPage implements Page {
    * {@link #childFirstKeyCache}.
    */
   public void cacheChildFirstKey(final int index, final byte[] firstKey) {
+    cacheChildKey(index, firstKey);
+  }
+
+  /** Validated maximum of a read-only subtree, if a floor descent has seen its right edge. */
+  public byte @Nullable [] cachedChildLastKey(final int index) {
+    final AtomicReferenceArray<byte[]> cache = childFirstKeyCache;
+    return cache == null
+        ? null
+        : cache.get(numChildren + index);
+  }
+
+  /** The maximum shares the minimum's lifetime, publication rules and invalidation. */
+  public void cacheChildLastKey(final int index, final byte[] lastKey) {
+    cacheChildKey(numChildren + index, lastKey);
+  }
+
+  private void cacheChildKey(final int slot, final byte[] key) {
     AtomicReferenceArray<byte[]> cache = childFirstKeyCache;
     if (cache == null) {
-      cache = new AtomicReferenceArray<>(MAX_NODE_ENTRIES);
+      cache = new AtomicReferenceArray<>(2 * numChildren);
       childFirstKeyCache = cache;
     }
-    cache.set(index, firstKey);
+    cache.set(slot, key);
   }
 
   /**
@@ -1026,7 +1044,7 @@ public final class HOTIndirectPage implements Page {
   public void sortChildrenByFirstKey(final byte[][] firstKeys) {
     if (partialKeys == null || numChildren < 2)
       return;
-    childFirstKeyCache = null; // slot order changes — drop memoized first keys
+    childFirstKeyCache = null; // slot order changes — drop memoized extrema
     for (int i = 1; i < numChildren; i++) {
       final byte[] keyI = firstKeys[i];
       final int partI = partialKeys[i];
@@ -1692,7 +1710,7 @@ public final class HOTIndirectPage implements Page {
     }
     if (childReferences[offset] == null) {
       childReferences[offset] = new PageReference();
-      childFirstKeyCache = null; // a slot gained a subtree — drop memoized first keys
+      childFirstKeyCache = null; // a slot gained a subtree — drop memoized extrema
     }
     return childReferences[offset];
   }
@@ -1706,7 +1724,7 @@ public final class HOTIndirectPage implements Page {
     // UNCONDITIONAL volatile store, deliberately not guarded by a `!= null` pre-check. The guard
     // would be a check-then-act on a field a concurrent reader publishes: a reader inside
     // cacheChildFirstKey can observe null, this writer can then observe null and skip the clear,
-    // and the reader's subsequent store installs a memo holding the PRE-rewrite first key that
+    // and the reader's subsequent store installs a memo holding the PRE-rewrite extremum that
     // nothing will ever invalidate — after which a lower-bound sibling probe can use stale range
     // metadata and skip a subtree that holds in-range keys. The store also supplies the release edge
     // that publishes

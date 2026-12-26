@@ -35,10 +35,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -401,6 +403,98 @@ final class HOTTrieReaderBoundContractTest {
   }
 
   @Test
+  void aWarmGapSkipsItsSpentNeighbourButStillFindsTheMaximumOnEquality() {
+    final HOTLeafPage left = spy(leaf(0x61, 0x68));
+    final HOTLeafPage right = leaf(0x78);
+    final HOTIndirectPage node = HOTIndirectPage.createBiNode(nextPageKey++, 1, 4, ref(left), ref(right), 1);
+    final PageReference root = ref(node);
+    final byte[] probe = key(0x69);
+    try (var reader = reader(true)) {
+      assertSame(right, reader.lowerBound(root, probe).leaf);
+      assertSame(right, reader.upperBound(root, probe).leaf);
+      assertSame(right, reader.currentLeafPage());
+      assertNull(reader.advanceToNextLeaf());
+      verify(left).findEntry(probe, 1);
+      final var lower = reader.lowerBound(root, buffer(0xff, 0x68), 1);
+      assertSame(left, lower.leaf);
+      assertEquals(1, lower.indexInLeaf);
+      assertSame(right, reader.advanceToNextLeaf());
+      assertSame(right, reader.upperBound(root, key(0x68)).leaf);
+      final HOTLeafPage replacement = leaf(0x61, 0x71);
+      node.setChildReference(0, ref(replacement));
+      assertSame(replacement, reader.lowerBound(root, probe).leaf);
+    }
+  }
+
+  @Test
+  void aWarmGapKeepsTheValidatedLeafEvenIfItsReferenceIsCleared() {
+    final HOTLeafPage right = spy(leaf(0x78));
+    final PageReference rightRef = ref(right).setKey(102);
+    final PageReference root = ref(HOTIndirectPage.createBiNode(nextPageKey++, 1, 4, ref(leaf(0x61)), rightRef, 1));
+    final StorageEngineReader storage = mock(StorageEngineReader.class);
+    when(storage.loadHOTPage(rightRef)).thenReturn(leaf(0x78));
+    try (var reader = new HOTTrieReader(storage)) {
+      final byte[] probe = key(0x68);
+      assertSame(right, reader.lowerBound(root, probe).leaf);
+      // Removing the swizzle leaves the stamp valid. Resolving the same reference again
+      // would load a second copy even though the routed leaf already holds the answer.
+      doAnswer(invocation -> {
+        final Object result = invocation.callRealMethod();
+        assertTrue(rightRef.clearPageIfSame(right));
+        return result;
+      }).when(right).findEntry(probe, 1);
+      assertSame(right, reader.upperBound(root, probe).leaf);
+      assertNull(rightRef.getPage());
+      assertTrue(reader.validateCurrentLeaf());
+    }
+  }
+
+  @Test
+  void aWriterCannotUseASnapshotsOldMaximum() {
+    final HOTLeafPage left = leaf(0x61);
+    final HOTLeafPage right = leaf(0x78);
+    final PageReference root = ref(HOTIndirectPage.createBiNode(nextPageKey++, 1, 4, ref(left), ref(right), 1));
+    try (var snapshot = reader(true)) {
+      assertSame(right, snapshot.lowerBound(root, key(0x68)).leaf);
+    }
+    try (var writer = reader(false)) {
+      assertTrue(left.put(key(0x71), VALUE));
+      assertSame(left, writer.lowerBound(root, key(0x68)).leaf);
+    }
+  }
+
+  @Test
+  void aSpentLeafInsideTheFloorSubtreeDoesNotProveTheWholeSubtreeSpent() {
+    final HOTLeafPage first = leaf(0x61);
+    final HOTLeafPage second = leaf(0x73);
+    final HOTLeafPage right = leaf(0x78);
+    final HOTIndirectPage inner = HOTIndirectPage.createBiNode(nextPageKey++, 1, 6, ref(first), ref(second), 1);
+    final PageReference root = ref(HOTIndirectPage.createBiNode(nextPageKey++, 1, 4, ref(inner), ref(right), 2));
+    try (var reader = reader(true)) {
+      assertSame(second, reader.lowerBound(root, key(0x68)).leaf);
+      assertSame(second, reader.upperBound(root, key(0x69)).leaf);
+      assertSame(right, reader.advanceToNextLeaf());
+    }
+  }
+
+  @Test
+  void aWarmProbeAboveTheLastSubtreeSkipsItsEntireRightEdge() {
+    final HOTLeafPage left = leaf(0x61);
+    final HOTLeafPage last = leaf(0x6A);
+    final HOTIndirectPage right = spy(HOTIndirectPage.createBiNode(nextPageKey++, 1, 6, ref(leaf(0x68)), ref(last), 1));
+    final PageReference root = ref(HOTIndirectPage.createBiNode(nextPageKey++, 1, 4, ref(left), ref(right), 2));
+    try (var reader = reader(true)) {
+      final byte[] probe = key(0x70);
+      assertSame(left, reader.navigateToLeaf(root, probe));
+      assertNull(reader.lowerBound(root, probe).leaf);
+      clearInvocations(right);
+      assertNull(reader.upperBound(root, probe).leaf);
+      verifyNoInteractions(right);
+      assertSame(last, reader.lowerBound(root, key(0x69)).leaf);
+    }
+  }
+
+  @Test
   void aWriterSeekSeesTheNewSiblingMinimum() {
     final HOTLeafPage left = leaf(0x76);
     final HOTLeafPage right = leaf(0x78);
@@ -650,7 +744,8 @@ final class HOTTrieReaderBoundContractTest {
     FIRST_BATCH_RECLAIMED(true, true, false), FIRST_BATCH_FAILS_WHILE_RECLAIMED(true, true,
         true), FIRST_BATCH_FAILS_ON_STABLE_BYTES(true, false, true), SECOND_BATCH_RECLAIMED(false, true,
             false), SECOND_BATCH_FAILS_WHILE_RECLAIMED(false, true,
-                true), SECOND_BATCH_FAILS_ON_STABLE_BYTES(false, false, true);
+                true), SECOND_BATCH_FAILS_ON_STABLE_BYTES(false, false, true),
+    MAXIMUM_RECLAIMED(false, true, false);
 
     private final boolean firstBatch;
     private final boolean reclaims;
@@ -717,6 +812,11 @@ final class HOTTrieReaderBoundContractTest {
             assertNotNull(lower.leaf, "the retried seek must still find the bound");
             assertKey(key(bound), lower.leaf.getKey(lower.indexInLeaf), "lowerBound after a reclaimed leaf");
             assertEquals(1, lower.leaf.getGuardCount(), "after a torn read the reader guards the leaf it returns");
+            if (disturbance == Disturbance.MAXIMUM_RECLAIMED) {
+              // The torn copy said 17. Reusing it for the gap seek would skip the guarded retry
+              // of the left subtree, leaving the snapshot with the wrong maximum.
+              assertKey(key(0x19), rootPage.cachedChildLastKey(0), "only the validated maximum may be published");
+            }
           } else {
             final byte[] searchKey = key(probe);
             assertSame(readFailure,
@@ -773,9 +873,13 @@ final class HOTTrieReaderBoundContractTest {
       if (disturbance.fails) {
         throw readFailure;
       }
-      return result;
+      return disturbance == Disturbance.MAXIMUM_RECLAIMED
+          ? key(0x17)
+          : result;
     };
-    if (disturbance.firstBatch) {
+    if (disturbance == Disturbance.MAXIMUM_RECLAIMED) {
+      doAnswer(answer).when(leaf).getLastKey();
+    } else if (disturbance.firstBatch) {
       doAnswer(answer).when(leaf).getEntryCount();
     } else {
       doAnswer(answer).when(leaf).findEntry(any(byte[].class), anyInt());

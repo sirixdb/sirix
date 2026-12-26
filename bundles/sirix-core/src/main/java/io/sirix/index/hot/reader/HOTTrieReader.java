@@ -279,9 +279,9 @@ public final class HOTTrieReader implements AutoCloseable {
    */
   public HOTTrieReader(StorageEngineReader storageEngineReader) {
     this.storageEngineReader = Objects.requireNonNull(storageEngineReader);
-    // Child-first-key memoization is sound ONLY on a read-only snapshot: everything below a
+    // Child key memoization is sound ONLY on a read-only snapshot: everything below a
     // committed PageReference is immutable (swizzle/evict cycles reload identical content), so
-    // a subtree's first key is a constant of the parent page object. A WRITE transaction can
+    // subtree extrema are constant for the life of the parent. A WRITE transaction can
     // re-point a child reference's page without touching the parent node, which no
     // parent-local invalidation can observe — so writer-backed readers never touch the cache.
     //
@@ -314,7 +314,7 @@ public final class HOTTrieReader implements AutoCloseable {
     return spanScratch;
   }
 
-  /** See the constructor — memoized first-key probes are restricted to read-only snapshots. */
+  /** See the constructor — memoized extrema are restricted to read-only snapshots. */
   private final boolean firstKeyCacheEnabled;
 
   /**
@@ -652,7 +652,7 @@ public final class HOTTrieReader implements AutoCloseable {
     // routed leaf, so a sibling whose first key lies on the far side of that bit can still hold
     // the bound.
     if (belowLeaf) {
-      return boundBelowRoutedLeaf(searchKey, searchKeyLen, isLowerBound);
+      return boundBelowRoutedLeaf(candidateLeaf, searchKey, searchKeyLen, isLowerBound);
     }
     // One more read of the same leaf, for the read-ahead decision only (§4.4.2): a step that
     // continues a walk searchKey was already on hints, one that re-positions does not, and the bit
@@ -714,14 +714,19 @@ public final class HOTTrieReader implements AutoCloseable {
    * first key is still above it, to the last subtree whose first key is {@code <= searchKey}; the
    * bound is inside that subtree or the first entry after it.
    */
-  private LowerBoundResult boundBelowRoutedLeaf(final byte[] searchKey, final int searchKeyLen,
-      final boolean isLowerBound) {
+  private LowerBoundResult boundBelowRoutedLeaf(final HOTLeafPage candidate, final byte[] searchKey,
+      final int searchKeyLen, final boolean isLowerBound) {
     final TraversalPath path = traversalPath();
     for (int depth = pathDepth - 1; depth >= 0; depth--) {
       final HOTIndirectPage node = path.nodes[depth];
       final int routed = path.childIndices[depth];
       if (routed == 0) {
         continue; // the node starts with its routed child, which starts above searchKey
+      }
+      // No page has been visited since the validated route. If its immediate predecessor
+      // ends before the probe, the route already has the right stamp and continuation path.
+      if (depth == pathDepth - 1 && endsBefore(node, routed - 1, searchKey, searchKeyLen)) {
+        return new LowerBoundResult(candidate, 0);
       }
       final int floor;
       if (compareFirstKeyOfChild(node, routed - 1, searchKey, searchKeyLen) <= 0) {
@@ -770,7 +775,7 @@ public final class HOTTrieReader implements AutoCloseable {
       final HOTIndirectPage node = path.nodes[depth];
       final int lastChild = node.getNumChildren() - 1;
       final int next = path.childIndices[depth] + 1;
-      if (next > lastChild) {
+      if (next > lastChild || endsBefore(node, lastChild, searchKey, searchKeyLen)) {
         // searchKey sorts above this whole node; continue with its right siblings. This level is
         // spent, so if it decided searchKey's place the step out of it continues searchKey's walk.
         walkOn |= differingBit >= node.getMostSignificantBitIndex();
@@ -797,6 +802,15 @@ public final class HOTTrieReader implements AutoCloseable {
     return LowerBoundResult.EXHAUSTED;
   }
 
+  /** A strict comparison leaves equality to the ordinary lower/upper bound logic. */
+  private boolean endsBefore(final HOTIndirectPage node, final int child, final byte[] key, final int len) {
+    if (!firstKeyCacheEnabled) {
+      return false;
+    }
+    final byte @Nullable [] maximum = node.cachedChildLastKey(child);
+    return maximum != null && Arrays.compareUnsigned(maximum, 0, maximum.length, key, 0, len) < 0;
+  }
+
   /**
    * The subtree at the top of the path stack starts at or below {@code searchKey}. Descend along the
    * last child whose first key is {@code <= searchKey} and take the bound from that leaf, or from the
@@ -813,8 +827,17 @@ public final class HOTTrieReader implements AutoCloseable {
       final boolean isLowerBound, boolean successorStartsAbove, final int differingBit) {
     final TraversalPath path = traversalPath();
     final int entryDepth = pathDepth;
-    PageReference ref = path.nodes[pathDepth - 1].getChildReference(path.childIndices[pathDepth - 1]);
     while (true) {
+      final HOTIndirectPage parent = path.nodes[pathDepth - 1];
+      final int index = path.childIndices[pathDepth - 1];
+      if (endsBefore(parent, index, searchKey, searchKeyLen)) {
+        if (successorStartsAbove) {
+          return firstEntryOfNextLeaf(false);
+        }
+        pathDepth = entryDepth;
+        return boundAfterPathPosition(searchKey, searchKeyLen, isLowerBound, differingBit);
+      }
+      final PageReference ref = parent.getChildReference(index);
       if (ref == null) {
         throw structuralCorruption("lower-bound floor child has no reference");
       }
@@ -822,9 +845,13 @@ public final class HOTTrieReader implements AutoCloseable {
       if (page instanceof HOTLeafPage leaf) {
         final int found;
         final int entryCount;
+        final byte @Nullable [] maximum;
         try {
           found = leaf.findEntry(searchKey, searchKeyLen);
           entryCount = leaf.getEntryCount();
+          maximum = firstKeyCacheEnabled && found == -(entryCount + 1)
+              ? leaf.getLastKey()
+              : null;
         } catch (RuntimeException e) {
           if (validateCurrentLeaf()) {
             throw e;
@@ -842,6 +869,18 @@ public final class HOTTrieReader implements AutoCloseable {
         final int insertionPoint = -(found + 1);
         if (insertionPoint < entryCount) {
           return new LowerBoundResult(leaf, insertionPoint);
+        }
+        if (maximum != null) {
+          // The validated last slot is also the maximum of each enclosing child subtree
+          // until a right sibling intervenes. Share one immutable copy along that edge.
+          for (int d = pathDepth - 1; d >= entryDepth - 1; d--) {
+            final HOTIndirectPage ancestor = path.nodes[d];
+            final int slot = path.childIndices[d];
+            ancestor.cacheChildLastKey(slot, maximum);
+            if (slot != ancestor.getNumChildren() - 1) {
+              break;
+            }
+          }
         }
         if (successorStartsAbove) {
           // A later child on the path is known to exist. Stepping back out of the subtree this seek
@@ -876,7 +915,6 @@ public final class HOTTrieReader implements AutoCloseable {
         successorStartsAbove = true;
       }
       pushPath(ref, node, child);
-      ref = node.getChildReference(child);
     }
   }
 

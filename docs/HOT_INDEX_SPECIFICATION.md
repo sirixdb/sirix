@@ -1116,7 +1116,7 @@ or absent, of any length including zero, shorter or longer than every stored key
 | LB3 | The result depends on `S` alone: buffer bytes at or past `searchKeyLen` never take part in routing, comparison or the branch decision |
 | LB4 | A search key that no bit separates from a stored key (one of the two is the other followed only by `0x00` bytes) is still ordered by length (§0.2), and the seek reports a bound or exhaustion instead of failing |
 | LB5 | The returned leaf is positioned on the reader's path stack, so `advanceToNextLeaf()` continues in key order and `range(root, from, to)` returns exactly the stored keys in `[from, to]`, ascending, each once |
-| LB6 | A seek allocates nothing per leaf entry it inspects, beyond the one result object it returns. Sibling first keys (memoized on a read-only snapshot, compared in place after a leftmost descent on a writer) are resolved only on the side of the routed leaf that decides the result, never for the routed leaf itself, and not at all for an exact hit or a position strictly inside the leaf |
+| LB6 | A seek allocates nothing per leaf entry it inspects, beyond the one result object it returns. Sibling first keys (memoized on a read-only snapshot, compared in place after a leftmost descent on a writer) are resolved only on the side of the routed leaf that decides the result, never for the routed leaf itself, and not at all for an exact hit or a position strictly inside the leaf. A snapshot may also memoize a maximum on a required descent. A warm seek must skip a known spent immediate predecessor when the probe sorts below the routed leaf, and a known spent final sibling when it sorts above. Use strict unsigned comparison over the logical probe length. Writers bypass both caches |
 | LB7 | LB1 to LB5 hold on every tree the writers can publish. The seek decides by key order alone (I8, I12) and never infers the position of a subtree's other keys from its first key and a bit position: with multi-entry leaves a subtree can hold keys on both sides of the bit at which the search key differs from the routed leaf (§4.3.2) |
 
 Preconditions: the tree satisfies I8 and I12 of §2.8, so children ascend by first key and their key
@@ -1181,6 +1181,29 @@ the deciding level. Phase 3 above and each level of phase 4 compare at most six 
 Phase 3 above can resume at a higher ancestor after exhausting a last child. A minimum costs one
 memo hit or one leftmost descent. Within one node the search excludes already compared
 children from the binary search, including on a writer with no memo.
+
+**Reusing a subtree maximum.** A read-only snapshot may skip a child whose cached maximum is
+strictly below the logical probe. This proves that every key of the child precedes both bounds.
+Equality still takes the ordinary ordered walk because the maximum itself can answer LB1. A writer
+bypasses both extrema, even when it shares a committed parent with another reader.
+
+* Below the routed leaf, if the immediate left sibling ends before the probe, the answer is the
+  validated routed leaf's slot zero. No page or stack change intervenes. This shortcut applies at
+  the leaf's own level only. The first entry of a higher sibling could be in an earlier leaf.
+* Above the routed leaf, if the final right sibling ends before the probe, I8 and I12 place every
+  other child before the probe too. Pop the level with the same read-ahead rule.
+* During a floor descent, a spent child has the same continuation whether the evidence is its cached
+  maximum or a validated leaf search. With a known higher sibling advance once without read-ahead.
+  Otherwise resume the ascent from the original floor child.
+
+A maximum is learned only when an already required floor search finds the probe past a leaf's last
+entry. Copy that entry in the same stamp-checked read batch. A failed validation discards the copy
+and retries. The leaf maximum is also its parent's maximum exactly when it is the last child.
+Continue this argument up the descent, stopping after recording the first child with a right sibling
+or the child where the descent began. Share the immutable key along this chain. The memo has one
+slot per extremum per child, is discarded on the same updates as the minimum, costs no additional
+page reads and never enters the stored format. Each shortcut costs at most one comparison against a
+cached maximum. No maximum is resolved by a separate traversal.
 
 ### 4.4 Range scan
 
