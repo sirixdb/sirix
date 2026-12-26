@@ -124,7 +124,7 @@ final class XmlHashRefreshWorkBudgetTest {
         if (!position.equals("first")) {
           assertTrue(writer.moveToFirstChild());
         }
-        // The move itself reads the moved record twice and, for each of its two index notifications, the
+        // The move itself reads the moved record once and, for each of its two index notifications, the
         // parent of the value in the moved subtree. The hash maintenance reads through the write path,
         // which binds the engine's reusable record: a read of its own would create a record view.
         try (final HashWrites writes = new HashWrites(writer, parent)) {
@@ -143,8 +143,8 @@ final class XmlHashRefreshWorkBudgetTest {
                      .assertExactly(work, 2,
                          "the source parent is prepared once to capture its own hash and once to replace it together"
                              + " with what the moved subtree and the changed boundary contributed")
-                     .assertExactly(reads, 4,
-                         "the hash maintenance must add no record read to the move's own four, whatever the position,"
+                     .assertExactly(reads, 3,
+                         "the hash maintenance must add no record read to the move's own three, whatever the position,"
                              + " the moved kind or the depth of the two parents");
         }
         assertTrue(writer.moveTo(parent));
