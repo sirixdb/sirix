@@ -2,6 +2,20 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [VER-307](VER-versioning-bitemporal.md#ver-307--what-a-restore-window-promises). A restore window
+  of n bounds how many stored pages one page is restored from, for every n from 1 on. With a window of
+  1 every changed page is stored in full. A window above 256 stores pages as a window of 256 does. The
+  window never changes what a revision holds, and a record page that names more fragments than its
+  window admits is refused.
+- Amend [VER-301](VER-versioning-bitemporal.md#ver-301--versioning-strategy-equivalence). A record that
+  no longer fits its page once the fragments are combined is stored outside it, and every page written
+  from the combined one names it there. Writing a page fails if a record it has to keep is missing.
+  Compressing the strings of a page while it is written changes neither a value nor a DeweyID, and a
+  record that moves to another page takes along no bytes that only its former page can read. A resource
+  that already lacks records stays readable and writable, and its update log leaves open the array
+  positions it cannot count.
+- Amend [TXN-202](TXN-transactions-durability.md#txn-202--private-uncommitted-changes). A write
+  transaction reads every node of its revision as it is, in whichever form the page stores the record.
 - Add [CONV-310](CONV-conventions.md#conv-310--kernels-with-a-pinned-vector-width). A kernel written
   for a fixed vector width runs it only where the processor has that width. Elsewhere it takes a form
   that allocates nothing and returns the same result.
