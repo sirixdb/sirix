@@ -90,6 +90,10 @@ before M1:
 bundles/sirix-benchmarks/scripts/format-integration-timing.sh <directory> checksums
 ```
 
+The stage ends as FAILED even when every timing passes: the kit for parent pages also counts the bytes a decode
+allocates, after its timings, and takes the 16 bytes for each older fragment above as a regression. The timings are in
+the ledger all the same. A small trial of the stage with that kit alone ran to its end on a shared cloud machine.
+
 *To take it out:* revert five commits, newest first: "test(format): an overflow page of the background flush keeps its
 checksum", "test(format): checksums of fragments read past the caches
 and of projection fragments", "Expect the checksum form in the stored bytes of the kill-switch page", "Write both
