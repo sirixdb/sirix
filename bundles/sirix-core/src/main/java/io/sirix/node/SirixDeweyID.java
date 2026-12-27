@@ -28,6 +28,7 @@ import io.sirix.node.interfaces.SimpleDeweyID;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Arrays;
+import java.util.Objects;
 
 import static java.util.Objects.requireNonNull;
 
@@ -276,18 +277,23 @@ public final class SirixDeweyID implements Comparable<SirixDeweyID>, SimpleDewey
   }
 
   public SirixDeweyID(byte[] deweyIDbytes, int offset, int length) {
-    int division = 1;
-    int currentLevel = 1;
+    Objects.checkFromIndexSize(offset, length, deweyIDbytes.length);
+    // Each encoded division takes at least one byte. The leading 1 is implicit.
+    final int[] scratch = new int[length + 1];
+    final int count = decodeDivisions(deweyIDbytes, offset, length, scratch);
+    this.divisionValues = count == scratch.length
+        ? scratch
+        : Arrays.copyOf(scratch, count);
+    this.level = calcLevel(divisionValues);
+  }
 
-    int[] tempDivision = new int[10];
-    int tempDivisionLength = 0;
-
-    // the first division "1" is implicit there and not encoded in
-    // deweyIDbytes
-    tempDivision[tempDivisionLength++] = 1;
-
-    // first scan deweyID bytes to get length
-
+  /**
+   * Decode the same slice as the byte constructor into caller-owned storage, including the implicit
+   * root. The destination needs at most length + 1 entries. Returns the number of entries written.
+   */
+  public static int decodeDivisions(byte[] deweyIDbytes, int offset, int length, int[] destination) {
+    int count = 0;
+    destination[count++] = 1;
     int binaryTreeSearchIndex = 0;
     boolean prefixBit = true;
     int suffixlength = 0;
@@ -326,17 +332,7 @@ public final class SirixDeweyID implements Comparable<SirixDeweyID>, SimpleDewey
         if (suffixlength == 0) {
           // -1 is not a valid Divisionvalue
           if (suffix != -1) {
-            division++;
-
-            if (tempDivisionLength == tempDivision.length) {
-              int[] newTempDivision = new int[tempDivisionLength + 5];
-              System.arraycopy(tempDivision, 0, newTempDivision, 0, tempDivisionLength);
-              tempDivision = newTempDivision;
-            }
-
-            tempDivision[tempDivisionLength++] = suffix;
-            if (suffix % 2 == 1)
-              currentLevel++;
+            destination[count++] = suffix;
           }
 
           prefixBit = true;
@@ -346,9 +342,7 @@ public final class SirixDeweyID implements Comparable<SirixDeweyID>, SimpleDewey
       }
     }
 
-    this.level = currentLevel;
-    this.divisionValues = new int[division];
-    System.arraycopy(tempDivision, 0, divisionValues, 0, division);
+    return count;
   }
 
   public SirixDeweyID(int[] divisionValues) {

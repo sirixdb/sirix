@@ -197,6 +197,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
   private ProjectionStructuralOrderDirectory.@Nullable Accessor structuralOrderDirectory;
   /** Nodes whose new local label is too long; the next maintenance shortens them (FMT-310). */
   private @Nullable LongArrayList crowdedNodes;
+  private final LongFunction<ImmutableNode> orderLookup = this::readNode;
   /** Records below a relabelled node; their persisted rows must follow. */
   private @Nullable LongOpenHashSet orderRelabels;
   private ProjectionStructuralOrderDirectory.@Nullable RelabelSink orderRelabelSink;
@@ -708,7 +709,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
       final long[] ordered = finalRecords.toLongArray();
       final Long2ObjectOpenHashMap<byte[]> labels = new Long2ObjectOpenHashMap<>(ordered.length);
       for (final long key : ordered) {
-        final byte[] label = directory.fullLabel(key, this::readNode, orderRelabelSink()).toBytes();
+        final byte[] label = directory.fullLabelBytes(key, orderLookup, orderRelabelSink());
         ReplayWorkDiagnostics.projectionIdentityLabelBytes(label.length);
         labels.put(key, label);
       }
@@ -788,13 +789,19 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
     return record;
   }
 
-  private void collectIdentitySubtree(final long root, final LongOpenHashSet records, final LongOpenHashSet visited) {
+  private long collectIdentitySubtree(final long root, final LongOpenHashSet records, final LongOpenHashSet visited) {
     if (readNode(root) == null) {
-      return;
+      return 0L;
     }
+    long count = 0L;
     long key = root;
     while (key >= 0) {
-      if (!visited.add(key) || collectIdentityRecord(key, records) >= 0) {
+      if (!visited.add(key)) {
+        key = nextNodeAfterSubtreeWithin(key, root);
+        continue;
+      }
+      if (collectIdentityRecord(key, records) >= 0) {
+        count++;
         key = nextNodeAfterSubtreeWithin(key, root);
         continue;
       }
@@ -806,6 +813,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
           ? structural.getFirstChildKey()
           : nextNodeAfterSubtreeWithin(key, root);
     }
+    return count;
   }
 
   @Override
@@ -990,8 +998,8 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
       if (positions.containsKey(candidate)) {
         continue;
       }
-      final SirixDeweyID label = structuralOrderDirectory().fullLabel(candidate, this::readNode, orderRelabelSink());
-      positions.put(candidate, new InsertionPosition(label.toBytes(), false, 0L));
+      final byte[] label = structuralOrderDirectory().fullLabelBytes(candidate, orderLookup, orderRelabelSink());
+      positions.put(candidate, new InsertionPosition(label, false, 0L));
     }
   }
 
@@ -1070,8 +1078,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
         return;
       }
       if (recordKey == currentKey) {
-        final SirixDeweyID orderLabel = orderDirectory.fullLabel(recordKey, this::readNode, orderRelabelSink());
-        final byte[] encodedLabel = orderLabel.toBytes();
+        final byte[] encodedLabel = orderDirectory.fullLabelBytes(recordKey, orderLookup, orderRelabelSink());
         if (!entries.isEmpty()
             && Math.addExact(pendingLabelBytes, encodedLabel.length) > STRUCTURAL_BATCH_LABEL_BYTES) {
           flushStructuralBatch(null, entries, labels);
@@ -1895,11 +1902,6 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
   }
 
   /**
-   * Retire or un-retire a record's order slot. Labels themselves are NOT minted here: the directory
-   * mints one lazily the first time a record's row label is needed, which keeps this notification —
-   * the ingestion hot path — free of document reads and HOT-trie writes.
-   */
-  /**
    * The ONE sink every order-label mint in this listener goes through, so no path can leave a label
    * that is too long behind.
    */
@@ -1907,6 +1909,8 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
     ProjectionStructuralOrderDirectory.RelabelSink sink = orderRelabelSink;
     if (sink == null) {
       sink = new ProjectionStructuralOrderDirectory.RelabelSink() {
+        private @Nullable LongOpenHashSet visited;
+
         @Override
         public void crowded(final long nodeKey) {
           LongArrayList crowded = crowdedNodes;
@@ -1929,10 +1933,13 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
             return 1L;
           }
           // A container's label is a prefix of the label of every row below it.
-          final LongOpenHashSet rows = new LongOpenHashSet();
-          collectIdentitySubtree(nodeKey, rows, new LongOpenHashSet());
-          relabels.addAll(rows);
-          return Math.max(1, rows.size());
+          // Count all its record roots, even those already queued by an overlapping cluster.
+          if (visited == null) {
+            visited = new LongOpenHashSet();
+          } else {
+            visited.clear();
+          }
+          return Math.max(1L, collectIdentitySubtree(nodeKey, relabels, visited));
         }
       };
       orderRelabelSink = sink;
@@ -1940,6 +1947,11 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
     return sink;
   }
 
+  /**
+   * Retire or un-retire a record's order slot. Labels themselves are NOT minted here: the directory
+   * mints one lazily the first time a record's row label is needed, which keeps this notification —
+   * the ingestion hot path — free of document reads and HOT-trie writes.
+   */
   private void maintainStructuralOrder(final IndexController.ChangeType type, final long nodeKey) {
     if (type == IndexController.ChangeType.DELETE) {
       stageStructuralDelete(nodeKey);
@@ -2003,7 +2015,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
       throw new IllegalStateException(
           "Projection index " + indexDef.getID() + " cannot relabel moved structural node " + nodeKey);
     }
-    structuralOrderDirectory().relabelDisplaced(nodeKey, this::readNode, orderRelabelSink());
+    structuralOrderDirectory().relabelDisplaced(nodeKey, orderLookup, orderRelabelSink());
   }
 
   private void markDirty(final long recordKey, final long[] changedColumnWords) {
@@ -2431,7 +2443,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
       if (crowded != null) {
         final ProjectionStructuralOrderDirectory.Accessor directory = structuralOrderDirectory();
         for (int index = 0; index < crowded.size(); index++) {
-          directory.relabelCluster(crowded.getLong(index), this::readNode, orderRelabelSink());
+          directory.relabelCluster(crowded.getLong(index), orderLookup, orderRelabelSink());
         }
       }
     } catch (final RuntimeException | Error failure) {
@@ -2471,10 +2483,11 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
       dirty = new LongOpenHashSet();
       dirtyColumnWords = new Long2ObjectOpenHashMap<>();
     }
-    final LongOpenHashSet relabelled = dirty == null
-        ? LongOpenHashSet.of()
-        : drainOrderRelabels(dirty, dirtyColumnWords);
-    if (dirty == null || dirty.isEmpty()) {
+    if (dirty == null) {
+      return;
+    }
+    final LongSet relabelled = drainOrderRelabels(dirty, dirtyColumnWords);
+    if (dirty.isEmpty()) {
       return;
     }
     try {
@@ -2507,17 +2520,18 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
   /**
    * Take over the relabelled records, so the apply rewrites their rows.
    */
-  private LongOpenHashSet drainOrderRelabels(final LongOpenHashSet dirty,
+  private LongSet drainOrderRelabels(final LongOpenHashSet dirty,
       final Long2ObjectOpenHashMap<long[]> dirtyColumnWords) {
     final LongOpenHashSet relabels = orderRelabels;
     orderRelabels = null;
     if (relabels == null || relabels.isEmpty()) {
-      return LongOpenHashSet.of();
+      return LongSet.of();
     }
     for (final LongIterator iterator = relabels.iterator(); iterator.hasNext();) {
       final long recordKey = iterator.nextLong();
       if (dirty.add(recordKey)) {
-        dirtyColumnWords.put(recordKey, allColumnWords.clone());
+        // This pass has finished dirty marking. Both downstream mask consumers copy before mutating.
+        dirtyColumnWords.put(recordKey, allColumnWords);
       }
     }
     return relabels;
@@ -2559,7 +2573,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
    */
   private boolean applyIncremental(final LongOpenHashSet dirty, final Long2ObjectOpenHashMap<long[]> dirtyColumnWords,
       final @Nullable Long2ByteOpenHashMap rootProvenance,
-      final @Nullable ArrayList<StructuralDelta> completedStructuralDeltas, final LongOpenHashSet relabelled) {
+      final @Nullable ArrayList<StructuralDelta> completedStructuralDeltas, final LongSet relabelled) {
     final ProjectionIndexHOTStorage storage = new ProjectionIndexHOTStorage(storageEngineWriter, indexDef.getID());
     final ProjectionIndexMetadata meta = readMetadata(storage);
     if (meta == null) {
@@ -2614,7 +2628,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
 
   private boolean applyIncremental(final LongOpenHashSet dirty, final Long2ObjectOpenHashMap<long[]> dirtyColumnWords,
       final @Nullable Long2ByteOpenHashMap rootProvenance,
-      final @Nullable ArrayList<StructuralDelta> completedStructuralDeltas, final LongOpenHashSet relabelled,
+      final @Nullable ArrayList<StructuralDelta> completedStructuralDeltas, final LongSet relabelled,
       final ProjectionIndexHOTStorage storage, final ProjectionIndexMetadata meta, final byte[] persistedKinds,
       final MaintenanceGlobalDictionary @Nullable [] globalDictionaries,
       final ProjectionSetSummaryChunks.Accessor setValueRowCounts) {
