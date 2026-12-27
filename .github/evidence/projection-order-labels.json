@@ -4,23 +4,23 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.index.projection.projectionorderlabel-test",
       "kind": "fail-before",
-      "commit": "cfa4173b27af848cab72784b97fa08b5425c4485",
+      "commit": "bb5862ecd1c082d621cf82cb7f85b883ea2895f1",
       "base": "04dfa0b9b4c6c41f4fdf40a08f515381c5aeba3f",
       "task": ":sirix-core:test",
       "filter": "io.sirix.index.projection.ProjectionOrderLabel*Test",
       "verdict": "proven",
       "head_exit": 0,
       "base_exit": 1,
-      "head_tests": 51,
+      "head_tests": 52,
       "head_failed": 0,
       "head_skipped": 0,
-      "base_tests": 51,
-      "base_failed": 33
+      "base_tests": 52,
+      "base_failed": 34
     },
     {
       "id": "fail-before-sirix-query-test-io.sirix.query.projectionorderhistorypropertytest",
       "kind": "fail-before",
-      "commit": "cfa4173b27af848cab72784b97fa08b5425c4485",
+      "commit": "bb5862ecd1c082d621cf82cb7f85b883ea2895f1",
       "base": "04dfa0b9b4c6c41f4fdf40a08f515381c5aeba3f",
       "task": ":sirix-query:test",
       "filter": "io.sirix.query.ProjectionOrderHistoryPropertyTest",
@@ -31,7 +31,7 @@
       "head_failed": 0,
       "head_skipped": 0,
       "base_tests": 2,
-      "base_failed": 2
+      "base_failed": 1
     }
   ]
 }
