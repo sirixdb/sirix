@@ -2972,8 +2972,13 @@ final class JsonNodeTrxImpl extends
         }
 
         checkMoveAncestors(toMove);
-        // The check may commit or flush, which releases the page the record was read from.
-        detachFromPage(toMove);
+        // Read now what lies in the page: the check may commit or flush, which releases the page the
+        // record was read from, and the first link the move changes may make that page grow and give
+        // its frame back. Later only the node key and the DeweyID are read, which are no part of it.
+        final long originalParentKey = toMove.getParentKey();
+        final long formerLeftSiblingKey = toMove.getLeftSiblingKey();
+        final long formerRightSiblingKey = toMove.getRightSiblingKey();
+        final long subtreeSize = toMove.getDescendantCount() + 1;
         checkAccessAndCommit();
 
         final StructNode nodeAnchor = nodeReadOnlyTrx.getStructuralNode();
@@ -2982,17 +2987,15 @@ final class JsonNodeTrxImpl extends
           pendingStructuralChange = toMove.getNodeKey();
           indexController.notifyBeforeStructuralChange(toMove.getNodeKey());
           structuralSurgeryStarted = true;
-          final JsonHashingMutation hashes = beginMoveHashes(toMove, nodeAnchor, MovePosition.AS_FIRST_CHILD);
+          final JsonHashingMutation hashes = beginMoveHashes(toMove.getNodeKey(), originalParentKey,
+              formerRightSiblingKey, nodeAnchor, MovePosition.AS_FIRST_CHILD);
           // Past every validation and the no-op guard, so only a move that REALLY happens touches
           // the statistics -- a rejected or no-op move used to permanently disable summary-served
           // aggregates for whole path subtrees. This pass subtracts the subtree from the paths it
           // sits under NOW; the matching re-attach runs after the path summary has been adapted.
           transferPathStatsForMovedSubtree(toMove, false);
-          // Save original parent key before the move (toMove may be a flyweight singleton that gets
-          // mutated during adaptForMove).
-          final long originalParentKey = toMove.getParentKey();
           final long movedSize = hashes == null && countsPerOperation()
-              ? toMove.getDescendantCount() + 1
+              ? subtreeSize
               : 0;
           final long newParentKey = nodeAnchor.getNodeKey();
           // Capture position identity BEFORE the move for the update-operations tuples (#1074).
@@ -3009,7 +3012,8 @@ final class JsonNodeTrxImpl extends
           notifySubtreeIndexChange(movedNodeKey, IndexController.ChangeType.DELETE);
 
           // Adapt pointers (no text node merging for JSON).
-          adaptForMove(toMove, nodeAnchor, MovePosition.AS_FIRST_CHILD);
+          adaptForMove(movedNodeKey, originalParentKey, formerLeftSiblingKey, formerRightSiblingKey, nodeAnchor,
+              MovePosition.AS_FIRST_CHILD);
           nodeReadOnlyTrx.moveTo(toMove.getNodeKey());
 
           // Re-attribute every path-bearing record, including anonymous and fused arrays.
@@ -3088,8 +3092,13 @@ final class JsonNodeTrxImpl extends
 
       if (node instanceof StructNode toMove) {
         checkMoveAncestors(toMove);
-        // The check may commit or flush, which releases the page the record was read from.
-        detachFromPage(toMove);
+        // Read now what lies in the page: the check may commit or flush, which releases the page the
+        // record was read from, and the first link the move changes may make that page grow and give
+        // its frame back. Later only the node key and the DeweyID are read, which are no part of it.
+        final long originalParentKey = toMove.getParentKey();
+        final long formerLeftSiblingKey = toMove.getLeftSiblingKey();
+        final long formerRightSiblingKey = toMove.getRightSiblingKey();
+        final long subtreeSize = toMove.getDescendantCount() + 1;
         checkAccessAndCommit();
 
         final StructNode nodeAnchor = nodeReadOnlyTrx.getStructuralNode();
@@ -3098,16 +3107,16 @@ final class JsonNodeTrxImpl extends
           pendingStructuralChange = toMove.getNodeKey();
           indexController.notifyBeforeStructuralChange(toMove.getNodeKey());
           structuralSurgeryStarted = true;
-          final JsonHashingMutation hashes = beginMoveHashes(toMove, nodeAnchor, MovePosition.AS_RIGHT_SIBLING);
+          final JsonHashingMutation hashes = beginMoveHashes(toMove.getNodeKey(), originalParentKey,
+              formerRightSiblingKey, nodeAnchor, MovePosition.AS_RIGHT_SIBLING);
           // Past every validation and the no-op guard, so only a move that REALLY happens touches
           // the statistics -- a rejected or no-op move used to permanently disable summary-served
           // aggregates for whole path subtrees. This pass subtracts the subtree from the paths it
           // sits under NOW; the matching re-attach runs after the path summary has been adapted.
           transferPathStatsForMovedSubtree(toMove, false);
           final long parentKey = nodeAnchor.getParentKey();
-          final long originalParentKey = toMove.getParentKey();
           final long movedSize = hashes == null && countsPerOperation()
-              ? toMove.getDescendantCount() + 1
+              ? subtreeSize
               : 0;
           final long newParentKey = parentKey;
           // Capture position identity BEFORE the move for the update-operations tuples (#1074).
@@ -3124,7 +3133,8 @@ final class JsonNodeTrxImpl extends
           notifySubtreeIndexChange(movedNodeKey, IndexController.ChangeType.DELETE);
 
           // Adapt pointers (no text node merging for JSON).
-          adaptForMove(toMove, nodeAnchor, MovePosition.AS_RIGHT_SIBLING);
+          adaptForMove(movedNodeKey, originalParentKey, formerLeftSiblingKey, formerRightSiblingKey, nodeAnchor,
+              MovePosition.AS_RIGHT_SIBLING);
           nodeReadOnlyTrx.moveTo(toMove.getNodeKey());
 
           // Re-attribute every path-bearing record, including anonymous and fused arrays.
@@ -3264,8 +3274,8 @@ final class JsonNodeTrxImpl extends
     moveTo(beforeNodeKey);
   }
 
-  private @Nullable JsonHashingMutation beginMoveHashes(final StructNode moved, final StructNode anchor,
-      final MovePosition position) {
+  private @Nullable JsonHashingMutation beginMoveHashes(final long movedKey, final long oldParent, final long right,
+      final StructNode anchor, final MovePosition position) {
     if (nodeHashing.isBulkInsert() && !nodeHashing.isAutoCommit()) {
       return null;
     }
@@ -3273,9 +3283,6 @@ final class JsonNodeTrxImpl extends
     if (!hashes.begin()) {
       return null;
     }
-    final long movedKey = moved.getNodeKey();
-    final long oldParent = moved.getParentKey();
-    final long right = moved.getRightSiblingKey();
     final long anchorKey = anchor.getNodeKey();
     final long newParent = position == MovePosition.AS_FIRST_CHILD
         ? anchorKey
@@ -3305,112 +3312,111 @@ final class JsonNodeTrxImpl extends
    * the sibling chain, including when detaching an only child or attaching to an empty parent;
    * last-child appends rely on these cached endpoints. JSON-specific: no text node merging.
    *
-   * @param fromNode root {@link StructNode} of the subtree to be moved
+   * @param movedKey root of the subtree to be moved
+   * @param formerParentKey its parent before the move
+   * @param formerLeftKey its left sibling before the move
+   * @param formerRightKey its right sibling before the move
    * @param toNode the {@link StructNode} which is the anchor of the new subtree
    * @param pos determines if it has to be inserted as a first child or a right sibling
    */
-  private void adaptForMove(final StructNode fromNode, final StructNode toNode, final MovePosition pos) {
+  private void adaptForMove(final long movedKey, final long formerParentKey, final long formerLeftKey,
+      final long formerRightKey, final StructNode toNode, final MovePosition pos) {
     ingestArrayPositions = null;
-    assert fromNode != null;
     assert toNode != null;
     assert pos != null;
     markStructuralMutation();
 
-    // === Source side: detach fromNode from its current position ===
+    // === Source side: detach the moved node from its current position ===
 
     // Modify parent's child count.
-    final StructNode parent =
-        storageEngineWriter.prepareRecordForModification(fromNode.getParentKey(), IndexType.DOCUMENT, -1);
+    final StructNode parent = storageEngineWriter.prepareRecordForModification(formerParentKey, IndexType.DOCUMENT, -1);
     switch (pos) {
       case AS_RIGHT_SIBLING -> {
-        if (fromNode.getParentKey() != toNode.getParentKey() && storeChildCount) {
+        if (formerParentKey != toNode.getParentKey() && storeChildCount) {
           parent.decrementChildCount();
         }
       }
       case AS_FIRST_CHILD -> {
-        if (fromNode.getParentKey() != toNode.getNodeKey() && storeChildCount) {
+        if (formerParentKey != toNode.getNodeKey() && storeChildCount) {
           parent.decrementChildCount();
         }
       }
     }
     // Adapt first child key of former parent.
-    if (parent.getFirstChildKey() == fromNode.getNodeKey()) {
-      parent.setFirstChildKey(fromNode.getRightSiblingKey());
+    if (parent.getFirstChildKey() == movedKey) {
+      parent.setFirstChildKey(formerRightKey);
     }
-    if (!fromNode.hasRightSibling()) {
-      parent.setLastChildKey(fromNode.getLeftSiblingKey());
+    if (formerRightKey == Fixed.NULL_NODE_KEY.getStandardProperty()) {
+      parent.setLastChildKey(formerLeftKey);
     }
     persistUpdatedRecord(parent);
 
     // Adapt left sibling key of former right sibling.
-    if (fromNode.hasRightSibling()) {
+    if (formerRightKey != Fixed.NULL_NODE_KEY.getStandardProperty()) {
       final StructNode rightSibling =
-          storageEngineWriter.prepareRecordForModification(fromNode.getRightSiblingKey(), IndexType.DOCUMENT, -1);
-      rightSibling.setLeftSiblingKey(fromNode.getLeftSiblingKey());
+          storageEngineWriter.prepareRecordForModification(formerRightKey, IndexType.DOCUMENT, -1);
+      rightSibling.setLeftSiblingKey(formerLeftKey);
       persistUpdatedRecord(rightSibling);
     }
 
     // Adapt right sibling key of former left sibling.
-    if (fromNode.hasLeftSibling()) {
+    if (formerLeftKey != Fixed.NULL_NODE_KEY.getStandardProperty()) {
       final StructNode leftSibling =
-          storageEngineWriter.prepareRecordForModification(fromNode.getLeftSiblingKey(), IndexType.DOCUMENT, -1);
-      leftSibling.setRightSiblingKey(fromNode.getRightSiblingKey());
+          storageEngineWriter.prepareRecordForModification(formerLeftKey, IndexType.DOCUMENT, -1);
+      leftSibling.setRightSiblingKey(formerRightKey);
       persistUpdatedRecord(leftSibling);
     }
 
     // No text node merging for JSON (unlike XML).
 
-    // === Target side: insert fromNode at new position ===
+    // === Target side: insert the moved node at new position ===
     switch (pos) {
-      case AS_FIRST_CHILD -> processMoveAsFirstChild(fromNode, toNode);
-      case AS_RIGHT_SIBLING -> processMoveAsRightSibling(fromNode, toNode);
+      case AS_FIRST_CHILD -> processMoveAsFirstChild(movedKey, formerParentKey, toNode);
+      case AS_RIGHT_SIBLING -> processMoveAsRightSibling(movedKey, formerParentKey, toNode);
     }
   }
 
   /**
    * Process moving a node as the first child of the target node.
    */
-  private void processMoveAsFirstChild(final StructNode fromNode, final StructNode toNode) {
+  private void processMoveAsFirstChild(final long movedKey, final long formerParentKey, final StructNode toNode) {
     // Increment child count of new parent (if not already parent).
     StructNode newParent =
         storageEngineWriter.prepareRecordForModification(toNode.getNodeKey(), IndexType.DOCUMENT, -1);
-    if (fromNode.getParentKey() != toNode.getNodeKey() && storeChildCount) {
+    if (formerParentKey != toNode.getNodeKey() && storeChildCount) {
       newParent.incrementChildCount();
     }
 
     if (!newParent.hasFirstChild()) {
-      newParent.setLastChildKey(fromNode.getNodeKey());
+      newParent.setLastChildKey(movedKey);
     }
 
     if (toNode.hasFirstChild()) {
       // Adapt left sibling key of former first child.
       final StructNode oldFirstChild =
           storageEngineWriter.prepareRecordForModification(toNode.getFirstChildKey(), IndexType.DOCUMENT, -1);
-      oldFirstChild.setLeftSiblingKey(fromNode.getNodeKey());
+      oldFirstChild.setLeftSiblingKey(movedKey);
       final long oldFirstChildNodeKey = oldFirstChild.getNodeKey();
       persistUpdatedRecord(oldFirstChild);
 
       // Adapt right sibling key of moved node.
-      final StructNode moved =
-          storageEngineWriter.prepareRecordForModification(fromNode.getNodeKey(), IndexType.DOCUMENT, -1);
+      final StructNode moved = storageEngineWriter.prepareRecordForModification(movedKey, IndexType.DOCUMENT, -1);
       moved.setRightSiblingKey(oldFirstChildNodeKey);
       persistUpdatedRecord(moved);
     } else {
       // Adapt right sibling key of moved node (no siblings).
-      final StructNode moved =
-          storageEngineWriter.prepareRecordForModification(fromNode.getNodeKey(), IndexType.DOCUMENT, -1);
+      final StructNode moved = storageEngineWriter.prepareRecordForModification(movedKey, IndexType.DOCUMENT, -1);
       moved.setRightSiblingKey(Fixed.NULL_NODE_KEY.getStandardProperty());
       persistUpdatedRecord(moved);
     }
 
-    // Set fromNode as new first child of parent.
+    // Set the moved node as new first child of parent.
     newParent = storageEngineWriter.prepareRecordForModification(toNode.getNodeKey(), IndexType.DOCUMENT, -1);
-    newParent.setFirstChildKey(fromNode.getNodeKey());
+    newParent.setFirstChildKey(movedKey);
     persistUpdatedRecord(newParent);
 
     // Adapt left sibling key and parent key of moved node.
-    final StructNode moved =
-        storageEngineWriter.prepareRecordForModification(fromNode.getNodeKey(), IndexType.DOCUMENT, -1);
+    final StructNode moved = storageEngineWriter.prepareRecordForModification(movedKey, IndexType.DOCUMENT, -1);
     moved.setLeftSiblingKey(Fixed.NULL_NODE_KEY.getStandardProperty());
     moved.setParentKey(toNode.getNodeKey());
     persistUpdatedRecord(moved);
@@ -3419,9 +3425,9 @@ final class JsonNodeTrxImpl extends
   /**
    * Process moving a node as the right sibling of the target node.
    */
-  private void processMoveAsRightSibling(final StructNode fromNode, final StructNode toNode) {
+  private void processMoveAsRightSibling(final long movedKey, final long formerParentKey, final StructNode toNode) {
     // Increment child count of parent if moving between different parents.
-    if (fromNode.getParentKey() != toNode.getParentKey()) {
+    if (formerParentKey != toNode.getParentKey()) {
       final StructNode parentNode =
           storageEngineWriter.prepareRecordForModification(toNode.getParentKey(), IndexType.DOCUMENT, -1);
       if (storeChildCount) {
@@ -3434,7 +3440,7 @@ final class JsonNodeTrxImpl extends
     final StructNode insertAnchor =
         storageEngineWriter.prepareRecordForModification(toNode.getNodeKey(), IndexType.DOCUMENT, -1);
     final long rightSiblKey = insertAnchor.getRightSiblingKey();
-    insertAnchor.setRightSiblingKey(fromNode.getNodeKey());
+    insertAnchor.setRightSiblingKey(movedKey);
     persistUpdatedRecord(insertAnchor);
 
     final long insertAnchorNodeKey = insertAnchor.getNodeKey();
@@ -3443,27 +3449,26 @@ final class JsonNodeTrxImpl extends
       // Adapt left sibling key of former right sibling.
       final StructNode oldRightSibling =
           storageEngineWriter.prepareRecordForModification(rightSiblKey, IndexType.DOCUMENT, -1);
-      oldRightSibling.setLeftSiblingKey(fromNode.getNodeKey());
+      oldRightSibling.setLeftSiblingKey(movedKey);
       persistUpdatedRecord(oldRightSibling);
     }
 
     if (rightSiblKey == Fixed.NULL_NODE_KEY.getStandardProperty()) {
       final StructNode parent =
           storageEngineWriter.prepareRecordForModification(toNode.getParentKey(), IndexType.DOCUMENT, -1);
-      parent.setLastChildKey(fromNode.getNodeKey());
+      parent.setLastChildKey(movedKey);
       persistUpdatedRecord(parent);
     }
 
     // Adapt right- and left-sibling key of moved node.
-    final StructNode movedNode =
-        storageEngineWriter.prepareRecordForModification(fromNode.getNodeKey(), IndexType.DOCUMENT, -1);
+    final StructNode movedNode = storageEngineWriter.prepareRecordForModification(movedKey, IndexType.DOCUMENT, -1);
     movedNode.setRightSiblingKey(rightSiblKey);
     movedNode.setLeftSiblingKey(insertAnchorNodeKey);
     persistUpdatedRecord(movedNode);
 
     // Adapt parent key of moved node.
     final StructNode movedForParent =
-        storageEngineWriter.prepareRecordForModification(fromNode.getNodeKey(), IndexType.DOCUMENT, -1);
+        storageEngineWriter.prepareRecordForModification(movedKey, IndexType.DOCUMENT, -1);
     movedForParent.setParentKey(toNode.getParentKey());
     persistUpdatedRecord(movedForParent);
   }

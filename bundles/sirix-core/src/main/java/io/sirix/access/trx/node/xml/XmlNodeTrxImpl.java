@@ -270,6 +270,20 @@ final class XmlNodeTrxImpl extends
   }
 
   /**
+   * Make a record that a move goes on reading independent of its page. A record read from the writer
+   * is bound to the frame of its page, and the first link the move changes can make that page grow:
+   * the page then moves to a larger frame and gives the former one back, where the next page may
+   * overwrite what the move still has to read (TXN-912).
+   *
+   * @param record the record as the writer returned it
+   */
+  private static void detachFromPage(final DataRecord record) {
+    if (record instanceof FlyweightNode flyweight) {
+      flyweight.unbind();
+    }
+  }
+
+  /**
    * Adapt subtree regarding the index-structures.
    *
    * @param node node which is moved (either before the move, or after the move)
