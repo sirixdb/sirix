@@ -76,6 +76,18 @@ final class XmlValidTimePathTest {
     }
   }
 
+  /**
+   * CONF-112 has two rules for a pair, and each has its own remedy: the error states the broken one.
+   */
+  @ParameterizedTest
+  @CsvSource({"@from,to,must both select attributes or both select child elements",
+      "from,@to,must both select attributes or both select child elements", "@v,@Q{}v,must differ",
+      "Q{urn:t}v,Q{urn:t}v,must differ"})
+  void aRefusedPairNamesTheRuleItBreaks(final String from, final String to, final String rule) {
+    final IllegalArgumentException refused = assertThrows(IllegalArgumentException.class, () -> paths(from, to));
+    assertTrue(refused.getMessage().endsWith(rule), refused.getMessage());
+  }
+
   @Test
   void theFirstAndTheSecondPathAreBothChecked() {
     assertTrue(assertThrows(IllegalArgumentException.class, () -> paths("a/b", "@to")).getMessage().contains("'a/b'"));

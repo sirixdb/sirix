@@ -362,6 +362,13 @@ class XmlCollectionQueryRegressionTest {
       old.getTrx().close();
       final XmlDBNode reopened = collection.getDocument("resource1", firstCommit);
       assertEquals("seed", reopened.getValue().stringValue(), "a closed reader is not handed out again");
+
+      final int revision = reopened.getTrx().getRevisionNumber();
+      assertSame(reopened, collection.getDocument("resource1", revision), "one document for one revision");
+      reopened.getTrx().close();
+      final XmlDBNode byNumber = collection.getDocument("resource1", revision);
+      assertFalse(byNumber.getTrx().isClosed(), "a lookup by the revision number hands out no closed reader either");
+      assertEquals("seed", byNumber.getValue().stringValue());
     }
   }
 
