@@ -28,8 +28,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 /**
- * Everything that follows from a changed boolean of an array: the cursor, the statistics of its path
- * and the index on its value (TXN-912, clause 1). The expected values are counted by hand from
+ * Everything that follows from a changed boolean of an array: the cursor, the statistics of its
+ * path and the index on its value (TXN-912, clause 1). The expected values are counted by hand from
  * {@code [false, false, true]}.
  */
 final class ArrayBooleanChangeTest {
@@ -132,9 +132,9 @@ final class ArrayBooleanChangeTest {
   private static Set<Long> indexed(final JsonResourceSession session, final JsonNodeReadOnlyTrx rtx,
       final String value) {
     final var controller = session.getRtxIndexController(rtx.getRevisionNumber());
-    final var postings = controller.openCASIndex(rtx.getStorageEngineReader(),
-        controller.getIndexes().getIndexDef(0, IndexType.CAS),
-        controller.createCASFilter(Set.of(), new Str(value), SearchMode.EQUAL, new JsonPCRCollector(rtx)));
+    final var postings =
+        controller.openCASIndex(rtx.getStorageEngineReader(), controller.getIndexes().getIndexDef(0, IndexType.CAS),
+            controller.createCASFilter(Set.of(), new Str(value), SearchMode.EQUAL, new JsonPCRCollector(rtx)));
     final Set<Long> keys = new TreeSet<>();
     while (postings.hasNext()) {
       postings.next().getNodeKeys().forEach(keys::add);
