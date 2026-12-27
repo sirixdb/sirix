@@ -52,3 +52,19 @@
 - `ProjectionOrderLabelTest.anAppendRunIsShortenedEvenWhenItsFirstLabelStillFits` exercises the
   directory and applies the queued repairs. It failed with nine divisions before the change and
   passes with the tail selected. See the batch boundary lesson in [LESSONS.md](../LESSONS.md).
+
+## Follow-up — shortening during a partial structural batch
+
+- A container entering the projected path with 257 records can require a ninth local division.
+  The first 256-row flush shortened the container and queued every descendant, including the final
+  record whose insertion provenance had not yet been submitted. Strict missing-row validation then
+  rejected the valid move. Identity imports also retained labels across these flushes, so an early
+  shortening could invalidate labels saved for later batches.
+- The shared structural batch boundary now applies pending rows only. Structural completion and
+  identity-import completion shorten labels after all removal and insertion batches finish.
+  Missing-row checks and streaming batch limits remain unchanged.
+- `ProjectionOrderLabelTest.batchedContainerEntriesFinishBeforeLabelsAreShortened` narrows a
+  container interval repeatedly, moves 257 previously unindexed records into it, compares every
+  committed row with a separately maintained document list after reopening, and replays those
+  revisions through identity import. Premature relabelling can reject the move or corrupt row order.
+- Lesson: a storage flush is not the completion boundary of the logical operation that owns labels.

@@ -1371,6 +1371,9 @@ record. FMT-404 applies: this requirement changes which labels are chosen and no
    how many commits came before, how many records one commit or one transaction inserts, moves or
    deletes, or where among their siblings they are placed. This holds for records and for containers,
    as in `/orders/[]/lines/[]`, for inserts, moves and target-state imports, in JSON and XML.
+   During a batched structural change or identity import, labels MUST remain stable until every
+   removal and insertion batch has consumed its saved labels. Shortening MUST run only after all
+   final rows are installed, so relabelled descendants always have persisted membership.
 3. **Length.** At the end of a commit a local label that the transaction assigned MUST have at most 8
    divisions, including the tail of an append run that crosses a division boundary.
    `n` new siblings between two whose labels first differ in a division by at least

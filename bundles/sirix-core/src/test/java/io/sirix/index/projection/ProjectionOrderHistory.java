@@ -298,6 +298,37 @@ final class ProjectionOrderHistory implements AutoCloseable {
     placed(index, new Sibling(key, scores));
   }
 
+  void insertViaUnindexedContainerMove(final int index, final int rows) {
+    final JsonNodeTrx json = (JsonNodeTrx) writer;
+    final long[] scores = new long[rows];
+    final StringBuilder content = new StringBuilder("{\"stash\":[{\"lines\":[");
+    for (int row = 0; row < rows; row++) {
+      scores[row] = nextScore++;
+      if (row > 0) {
+        content.append(',');
+      }
+      content.append("{\"score\":").append(scores[row]).append('}');
+    }
+    content.append("]}]}");
+    assertTrue(json.moveTo(siblings.getFirst().key()));
+    json.insertSubtreeAsFirstChild(JsonShredder.createStringReader(content.toString()), JsonNodeTrx.Commit.NO,
+        JsonNodeTrx.CheckParentNode.YES, JsonNodeTrx.SkipRootToken.YES);
+    assertTrue(json.moveTo(siblings.getFirst().key()));
+    assertTrue(json.moveToFirstChild());
+    final long stash = json.getNodeKey();
+    assertTrue(json.moveToFirstChild());
+    final long key = json.getNodeKey();
+    moveToPlace(index);
+    if (index == 0) {
+      json.moveSubtreeToFirstChild(key);
+    } else {
+      json.moveSubtreeToRightSibling(key);
+    }
+    placed(index, new Sibling(key, scores));
+    assertTrue(json.moveTo(stash));
+    json.remove();
+  }
+
   /** Take the sibling at {@code from} out and put it back as the {@code to}-th one. */
   void move(final int from, final int to) {
     if (from == to) {

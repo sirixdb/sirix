@@ -193,6 +193,22 @@ final class ProjectionOrderLabelTest {
   }
 
   @Test
+  void batchedContainerEntriesFinishBeforeLabelsAreShortened() {
+    try (ProjectionOrderHistory history = history(Setup.of(Layout.CONTAINERS, 2))) {
+      for (int split = 0; split < 40; split++) {
+        final int place = 1 + (split + 1) / 2;
+        history.insert(place, 1);
+        history.insertViaUnindexedContainerMove(place, 257);
+        history.commit();
+        history.remove(place);
+        history.commit();
+      }
+      history.assertEveryRevisionAfterReopening();
+      history.assertImportHasTheSameRows(directory.resolve("target"));
+    }
+  }
+
+  @Test
   void aContainerThatIsRelabelledTakesItsRowsAlong() {
     try (ProjectionOrderHistory history = history(Setup.of(Layout.CONTAINERS, 2))) {
       for (int insert = 0; insert < 120; insert++) {

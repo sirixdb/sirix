@@ -733,6 +733,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
         flushStructuralBatch(null, batch, batchLabels);
       }
       identityEpoch = null;
+      applyPendingMaintenance();
     } catch (final RuntimeException | Error failure) {
       failMaintenance(failure);
       throw failure;
@@ -1180,7 +1181,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
       recordStructuralProvenance(recordKey, STRUCTURAL_ENTER);
       markDirty(recordKey, allColumnWords);
     }
-    applyPendingMaintenance();
+    applyPendingChanges(null);
     resolvedRecordMemo = null;
     arrayRootInstances = null;
   }
