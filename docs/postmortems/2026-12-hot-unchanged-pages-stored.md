@@ -53,8 +53,19 @@
   hands on the pages of inner nodes, also where all children are leaves; and the merged posting list
   was written on the stored leaf, only to learn whether the posting is new, and again on the copy.
   The CAS index did the same work, but the fix saves it one page read, which hid the cost. The walk
-  now starts above the lowest level of nodes, where it saves a second read of a node, and the
-  question no longer writes anything. `HOTStoredRouteWorkTest` counts both.
+  then started above the lowest level of nodes, and the question no longer wrote anything. That was
+  not enough: the same row was still 5 percent slower in the next timing. Counts at the same step
+  boundaries in both versions named the rest. The walk still asked all 32 children of the root for
+  their page, and in 888 first puts found no resolved node but the one on the route; and the leaf was
+  searched twice, on the stored page to decide and on the copy to change it. The walk now runs only
+  if the writer has loaded a page off the route, and the change takes the place the decision found.
+  Reading the stored leaf before it is copied stays: about 1,000 cycles, which the saved search pays
+  for. `HOTStoredRouteWorkTest` counts all three. The first form of that repair made the first delete
+  of a transaction 5 percent slower although its code had not changed: inserts no longer called the
+  shared search, and the compiler built it worse for the rebuild of a leaf from its fragments. That
+  rebuild searched twice for every entry of a path or name index too, before this change as well as
+  after it. It now keeps the place it found (`HOTFragmentMergeWorkTest`), and an insert uses the shared
+  search again as its only one.
 - Why tests missed it: the tests compared what a reader gets, and that was right. No requirement said
   which pages a commit may store, so nothing counted them.
 - Regression test: `HOTUnchangedPageCommitTest` walks the committed trie before and after each

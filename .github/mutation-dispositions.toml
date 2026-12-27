@@ -1834,7 +1834,8 @@ checked_at = "e8fd5785d6a9ad62c8c951f03e1c3c5f2b2ea0a0"
 justification = """TXN-313: this return is reached only after the same entry was stored in a first copy of the
 same stored leaf (fits is true) and eviction then took the stored leaf before the log could own that copy.
 The leaf that ownLeaf copies now is built from the same immutable stored fragments by the same method, so it
-has the same entries, prefix and free space, and storeEntry with the same key and value succeeds again: the
+has the same entries, prefix and free space, and storeEntry with the same key and value, at the place a search
+of that leaf finds, succeeds again: the
 original returns true in every case. The mutant keeps the call and replaces only its result by true. No
 result, error, stored page or cost differs."""
 

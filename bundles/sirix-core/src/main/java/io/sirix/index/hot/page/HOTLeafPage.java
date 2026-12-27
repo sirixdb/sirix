@@ -3315,7 +3315,25 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     if (!handlePrefixForInsert(key, keyLen, valueLen)) {
       return false;
     }
-    return mergeWithNodeRefsImpl(key, keyLen, value, valueLen);
+    return mergeWithNodeRefsImpl(findEntry(key, keyLen), key, keyLen, value, valueLen);
+  }
+
+  /**
+   * {@link #mergeWithNodeRefs(byte[], int, byte[], int)} for a caller which has searched the leaf, or
+   * the leaf this one is a copy of, already.
+   *
+   * @param position the answer of {@link #findEntry(byte[], int)} for {@code key} in this leaf
+   */
+  public boolean mergeWithNodeRefsAt(final int position, final byte[] key, final int keyLen, final byte[] value,
+      final int valueLen) {
+    Objects.requireNonNull(key);
+    Objects.requireNonNull(value);
+    Objects.checkFromIndexSize(0, keyLen, key.length);
+    if (!handlePrefixForInsert(key, keyLen, valueLen)) {
+      return false;
+    }
+    assert isPositionOf(position, key, keyLen) : "the leaf does not have the key at " + position;
+    return mergeWithNodeRefsImpl(position, key, keyLen, value, valueLen);
   }
 
   /**
@@ -3347,7 +3365,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     if (!handlePrefixForInsert(key, keyLen, valueLen)) {
       return 0; // shortening the prefix does not fit — overflow, leaf unchanged
     }
-    return mergeWithNodeRefsImpl(key, keyLen, value, valueLen)
+    return mergeWithNodeRefsImpl(findEntry(key, keyLen), key, keyLen, value, valueLen)
         ? 1
         : 0;
   }
@@ -3383,11 +3401,44 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
       return false; // shortening the prefix does not fit — caller must split further
     }
 
-    final int index = findEntry(key, keyLen);
-    if (index >= 0) {
-      return updateValue(index, value);
+    return putOrReplaceImpl(findEntry(key, keyLen), key, keyLen, value);
+  }
+
+  /**
+   * {@link #putOrReplace(byte[], int, byte[])} for a caller which has searched the leaf, or the leaf
+   * this one is a copy of, already.
+   *
+   * @param position the answer of {@link #findEntry(byte[], int)} for {@code key} in this leaf
+   */
+  public boolean putOrReplaceAt(final int position, final byte[] key, final int keyLen, final byte[] value) {
+    Objects.requireNonNull(key);
+    Objects.requireNonNull(value);
+    Objects.checkFromIndexSize(0, keyLen, key.length);
+    if (!handlePrefixForInsert(key, keyLen, value.length)) {
+      return false;
     }
-    return insertAtWithKey(-(index + 1), key, keyLen, value);
+    assert isPositionOf(position, key, keyLen) : "the leaf does not have the key at " + position;
+    return putOrReplaceImpl(position, key, keyLen, value);
+  }
+
+  /**
+   * Whether {@code position} is the answer of {@link #findEntry(byte[], int)} for {@code key}, told
+   * by its neighbours alone.
+   */
+  private boolean isPositionOf(final int position, final byte[] key, final int keyLen) {
+    if (position >= 0) {
+      return position < entryCount && compareKeyWithBound(position, key, keyLen) == 0;
+    }
+    final int insertionPoint = -(position + 1);
+    return insertionPoint <= entryCount
+        && (insertionPoint == 0 || compareKeyWithBound(insertionPoint - 1, key, keyLen) < 0)
+        && (insertionPoint == entryCount || compareKeyWithBound(insertionPoint, key, keyLen) > 0);
+  }
+
+  private boolean putOrReplaceImpl(final int index, final byte[] key, final int keyLen, final byte[] value) {
+    return index >= 0
+        ? updateValue(index, value)
+        : insertAtWithKey(-(index + 1), key, keyLen, value);
   }
 
   /** {@link #postingUnion}: the value holds every posting already. */
@@ -3476,10 +3527,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     return true;
   }
 
-  private boolean mergeWithNodeRefsImpl(byte[] keySlice, int keyLen, byte[] value, int valueLen) {
-
-    int index = findEntry(keySlice, keyLen);
-
+  private boolean mergeWithNodeRefsImpl(final int index, byte[] keySlice, int keyLen, byte[] value, int valueLen) {
     if (index >= 0) {
       // Key exists - merge NodeReferences.
       // HFT fast path: a single-bit packed merge into a packed bucket (the dominant churn case)

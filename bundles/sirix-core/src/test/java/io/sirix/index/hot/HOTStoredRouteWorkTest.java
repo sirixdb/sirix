@@ -5,6 +5,7 @@ package io.sirix.index.hot;
 
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.index.hot.page.HOTIndirectPage;
+import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.page.PageReference;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
@@ -23,7 +24,9 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.stream.LongStream;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -77,6 +80,56 @@ final class HOTStoredRouteWorkTest {
       assertTrue(leaves.length >= 8, "the leaf has neighbours: " + leaves.length);
       final long asked = Arrays.stream(leaves).filter(HOTStoredRouteWorkTest::wasAskedForItsPage).count();
       assertTrue(asked <= 1, () -> asked + " of " + leaves.length + " leaves, but the put goes into one");
+    }
+  }
+
+  /**
+   * The same holds for every node on the way. Its other children can only be known to the writer if
+   * it has read one of them, and the first put of a transaction has read its own way alone.
+   */
+  @ParameterizedTest
+  @ValueSource(longs = {PRESENT, ABSENT})
+  void theFirstPutDoesNotLookAtTheOtherChildrenOfAnyNode(final long key) {
+    try (HOTIndexHistory history = stored(HOTIndexKind.PATH, VersioningType.INCREMENTAL)) {
+      final Map<HOTIndirectPage, PageReference[]> watched = new IdentityHashMap<>();
+      try (HOTIndexKind.Writer writer =
+          HOTIndexKind.PATH.open(watching(history.transaction().getStorageEngineWriter(), watched))) {
+        writer.put(key, 2);
+      }
+      assertTrue(watched.size() > 1, "the route has more than one node");
+      watched.forEach((node, children) -> {
+        final long asked = Arrays.stream(children).filter(HOTStoredRouteWorkTest::wasAskedForItsPage).count();
+        assertTrue(asked <= 1, () -> asked + " of " + children.length + " children of a node of height "
+            + node.getHeight() + ", but the put goes into one");
+      });
+    }
+  }
+
+  /**
+   * The search that decides also finds the place of the key. The change takes that place: into a
+   * stored leaf, whose copy has the same entries, and into a leaf the transaction owns, for a key
+   * which is there and for one which is not. The writers of the other kinds read the old entry
+   * themselves before they put, which is a search of its own.
+   */
+  @ParameterizedTest
+  @EnumSource(value = HOTIndexKind.class, names = {"PATH", "NAME", "TEMPORAL_AGGREGATE"})
+  void aPutSearchesItsLeafOnce(final HOTIndexKind kind) {
+    assumeTrue(VersioningType.hotMergeDiagEnabled(), "suffix probes are counted with sirix.hot.mergeDiag");
+    try (HOTIndexHistory history = stored(kind, VersioningType.FULL)) {
+      history.put(ABSENT + 40, 1); // splits the full leaf, which is a search per entry, and makes room
+      for (final long[] keys : new long[][] {{PRESENT, ABSENT}, {ABSENT + 4, PRESENT + 4}}) {
+        history.commit();
+        history.reopen();
+        for (final long key : keys) {
+          final long beforeLookup = HOTLeafPage.suffixProbeReads();
+          kind.read(history.transaction().getStorageEngineWriter(), key);
+          final long beforePut = HOTLeafPage.suffixProbeReads();
+          history.put(key, 2);
+          final long put = HOTLeafPage.suffixProbeReads() - beforePut;
+          assertEquals(beforePut - beforeLookup, put, "suffixes read by the put of " + key + ", against one lookup");
+          assertTrue(put > 0, "the search is counted");
+        }
+      }
     }
   }
 

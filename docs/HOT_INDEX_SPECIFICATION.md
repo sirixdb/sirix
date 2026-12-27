@@ -894,9 +894,9 @@ revision must equal its fragment key's revision, otherwise `SirixIOException`
   3. `result = newest.copy()`, clear `completePageRef` and dirty bits;
   4. for each older image, newest to oldest: insert every key **absent** from `result`, tombstones
      included (first value seen wins; opaque-slot indexes via `fillProjectionEntry`, CAS/VALIDTIME via
-     `fillPostingEntry`, others via `mergeWithNodeRefs`). The fill paths retain the insertion point
-     from one binary search and copy stored bytes directly, including tombstones and chunk markers;
-     failure to fit throws;
+     `fillPostingEntry`, others via `mergeWithNodeRefsAt`). Every path keeps the insertion point of
+     the one search per entry; the fill paths also copy stored bytes directly, including tombstones and
+     chunk markers; failure to fit throws;
   5. **stop after an image with `completeDump`**: "A complete dump is a replacement snapshot, not
      another delta … entries moved to the right-hand leaf are absent from this page but still exist
      in older fragments for its former range. Continuing past this boundary would … make them visible
@@ -1416,7 +1416,8 @@ The thresholds and stored layout are owned by
    `MAX_PATH_DEPTH = 64`. Nothing of the route enters the intent log here; the steps below hand over
    the pages they change (§4.9.2);
 3. `dispatchInsert` (`#dispatchInsert`):
-   1. `analyzeDescentInto` (`hot/HOTIncrementalInsert.java#analyzeDescentInto`): binary-search the leaf; if the
+   1. `analyzeDescentInto` (`hot/HOTIncrementalInsert.java#analyzeDescentInto`): search the leaf
+      (`HOTLeafPage#findEntry`, the only search an insert into this leaf makes); if the
       key exists or the leaf is empty, β = −1; otherwise β = max of the DB against the two neighbours
       at the insertion point; d* = the deepest spine node whose MSB < β;
    2. **merge or branch**: `merge = β < 0 || pathDepth == 0 || β > leastSignificantDiscBit(deepest spine node)`
@@ -1455,11 +1456,13 @@ The thresholds and stored layout are owned by
 
 1. A referenced CAS/VALIDTIME base is resolved and merged through `mergeIntoReferencedChunk`,
    retaining its marker and replacing its immutable side payload. Other postings use
-   `leaf.mergeWithNodeRefs(key, value)`; opaque-slot indexes use `putOrReplace`. If it fits, done — no
-   structural change, no validation. On a leaf the intent log does not own, `mergeIntoStoredLeaf`
-   first decides on the stored page whether the entry changes it (`postingUnion`, `valueEquals`); if
-   not, the operation ends without a copy. The question writes no merged value; the copy does. The
-   copy enters the log only once it holds the entry.
+   `leaf.mergeWithNodeRefsAt(position, …)`; opaque-slot indexes use `putOrReplaceAt`. The position is
+   the one `analyzeDescentInto` (§4.5.1) found; the leaf is not searched again. If the entry fits,
+   done — no structural change, no validation. On a leaf the intent log does not own,
+   `mergeIntoStoredLeaf` first decides on the stored page whether the entry changes it
+   (`postingUnion`, `valueEquals`); if not, the operation ends without a copy. The question writes no
+   merged value; the copy does, at the same position, because it has the entries of the stored leaf.
+   The copy enters the log only once it holds the entry.
 2. The leaf repacks itself (`compact()`) before it refuses an entry, so a refusal is final. A copy
    that cannot take the entry is dropped and the reference's fragment chain put back.
 3. `!canSplit()` → `SirixIOException("single value exceeds page capacity")`.
