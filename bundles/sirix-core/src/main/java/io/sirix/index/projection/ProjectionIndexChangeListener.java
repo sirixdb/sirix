@@ -2737,8 +2737,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
     long previousInsertion = NO_RECORD_KEY;
     for (final long recordKey : insertionOrder) {
       final byte[] position = positionByInsertion.get(recordKey);
-      long predecessor =
-          persistedPredecessor(position, persistedLookup, fences, removals, locationByRecord);
+      long predecessor = persistedPredecessor(position, persistedLookup, fences, removals, locationByRecord);
       if (previousInsertion != NO_RECORD_KEY) {
         if (predecessor == NO_RECORD_KEY) {
           predecessor = previousInsertion;

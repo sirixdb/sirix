@@ -49,7 +49,12 @@ final class ProjectionStructuralOrderAllocationTest {
     nodes[0] = node(0, -1, -1, -1);
     nodes[1] = node(1, 0, -1, -1);
     for (int key = 2; key < nodes.length; key++) {
-      nodes[key] = node(key, 1, key == 2 ? -1 : key - 1, key == nodes.length - 1 ? -1 : key + 1);
+      nodes[key] = node(key, 1, key == 2
+          ? -1
+          : key - 1,
+          key == nodes.length - 1
+              ? -1
+              : key + 1);
     }
     final LongFunction<ImmutableNode> lookup = key -> nodes[(int) key];
     final var directory = ProjectionStructuralOrderDirectory.inMemory();
@@ -181,8 +186,9 @@ final class ProjectionStructuralOrderAllocationTest {
     }
     final LongFunction<ImmutableNode> lookup = key -> nodes[(int) key];
     final var sealed = ProjectionStructuralOrderDirectory.RelabelSink.SEALED;
-    final var bytes = directory.getClass().getDeclaredMethod("fullLabelBytes", long.class, LongFunction.class,
-        ProjectionStructuralOrderDirectory.RelabelSink.class);
+    final var bytes = directory.getClass()
+                               .getDeclaredMethod("fullLabelBytes", long.class, LongFunction.class,
+                                   ProjectionStructuralOrderDirectory.RelabelSink.class);
     bytes.setAccessible(true);
     final var full = directory.fullLabel(15, lookup, sealed);
     assertEquals(1 << 18, full.toBytes().length);
@@ -206,7 +212,9 @@ final class ProjectionStructuralOrderAllocationTest {
     divisions[0] = 1;
     for (final int value : new int[] {128, 2113664}) {
       Arrays.fill(divisions, 1, divisions.length, value);
-      divisions[16] = value == 128 ? 3 : value + 1;
+      divisions[16] = value == 128
+          ? 3
+          : value + 1;
       store.set(divisions);
       final SirixDeweyID[] labels = new SirixDeweyID[2048];
       long bytes = 0;
