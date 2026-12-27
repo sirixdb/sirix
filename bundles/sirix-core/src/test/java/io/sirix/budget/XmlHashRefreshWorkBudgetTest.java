@@ -7,14 +7,19 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.AbstractNodeHashing;
 import io.sirix.access.trx.node.AbstractNodeTrxImpl;
 import io.sirix.access.trx.node.HashType;
+import io.sirix.access.trx.node.RollingHashOracle;
 import io.sirix.api.StorageEngineWriter;
+import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.index.IndexType;
 import io.sirix.io.StorageType;
 import io.sirix.node.BytesOut;
 import io.sirix.node.NodeKind;
 import io.sirix.node.interfaces.DataRecord;
+import io.sirix.node.interfaces.FlyweightNode;
+import io.sirix.node.interfaces.StructNode;
 import io.sirix.service.xml.shredder.XmlShredder;
+import io.sirix.spec.Verifies;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -27,6 +32,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.nio.file.Path;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -37,9 +43,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * common ancestor of the old and the new parent once for the capture and once for the finish,
  * touches no record above that ancestor beyond the capture's overshoot and one carry walk, and
  * computes an own hash only for a record whose hashed fields the move changes. A rename writes each
- * ancestor of the renamed record once. TXN-909 clause 3: a value record is read once for its
- * contribution and never persisted for a hash it does not store, for short and overflow values
- * alike.
+ * ancestor of the renamed record once. TXN-912: a record that no change moved out of its page is
+ * not stored a second time. TXN-909 clause 3: a value record is read once for its contribution and
+ * never persisted for a hash it does not store, for short and overflow values alike.
  */
 @Isolated
 final class XmlHashRefreshWorkBudgetTest {
@@ -415,6 +421,149 @@ final class XmlHashRefreshWorkBudgetTest {
   }
 
   /**
+   * TXN-912 asks that what a move, an insert or an import changes on an ancestor is stored. A record
+   * that stays where it is, in its page or outside it, has that already: the change is made in place.
+   * Storing it again is work for a change that moved it out of its page, and there is none here. The
+   * changed hash of every ancestor still has to reach the store: the committed revision, opened
+   * again, holds the hashes of the transaction, and they equal a full rehash of its records.
+   */
+  @Verifies("TXN-912")
+  @ParameterizedTest
+  @CsvSource({"move,false", "move,true", "insert,false", "insert,true", "import,false", "import,true"})
+  void anAncestorThatStaysWhereItIsIsNotStoredAgain(final String operation, final boolean outsideItsPage)
+      throws Exception {
+    final Path path = directory.resolve("ancestor");
+    final long[] ancestors;
+    final long[] changed;
+    Databases.createXmlDatabase(new DatabaseConfiguration(path));
+    try (final var database = Databases.openXmlDatabase(path)) {
+      database.createResource(ResourceConfiguration.newBuilder("resource")
+                                                   .storageType(StorageType.FILE_CHANNEL)
+                                                   .hashType(HashType.ROLLING)
+                                                   .build());
+      try (final var session = database.beginResourceSession("resource"); final var writer = session.beginNodeTrx()) {
+        writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader("<root><p><a/><b/></p><q/></root>"),
+            XmlNodeTrx.Commit.No);
+        final long root = writer.getNodeKey();
+        assertTrue(writer.moveToFirstChild());
+        final long parent = writer.getNodeKey();
+        if (outsideItsPage) {
+          keepOutsideItsPage(writer);
+        }
+        assertEquals(outsideItsPage, isOutsideItsPage(writer, parent));
+        assertTrue(writer.moveToFirstChild());
+        final long child = writer.getNodeKey();
+        assertTrue(writer.moveTo(parent));
+        if (operation.equals("move")) {
+          assertTrue(writer.moveToRightSibling());
+        }
+        final long former = descendantCount(writer, parent);
+        ancestors = new long[] {parent, root, 0};
+        final long[] formerHashes = hashes(writer, ancestors);
+        try (final HashWrites writes = new HashWrites(writer, parent)) {
+          final var stores = WorkCounter.alwaysOn("ancestorStores", "one ancestor stored again by the hash maintenance",
+              writes::persists);
+          WorkCapture.of(stores).run(() -> {
+            switch (operation) {
+              case "move" -> writer.moveSubtreeToFirstChild(child);
+              case "insert" -> writer.insertElementAsFirstChild(new QNm("new"));
+              case "import" ->
+                writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader("<new/>"), XmlNodeTrx.Commit.No);
+              default -> throw new AssertionError(operation);
+            }
+          }).assertExactly(stores, 0, "its changes were made in place");
+        }
+        assertEquals(outsideItsPage, isOutsideItsPage(writer, parent));
+        assertEquals(former + (operation.equals("move")
+            ? -1
+            : 1), descendantCount(writer, parent));
+        changed = hashes(writer, ancestors);
+        for (int i = 0; i < ancestors.length; i++) {
+          assertNotEquals(formerHashes[i], changed[i], "the change must alter the hash of ancestor " + ancestors[i]);
+        }
+        writer.commit();
+      }
+    }
+    try (final var database = Databases.openXmlDatabase(path);
+        final var session = database.beginResourceSession("resource");
+        final var reader = session.beginNodeReadOnlyTrx()) {
+      assertArrayEquals(changed, hashes(reader, ancestors), "the changed hashes must be in the committed revision");
+      RollingHashOracle.assertStoredHashesEqualFullRehash(
+          key -> reader.getStorageEngineReader().getRecord(key, IndexType.DOCUMENT, -1), operation);
+    }
+  }
+
+  /**
+   * The other half of a rename that TXN-912 asks for: the new name keys of a record outside its page
+   * are set on the stored record itself, so the rename stores it once, after its last change, which
+   * is its path class.
+   */
+  @Verifies("TXN-912")
+  @Test
+  void aRenameStoresARecordOutsideItsPageOnce() throws Exception {
+    final Path path = directory.resolve("outside");
+    Databases.createXmlDatabase(new DatabaseConfiguration(path));
+    try (final var database = Databases.openXmlDatabase(path)) {
+      database.createResource(ResourceConfiguration.newBuilder("resource")
+                                                   .storageType(StorageType.FILE_CHANNEL)
+                                                   .hashType(HashType.ROLLING)
+                                                   .build());
+      final QNm name = new QNm("urn:other", "p", "other");
+      final long renamed;
+      try (final var session = database.beginResourceSession("resource"); final var writer = session.beginNodeTrx()) {
+        writer.insertElementAsFirstChild(new QNm("root"));
+        renamed = writer.getNodeKey();
+        keepOutsideItsPage(writer);
+        assertTrue(isOutsideItsPage(writer, renamed));
+        try (final HashWrites writes = new HashWrites(writer, renamed)) {
+          final var stores = WorkCounter.alwaysOn("renamedRecordStores", "one time the renamed record is stored",
+              writes::transactionPersists);
+          WorkCapture.of(stores).run(() -> writer.setName(name)).assertExactly(stores, 1, "after its last change");
+        }
+        assertEquals(name, writer.getName());
+        writer.commit();
+      }
+      try (final var session = database.beginResourceSession("resource");
+          final var reader = session.beginNodeReadOnlyTrx()) {
+        assertTrue(reader.moveTo(renamed));
+        assertEquals(name, reader.getName());
+        assertEquals("p", reader.getName().getPrefix());
+      }
+    }
+  }
+
+  /** Gives the element at the cursor more attributes than fit into a record of a page. */
+  private static void keepOutsideItsPage(final XmlNodeTrx writer) {
+    final long element = writer.getNodeKey();
+    for (int i = 0; i < 700; i++) {
+      writer.insertAttribute(new QNm("a" + i), "");
+      assertTrue(writer.moveTo(element));
+    }
+  }
+
+  private static boolean isOutsideItsPage(final XmlNodeTrx writer, final long key) {
+    return writer.getStorageEngineWriter()
+                 .prepareRecordForModification(key, IndexType.DOCUMENT, -1) instanceof FlyweightNode record
+        && record.getOwnerPage() == null;
+  }
+
+  private static long[] hashes(final XmlNodeReadOnlyTrx trx, final long[] keys) {
+    final long cursor = trx.getNodeKey();
+    final long[] hashes = new long[keys.length];
+    for (int i = 0; i < keys.length; i++) {
+      assertTrue(trx.moveTo(keys[i]));
+      hashes[i] = trx.getHash();
+    }
+    assertTrue(trx.moveTo(cursor));
+    return hashes;
+  }
+
+  private static long descendantCount(final XmlNodeTrx writer, final long key) {
+    final StructNode record = writer.getStorageEngineWriter().prepareRecordForModification(key, IndexType.DOCUMENT, -1);
+    return record.getDescendantCount();
+  }
+
+  /**
    * TXN-910 clause 7: a rename changes the own hash of the renamed record alone, so each of its
    * ancestors takes the replacement in one write, no ancestor's own hash is computed and none is read
    * a second way. A second preparation or a read per ancestor is what the timed comparison showed as
@@ -477,10 +626,10 @@ final class XmlHashRefreshWorkBudgetTest {
   /**
    * Counts the document-record work of hash maintenance. Reads are counted through the hashing's
    * writer and the transaction's own, which reads records for the capture itself; preparations and
-   * persists are counted through the hashing's writer alone, so they stay the hash maintenance's own
-   * work rather than the pointer surgery's. Own hashes are counted through the buffer the hashing
-   * computes them into: every {@code computeHash} of a record ends in one {@code hashDirect} call on
-   * it.
+   * persists are counted through the hashing's writer, so they stay the hash maintenance's own work
+   * rather than the pointer surgery's, whose persists are counted apart. Own hashes are counted
+   * through the buffer the hashing computes them into: every {@code computeHash} of a record ends in
+   * one {@code hashDirect} call on it.
    */
   private static final class HashWrites implements AutoCloseable {
     private final Object hashing;
@@ -495,6 +644,7 @@ final class XmlHashRefreshWorkBudgetTest {
     private final long watched;
     private long parentPreparations;
     private long persists;
+    private long transactionPersists;
     private long reads;
     private long ownHashComputations;
 
@@ -543,9 +693,13 @@ final class XmlHashRefreshWorkBudgetTest {
               if ((long) arguments[0] == watched) {
                 parentPreparations++;
               }
-            } else if (hashMaintenance && method.getName().equals("persistRecord") && arguments[1] == IndexType.DOCUMENT
+            } else if (method.getName().equals("persistRecord") && arguments[1] == IndexType.DOCUMENT
                 && ((DataRecord) arguments[0]).getNodeKey() == watched) {
-              persists++;
+              if (hashMaintenance) {
+                persists++;
+              } else {
+                transactionPersists++;
+              }
             }
             try {
               return method.invoke(original, arguments);
@@ -561,6 +715,10 @@ final class XmlHashRefreshWorkBudgetTest {
 
     private long persists() {
       return persists;
+    }
+
+    private long transactionPersists() {
+      return transactionPersists;
     }
 
     private long reads() {
