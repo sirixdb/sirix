@@ -216,6 +216,42 @@ public final class HOTIncrementalInsert {
   }
 
   /**
+   * Split off {@code newKey} alone when the split bit of {@link #splitLeafPage} would put every entry
+   * of {@code source} on the other side — the shape of an ascending append to a full leaf. That side
+   * would be a copy of a page which did not change (TXN-313), so the source itself stays there.
+   *
+   * @param source the overflowing leaf page, which has entries
+   * @param sourceRef a reference to {@code source} which the result may own
+   * @param newKey the key that did not fit
+   * @param newValue the value that did not fit
+   * @return the source beside a fresh leaf with the new entry, or {@code null} when the key is
+   *         present or the split cuts through the source
+   */
+  static @Nullable BiNode splitOffNewKey(final HOTLeafPage source, final PageReference sourceRef, final byte[] newKey,
+      final byte[] newValue, final int revision, final IndexType indexType, final LongSupplier pageKeyAllocator) {
+    final byte[] first = source.getKey(0);
+    final byte[] last = source.getKey(source.getEntryCount() - 1);
+    final boolean below = Arrays.compareUnsigned(newKey, first) < 0;
+    if (!below && Arrays.compareUnsigned(newKey, last) <= 0) {
+      return null;
+    }
+    final int splitBit = HOTBulkBuilder.msdb(below
+        ? newKey
+        : first,
+        below
+            ? last
+            : newKey);
+    if (HOTBulkBuilder.bitAt(first, splitBit) != HOTBulkBuilder.bitAt(last, splitBit)) {
+      return null;
+    }
+    final Page keyLeaf =
+        buildHalf(List.of(new HOTBulkBuilder.Entry(newKey, newValue)), revision, indexType, pageKeyAllocator);
+    return below
+        ? new BiNode(splitBit, 1, swizzle(keyLeaf), sourceRef)
+        : new BiNode(splitBit, 1, sourceRef, swizzle(keyLeaf));
+  }
+
+  /**
    * Re-home {@code source}'s segment-reference side map onto the split halves: every reference lands
    * on the leaf that now holds its owning slot, so a reader navigating to the post-split leaf finds
    * the slot AND its out-of-line segment page.
@@ -2230,19 +2266,28 @@ public final class HOTIncrementalInsert {
     private int mismatchBit;
     private int insertDepth;
     private int affectedChildIndex;
-    private boolean keyAlreadyPresent;
+    private int position;
 
-    private void set(final int residentIndex, final int mismatchBit, final int insertDepth,
-        final int affectedChildIndex, final boolean keyAlreadyPresent) {
+    private void set(final int position, final int residentIndex, final int mismatchBit, final int insertDepth,
+        final int affectedChildIndex) {
+      this.position = position;
       this.residentIndex = residentIndex;
       this.mismatchBit = mismatchBit;
       this.insertDepth = insertDepth;
       this.affectedChildIndex = affectedChildIndex;
-      this.keyAlreadyPresent = keyAlreadyPresent;
     }
 
+    /** The slot of the key itself if present, else of the resident it diverged from; -1 if none. */
     int residentIndex() {
       return residentIndex;
+    }
+
+    /**
+     * What {@link HOTLeafPage#findEntry(byte[], int)} answers for the key: its slot, or
+     * {@code -(slot + 1)}.
+     */
+    int position() {
+      return position;
     }
 
     int mismatchBit() {
@@ -2258,7 +2303,7 @@ public final class HOTIncrementalInsert {
     }
 
     boolean keyAlreadyPresent() {
-      return keyAlreadyPresent;
+      return position >= 0;
     }
   }
 
@@ -2328,28 +2373,12 @@ public final class HOTIncrementalInsert {
       throw new IllegalArgumentException("pathDepth " + pathDepth + " exceeds supplied path buffers");
     }
 
-    // Locate the key's insertion point among the leaf's sorted entries (I2).
+    // Locate the key's insertion point among the leaf's sorted entries (I2). This is the only search of
+    // the leaf an insert makes: the entry goes to the position it finds.
     final int entryCount = leaf.getEntryCount();
-    int lo = 0;
-    int hi = entryCount;
-    boolean present = false;
-    while (lo < hi) {
-      final int mid = (lo + hi) >>> 1;
-      // Zero-alloc: compareKeyWithBound reads commonPrefix + off-heap suffix in place rather
-      // than reconstructing the key byte[] per probe (getKey allocates). Identical unsigned-lex
-      // ordering with longer-wins tiebreak, so the search result is unchanged.
-      final int cmp = leaf.compareKeyWithBound(mid, key, keyLen);
-      if (cmp < 0) {
-        lo = mid + 1;
-      } else if (cmp > 0) {
-        hi = mid;
-      } else {
-        present = true;
-        break;
-      }
-    }
-    if (present || entryCount == 0) {
-      scratch.set(-1, -1, -1, -1, present);
+    final int position = leaf.findEntry(key, keyLen);
+    if (position >= 0 || entryCount == 0) {
+      scratch.set(position, position, -1, -1, -1);
       return;
     }
 
@@ -2360,7 +2389,7 @@ public final class HOTIncrementalInsert {
     // Score both insertion-point neighbors with the zero-alloc in-place MSDB, then materialize only
     // the winning resident (it is returned in the DescentAnalysis); the loser's key is never
     // allocated. Avoids two getKey() byte[] allocations per branch insert.
-    final int insertionPoint = lo;
+    final int insertionPoint = -(position + 1);
     int beta = -1;
     int residentIndex = -1;
     if (insertionPoint > 0) {
@@ -2386,7 +2415,7 @@ public final class HOTIncrementalInsert {
     final int affectedChildIndex = insertDepth < 0
         ? -1
         : pathChildIndices[insertDepth];
-    scratch.set(residentIndex, beta, insertDepth, affectedChildIndex, false);
+    scratch.set(position, residentIndex, beta, insertDepth, affectedChildIndex);
   }
 
   /**

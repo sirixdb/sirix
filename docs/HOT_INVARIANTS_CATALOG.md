@@ -389,7 +389,7 @@ for (int depth = 0; depth < pathDepth; depth++) {
 
 **Current coverage**:
 - Validator: existing multi-version regression tests verify this end-to-end.
-- Writer: enforced via top-down CoW.
+- Writer: enforced by copying a stored page, with its child references, before anything changes it or is built from it (`AbstractHOTIndexWriter#privatizeRoute`, `#ownLeaf`).
 
 ---
 
