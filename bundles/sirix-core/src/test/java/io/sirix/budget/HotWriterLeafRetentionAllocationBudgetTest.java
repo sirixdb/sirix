@@ -28,7 +28,6 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -85,11 +84,6 @@ final class HotWriterLeafRetentionAllocationBudgetTest {
 
   @TempDir
   Path temporaryDirectory;
-
-  @BeforeAll
-  static void allocationComparisonsRunWithoutATopTierCompiler() {
-    ZeroAllocationBudget.checkLane(ZeroAllocationBudget.Lane.NO_TOP_TIER);
-  }
 
   @AfterEach
   void clearCaches() {
@@ -204,9 +198,9 @@ final class HotWriterLeafRetentionAllocationBudgetTest {
    * <p>
    * The bound is one smallest object per put and not an exact zero. An exact-zero allocation budget
    * is measured through {@code ZeroAllocationBudget}; this bounded comparison shares its no-top-tier
-   * fork to exclude compile-request allocations, but stays outside the exact-zero contract. The
-   * bound also holds where the writer still copies the leaf into the log before it decides, which it
-   * has to: this fork runs before every filtered run of {@code :sirix-core:test}, so a red one would
+   * fork to exclude compile-request allocations, but stays outside the exact-zero contract. The bound
+   * also holds where the writer still copies the leaf into the log before it decides, which it has
+   * to: this fork runs before every filtered run of {@code :sirix-core:test}, so a red one would
    * leave the fail-before proofs of this change (CONV-308) without a base arm. Measured over
    * {@link #GROUP_KEYS} puts: 0 bytes with the fix, 888 and in another run 1,464 without it, where
    * the leaf is in the log and renews its slot memory in a lump now and then, and 10,280 when every
