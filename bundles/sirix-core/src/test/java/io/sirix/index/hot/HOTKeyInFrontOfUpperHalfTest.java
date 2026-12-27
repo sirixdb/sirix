@@ -17,6 +17,7 @@ import java.nio.file.Path;
 
 import static io.sirix.index.hot.HOTRawTrie.key;
 import static io.sirix.index.hot.HOTRawTrie.value;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * FMT-309 for a leaf which is split at a bit above the branch that leads to it, beside a leaf in
@@ -66,6 +67,21 @@ final class HOTKeyInFrontOfUpperHalfTest {
       trie.install(trie.node(new int[] {0, 6}, new int[] {0b00, 0b01, 0b10}, inFront(trie, front),
           trie.leaf(32_000, "2200", "2a00"), trie.leaf(0, "8000")));
       splitAndGoOn(trie);
+    }
+  }
+
+  /** An empty leaf below a node is structural corruption: there is no key to ask, so nothing is folded. */
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void anEmptyLeafInFrontRefusesTheInsert(final boolean alone) {
+    try (HOTRawTrie trie = trie()) {
+      final PageReference split = trie.leaf(32_000, "2200", "2a00");
+      final PageReference behind = trie.leaf(0, "8000");
+      trie.install(alone
+          ? trie.node(new int[] {0, 6}, new int[] {0b00, 0b01, 0b10}, trie.leaf(1), split, behind)
+          : trie.node(new int[] {0, 6, 7}, new int[] {0b000, 0b001, 0b010, 0b100}, trie.leaf(1),
+              inFront(trie, "0100 2100"), split, behind));
+      assertThrows(RuntimeException.class, () -> trie.put(key("2a01"), value(32_000, 2)));
     }
   }
 

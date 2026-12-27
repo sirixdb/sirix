@@ -1607,7 +1607,8 @@ has {2200, 2a00} at bit 6 behind {0800, 2000}. The split at bit 4 gives {2a00} t
 asks for this before every fold, for β ∈ D and β ∉ D and at each level of the cascade: the first and the last
 key in front have to agree down to β and have a zero there. It reads no key when the slot has no one-bit
 below β. A decline goes to the complete-frontier splice, which gives the split leaf a node of its own
-(`HOTKeyInFrontOfUpperHalfTest`).
+(`HOTKeyInFrontOfUpperHalfTest`). Error case: an empty leaf below a node is structural corruption (§4.3.1). It
+has no key to ask, so nothing is folded beside it, and an insert which needs its first key is refused.
 
 **A one-bit names a branch.** In general a child's partial has a one at a bit only if a child in front of
 it, equal to it in all more significant columns, has a zero there. I4 is the case of the first child. The
