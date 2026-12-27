@@ -732,8 +732,9 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
       if (!batch.isEmpty()) {
         flushStructuralBatch(null, batch, batchLabels);
       }
+      // Import commits immediately after installing the final rows. Its ordinary beforeCommit
+      // drains crowdedNodes once all listeners have finished consuming their saved labels.
       identityEpoch = null;
-      applyPendingMaintenance();
     } catch (final RuntimeException | Error failure) {
       failMaintenance(failure);
       throw failure;

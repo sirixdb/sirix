@@ -1374,6 +1374,8 @@ record. FMT-404 applies: this requirement changes which labels are chosen and no
    During a batched structural change or identity import, labels MUST remain stable until every
    removal and insertion batch has consumed its saved labels. Shortening MUST run only after all
    final rows are installed, so relabelled descendants always have persisted membership.
+   For identity import the publication boundary is the importing commit. Its maintenance pass
+   MUST finish pending shortening before the new revision becomes visible.
 3. **Length.** At the end of a commit a local label that the transaction assigned MUST have at most 8
    divisions, including the tail of an append run that crosses a division boundary.
    `n` new siblings between two whose labels first differ in a division by at least

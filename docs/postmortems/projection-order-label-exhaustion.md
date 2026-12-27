@@ -61,7 +61,7 @@
   rejected the valid move. Identity imports also retained labels across these flushes, so an early
   shortening could invalidate labels saved for later batches.
 - The shared structural batch boundary now applies pending rows only. Structural completion and
-  identity-import completion shorten labels after all removal and insertion batches finish.
+  identity-import commit shorten labels after all removal and insertion batches finish.
   Missing-row checks and streaming batch limits remain unchanged.
 - `ProjectionOrderLabelTest.batchedContainerEntriesFinishBeforeLabelsAreShortened` narrows a
   container interval repeatedly, moves 257 previously unindexed records into it, compares every
