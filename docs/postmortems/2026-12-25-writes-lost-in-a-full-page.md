@@ -39,7 +39,7 @@
      move went on reading the moved record's links from there, and `setName` read the path of the
      element through the cursor, which was bound there too. Both kinds of move now copy the record
      out of its page as soon as they have read it, which repairs 5 as well, and `setName` binds the
-     cursor again.
+     cursor again when the page got another frame.
 - Why tests missed it: Tests of large values used one or two records, and tests of many records used
   small ones, so no page was ever full while a record in it grew. Each record leaves its page only
   once, so a test needs many records at the limit. Fault 1 needs a revision number that takes another

@@ -74,6 +74,7 @@ import io.sirix.node.SirixDeweyID;
 import io.sirix.node.immutable.json.ImmutableNumberNode;
 import io.sirix.node.interfaces.BooleanValueNode;
 import io.sirix.node.interfaces.DataRecord;
+import io.sirix.node.interfaces.FlyweightNode;
 import io.sirix.node.interfaces.NameNode;
 import io.sirix.node.interfaces.Node;
 import io.sirix.node.interfaces.NumericValueNode;
@@ -4183,23 +4184,31 @@ final class JsonNodeTrxImpl extends
       checkAccessAndCommit();
 
       final long nodeKey = getNodeKey();
-      moveToParent();
-      final long pathNodeKey = getPathNodeKey();
-      moveTo(nodeKey);
+      final boolean statsOn = pathSummaryWriter != null && pathSummaryWriter.isPathStatisticsEnabled();
+      final long pathNodeKey;
+      if (statsOn || indexController.hasAnyPrimitiveIndex()) {
+        moveToParent();
+        pathNodeKey = getPathNodeKey();
+      } else {
+        // Only statistics and indexes use the path; without them the visit to the parent is wasted.
+        pathNodeKey = -1;
+      }
 
       // The cursor's node can be bound to the page's unmodified half; the writer's record never is.
       BooleanValueNode node = storageEngineWriter.prepareRecordForModification(nodeKey, IndexType.DOCUMENT, -1);
-      final boolean statsOn = pathSummaryWriter != null && pathSummaryWriter.isPathStatisticsEnabled();
+      nodeReadOnlyTrx.setCurrentNode((ImmutableJsonNode) node);
       final boolean oldValue = statsOn && node.getValue();
       // Remove old value from indexes before mutating the node.
       notifyPrimitiveIndexChange(IndexController.ChangeType.DELETE, (ImmutableNode) node, pathNodeKey);
       final long oldHash = node.computeHash(bytes);
       node.setValue(value);
 
-      // Persist before re-acquiring; see setStringValueFused for the inline-to-overflow case.
       persistUpdatedRecord(node);
-      node = storageEngineWriter.prepareRecordForModification(nodeKey, IndexType.DOCUMENT, -1);
-      nodeReadOnlyTrx.setCurrentNode(node);
+      // A wider revision number can make the record leave its page; only then is it another object.
+      if (!(node instanceof FlyweightNode flyweight && flyweight.isBound())) {
+        node = storageEngineWriter.prepareRecordForModification(nodeKey, IndexType.DOCUMENT, -1);
+        nodeReadOnlyTrx.setCurrentNode((ImmutableJsonNode) node);
+      }
       nodeHashing.adaptHashedWithUpdate(oldHash);
 
       // Index new value.

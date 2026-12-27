@@ -47,6 +47,7 @@ import io.sirix.index.path.summary.PathSummaryWriter;
 import io.sirix.node.NodeKind;
 import io.sirix.node.SirixDeweyID;
 import io.sirix.node.interfaces.DataRecord;
+import io.sirix.node.interfaces.FlyweightNode;
 import io.sirix.node.interfaces.NameNode;
 import io.sirix.node.interfaces.Node;
 import io.sirix.node.interfaces.StructNode;
@@ -60,6 +61,7 @@ import io.sirix.node.xml.ElementNode;
 import io.sirix.node.xml.NamespaceNode;
 import io.sirix.node.xml.PINode;
 import io.sirix.node.xml.TextNode;
+import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.NamePage;
 import io.sirix.service.InsertPosition;
 import io.sirix.service.xml.shredder.XmlShredder;
@@ -1973,6 +1975,12 @@ final class XmlNodeTrxImpl extends
 
           // Set new keys for current node.
           final long savedNodeKey = node.getNodeKey();
+          final KeyValueLeafPage ownerPage = node instanceof FlyweightNode flyweight
+              ? flyweight.getOwnerPage()
+              : null;
+          final long frame = ownerPage == null
+              ? 0
+              : ownerPage.getSlottedPage().address();
           node.setLocalNameKey(localNameKey);
           node.setURIKey(uriKey);
           node.setPrefixKey(prefixKey);
@@ -1980,8 +1988,11 @@ final class XmlNodeTrxImpl extends
 
           // Adapt path summary.
           if (buildPathSummary) {
-            // It reads the record at the cursor, whose page can have grown into another frame.
-            nodeReadOnlyTrx.moveTo(savedNodeKey);
+            // It reads the record at the cursor, which still points into the former frame when the
+            // longer name keys made the page grow.
+            if (ownerPage == null || ownerPage.getSlottedPage().address() != frame) {
+              nodeReadOnlyTrx.moveTo(savedNodeKey);
+            }
             pathSummaryWriter.adaptPathForChangedNode(node, name, uriKey, prefixKey, localNameKey,
                 PathSummaryWriter.OPType.SETNAME);
           }
