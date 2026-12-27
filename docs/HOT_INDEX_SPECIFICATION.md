@@ -1460,9 +1460,10 @@ The thresholds and stored layout are owned by
    the one `analyzeDescentInto` (§4.5.1) found; the leaf is not searched again. If the entry fits,
    done — no structural change, no validation. On a leaf the intent log does not own,
    `mergeIntoStoredLeaf` first decides on the stored page whether the entry changes it
-   (`postingUnion`, `valueEquals`); if not, the operation ends without a copy. The question writes no
-   merged value; the copy does, at the same position, because it has the entries of the stored leaf.
-   The copy enters the log only once it holds the entry.
+   (`postingUnion`, `valueEquals`); if not, the operation ends without a copy. The packed single-bit
+   fast path decides without writing a merged value; the copy writes it at the same position,
+   because it has the entries of the stored leaf. The fallback computes a replacement once, and
+   the copy takes that result. The copy enters the log only once it holds the entry.
 2. The leaf repacks itself (`compact()`) before it refuses an entry, so a refusal is final. A copy
    that cannot take the entry is dropped and the reference's fragment chain put back.
 3. `!canSplit()` → `SirixIOException("single value exceeds page capacity")`.
