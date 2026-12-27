@@ -11,7 +11,12 @@
   the array holds 200 or 20,000 records; batches of 50 after 184 commits, of 1,000 after 17. XML
   elements fail in the same way. 100 moves to random places per commit among 3,000 records fail after
   18 commits; a mix of inserts, moves and deletes committed two wrongly ordered revisions, then failed
-  after 28. Batches in the middle, single records and one large transaction do not fail.
+  after 28. A smaller reproduction loads 1,800 records and moves the last record to position 1,025
+  three times, then the last to 1,026, removes position 1,025 and commits (zero-based positions).
+  Moving the last record to 1,025 again swaps rows 1,024 and 1,025 in the projection on commit.
+  Reopening with the repair and appending or updating another record preserves the swap. Rebuild the
+  affected projection for future revisions and use the document for affected historical reads.
+  Batches in the middle, single records and one large transaction do not fail.
 - Root cause: three defects in how `ProjectionStructuralOrderDirectory` chose labels.
   1. `Spread.between` spread each batch evenly over what was left before the first label and so left
      the next batch 1/(b+1) of it. Every second batch opened a new division. The rebalance that was

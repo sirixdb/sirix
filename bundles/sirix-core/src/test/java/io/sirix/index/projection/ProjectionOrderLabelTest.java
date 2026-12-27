@@ -118,6 +118,25 @@ final class ProjectionOrderLabelTest {
     }
   }
 
+  /** A duplicate label across a row group boundary used to pass both groups' local order checks. */
+  @Test
+  void aMoveBesideTheFirstRowOfTheNextGroupKeepsBothRowsInOrder() {
+    try (ProjectionOrderHistory history = history(Setup.of(Layout.RECORDS, 1800))) {
+      final int gap = 1025;
+      // Narrow the gap after row 1024, then remove the neighbour that separates the two bounds.
+      for (int move = 0; move < 3; move++) {
+        history.move(history.size() - 1, gap);
+      }
+      history.move(history.size() - 1, gap + 1);
+      history.remove(gap);
+      history.commit();
+
+      history.move(history.size() - 1, gap);
+      history.commit();
+      history.assertEveryRevisionAfterReopening();
+    }
+  }
+
   @Test
   void siblingsThatRotateToTheFrontRelabelNothing() {
     try (ProjectionOrderHistory history = history(Setup.of(Layout.CONTAINERS, 20))) {
