@@ -31,7 +31,7 @@ final class XmlResourceOptionsTest {
 
   private static XmlResourceOptions store(final HashType hashType, final boolean descendantCounts) {
     return new XmlResourceOptions(StorageType.FILE_CHANNEL, true, false, true, hashType, descendantCounts,
-        VersioningType.SLIDING_SNAPSHOT, true, 262_144);
+        VersioningType.SLIDING_SNAPSHOT, true, 262_144, null);
   }
 
   private static XmlStoreOptions call(final String member, final Sequence value) {

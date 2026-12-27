@@ -6,15 +6,22 @@ import io.sirix.JsonTestHelper;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.index.IndexType;
 import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.spec.Verifies;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
@@ -133,6 +140,147 @@ final class JsonDiffSerializerArrayPositionTest {
       assertEquals("/[2]/items/[1]", pathOf(document, 0));
       assertEquals("/[0]", pathOf(document, 1));
       assertEquals("/[1]/[1]", pathOf(document, 2));
+    }
+  }
+
+  /**
+   * VER-301: a resource written before records were kept can lack an element that its right sibling
+   * still names. A commit goes through, and counts only the positions it can count.
+   */
+  @Test
+  @Verifies("VER-301")
+  void aMissingElementLeavesThePositionsBehindItOpen() throws IOException {
+    final ResourceConfiguration config = ResourceConfiguration.newBuilder(JsonTestHelper.RESOURCE).build();
+    try (
+        final var database = JsonTestHelper.getDatabaseWithResourceConfig(JsonTestHelper.PATHS.PATH1.getFile(), config);
+        final JsonResourceSession session = database.beginResourceSession(JsonTestHelper.RESOURCE);
+        final JsonNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[0,[10,11,12],2,[30,31]]"));
+      assertTrue(writer.moveToDocumentRoot() && writer.moveToFirstChild() && writer.moveToFirstChild());
+      final long outer = writer.getNodeKey();
+      assertTrue(writer.moveToRightSibling() && writer.moveToFirstChild());
+      final long inner = writer.getNodeKey();
+      assertTrue(writer.moveToParent() && writer.moveToRightSibling());
+      final long missing = writer.getNodeKey();
+      assertTrue(writer.moveToRightSibling() && writer.moveToFirstChild() && writer.moveToRightSibling());
+      final long behindTheMissing = writer.getNodeKey();
+      writer.getStorageEngineWriter().removeRecord(missing, IndexType.DOCUMENT, -1);
+      writer.commit();
+      assertFalse(writer.moveTo(missing), "the element is missing");
+
+      assertTrue(writer.moveTo(outer));
+      writer.setNumberValue(1);
+      assertTrue(writer.moveTo(inner) && writer.moveToRightSibling());
+      writer.setNumberValue(110);
+      assertTrue(writer.moveTo(behindTheMissing));
+      writer.setNumberValue(310);
+      assertTrue(writer.moveToLeftSibling());
+      writer.setNumberValue(300);
+      writer.commit();
+      assertEquals(3, session.getMostRecentRevisionNumber());
+
+      final JsonObject log = JsonParser.parseString(
+          Files.readString(config.getResource().resolve("update-operations").resolve("diffFromRev2toRev3.json")))
+                                       .getAsJsonObject();
+      final Map<Long, String> paths = new HashMap<>();
+      for (final var operation : log.getAsJsonArray("diffs")) {
+        final JsonObject update = operation.getAsJsonObject().getAsJsonObject("update");
+        paths.put(update.get("nodeKey").getAsLong(), update.get("path").getAsString());
+      }
+      assertEquals(
+          Map.of(outer, "/[0]", inner + 1, "/[1]/[1]", behindTheMissing, "/[]/[1]", behindTheMissing - 1, "/[]/[0]"),
+          paths);
+
+      assertTrue(writer.moveTo(outer));
+      writer.setNumberValue(2);
+      writer.commit();
+      assertEquals(4, session.getMostRecentRevisionNumber(), "the transaction goes on");
+    }
+  }
+
+  /**
+   * VER-301: the record a resource lost can also be the element an inner array sits in. That array
+   * and its elements stay readable, so a walk that ignores the failed move up still finds a sibling
+   * index - the one of the level it never left. The position of the lost level stays open instead.
+   */
+  @Test
+  @Verifies("VER-301")
+  void aMissingElementBetweenTwoArraysLeavesThePositionsAboveItOpen() {
+    final ResourceConfiguration config =
+        ResourceConfiguration.newBuilder(JsonTestHelper.RESOURCE).storeDiffs(false).build();
+    try (
+        final var database = JsonTestHelper.getDatabaseWithResourceConfig(JsonTestHelper.PATHS.PATH1.getFile(), config);
+        final JsonResourceSession session = database.beginResourceSession(JsonTestHelper.RESOURCE);
+        final JsonNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[0,[10,11],{\"items\":[20,21]},3]"),
+          JsonNodeTrx.Commit.NO);
+      writer.commit();
+
+      assertTrue(writer.moveToDocumentRoot() && writer.moveToFirstChild() && writer.moveToFirstChild());
+      assertTrue(writer.moveToRightSibling());
+      assertTrue(writer.moveToRightSibling());
+      final long betweenTheArrays = writer.getNodeKey();
+      assertTrue(writer.moveToFirstChild());
+      assertTrue(writer.moveToFirstChild());
+      assertTrue(writer.moveToRightSibling());
+      final long nestedNumber = writer.getNodeKey();
+
+      final List<DiffTuple> diffs = List.of(inserted(nestedNumber));
+      assertEquals("/[2]/items/[1]", pathOf(
+          JsonParser.parseString(new JsonDiffSerializer(database.getName(), session, 1, 1, diffs).serializeSidecar())
+                    .getAsJsonObject(),
+          0), "while the resource is whole, the outer element is the third one");
+
+      writer.getStorageEngineWriter().removeRecord(betweenTheArrays, IndexType.DOCUMENT, -1);
+      writer.commit();
+      assertFalse(writer.moveTo(betweenTheArrays), "the element between the two arrays is missing");
+      assertTrue(writer.moveTo(nestedNumber), "the elements of the inner array stay readable");
+
+      final JsonObject document =
+          JsonParser.parseString(new JsonDiffSerializer(database.getName(), session, 2, 2, diffs).serializeSidecar())
+                    .getAsJsonObject();
+      assertEquals("/[]/items/[1]", pathOf(document, 0),
+          "the outer position is open; 0 would be the index of the inner array within its own object");
+    }
+  }
+
+  /**
+   * VER-301: every array level above the missing element stays open, not only the nearest one, and
+   * the index counted below it stays on its own level.
+   */
+  @Test
+  @Verifies("VER-301")
+  void everyArrayLevelAboveAMissingElementStaysOpen() {
+    final ResourceConfiguration config =
+        ResourceConfiguration.newBuilder(JsonTestHelper.RESOURCE).storeDiffs(false).build();
+    try (
+        final var database = JsonTestHelper.getDatabaseWithResourceConfig(JsonTestHelper.PATHS.PATH1.getFile(), config);
+        final JsonResourceSession session = database.beginResourceSession(JsonTestHelper.RESOURCE);
+        final JsonNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[0,[10,[20,21]]]"), JsonNodeTrx.Commit.NO);
+      writer.commit();
+
+      assertTrue(writer.moveToDocumentRoot() && writer.moveToFirstChild() && writer.moveToFirstChild());
+      assertTrue(writer.moveToRightSibling());
+      final long middleArray = writer.getNodeKey();
+      assertTrue(writer.moveToFirstChild() && writer.moveToRightSibling() && writer.moveToFirstChild());
+      assertTrue(writer.moveToRightSibling());
+      final long innerNumber = writer.getNodeKey();
+      final List<DiffTuple> diffs = List.of(inserted(innerNumber));
+
+      final JsonObject whole =
+          JsonParser.parseString(new JsonDiffSerializer(database.getName(), session, 1, 1, diffs).serializeSidecar())
+                    .getAsJsonObject();
+      assertEquals("/[1]/[1]/[1]", pathOf(whole, 0));
+
+      writer.getStorageEngineWriter().removeRecord(middleArray, IndexType.DOCUMENT, -1);
+      writer.commit();
+      assertFalse(writer.moveTo(middleArray), "the middle array is missing");
+
+      final JsonObject damaged =
+          JsonParser.parseString(new JsonDiffSerializer(database.getName(), session, 2, 2, diffs).serializeSidecar())
+                    .getAsJsonObject();
+      assertEquals("/[]/[]/[1]", pathOf(damaged, 0));
     }
   }
 

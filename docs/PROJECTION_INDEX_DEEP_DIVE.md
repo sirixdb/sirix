@@ -968,7 +968,8 @@ The distinctions that matter in practice:
 - **INCREMENTAL** writes the least — each commit stores only that commit's
   changes — but a read walks the whole delta chain back to the last full
   dump, so read cost rises across the cycle and is reset by a periodic full
-  re-emit (`fragments.size() >= revsToRestore - 1`).
+  re-emit (`fragments.size() >= min(revsToRestore - 1, 255)`, the most older
+  fragments a page reference can name).
 - **SLIDING_SNAPSHOT** (the default) is incremental writes without the
   periodic full-dump spike: instead of re-dumping the whole page every
   `revsToRestore` commits, each commit additionally *carries forward* the

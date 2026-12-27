@@ -53,6 +53,7 @@ import io.sirix.index.IndexType;
 import io.sirix.node.interfaces.DataRecord;
 import io.sirix.page.interfaces.KeyValuePage;
 import io.sirix.settings.DiagnosticSettings;
+import io.sirix.utils.NativeVectors;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import jdk.incubator.vector.ByteVector;
 import jdk.incubator.vector.IntVector;
@@ -298,8 +299,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   private static final VectorSpecies<Short> SHORT_SPECIES = ShortVector.SPECIES_256;
   private static final VectorSpecies<Integer> INT_SPECIES = IntVector.SPECIES_256;
   // Wider-than-preferred vectors use allocating software fallbacks on narrow-vector runtimes.
-  private static final boolean SIMD_256_SUPPORTED =
-      ByteVector.SPECIES_PREFERRED.vectorBitSize() >= BYTE_SPECIES.vectorBitSize();
+  private static final boolean SIMD_256_SUPPORTED = NativeVectors.WIDTH_256;
 
   // ===== Page identity =====
   private final long recordPageKey;
