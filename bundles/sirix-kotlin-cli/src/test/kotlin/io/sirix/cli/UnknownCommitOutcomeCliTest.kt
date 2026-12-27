@@ -101,13 +101,30 @@ internal class UnknownCommitOutcomeCliTest {
 
         assertEquals(EXIT_COMMIT_OUTCOME_UNKNOWN, run(failing(IllegalStateException("wrapped", unknown)), PrintStream(err)))
         assertTrue(err.toString().contains("revision 7 (commit timestamp 2026-12-24T08:00:00.123456Z)"), err.toString())
-        assertTrue(err.toString().contains("resource 'orders'"), err.toString())
+        assertTrue(err.toString().contains("resource 'orders' in database 'shop'"), err.toString())
+        assertTrue(err.toString().contains("Do not run the command again"), err.toString())
         assertTrue(err.toString().contains("Cause: java.io.IOException: fsync"), err.toString())
 
         val plain = IllegalStateException("resource is missing")
         val quiet = ByteArrayOutputStream()
         assertSame(plain, assertThrows(IllegalStateException::class.java) { run(failing(plain), PrintStream(quiet)) })
         assertEquals("", quiet.toString(), "an ordinary failure is not reported as an unknown outcome")
+    }
+
+    @Test
+    fun aRefusalIdentifiesTheOtherCommitAndSaysTheCommandWroteNothing() {
+        val refusal = CommitOutcomeUnknownException(
+            "shop", "orders", 7, Instant.parse("2026-12-24T08:00:00.123456Z"), true, IOException("fsync")
+        )
+        val err = ByteArrayOutputStream()
+
+        assertEquals(EXIT_COMMIT_OUTCOME_UNKNOWN, run(failing(IllegalStateException("wrapped", refusal)), PrintStream(err)))
+        val report = err.toString()
+        assertTrue(report.contains("was refused and wrote nothing"), report)
+        assertTrue(report.contains("revision 7 (commit timestamp 2026-12-24T08:00:00.123456Z)"), report)
+        assertTrue(report.contains("resource 'orders' in database 'shop'"), report)
+        assertTrue(report.contains("Repeat the operation after the database has been closed and reopened"), report)
+        assertTrue(report.contains("Cause: java.io.IOException: fsync"), report)
     }
 
     @Test

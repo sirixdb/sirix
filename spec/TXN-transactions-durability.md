@@ -1131,7 +1131,8 @@ If durability cannot be determined, including an I/O error during harden/fsync, 
    tool returns the code `commit_outcome_unknown`, or `commit_outcome_refused` for a refusal, with
    them and audits the call with status `unknown` or `refused`, the command line prints them with the
    cause on standard error and ends with exit
-   status 3, and the query store keeps the exception as the cause of the query
+   status 3. A refused command MUST say that it wrote nothing and can be repeated after reopen.
+   The query store keeps the exception as the cause of the query
    error and throws it from the close that commits what queries left open. REST, MCP and the
    command line open the database for each request. The fence ends when no request holds the
    database open any more; while overlapping requests hold it, a history that lacks N proves
