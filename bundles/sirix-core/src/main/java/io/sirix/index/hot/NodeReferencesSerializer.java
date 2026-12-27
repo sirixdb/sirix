@@ -1195,9 +1195,20 @@ public final class NodeReferencesSerializer {
 
   /**
    * Validate both merge inputs and return {@code insertionIndex + 1}, or a primitive merge status.
-   * Returning the shifted index reserves zero for the unchanged result.
+   * Returning the shifted index reserves zero for the unchanged result. Allocation-free, and writes
+   * nothing: a caller which only asks whether the bit is new stops here.
+   *
+   * @param leaf the leaf holding the existing payload
+   * @param ref the slot's packed value handle from {@link HOTLeafPage#valueRef(int)}
+   * @param newValue buffer holding the new single-entry packed payload
+   * @param newOffset offset of the payload in {@code newValue}
+   * @param newLen length of the payload
+   * @return {@link #PACKED_MERGE_NOT_APPLICABLE}, {@link #PACKED_MERGE_UNCHANGED}, or a positive
+   *         value if the bit is new
+   * @throws IllegalArgumentException if the incoming bit or a resident packed payload is malformed
+   * @throws IndexOutOfBoundsException if an input range is invalid
    */
-  private static int packedSingleBitMergePlan(final HOTLeafPage leaf, final long ref, final byte[] newValue,
+  public static int packedSingleBitMergePlan(final HOTLeafPage leaf, final long ref, final byte[] newValue,
       final int newOffset, final int newLen) {
     requireNonNull(leaf, "leaf cannot be null");
     requireNonNull(newValue, "newValue cannot be null");

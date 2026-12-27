@@ -351,11 +351,11 @@ def validTimeDisabledLookupCacheTest = tasks.register('validTimeDisabledLookupCa
 }
 
 // Inline Mockito mocks in sibling suites retransform real storage classes and allocate in their
-// interception prologues. Measure production dictionary, HOT sibling-read, name-index recheck and
+// interception prologues. Measure production dictionary, HOT bound-seek, name-index recheck and
 // page-envelope allocation bounds in a clean JVM.
 def dictionaryReadViewAllocationTest = tasks.register('dictionaryReadViewAllocationTest', Test) {
     group = 'verification'
-    description = 'Checks dictionary read-view, HOT sibling-read, name-index and page-envelope allocation bounds in a separate JVM.'
+    description = 'Checks dictionary read-view, HOT bound-seek, name-index and page-envelope allocation bounds in a separate JVM.'
     testClassesDirs = sourceSets.test.output.classesDirs
     classpath = sourceSets.test.runtimeClasspath
     useJUnitPlatform()
@@ -365,7 +365,6 @@ def dictionaryReadViewAllocationTest = tasks.register('dictionaryReadViewAllocat
     }
     filter {
         includeTestsMatching 'io.sirix.index.projection.GlobalValueDictionaryReadViewMissPathTest'
-        includeTestsMatching 'io.sirix.budget.HotWriterLeafRetentionAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.HOTBoundSeekAllocationBudgetTest'
         includeTestsMatching 'io.sirix.page.HOTLeafRefusalAllocationTest'
         includeTestsMatching 'io.sirix.index.name.NameIndexRecheckAllocationBudgetTest'
@@ -378,7 +377,7 @@ def dictionaryReadViewAllocationTest = tasks.register('dictionaryReadViewAllocat
 // writes it and no compile request resolves string constants on the measuring thread.
 def zeroAllocationBudgetTest = tasks.register('zeroAllocationBudgetTest', Test) {
     group = 'verification'
-    description = 'Checks exact-zero allocation budgets in a clean JVM without a top-tier compiler.'
+    description = 'Checks exact-zero and paired HOT allocation budgets in a clean JVM without a top-tier compiler.'
     testClassesDirs = sourceSets.test.output.classesDirs
     classpath = sourceSets.test.runtimeClasspath
     useJUnitPlatform()
@@ -387,6 +386,8 @@ def zeroAllocationBudgetTest = tasks.register('zeroAllocationBudgetTest', Test) 
         exceptionFormat = 'full'
     }
     filter {
+        // Paired HOT puts must not count one-off top-tier compile-request allocations.
+        includeTestsMatching 'io.sirix.budget.HotWriterLeafRetentionAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.ZeroAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.DiffReadWorkObservationAllocationTest'
         includeTestsMatching 'io.sirix.service.json.serialize.DiffReadWireAllocationBudgetTest'
