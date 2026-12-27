@@ -32,10 +32,10 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * TXN-912: a write takes effect also when one of its changes makes the page of a record grow that it
- * goes on reading. A page that grows moves to a larger frame and gives the former one back, so
- * nothing the write still needs may be read from there. The former frames are wiped here, which makes
- * such a read visible every time and not only when another page has taken the frame.
+ * TXN-912: a write takes effect also when one of its changes makes the page of a record grow that
+ * it goes on reading. A page that grows moves to a larger frame and gives the former one back, so
+ * nothing the write still needs may be read from there. The former frames are wiped here, which
+ * makes such a read visible every time and not only when another page has taken the frame.
  */
 @Verifies("TXN-912")
 final class GrowingPageWriteTest {
@@ -133,8 +133,8 @@ final class GrowingPageWriteTest {
 
   /**
    * The children of {@code root} are {@code moved}, {@code right}, {@code padding} and
-   * {@code target}. All records but {@code right} and the newest children of {@code target} are in the
-   * first page, also {@code text}, which is {@code padding} or a record below it.
+   * {@code target}. All records but {@code right} and the newest children of {@code target} are in
+   * the first page, also {@code text}, which is {@code padding} or a record below it.
    */
   private record Keys(long root, long moved, long right, long padding, long text, long target,
       List<Long> targetChildren) {
@@ -190,8 +190,8 @@ final class GrowingPageWriteTest {
    * Runs an edit with every room left in the first page, so that the page grows at each of its
    * changes in turn.
    *
-   * @param changed records the transaction has changed before the edit, which therefore reads them from
-   *        the half of the page that grows
+   * @param changed records the transaction has changed before the edit, which therefore reads them
+   *        from the half of the page that grows
    * @param edit makes the change and returns the checks that follow it
    */
   private static <W extends NodeTrx & NodeReadOnlyTrx & NodeCursor> void inPagesOfEveryFilling(final W wtx,
@@ -243,7 +243,8 @@ final class GrowingPageWriteTest {
     for (int i = 100; roomInFirstPage(wtx) >= room + copied; i++) {
       final long roomBefore = roomInFirstPage(wtx);
       wtx.getStorageEngineWriter()
-         .prepareRecordForModification(keys.targetChildren().get(keys.targetChildren().size() - i), IndexType.DOCUMENT, -1);
+         .prepareRecordForModification(keys.targetChildren().get(keys.targetChildren().size() - i), IndexType.DOCUMENT,
+             -1);
       copied = roomBefore - roomInFirstPage(wtx);
     }
     assertEquals(capacity, firstPage(wtx).getSlottedPage().byteSize(), "the page grew before the move");
