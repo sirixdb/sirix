@@ -23,8 +23,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
- * A key which goes into a leaf below the node it parts from makes no page of its own. The writer has
- * to see that from the node before it makes a leaf for the key.
+ * A key which goes into a leaf below the node it parts from makes no page of its own. The writer
+ * has to see that from the node before it makes a leaf for the key.
  */
 @Verifies("FMT-309")
 final class HOTSubInsertAllocationTest {
@@ -67,7 +67,8 @@ final class HOTSubInsertAllocationTest {
 
   /**
    * Below the root stand nodes of four leaves on bits 16, 17 and 20. A key with the bits 100 or 010
-   * parts from the leaf there at bit 20, where the node has no place for a child: it goes into the leaf.
+   * parts from the leaf there at bit 20, where the node has no place for a child: it goes into the
+   * leaf.
    */
   private static long bytesOfSubInserts(final HOTRawTrie trie, final ThreadMXBean bean) {
     final PageReference[] nodes = new PageReference[NODES];

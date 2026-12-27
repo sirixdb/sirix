@@ -302,7 +302,9 @@ final class HOTRawTrie implements AutoCloseable {
         transaction.getStorageEngineWriter().getRevisionNumber(), kind, this::nextPageKey));
   }
 
-  /** What the writer's own check of a node says about an assembled one, before and after it publishes. */
+  /**
+   * What the writer's own check of a node says about an assembled one, before and after it publishes.
+   */
   boolean refusedByTheWriter(final PageReference node) throws ReflectiveOperationException {
     final Method check =
         AbstractHOTIndexWriter.class.getDeclaredMethod("nodeStructurallyMalformed", HOTIndirectPage.class);

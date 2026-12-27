@@ -19,8 +19,8 @@ import java.nio.file.Path;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
- * The writer publishes a node only if its children are in key order: a child's keys all come after the
- * keys of the child in front (I8, I12).
+ * The writer publishes a node only if its children are in key order: a child's keys all come after
+ * the keys of the child in front (I8, I12).
  */
 @Verifies("FMT-309")
 final class HOTNodeOrderCheckTest {
@@ -64,8 +64,8 @@ final class HOTNodeOrderCheckTest {
   }
 
   private boolean refused(final String children) throws ReflectiveOperationException {
-    try (HOTRawTrie trie = new HOTRawTrie(directory.resolve("database" + databases++), IndexType.PROJECTION,
-        VersioningType.FULL)) {
+    try (HOTRawTrie trie =
+        new HOTRawTrie(directory.resolve("database" + databases++), IndexType.PROJECTION, VersioningType.FULL)) {
       final String[] parts = children.split("\\|");
       final PageReference[] references = new PageReference[parts.length];
       final int[] partials = new int[parts.length];

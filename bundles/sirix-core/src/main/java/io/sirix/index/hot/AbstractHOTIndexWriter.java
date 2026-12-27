@@ -3237,9 +3237,9 @@ public abstract class AbstractHOTIndexWriter<K> {
    * normalization contract: {@code docs/HOT_INDEX_SPECIFICATION.md} §2.6).
    *
    * <p>
-   * Every nesting level has a route of its own (not the shared {@code _pathNodes} field), so it is safe
-   * under recursive invocation (a sub-insert that itself triggers another C2). The writer keeps the
-   * routes, and a sub-insert allocates none after the first of its level. Bounded by tree depth
+   * Every nesting level has a route of its own (not the shared {@code _pathNodes} field), so it is
+   * safe under recursive invocation (a sub-insert that itself triggers another C2). The writer keeps
+   * the routes, and a sub-insert allocates none after the first of its level. Bounded by tree depth
    * ({@code MAX_PATH_DEPTH}). The overload receiving the outer route propagates height changes to its
    * ancestors. This local-only entry is for a split half whose caller recompresses and publishes the
    * outer path.
@@ -4630,8 +4630,7 @@ public abstract class AbstractHOTIndexWriter<K> {
     final int[] childSlots = navResult.pathChildIndices();
     final HOTIndirectPage dStar = pathNodes[insertDepth];
 
-    final int affectedFirst =
-        compareSubtreeExtreme(dStar.getChildReference(affectedIdx), 0, keySlice, keySlice.length);
+    final int affectedFirst = compareSubtreeExtreme(dStar.getChildReference(affectedIdx), 0, keySlice, keySlice.length);
     if (affectedFirst == NO_EXTREME) {
       return false; // defensive: unresolvable subtree
     }
@@ -6755,8 +6754,8 @@ public abstract class AbstractHOTIndexWriter<K> {
 
   /**
    * Whether the smallest ({@code side == 0}) or greatest ({@code side == 1}) key of the subtree at
-   * {@code ref} agrees with {@code K} in every bit up to and including {@code bit}. The key is read in
-   * its leaf, not copied. A subtree without a key to compare is not proved to agree.
+   * {@code ref} agrees with {@code K} in every bit up to and including {@code bit}. The key is read
+   * in its leaf, not copied. A subtree without a key to compare is not proved to agree.
    */
   private boolean extremePartsFromKeyBelow(final PageReference ref, final int side, final byte[] keySlice,
       final int bit) {

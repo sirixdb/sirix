@@ -18,7 +18,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** A key copied into a caller's buffer is the stored key, whatever the leaf keeps of it once for all. */
+/**
+ * A key copied into a caller's buffer is the stored key, whatever the leaf keeps of it once for
+ * all.
+ */
 final class HOTLeafCopyKeyTest {
   private static final ResourceConfiguration CONFIG = ResourceConfiguration.newBuilder("copy-key").build();
 
