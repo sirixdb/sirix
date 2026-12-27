@@ -1827,10 +1827,10 @@ class = "io.sirix.index.hot.AbstractHOTIndexWriter"
 method = "mergeIntoStoredLeaf"
 descriptor = "(Lio/sirix/index/hot/AbstractHOTIndexWriter$LeafNavigationResult;I[BI[BI[B)Z"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanTrueReturnValsMutator"
-indexes = [200]
+indexes = [207]
 description = "replaced boolean return with true for io/sirix/index/hot/AbstractHOTIndexWriter::mergeIntoStoredLeaf"
 kind = "equivalent"
-checked_at = "e8fd5785d6a9ad62c8c951f03e1c3c5f2b2ea0a0"
+checked_at = "4a6556d98608889507c2a47a87267b58f0bf1a56"
 justification = """TXN-313: this return is reached only after the same entry was stored in a first copy of the
 same stored leaf (fits is true) and eviction then took the stored leaf before the log could own that copy.
 The leaf that ownLeaf copies now is built from the same immutable stored fragments by the same method, so it
