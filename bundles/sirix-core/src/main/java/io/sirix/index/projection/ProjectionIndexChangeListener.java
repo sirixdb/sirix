@@ -2482,6 +2482,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
     }
     // Shortening changes labels outside any dirty-marking path, so its records have to be taken
     // over here, ahead of the "nothing to do" exit.
+    final LongSet relabelled;
     if (dirty == null && orderRelabels != null && !orderRelabels.isEmpty()) {
       if (crowded != null && rootProvenance == null && completedStructuralDeltas == null && capturedRows == null
           && identityRemovalReader == null && identityMembershipRemovals == null) {
@@ -2496,13 +2497,15 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
           throw failure;
         }
       }
-      dirty = new LongOpenHashSet();
-      dirtyColumnWords = new Long2ObjectOpenHashMap<>();
-    }
-    if (dirty == null) {
+      dirty = orderRelabels;
+      relabelled = dirty;
+      orderRelabels = null;
+      dirtyColumnWords = relabelColumnMasks(allColumnWords);
+    } else if (dirty == null) {
       return;
+    } else {
+      relabelled = drainOrderRelabels(dirty, dirtyColumnWords);
     }
-    final LongSet relabelled = drainOrderRelabels(dirty, dirtyColumnWords);
     if (dirty.isEmpty()) {
       return;
     }
@@ -2531,6 +2534,13 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
     return rows == null || identityRemovalReader != null
         ? null
         : rows::get;
+  }
+
+  // Only for the pure fallback. Both consumers query by dirty key and copy before mutating.
+  private static Long2ObjectOpenHashMap<long[]> relabelColumnMasks(final long[] allColumns) {
+    final Long2ObjectOpenHashMap<long[]> masks = new Long2ObjectOpenHashMap<>(0);
+    masks.defaultReturnValue(allColumns);
+    return masks;
   }
 
   /**
@@ -2697,11 +2707,14 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
     final MaintenanceLocalityAccumulator locality = new MaintenanceLocalityAccumulator();
     final ProjectionIndexColumnSegmentCodec.EncodeWorkspace encodeWorkspace =
         new ProjectionIndexColumnSegmentCodec.EncodeWorkspace();
-    final Long2LongOpenHashMap locationByRecord = new Long2LongOpenHashMap();
+    // Every relabel on the general path is both a removal and an insertion. Other dirty
+    // records may only change values, so do not reserve membership storage for all of them.
+    final int moves = Math.max(16, relabelled.size());
+    final Long2LongOpenHashMap locationByRecord = new Long2LongOpenHashMap(Math.max(16, dirty.size()));
     locationByRecord.defaultReturnValue(ProjectionPersistedRecordLookup.ABSENT);
-    final LongOpenHashSet removals = new LongOpenHashSet();
-    final LongOpenHashSet insertions = new LongOpenHashSet();
-    final LongOpenHashSet movedRecords = new LongOpenHashSet();
+    final LongOpenHashSet removals = new LongOpenHashSet(moves);
+    final LongOpenHashSet insertions = new LongOpenHashSet(moves);
+    final LongOpenHashSet movedRecords = new LongOpenHashSet(moves);
     final Long2ObjectOpenHashMap<long[]> changedColumnsBySlot = new Long2ObjectOpenHashMap<>();
     final LongOpenHashSet structuralEntriesWithoutPriorMembership =
         validateStructuralProvenance(completedStructuralDeltas, rootProvenance);
@@ -2810,7 +2823,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
       previousInsertion = recordKey;
     }
 
-    final Long2LongOpenHashMap nextInsertion = new Long2LongOpenHashMap();
+    final Long2LongOpenHashMap nextInsertion = new Long2LongOpenHashMap(insertions.size());
     nextInsertion.defaultReturnValue(Long.MIN_VALUE);
     final LongArrayList insertionStarts = new LongArrayList();
     for (final LongIterator iterator = insertions.iterator(); iterator.hasNext();) {
@@ -2849,7 +2862,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
     }
 
     final LongOpenHashSet insertedOrMoved = new LongOpenHashSet(insertions);
-    final LongOpenHashSet insertedVisited = new LongOpenHashSet();
+    final LongOpenHashSet insertedVisited = new LongOpenHashSet(insertions.size());
     // Captured BEFORE the loop mutates the fences: bootstrapping a document base publishes a
     // still-unwritten leaf as the document head, so a later persisted walk would demand the
     // descriptor this commit has not written yet (and that a retired base no longer has). An

@@ -1408,6 +1408,8 @@ record. FMT-404 applies: this requirement changes which labels are chosen and no
    extract rows, allocate a label per row, modify membership, rewrite value columns or log value
    changes. If a replacement cannot fit, conflicts with the persisted order or needs an open tail
    folded, maintenance MUST use the general membership path. Corrupt input MUST still fail closed.
+   On this fallback a pure shortening batch MUST reuse its set of identities and one shared
+   all-columns mask. Membership tables with a known batch size MUST reserve that capacity up front.
 
 ### FMT-401 — 1.0 format baseline
 

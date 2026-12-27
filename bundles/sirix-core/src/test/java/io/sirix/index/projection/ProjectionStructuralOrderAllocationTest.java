@@ -200,6 +200,29 @@ final class ProjectionStructuralOrderAllocationTest {
 
 
   @Test
+  void shorteningFallbackUsesOneMaskForEveryDirtyRecord() throws ReflectiveOperationException {
+    final ThreadMXBean bean = allocationBean();
+    final long[] columns = {-1L, 3L};
+    final LongOpenHashSet records = new LongOpenHashSet(4096);
+    for (long key = 0; key < 4096; key++) {
+      records.add(key);
+    }
+    final var masks = ProjectionIndexChangeListener.class.getDeclaredMethod("relabelColumnMasks", long[].class);
+    masks.setAccessible(true);
+    for (int pass = 0; pass < 6; pass++) {
+      final long start = bean.getCurrentThreadAllocatedBytes();
+      final var byKey = (Long2ObjectOpenHashMap<?>) masks.invoke(null, columns);
+      for (final var it = records.iterator(); it.hasNext();) {
+        assertSame(columns, byKey.get(it.nextLong()));
+      }
+      final long bytes = bean.getCurrentThreadAllocatedBytes() - start;
+      if (pass == 5) {
+        assertTrue(bytes <= 2048L, "fallback masks allocated " + bytes + " bytes");
+      }
+    }
+  }
+
+  @Test
   void shorteningRefusesCrossedSeamsAndOversizedLeavesBeforeWriting(@TempDir final Path path)
       throws ReflectiveOperationException {
     try (ProjectionOrderHistory history =
