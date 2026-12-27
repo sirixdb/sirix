@@ -104,6 +104,21 @@ final class HOTLeafPageRoutingIndexWorkTest {
   }
 
   @ParameterizedTest
+  @ValueSource(ints = {9, 15, 16, 17})
+  void binarySearchReadsAnEqualLeadingWordOnlyOnce(final int length) {
+    assumeTrue(VersioningType.hotMergeDiagEnabled());
+    try (HOTLeafPage page = new HOTLeafPage(1, 1, IndexType.NAME)) {
+      final byte[] key = ByteBuffer.allocate(length).putLong(Long.MIN_VALUE).array();
+      assertTrue(page.put(new byte[] {0}, new byte[] {1}));
+      assertTrue(page.put(key, new byte[] {2}));
+      assertEquals(0, page.getCommonPrefixLen());
+      final long before = HOTLeafPage.suffixProbeReads();
+      assertEquals(1, page.findEntry(key));
+      assertEquals(length / Long.BYTES + length % Long.BYTES, HOTLeafPage.suffixProbeReads() - before);
+    }
+  }
+
+  @ParameterizedTest
   @ValueSource(longs = {0xFFL, 0xF000003FL, 0xFF00000000000000L, 0xF00000000000000FL})
   void oneAndTwoRunsNeedNoGeneralCompression(final long mask) {
     assumeTrue(VersioningType.hotMergeDiagEnabled());

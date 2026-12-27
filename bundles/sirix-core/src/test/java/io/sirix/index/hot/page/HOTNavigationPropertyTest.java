@@ -104,6 +104,19 @@ final class HOTNavigationPropertyTest {
     }
   }
 
+  @Test
+  void equalLeadingWordsLeaveLengthAndTailToDecideTheSlot() {
+    final byte[] prefix = {1, 2, 3};
+    final TreeSet<byte[]> keys = new TreeSet<>(Arrays::compareUnsigned);
+    keys.add(new byte[] {1, 2, 3, 0});
+    for (int length = 7; length <= 18; length++) {
+      final byte[] key = Arrays.copyOf(prefix, prefix.length + length);
+      Arrays.fill(key, prefix.length, key.length, (byte) 0x80);
+      keys.add(key);
+    }
+    checkLeaf(keys, prefix);
+  }
+
   @Property(tries = 200, seed = "27122026")
   void sharedPrefixAndVariableLengthSuffixes(@ForAll final long seed) {
     final SplittableRandom random = new SplittableRandom(seed);
@@ -144,6 +157,13 @@ final class HOTNavigationPropertyTest {
   private static void verifyLeaf(final HOTLeafPage page, final byte[][] sorted, final byte[] prefix) {
     for (final byte[] key : sorted) {
       assertEquals(Arrays.binarySearch(sorted, key, Arrays::compareUnsigned), page.findEntry(key));
+      if (key.length > prefix.length) {
+        final byte[] tail = Arrays.copyOf(key, key.length + Long.BYTES);
+        tail[key.length - 1] ^= 1;
+        Arrays.fill(tail, key.length, tail.length, (byte) 0xFF);
+        final byte[] logical = Arrays.copyOf(tail, key.length);
+        assertEquals(Arrays.binarySearch(sorted, logical, Arrays::compareUnsigned), page.findEntry(tail, key.length));
+      }
     }
     final byte[] probe = Arrays.copyOf(prefix, prefix.length + 3);
     Arrays.fill(probe, prefix.length, probe.length, (byte) 0xFF);

@@ -1194,7 +1194,8 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   }
 
   /**
-   * Binary search on suffixes. Compares the search key's suffix portion with stored suffixes.
+   * Binary search on suffixes. Compares the search key's suffix portion with stored suffixes. Uses
+   * branchless comparison for better branch prediction.
    *
    * @param key the full search key
    * @return index if found, or -(insertionPoint + 1) if not found
@@ -1206,17 +1207,38 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     if (keyLen < Long.BYTES && keyLen >= commonPrefixLen) {
       return binarySearchShortSuffix(key, keyLen - commonPrefixLen);
     }
+    // Reuse the leading word across probes. A shorter suffix must never see the stale array tail.
+    final int start = commonPrefixLen;
+    final int length = keyLen - start;
+    final long probe = length >= Long.BYTES
+        ? (long) BYTE_ARRAY_LONG_BE.get(key, start)
+        : 0;
     int low = 0;
     int high = entryCount;
 
     while (low < high) {
       final int mid = (low + high) >>> 1;
-      final int cmp = compareSuffixWithKey(mid, key, keyLen);
-      if (cmp < 0) {
-        low = mid + 1;
-      } else if (cmp > 0) {
-        high = mid;
+      final int offset = slotOffsets[mid];
+      final int storedLength = Short.toUnsignedInt(SegmentAccess.getShortLE(slotMemory, offset));
+      final int cmp;
+      if (length >= Long.BYTES && storedLength >= Long.BYTES) {
+        if (READ_WORK_DIAG) {
+          SUFFIX_PROBE_READS.increment();
+        }
+        final long stored = SegmentAccess.getLongBE(slotMemory, offset + Short.BYTES);
+        cmp = stored != probe
+            ? Long.compareUnsigned(stored, probe)
+            : compareSuffixRange(offset, storedLength, key, length, Long.BYTES);
       } else {
+        cmp = compareSuffixRange(offset, storedLength, key, length, 0);
+      }
+      low = cmp < 0
+          ? mid + 1
+          : low;
+      high = cmp > 0
+          ? mid
+          : high;
+      if (cmp == 0) {
         return mid;
       }
     }
@@ -1321,14 +1343,17 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   private int compareSuffixWithKey(int index, byte[] key, int keyLen) {
     final int offset = slotOffsets[index];
     final int suffixLen = Short.toUnsignedInt(SegmentAccess.getShortLE(slotMemory, offset));
+    return compareSuffixRange(offset, suffixLen, key, keyLen - commonPrefixLen, 0);
+  }
+
+  private int compareSuffixRange(final int offset, final int suffixLen, final byte[] key, final int keySuffixLen,
+      int i) {
     final long suffixStart = offset + 2;
     final int keySuffixStart = commonPrefixLen;
-    final int keySuffixLen = keyLen - keySuffixStart;
     final int minLen = Math.min(suffixLen, keySuffixLen);
 
     // Fast path: compare 8 bytes at a time. Both sides are single word loads — see
     // BYTE_ARRAY_LONG_BE for why the probe side is not assembled from eight shifted byte reads.
-    int i = 0;
     for (; i + 8 <= minLen; i += 8) {
       if (READ_WORK_DIAG) {
         SUFFIX_PROBE_READS.increment();
