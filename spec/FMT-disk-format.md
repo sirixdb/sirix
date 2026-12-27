@@ -1397,6 +1397,10 @@ record. FMT-404 applies: this requirement changes which labels are chosen and no
    their bytes and divisions even after the next lookup. With the needed fences and key lanes
    cached, finding the last leaf whose first label is strictly below a bound MUST allocate no
    per-lookup storage and MUST NOT construct a splice position.
+   Front-coded KEYS readers MUST reuse bounded scratch for prefix and suffix lengths. Hydration
+   MUST transfer the reconstructed bytes and any correctly sized offsets to the result without
+   copying. Results MUST remain independent of the input segment and every other decode. All length
+   and order checks MUST apply even after reuse or a failed decode.
 
 ### FMT-401 — 1.0 format baseline
 

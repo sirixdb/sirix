@@ -647,11 +647,27 @@ final class ProjectionIndexRowGroupCodec {
 
   static OrderLabels decodeOrderLabels(final Cursor in, final int rowCount) {
     final OrderLabelLane lane = decodeOrderLabelLane(in, rowCount);
-    final byte[] bytes = lane.materializeLabelBytes();
-    final int[] offsets = new int[ProjectionIndexRowGroupPage.MAX_ROWS + 1];
-    lane.copyOffsetsInto(offsets);
+    final byte[] bytes = takeLabelBytes(lane);
+    final int[] offsets = takeLabelOffsets(lane, ProjectionIndexRowGroupPage.MAX_ROWS + 1);
     ProjectionIndexRowGroupPage.validateOrderLabels(rowCount, bytes, offsets, lane.totalBytes());
     return new OrderLabels(bytes, offsets);
+  }
+
+  // Consume a freshly decoded, unshared lane only. Legacy bytes point into the caller's segment,
+  // while front coding reconstructs a private array. Reusable views still copy on materialization.
+  static byte[] takeLabelBytes(final OrderLabelLane lane) {
+    return lane instanceof FlatOrderLabels flat && flat.marker() == ORDER_LABEL_MARKER_FRONT_CODED
+        ? flat.source()
+        : lane.materializeLabelBytes();
+  }
+
+  static int[] takeLabelOffsets(final OrderLabelLane lane, final int size) {
+    if (lane instanceof FlatOrderLabels flat && flat.offsets().length == size) {
+      return flat.offsets();
+    }
+    final int[] offsets = new int[size];
+    lane.copyOffsetsInto(offsets);
+    return offsets;
   }
 
   record OrderLabels(byte[] bytes, int[] offsets) {
@@ -810,6 +826,14 @@ final class ProjectionIndexRowGroupCodec {
     return lane;
   }
 
+  // No callbacks between unpacking and the last read. Neither array escapes the reader thread.
+  private static final ThreadLocal<DecodeLengths> DECODE_LENGTHS = ThreadLocal.withInitial(DecodeLengths::new);
+
+  private static final class DecodeLengths {
+    final int[] prefixes = new int[ProjectionIndexRowGroupPage.MAX_ROWS];
+    final int[] suffixes = new int[ProjectionIndexRowGroupPage.MAX_ROWS];
+  }
+
   private static OrderLabelLane decodeFrontCodedOrderLabelLane(final Cursor in, final int rowCount) {
     final int byteLength = in.readInt();
     final int prefixWidth = in.readByte() & 0xFF;
@@ -824,8 +848,9 @@ final class ProjectionIndexRowGroupCodec {
         || suffixMin > ProjectionIndexRowGroupPage.MAX_ORDER_LABEL_BYTES) {
       throw new IllegalStateException("invalid front-coded projection order-label header");
     }
-    final int[] prefixLengths = new int[rowCount];
-    final int[] suffixLengths = new int[rowCount];
+    final DecodeLengths lengths = DECODE_LENGTHS.get();
+    final int[] prefixLengths = lengths.prefixes;
+    final int[] suffixLengths = lengths.suffixes;
     unpackIntsInto(in, rowCount, prefixWidth, prefixLengths);
     unpackIntsInto(in, rowCount, suffixWidth, suffixLengths);
     final byte[] source = in.buffer();

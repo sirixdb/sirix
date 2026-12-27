@@ -20,6 +20,8 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.lang.management.ManagementFactory;
 import java.lang.reflect.InvocationTargetException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Objects;
@@ -43,6 +45,53 @@ final class ProjectionStructuralOrderAllocationTest {
     assumeTrue(bean.isThreadAllocatedMemorySupported());
     bean.setThreadAllocatedMemoryEnabled(true);
     return bean;
+  }
+
+  @Test
+  void frontCodedHydrationAllocatesOnlyTheOwnedLane() {
+    final ThreadMXBean bean = allocationBean();
+    final int rows = ProjectionIndexRowGroupPage.MAX_ROWS;
+    final int length = Long.BYTES * rows;
+    // One byte in common after row zero. Both packed lanes use one bit per row.
+    final ByteBuffer wire = ByteBuffer.allocate(14 + rows / 4 + length - rows + 1).order(ByteOrder.LITTLE_ENDIAN);
+    wire.putInt(-2).putInt(length).put((byte) 1).put((byte) 1).putInt(7);
+    Arrays.fill(wire.array(), 14, 14 + rows / 8, (byte) 0xff);
+    wire.put(14, (byte) 0xfe).put(14 + rows / 8, (byte) 1);
+    wire.position(14 + rows / 4);
+    final ByteBuffer expected = ByteBuffer.allocate(length);
+    for (int row = 0; row < rows; row++) {
+      expected.putLong(row);
+      final int skip = row == 0 ? 0 : 1;
+      wire.put(expected.array(), row * Long.BYTES + skip, Long.BYTES - skip);
+    }
+    final byte[] original = wire.array().clone();
+    final var results = new ProjectionIndexRowGroupCodec.OrderLabels[64];
+    long bytes = 0;
+    for (int pass = 0; pass < 6; pass++) {
+      final long start = bean.getCurrentThreadAllocatedBytes();
+      for (int index = 0; index < results.length; index++) {
+        results[index] = ProjectionIndexRowGroupCodec.decodeOrderLabels(
+            new ProjectionIndexRowGroupCodec.Cursor(wire.array(), 0), rows);
+      }
+      bytes = bean.getCurrentThreadAllocatedBytes() - start;
+    }
+    final long owned = length + (rows + 1L) * Integer.BYTES;
+    assertTrue(bytes <= (owned + 512L) * results.length, "front-coded hydration allocated " + bytes + " bytes");
+    results[0].bytes()[0] = 42;
+    results[0].offsets()[1] = 42;
+    assertArrayEquals(original, wire.array());
+    final byte[] truncated = Arrays.copyOf(original, original.length - 1);
+    assertThrows(IllegalStateException.class, () -> ProjectionIndexRowGroupCodec.decodeOrderLabels(
+        new ProjectionIndexRowGroupCodec.Cursor(truncated, 0), rows));
+    // Zero-width lengths must overwrite both arrays even after a failure.
+    final byte[] small = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN).putInt(-2).putInt(2)
+        .putShort((short) 0).putInt(1).put((byte) 7).put((byte) 8).array();
+    assertArrayEquals(new byte[] {7, 8}, ProjectionIndexRowGroupCodec.decodeOrderLabels(
+        new ProjectionIndexRowGroupCodec.Cursor(small, 0), 2).bytes());
+    for (int index = 1; index < results.length; index++) {
+      assertArrayEquals(expected.array(), results[index].bytes());
+      assertEquals(Long.BYTES, results[index].offsets()[1]);
+    }
   }
 
   @Test
