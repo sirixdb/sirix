@@ -220,6 +220,12 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   private static final LongAdder SUFFIX_PROBE_READS = new LongAdder();
   private static final LongAdder SIDE_REFERENCE_READS = new LongAdder();
   private static final LongAdder RAW_CANDIDATE_READS = new LongAdder();
+  private static final LongAdder SEARCH_KEY_WORD_READS = new LongAdder();
+
+  /** Full words read from the search key by the general raw suffix comparator. */
+  static long searchKeyWordReads() {
+    return SEARCH_KEY_WORD_READS.sum();
+  }
 
   /** Word and residual-byte loads used to verify routing candidates in raw leaves. */
   static long rawCandidateReads() {
@@ -1210,9 +1216,15 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     // Reuse the leading word across probes. A shorter suffix must never see the stale array tail.
     final int start = commonPrefixLen;
     final int length = keyLen - start;
-    final long probe = length >= Long.BYTES
-        ? (long) BYTE_ARRAY_LONG_BE.get(key, start)
-        : 0;
+    final long probe;
+    if (length >= Long.BYTES) {
+      if (READ_WORK_DIAG) {
+        SEARCH_KEY_WORD_READS.increment();
+      }
+      probe = (long) BYTE_ARRAY_LONG_BE.get(key, start);
+    } else {
+      probe = 0;
+    }
     int low = 0;
     int high = entryCount;
 
@@ -1357,6 +1369,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     for (; i + 8 <= minLen; i += 8) {
       if (READ_WORK_DIAG) {
         SUFFIX_PROBE_READS.increment();
+        SEARCH_KEY_WORD_READS.increment();
       }
       final long aWord = SegmentAccess.getLongBE(slotMemory, suffixStart + i);
       final long bWord = (long) BYTE_ARRAY_LONG_BE.get(key, keySuffixStart + i);

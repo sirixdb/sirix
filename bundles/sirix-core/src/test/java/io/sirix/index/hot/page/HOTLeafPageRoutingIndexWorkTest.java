@@ -104,6 +104,28 @@ final class HOTLeafPageRoutingIndexWorkTest {
   }
 
   @ParameterizedTest
+  @ValueSource(ints = {8, 9, 16})
+  void oneLeadingProbeWordServesEverySearchStep(final int suffixLength) {
+    assumeTrue(VersioningType.hotMergeDiagEnabled());
+    try (HOTLeafPage page = new HOTLeafPage(1, 1, IndexType.NAME)) {
+      final byte[] key = new byte[1 + suffixLength];
+      key[0] = 42;
+      for (int row = 0; row < 32; row++) {
+        key[1] = (byte) (2 * row);
+        assertTrue(page.put(key, new byte[] {1}));
+      }
+      assertEquals(1, page.getCommonPrefixLen());
+      // Every candidate differs in the first word. The gap requires several probes.
+      key[1] = 3;
+      final long before = HOTLeafPage.searchKeyWordReads();
+      final long stored = HOTLeafPage.suffixProbeReads();
+      assertEquals(-3, page.findEntry(key));
+      assertTrue(HOTLeafPage.suffixProbeReads() - stored > 1);
+      assertEquals(1, HOTLeafPage.searchKeyWordReads() - before);
+    }
+  }
+
+  @ParameterizedTest
   @ValueSource(ints = {9, 15, 16, 17})
   void binarySearchReadsAnEqualLeadingWordOnlyOnce(final int length) {
     assumeTrue(VersioningType.hotMergeDiagEnabled());
@@ -113,7 +135,9 @@ final class HOTLeafPageRoutingIndexWorkTest {
       assertTrue(page.put(key, new byte[] {2}));
       assertEquals(0, page.getCommonPrefixLen());
       final long before = HOTLeafPage.suffixProbeReads();
+      final long probe = HOTLeafPage.searchKeyWordReads();
       assertEquals(1, page.findEntry(key));
+      assertEquals(length / Long.BYTES, HOTLeafPage.searchKeyWordReads() - probe);
       assertEquals(length / Long.BYTES + length % Long.BYTES, HOTLeafPage.suffixProbeReads() - before);
     }
   }

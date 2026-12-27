@@ -772,6 +772,8 @@ dirtyBitmap[8 longs]         bit i = entry i changed since this page was copied
   candidate check, with no suffix loads for binary search. A raw candidate of the same length
   costs at most one load per complete eight-byte word and one per residual byte, excluding
   the length header. The work diagnostic counts these separately from binary search.
+  In raw binary search on keys longer than eight bytes, a complete leading probe suffix
+  word is loaded once per lookup and reused across the search steps.
   An available index uses 256-bit SIMD equality
   when the runtime's preferred vector width is at least 256 bits, or scalar equality on narrower
   runtimes. Candidates are verified against the full suffix, with binary search over suffixes as
