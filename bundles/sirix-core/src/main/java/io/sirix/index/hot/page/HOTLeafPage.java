@@ -41,7 +41,6 @@ import io.sirix.api.StorageEngineWriter;
 import io.sirix.settings.Constants;
 import io.sirix.cache.Allocators;
 import io.sirix.index.hot.DiscriminativeBitComputer;
-import io.sirix.index.hot.ByteLaneSearch;
 import io.sirix.index.hot.HOTIncrementalInsert;
 import io.sirix.index.hot.HOTPostingFrame;
 import io.sirix.index.hot.NodeReferencesSerializer;
@@ -219,6 +218,12 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   private static final boolean READ_WORK_DIAG = Boolean.getBoolean("sirix.hot.mergeDiag");
   private static final LongAdder SUFFIX_PROBE_READS = new LongAdder();
   private static final LongAdder SIDE_REFERENCE_READS = new LongAdder();
+  private static final LongAdder RAW_CANDIDATE_READS = new LongAdder();
+
+  /** Word and residual-byte loads used to verify routing candidates in raw leaves. */
+  static long rawCandidateReads() {
+    return RAW_CANDIDATE_READS.sum();
+  }
 
   /**
    * Suffix lanes inspected by segment-backed binary search, including compact images: one lane per
@@ -327,12 +332,12 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   private byte[] commonPrefix;
   private int commonPrefixLen;
 
-  // ===== PEXT routing within leaf (lazy-built, for ≤PEXT_MAX_ENTRIES only) =====
-  // Discriminative bits over suffixes using single-mask layout (LE word, matches HOTIndirectPage).
-  // Dense partial key = Long.compress(loadSuffixWordLE(suffix, discBytePos), discBitMask).
+  // ===== PEXT routing within leaf (decoded leaves with 16–32 entries) =====
+  // Discriminative bits over suffixes using single-mask layout (BE word, matches HOTIndirectPage).
+  // Dense partial key = Long.compress(loadSuffixWordBE(suffix, discBytePos), discBitMask).
   // SIMD equality search finds entries with matching partial key; verify with full suffix comparison.
   private int discBytePos; // Starting byte position in suffix for disc bits
-  private long discBitMask; // 64-bit PEXT mask over suffix bytes (LE word layout)
+  private long discBitMask; // 64-bit PEXT mask over suffix bytes (BE word layout)
   private int discBitCount; // Number of discriminative bits (= Long.bitCount(discBitMask))
   private byte[] densePKBytes; // Dense partial keys per entry (for ≤8 disc bits)
   private short[] densePKShorts; // Dense partial keys per entry (for 9-16 disc bits)
@@ -652,6 +657,13 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   public HOTLeafPage(long recordPageKey, int revision, IndexType indexType, MemorySegment slotMemory,
       @Nullable Runnable releaser, char[] slotOffsets, int entryCount, int usedSlotMemorySize, byte[] commonPrefix,
       int commonPrefixLen, boolean binarySearchOnly, @Nullable HOTLeafBody packedBody) {
+    this(recordPageKey, revision, indexType, slotMemory, releaser, slotOffsets, entryCount, usedSlotMemorySize,
+        commonPrefix, commonPrefixLen, binarySearchOnly, packedBody, !binarySearchOnly);
+  }
+
+  private HOTLeafPage(long recordPageKey, int revision, IndexType indexType, MemorySegment slotMemory,
+      @Nullable Runnable releaser, char[] slotOffsets, int entryCount, int usedSlotMemorySize, byte[] commonPrefix,
+      int commonPrefixLen, boolean binarySearchOnly, @Nullable HOTLeafBody packedBody, boolean buildRoutingIndex) {
     this.binarySearchOnly = binarySearchOnly;
     this.packedBody = packedBody;
     this.recordPageKey = recordPageKey;
@@ -676,10 +688,9 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     // leaf then corrects the binding through setStampBaseSegment before it is published.
     final long coordinates = slotCoordinatesOf(suppliedMemory, null);
     publishSlotMemory(suppliedMemory, coordinates);
-    // Eagerly build PEXT index so read-only lookups after deserialization use PEXT-accelerated
-    // search immediately (no first-search latency spike). Ownership of caller-supplied memory stays
-    // with the caller until this constructor returns; copy/deserialization cleanup relies on that.
-    if (!binarySearchOnly) {
+    // Binary search costs less on small leaves. A writable copy would discard its index
+    // on the next key change, so only build it once, on decode.
+    if (buildRoutingIndex && entryCount >= 16 && entryCount <= PEXT_MAX_ENTRIES) {
       buildPextIndex();
     }
   }
@@ -725,7 +736,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
 
   /**
    * Build the PEXT routing index over entry suffixes. Only built when
-   * {@code 2 <= entryCount <= PEXT_MAX_ENTRIES}. Uses single-mask layout (LE word at
+   * {@code 16 <= entryCount <= PEXT_MAX_ENTRIES}. Uses single-mask layout (BE word at
    * {@link #discBytePos} + 64-bit {@link #discBitMask}).
    *
    * <p>
@@ -735,17 +746,8 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
    * </p>
    */
   private void buildPextIndex() {
-    if (entryCount < 2 || entryCount > PEXT_MAX_ENTRIES) {
-      pextValid = false;
-      densePKBytes = null;
-      densePKShorts = null;
-      densePKInts = null;
-      return;
-    }
-
     // Collect all discriminative bit positions among adjacent suffix pairs.
     // Bit positions are in MSB-first convention (byte 0, bit 0 = MSB of first suffix byte).
-    // We need to convert to LE word layout for PEXT consistency with HOTIndirectPage.
     int minBytePos = Integer.MAX_VALUE;
     int maxBytePos = 0;
     final int[] diffBits = new int[entryCount - 1];
@@ -853,67 +855,23 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
    */
   private int computeSuffixPartialKey(int index) {
     if (packedBody != null) {
-      return (int) Long.compress(packedBody.keyTailWord(index, discBytePos), discBitMask);
+      return HOTIndirectPage.extract(packedBody.keyTailWord(index, discBytePos), discBitMask);
     }
     final int offset = slotOffsets[index];
     final int suffixLen = Short.toUnsignedInt(SegmentAccess.getShortLE(slotMemory, offset));
-    return computePartialKeyFromSegmentRegion(slotMemory, offset + 2L, suffixLen, discBytePos, discBitMask);
-  }
-
-  /**
-   * Compute PEXT partial key from a byte-range within a MemorySegment.
-   *
-   * <p>
-   * Zero-allocation counterpart to {@link #computePartialKeyFromSegment} that avoids the intermediate
-   * {@code asSlice} wrapper.
-   * </p>
-   */
-  private static int computePartialKeyFromSegmentRegion(MemorySegment seg, long suffixStart, int suffixLen, int bytePos,
-      long bitMask) {
-    final long suffixWord = loadWordBE(seg, suffixStart, suffixLen, bytePos);
-    return (int) Long.compress(suffixWord, bitMask);
-  }
-
-  /**
-   * Compute PEXT partial key from a MemorySegment suffix.
-   */
-  private static int computePartialKeyFromSegment(MemorySegment suffix, int bytePos, long bitMask) {
-    final long suffixWord = loadWordBE(suffix, bytePos);
-    return (int) Long.compress(suffixWord, bitMask);
+    return HOTIndirectPage.extract(loadWordBE(slotMemory, offset + 2L, suffixLen, discBytePos), discBitMask);
   }
 
   /**
    * Compute PEXT partial key from a byte array suffix (starting at given offset).
    */
   private static int computePartialKeyFromArray(byte[] key, int keyLen, int suffixOffset, int bytePos, long bitMask) {
-    final long suffixWord = loadWordBEFromArray(key, keyLen, suffixOffset + bytePos);
-    return (int) Long.compress(suffixWord, bitMask);
+    final long suffixWord = HOTIndirectPage.getKeyWordAt(key, suffixOffset + bytePos, keyLen);
+    return HOTIndirectPage.extract(suffixWord, bitMask);
   }
 
   /**
-   * Load up to 8 bytes from a MemorySegment in BE word layout: byte at {@code pos} → long bits 56-63,
-   * {@code pos+1} → 48-55, ..., {@code pos+7} → 0-7. Matches
-   * {@link io.sirix.index.hot.page.HOTIndirectPage#getKeyWordAt} for PEXT consistency.
-   */
-  private static long loadWordBE(MemorySegment segment, int pos) {
-    long result = 0;
-    final long segLen = segment.byteSize();
-    final int end = (int) Math.min(pos + 8, segLen);
-    for (int i = pos; i < end; i++) {
-      result |= ((long) (SegmentAccess.getByte(segment, i) & 0xFF)) << ((7 - (i - pos)) * 8);
-    }
-    return result;
-  }
-
-  /**
-   * Load up to 8 bytes from a logical byte-range within {@code segment} in BE word layout.
-   *
-   * <p>
-   * The {@code (regionStart, regionLen)} pair carries the implicit slice the legacy
-   * {@link #loadWordBE(MemorySegment, int)} reads via {@link MemorySegment#byteSize()}. Equivalent
-   * semantics but allocation-free at call sites that own the start/length explicitly (e.g.
-   * {@link #computeSuffixPartialKey}).
-   * </p>
+   * Load up to eight bytes from the logical suffix without creating a segment slice.
    *
    * @param segment underlying memory
    * @param regionStart absolute byte offset of the logical key region within {@code segment}
@@ -927,18 +885,6 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     final int end = Math.min(pos + 8, regionLen);
     for (int i = pos; i < end; i++) {
       result |= ((long) (SegmentAccess.getByte(segment, regionStart + i) & 0xFF)) << ((7 - (i - pos)) * 8);
-    }
-    return result;
-  }
-
-  /**
-   * Load up to 8 bytes from a byte array in BE word layout.
-   */
-  private static long loadWordBEFromArray(byte[] key, int keyLen, int pos) {
-    long result = 0;
-    final int end = Math.min(pos + 8, keyLen);
-    for (int i = pos; i < end; i++) {
-      result |= ((long) (key[i] & 0xFF)) << ((7 - (i - pos)) * 8);
     }
     return result;
   }
@@ -980,27 +926,15 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
       return -1;
     }
 
-    // --- Prefix check ---
     if (commonPrefixLen > 0) {
-      if (keyLen < commonPrefixLen) {
-        // Key shorter than prefix → compare to determine insertion point
-        return computeInsertionPointFromPrefix(key, keyLen);
+      final int cmp =
+          Arrays.compareUnsigned(key, 0, Math.min(keyLen, commonPrefixLen), commonPrefix, 0, commonPrefixLen);
+      if (cmp < 0) {
+        return -1;
       }
-      // Compare key prefix with commonPrefix
-      for (int i = 0; i < commonPrefixLen; i++) {
-        if (key[i] != commonPrefix[i]) {
-          // Key doesn't match prefix. Determine if key < prefix or key > prefix
-          final int cmp = (key[i] & 0xFF) - (commonPrefix[i] & 0xFF);
-          return cmp < 0
-              ? -1
-              : -(entryCount + 1);
-        }
+      if (cmp > 0) {
+        return -(entryCount + 1);
       }
-    }
-
-    // --- PEXT fast path (for ≤PEXT_MAX_ENTRIES entries) ---
-    if (useRoutingIndex && !pextValid && entryCount >= 2 && entryCount <= PEXT_MAX_ENTRIES) {
-      buildPextIndex();
     }
 
     if (useRoutingIndex && pextValid) {
@@ -1068,24 +1002,6 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   }
 
   /**
-   * Compute the insertion point when key doesn't match the common prefix. If key &lt; prefix,
-   * insertion point is before all entries (return -1). If key &gt; prefix, insertion point is after
-   * all entries (return -(entryCount+1)).
-   */
-  private int computeInsertionPointFromPrefix(byte[] key, int keyLen) {
-    final int minLen = Math.min(keyLen, commonPrefixLen);
-    for (int i = 0; i < minLen; i++) {
-      final int cmp = (key[i] & 0xFF) - (commonPrefix[i] & 0xFF);
-      if (cmp < 0)
-        return -1;
-      if (cmp > 0)
-        return -(entryCount + 1);
-    }
-    // key is a prefix of commonPrefix → key < all entries (prefix is shorter)
-    return -1;
-  }
-
-  /**
    * PEXT-accelerated search: compute partial key from suffix, SIMD equality search, verify candidates
    * with full suffix comparison.
    */
@@ -1118,12 +1034,9 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   }
 
   /**
-   * Equality search on 8-bit dense partial keys; machine-word lanes cover up to eight entries.
+   * Equality search on 8-bit dense partial keys.
    */
   private int simdEqualitySearchBytes(byte searchPK) {
-    if (entryCount <= Long.BYTES) {
-      return ByteLaneSearch.equal(densePKBytes, entryCount, searchPK);
-    }
     if (SIMD_256_SUPPORTED) {
       final ByteVector searchVec = ByteVector.broadcast(BYTE_SPECIES, searchPK);
       final ByteVector entriesVec = ByteVector.fromArray(BYTE_SPECIES, densePKBytes, 0);
@@ -1213,9 +1126,23 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
       return false;
     }
 
-    // Compare suffix bytes directly with key[commonPrefixLen..]
     final long suffixStart = offset + 2;
-    for (int i = 0; i < suffixLen; i++) {
+    int i = 0;
+    // Only whole words within the suffix. A partial-key collision can differ in any tail byte.
+    final int wholeBytes = suffixLen & -Long.BYTES;
+    for (; i < wholeBytes; i += Long.BYTES) {
+      if (READ_WORK_DIAG) {
+        RAW_CANDIDATE_READS.increment();
+      }
+      if (SegmentAccess.getLongBE(slotMemory,
+          suffixStart + i) != (long) BYTE_ARRAY_LONG_BE.get(key, commonPrefixLen + i)) {
+        return false;
+      }
+    }
+    for (; i < suffixLen; i++) {
+      if (READ_WORK_DIAG) {
+        RAW_CANDIDATE_READS.increment();
+      }
       if (SegmentAccess.getByte(slotMemory, suffixStart + i) != key[commonPrefixLen + i]) {
         return false;
       }
@@ -1263,8 +1190,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   }
 
   /**
-   * Binary search on suffixes. Compares the search key's suffix portion with stored suffixes. Uses
-   * branchless comparison for better branch prediction.
+   * Binary search on suffixes. Compares the search key's suffix portion with stored suffixes.
    *
    * @param key the full search key
    * @return index if found, or -(insertionPoint + 1) if not found
@@ -1282,13 +1208,11 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     while (low < high) {
       final int mid = (low + high) >>> 1;
       final int cmp = compareSuffixWithKey(mid, key, keyLen);
-      low = cmp < 0
-          ? mid + 1
-          : low;
-      high = cmp > 0
-          ? mid
-          : high;
-      if (cmp == 0) {
+      if (cmp < 0) {
+        low = mid + 1;
+      } else if (cmp > 0) {
+        high = mid;
+      } else {
         return mid;
       }
     }
@@ -1305,10 +1229,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
    */
   private int binarySearchShortSuffix(final byte[] key, final int probeLength) {
     final MemorySegment slots = slotMemory;
-    long probe = 0;
-    for (int i = 0; i < probeLength; i++) {
-      probe |= (key[commonPrefixLen + i] & 0xFFL) << (Long.SIZE - Byte.SIZE - (i << 3));
-    }
+    final long probe = HOTIndirectPage.getKeyWordAt(key, commonPrefixLen, commonPrefixLen + probeLength);
     final long lastWordStart = slots.byteSize() - Long.BYTES;
     final char[] offsets = slotOffsets;
     int low = 0;
@@ -3549,7 +3470,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
       // Create new page with copied data. Until this returns, this method still owns the raw frame
       // and must release it directly if construction fails.
       copy = new HOTLeafPage(targetPageKey, targetRevision, indexType, newSlotMemory, newReleaser, newSlotOffsets,
-          entryCount, used, newPrefix, commonPrefixLen, false, null);
+          entryCount, used, newPrefix, commonPrefixLen, false, null, false);
 
       // Deep copy resolved projection segment refs so a commit through one page copy never mutates a
       // historical page's view. The one exception is a fresh immutable ref currently owned by the

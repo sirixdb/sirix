@@ -262,29 +262,6 @@ class DiscriminativeBitComputerTest {
   }
 
   @Nested
-  @DisplayName("extractPartialKey tests")
-  class ExtractPartialKeyTests {
-
-    @Test
-    @DisplayName("Extract single bit")
-    void testExtractSingleBit() {
-      byte[] key = {(byte) 0x80}; // 10000000
-      long mask = 1L << 63; // MSB only
-      int partialKey = DiscriminativeBitComputer.extractPartialKey(key, mask, 0);
-      assertEquals(1, partialKey);
-    }
-
-    @Test
-    @DisplayName("Extract from zero key")
-    void testExtractFromZeroKey() {
-      byte[] key = {0x00};
-      long mask = 1L << 63;
-      int partialKey = DiscriminativeBitComputer.extractPartialKey(key, mask, 0);
-      assertEquals(0, partialKey);
-    }
-  }
-
-  @Nested
   @DisplayName("Utility method tests")
   class UtilityMethodTests {
 

@@ -265,6 +265,8 @@ tests = [
   "io.sirix.budget.HOTLookupShapeWorkBudgetTest",
   "io.sirix.index.hot.page.HOTGatherPublicationTest",
   "io.sirix.index.hot.page.HOTNodeRoutingPropertyTest",
+  "io.sirix.index.hot.page.HOTLeafPageRoutingIndexWorkTest",
+  "io.sirix.index.hot.page.HOTNavigationPropertyTest",
 ]
 
 # CONV-310: the suite that holds every form of the subset search to one answer is named after the
@@ -402,7 +404,7 @@ tests = ["io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirector
 
 [[association]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
-tests = ["io.sirix.index.hot.HOTLeafPageTest", "io.sirix.index.hot.HOTLeafPageSplitTest", "io.sirix.index.hot.HOTLeafPageSplitFaithfulTest", "io.sirix.index.hot.page.HOTLeafPageKeyWordTest", "io.sirix.index.hot.page.HOTLeafPageCowTest", "io.sirix.index.hot.page.HOTLeafPageStampTest", "io.sirix.index.hot.page.HOTLeafPageFrameOwnershipTest", "io.sirix.index.hot.page.HOTLeafPagePrefixShrinkCapacityTest", "io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.io.filechannel.HOTCompactFragmentReadTest", "io.sirix.page.HOTLeafKeyContractTest", "io.sirix.index.hot.HOTPackedPostingDeltaTest", "io.sirix.index.hot.page.HOTLeafPageImmutableImageTest", "io.sirix.index.hot.page.HOTLeafPagePackedKeyBitsTest", "io.sirix.index.hot.page.HOTLeafPagePutRangeTest", "io.sirix.index.hot.page.HOTLeafPageRoutingIndexWorkTest", "io.sirix.index.hot.page.HOTLeafPageShortSuffixSearchTest", "io.sirix.index.hot.page.HOTLeafPageFrameClassTest", "io.sirix.cache.FrameSlotAllocatorFrameTransferTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.cache.RegionInstallEvictionGuardTest"]
+tests = ["io.sirix.index.hot.page.HOTNavigationPropertyTest", "io.sirix.index.hot.HOTLeafPageTest", "io.sirix.index.hot.HOTLeafPageSplitTest", "io.sirix.index.hot.HOTLeafPageSplitFaithfulTest", "io.sirix.index.hot.page.HOTLeafPageKeyWordTest", "io.sirix.index.hot.page.HOTLeafPageCowTest", "io.sirix.index.hot.page.HOTLeafPageStampTest", "io.sirix.index.hot.page.HOTLeafPageFrameOwnershipTest", "io.sirix.index.hot.page.HOTLeafPagePrefixShrinkCapacityTest", "io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.io.filechannel.HOTCompactFragmentReadTest", "io.sirix.page.HOTLeafKeyContractTest", "io.sirix.index.hot.HOTPackedPostingDeltaTest", "io.sirix.index.hot.page.HOTLeafPageImmutableImageTest", "io.sirix.index.hot.page.HOTLeafPagePackedKeyBitsTest", "io.sirix.index.hot.page.HOTLeafPagePutRangeTest", "io.sirix.index.hot.page.HOTLeafPageRoutingIndexWorkTest", "io.sirix.index.hot.page.HOTLeafPageShortSuffixSearchTest", "io.sirix.index.hot.page.HOTLeafPageFrameClassTest", "io.sirix.cache.FrameSlotAllocatorFrameTransferTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.cache.RegionInstallEvictionGuardTest"]
 
 # The bounds-checked native entry point is exercised by persisted overflow-frame contracts.
 [[association]]
@@ -1179,6 +1181,10 @@ tests = ["io.sirix.index.projection.GlobalValueDictionaryHistoryTest", "io.sirix
 [[association]]
 class = "io.sirix.index.projection.GlobalValueDictionaryProbeFront"
 tests = ["io.sirix.index.projection.GlobalValueDictionaryHeldIndexTest", "io.sirix.budget.GlobalValueDictionaryWriteWorkBudgetTest"]
+
+[[association]]
+class = "io.sirix.index.projection.ProjectionColumnStore"
+tests = ["io.sirix.index.projection.PackedDictionaryPredicateTest"]
 
 [[association]]
 class = "io.sirix.index.projection.ProjectionIndexBuilder"
