@@ -9,6 +9,7 @@ import io.brackit.query.node.parser.NodeSubtreeHandler;
 import io.brackit.query.node.parser.NodeSubtreeParser;
 import io.brackit.query.node.stream.ArrayStream;
 import org.jspecify.annotations.Nullable;
+import io.sirix.query.FailedLookupCleanup;
 import io.sirix.query.ImplicitRevisionResolver;
 import io.sirix.access.ReadTransactionScope;
 import io.sirix.access.Databases;
@@ -72,14 +73,9 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
   private final int id;
 
   /**
-   * "Caches" document nodes.
+   * "Caches" document nodes, one entry for every revision that was read.
    */
   private final Map<DocumentData, XmlDBNode> documentDataToXmlDBNodes;
-
-  /**
-   * "Caches" document nodes.
-   */
-  private final Map<InstantDocumentData, XmlDBNode> instantDocumentDataToXmlDBNodes;
 
   /** QRY-801: the revision a selection that names none reads; the store's resolver. */
   private final ImplicitRevisionResolver implicitRevisions;
@@ -102,7 +98,6 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
     this.implicitRevisions = requireNonNull(implicitRevisions);
     id = ID_SEQUENCE.incrementAndGet();
     documentDataToXmlDBNodes = new HashMap<>();
-    instantDocumentDataToXmlDBNodes = new HashMap<>();
   }
 
   @Override
@@ -159,34 +154,19 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
     return getDocumentInternal(name, pointInTime);
   }
 
+  /**
+   * QRY-910: a point in time only selects a revision, so it is resolved first and then read like a
+   * revision a selection names. A lookup by a point therefore opens no reader of its own, and a later
+   * commit cannot make an entry stale.
+   */
   private XmlDBNode getDocumentInternal(final String resName, final Instant pointInTime) {
-    final XmlDBNode cached = instantDocumentDataToXmlDBNodes.get(new InstantDocumentData(resName, pointInTime));
-    if (cached != null) {
-      return cached;
-    }
     final XmlResourceSession resource = database.beginResourceSession(resName);
-    final String canonicalName = resource.getResourceConfig().getName();
-    return instantDocumentDataToXmlDBNodes.computeIfAbsent(new InstantDocumentData(canonicalName, pointInTime),
-        unused -> {
-          XmlNodeReadOnlyTrx trx = null;
-          try {
-            // Cached for later queries, so no single query owns it.
-            trx = ReadTransactionScope.outside(() -> resource.beginNodeReadOnlyTrx(pointInTime));
-
-            if (trx.getRevisionNumber() == 0) {
-              // Revision 0 is the internal empty state, before the first committed document.
-              trx.close();
-              return null;
-            }
-
-            return new XmlDBNode(new ThreadSafeXmlReadOnlyTrx(trx), this);
-          } catch (final Exception e) {
-            if (trx != null) {
-              trx.close();
-            }
-            throw e;
-          }
-        });
+    final int revision = resource.getRevisionNumber(pointInTime);
+    if (revision == 0) {
+      // Revision 0 is the internal empty state, before the first committed document.
+      return null;
+    }
+    return cachedDocument(resource, revision);
   }
 
   private XmlDBNode getDocumentInternal(final String resName, final int revision) {
@@ -200,12 +180,23 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
       return createXmlDBNode(resolved, session);
     }
     final XmlDBNode cached = documentDataToXmlDBNodes.get(new DocumentData(resName, revision));
-    if (cached != null) {
+    if (cached != null && !cached.getTrx().isClosed()) {
       return cached;
     }
-    final XmlResourceSession resource = database.beginResourceSession(resName);
-    return documentDataToXmlDBNodes.computeIfAbsent(new DocumentData(resource.getResourceConfig().getName(), revision),
-        unused -> ReadTransactionScope.outside(() -> createXmlDBNode(revision, resource)));
+    return cachedDocument(database.beginResourceSession(resName), revision);
+  }
+
+  /**
+   * The kept document of one revision, under the resource's canonical name: at most one reader for
+   * every revision that is really read. A document whose reader was closed is opened again instead of
+   * handed out, and the one that was handed out before goes on answering its own revision.
+   */
+  private XmlDBNode cachedDocument(final XmlResourceSession resource, final int revision) {
+    return documentDataToXmlDBNodes.compute(new DocumentData(resource.getResourceConfig().getName(), revision),
+        (unused, known) -> known != null && !known.getTrx().isClosed()
+            ? known
+            // Cached for later queries, so no single query owns it.
+            : ReadTransactionScope.outside(() -> createXmlDBNode(revision, resource)));
   }
 
   @Override
@@ -238,7 +229,6 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
   private void closeResourceSession(final XmlResourceSession resource) {
     final String canonicalName = resource.getResourceConfig().getName();
     documentDataToXmlDBNodes.keySet().removeIf(documentData -> documentData.name.equals(canonicalName));
-    instantDocumentDataToXmlDBNodes.keySet().removeIf(documentData -> documentData.name.equals(canonicalName));
     resource.close();
   }
 
@@ -268,13 +258,22 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
     return implicitRevisions.revision(session);
   }
 
+  /**
+   * QRY-801: a reader that cannot be opened leaves nothing behind (TXN-205), and the borrowed session
+   * stays open for everybody else who uses it.
+   */
   private XmlDBNode createXmlDBNode(final int revision, final XmlResourceSession resourceSession) {
+    final XmlNodeReadOnlyTrx reader = resourceSession.beginNodeReadOnlyTrx(revision);
+    return documentOver(reader, new ThreadSafeXmlReadOnlyTrx(reader));
+  }
+
+  /** The document {@code cursor} is at, or {@code reader} is closed: nobody else knows it yet. */
+  private XmlDBNode documentOver(final XmlNodeReadOnlyTrx reader, final XmlNodeReadOnlyTrx cursor) {
     try {
-      final XmlNodeReadOnlyTrx rtx = resourceSession.beginNodeReadOnlyTrx(revision);
-      return new XmlDBNode(new ThreadSafeXmlReadOnlyTrx(rtx), this);
-    } catch (final Exception e) {
-      closeResourceSession(resourceSession);
-      throw e;
+      return new XmlDBNode(cursor, this);
+    } catch (final RuntimeException | Error failure) {
+      FailedLookupCleanup.closeAfter(failure, reader::close);
+      throw failure;
     }
   }
 
@@ -436,32 +435,35 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
   public Stream<XmlDBNode> getDocuments() {
     final List<Path> resources = database.listResources();
     final List<XmlDBNode> documents = new ArrayList<>(resources.size());
-
-    resources.forEach(resourcePath -> {
-      final String resourceName = resourcePath.getFileName().toString();
-      final XmlResourceSession resource = database.beginResourceSession(resourceName);
-      final int resolved = implicitRevision(resource);
-      // Revision 0 is the internal empty state: the resource held no document then.
-      if (resolved == 0) {
-        return;
+    try {
+      for (final Path resourcePath : resources) {
+        final XmlResourceSession resource = database.beginResourceSession(resourcePath.getFileName().toString());
+        final int resolved = implicitRevision(resource);
+        // Revision 0 is the internal empty state: the resource held no document then.
+        if (resolved != 0) {
+          final XmlNodeReadOnlyTrx reader = beginEnumerated(resolved, resource);
+          documents.add(documentOver(reader, reader));
+        }
       }
-      try {
-        documents.add(new XmlDBNode(resource.beginNodeReadOnlyTrx(resolved), this));
-      } catch (final SirixException e) {
-        closeResourceSession(resource);
-        throw new DocumentException(e.getCause());
-      } catch (final Exception e) {
-        closeResourceSession(resource);
-        throw e;
+    } catch (final RuntimeException | Error failure) {
+      for (final XmlDBNode document : documents) {
+        FailedLookupCleanup.closeAfter(failure, document.getTrx()::close);
       }
-    });
+      throw failure;
+    }
 
     return new ArrayStream<>(documents.toArray(new XmlDBNode[0]));
   }
 
-  private record DocumentData(String name, int revision) {
+  /** A refusal of the resolver reaches the caller unchanged; only a failed open is translated. */
+  private XmlNodeReadOnlyTrx beginEnumerated(final int revision, final XmlResourceSession session) {
+    try {
+      return session.beginNodeReadOnlyTrx(revision);
+    } catch (final SirixException e) {
+      throw new DocumentException(e.getCause());
+    }
   }
 
-  private record InstantDocumentData(String name, Instant revision) {
+  private record DocumentData(String name, int revision) {
   }
 }

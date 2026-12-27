@@ -761,15 +761,13 @@ public class SirixTranslator extends TopDownTranslator {
       if (rtx.getResourceSession().getResourceConfig().withPathSummary && test.getNodeKind() == Kind.ELEMENT
           && test.getQName() != null && (rtx.isElement() || rtx.isDocumentRoot())
           && rtx.getChildCount() > CHILD_THRESHOLD) {
-        try {
-          final PathSummaryReader reader = rtx.getResourceSession().openPathSummary(rtx.getRevisionNumber());
+        // QRY-804: the path summary belongs to this step, which closes it on every way out.
+        try (PathSummaryReader reader = rtx.getResourceSession().openPathSummary(rtx.getRevisionNumber())) {
           final BitSet matches = filterMap.get().match(rtx, reader, test.getQName());
           // No matches.
           if (matches.cardinality() == 0) {
-            reader.close();
             return new EmptyStream<>();
           }
-          reader.close();
         } catch (final SirixException e) {
           throw new QueryException(new QNm(e.getMessage()), e);
         }
@@ -827,14 +825,13 @@ public class SirixTranslator extends TopDownTranslator {
       if (rtx.getResourceSession().getResourceConfig().withPathSummary && test.getNodeKind() == Kind.ELEMENT
           && test.getQName() != null && (rtx.isElement() || rtx.isDocumentRoot())
           && DocumentNodeCount.estimate(rtx) > DESCENDANT_THRESHOLD) {
-        try {
-          final PathSummaryReader reader = rtx.getResourceSession().openPathSummary(rtx.getRevisionNumber());
+        // QRY-804: the path summary belongs to this step, which closes it on every way out.
+        try (PathSummaryReader reader = rtx.getResourceSession().openPathSummary(rtx.getRevisionNumber())) {
           final BitSet matches = filterMap.get().match(rtx, reader, test.getQName());
           final boolean matchingSelf = self == IncludeSelf.YES && rtx.isElement()
               && matches.get((int) rtx.getPathNodeKey()) && test.getQName().equals(rtx.getName());
           // No matches.
           if (matches.cardinality() == 0) {
-            reader.close();
             return new EmptyStream<>();
           }
           // One match.
@@ -846,21 +843,18 @@ public class SirixTranslator extends TopDownTranslator {
             final int matchLevel = reader.getPathNode().getLevel();
             // Match at the same level.
             if (self == IncludeSelf.YES && matchLevel == level) {
-              reader.close();
               return matchingSelf
                   ? new SirixNodeStream(new SelfAxis(rtx), dbNode.getCollection())
                   : new EmptyStream<>();
             }
             // Match at the next level (single child-path).
             if (matchLevel == level + 1) {
-              reader.close();
               return new SirixNodeStream(
                   new FilterAxis<>(new ChildAxis(rtx), new ElementFilter(rtx), new XmlNameFilter(rtx, test.getQName())),
                   dbNode.getCollection());
             }
             // Match at a level below the child level.
             final Deque<QNm> names = getNames(matchLevel, level, reader);
-            reader.close();
             return new SirixNodeStream(buildQuery(rtx, names), dbNode.getCollection());
           }
           // More than one match.
@@ -909,7 +903,6 @@ public class SirixTranslator extends TopDownTranslator {
             for (int k = 0, size = axisQueue.size(); k < size; k++) {
               axis = new NestedAxis(axis, axisQueue.pop());
             }
-            reader.close();
             return new SirixNodeStream(axis, dbNode.getCollection());
           } else {
             // Matches on different levels.
@@ -939,7 +932,6 @@ public class SirixTranslator extends TopDownTranslator {
             while (axisQueue.size() > 1) {
               axisQueue.addLast(new OrderedUnionAxis(rtx, axisQueue.removeFirst(), axisQueue.removeFirst()));
             }
-            reader.close();
             return new SirixNodeStream(axisQueue.removeFirst(), dbNode.getCollection());
           }
         } catch (final SirixException e) {

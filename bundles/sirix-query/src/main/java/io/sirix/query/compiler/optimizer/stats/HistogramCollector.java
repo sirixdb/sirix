@@ -100,10 +100,9 @@ public final class HistogramCollector {
       final var jsonCollection = jsonStore.lookup(databaseName);
       final var database = jsonCollection.getDatabase();
 
-      try (final ResourceSession<JsonNodeReadOnlyTrx, JsonNodeTrx> session =
-          database.beginResourceSession(resourceName)) {
-        return collectFromSession(session, fieldPath, sampleSize, bucketCount, revision);
-      }
+      // QRY-804: the session is shared by everyone who reads the resource, so it is only borrowed.
+      return collectFromSession(database.beginResourceSession(resourceName), fieldPath, sampleSize, bucketCount,
+          revision);
     } catch (Exception e) {
       LOG.warn("Failed to collect histogram for {}/{}/{}: {}", databaseName, resourceName, fieldPath, e.getMessage());
       return null;

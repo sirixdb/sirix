@@ -64,21 +64,12 @@ public final class SirixStatisticsProvider implements StatisticsProvider, AutoCl
   }
 
   /**
-   * Clear all caches and close cached sessions. Call between queries to prevent stale statistics and
-   * resource leaks.
+   * Clear all caches. Call between queries to prevent stale statistics. The cached sessions are
+   * borrowed from their database, which closes them (QRY-804): they are forgotten, not closed.
    */
   public void clearCaches() {
     pathCardinalityCache.clear();
     indexInfoCache.clear();
-    for (final var session : sessionCache.values()) {
-      if (session != null) {
-        try {
-          session.close();
-        } catch (Exception ignored) {
-          // best-effort cleanup
-        }
-      }
-    }
     sessionCache.clear();
   }
 

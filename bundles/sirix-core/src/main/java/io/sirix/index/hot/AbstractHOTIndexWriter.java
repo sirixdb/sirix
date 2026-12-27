@@ -272,6 +272,9 @@ public abstract class AbstractHOTIndexWriter<K> {
    */
   private @Nullable HOTLeafPage heldRouteLeaf;
 
+  /** How often this writer has loaded a stored page; see {@link #privatizeRoute}. */
+  private int pagesLoaded;
+
   /**
    * Root of the last published structural splice, captured at {@link #registerFreshSubtree} and used
    * only by fail-closed invariant validation. {@code null} on the non-structural merge fast path.
@@ -357,6 +360,11 @@ public abstract class AbstractHOTIndexWriter<K> {
     /** How many nodes, root first, are the writer's own copies; never less than the logged ones. */
     private int privateDepth;
 
+    /**
+     * How many of the writer's page loads were the walk along this route; 0 until the walk has ended.
+     */
+    private int pagesLoaded;
+
     /** Whether the transaction log owns the leaf; it then owns every node above it as well. */
     private boolean leafLogged;
 
@@ -393,6 +401,7 @@ public abstract class AbstractHOTIndexWriter<K> {
       pathDepth = 0;
       loggedDepth = 0;
       privateDepth = 0;
+      pagesLoaded = 0;
       leafLogged = false;
     }
 
@@ -1017,7 +1026,10 @@ public abstract class AbstractHOTIndexWriter<K> {
     prepareIndexPage();
     final LeafNavigationResult route = navigationScratch;
     route.begin(prepareIndexPageRootReference(rootRef), _pathNodes, _pathRefs, _pathChildIndices);
-    if (!walkToLeaf(route, keyBuf, keyLen, hold, true)) {
+    final int loadedBefore = pagesLoaded;
+    final boolean leafReached = walkToLeaf(route, keyBuf, keyLen, hold, true);
+    route.pagesLoaded = pagesLoaded - loadedBefore;
+    if (!leafReached) {
       plantLeafInEmptySlot(route);
     }
     return route;
@@ -1056,7 +1068,7 @@ public abstract class AbstractHOTIndexWriter<K> {
           if (page instanceof HOTIndirectPage indirect) {
             page = prepareIndirectPage(route.leafRef, indirect);
           } else if (page instanceof HOTLeafPage leaf) {
-            page = cowHOTLeafForModification(route.leafRef, leaf);
+            page = takeLeafIntoSlot(route.leafRef, leaf);
           }
           logged = true;
         } else if (hold && guards == null && page instanceof HOTLeafPage leaf) {
@@ -1101,6 +1113,18 @@ public abstract class AbstractHOTIndexWriter<K> {
     }
   }
 
+  /**
+   * Log a copy of {@code leaf} under a reference that names no stored image of it. The slot has no
+   * older fragments the copy could build on, so the commit has to store all its entries, whether or
+   * not the operation goes on to change one (TXN-313).
+   */
+  private HOTLeafPage takeLeafIntoSlot(final PageReference slot, final HOTLeafPage leaf) {
+    final HOTLeafPage copy = cowHOTLeafForModification(slot, leaf);
+    slot.setPageFragments(List.of());
+    copy.markAllEntriesDirty();
+    return copy;
+  }
+
   /** Whether {@code ref} names a stored page and nothing in the transaction log. */
   private static boolean isStored(final PageReference ref) {
     return ref.getKey() != Constants.NULL_ID_LONG && ref.transactionLogReference() == null;
@@ -1117,15 +1141,24 @@ public abstract class AbstractHOTIndexWriter<K> {
    * of its own; the route goes on from them.
    * </p>
    */
-  private static void privatizeRoute(final LeafNavigationResult route, final int count) {
+  private void privatizeRoute(final LeafNavigationResult route, final int count) {
+    // The nodes of the route itself are linked below. This writer can only have resolved another child
+    // if it has loaded a page off the route. The first put of a transaction has not, and it is the put
+    // that copies the root: spare it the walk over all its children.
+    final boolean siblingsMayBeResolved = pagesLoaded > route.pagesLoaded;
     for (int depth = route.privateDepth; depth < count; depth++) {
-      final HOTIndirectPage copy = copyStoredNode(route.pathNodes[depth]);
+      final HOTIndirectPage copy = siblingsMayBeResolved
+          ? copyStoredNode(route.pathNodes[depth])
+          : new HOTIndirectPage(route.pathNodes[depth]);
       route.pathNodes[depth] = copy;
       // The copy knows the children which are resolved already; nothing below it is read again.
       route.pathRefs[depth].setPage(copy);
       final PageReference childRef = copy.getChildReference(route.pathChildIndices[depth]);
       if (depth + 1 < route.pathDepth) {
         route.pathRefs[depth + 1] = childRef;
+        if (depth + 1 == count) {
+          childRef.setPage(route.pathNodes[count]); // stays the stored node; the others link their copy
+        }
       } else {
         // Lend the resolved leaf on, so that nothing has to be resolved twice.
         childRef.setPage(route.leaf);
@@ -1138,10 +1171,13 @@ public abstract class AbstractHOTIndexWriter<K> {
   /**
    * Copy a stored node with references of its own. The copied references do not carry the resolved
    * page; hand on those of the indirect children, which live on the heap, or each would be read
-   * again.
+   * again. A node of height 1 has none.
    */
   private static HOTIndirectPage copyStoredNode(final HOTIndirectPage stored) {
     final HOTIndirectPage copy = new HOTIndirectPage(stored);
+    if (stored.getHeight() == 1) {
+      return copy;
+    }
     for (int slot = 0; slot < stored.getNumChildren(); slot++) {
       final PageReference childRef = stored.getChildReference(slot);
       if (childRef != null && childRef.getPage() instanceof HOTIndirectPage child) {
@@ -1827,6 +1863,7 @@ public abstract class AbstractHOTIndexWriter<K> {
     final Page durable = guards == null
         ? storageEngineWriter.loadHOTPage(ref)
         : storageEngineWriter.loadHOTPageAndGuard(ref);
+    pagesLoaded++;
     if (!(durable instanceof HOTLeafPage durableLeaf)
         || !log.namesReleasedHOTLeafPage(indexScope(), durableLeaf.getPageKey())) {
       if (guards != null && durable instanceof HOTLeafPage leaf) {
@@ -3194,8 +3231,8 @@ public abstract class AbstractHOTIndexWriter<K> {
   }
 
   /**
-   * As above; {@code subtreeRef} is a child reference of the {@code outerDepth}-th private outer
-   * node.
+   * As above; {@code subtreeRef} is a child reference of the node at depth {@code outerDepth - 1},
+   * and the first {@code outerDepth} nodes of the route are private.
    */
   private boolean subInsertAt(final @Nullable LeafNavigationResult outer, final int outerDepth,
       final PageReference subtreeRef, final byte[] keyBuf, final int keyLen, final byte[] valueBuf,
@@ -5238,8 +5275,8 @@ public abstract class AbstractHOTIndexWriter<K> {
 
   /**
    * The merge outcome of {@link #doIndex}: the key belongs inside the routed leaf/bucket. Merges it
-   * in; on bucket overflow defragments and retries once, then splits the leaf page and integrates the
-   * resulting {@link HOTIncrementalInsert.BiNode} at the leaf's depth.
+   * in; on bucket overflow splits the leaf page and integrates the resulting
+   * {@link HOTIncrementalInsert.BiNode} at the leaf's depth.
    */
   private byte @Nullable [] mergeIntoLeaf(final LeafNavigationResult navResult, final byte[] keyBuf, final int keyLen,
       final byte[] valueBuf, final int valueLen) {
@@ -5254,19 +5291,17 @@ public abstract class AbstractHOTIndexWriter<K> {
             : Arrays.copyOf(valueBuf, valueLen)
         : null;
     // The descent analysis has just searched this very leaf; no second search.
-    final int residentIndex = descentScratch.keyAlreadyPresent()
-        ? descentScratch.residentIndex()
-        : -1;
-    if (residentIndex >= 0 && (indexType == IndexType.CAS || indexType == IndexType.VALIDTIME)
-        && NodeReferencesSerializer.isReferenced(leaf, leaf.valueRef(residentIndex))) {
-      mergeIntoReferencedChunk(navResult, residentIndex, valueBuf, valueLen);
+    final int position = descentScratch.position();
+    if (position >= 0 && (indexType == IndexType.CAS || indexType == IndexType.VALIDTIME)
+        && NodeReferencesSerializer.isReferenced(leaf, leaf.valueRef(position))) {
+      mergeIntoReferencedChunk(navResult, position, valueBuf, valueLen);
       return null;
     }
     // Fast path: the entry fits the bucket. No indirect structure changes, so no structural validation
     // scope is needed (return null). A leaf the log owns is mutated in place.
     if (navResult.leafLogged
-        ? storeEntry(leaf, keyBuf, keyLen, valueBuf, valueLen, projectionValue)
-        : mergeIntoStoredLeaf(navResult, residentIndex, keyBuf, keyLen, valueBuf, valueLen, projectionValue)) {
+        ? storeEntry(leaf, position, keyBuf, keyLen, valueBuf, valueLen, projectionValue)
+        : mergeIntoStoredLeaf(navResult, position, keyBuf, keyLen, valueBuf, valueLen, projectionValue)) {
       return null;
     }
     // Genuine overflow: L must split, and the split must be discharged structurally.
@@ -5280,25 +5315,20 @@ public abstract class AbstractHOTIndexWriter<K> {
    *
    * <p>
    * Both leaf APIs consume the valid key prefix directly. The serializer's spare buffer capacity
-   * never participates in ordering and no exact-size key array is created on this path. When the
-   * bucket is full, compact() only repacks the physically present entries; tombstones remain because
-   * removing them without also publishing a complete version boundary could resurrect an older value.
-   * The store is retried once if the bounded, leaf-local repack reclaimed space.
+   * never participates in ordering and no exact-size key array is created on this path. The leaf
+   * repacks itself when the entry does not fit behind the others, so a refusal is final. The repack
+   * keeps tombstones: removing them without also publishing a complete version boundary could
+   * resurrect an older value.
    * </p>
    *
+   * @param position where the leaf has the key, as {@link HOTLeafPage#findEntry(byte[], int)} answers
    * @return {@code false} iff the entry does not fit; the entries of the leaf are then as they were
    */
-  private boolean storeEntry(final HOTLeafPage leaf, final byte[] keyBuf, final int keyLen, final byte[] valueBuf,
-      final int valueLen, final byte @Nullable [] opaqueValue) {
-    return storeEntryOnce(leaf, keyBuf, keyLen, valueBuf, valueLen, opaqueValue)
-        || (leaf.compact() > 0 && storeEntryOnce(leaf, keyBuf, keyLen, valueBuf, valueLen, opaqueValue));
-  }
-
-  private static boolean storeEntryOnce(final HOTLeafPage leaf, final byte[] keyBuf, final int keyLen,
+  private static boolean storeEntry(final HOTLeafPage leaf, final int position, final byte[] keyBuf, final int keyLen,
       final byte[] valueBuf, final int valueLen, final byte @Nullable [] opaqueValue) {
     return opaqueValue != null
-        ? leaf.putOrReplace(keyBuf, keyLen, opaqueValue)
-        : leaf.mergeWithNodeRefs(keyBuf, keyLen, valueBuf, valueLen);
+        ? leaf.putOrReplaceAt(position, keyBuf, keyLen, opaqueValue)
+        : leaf.mergeWithNodeRefsAt(position, keyBuf, keyLen, valueBuf, valueLen);
   }
 
   /**
@@ -5311,23 +5341,24 @@ public abstract class AbstractHOTIndexWriter<K> {
    * split from its stored page and leaves no unchanged copy in the log.
    * </p>
    *
-   * @param residentIndex the slot of the key in the leaf, or {@code -1} if it is absent
+   * @param position where the stored leaf has the key, as {@link HOTLeafPage#findEntry(byte[], int)}
+   *        answers; the copy has the same entries and hence the same place for it
    * @return {@code false} iff the entry does not fit; the route is then private, but not in the log
    */
   // The two posting-union outcomes are sentinels, told apart by identity.
   @SuppressWarnings("ReferenceEquality")
-  private boolean mergeIntoStoredLeaf(final LeafNavigationResult route, final int residentIndex, final byte[] keyBuf,
+  private boolean mergeIntoStoredLeaf(final LeafNavigationResult route, final int position, final byte[] keyBuf,
       final int keyLen, final byte[] valueBuf, final int valueLen, final byte @Nullable [] opaqueValue) {
     final HOTLeafPage stored = route.leaf;
     byte @Nullable [] replacement = opaqueValue;
-    if (residentIndex >= 0) {
+    if (position >= 0) {
       if (opaqueValue == null) {
-        final byte @Nullable [] union = stored.postingUnion(residentIndex, valueBuf, valueLen);
+        final byte @Nullable [] union = stored.postingUnion(position, valueBuf, valueLen);
         if (union == HOTLeafPage.POSTING_UNION_UNCHANGED) {
           return true;
         }
         replacement = union; // decoded once, if at all; the copy only has to take it
-      } else if (stored.valueEquals(residentIndex, opaqueValue)) {
+      } else if (stored.valueEquals(position, opaqueValue)) {
         return true;
       }
     }
@@ -5344,7 +5375,7 @@ public abstract class AbstractHOTIndexWriter<K> {
     final boolean fits;
     boolean logged = false;
     try {
-      fits = storeEntry(copy, keyBuf, keyLen, valueBuf, valueLen, replacement);
+      fits = storeEntry(copy, position, keyBuf, keyLen, valueBuf, valueLen, replacement);
       logged = fits && tryLogRouteAndCopy(route, stored, copy);
     } finally {
       if (!logged) {
@@ -5360,9 +5391,10 @@ public abstract class AbstractHOTIndexWriter<K> {
       return true;
     }
     // Eviction detached the stored leaf from the cache meanwhile, so the log cannot take it over from
-    // there. Resolve it again, as every other copy-on-write does.
+    // there. Resolve it again, as every other copy-on-write does, and search what comes back.
     ownLeaf(route);
-    return storeEntry(route.leaf, keyBuf, keyLen, valueBuf, valueLen, replacement);
+    return storeEntry(route.leaf, route.leaf.findEntry(keyBuf, keyLen), keyBuf, keyLen, valueBuf, valueLen,
+        replacement);
   }
 
   private boolean tryLogRouteAndCopy(final LeafNavigationResult route, final HOTLeafPage stored,
@@ -5384,8 +5416,8 @@ public abstract class AbstractHOTIndexWriter<K> {
   }
 
   /**
-   * The overflow tail of {@link #mergeIntoLeaf}: the entry fits neither the bucket nor the compacted
-   * bucket. Splits L at msdb(L ∪ {K}) and discharges the resulting
+   * The overflow tail of {@link #mergeIntoLeaf}: the entry does not fit the bucket, which has
+   * repacked itself for it. Splits L at msdb(L ∪ {K}) and discharges the resulting
    * {@link HOTIncrementalInsert.BiNode} -- through {@link #handleOffPathOverflow} when β is already a
    * discriminative bit of L's parent, through {@link HOTIncrementalInsert#integrate} otherwise, and
    * through {@link #spliceOverflowThroughFrontier} when either route's cascade is refused while
@@ -8638,7 +8670,7 @@ public abstract class AbstractHOTIndexWriter<K> {
         // never retires their overflow pages. The path reference is the sole publication boundary.
         reattachSegmentRefs(miniRoot, segmentRefs);
         if (miniRoot instanceof HOTIndirectPage rebuilt) {
-          keepStoredLeaves(rebuilt, orphanedLeafRefs);
+          keepStoredLeaves(rebuilt, orphanedLeafRefs, additionalKey);
         }
         publicationRef = publishAt(navResult, nodeDepth, candidatePage);
         published = true;
@@ -8692,12 +8724,22 @@ public abstract class AbstractHOTIndexWriter<K> {
     }
   }
 
-  /** Release the off-heap leaves of a disposable tree produced entirely by {@link HOTBulkBuilder}. */
+  /**
+   * Release the off-heap leaves of a disposable tree produced by {@link HOTBulkBuilder}.
+   *
+   * <p>
+   * A rebuilt frontier is not owned entirely: {@link #keepStoredLeaves} puts the stored leaves it
+   * reproduces back into it before the publication, and the committed revision and the page cache
+   * still name them. A child reference with a disk key or with a live log key is such a page, and is
+   * where this walk stops -- the ownership boundary {@link #closeUnregisteredFreshSubtree} has.
+   * References which the builder makes carry neither.
+   * </p>
+   */
   private static void closeFreshHOTSubtree(Page page) {
     if (page instanceof HOTIndirectPage indirect) {
       for (int i = 0; i < indirect.getNumChildren(); i++) {
         final PageReference childRef = indirect.getChildReference(i);
-        if (childRef != null && childRef.getPage() != null) {
+        if (childRef != null && isUnpublished(childRef) && childRef.getPage() != null) {
           closeFreshHOTSubtree(childRef.getPage());
         }
       }
@@ -9149,15 +9191,28 @@ public abstract class AbstractHOTIndexWriter<K> {
    * Put the stored leaves which a rebuilt frontier contains again entry for entry back in the place
    * of their copies, so that the commit does not store them a second time (TXN-313).
    *
+   * <p>
+   * The rebuilt leaf that holds {@code additionalKey} is new and keeps its copy. That key may already
+   * be in a source, where {@code dedupMergeEntries} gives it the value of the operation while key
+   * count and both extremes stay the source's, so the match below cannot tell the two apart and would
+   * put the stored leaf, which still holds the old value, back in its place and lose what the
+   * operation wrote. Every other rebuilt leaf holds entries of the sources alone, for which the count
+   * and the extremes decide. That costs one search per rebuilt leaf and compares no value.
+   *
    * @param rebuilt the unpublished root over exactly the entries of {@code sources} and the new key
    * @param sources the leaves of the frontier, disjoint and resolved
+   * @param additionalKey the key the operation adds to the frontier, or {@code null} if it adds none
    */
-  static void keepStoredLeaves(final HOTIndirectPage rebuilt, final List<PageReference> sources) {
+  static void keepStoredLeaves(final HOTIndirectPage rebuilt, final List<PageReference> sources,
+      final byte @Nullable [] additionalKey) {
     for (int slot = 0; slot < rebuilt.getNumChildren(); slot++) {
       final Page child = rebuilt.getChildReference(slot).getPage();
       if (child instanceof HOTIndirectPage indirect) {
-        keepStoredLeaves(indirect, sources);
+        keepStoredLeaves(indirect, sources, additionalKey);
       } else if (child instanceof HOTLeafPage copy) {
+        if (additionalKey != null && copy.findEntry(additionalKey) >= 0) {
+          continue;
+        }
         final int count = copy.getEntryCount();
         for (int i = 0; i < sources.size(); i++) {
           final PageReference sourceRef = sources.get(i);

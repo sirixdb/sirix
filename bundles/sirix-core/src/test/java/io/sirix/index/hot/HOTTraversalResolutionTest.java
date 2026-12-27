@@ -10,25 +10,36 @@ import io.sirix.api.StorageEngineWriter;
 import io.sirix.cache.BufferManager;
 import io.sirix.cache.FrameSlotAllocator;
 import io.sirix.cache.PageContainer;
+import io.sirix.cache.ShardedPageCache;
 import io.sirix.cache.TransactionIntentLog;
 import io.sirix.index.IndexType;
 import io.sirix.index.hot.page.HOTIndirectPage;
 import io.sirix.index.hot.page.HOTLeafPage;
+import io.sirix.index.redblacktree.keyvalue.NodeReferences;
+import io.sirix.node.ByteArrayBytesIn;
+import io.sirix.node.Bytes;
+import io.sirix.node.BytesOut;
+import io.sirix.page.PageKind;
 import io.sirix.page.PageReference;
 import io.sirix.page.PathPage;
 import io.sirix.page.RevisionRootPage;
+import io.sirix.page.SerializationType;
 import io.sirix.page.interfaces.Page;
 import io.sirix.settings.Constants;
 import io.sirix.settings.VersioningType;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -37,14 +48,17 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.same;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -506,6 +520,167 @@ final class HOTTraversalResolutionTest {
     }
   }
 
+  /**
+   * That copy has no older fragments under its new slot. The commit therefore stores all its entries,
+   * also when the insert changed one of them or none: a posting that is there already must not make
+   * the commit fail, and the entries nobody touched must not get lost.
+   */
+  @ParameterizedTest
+  @CsvSource({"DIFFERENTIAL, 7", "DIFFERENTIAL, 9", "INCREMENTAL, 7", "INCREMENTAL, 9", "SLIDING_SNAPSHOT, 7",
+      "SLIDING_SNAPSHOT, 9", "FULL, 7", "FULL, 9"})
+  void aLeafThatTookTheSlotOfAMergedAwayOneIsStoredWhole(final VersioningType versioning, final long posting) {
+    final byte[] key = new byte[Long.BYTES];
+    final byte[] neighbour = {0, 0, 0, 0, 0, 0, 0, 1};
+    final TransactionIntentLog log = newLog();
+    try (HOTLeafPage mergeTarget = new HOTLeafPage(5L, 1, IndexType.PATH);
+        BytesOut<?> sink = Bytes.elasticHeapByteBuffer()) {
+      assertTrue(mergeTarget.put(key, posting(7)));
+      assertTrue(mergeTarget.put(neighbour, posting(8)));
+      final StorageEngineWriter engine = insertingStorageEngineWriter(log, versioning);
+      final PageReference root = nodeAboveAMergedAwayLeaf(log, mergeTarget, true, engine);
+
+      new TestIndexWriter(engine).insertForTest(root, key, posting(posting));
+
+      final HOTIndirectPage logged = assertInstanceOf(HOTIndirectPage.class, log.get(root).getModified());
+      final PageReference slot = logged.getChildReference(0);
+      assertEquals(List.of(), slot.getPageFragments());
+      final ResourceConfiguration configuration = engine.getResourceSession().getResourceConfig();
+      PageKind.HOT_LEAF_PAGE.serializePage(configuration, sink, log.get(slot).getModified(), SerializationType.DATA);
+      final ByteArrayBytesIn image = new ByteArrayBytesIn(sink.toByteArray());
+      image.position(1);
+      try (HOTLeafPage stored =
+          (HOTLeafPage) PageKind.HOT_LEAF_PAGE.deserializePage(configuration, image, SerializationType.DATA)) {
+        assertEquals(2, stored.getEntryCount());
+        assertArrayEquals(posting(8), stored.getValue(stored.findEntry(neighbour)));
+      }
+    } finally {
+      log.close();
+    }
+  }
+
+  /**
+   * Eviction runs beside a writer and takes what it finds in the page cache. A stored leaf that the
+   * writer is about to log has left the cache before it is asked whether it is still alive, so an
+   * eviction after that question does not find it. The log would keep a released page otherwise.
+   */
+  @Test
+  void evictionDoesNotFindTheStoredLeafThatTheLogTakesOver() {
+    final byte[] key = new byte[Long.BYTES];
+    final HOTLeafPage stored = leafWith(key, posting(5));
+    final PageReference root = new PageReference().setKey(DURABLE_OFFSET);
+    final ShardedPageCache<HOTLeafPage> cache = new ShardedPageCache<>(1L << 20);
+    cache.put(root, stored);
+    final BufferManager buffers = mock(BufferManager.class, RETURNS_DEEP_STUBS);
+    final TransactionIntentLog log = new TransactionIntentLog(buffers, 64);
+    when(buffers.getHOTLeafPageCache()).thenAnswer(evictionWhileTheLogTakesThePage -> {
+      if (cache.containsPage(stored)) {
+        cache.removePage(stored);
+        stored.retire();
+      }
+      return cache;
+    });
+    try {
+      final StorageEngineWriter engine = insertingStorageEngineWriter(log);
+      when(engine.getBufferManager().getHOTLeafPageCache()).thenReturn(cache);
+      when(engine.loadHOTPage(any(PageReference.class))).thenReturn(stored);
+
+      new TestIndexWriter(engine).insertForTest(root, key, posting(7));
+
+      final PageContainer logged = log.get(root);
+      assertSame(stored, logged.getComplete());
+      assertFalse(stored.isOrphaned(), "the log owns a live page");
+      assertArrayEquals(key, stored.getFirstKey());
+    } finally {
+      log.close();
+    }
+  }
+
+  /** The log refuses a changed leaf: neither page has an owner then, and no commit may follow. */
+  @Test
+  void aLeafThatTheLogRefusesIsReleasedAndLeavesRollbackAlone() {
+    final byte[] key = new byte[Long.BYTES];
+    final IllegalStateException refusal = new IllegalStateException("injected log failure");
+    final TransactionIntentLog log = mock(TransactionIntentLog.class);
+    doThrow(refusal).when(log).put(any(PageReference.class), any(PageContainer.class));
+    final StorageEngineWriter engine = insertingStorageEngineWriter(log);
+    new HOTLeafPage(0, 1, IndexType.PATH).close(); // the allocator has set itself up
+    final FrameSlotAllocator frames = FrameSlotAllocator.getInstance();
+    final int frameClass = FrameSlotAllocator.indexForSize(HOTLeafPage.DEFAULT_SIZE);
+    final int liveBefore = frames.liveSlotCount(frameClass);
+    final HOTLeafPage stored = leafWith(key, posting(5));
+    when(engine.loadHOTPage(any(PageReference.class))).thenReturn(stored);
+    final TestIndexWriter writer = new TestIndexWriter(engine);
+
+    final IllegalStateException failure = assertThrows(IllegalStateException.class,
+        () -> writer.insertForTest(new PageReference().setKey(DURABLE_OFFSET), key, posting(7)));
+
+    assertSame(refusal, failure);
+    verify(engine, atLeastOnce()).markTransactionRollbackOnly(same(refusal));
+    assertEquals(liveBefore, frames.liveSlotCount(frameClass), "the frames of the leaf and of its copy");
+  }
+
+  /** The way of a descent is recorded in arrays of a fixed length; a deeper trie is refused. */
+  @ParameterizedTest
+  @CsvSource({"64, true", "65, false"})
+  void aDescentTakesSixtyFourNodes(final int nodes, final boolean reachesTheLeaf) {
+    final byte[] key = new byte[16];
+    final TransactionIntentLog log = newLog();
+    try (HOTLeafPage leaf = leafWith(key, posting(5))) {
+      PageReference reference = new PageReference().setKey(DURABLE_OFFSET);
+      reference.setPage(leaf);
+      for (int bit = nodes - 1; bit >= 0; bit--) {
+        final HOTIndirectPage node =
+            HOTIndirectPage.createBiNode(100 + bit, 1, bit, reference, new PageReference().setKey(1L), nodes - bit);
+        reference = new PageReference().setKey(DURABLE_OFFSET + 1 + bit);
+        reference.setPage(node);
+      }
+      final PageReference root = reference;
+      final StorageEngineWriter engine = insertingStorageEngineWriter(log);
+      when(engine.loadHOTPage(any(PageReference.class))).thenReturn(leaf);
+      final TestIndexWriter writer = new TestIndexWriter(engine);
+
+      if (reachesTheLeaf) {
+        writer.insertForTest(root, key, posting(5));
+        assertNull(log.get(root), "nothing changed");
+      } else {
+        final IllegalStateException refusal =
+            assertThrows(IllegalStateException.class, () -> writer.insertForTest(root, key, posting(5)));
+        assertTrue(refusal.getMessage().contains("MAX_PATH_DEPTH"), refusal.getMessage());
+      }
+    } finally {
+      log.close();
+    }
+  }
+
+  /**
+   * A damaged node may have no child for a key. An entry that has to be found goes to the first one;
+   * an insert below another node declines, so that the key is spliced in instead.
+   */
+  @Test
+  void aNodeWithoutAChildForTheKeySendsItToTheFirstOneOrDeclines() {
+    final byte[] key = new byte[Long.BYTES];
+    final TransactionIntentLog log = newLog();
+    try (HOTLeafPage leaf = leafWith(key, posting(5))) {
+      final PageReference first = new PageReference().setKey(DURABLE_OFFSET + 1);
+      final HOTIndirectPage damaged = spy(HOTIndirectPage.createBiNode(1, 1, 0, first, new PageReference(), 1));
+      doReturn(HOTIndirectPage.NOT_FOUND).when(damaged).findChildIndex(any(), anyInt());
+      final PageReference root = new PageReference().setKey(DURABLE_OFFSET);
+      root.setPage(damaged);
+      final StorageEngineWriter engine = insertingStorageEngineWriter(log);
+      when(engine.loadHOTPage(any(PageReference.class))).thenReturn(leaf);
+      final TestIndexWriter writer = new TestIndexWriter(engine);
+
+      assertFalse(writer.subInsertForTest(root, key, posting(7)));
+      assertNull(log.get(root), "a declined insert leaves nothing in the log");
+
+      final AbstractHOTIndexWriter.LeafNavigationResult route = writer.prepareLeafOfTreeForTest(root, key, Long.BYTES);
+      assertEquals(0, route.pathChildIndices()[0]);
+      assertArrayEquals(key, route.leaf().getFirstKey());
+    } finally {
+      log.close();
+    }
+  }
+
   /** The same when that page was split before it was stored, and is a node now. */
   @Test
   void anInsertOverAMergedAwayLeafOwnsACopyOfTheStoredNodeThatTookItsPlace() {
@@ -831,8 +1006,12 @@ final class HOTTraversalResolutionTest {
   }
 
   private static HOTLeafPage leafWith(final byte[] key) {
+    return leafWith(key, new byte[] {42});
+  }
+
+  private static HOTLeafPage leafWith(final byte[] key, final byte[] value) {
     final HOTLeafPage leaf = new HOTLeafPage(5L, 1, IndexType.PATH);
-    assertTrue(leaf.put(key, new byte[] {42}));
+    assertTrue(leaf.put(key, value));
     return leaf;
   }
 
@@ -864,13 +1043,24 @@ final class HOTTraversalResolutionTest {
     return root;
   }
 
+  private static byte[] posting(final long nodeKey) {
+    final NodeReferences references = new NodeReferences();
+    references.addNodeKey(nodeKey);
+    return NodeReferencesSerializer.serialize(references);
+  }
+
   private static StorageEngineWriter insertingStorageEngineWriter(final TransactionIntentLog log) {
+    return insertingStorageEngineWriter(log, VersioningType.FULL);
+  }
+
+  private static StorageEngineWriter insertingStorageEngineWriter(final TransactionIntentLog log,
+      final VersioningType versioning) {
     final StorageEngineWriter storageEngineWriter = mock(StorageEngineWriter.class, RETURNS_DEEP_STUBS);
     when(storageEngineWriter.getLog()).thenReturn(log);
     when(storageEngineWriter.getRevisionNumber()).thenReturn(2);
     when(storageEngineWriter.getActualRevisionRootPage()).thenReturn(mock(RevisionRootPage.class));
     final ResourceConfiguration configuration =
-        ResourceConfiguration.newBuilder("resource").versioningApproach(VersioningType.FULL).build();
+        ResourceConfiguration.newBuilder("resource").versioningApproach(versioning).build();
     when(storageEngineWriter.getResourceSession().getResourceConfig()).thenReturn(configuration);
     return storageEngineWriter;
   }
@@ -926,6 +1116,22 @@ final class HOTTraversalResolutionTest {
 
     LeafNavigationResult prepareLeafOfTreeForTest(final PageReference rootRef, final byte[] keyBuf, final int keyLen) {
       return prepareLeafOfTree(rootRef, keyBuf, keyLen);
+    }
+
+    boolean subInsertForTest(final PageReference subtree, final byte[] key, final byte[] value) {
+      try {
+        final Method method = AbstractHOTIndexWriter.class.getDeclaredMethod("subInsertAt", PageReference.class,
+            byte[].class, int.class, byte[].class, int.class);
+        method.setAccessible(true);
+        return (boolean) method.invoke(this, subtree, key, key.length, value, value.length);
+      } catch (final ReflectiveOperationException failure) {
+        throw new AssertionError(failure);
+      }
+    }
+
+    void insertForTest(final PageReference rootRef, final byte[] key, final byte[] value) {
+      rootReference = rootRef;
+      doIndex(key, key.length, value, value.length);
     }
   }
 }

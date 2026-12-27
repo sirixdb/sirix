@@ -57,16 +57,21 @@ import io.brackit.query.util.annotation.FunctionAnnotation;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.JsonDiff;
 import io.sirix.api.json.JsonResourceSession;
-import io.sirix.node.SirixDeweyID;
+import io.sirix.diff.JsonDiffSerializer;
+import io.sirix.diff.JsonDiffSidecar;
 import io.sirix.service.json.BasicJsonDiff;
 import io.sirix.query.function.FunUtil;
 import io.sirix.query.json.JsonDBCollection;
+import io.sirix.query.json.JsonDBItem;
+import io.sirix.query.json.ThreadSafeJsonReadOnlyTrx;
 
 import java.io.IOException;
 import java.io.StringReader;
 import java.math.BigDecimal;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.List;
 
 /**
  * <p>
@@ -127,11 +132,15 @@ public final class Diff extends AbstractFunction {
     }
     final var startNodeKey = FunUtil.getInt(args, 4, "startNodeKey", 0, null, false);
     final var maxLevel = FunUtil.getInt(args, 5, "maxLevel", 0, null, false);
-    final var document = collection.getDocument(resourceName);
+    // QRY-803: the session is borrowed from the database, not reached through a document. QRY-801:
+    // the collection owns the rule for a resource whose implicit revision holds no document, and
+    // the reader of a document this call does not hand out is the call's to release (QRY-804).
+    final JsonResourceSession resourceSession = collection.getDatabase().beginResourceSession(resourceName);
+    final JsonDBItem document = collection.getDocument(resourceName);
     if (document == null) {
       throw new QueryException(new QNm("Resource not found: " + resourceName));
     }
-    final var resourceSession = document.getResourceSession();
+    ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrx());
 
     // The Dewey-ID fast path reads the pre-computed per-revision diff sidecar. Its core reader does
     // the strict single read plus identity, integrity, Unicode, schema, and fragment-node checks;
@@ -145,53 +154,34 @@ public final class Diff extends AbstractFunction {
     if (resourceSession.getResourceConfig().areDeweyIDsStored && oldRevision == newRevision - 1
         && Files.exists(updateOperationsFile)) {
       try {
-        return readDiffFromFileAndCalculateViaDeweyIDs(databaseName, resourceName, oldRevision, newRevision,
+        return readRecordedDiff(updateOperationsFile, databaseName, resourceName, oldRevision, newRevision,
             startNodeKey, maxLevel == 0
                 ? Integer.MAX_VALUE
                 : maxLevel,
             resourceSession);
-      } catch (final RuntimeException ignored) {
+      } catch (final IOException | RuntimeException ignored) {
         // The sidecar is a rebuildable cache. Missing integrity metadata, a torn/tampered payload,
         // incomplete operations, or an unreadable referenced fragment must never escape this path.
       }
     }
 
     final JsonDiff jsonDiff = new BasicJsonDiff(collection.getDatabase().getName());
-    final String diffJson =
-        jsonDiff.generateDiff(document.getResourceSession(), oldRevision, newRevision, startNodeKey, maxLevel);
+    final String diffJson = jsonDiff.generateDiff(resourceSession, oldRevision, newRevision, startNodeKey, maxLevel);
 
     return parseJsonToBrackitItem(diffJson);
   }
 
-  private Item readDiffFromFileAndCalculateViaDeweyIDs(String databaseName, String resourceName, int oldRevision,
-      int newRevision, int startNodeKey, int maxLevel, JsonResourceSession resourceSession) {
-    // Fast track... just read the info from a file and use dewey IDs to determine changes in the
-    // desired subtree.
-    try (final var rtx = resourceSession.beginNodeReadOnlyTrx(newRevision)) {
-      final SirixDeweyID rootDeweyId;
-      if (rtx.moveTo(startNodeKey)) {
-        rootDeweyId = rtx.getDeweyID();
-      } else {
-        // A requested subtree root can itself be deleted or replaced, so its node key need not
-        // exist in the new revision used to hydrate cached inserts/replacements. Resolve the
-        // filtering anchor in the old revision instead; silently retaining the failed new-revision
-        // cursor would filter from the document root and leak unrelated operations.
-        try (final var oldRtx = resourceSession.beginNodeReadOnlyTrx(oldRevision)) {
-          if (!oldRtx.moveTo(startNodeKey)) {
-            throw new IllegalStateException(
-                "Diff start node " + startNodeKey + " exists in neither requested revision");
-          }
-          rootDeweyId = oldRtx.getDeweyID();
-        }
-      }
-
-      final var metaInfo = createMetaInfo(databaseName, resourceName, oldRevision, newRevision);
-      final var diffs = metaInfo.getAsJsonArray("diffs");
-      final var updateOperations = rtx.getUpdateOperationsInSubtreeOfNode(rootDeweyId, maxLevel);
-      updateOperations.forEach(diffs::add);
-
-      return toBrackitItem(metaInfo);
-    }
+  /** Serves the net effect of the operations the commit of the newer revision recorded (JAPI-306). */
+  private static Item readRecordedDiff(final Path updateOperationsFile, final String databaseName,
+      final String resourceName, final int oldRevision, final int newRevision, final int startNodeKey,
+      final int maxLevel, final JsonResourceSession resourceSession) throws IOException {
+    final var recorded = JsonDiffSidecar.read(updateOperationsFile, resourceName,
+        resourceSession.getResourceConfig().getIncarnationId(), oldRevision, newRevision, true);
+    final var metaInfo = createMetaInfo(databaseName, resourceName, oldRevision, newRevision);
+    metaInfo.add("diffs",
+        new JsonDiffSerializer(databaseName, resourceSession, oldRevision, newRevision, List.of()).netOperations(
+            recorded.getAsJsonArray("diffs"), startNodeKey, maxLevel, true));
+    return toBrackitItem(metaInfo);
   }
 
   /**
@@ -424,7 +414,7 @@ public final class Diff extends AbstractFunction {
         (Object) "JSON strings must not contain unpaired UTF-16 surrogates");
   }
 
-  private JsonObject createMetaInfo(String databaseName, String resourceName, int oldRevision, int newRevision) {
+  private static JsonObject createMetaInfo(String databaseName, String resourceName, int oldRevision, int newRevision) {
     final var json = new JsonObject();
     json.addProperty("database", databaseName);
     json.addProperty("resource", resourceName);

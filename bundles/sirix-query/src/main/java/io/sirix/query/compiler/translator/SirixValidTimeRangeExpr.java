@@ -69,13 +69,7 @@ final class SirixValidTimeRangeExpr implements Expr {
     if (base != null && base.keys().length == 0) {
       return base;
     }
-    final Item item = document.evaluateToItem(ctx, tuple);
-    if (!(item instanceof JsonDBItem source) || !(source instanceof Array array)) {
-      return null;
-    }
-    final RoutedKeys range = array.len() == 0
-        ? new RoutedKeys(new long[0], source.getTrx().getRevisionNumber())
-        : ValidTimeIntervalIndex.routedKeys(indexed(source, ctx, tuple));
+    final RoutedKeys range = rangeKeys(ctx, tuple);
     if (range == null || base == null) {
       return range;
     }
@@ -83,6 +77,21 @@ final class SirixValidTimeRangeExpr implements Expr {
       return null;
     }
     return intersect(base, range);
+  }
+
+  /** The keys of the range alone; the document opened for them is closed again (QRY-804). */
+  private @Nullable RoutedKeys rangeKeys(final QueryContext ctx, final Tuple tuple) {
+    final Item item = document.evaluateToItem(ctx, tuple);
+    try {
+      if (!(item instanceof JsonDBItem source) || !(source instanceof Array array)) {
+        return null;
+      }
+      return array.len() == 0
+          ? new RoutedKeys(new long[0], source.getTrx().getRevisionNumber())
+          : ValidTimeIntervalIndex.routedKeys(indexed(source, ctx, tuple));
+    } finally {
+      SirixValidTimeScanExpr.releaseDocument(item);
+    }
   }
 
   private static RoutedKeys intersect(final RoutedKeys base, final RoutedKeys range) {
@@ -108,13 +117,11 @@ final class SirixValidTimeRangeExpr implements Expr {
   }
 
   private @Nullable RoutedKeys baseKeys(final QueryContext ctx, final Tuple tuple) {
-    if (baseSource instanceof SirixValidTimeScanExpr scan) {
-      return scan.routedKeys(ctx, tuple, scan.document(ctx, tuple));
-    }
-    if (baseSource instanceof SirixValidTimeRangeExpr range) {
-      return range.routedKeys(ctx, tuple);
-    }
-    return ValidTimeIntervalIndex.routedKeys(Objects.requireNonNull(baseSource).evaluate(ctx, tuple));
+    // The join stage can in principle fold a range over a scanned base, but a one-sided date
+    // condition is pushed into the branch before it, so in every shape observed so far only the
+    // bitemporal opener arrives here. Any other base yields no keys, and the grouping falls back
+    // to the generic pipeline, which answers the same.
+    return ValidTimeIntervalIndex.takeRoutedKeys(Objects.requireNonNull(baseSource).evaluate(ctx, tuple));
   }
 
   @Override

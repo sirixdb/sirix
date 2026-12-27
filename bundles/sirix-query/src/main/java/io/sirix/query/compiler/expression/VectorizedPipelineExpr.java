@@ -13,6 +13,7 @@ import io.brackit.query.sequence.ItemSequence;
 import io.brackit.query.util.ExprUtil;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.query.FailedLookupCleanup;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.compiler.optimizer.VectorizedRoutingStage;
 import io.sirix.query.compiler.vectorized.ColumnBatch;
@@ -122,34 +123,22 @@ public final class VectorizedPipelineExpr implements Expr {
     final int resolvedRevision = revision == null || revision == -1
         ? jsonItemStore.implicitRevisions().revision(resourceSession)
         : revision;
-    final JsonNodeReadOnlyTrx rtx;
-    try {
-      rtx = resourceSession.beginNodeReadOnlyTrx(resolvedRevision);
-    } catch (final Exception e) {
-      resourceSession.close();
-      throw e;
-    }
+    final JsonNodeReadOnlyTrx rtx = resourceSession.beginNodeReadOnlyTrx(resolvedRevision);
 
-    // Resources must NOT be closed on the success path: the returned Items
-    // (JsonDBObject, JsonDBArray, etc.) hold lazy references to the rtx.
-    // Brackit's pipeline evaluates lazily, so closing the rtx here would cause
-    // use-after-close errors when the caller accesses the returned Sequence.
-    // This matches IndexExpr's resource management pattern.
+    // QRY-804: the returned items read lazily through the rtx, so an answer hands it out and the
+    // session closes it. No answer (no row, or a failure) hands out nothing and closes the rtx here;
+    // the session is borrowed and stays open either way.
+    final Sequence answer;
     try {
-      return evaluateColumnar(rtx, resourceSession, jsonCollection);
-    } catch (final Exception e) {
-      try {
-        rtx.close();
-      } catch (final Exception s) {
-        e.addSuppressed(s);
-      }
-      try {
-        resourceSession.close();
-      } catch (final Exception s) {
-        e.addSuppressed(s);
-      }
-      throw e;
+      answer = evaluateColumnar(rtx, resourceSession, jsonCollection);
+    } catch (final RuntimeException | Error failure) {
+      FailedLookupCleanup.closeAfter(failure, rtx::close);
+      throw failure;
     }
+    if (answer == null) {
+      rtx.close();
+    }
+    return answer;
   }
 
   /**

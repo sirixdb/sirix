@@ -13,6 +13,38 @@
   change; the new revision keeps the reference, with its key and its fragment chain. The
   requirement defines what a change is, and holds the table of what each versioning type stores for
   a changed leaf. No stored byte changes its form.
+- Add [JAPI-306](JAPI-java-api.md#japi-306--a-flat-json-diff-applied-to-the-first-revision-yields-the-second):
+  the flat JSON diff of any two revisions, applied to the first, yields the second, node keys
+  included, and holds no operation without effect. A diff served from the file a commit wrote serves
+  the net effect of that log.
+  [REST-208](REST-api.md#rest-208--json-only-diff) and
+  [FMT-218](FMT-disk-format.md#fmt-218--update-diff-sidecar-identity) refer to it. The file is unchanged.
+- Add [JAPI-307](JAPI-java-api.md#japi-307--equal-json-numbers): two JSON numbers are equal when
+  their texts denote the same decimal number, whatever Java class, scale or notation they are stored
+  in. [JAPI-301](JAPI-java-api.md#japi-301--json-type-changing-value-replacement) and
+  [REST-302](REST-api.md#rest-302--change-entries-are-a-function-of-the-two-revisions) use the rule.
+- Amend [REST-308](REST-api.md#rest-308--change-sources-and-identical-results) and
+  [REST-309](REST-api.md#rest-309--work-response-size-and-allocation-budgets-of-the-diff-read): a pair
+  of revisions across which the document's page trie changed its height keeps the bounds that depend
+  on the change and not on the document.
+
+- Add [VER-307](VER-versioning-bitemporal.md#ver-307--what-a-restore-window-promises). A restore window
+  of n bounds how many stored pages one page is restored from, for every n from 1 on. With a window of
+  1 every changed page is stored in full. A window above 256 stores pages as a window of 256 does. The
+  window never changes what a revision holds, and a record page that names more fragments than its
+  window admits is refused.
+- Amend [VER-301](VER-versioning-bitemporal.md#ver-301--versioning-strategy-equivalence). A record that
+  no longer fits its page once the fragments are combined is stored outside it, and every page written
+  from the combined one names it there. Writing a page fails if a record it has to keep is missing.
+  Compressing the strings of a page while it is written changes neither a value nor a DeweyID, and a
+  record that moves to another page takes along no bytes that only its former page can read. A resource
+  that already lacks records stays readable and writable, and its update log leaves open the array
+  positions it cannot count.
+- Amend [TXN-202](TXN-transactions-durability.md#txn-202--private-uncommitted-changes). A write
+  transaction reads every node of its revision as it is, in whichever form the page stores the record.
+- Add [CONV-310](CONV-conventions.md#conv-310--kernels-with-a-pinned-vector-width). A kernel written
+  for a fixed vector width runs it only where the processor has that width. Elsewhere it takes a form
+  that allocates nothing and returns the same result.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every
@@ -22,6 +54,27 @@
   requirement-derived tests: a changed main source that CONV-205 keeps out of mutation, whether its
   bundle is outside the build or its changes are only comments and white space, selects no test.
 
+- Change [QRY-801](QRY-query-execution.md#qry-801--one-resolver-answers-every-implicit-revision) and
+  [QRY-804](QRY-query-execution.md#qry-804--every-reader-a-query-opens-has-one-owner), decided by the
+  maintainer on 2026-12-24: a lookup that fails to open its reader closes only what it opened. It
+  no longer releases the shared session or any document the collection has cached, the one of the
+  revision it failed on included. The error is the same. A failed write may still close the session
+  of its resource.
+- Add [TXN-205](TXN-transactions-durability.md#txn-205--a-failed-reader-open-leaves-the-session-usable):
+  a failed open of a read transaction, a path summary or a storage reader releases everything it
+  acquired and leaves the session usable, also after an interrupted read closed a shared file
+  channel or a grown file could not be mapped.
+- Add [QRY-804](QRY-query-execution.md#qry-804--every-reader-a-query-opens-has-one-owner): in
+  sirix-query the database handle owns a resource session, and the code that opens a reader closes
+  it on success, refusal and exception unless the value it returns reads through it. Closing one
+  leaves the session and the readers of other threads open. QRY-803 stays the `jn:diff` case.
+- Amend [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact): `copySubtreeAs`
+  refuses a source on an attribute or a namespace, and every copy, refused or not, closes the read
+  transaction it opened on the source's session.
+- Add [QRY-803](QRY-query-execution.md#qry-803--jndiff-releases-the-read-transactions-it-opens):
+  `jn:diff` closes every read transaction it opens, on both routes and when it fails, and closes
+  nothing it did not open. The other functions found keeping a document's reader are named in its
+  note and not claimed.
 - Add [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
   After every write and every commit, every link a path node stores resolves in both directions,
   every record with a path names a live path node of its kind and name below its parent's, every
@@ -40,6 +93,12 @@
   summary, and any doubt counts as changed code. Its dispositions entries are judged as before and
   are never told to remap or delete a mutant the lane did not measure. The scheduled full-scope
   report (CONV-206) is unchanged and still mutates every source its window changed.
+- Add the [VTP](VTP-valid-time-split.md) chapter: update and delete of a JSON or XML record for a part of
+  its valid time. An update keeps the record's node key on the changed piece; a delete ends the record
+  and every remaining piece is a new one. The response maps originals to pieces; nothing about the
+  origin is stored, and no stored byte changes. The interface is stable from 1.0. The interval planner,
+  the range type, the strict reading and canonical writing of bounds and the error codes are
+  implemented; no surface performs a split yet.
 - Add [QRY-901](QRY-query-execution.md#qry-901--an-xndiff-script-applied-to-the-first-revision-yields-the-second)
   and [QRY-902](QRY-query-execution.md#qry-902--a-diff-borrows-the-session-of-the-resource): the update
   script of `xn:diff`, run on the first revision, yields the second, and a diff leaves the session of
@@ -47,6 +106,16 @@
 - Add [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact): a copy of an XML subtree
   equals its source node by node, white space, empty comments and attribute order included. Imports
   keep trimming character data; the requirement names the calls that do.
+- Add XML valid time: [VER-402](VER-versioning-bitemporal.md#ver-402--xml-valid-time-records) and
+  [VER-403](VER-versioning-bitemporal.md#ver-403--xml-valid-time-index) (records and index),
+  [CONF-112](CONF-configuration.md#conf-112--valid-time-paths-of-an-xml-resource) (paths of an XML
+  resource), [QRY-910](QRY-query-execution.md#qry-910--xml-temporal-functions) (`xn:` functions) and
+  [REST-225](REST-api.md#rest-225--valid-time-parameters-when-creating-an-xml-resource) (creation
+  parameters). The records, the paths and the read functions are implemented on the exact scan; the
+  index, its functions and the REST parameters are not. The disk format does not change.
+- Change the XML bound paths of the
+  [native library](NATIVE-embedded-c-api.md) from paths of several steps to the one step defined by
+  [CONF-112](CONF-configuration.md#conf-112--valid-time-paths-of-an-xml-resource).
 - Change [CONF-111](CONF-configuration.md#conf-111--supported-hash-kinds) and
   [JAPI-113](JAPI-java-api.md#japi-113--hash-kind-api-domain): every creation surface names the
   hash choice `hashType`. `ResourceConfiguration.Builder.hashKind` becomes `hashType` without an
@@ -138,6 +207,10 @@
 - Clarify [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope): the L1 exclusion's
   stated reason. Requirements such as TXN-904 and NATIVE-508 do specify log output; each is verified
   by its own check rather than by the mutation lane. The shape, the filter and the census are unchanged.
+
+- Add the [OPS](OPS-operations.md) chapter with its distribution scope, OPS-101 to OPS-106: supported platforms per
+  artifact, native archives, one profile per release, a smoke test of every staged artifact with exact expected output,
+  promotion of exactly what was tested, and a rehearsal that proves a broken artifact blocks the release.
 
 - Clarify [FMT-202](FMT-disk-format.md#fmt-202--page-framing-and-checksum-scope).
   A reader may verify nonempty, direct, non-mapped FileChannel buffers with the system's

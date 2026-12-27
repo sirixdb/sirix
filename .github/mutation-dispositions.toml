@@ -1416,22 +1416,21 @@ class = "io.sirix.query.function.jn.temporal.LastExisting"
 method = "execute"
 descriptor = "(Lio/brackit/query/module/StaticContext;Lio/brackit/query/QueryContext;[Lio/brackit/query/jdm/Sequence;)Lio/brackit/query/jdm/Sequence;"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [126]
+indexes = [108]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "a9512dcb88484b3f44c35e5a191cd55840d3c8ef"
+checked_at = "2b988a51527929444948b66693e93d93b1a839e8"
 justification = """Boundary exception of CONV-201. The revision list is read through a
 storage reader opened at the resolved revision, so its last entry is never above it: the
 mutated test `revision <= mostRecent` differs from `revision < mostRecent` only at the
-single boundary input revision == mostRecent with the record present. There the original
-branch moves its open read transaction (at revision == mostRecent) to the item's node key
-and returns JsonItemFactory.getSequence(that transaction, item.getCollection()); the mutant
-closes it and getJsonItem opens a read transaction at mostRecent, moves to the same node key
-and returns getSequence of it with the same collection. Both answer the same node of the
-same revision with the same collection; no error or persisted state differs. The only
-difference is one extra read-only transaction close and open at that one boundary input,
-which reads the revision root and costs the same at any data size: one extra constant-time
-step."""
+single boundary input revision == mostRecent. There the original answers
+itemIn(item, revision), or itemIn(item, revision - 1) when that revision does not hold the
+node. The mutant asks `exists` whether the revision holds the node and then answers
+itemIn(item, mostRecent), which is the same revision, or itemIn(item, revision - 1). Both
+answer the same node of the same revision with the same collection and hand out one reader;
+no error or persisted state differs. The only difference is one extra read-only transaction
+opened and closed at that one boundary input when the node is there, which reads the
+revision root and costs the same at any data size: one extra constant-time step."""
 
 # TXN-909 (left sibling key in every own hash). The two setParentKey entries are on lines the
 # formatter joined when computeHash of the record changed; the layout constant they add is zero and
@@ -1616,71 +1615,245 @@ WritePrecondition.insertionPointUnchanged otherwise, so the request is answered 
 412 or evaluated against the same engine precondition. Cost is identical: one long comparison
 and one conditional jump either way, with no extra step, allocation or read."""
 
+# JAPI-306: the one undetected mutant of the net effect of recorded operations.
 [[mutant]]
-class = "io.sirix.index.hot.AbstractHOTIndexWriter"
-method = "holdRouteLeaf"
-descriptor = "(Lio/sirix/index/hot/page/HOTLeafPage;)Lio/sirix/index/hot/AbstractHOTIndexWriter$ChildPageGuards;"
+class = "io.sirix.diff.JsonNetOperations"
+method = "keepLongestRuns"
+descriptor = "([I[J[J[Z)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [209]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "a1331bf2ee95a3c33d3e339451de1aebb9221670"
+justification = """JAPI-306 clause 2: the search places a node's old rank among the ranks of
+the runs found so far, all from one group. The members of a group are different named nodes
+with one parent and one nearest unnamed left sibling in the old revision, and locate() counts
+the named siblings between that sibling and the node, so no two members have the same rank.
+No node is a candidate twice: a node is gone once it is replaced, so one replacement names it,
+and of its deletes only the one index() kept is a candidate. The comparison therefore never
+meets equal values, and < and <= take the same branch at each step: same result, same number of
+steps, no other effect. JsonNetOperationsTest and JsonDiffReplayPropertyTest run the search over
+several groups and orders."""
+
+# FMT-218: the log line of the catch arm that turns an unusable commit file into a recomputed diff.
+[[mutant]]
+class = "io.sirix.rest.crud.DiffHandler"
+method = "readPublicCompactSidecar"
+descriptor = "(Ljava/nio/file/Path;Lio/sirix/api/json/JsonResourceSession;Ljava/lang/String;Ljava/lang/String;IILio/sirix/service/json/serialize/DiffReadWork;)Ljava/lang/String;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [94]
+description = "removed call to io/sirix/utils/LogWrapper::warn"
+kind = "equivalent"
+checked_at = "a1331bf2ee95a3c33d3e339451de1aebb9221670"
+justification = """A commit file whose operations no longer fit the stored revisions is a rebuildable
+cache (FMT-218): the arm gives up on it and the caller computes the diff. Removing the log leaves
+that control flow as it is: the message is still built, the arm still returns null and the caller
+still recomputes, so response, error, persisted state and reads are the same. No requirement
+specifies the log line; CONV-205 leaves such a call out of the lane's domain (shape L1), which
+the lane's filter does not do yet. The behaviour is asserted by
+DiffCacheIdentityHttpTest#filteredRequestsUseEligibleSidecarsAndRecomputeInvalidFragments, which
+requests the diff without a filter over a commit file that names a missing node and requires the
+computed operations."""
+
+# CONV-310: the width decision of the HOT search. Its forms return the same mask, so only the lookup
+# budget in a JVM of the narrower width can tell which one ran.
+[[mutant]]
+class = "io.sirix.index.hot.SparsePartialKeys"
+method = "searchBytes"
+descriptor = "(B)I"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
-indexes = [5]
+indexes = [20]
 description = "negated conditional"
 kind = "killed-out-of-lane"
-checked_at = "4f1e039cc4dff6015ea9e7d90a89887dcb95b493"
-test = "io.sirix.budget.HotWriterLeafRetentionAllocationBudgetTest#findingAPostingInAStoredLeafAllocatesNothing"
-justification = """TXN-313: a put decides on the stored leaf and allocates nothing for that. The mutant holds the
-leaf through the guard set instead of the field of its own, so every result and every stored page is the
-same, but the first put of a writer allocates the set. The allocation is asserted in the allocation lane,
-which has a JVM of its own; the mutation lane does not run it."""
+checked_at = "b5452a93c43fd6a584270ca7bc7f426c7b1467fd"
+test = "io.sirix.index.hot.page.HOTNodeLookupAllocationTest#aLookupInOneMaskAllocatesNothing"
+justification = """NativeVectors.WIDTH_256 is negated: a processor with 128-bit vectors runs the search in the pinned
+256-bit species, which allocates in the Vector API's Java code on every lookup, and a wider processor runs
+the form without vectors. Every form returns the same mask (SubsetSearchPropertyTest), so only allocation shows the
+mutant. The budget runs in a clean JVM with 16-byte vectors, which the lane's instrumented JVM is not, and
+fails there (evidence below)."""
 
 [mutant.evidence]
 patch = '''
---- a/bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java
-+++ b/bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java
-@@ -1605,7 +1605,7 @@ public abstract class AbstractHOTIndexWriter<K> {
-    *         released the leaf first, or the mutation holds the leaf of an earlier descent already
-    */
-   private @Nullable ChildPageGuards holdRouteLeaf(final HOTLeafPage leaf) {
--    if (heldRouteLeaf == null && leaf.acquireGuard()) {
-+    if (heldRouteLeaf != null && leaf.acquireGuard()) {
-       heldRouteLeaf = leaf;
-       return null;
+--- a/bundles/sirix-core/src/main/java/io/sirix/index/hot/SparsePartialKeys.java
++++ b/bundles/sirix-core/src/main/java/io/sirix/index/hot/SparsePartialKeys.java
+@@ -196,7 +196,7 @@
+       return ByteLaneSearch.subset(byteEntries, numEntries, densePartialKey);
      }
+     final int matching;
+-    if (NativeVectors.WIDTH_256) {
++    if (!NativeVectors.WIDTH_256) {
+       // Full SIMD path: compare all 32 entries at once
+       ByteVector searchReg = ByteVector.broadcast(BYTE_SPECIES, densePartialKey);
+       ByteVector haystack = ByteVector.fromArray(BYTE_SPECIES, byteEntries, 0);
 '''
-command = ["./gradlew", "--max-workers=2", "-q", ":sirix-core:dictionaryReadViewAllocationTest", "--tests", "io.sirix.budget.HotWriterLeafRetentionAllocationBudgetTest"]
+command = ["./gradlew", "--max-workers=1", "-q", ":sirix-core:hotLeafNarrowVectorAllocationTest", "--tests", "io.sirix.index.hot.page.HOTNodeLookupAllocationTest"]
 baseline_exit = 0
 injected_exit = 1
 failure = '''
-2 tests completed, 1 failed
+warning: [incubating] using incubating module(s): jdk.incubator.vector
+1 warning
+WARNING: Using incubator modules: jdk.incubator.vector
+
+36 tests completed, 8 failed
 
 FAILURE: Build failed with an exception.
 
 * What went wrong:
-Execution failed for task ':sirix-core:dictionaryReadViewAllocationTest'.
-> There were failing tests.
+Execution failed for task ':sirix-core:hotLeafNarrowVectorAllocationTest'.
+> There were failing tests. See the report at: <the local Gradle HTML report of the :sirix-core:hotLeafNarrowVectorAllocationTest run>
 
 * Try:
 > Run with --scan to get full insights from a Build Scan (powered by Develocity).
 
-BUILD FAILED in 29s'''
+BUILD FAILED in 12s'''
 
 [[mutant.evidence.sources]]
-path = "bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java"
-sha256 = "d7429f71016dce1df6e3628ff336b00696c89361375d1fdd033e9044d6822bca"
+path = "bundles/sirix-core/src/main/java/io/sirix/index/hot/SparsePartialKeys.java"
+sha256 = "b5ebff9a1721bddfedd0582e3c171c2684f9df7aa7ee9f95ef25de7a0473c1f3"
+
+[[mutant]]
+class = "io.sirix.index.hot.SparsePartialKeys"
+method = "searchShorts"
+descriptor = "(S)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [4]
+description = "negated conditional"
+kind = "killed-out-of-lane"
+checked_at = "b5452a93c43fd6a584270ca7bc7f426c7b1467fd"
+test = "io.sirix.index.hot.page.HOTNodeLookupAllocationTest#aLookupInOneMaskAllocatesNothing"
+justification = """NativeVectors.WIDTH_256 is negated: a processor with 128-bit vectors runs the search in the pinned
+256-bit species, which allocates in the Vector API's Java code on every lookup, and a wider processor runs
+the form without vectors. Every form returns the same mask (SubsetSearchPropertyTest), so only allocation shows the
+mutant. The budget runs in a clean JVM with 16-byte vectors, which the lane's instrumented JVM is not, and
+fails there (evidence below)."""
+
+[mutant.evidence]
+patch = '''
+--- a/bundles/sirix-core/src/main/java/io/sirix/index/hot/SparsePartialKeys.java
++++ b/bundles/sirix-core/src/main/java/io/sirix/index/hot/SparsePartialKeys.java
+@@ -226,7 +226,7 @@
+    */
+   private int searchShorts(short densePartialKey) {
+     final int matching;
+-    if (NativeVectors.WIDTH_256) {
++    if (!NativeVectors.WIDTH_256) {
+       // Process 16 entries at a time
+       ShortVector searchReg = ShortVector.broadcast(SHORT_SPECIES, densePartialKey);
+ 
+'''
+command = ["./gradlew", "--max-workers=1", "-q", ":sirix-core:hotLeafNarrowVectorAllocationTest", "--tests", "io.sirix.index.hot.page.HOTNodeLookupAllocationTest"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+warning: [incubating] using incubating module(s): jdk.incubator.vector
+1 warning
+WARNING: Using incubator modules: jdk.incubator.vector
+
+36 tests completed, 12 failed
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':sirix-core:hotLeafNarrowVectorAllocationTest'.
+> There were failing tests. See the report at: <the local Gradle HTML report of the :sirix-core:hotLeafNarrowVectorAllocationTest run>
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+BUILD FAILED in 13s'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-core/src/main/java/io/sirix/index/hot/SparsePartialKeys.java"
+sha256 = "b5ebff9a1721bddfedd0582e3c171c2684f9df7aa7ee9f95ef25de7a0473c1f3"
+
+[[mutant]]
+class = "io.sirix.index.hot.SparsePartialKeys"
+method = "searchInts"
+descriptor = "(I)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [4]
+description = "negated conditional"
+kind = "killed-out-of-lane"
+checked_at = "b5452a93c43fd6a584270ca7bc7f426c7b1467fd"
+test = "io.sirix.index.hot.page.HOTNodeLookupAllocationTest#aLookupInOneMaskAllocatesNothing"
+justification = """NativeVectors.WIDTH_256 is negated: a processor with 128-bit vectors runs the search in the pinned
+256-bit species, which allocates in the Vector API's Java code on every lookup, and a wider processor runs
+the form without vectors. Every form returns the same mask (SubsetSearchPropertyTest), so only allocation shows the
+mutant. The budget runs in a clean JVM with 16-byte vectors, which the lane's instrumented JVM is not, and
+fails there (evidence below)."""
+
+[mutant.evidence]
+patch = '''
+--- a/bundles/sirix-core/src/main/java/io/sirix/index/hot/SparsePartialKeys.java
++++ b/bundles/sirix-core/src/main/java/io/sirix/index/hot/SparsePartialKeys.java
+@@ -265,7 +265,7 @@
+    */
+   private int searchInts(int densePartialKey) {
+     final int matching;
+-    if (NativeVectors.WIDTH_256) {
++    if (!NativeVectors.WIDTH_256) {
+       IntVector searchReg = IntVector.broadcast(INT_SPECIES, densePartialKey);
+       int result = 0;
+ 
+'''
+command = ["./gradlew", "--max-workers=1", "-q", ":sirix-core:hotLeafNarrowVectorAllocationTest", "--tests", "io.sirix.index.hot.page.HOTNodeLookupAllocationTest"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+warning: [incubating] using incubating module(s): jdk.incubator.vector
+1 warning
+WARNING: Using incubator modules: jdk.incubator.vector
+
+36 tests completed, 12 failed
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':sirix-core:hotLeafNarrowVectorAllocationTest'.
+> There were failing tests. See the report at: <the local Gradle HTML report of the :sirix-core:hotLeafNarrowVectorAllocationTest run>
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+BUILD FAILED in 12s'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-core/src/main/java/io/sirix/index/hot/SparsePartialKeys.java"
+sha256 = "b5ebff9a1721bddfedd0582e3c171c2684f9df7aa7ee9f95ef25de7a0473c1f3"
 
 [[mutant]]
 class = "io.sirix.index.hot.AbstractHOTIndexWriter"
 method = "mergeIntoStoredLeaf"
 descriptor = "(Lio/sirix/index/hot/AbstractHOTIndexWriter$LeafNavigationResult;I[BI[BI[B)Z"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanTrueReturnValsMutator"
-indexes = [202]
+indexes = [207]
 description = "replaced boolean return with true for io/sirix/index/hot/AbstractHOTIndexWriter::mergeIntoStoredLeaf"
 kind = "equivalent"
-checked_at = "4f1e039cc4dff6015ea9e7d90a89887dcb95b493"
+checked_at = "4a6556d98608889507c2a47a87267b58f0bf1a56"
 justification = """TXN-313: this return is reached only after the same entry was stored in a first copy of the
 same stored leaf (fits is true) and eviction then took the stored leaf before the log could own that copy.
 The leaf that ownLeaf copies now is built from the same immutable stored fragments by the same method, so it
-has the same entries, prefix and free space, and storeEntry with the same key and value succeeds again: the
+has the same entries, prefix and free space, and storeEntry with the same key and value, at the place a search
+of that leaf finds, succeeds again: the
 original returns true in every case. The mutant keeps the call and replaces only its result by true. No
 result, error, stored page or cost differs."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "valueEquals"
+descriptor = "(I[B)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [49]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "395d2cb0fb07742558c39dbfa0ad5aaf43e06fca"
+justification = """TXN-313: the word loop compares eight bytes while offset <= wordEnd. With < the loop ends
+one step earlier at the single boundary input offset == wordEnd, that is when exactly eight bytes are left, and
+the byte loop below it compares these eight bytes instead. Both loops compare the same bytes of the same slot
+and value for equality, so the result is the same for every value and every length, and no other length is
+affected. Nothing is allocated. The boundary input costs at most eight byte comparisons in place of one word
+comparison, a constant which does not grow with the value."""
 
 # FMT-309, large values in a HOT index: three mutants which change no result, error, page or cost.
 [[mutant]]

@@ -2305,20 +2305,28 @@ public final class HOTIncrementalInsert {
     private int mismatchBit;
     private int insertDepth;
     private int affectedChildIndex;
-    private boolean keyAlreadyPresent;
+    private int position;
 
-    private void set(final int residentIndex, final int mismatchBit, final int insertDepth,
-        final int affectedChildIndex, final boolean keyAlreadyPresent) {
+    private void set(final int position, final int residentIndex, final int mismatchBit, final int insertDepth,
+        final int affectedChildIndex) {
+      this.position = position;
       this.residentIndex = residentIndex;
       this.mismatchBit = mismatchBit;
       this.insertDepth = insertDepth;
       this.affectedChildIndex = affectedChildIndex;
-      this.keyAlreadyPresent = keyAlreadyPresent;
     }
 
     /** The slot of the key itself if present, else of the resident it diverged from; -1 if none. */
     int residentIndex() {
       return residentIndex;
+    }
+
+    /**
+     * What {@link HOTLeafPage#findEntry(byte[], int)} answers for the key: its slot, or
+     * {@code -(slot + 1)}.
+     */
+    int position() {
+      return position;
     }
 
     int mismatchBit() {
@@ -2334,7 +2342,7 @@ public final class HOTIncrementalInsert {
     }
 
     boolean keyAlreadyPresent() {
-      return keyAlreadyPresent;
+      return position >= 0;
     }
   }
 
@@ -2404,28 +2412,12 @@ public final class HOTIncrementalInsert {
       throw new IllegalArgumentException("pathDepth " + pathDepth + " exceeds supplied path buffers");
     }
 
-    // Locate the key's insertion point among the leaf's sorted entries (I2).
+    // Locate the key's insertion point among the leaf's sorted entries (I2). This is the only search of
+    // the leaf an insert makes: the entry goes to the position it finds.
     final int entryCount = leaf.getEntryCount();
-    int lo = 0;
-    int hi = entryCount;
-    int presentIndex = -1;
-    while (lo < hi) {
-      final int mid = (lo + hi) >>> 1;
-      // Zero-alloc: compareKeyWithBound reads commonPrefix + off-heap suffix in place rather
-      // than reconstructing the key byte[] per probe (getKey allocates). Identical unsigned-lex
-      // ordering with longer-wins tiebreak, so the search result is unchanged.
-      final int cmp = leaf.compareKeyWithBound(mid, key, keyLen);
-      if (cmp < 0) {
-        lo = mid + 1;
-      } else if (cmp > 0) {
-        hi = mid;
-      } else {
-        presentIndex = mid;
-        break;
-      }
-    }
-    if (presentIndex >= 0 || entryCount == 0) {
-      scratch.set(presentIndex, -1, -1, -1, presentIndex >= 0);
+    final int position = leaf.findEntry(key, keyLen);
+    if (position >= 0 || entryCount == 0) {
+      scratch.set(position, position, -1, -1, -1);
       return;
     }
 
@@ -2436,7 +2428,7 @@ public final class HOTIncrementalInsert {
     // Score both insertion-point neighbors with the zero-alloc in-place MSDB, then materialize only
     // the winning resident (it is returned in the DescentAnalysis); the loser's key is never
     // allocated. Avoids two getKey() byte[] allocations per branch insert.
-    final int insertionPoint = lo;
+    final int insertionPoint = -(position + 1);
     int beta = -1;
     int residentIndex = -1;
     if (insertionPoint > 0) {
@@ -2462,7 +2454,7 @@ public final class HOTIncrementalInsert {
     final int affectedChildIndex = insertDepth < 0
         ? -1
         : pathChildIndices[insertDepth];
-    scratch.set(residentIndex, beta, insertDepth, affectedChildIndex, false);
+    scratch.set(position, residentIndex, beta, insertDepth, affectedChildIndex);
   }
 
   /**

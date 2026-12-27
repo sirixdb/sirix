@@ -203,6 +203,23 @@ public final class ThreadSafeJsonReadOnlyTrx implements ForwardingJsonNodeReadOn
     }
   }
 
+  /**
+   * Close the reader behind a document that the caller opened and does not hand out (QRY-804).
+   *
+   * <p>
+   * Only the owner cursor is closed. {@link #close()} would also close the session's shared readers
+   * of the revision, through which other threads read their items.
+   *
+   * @param trx the cursor of the document, a proxy or a plain transaction
+   */
+  public static void releaseOwner(final JsonNodeReadOnlyTrx trx) {
+    if (trx instanceof ThreadSafeJsonReadOnlyTrx proxy) {
+      proxy.detachOwner();
+    } else {
+      trx.close();
+    }
+  }
+
   @Override
   public boolean isClosed() {
     if (closed) {

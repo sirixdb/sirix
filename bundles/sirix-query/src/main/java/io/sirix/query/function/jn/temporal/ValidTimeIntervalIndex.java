@@ -69,6 +69,22 @@ public final class ValidTimeIntervalIndex {
   public record RoutedKeys(long[] keys, int revision) {
   }
 
+  /**
+   * {@link #routedKeys} of a sequence the caller evaluated for its keys alone and does not read
+   * afterwards. The document the evaluation opened is not handed out, so its reader is closed here
+   * (QRY-804).
+   */
+  public static @Nullable RoutedKeys takeRoutedKeys(final @Nullable Sequence sequence) {
+    if (!(sequence instanceof ValidTimeKeySequence keys)) {
+      return null;
+    }
+    try {
+      return routedKeys(keys);
+    } finally {
+      keys.releaseDocument();
+    }
+  }
+
   public static @Nullable RoutedKeys routedKeys(final @Nullable Sequence sequence) {
     return sequence instanceof ValidTimeKeySequence keys
         ? new RoutedKeys(keys.matchingKeys(), keys.revision())

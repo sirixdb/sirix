@@ -2121,7 +2121,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
   public synchronized PathSummaryReader openPathSummary(final int revision) {
     assertAccess(revision);
 
-    StorageEngineReader storageEngineReader;
+    final StorageEngineReader storageEngineReader;
 
     final ObjectPool<StorageEngineReader> currentPool = this.pool.get();
 
@@ -2138,7 +2138,17 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
       storageEngineReader = beginStorageEngineReader(revision);
     }
 
-    return PathSummaryReader.getInstance(storageEngineReader, this);
+    try {
+      return PathSummaryReader.getInstance(storageEngineReader, this);
+    } catch (final RuntimeException | Error failure) {
+      // TXN-205: the summary, which would close its reader, was never built.
+      try {
+        storageEngineReader.close();
+      } catch (final RuntimeException | Error cleanupFailure) {
+        ShardedPageCache.retainCleanupFailure(failure, cleanupFailure);
+      }
+      throw failure;
+    }
   }
 
   @Override
@@ -2147,14 +2157,32 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
 
     final int currentStorageEngineID = trxIDCounter.incrementAndGet();
     final NodeStorageEngineReader storageEngineReader =
-        new NodeStorageEngineReader(currentStorageEngineID, this, lastCommittedUberPage.get(), revision,
-            storage.createReader(), bufferManager, new RevisionRootPageReader(), null);
+        openStorageEngineReader(currentStorageEngineID, revision, storage.createReader());
     // Remember storage engine reader for debugging and safe close.
     if (storageEngineReaderMap.put(currentStorageEngineID, storageEngineReader) != null) {
       throw new SirixThreadedException(ID_GENERATION_EXCEPTION);
     }
 
     return storageEngineReader;
+  }
+
+  /**
+   * Takes over {@code pageReader}: the returned reader closes it, or this method when it fails. The
+   * constructor reads the revision root, and the page reader holds a share of the storage's channels
+   * or mappings that nobody else could give back (TXN-205).
+   */
+  private NodeStorageEngineReader openStorageEngineReader(final int id, final int revision, final Reader pageReader) {
+    try {
+      return new NodeStorageEngineReader(id, this, lastCommittedUberPage.get(), revision, pageReader, bufferManager,
+          new RevisionRootPageReader(), null);
+    } catch (final RuntimeException | Error failure) {
+      try {
+        pageReader.close();
+      } catch (final RuntimeException | Error cleanupFailure) {
+        ShardedPageCache.retainCleanupFailure(failure, cleanupFailure);
+      }
+      throw failure;
+    }
   }
 
   @Override
