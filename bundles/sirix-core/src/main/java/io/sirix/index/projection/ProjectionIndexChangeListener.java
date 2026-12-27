@@ -991,16 +991,16 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
         ProjectionRecordLocator.open(storage));
   }
 
-  private void deriveOrdinaryInsertionPositions(final LongOpenHashSet insertions,
-      final Long2ObjectOpenHashMap<InsertionPosition> positions) {
-    for (final LongIterator iterator = insertions.iterator(); iterator.hasNext();) {
-      final long candidate = iterator.nextLong();
-      if (positions.containsKey(candidate)) {
-        continue;
+  private static void orderInsertions(final long[] order, final Long2ObjectOpenHashMap<byte[]> positions,
+      final ProjectionStructuralOrderDirectory.Accessor directory, final LongFunction<ImmutableNode> lookup,
+      final ProjectionStructuralOrderDirectory.RelabelSink sink) {
+    for (final long key : order) {
+      if (!positions.containsKey(key)) {
+        positions.put(key, directory.fullLabelBytes(key, lookup, sink));
       }
-      final byte[] label = structuralOrderDirectory().fullLabelBytes(candidate, orderLookup, orderRelabelSink());
-      positions.put(candidate, new InsertionPosition(label, false, 0L));
     }
+    // FMT-310 makes the label a unique position. Use the same byte order as the identity pass.
+    LongArrays.quickSort(order, (left, right) -> compareOrderLabels(positions.get(left), positions.get(right)));
   }
 
   private void removeStructuralExits(final StructuralRange before) {
@@ -2712,11 +2712,10 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
       }
     }
 
-    final Long2LongOpenHashMap predecessorByInsertion = new Long2LongOpenHashMap();
+    final Long2LongOpenHashMap predecessorByInsertion = new Long2LongOpenHashMap(insertions.size());
     predecessorByInsertion.defaultReturnValue(Long.MIN_VALUE);
-    final Long2ObjectOpenHashMap<InsertionPosition> positionByInsertion = new Long2ObjectOpenHashMap<>();
+    final Long2ObjectOpenHashMap<byte[]> positionByInsertion = new Long2ObjectOpenHashMap<>(insertions.size());
     final long[] insertionOrder = insertions.toLongArray();
-    long structuralSequence = 0L;
     if (completedStructuralDeltas != null) {
       for (final StructuralDelta delta : completedStructuralDeltas) {
         final StructuralSnapshot after = delta.after();
@@ -2727,19 +2726,19 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
             if (orderLabel == null) {
               throw new IllegalStateException("projection structural record has no translated order label");
             }
-            positionByInsertion.put(recordKey, new InsertionPosition(orderLabel, true, structuralSequence++));
+            positionByInsertion.put(recordKey, orderLabel);
           }
         }
       }
     }
-    deriveOrdinaryInsertionPositions(insertions, positionByInsertion);
-    LongArrays.quickSort(insertionOrder, (left, right) -> compareInsertionPositions(positionByInsertion.get(left), left,
-        positionByInsertion.get(right), right));
+    if (insertionOrder.length != 0) {
+      orderInsertions(insertionOrder, positionByInsertion, structuralOrderDirectory(), orderLookup, orderRelabelSink());
+    }
     long previousInsertion = NO_RECORD_KEY;
     for (final long recordKey : insertionOrder) {
-      final InsertionPosition position = positionByInsertion.get(recordKey);
+      final byte[] position = positionByInsertion.get(recordKey);
       long predecessor =
-          persistedPredecessor(position.orderLabel(), persistedLookup, fences, removals, locationByRecord);
+          persistedPredecessor(position, persistedLookup, fences, removals, locationByRecord);
       if (previousInsertion != NO_RECORD_KEY) {
         if (predecessor == NO_RECORD_KEY) {
           predecessor = previousInsertion;
@@ -2747,7 +2746,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
           final long location = locationByRecord.get(predecessor);
           final ProjectionIndexColumnSegmentCodec.KeysView view =
               persistedLookup.keys(ProjectionPersistedRecordLookup.slot(location)).view();
-          final byte[] previousLabel = positionByInsertion.get(previousInsertion).orderLabel();
+          final byte[] previousLabel = positionByInsertion.get(previousInsertion);
           if (view.compareOrderLabelAt(ProjectionPersistedRecordLookup.row(location), previousLabel) < 0) {
             predecessor = previousInsertion;
           }
@@ -2861,7 +2860,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
           fences.extendLastBaseUpper(key);
           orderException = false;
         }
-        target.insertKeyAt(offset, key, orderException, positionByInsertion.get(key).orderLabel());
+        target.insertKeyAt(offset, key, orderException, positionByInsertion.get(key));
         offset++;
       }
       membershipSlots.add(targetSlot);
@@ -3383,31 +3382,6 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
       }
     }
     return entriesWithoutPriorMembership;
-  }
-
-  private record InsertionPosition(byte[] orderLabel, boolean structural, long sequence) {
-  }
-
-  private static int compareInsertionPositions(final InsertionPosition left, final long leftKey,
-      final InsertionPosition right, final long rightKey) {
-    final byte[] leftLabel = left.orderLabel();
-    final byte[] rightLabel = right.orderLabel();
-    final int labelComparison = compareOrderLabels(leftLabel, rightLabel);
-    if (labelComparison != 0) {
-      return labelComparison;
-    }
-    if (left.structural() != right.structural()) {
-      return left.structural()
-          ? -1
-          : 1;
-    }
-    if (left.structural()) {
-      final int comparison = Long.compare(left.sequence(), right.sequence());
-      if (comparison != 0) {
-        return comparison;
-      }
-    }
-    return Long.compare(leftKey, rightKey);
   }
 
   private static int compareOrderLabels(final byte[] left, final byte[] right) {

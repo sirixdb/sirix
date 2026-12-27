@@ -1384,7 +1384,9 @@ record. FMT-404 applies: this requirement changes which labels are chosen and no
    100,000 siblings are placed there.
 6. **Allocation.** Once storage has capacity, minting a run MUST need only the encoded slot per
    sibling. Assembling a stored row label MUST reuse scratch space for the path and local labels.
-   Returned labels own their bytes and divisions even after the next lookup.
+   An append sequence MUST need only its returned local IDs and their divisions. Insertion sorting
+   MUST use the label bytes directly without allocating a wrapper per record. Returned labels own
+   their bytes and divisions even after the next lookup.
 
 ### FMT-401 — 1.0 format baseline
 

@@ -759,8 +759,12 @@ final class ProjectionStructuralOrderDirectory {
 
     // Only probe membership while walking. The consumer validates the bound once, in readLocal.
     private boolean hasSlot(final long nodeKey) {
+      return readSlot(nodeKey) != null;
+    }
+
+    private byte @Nullable [] readSlot(final long nodeKey) {
       ReplayWorkDiagnostics.projectionOrderSlotRead();
-      return store.get(slotKey(nodeKey)) != null;
+      return store.get(slotKey(nodeKey));
     }
 
     private int[] requireDivisions(final long nodeKey, final DivisionBuffers buffer) {
@@ -772,8 +776,7 @@ final class ProjectionStructuralOrderDirectory {
     }
 
     private int @Nullable [] readLocal(final long nodeKey, final DivisionBuffers buffer) {
-      ReplayWorkDiagnostics.projectionOrderSlotRead();
-      final byte[] encoded = store.get(slotKey(nodeKey));
+      final byte[] encoded = readSlot(nodeKey);
       if (encoded == null) {
         return null;
       }
@@ -848,7 +851,13 @@ final class ProjectionStructuralOrderDirectory {
      * restores the full range for the next append run.
      */
     static SirixDeweyID nextAppendLabel(final SirixDeweyID previous) {
-      return new SirixDeweyID(advance(previous.getDivisionValues().clone()));
+      // Advance the result's private copy before publishing it. The even step preserves its level.
+      final SirixDeweyID next = new SirixDeweyID(previous.getDivisionValues());
+      final int[] divisions = next.getDivisionValues();
+      final int[] advanced = advance(divisions);
+      return advanced == divisions
+          ? next
+          : new SirixDeweyID(advanced);
     }
 
     /** Mutates only a private copy or a run's borrowed lower bound. */
