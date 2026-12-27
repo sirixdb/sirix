@@ -18,6 +18,7 @@ import io.sirix.index.SearchMode;
 import io.sirix.index.path.json.JsonPCRCollector;
 import io.sirix.index.path.summary.PathNode;
 import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.spec.Verifies;
 import java.nio.file.Path;
 import java.util.Set;
 import java.util.TreeSet;
@@ -32,6 +33,7 @@ import org.junit.jupiter.params.provider.CsvSource;
  * path and the index on its value (TXN-912, clause 1). The expected values are counted by hand from
  * {@code [false, false, true]}.
  */
+@Verifies("TXN-912")
 final class ArrayBooleanChangeTest {
 
   private static final String RESOURCE = "resource";

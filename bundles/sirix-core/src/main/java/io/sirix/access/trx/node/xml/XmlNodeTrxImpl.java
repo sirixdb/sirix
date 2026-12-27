@@ -1975,9 +1975,7 @@ final class XmlNodeTrxImpl extends
 
           // Set new keys for current node.
           final long savedNodeKey = node.getNodeKey();
-          final KeyValueLeafPage ownerPage = node instanceof FlyweightNode flyweight
-              ? flyweight.getOwnerPage()
-              : null;
+          final KeyValueLeafPage ownerPage = ((FlyweightNode) node).getOwnerPage();
           final long frame = ownerPage == null
               ? 0
               : ownerPage.getSlottedPage().address();

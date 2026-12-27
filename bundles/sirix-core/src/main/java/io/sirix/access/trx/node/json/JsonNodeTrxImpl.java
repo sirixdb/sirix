@@ -74,7 +74,6 @@ import io.sirix.node.SirixDeweyID;
 import io.sirix.node.immutable.json.ImmutableNumberNode;
 import io.sirix.node.interfaces.BooleanValueNode;
 import io.sirix.node.interfaces.DataRecord;
-import io.sirix.node.interfaces.FlyweightNode;
 import io.sirix.node.interfaces.NameNode;
 import io.sirix.node.interfaces.Node;
 import io.sirix.node.interfaces.NumericValueNode;
@@ -4195,7 +4194,7 @@ final class JsonNodeTrxImpl extends
       }
 
       // The cursor's node can be bound to the page's unmodified half; the writer's record never is.
-      BooleanValueNode node = storageEngineWriter.prepareRecordForModification(nodeKey, IndexType.DOCUMENT, -1);
+      final BooleanValueNode node = storageEngineWriter.prepareRecordForModification(nodeKey, IndexType.DOCUMENT, -1);
       nodeReadOnlyTrx.setCurrentNode((ImmutableJsonNode) node);
       final boolean oldValue = statsOn && node.getValue();
       // Remove old value from indexes before mutating the node.
@@ -4204,11 +4203,6 @@ final class JsonNodeTrxImpl extends
       node.setValue(value);
 
       persistUpdatedRecord(node);
-      // A wider revision number can make the record leave its page; only then is it another object.
-      if (!(node instanceof FlyweightNode flyweight && flyweight.isBound())) {
-        node = storageEngineWriter.prepareRecordForModification(nodeKey, IndexType.DOCUMENT, -1);
-        nodeReadOnlyTrx.setCurrentNode((ImmutableJsonNode) node);
-      }
       nodeHashing.adaptHashedWithUpdate(oldHash);
 
       // Index new value.
