@@ -503,6 +503,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
     resourceConfig.setDatabaseConfiguration(dbConfig);
     final Path path = resourceConfig.getResource();
     requireCreatableResourceName(resourceConfig, userStore != null);
+    requireValidTimePathsOfModel(resourceConfig);
 
     // A leftover of a former IN_MEMORY resource holds nothing: retry its removal (TXN-615 clause 7).
     final String name = path.getFileName().toString();
@@ -591,6 +592,14 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
     final String name = canonicalResourceName(resourceConfig.getName());
     if (ReplacementNames.isReplacementName(name) && !isReservedReplacement(name)) {
       throw new SirixUsageException("Resource names of a replacement are reserved: " + name);
+    }
+  }
+
+  /** Refuse valid-time paths an XML resource cannot have (CONF-112); JSON paths are not checked. */
+  private void requireValidTimePathsOfModel(final ResourceConfiguration resourceConfig) {
+    final ValidTimeConfig validTimeConfig = resourceConfig.getValidTimeConfig();
+    if (validTimeConfig != null && dbConfig.getDatabaseType() == DatabaseType.XML) {
+      XmlValidTimePaths.of(validTimeConfig);
     }
   }
 
