@@ -890,23 +890,6 @@ full-size slot memory or grows a smaller one at the entry instead of a few state
 
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
-method = "updateValue"
-descriptor = "(I[B)Z"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
-indexes = [5]
-description = "negated conditional"
-kind = "equivalent"
-checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
-justification = """Refusing to mutate a packed or decoder-only image happens at two points: this entry guard and the
-slow path of ensureMutableSlotMemory, which every slot write reaches first. Negating one operand of one
-check leaves the other refusal in place: an immutable image is still refused (IllegalStateException, or
-AssertionError under -ea) before its slots, prefix or entries change, and before a split moves an entry;
-HOTLeafPageImmutableImageTest exercises every public mutation of both image kinds and checks the content is
-unchanged. On a writable leaf the mutant only adds a call to the slow path, which returns at once for a
-full-size slot memory or grows a smaller one at the entry instead of a few statements later. Maintainer decision (key pit-cost-boundaries-4, 2026-11-27)."""
-
-[[mutant]]
-class = "io.sirix.index.hot.page.HOTLeafPage"
 method = "splitTo"
 descriptor = "(Lio/sirix/index/hot/page/HOTLeafPage;)[B"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
