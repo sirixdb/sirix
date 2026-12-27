@@ -1106,7 +1106,10 @@ If durability cannot be determined, including an I/O error during harden/fsync, 
    A failed barrier can leave the beacons of N in the operating system's cache, marked clean although
    the device does not hold them, so that a later force does not cover them. The first recovery of an
    open database instance MUST therefore write both beacons of the frontier it accepts again, one
-   after the other, each followed by a force, before it admits the writer. From then on the accepted
+   after the other, each followed by a force, before it admits the writer. Recovery MUST make the
+   accepted frontier durable before shortening either file. If a failed explicit truncation left
+   the lower revision only in the page cache, a second failure during recovery and a power loss
+   MUST still leave every revision named by the surviving primary readable. From then on the accepted
    frontier, and with it the answer of clause 6, survives a power failure. The rewrite MUST happen at
    most once per open database instance. A commit that needs no recovery pays nothing for this.
 6. **Resolution.** `ResourceSession.resolveCommitOutcome(revision, commitTimestamp)` MUST answer

@@ -197,6 +197,54 @@ final class UnknownCommitOutcomeRecoveryTest {
     return cases;
   }
 
+  /** The device may still point at the old, longer history when the first recovery force fails. */
+  @ParameterizedTest
+  @EnumSource(value = StorageType.class, names = {"FILE_CHANNEL", "MEMORY_MAPPED"})
+  void aFailedRecoveryOfATruncationKeepsTheHistoryOnTheDevice(final StorageType storage) throws IOException {
+    assumeFalse(storage == StorageType.MEMORY_MAPPED && OS.isWindows(), "recovery cannot truncate a mapped file");
+    final int lastBarrier = truncate(workRoot.resolve("reference"), storage, 0, Loss.KEPT);
+    FaultedStore.create(database, Flavor.JSON, storage);
+    final List<String> contents = new ArrayList<>();
+    try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(database, Flavor.JSON);
+        final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
+      final NodeTrx writer = session.beginNodeTrx();
+      for (int value = 0; value < 3; value++) {
+        FaultedStore.insert(writer, value);
+        writer.commit();
+      }
+      for (int revision = 1; revision <= 4; revision++) {
+        contents.add(FaultedStore.content(session, revision));
+      }
+      faults.arm(lastBarrier, Loss.KEPT);
+      assertThrows(RuntimeException.class, () -> writer.truncateTo(2));
+      assertTrue(faults.fired());
+      try {
+        writer.close();
+      } catch (final RuntimeException reported) {
+        assertTrue(writer.isClosed(), () -> "the close did not complete: " + reported);
+      }
+    }
+    assertEquals(0, faults.barriersAfterFailure());
+
+    faults.arm(1, Loss.LOST);
+    try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(database, Flavor.JSON);
+        final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
+      assertEquals(2, session.getMostRecentRevisionNumber());
+      assertThrows(SirixIOException.class, session::beginNodeTrx);
+      assertTrue(faults.fired());
+    }
+    assertEquals(0, faults.barriersAfterFailure());
+    assertTrue(faults.powerLoss() > 0, "discard the primary beacon held only in the page cache");
+    Databases.clearGlobalCaches();
+    faults.arm(0, Loss.KEPT);
+    try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(database, Flavor.JSON);
+        final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
+      assertHistory(contents, session);
+      session.beginNodeTrx().close();
+      assertHistory(contents, session);
+    }
+  }
+
   private int truncate(final Path store, final StorageType storage, final int barrier, final Loss loss) {
     FaultedStore.create(store, Flavor.JSON, storage);
     try {
