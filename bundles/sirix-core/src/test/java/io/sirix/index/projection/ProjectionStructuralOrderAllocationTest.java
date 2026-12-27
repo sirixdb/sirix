@@ -12,6 +12,8 @@ import io.sirix.node.json.ObjectNode;
 import io.sirix.spec.Verifies;
 import net.openhft.hashing.LongHashFunction;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongSet;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -196,6 +198,84 @@ final class ProjectionStructuralOrderAllocationTest {
     }
   }
 
+
+  @Test
+  void shorteningRefusesCrossedSeamsAndOversizedLeavesBeforeWriting(@TempDir final Path path)
+      throws ReflectiveOperationException {
+    try (ProjectionOrderHistory history =
+        ProjectionOrderHistory.create(path.resolve("db"), Setup.of(Layout.RECORDS, 2500))) {
+      final ProjectionIndexHOTStorage storage = history.firstProjectionStorage();
+      final var meta = Objects.requireNonNull(ProjectionIndexMetadata.parse(storage.getBlob(0)));
+      final var fences = ProjectionIndexFences.open(storage, meta.rowGroupCount());
+      final var lookup = new ProjectionPersistedRecordLookup(storage, fences, ProjectionRecordLocator.open(storage));
+      final int first = fences.documentHead();
+      final int second = fences.next(first);
+      final var prior = lookup.keys(first);
+      final long[] keys = prior.view().recordKeys();
+      final var directory = ProjectionStructuralOrderDirectory.inMemory();
+      final var put = directory.getClass().getDeclaredMethod("putLocalLabel", long.class, SirixDeweyID.class);
+      put.setAccessible(true);
+      final LongFunction<ImmutableNode> nodes = key -> node(Math.toIntExact(key), -1, -1, -1);
+      final Class<?> patchType = Class.forName(getClass().getPackageName() + ".ProjectionOrderLabelPatch");
+      final Object patch = patchType.getDeclaredConstructor().newInstance();
+      final var apply = patchType.getDeclaredMethod("apply", ProjectionIndexHOTStorage.class,
+          ProjectionIndexFences.Accessor.class, ProjectionPersistedRecordLookup.class, LongSet.class, byte[].class,
+          ProjectionStructuralOrderDirectory.Accessor.class, LongFunction.class);
+      final LongOpenHashSet changed = new LongOpenHashSet();
+      final long last = keys[keys.length - 1];
+      changed.add(last);
+      final var high = new SirixDeweyID(new int[] {1, Integer.MAX_VALUE});
+      assertTrue(lookup.keys(second).view().compareOrderLabelAt(0, high.toBytes()) < 0);
+      put.invoke(directory, last, high);
+      assertEquals(0, apply.invoke(patch, storage, fences, lookup, changed, meta.columnKinds(), directory, nodes));
+      // Seventeen increasing labels, each just under 16 KiB, cannot share the same 256 KiB lane.
+      final int[] divisions = new int[3745];
+      Arrays.fill(divisions, Integer.MAX_VALUE - 1);
+      divisions[0] = 1;
+      for (int row = keys.length - 17; row < keys.length; row++) {
+        changed.add(keys[row]);
+        divisions[divisions.length - 1] = 1 + 2 * row;
+        put.invoke(directory, keys[row], new SirixDeweyID(divisions));
+      }
+      assertEquals(0, apply.invoke(patch, storage, fences, lookup, changed, meta.columnKinds(), directory, nodes));
+      lookup.invalidate(first);
+      assertArrayEquals(prior.descriptor(), lookup.keys(first).descriptor());
+      assertArrayEquals(prior.keySegment(), lookup.keys(first).keySegment());
+    }
+  }
+
+  @Test
+  void shorteningWritesIntoReusableStorageWithoutAllocatingLabels() throws Throwable {
+    final ThreadMXBean bean = allocationBean();
+    final var directory = ProjectionStructuralOrderDirectory.inMemory();
+    final var sealed = ProjectionStructuralOrderDirectory.RelabelSink.SEALED;
+    final ImmutableNode[] nodes = {node(0, -1, -1, -1), node(1, 0, -1, -1), node(2, 1, -1, 3), node(3, 1, 2, -1)};
+    final LongFunction<ImmutableNode> lookup = key -> nodes[(int) key];
+    final byte[][] expected = {directory.fullLabel(2, lookup, sealed).toBytes(),
+        directory.fullLabel(3, lookup, sealed).toBytes()};
+    final MethodHandle write = MethodHandles.lookup().findVirtual(ProjectionStructuralOrderDirectory.Accessor.class,
+        "writeFullLabel", MethodType.methodType(int.class, long.class, LongFunction.class, byte[].class, int.class));
+    final byte[] target = new byte[8192 * 16];
+    final int[] ends = new int[8193];
+    long bytes = 0;
+    for (int pass = 0; pass < 6; pass++) {
+      Arrays.fill(target, (byte) 0xff);
+      final long start = bean.getCurrentThreadAllocatedBytes();
+      for (int row = 0; row < 8192; row++) {
+        ends[row + 1] = ends[row] + (int) write.invokeExact(directory, 2L + (row & 1), lookup, target, ends[row]);
+      }
+      bytes = bean.getCurrentThreadAllocatedBytes() - start;
+    }
+    assertTrue(bytes <= 8192L, "replacing labels allocated " + bytes + " bytes");
+    for (int row = 0; row < 8192; row++) {
+      assertArrayEquals(expected[row & 1], Arrays.copyOfRange(target, ends[row], ends[row + 1]));
+    }
+    final byte[] shortLane = new byte[expected[0].length];
+    assertEquals(-expected[0].length, (int) write.invokeExact(directory, 2L, lookup, shortLane, 1));
+    assertArrayEquals(new byte[shortLane.length], shortLane);
+    assertEquals(expected[0].length, (int) write.invokeExact(directory, 2L, lookup, shortLane, 0));
+    assertArrayEquals(expected[0], shortLane);
+  }
 
   /** Move the same record back and forth. Its two neighbours never need new labels. */
   @Test

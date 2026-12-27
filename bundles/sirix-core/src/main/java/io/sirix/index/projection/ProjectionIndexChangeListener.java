@@ -200,6 +200,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
   private final LongFunction<ImmutableNode> orderLookup = this::readNode;
   /** Records below a relabelled node; their persisted rows must follow. */
   private @Nullable LongOpenHashSet orderRelabels;
+  private @Nullable ProjectionOrderLabelPatch labelPatch;
   private ProjectionStructuralOrderDirectory.@Nullable RelabelSink orderRelabelSink;
 
   /**
@@ -2422,8 +2423,8 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
 
   /**
    * Apply the collected changes and leave no order label too long (FMT-310). The rows are persisted
-   * under their long labels first, so each one that gets another label moves like any relabelled row,
-   * in a pass of its own: no label changes under a pass that already sorted its rows by it.
+   * under their long labels first. Only the second pass changes these labels, normally without
+   * moving a row, so no label changes under a pass that already sorted its rows by it.
    */
   private void applyPendingMaintenance() {
     applyPendingChanges(null);
@@ -2482,6 +2483,19 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
     // Shortening changes labels outside any dirty-marking path, so its records have to be taken
     // over here, ahead of the "nothing to do" exit.
     if (dirty == null && orderRelabels != null && !orderRelabels.isEmpty()) {
+      if (crowded != null && rootProvenance == null && completedStructuralDeltas == null && capturedRows == null
+          && identityRemovalReader == null && identityMembershipRemovals == null) {
+        try {
+          if (patchOrderLabels(orderRelabels)) {
+            orderRelabels = null;
+            maintenanceEpoch++;
+            return;
+          }
+        } catch (final RuntimeException | Error failure) {
+          failMaintenance(failure);
+          throw failure;
+        }
+      }
       dirty = new LongOpenHashSet();
       dirtyColumnWords = new Long2ObjectOpenHashMap<>();
     }
@@ -2567,6 +2581,59 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
     return true;
   }
 
+  /** The first pass has already published the revision, value changes and all membership edits. */
+  private boolean patchOrderLabels(final LongOpenHashSet relabels) {
+    final ProjectionIndexHOTStorage storage = new ProjectionIndexHOTStorage(storageEngineWriter, indexDef.getID());
+    final ProjectionIndexMetadata meta = readMetadata(storage);
+    if (meta == null || meta.isStale() || meta.buildRevision() != maintenanceTrx.getRevisionNumber()
+        || !matchesDefinition(meta)) {
+      return false;
+    }
+    final ProjectionIndexFences.Accessor fences = ProjectionIndexFences.open(storage, meta.rowGroupCount());
+    final ProjectionPersistedRecordLookup lookup =
+        new ProjectionPersistedRecordLookup(storage, fences, ProjectionRecordLocator.open(storage));
+    if (labelPatch == null) {
+      labelPatch = new ProjectionOrderLabelPatch();
+    }
+    final int written = labelPatch.apply(storage, fences, lookup, relabels, meta.columnKinds(),
+        structuralOrderDirectory(), orderLookup);
+    if (written == 0) {
+      return false;
+    }
+    final MaintenanceLocalityAccumulator locality = new MaintenanceLocalityAccumulator();
+    locality.descriptorsRead = lookup.descriptorsRead();
+    locality.keySegmentsRead = lookup.keySegmentsRead();
+    locality.columnSegmentsEncoded = written;
+    locality.columnSegmentsWritten = written;
+    locality.descriptorsWritten = written;
+    LAST_MAINTENANCE_LOCALITY = locality.snapshot();
+    if (HFT_TELEMETRY_ENABLED) {
+      HFT_COMMITS.incrementAndGet();
+      HFT_DIRTY_RECORDS.addAndGet(relabels.size());
+      HFT_ROW_GROUPS_READ.addAndGet(lookup.keySegmentsRead());
+      HFT_ROW_GROUPS_WRITTEN.addAndGet(written);
+      HFT_FENCE_CHUNKS_READ.addAndGet(fences.chunksRead());
+    }
+    return true;
+  }
+
+  private boolean matchesDefinition(final ProjectionIndexMetadata meta) {
+    // The only persisted layout is segment-slot: slotKind 0 owns the zone-map descriptor and each
+    // column segment has its own adjacent slot. Every maintenance read/write below stays in that
+    // layout; an inline-in-descriptor payload is rejected as unsupported rather than migrated.
+    // Shape guard: the persisted snapshot must describe exactly this definition, or patching would
+    // splice rows into foreign columns.
+    final List<Path<QNm>> fieldPaths = indexDef.getProjectionFields();
+    final List<Type> fieldTypes = indexDef.getProjectionFieldTypes();
+    final String[] defPaths = new String[fieldPaths.size()];
+    final byte[] defKinds = new byte[fieldTypes.size()];
+    for (int i = 0; i < defPaths.length; i++) {
+      defPaths[i] = fieldPaths.get(i).toString();
+      defKinds[i] = ProjectionIndexBuilder.mapTypeToColumnKind(fieldTypes.get(i), fieldPaths.get(i));
+    }
+    return meta.matches(indexDef.getProjectionRootPath().toString(), defPaths, defKinds);
+  }
+
   /**
    * Patch the persisted leaves for the given dirty records.
    *
@@ -2587,20 +2654,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
       // definition is dropped and a replacement is initialized under a fresh tree id.
       return true;
     }
-    // The only persisted layout is segment-slot: slotKind 0 owns the zone-map descriptor and each
-    // column segment has its own adjacent slot. Every maintenance read/write below stays in that
-    // layout; an inline-in-descriptor payload is rejected as unsupported rather than migrated.
-    // Shape guard: the persisted snapshot must describe exactly this definition, or patching would
-    // splice rows into foreign columns.
-    final List<Path<QNm>> fieldPaths = indexDef.getProjectionFields();
-    final List<Type> fieldTypes = indexDef.getProjectionFieldTypes();
-    final String[] defPaths = new String[fieldPaths.size()];
-    final byte[] defKinds = new byte[fieldTypes.size()];
-    for (int i = 0; i < defPaths.length; i++) {
-      defPaths[i] = fieldPaths.get(i).toString();
-      defKinds[i] = ProjectionIndexBuilder.mapTypeToColumnKind(fieldTypes.get(i), fieldPaths.get(i));
-    }
-    if (!meta.matches(indexDef.getProjectionRootPath().toString(), defPaths, defKinds)) {
+    if (!matchesDefinition(meta)) {
       return false;
     }
 
@@ -2702,9 +2756,8 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
       }
 
       if (structuralEnter || structuralExit || relabelled.contains(recordKey)) {
-        // A re-spread record keeps its identity and its columns but moves in LABEL space: the only
-        // way its persisted row picks up the new order label is to leave its row group and re-enter
-        // at the position the fresh label names.
+        // Mixed edits and label patches that could not preserve leaf boundaries use the ordinary
+        // move path, including its split handling and membership checks.
         removals.add(recordKey);
         insertions.add(recordKey);
         movedRecords.add(recordKey);

@@ -311,10 +311,11 @@ final class ProjectionIndexRowGroupCodec {
    * delta stream packs to zero bits and a 1,024-row leaf costs one label plus ~20 bytes.
    */
   static void encodeOrderLabels(final ByteArrayOutputStream out, final ProjectionIndexRowGroupPage page) {
-    final int rowCount = page.getRowCount();
-    final byte[] bytes = page.orderLabelBytes();
-    final int[] offsets = page.orderLabelOffsets();
-    final int length = page.orderLabelLength();
+    encodeOrderLabels(out, page.getRowCount(), page.orderLabelBytes(), page.orderLabelOffsets(), page.orderLabelLength());
+  }
+
+  static void encodeOrderLabels(final ByteArrayOutputStream out, final int rowCount, final byte[] bytes,
+      final int[] offsets, final int length) {
     if (rowCount == 0 && (bytes == null || offsets == null)) {
       putIntLE(out, 0);
       putIntLE(out, 0);
@@ -911,6 +912,9 @@ final class ProjectionIndexRowGroupCodec {
     /** A fresh copy of row {@code row}'s label. */
     byte[] copyAt(int row);
 
+    /** Copy one label without a temporary array, or return its negated length if it will not fit. */
+    int copyInto(int row, byte[] dst, int offset);
+
     /** The concatenated labels, exactly {@link #totalBytes()} long. */
     byte[] materializeLabelBytes();
 
@@ -931,6 +935,16 @@ final class ProjectionIndexRowGroupCodec {
     @Override
     public byte[] copyAt(final int row) {
       return Arrays.copyOfRange(source, bytesOffset + offsets[row], bytesOffset + offsets[row + 1]);
+    }
+
+    @Override
+    public int copyInto(final int row, final byte[] dst, final int offset) {
+      final int length = offsets[row + 1] - offsets[row];
+      if (length > dst.length - offset) {
+        return -length;
+      }
+      System.arraycopy(source, bytesOffset + offsets[row], dst, offset, length);
+      return length;
     }
 
     @Override
@@ -1069,6 +1083,17 @@ final class ProjectionIndexRowGroupCodec {
       final byte[] label = new byte[length];
       writeLabel(row, anchor, label, 0);
       return label;
+    }
+
+    @Override
+    public int copyInto(final int row, final byte[] dst, final int offset) {
+      final int anchor = anchorOf(row);
+      final int length = anchorLengths[anchor];
+      if (length > dst.length - offset) {
+        return -length;
+      }
+      writeLabel(row, anchor, dst, offset);
+      return length;
     }
 
     /** Writes row {@code row}'s label into {@code dst} at {@code dstOff}. */

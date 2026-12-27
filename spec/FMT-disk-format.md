@@ -1351,7 +1351,7 @@ Let a transaction add `n` values to a dictionary.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [ProjectionStructuralOrderDirectory.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionStructuralOrderDirectory.java):`Spread`, `relabelCluster`; [ProjectionIndexChangeListener.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexChangeListener.java):`applyPendingMaintenance`
+- **Code:** [ProjectionStructuralOrderDirectory.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionStructuralOrderDirectory.java):`Spread`, `relabelCluster`; [ProjectionIndexChangeListener.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexChangeListener.java):`applyPendingMaintenance`; [ProjectionOrderLabelPatch.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionOrderLabelPatch.java):`apply`
 - **Verified by:** [ProjectionOrderLabelTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelTest.java); [ProjectionOrderLabelPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelPropertyTest.java); [ProjectionOrderHistoryPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ProjectionOrderHistoryPropertyTest.java); [ProjectionOrderLabelWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelWorkBudgetTest.java); [ProjectionStructuralOrderAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionStructuralOrderAllocationTest.java)
 - **Evidence class:** code+test (counted relabelled rows)
 - **Gap/note:** One run of more than 2^30 - 2 new siblings between two labelled ones is refused.
@@ -1401,6 +1401,13 @@ record. FMT-404 applies: this requirement changes which labels are chosen and no
    MUST transfer the reconstructed bytes and any correctly sized offsets to the result without
    copying. Results MUST remain independent of the input segment and every other decode. All length
    and order checks MUST apply even after reuse or a failed decode.
+7. **Shortening in place.** When only labels change on ordinary sealed leaves, the writer MUST
+   keep every key and exception bit at its existing ordinal. It MUST check exact membership, fence
+   mirrors, label capacity and strict order within and between affected leaves and their neighbours
+   before publishing any replacement. This pass MUST NOT search for insertion positions, sort,
+   extract rows, allocate a label per row, modify membership, rewrite value columns or log value
+   changes. If a replacement cannot fit, conflicts with the persisted order or needs an open tail
+   folded, maintenance MUST use the general membership path. Corrupt input MUST still fail closed.
 
 ### FMT-401 — 1.0 format baseline
 

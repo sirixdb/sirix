@@ -379,7 +379,7 @@ final class ProjectionStructuralOrderDirectory {
      * demand.
      */
     SirixDeweyID fullLabel(final long nodeKey, final LongFunction<ImmutableNode> nodeLookup, final RelabelSink sink) {
-      final int count = assemble(nodeKey, nodeLookup, sink);
+      final int count = assemble(nodeKey, nodeLookup, Objects.requireNonNull(sink));
       final SirixDeweyID label = new SirixDeweyID(count, divisions);
       checkLength(label.toBytes());
       return label;
@@ -387,7 +387,7 @@ final class ProjectionStructuralOrderDirectory {
 
     /** Maintenance retains only bytes, so it need not materialise a Dewey ID per row. */
     byte[] fullLabelBytes(final long nodeKey, final LongFunction<ImmutableNode> nodeLookup, final RelabelSink sink) {
-      final int count = assemble(nodeKey, nodeLookup, sink);
+      final int count = assemble(nodeKey, nodeLookup, Objects.requireNonNull(sink));
       final int[] row = full.ofLength(count);
       System.arraycopy(divisions, 0, row, 0, count);
       final byte[] bytes = DeweyIDEncoder.encode(row);
@@ -395,10 +395,24 @@ final class ProjectionStructuralOrderDirectory {
       return bytes;
     }
 
-    private int assemble(final long nodeKey, final LongFunction<ImmutableNode> nodeLookup, final RelabelSink sink) {
+    /** Write an already installed label, or return the negated space needed without touching dst. */
+    int writeFullLabel(final long nodeKey, final LongFunction<ImmutableNode> lookup, final byte[] dst,
+        final int offset) {
+      final int count = assemble(nodeKey, lookup, null);
+      final int[] row = full.ofLength(count);
+      System.arraycopy(divisions, 0, row, 0, count);
+      final int length = (DeweyIDEncoder.calculateTotalBits(row) + 7) >>> 3;
+      if (length > dst.length - offset) {
+        return -length;
+      }
+      Arrays.fill(dst, offset, offset + length, (byte) 0);
+      return DeweyIDEncoder.encodeToBuffer(row, dst, offset);
+    }
+
+    private int assemble(final long nodeKey, final LongFunction<ImmutableNode> nodeLookup,
+        final @Nullable RelabelSink sink) {
       validateNodeKey(nodeKey, "node");
       Objects.requireNonNull(nodeLookup);
-      Objects.requireNonNull(sink);
 
       int depth = 1;
       ancestry[0] = nodeKey;
@@ -430,7 +444,13 @@ final class ProjectionStructuralOrderDirectory {
       divisions[0] = 1;
       for (int ancestryIndex = depth - 1; ancestryIndex >= 0; ancestryIndex--) {
         final long ancestorKey = ancestry[ancestryIndex];
-        final int[] localDivisions = ensureLocalLabel(ancestorKey, nodeLookup, sink, ancestryIndex != 0);
+        // The shortening pass must never mint missing ancestors while staging a leaf.
+        final int[] localDivisions = sink == null
+            ? readLocal(ancestorKey, current)
+            : ensureLocalLabel(ancestorKey, nodeLookup, sink, ancestryIndex != 0);
+        if (localDivisions == null) {
+          throw new IllegalStateException("missing projection structural label for " + ancestorKey);
+        }
         final int suffixLength = localDivisions.length - 1;
         final int required = Math.addExact(divisionCount, suffixLength);
         if (required > MAX_FULL_LABEL_DIVISIONS) {

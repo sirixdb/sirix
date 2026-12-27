@@ -6,6 +6,7 @@ package io.sirix.index.projection;
 import io.sirix.access.Databases;
 import io.sirix.index.projection.ProjectionOrderHistory.Layout;
 import io.sirix.index.projection.ProjectionOrderHistory.Setup;
+import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -24,7 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * history relabels that it neither inserted nor moved, and how many row groups a commit rewrites.
  *
  * <p>
- * Each relabelled row leaves its row group and enters it again, so it costs what a moved row costs.
+ * Shortening alone should touch the KEYS lane and its descriptor, even across a group boundary.
  */
 @Isolated
 @Verifies("FMT-310")
@@ -38,6 +39,36 @@ final class ProjectionOrderLabelWorkBudgetTest {
     ProjectionIndexRegistry.clear();
     ProjectionIndexCatalog.clearCache();
     Databases.clearGlobalCaches();
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void shorteningOnlyRewritesKeysAndDescriptors(final boolean containers) {
+    final Setup setup = containers
+        ? Setup.of(Layout.CONTAINERS, 2)
+        : new Setup(Layout.RECORDS, 2, VersioningType.SLIDING_SNAPSHOT, 0, 1, true);
+    int widest = 0;
+    try (ProjectionOrderHistory history = ProjectionOrderHistory.create(directory.resolve("db"), setup)) {
+      for (int insert = 0; insert < 120; insert++) {
+        final long prior = history.relabelledRows();
+        history.insert(1 + (insert + 1) / 2, containers ? 48 : 1);
+        history.commit();
+        if (history.relabelledRows() > prior) {
+          final var work = ProjectionIndexChangeListener.lastMaintenanceLocality();
+          assertEquals(0, work.rowsExtracted());
+          assertEquals(0, work.rowsCarriedOver());
+          assertEquals(0, work.fullRowGroupsRead());
+          assertEquals(0, work.bodySegmentsRead());
+          assertEquals(0, work.documentNeighborNodesRead());
+          assertTrue(work.descriptorsWritten() > 0);
+          assertEquals(work.descriptorsWritten(), work.columnSegmentsWritten());
+          assertEquals(work.descriptorsWritten(), work.columnSegmentsEncoded());
+          widest = Math.max(widest, work.descriptorsWritten());
+        }
+      }
+      assertTrue(widest >= (containers ? 2 : 1), "widest shortening covered " + widest + " groups");
+      history.assertEveryRevisionAfterReopening();
+    }
   }
 
   /**
