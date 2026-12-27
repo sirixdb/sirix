@@ -43,3 +43,17 @@
   `.github/evidence/projection-order-labels.json`.
 - Lesson: a bound on the work of a repair step is no bound on what it has to repair. See
   [LESSONS.md](../LESSONS.md).
+
+## Follow-up — an append crossing the division limit
+
+- A two-record append could leave the second label nine divisions long, violating FMT-310 clause 3.
+  Start with an eight-division local label ending in `Integer.MAX_VALUE - 18` and ask for the first
+  new record's label. Its last division increases by 16. The second record needs a new division.
+- The directory checked the depth of the last label it assigned but queued the requesting record for
+  shortening. The first record was still short enough, so the repair skipped it. The earlier test
+  checked increasing labels through a carry without running the shortening step.
+- Both append and spread now return the tail label and queue its key when needed. A spread has one
+  depth throughout and an append can only increase in depth. Neither path needs an extra slot read.
+- `ProjectionOrderLabelTest.anAppendRunIsShortenedEvenWhenItsFirstLabelStillFits` exercises the
+  directory and applies the queued repairs. It failed with nine divisions before the change and
+  passes with the tail selected. See the batch boundary lesson in [LESSONS.md](../LESSONS.md).

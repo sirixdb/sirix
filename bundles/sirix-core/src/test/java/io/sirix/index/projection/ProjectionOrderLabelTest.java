@@ -396,6 +396,27 @@ final class ProjectionOrderLabelTest {
     assertInstanceOf(IllegalStateException.class, refused.getCause());
   }
 
+  /** The first append still fits in eight divisions. The next one must carry into a ninth. */
+  @Test
+  void anAppendRunIsShortenedEvenWhenItsFirstLabelStillFits() throws ReflectiveOperationException {
+    final Siblings siblings = new Siblings(3);
+    final long left = siblings.insertAfter(Siblings.NONE);
+    // Seed the last label directly instead of appending millions of siblings to exhaust a division.
+    final Method put = siblings.directory.getClass().getDeclaredMethod("putLocalLabel", long.class, SirixDeweyID.class);
+    put.setAccessible(true);
+    put.invoke(siblings.directory, left, new SirixDeweyID(new int[] {1, 2, 2, 2, 2, 2, 2, Integer.MAX_VALUE - 18}));
+    final long first = siblings.insertAfter(left);
+    siblings.insertAfter(first);
+    final LongArrayList crowded = new LongArrayList();
+    siblings.label(first, crowded);
+    final long[] rows = new long[5];
+    Arrays.fill(rows, 1L);
+    for (int index = 0; index < crowded.size(); index++) {
+      siblings.shorten(crowded.getLong(index), new HashSet<>(), rows);
+    }
+    siblings.assertOrderedAndShort();
+  }
+
   /** Appending goes on when a division has no value left, whatever the last value was. */
   @ParameterizedTest
   @ValueSource(ints = {Integer.MAX_VALUE - 16, Integer.MAX_VALUE - 14, Integer.MAX_VALUE - 2})

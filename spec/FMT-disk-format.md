@@ -1369,7 +1369,8 @@ record. FMT-404 applies: this requirement changes which labels are chosen and no
    deletes, or where among their siblings they are placed. This holds for records and for containers,
    as in `/orders/[]/lines/[]`, for inserts, moves and target-state imports, in JSON and XML.
 3. **Length.** At the end of a commit a local label that the transaction assigned MUST have at most 8
-   divisions. `n` new siblings between two whose labels first differ in a division by at least
+   divisions, including the tail of an append run that crosses a division boundary.
+   `n` new siblings between two whose labels first differ in a division by at least
    `2 * (n + 1)` MUST get labels that end in that division.
 4. **Cost.** Maintenance MUST NOT change the label of a row it neither inserted nor moved, unless a
    new local label exceeds 8 divisions. It then relabels one **cluster**: the siblings whose local

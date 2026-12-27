@@ -497,11 +497,13 @@ final class ProjectionStructuralOrderDirectory {
         throw new IllegalStateException("structural sibling labels are not strictly ordered");
       }
 
-      final SirixDeweyID assigned = upper == null
+      // A spread has one depth throughout. An append can carry partway through the run, so only
+      // the tail is guaranteed to have the maximum depth, regardless of which node requested it.
+      final SirixDeweyID tailLabel = upper == null
           ? appendRun(headKey, count, lower, nodeLookup)
-          : spreadRun(headKey, count, lower, upper, nodeKey, nodeLookup);
-      if (isCrowded(assigned)) {
-        sink.crowded(nodeKey);
+          : spreadRun(headKey, count, lower, upper, nodeLookup);
+      if (isCrowded(tailLabel)) {
+        sink.crowded(tailKey);
       }
     }
 
@@ -535,29 +537,22 @@ final class ProjectionStructuralOrderDirectory {
      * generated lazily — a run may be arbitrarily long, and materialising one label array per member
      * would be a humongous allocation.
      *
-     * @return the label {@code requestedKey} received
+     * @return the label the run's last member received
      */
     private SirixDeweyID spreadRun(final long headKey, final long count, final @Nullable SirixDeweyID lower,
-        final SirixDeweyID upper, final long requestedKey, final LongFunction<ImmutableNode> nodeLookup) {
+        final SirixDeweyID upper, final LongFunction<ImmutableNode> nodeLookup) {
       final Spread spread = Spread.between(lower == null
           ? null
           : lower.getDivisionValues(), upper.getDivisionValues(), count);
       long cursor = headKey;
-      SirixDeweyID assigned = null;
-      for (long index = 0L; index < count; index++) {
+      for (long index = 0L;; index++) {
         final SirixDeweyID label = new SirixDeweyID(spread.at(index));
         putLocalLabel(cursor, label);
-        if (cursor == requestedKey) {
-          assigned = label;
+        if (index + 1L == count) {
+          return label;
         }
-        if (index + 1L < count) {
-          cursor = requireSibling(cursor, false, nodeLookup);
-        }
+        cursor = requireSibling(cursor, false, nodeLookup);
       }
-      if (assigned == null) {
-        throw new IllegalStateException("projection structural-order run did not cover node " + requestedKey);
-      }
-      return assigned;
     }
 
     /** The leftmost node of the maximal run of consecutive UNLABELLED siblings containing this one. */
