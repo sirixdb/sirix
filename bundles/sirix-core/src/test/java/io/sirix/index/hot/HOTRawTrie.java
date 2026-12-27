@@ -23,6 +23,7 @@ import io.sirix.page.ProjectionIndexPage;
 import io.sirix.page.interfaces.Page;
 import io.sirix.settings.VersioningType;
 
+import java.lang.reflect.Method;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.HexFormat;
@@ -299,6 +300,14 @@ final class HOTRawTrie implements AutoCloseable {
     }
     return register(new PageReference(), HOTBulkBuilder.assembleIndirect(bits, partials, children, height,
         transaction.getStorageEngineWriter().getRevisionNumber(), kind, this::nextPageKey));
+  }
+
+  /** What the writer's own check of a node says about an assembled one, before and after it publishes. */
+  boolean refusedByTheWriter(final PageReference node) throws ReflectiveOperationException {
+    final Method check =
+        AbstractHOTIndexWriter.class.getDeclaredMethod("nodeStructurallyMalformed", HOTIndirectPage.class);
+    check.setAccessible(true);
+    return (boolean) check.invoke(writer, transaction.getStorageEngineWriter().loadHOTPage(node));
   }
 
   /** Make the assembled trie the index, and commit it as its first revision. */
