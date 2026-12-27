@@ -280,6 +280,43 @@ final class HOTStoredNodeSpliceTest {
     }
   }
 
+  /**
+   * A leaf overflows and its keys part first at a bit more significant than all bits of the node
+   * above it. That node has room, but it stands below a node whose only bit at the top is less
+   * significant than the split bit, so it cannot take the bit in.
+   */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  @Verifies("FMT-309")
+  @Verifies("TXN-313")
+  void aSplitAtABitAboveBothStoredNodesCutsThem(final VersioningType versioning) {
+    final List<HOTStoredNodeObserver> observers = new ArrayList<>();
+    try (Fixture trie = new Fixture(temporaryDirectory.resolve("database"), versioning, engine -> {
+      observers.add(new HOTStoredNodeObserver(engine));
+      return observers.getLast().engine();
+    })) {
+      final HOTLeafPage full = trie.emptyLeaf();
+      for (int i = 0; i < HOTLeafPage.MAX_ENTRIES / 2; i++) {
+        trie.add(full, 0x4700 + i, new byte[] {1});
+      }
+      trie.add(full, 0x5500, new byte[] {1});
+      for (int i = 0; i < HOTLeafPage.MAX_ENTRIES / 2 - 1; i++) {
+        trie.add(full, 0x5700 + i, new byte[] {1});
+      }
+      trie.install(Shape.fullNode(trie, new int[] {52}, new int[] {0, 1}, 0x58,
+          trie.node(new int[] {55}, new int[] {0, 1}, Shape.leaf(trie, 0x46), trie.register(full))));
+      trie.commitBaselineAndReopen();
+      final HOTStoredNodeObserver engine = observers.getLast();
+      engine.watch(trie.storage.getRootReference());
+      final long declined = AbstractHOTIndexWriter.MERGE_OVERFLOW_ROUTED_FROM_INTEGRATE_ARM.get();
+      trie.put(0x57ff, new byte[] {1});
+      assertEquals(declined + 1, AbstractHOTIndexWriter.MERGE_OVERFLOW_ROUTED_FROM_INTEGRATE_ARM.get());
+      changeAll(trie);
+      engine.verifyUntouched();
+      trie.commitAndVerifyHistory("split at a bit above both stored nodes");
+    }
+  }
+
   /** A key which gets a leaf of its own beside a stored one asks for that one once. */
   @Test
   @Verifies("TXN-313")

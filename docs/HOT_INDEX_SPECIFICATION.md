@@ -1554,9 +1554,14 @@ accepts it, and the question comes up only when it overflows. `leafSplitKeepsTri
 the strand discharge:
 
 - β less significant than the parent's MSB: allowed. This is the case of the published algorithm.
-- β more significant: declined. A node for the halves would stand below a parent whose bit comes
-  later. Folded into the parent, β would become the parent's MSB; that is right only for a parent with
-  room below a node whose bit is more significant still, and the splice handles it with the other cases.
+- β more significant, and the parent has only leaves, has room, and is the root or stands below a node
+  whose MSB is more significant than β: allowed. The parent takes β in as its new MSB (`addEntry`), if
+  the halves keep the order of the children (`canIntegrateBiNodeCleanly`)
+  (`HOTStoredNodeSpliceTest`, `CUTS_THE_LAST_LEAF_OF_THE_NODE_BELOW`).
+- β more significant otherwise: declined. A full parent would split at its old MSB, and below a taller
+  parent the halves would get a node of their own whose bit comes before the parent's. The node above
+  is asked because the new MSB has to follow its bit too
+  (`HOTStoredNodeSpliceTest.aSplitAtABitAboveBothStoredNodesCutsThem`).
 - β equal: no valid trie has it. A key with a one at the parent's MSB matches the first child on its
   one-side, so no child on its zero-side holds one (I6).
 
@@ -1593,6 +1598,17 @@ is 1111100. With `partial | βbit` it kept the one of bit 9, a branch it no long
 is misrouted by that, but a later one is: `7eee9a` parts from `7fcac6` at bit 7, gets the partial 1111100,
 matches 1111101 as well, and the insert was refused.
 
+**A key in front of the β = 1 half.** Without the one-bits below β the half no longer differs from the
+children in front which share the slot's bits above β. A key there with a one at β matches the half, which
+comes later, and is looked up in it (I6). The keys of a subtree agree above β in a published HOT, so all of
+them have a zero there. A leaf page in front can hold keys which differ at a bit above β. Example: a node
+has {2200, 2a00} at bit 6 behind {0800, 2000}. The split at bit 4 gives {2a00} the partial 10 on bits 4 and
+6, and 0800 has a one at bit 4 and a zero at bit 6. `keysInFrontHaveZeroAt` (`hot/AbstractHOTIndexWriter.java`)
+asks for this before every fold, for β ∈ D and β ∉ D and at each level of the cascade: the first and the last
+key in front have to agree down to β and have a zero there. It reads no key when the slot has no one-bit
+below β. A decline goes to the complete-frontier splice, which gives the split leaf a node of its own
+(`HOTKeyInFrontOfUpperHalfTest`).
+
 **A one-bit names a branch.** In general a child's partial has a one at a bit only if a child in front of
 it, equal to it in all more significant columns, has a zero there. I4 is the case of the first child. The
 cut of the complete-frontier splice (`dropCutAwayBranches`) keeps the rule in the same way (§4.5.4 case 9).
@@ -1604,9 +1620,9 @@ for which β is an off-path zero column that says nothing about its keys. The β
 past that sibling, whose keys all sort above the slot's range: the children are no longer ordered by
 first key (I8), and the sibling's keys that carry β now subset-match the inserted partial at a higher
 slot and are routed away from their leaf. With no partial in between, no existing key's match
-changes. A key routed to an earlier slot with a one at β and the slot's bits above β would match the
-first child which has these bits and zeros below, and that child is not in front of the block; a later
-slot still wins by index. `canMergeBiNodeAtExistingDiscBit`
+changes: the children in front with the slot's bits above β hold no key with a one at β (see above), a key
+of any other child in front with a one at β and these bits would match the first child which has them, and a
+later slot still wins by index. `canMergeBiNodeAtExistingDiscBit`
 (`hot/HOTIncrementalInsert.java#canMergeBiNodeAtExistingDiscBit`) therefore reports three un-mergeable corners — the
 straddle orientation, the C2 collision, and this placement (`hot/HOTIncrementalInsert.java#landsBesideSlot`, counted
 by `EXISTING_BIT_FOLD_NOT_ADJACENT`) — and both fold primitives throw `IllegalArgumentException` on

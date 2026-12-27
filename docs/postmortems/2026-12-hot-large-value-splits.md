@@ -2,7 +2,8 @@
 
 - Fix / issue: fixed by the commits that add this file; no issue. Requirement:
   [FMT-309](../../spec/FMT-disk-format.md#fmt-309--a-hot-index-takes-every-value-a-leaf-page-can-hold).
-- Symptom: six faults, all of them older than the change that found the first two. A put failed and made
+- Symptom: six faults, all of them older than the change that found the first two, and a seventh which the
+  repair of the sixth brought and which shows as the fifth. A put failed and made
   the transaction rollback-only, or it succeeded and left a trie which breaks an invariant.
   1. `HOT published structural path is malformed at page N`, or `trie condition violated at depth 1`.
   2. `HOT could not construct an invariant-clean incremental frontier for an otherwise valid branch insert`.
@@ -52,6 +53,12 @@
      which parts from the upper half matches the half too and not only its own new leaf; the check before
      publication saw that and refused the insert. `upperHalfPartial` clears the bits below the split bit.
      It is the same rule as in 2: a one-bit names a branch.
+  7. *All keys in front of a split leaf are on the zero-side of the split bit.* This one came with the
+     repair of 6. The bits it clears also kept the upper half apart from the leaves in front. If one of
+     them has keys on both sides of a bit above the split bit, it can hold a key with a one at the split
+     bit, and that key was then looked up in the upper half and not found. `keysInFrontHaveZeroAt` asks
+     before the fold, and such a split goes through the complete-frontier splice. No test of this change
+     had it. A random mix of puts, deletes and commits met it once in about 90,000 tries.
 - The leaf as last child (`trie condition violated at depth 1`, reported with a trie assembled by hand): it
   is fault 1 in a full parent, and ordinary operations do build it. The complete-frontier splice cuts a
   node at any child, and a cut right behind the straddling leaf makes it the last one. 72 puts,
@@ -65,8 +72,9 @@
   existed, but no test put a leaf half of two pages below two levels of nodes. Fault 5 needs a full node of
   32 children beside leaves with keys on both sides of a bit, which neither kind of test had.
 - Regression test: `HOTLargeValueInsertTest`, `HOTStraddlingLastChildTest`, `HOTUpperHalfTest`,
-  `HOTNodeCutPropertyTest`, `HOTLargeValuePropertyTest` and `HOTSmallValueInsertTest`. Before the fix 56
-  of the 68 cases fail, both properties among them; with it all pass:
+  `HOTNodeCutPropertyTest`, `HOTLargeValuePropertyTest` and `HOTSmallValueInsertTest`; for fault 7
+  `HOTKeyInFrontOfUpperHalfTest`. Before the fix 56
+  of the 68 cases of the first six fail, both properties among them; with it all pass:
 
   ```sh
   ./gradlew :sirix-core:test --tests 'io.sirix.index.hot.HOTLargeValue*Test' \
@@ -75,14 +83,15 @@
     --tests 'io.sirix.index.hot.HOTSmallValueInsertTest'
   ```
 
-- The first repair was not complete, three times. It passed 3.7 million puts of a search with long tries and
+- The first repair was not complete, four times. It passed 3.7 million puts of a search with long tries and
   keys from 1 to 64 bytes, and failed 3 times in 1.5 million puts of a search with short tries, two-byte
   keys and one size of large value. The second one passed 23.4 million puts of both, and fault 5 was
   still there: it turned up when a sequence with a rare shape was changed at random instead of making
   new ones. Of 1,558 such copies 62 failed on the old writer, and none of 3,162 on the new one. The third
   one passed 14.5 million puts, then one put was refused by fault 6. It needs a stray one-bit and a later
   key which meets it, and random keys rarely do both. The search now checks after every operation that each one-bit names a branch, which finds
-  the cause without the second key; so do the tests.
+  the cause without the second key; so do the tests. The fourth one passed all of that and 74,679 tries of
+  another search, and lost a key by fault 7 in the next 14,655.
 - The repair had a cost which the search could not see. The question before a sub-insert asks whether the
   leaf has room for the key, and counted the room of the leaf's memory. A leaf read from storage is in
   memory of its exact size, so the answer was no, and the key got a leaf of its own where the old writer

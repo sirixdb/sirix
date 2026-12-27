@@ -5122,8 +5122,10 @@ public abstract class AbstractHOTIndexWriter<K> {
       return OffPathOverflow.INTEGRATE;
     }
     final int comboPartial = HOTIncrementalInsert.upperHalfPartial(lPartial, betaBitWeight);
-    if (!HOTIncrementalInsert.canMergeBiNodeAtExistingDiscBit(parentN, beta, slotOfL)) {
-      // comboPartial is taken (C2), or a sibling's partial sorts between L's slot and comboPartial.
+    if (!HOTIncrementalInsert.canMergeBiNodeAtExistingDiscBit(parentN, beta, slotOfL)
+        || !keysInFrontHaveZeroAt(parentN, slotOfL, beta)) {
+      // comboPartial is taken (C2), a sibling's partial sorts between L's slot and comboPartial, or a
+      // key in front of L matches comboPartial.
       // L₁ holds keys of L's own range, so it may only ever land beside L₀ — never after a sibling
       // whose keys all sort above that range. Both fold variants below insert at comboPartial's I7
       // position; refuse before either builds anything.
@@ -5558,13 +5560,25 @@ public abstract class AbstractHOTIndexWriter<K> {
    * <p>
    * With one key per leaf the split bit is always less significant than the parent's MSB, which is
    * what the published algorithm asserts. A leaf page can hold keys on both sides of a more
-   * significant bit, where its parent has a zero column or none. For a sub-insert, whose route starts
-   * below a node, {@link #subInsertKeepsTrieCondition} has asked about that node.
+   * significant bit, where its parent has a zero column or none. A parent of leaves only that has
+   * room takes such a bit in as its new MSB, so the bit has to be admitted by the node above it. A
+   * full parent would split at its old MSB, and a taller one would get the halves as a node below it.
+   * The order of the children is not asked here: {@link #canIntegrateBiNodeCleanly} does that. For a
+   * sub-insert, whose route starts below a node, {@link #subInsertKeepsTrieCondition} has asked about
+   * that node.
    * </p>
    */
   private static boolean leafSplitKeepsTrieCondition(final LeafNavigationResult route, final int beta) {
     final int depth = route.pathDepth();
-    return depth == 0 || route.pathNodes()[depth - 1].getMostSignificantBitIndex() < beta;
+    if (depth == 0) {
+      return true;
+    }
+    final HOTIndirectPage parent = route.pathNodes()[depth - 1];
+    if (parent.getMostSignificantBitIndex() < beta) {
+      return true;
+    }
+    return parent.getHeight() == 1 && parent.getNumChildren() < HOTIndirectPage.MAX_NODE_ENTRIES
+        && (depth == 1 || route.pathNodes()[depth - 2].getMostSignificantBitIndex() < beta);
   }
 
   /**
@@ -6339,6 +6353,9 @@ public abstract class AbstractHOTIndexWriter<K> {
         // publish the half past that sibling (I7/I12). The complete frontier re-encodes the block.
         return false;
       }
+      if (!keysInFrontHaveZeroAt(parent, childSlots[depth - 1], beta)) {
+        return false;
+      }
       if (parent.getNumChildren() < HOTIndirectPage.MAX_NODE_ENTRIES) {
         return true; // addEntry/merge fits; cascade terminates
       }
@@ -6355,6 +6372,44 @@ public abstract class AbstractHOTIndexWriter<K> {
       depth--;
     }
     return true; // reached the root
+  }
+
+  /**
+   * Whether no key in front of {@code node}'s child at {@code slot} can match the upper half of a
+   * split of that child at {@code beta}. The half drops the slot's one-bits below {@code beta}
+   * ({@link HOTIncrementalInsert#upperHalfPartial}), and with them what told it apart from the
+   * children in front which share the slot's bits above {@code beta}. A key there with a one at
+   * {@code beta} would be looked up in the half (I6). A leaf page can hold such a key, if its keys
+   * differ at a bit more significant than {@code beta}.
+   *
+   * <p>
+   * The children in front are neighbours in key order, so their first and their last key answer for
+   * all of them. A slot without a one-bit below {@code beta} is the first of its kind; no key is read
+   * for it.
+   * </p>
+   */
+  private boolean keysInFrontHaveZeroAt(final HOTIndirectPage node, final int slot, final int beta) {
+    final int[] bits = HOTIncrementalInsert.discriminativeBits(node);
+    final int found = Arrays.binarySearch(bits, beta);
+    final int columnsBelow = bits.length - (found >= 0
+        ? found + 1
+        : -found - 1);
+    final int slotPartial = node.getPartialKey(slot);
+    final int above = slotPartial >>> columnsBelow;
+    if (slotPartial == above << columnsBelow) {
+      return true;
+    }
+    int first = slot;
+    while (first > 0 && node.getPartialKey(first - 1) >>> columnsBelow == above) {
+      first--;
+    }
+    final HOTLeafPage firstLeaf = extremeLeafOfSubtree(node.getChildReference(first), 0);
+    if (firstLeaf == null) {
+      return false;
+    }
+    final byte[] firstKey = firstLeaf.getKey(0);
+    return !HOTBulkBuilder.bitAt(firstKey, beta)
+        && extremePartsFromKeyBelow(node.getChildReference(slot - 1), 1, firstKey, beta);
   }
 
   /**
