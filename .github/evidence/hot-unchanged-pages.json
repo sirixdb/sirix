@@ -4,7 +4,7 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.index.hot.hotunchangedpagecommittest",
       "kind": "fail-before",
-      "commit": "bf51f62bd99e3e70d3204e5c04a6a45773ad5548",
+      "commit": "ac07168001588e716cb965f0ddeb89e21e8393b1",
       "base": "cc942d754f6410d76b255261c07084428ec41ce6",
       "task": ":sirix-core:test",
       "filter": "io.sirix.index.hot.HOTUnchangedPageCommitTest",
@@ -20,7 +20,7 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.index.hot.hotunchangedpageedgecasetest",
       "kind": "fail-before",
-      "commit": "bf51f62bd99e3e70d3204e5c04a6a45773ad5548",
+      "commit": "ac07168001588e716cb965f0ddeb89e21e8393b1",
       "base": "cc942d754f6410d76b255261c07084428ec41ce6",
       "task": ":sirix-core:test",
       "filter": "io.sirix.index.hot.HOTUnchangedPageEdgeCaseTest",
@@ -36,7 +36,7 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.index.hot.hotunchangedpagepropertytest",
       "kind": "fail-before",
-      "commit": "bf51f62bd99e3e70d3204e5c04a6a45773ad5548",
+      "commit": "ac07168001588e716cb965f0ddeb89e21e8393b1",
       "base": "cc942d754f6410d76b255261c07084428ec41ce6",
       "task": ":sirix-core:test",
       "filter": "io.sirix.index.hot.HOTUnchangedPagePropertyTest",
@@ -52,7 +52,7 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.index.hot.hotstorednodesplicetest",
       "kind": "fail-before",
-      "commit": "bf51f62bd99e3e70d3204e5c04a6a45773ad5548",
+      "commit": "ac07168001588e716cb965f0ddeb89e21e8393b1",
       "base": "cc942d754f6410d76b255261c07084428ec41ce6",
       "task": ":sirix-core:test",
       "filter": "io.sirix.index.hot.HOTStoredNodeSpliceTest",
@@ -68,7 +68,7 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.index.hot.hottraversalresolutiontest",
       "kind": "fail-before",
-      "commit": "bf51f62bd99e3e70d3204e5c04a6a45773ad5548",
+      "commit": "ac07168001588e716cb965f0ddeb89e21e8393b1",
       "base": "cc942d754f6410d76b255261c07084428ec41ce6",
       "task": ":sirix-core:test",
       "filter": "io.sirix.index.hot.HOTTraversalResolutionTest",
@@ -84,7 +84,7 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.index.hot.page.hotfragmentmergeworktest",
       "kind": "fail-before",
-      "commit": "bf51f62bd99e3e70d3204e5c04a6a45773ad5548",
+      "commit": "ac07168001588e716cb965f0ddeb89e21e8393b1",
       "base": "cc942d754f6410d76b255261c07084428ec41ce6",
       "task": ":sirix-core:test",
       "filter": "io.sirix.index.hot.page.HOTFragmentMergeWorkTest",

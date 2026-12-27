@@ -35,6 +35,9 @@
   `cc942d754f6410d76b255261c07084428ec41ce6`, followed by `evidence_manifest.py check`.
   The earlier checks missed this because they exercised only the head's new fork and did not
   refresh the proofs after changing the build. No product logic or allocation bound changes.
+  Verification on `ac07168001588e716cb965f0ddeb89e21e8393b1`: the formatter check passed;
+  all six proofs were `proven`, with 508 passing head cases and 318 failing base cases.
+  The recorder wrote the results into `.github/evidence/hot-unchanged-pages.json`.
 - Lesson: compare paired allocation arms without unrelated compiler work, and associate existing
   behavior tests when public API names differ from their implementation class. See
   [Lessons](../LESSONS.md) and the fragment below.
