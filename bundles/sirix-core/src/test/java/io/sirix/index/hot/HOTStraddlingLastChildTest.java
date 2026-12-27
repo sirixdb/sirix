@@ -118,6 +118,19 @@ final class HOTStraddlingLastChildTest {
     }
   }
 
+  /** The parent is the root: no node above it has a say when the split bit becomes its first bit. */
+  @ParameterizedTest
+  @ValueSource(ints = {13, 32})
+  void theLeafOverflowsBelowTheRoot(final int children) {
+    try (HOTRawTrie trie = trie()) {
+      trie.install(nodeWithStraddlingLastChild(trie, children, 20_000, "4700", "590000", "590001"));
+      trie.put(key("590002"), value(20_000, 2));
+      trie.check();
+      trie.commit();
+      trie.reopen();
+    }
+  }
+
   /**
    * The parent has room, so the split bit could become its first bit. The node above branches on a
    * less significant one, bit 5 (04), and must not have the parent below it then. The two nodes have
