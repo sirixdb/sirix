@@ -1030,7 +1030,8 @@ If durability cannot be determined, including an I/O error during harden/fsync, 
    meets a channel which was already closed, as after an interrupt of the writer's thread, was not
    issued and is no failed barrier; an interrupt during a force is one, because the force may or
    may not have been carried out. A writer admitted after such a known failure MUST NOT inherit the
-   closed channel. An IN_MEMORY resource has no durability to lose: its
+   closed channel. This includes a channel closed by an interrupt during a size query or
+   truncation. Neither operation is a durability barrier. An IN_MEMORY resource has no durability to lose: its
    commit failures stay ordinary. A barrier that the close of a writer issues after its commit
    crossed the commit point belongs to no commit: that commit stays acknowledged (TXN-307), the
    failed barrier is still never issued again, and the next commit of that instance is the one

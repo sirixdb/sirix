@@ -9,6 +9,8 @@ import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -286,6 +288,29 @@ final class DurabilityFenceTest {
     final FileChannel next = mock(FileChannel.class);
     fence.guard(next, false).force(true);
     verify(next, times(1)).force(true);
+  }
+
+  /** TXN-705 clause 1. The next writer must be able to detect and replace either dead channel. */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void anInterruptedSizeOrTruncationRetiresTheChannelWithoutFailingABarrier(final boolean truncate)
+      throws IOException {
+    final DurabilityFence fence = DurabilityFence.of(directory);
+    final Path file = Files.writeString(directory.resolve("file"), "data");
+    try (final FileChannel guarded = fence.guard(FileChannel.open(file, StandardOpenOption.WRITE), false)) {
+      Thread.currentThread().interrupt();
+      try {
+        if (truncate) {
+          assertThrows(ClosedByInterruptException.class, () -> guarded.truncate(0));
+        } else {
+          assertThrows(ClosedByInterruptException.class, guarded::size);
+        }
+      } finally {
+        assertTrue(Thread.interrupted());
+      }
+      assertFalse(guarded.isOpen());
+      assertNull(fence.failedBarrier());
+    }
   }
 
   /** An interrupt during a buffered write closes the guard; it fails no barrier. */
