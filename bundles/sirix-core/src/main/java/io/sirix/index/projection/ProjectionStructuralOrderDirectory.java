@@ -781,7 +781,7 @@ final class ProjectionStructuralOrderDirectory {
         return null;
       }
       final int length = encoded.length - FORMAT_HEADER_BYTES;
-      if (length <= 0 || encoded[0] != FORMAT_VERSION || length > MAX_LOCAL_LABEL_BYTES) {
+      if (encoded.length == 0 || encoded[0] != FORMAT_VERSION || length > MAX_LOCAL_LABEL_BYTES) {
         throw new IllegalStateException("invalid projection structural-order encoding for node " + nodeKey);
       }
       if (decoded.length < encoded.length) {
@@ -962,10 +962,10 @@ final class ProjectionStructuralOrderDirectory {
      * A run in a division under {@code prefix} that no sibling uses yet, its members at most
      * {@code widestGap} apart.
      */
-    Spread fresh(final int[] prefix, final int shared, final long count, final int widestGap) {
+    void fresh(final int[] prefix, final int shared, final long count, final int widestGap) {
       final long room = Math.max(FOUR_BYTE_VALUES, Math.min(DIVISION_VALUES, 2L * (count + 1L)));
       final long span = Math.min(room, widestGap * (count + 1L));
-      return set(prefix, shared, Math.min(FRESH_START, room - span), span, count);
+      set(prefix, shared, Math.min(FRESH_START, room - span), span, count);
     }
 
     /** A run between two labels in order, of which one may be {@code null} for an open end. */

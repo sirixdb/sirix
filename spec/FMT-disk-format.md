@@ -1364,6 +1364,9 @@ record. FMT-404 applies: this requirement changes which labels are chosen and no
 
 1. **Order.** In every revision the rows of a projection MUST be in document order, no two rows MUST
    share a label, and the label stored with a row MUST be the one its record and containers have.
+   A moved node whose local label equals either new neighbour's MUST get a new label. The two
+   bounds used to mint a label MUST be in strictly increasing order when both are present.
+   Maintenance MUST refuse equal or reversed bounds before writing into that interval.
 2. **No limit on edits.** Maintenance MUST NOT fail, and MUST NOT publish another order, because of
    how many commits came before, how many records one commit or one transaction inserts, moves or
    deletes, or where among their siblings they are placed. This holds for records and for containers,

@@ -44,6 +44,7 @@ import java.util.stream.Collectors;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -454,15 +455,66 @@ final class ProjectionOrderLabelTest {
     assertTrue(read <= 104L * count + 8192L, detail);
   }
 
+  /** Local labels are unique within one parent. Moving between parents can land on either bound. */
+  @ParameterizedTest
+  @ValueSource(ints = {3, 35})
+  void movingBesideAnEqualLabelReplacesOnlyTheMovedLabel(final int old) throws ReflectiveOperationException {
+    final Siblings siblings = new Siblings(3);
+    final long left = siblings.insertAfter(Siblings.NONE);
+    final long moved = siblings.insertAfter(left);
+    final long right = siblings.insertAfter(moved);
+    siblings.seed(left, 1, 3);
+    siblings.seed(moved, 1, old);
+    siblings.seed(right, 1, 35);
+    siblings.directory.relabelDisplaced(moved, siblings::node, ProjectionStructuralOrderDirectory.RelabelSink.SEALED);
+    siblings.assertOrderedAndShort();
+    assertArrayEquals(new int[] {1, 3}, siblings.directory.localLabel(left).getDivisionValues());
+    assertArrayEquals(new int[] {1, 35}, siblings.directory.localLabel(right).getDivisionValues());
+  }
+
+  /** No insertion or move may publish a label in an empty or inverted interval. */
+  @ParameterizedTest
+  @ValueSource(ints = {35, 37})
+  void invalidBoundsRefuseBothInsertAndMoveBeforeWriting(final int lower) throws ReflectiveOperationException {
+    final Siblings siblings = new Siblings(3);
+    final long left = siblings.insertAfter(Siblings.NONE);
+    final long placed = siblings.insertAfter(left);
+    final long right = siblings.insertAfter(placed);
+    siblings.seed(left, 1, lower);
+    siblings.seed(right, 1, 35);
+    assertThrows(IllegalStateException.class, () -> siblings.label(placed));
+    assertNull(siblings.directory.localLabel(placed));
+    siblings.seed(placed, 1, 3);
+    assertThrows(IllegalStateException.class, () -> siblings.directory.relabelDisplaced(placed, siblings::node,
+        ProjectionStructuralOrderDirectory.RelabelSink.SEALED));
+    assertArrayEquals(new int[] {1, 3}, siblings.directory.localLabel(placed).getDivisionValues());
+  }
+
+  /** At exactly eight divisions a move is complete, even if an earlier placement queued this key. */
+  @Test
+  void movingToTheEighthDivisionNeedsNoShortening() throws ReflectiveOperationException {
+    final Siblings siblings = new Siblings(2);
+    final long left = siblings.insertAfter(Siblings.NONE);
+    final long moved = siblings.insertAfter(left);
+    siblings.seed(left, 1, 2, 2, 2, 2, 2, 2, 3);
+    siblings.seed(moved, 1, 2, 2, 2, 2, 2, 2, 3);
+    siblings.directory.relabelDisplaced(moved, siblings::node, ProjectionStructuralOrderDirectory.RelabelSink.SEALED);
+    final SirixDeweyID label = siblings.directory.localLabel(moved);
+    assertEquals(8, label.getNumberOfDivisions());
+    final Set<Long> relabelled = new HashSet<>();
+    siblings.shorten(moved, relabelled, new long[] {0, 0, 1, 1});
+    assertTrue(relabelled.isEmpty());
+    assertEquals(label, siblings.directory.localLabel(moved));
+    siblings.assertOrderedAndShort();
+  }
+
   /** The first append still fits in eight divisions. The next one must carry into a ninth. */
   @Test
   void anAppendRunIsShortenedEvenWhenItsFirstLabelStillFits() throws ReflectiveOperationException {
     final Siblings siblings = new Siblings(3);
     final long left = siblings.insertAfter(Siblings.NONE);
     // Seed the last label directly instead of appending millions of siblings to exhaust a division.
-    final Method put = siblings.directory.getClass().getDeclaredMethod("putLocalLabel", long.class, SirixDeweyID.class);
-    put.setAccessible(true);
-    put.invoke(siblings.directory, left, new SirixDeweyID(new int[] {1, 2, 2, 2, 2, 2, 2, Integer.MAX_VALUE - 18}));
+    siblings.seed(left, 1, 2, 2, 2, 2, 2, 2, Integer.MAX_VALUE - 18);
     final long first = siblings.insertAfter(left);
     siblings.insertAfter(first);
     final LongArrayList crowded = new LongArrayList();
@@ -535,6 +587,12 @@ final class ProjectionOrderLabelTest {
         key = right[(int) key];
       }
       return key;
+    }
+
+    private void seed(final long key, final int... divisions) throws ReflectiveOperationException {
+      final Method put = directory.getClass().getDeclaredMethod("putLocalLabel", long.class, SirixDeweyID.class);
+      put.setAccessible(true);
+      put.invoke(directory, key, new SirixDeweyID(divisions));
     }
 
     private void label(final long key) {

@@ -1854,3 +1854,14 @@ the byte loop below it compares these eight bytes instead. Both loops compare th
 and value for equality, so the result is the same for every value and every length, and no other length is
 affected. Nothing is allocated. The boundary input costs at most eight byte comparisons in place of one word
 comparison, a constant which does not grow with the value."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIndexChangeListener"
+method = "collectIdentitySubtree"
+descriptor = "(JLit/unimi/dsi/fastutil/longs/LongOpenHashSet;Lit/unimi/dsi/fastutil/longs/LongOpenHashSet;)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [52]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "8a47ea1ae946c7d700c3cd345c3c1329392ecaf2"
+justification = "Changing >= 0 to > 0 differs only for key 0. That key is the document root, which has no positive path class and no parent. resolveRecordKey cannot return it for the root or any child. Projection records are XML elements, JSON records or members below an array, all with positive keys. collectIdentityRecord otherwise returns a negative sentinel or throws. The same branch runs in both versions for every admissible input, so subtree visits, writes, results, errors and allocation are identical."

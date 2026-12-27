@@ -264,7 +264,7 @@ final class ProjectionStructuralOrderAllocationTest {
     oversized[16385] = 3;
     store.set(oversized);
     assertThrows(IllegalStateException.class, () -> directory.localLabel(0));
-    for (final byte[] invalid : new byte[][] {{1}, {2, 4}, {1, 4, 0}, {1, 0}}) {
+    for (final byte[] invalid : new byte[][] {{}, {1}, {2, 4}, {1, 4, 0}, {1, 0}}) {
       store.slot = invalid;
       assertThrows(IllegalStateException.class, () -> directory.localLabel(0));
     }
