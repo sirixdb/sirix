@@ -91,8 +91,8 @@ import java.util.concurrent.atomic.AtomicReferenceArray;
  * <b>SIMD Optimization (Reference: thesis section 4.3.3):</b>
  * </p>
  * <p>
- * One or two runs of mask bits use shifts. Only more fragmented masks need Long.compress(), which
- * may map to a PEXT instruction when the JVM enables the intrinsic.
+ * One or two runs of mask bits use shifts. Only more fragmented masks need {@code Long.compress()},
+ * which may map to a PEXT instruction when the JVM enables the intrinsic.
  * </p>
  * 
  * @author Johannes Lichtenberger
@@ -683,9 +683,9 @@ public final class HOTIndirectPage implements Page {
    * sparse-path subset check {@code (storedPartial & ~densePartialKey) == 0} (invariant I5).
    *
    * <p>
-   * For a {@code SINGLE_MASK} node it is {@code Long.compress(keyWord, bitMask)} (in bit order on the
-   * 8-byte big-endian window at {@code initialBytePos}); for {@code MULTI_MASK} it is the chunked
-   * gather + compress. Out-of-range key bytes are treated as {@code 0x00}.
+   * For a {@code SINGLE_MASK} node, selected bits of the 8-byte big-endian window at
+   * {@code initialBytePos} retain their order; {@code MULTI_MASK} gathers and extracts chunk words.
+   * Both use {@link #extract(long, long)}. Out-of-range key bytes are treated as {@code 0x00}.
    *
    * @param key the key to extract the discriminative bits from
    * @return the dense partial key (the disc bits of {@code key} packed into an int)
@@ -844,7 +844,7 @@ public final class HOTIndirectPage implements Page {
    * <li>Rearrange using pre-computed gatherShuffle (vpshufb) — gathered bytes now in lanes
    * 0..N-1</li>
    * <li>Assemble each 8-lane chunk into a big-endian long (lane extraction, no reinterpret) and apply
-   * Long.compress() (PEXT) with the extraction mask</li>
+   * the bounded bit extraction in {@link #extract(long, long)} with the extraction mask</li>
    * <li>Concatenate PEXT results by bit-shifting</li>
    * </ol>
    * </p>

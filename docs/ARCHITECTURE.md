@@ -2321,7 +2321,7 @@ Since SirixDB is append-only with CoW:
 ### Optimization Techniques
 
 1. **Page Prefetching** - Speculatively load child pages
-2. **SIMD Operations** - HOT uses `Long.compress()` → PEXT instruction
+2. **HOT Navigation** - [Bit extraction and subset search](HOT_INDEX_SPECIFICATION.md#26-partial-keys-and-routing)
 3. **Off-Heap Storage** - MemorySegment avoids GC pressure
 4. **Parallel Fragment Loading** - Reconstruct pages from fragments in parallel
 5. **Epoch-Based Eviction** - MVCC-aware cache management

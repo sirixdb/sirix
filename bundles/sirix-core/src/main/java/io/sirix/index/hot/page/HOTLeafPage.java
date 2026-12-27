@@ -222,7 +222,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   private static final LongAdder RAW_CANDIDATE_READS = new LongAdder();
   private static final LongAdder SEARCH_KEY_WORD_READS = new LongAdder();
 
-  /** Full words read from the search key by the general raw suffix comparator. */
+  /** Full words read from the search key by raw binary search, including its reused leading word. */
   static long searchKeyWordReads() {
     return SEARCH_KEY_WORD_READS.sum();
   }
@@ -656,7 +656,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
         commonPrefix, commonPrefixLen, false);
   }
 
-  /** Decoder-only compact image. Copies made for reconstruction/writing restore normal routing. */
+  /** Decoder-only compact image. Copies made for reconstruction/writing use binary search. */
   public HOTLeafPage(long recordPageKey, int revision, IndexType indexType, MemorySegment slotMemory,
       @Nullable Runnable releaser, char[] slotOffsets, int entryCount, int usedSlotMemorySize, byte[] commonPrefix,
       int commonPrefixLen, boolean binarySearchOnly) {
@@ -909,7 +909,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
    * </p>
    * <ol>
    * <li>Check that key starts with commonPrefix (short-circuit if not)</li>
-   * <li>For ≤32 entries with valid PEXT: SIMD equality search on partial keys → verify suffix</li>
+   * <li>With a valid decoded routing index: SIMD or scalar equality search → verify suffix</li>
    * <li>Otherwise: binary search comparing suffixes (shorter keys = faster comparison)</li>
    * </ol>
    *
