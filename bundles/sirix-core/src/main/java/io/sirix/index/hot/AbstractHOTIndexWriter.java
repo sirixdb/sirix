@@ -4233,7 +4233,13 @@ public abstract class AbstractHOTIndexWriter<K> {
           return true; // I11: child bits must be strictly less significant than the parent's
         }
       }
-      final HOTLeafPage firstLeaf = extremeLeafOfSubtree(childRef, 0);
+      // A child which is a leaf is resolved already, and is its own first and last leaf.
+      final HOTLeafPage childLeaf = childPage instanceof HOTLeafPage leaf && leaf.getEntryCount() > 0
+          ? leaf
+          : null;
+      final HOTLeafPage firstLeaf = childLeaf != null
+          ? childLeaf
+          : extremeLeafOfSubtree(childRef, 0);
       if (firstLeaf == null) {
         continue;
       }
@@ -4247,9 +4253,15 @@ public abstract class AbstractHOTIndexWriter<K> {
         // Only a PRECEDING sibling's extremes are ever compared, so the last child's rightmost
         // descent (O(height) page resolutions plus a key copy) would be pure waste on
         // a guard that runs at every combo/fold site and every level of the path probe.
-        previousFirstLength = firstLeaf.getKeyLength(0);
-        previousFirstKey = keyCopiedInto(previousFirstKey, firstLeaf, 0, previousFirstLength);
-        final HOTLeafPage lastLeaf = extremeLeafOfSubtree(childRef, 1);
+        final HOTLeafPage lastLeaf;
+        if (childLeaf != null) {
+          previousFirstLength = -1; // the keys of a leaf ascend, so I12 for its last key says more
+          lastLeaf = childLeaf;
+        } else {
+          previousFirstLength = firstLeaf.getKeyLength(0);
+          previousFirstKey = keyCopiedInto(previousFirstKey, firstLeaf, 0, previousFirstLength);
+          lastLeaf = extremeLeafOfSubtree(childRef, 1);
+        }
         if (lastLeaf != null) {
           final int last = lastLeaf.getEntryCount() - 1;
           previousLastLength = lastLeaf.getKeyLength(last);
