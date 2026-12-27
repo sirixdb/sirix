@@ -321,7 +321,7 @@ public final class BasicXmlDBStore implements XmlDBStore {
 
     XmlResourceOptions resourceOptions() {
       return new XmlResourceOptions(storageType, buildPathSummary, buildPathStatistics, storeDeweyIds, hashType,
-          descendantCounts, versioningType, storeNodeHistory, numberOfNodesBeforeAutoCommit);
+          descendantCounts, versioningType, storeNodeHistory, numberOfNodesBeforeAutoCommit, null);
     }
   }
 

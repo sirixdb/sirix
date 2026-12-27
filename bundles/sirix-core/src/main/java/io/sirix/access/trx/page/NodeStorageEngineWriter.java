@@ -1258,7 +1258,8 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       case VALIDTIME -> newRevisionRootPage.getValidTimeIndexPageReference();
       case TEMPORAL_AGGREGATE -> newRevisionRootPage.getTemporalAggregateIndexPageReference();
       case CHANGE_LOG -> newRevisionRootPage.getChangeLogIndexPageReference();
-      default -> throw new IllegalArgumentException("Not a secondary HOT index type: " + indexType);
+      case VECTOR -> newRevisionRootPage.getVectorPageReference();
+      default -> throw new IllegalArgumentException("Not a secondary index type: " + indexType);
     };
   }
 
@@ -1271,7 +1272,8 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       case VALIDTIME -> storageEngineReader.getValidTimeIndexPage(newRevisionRootPage);
       case TEMPORAL_AGGREGATE -> storageEngineReader.getTemporalAggregateIndexPage(newRevisionRootPage);
       case CHANGE_LOG -> storageEngineReader.getChangeLogIndexPage(newRevisionRootPage);
-      default -> throw new IllegalArgumentException("Not a secondary HOT index type: " + indexType);
+      case VECTOR -> storageEngineReader.getVectorPage(newRevisionRootPage);
+      default -> throw new IllegalArgumentException("Not a secondary index type: " + indexType);
     };
   }
 
@@ -1284,7 +1286,8 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       case VALIDTIME -> new ValidTimeIndexPage((ValidTimeIndexPage) historicalPage);
       case TEMPORAL_AGGREGATE -> new TemporalAggregateIndexPage((TemporalAggregateIndexPage) historicalPage);
       case CHANGE_LOG -> new ChangeLogIndexPage((ChangeLogIndexPage) historicalPage);
-      default -> throw new IllegalArgumentException("Not a secondary HOT index type: " + indexType);
+      case VECTOR -> new VectorPage((VectorPage) historicalPage);
+      default -> throw new IllegalArgumentException("Not a secondary index type: " + indexType);
     };
   }
 
@@ -1297,6 +1300,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       case VALIDTIME -> page instanceof ValidTimeIndexPage;
       case TEMPORAL_AGGREGATE -> page instanceof TemporalAggregateIndexPage;
       case CHANGE_LOG -> page instanceof ChangeLogIndexPage;
+      case VECTOR -> page instanceof VectorPage;
       default -> false;
     };
     if (!matches) {
@@ -1579,7 +1583,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
         yield namePage.incrementAndGetMaxNodeKey(index);
       }
       case VECTOR -> {
-        final VectorPage vectorPage = storageEngineReader.getVectorPage(newRevisionRootPage);
+        final VectorPage vectorPage = prepareSecondaryIndexPage(IndexType.VECTOR);
         yield vectorPage.incrementAndGetMaxNodeKey(index);
       }
       default -> throw new IllegalStateException();
@@ -2004,6 +2008,14 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     return revisionRoot == newRevisionRootPage
         ? prepareSecondaryIndexPage(IndexType.CAS)
         : storageEngineReader.getCASPage(revisionRoot);
+  }
+
+  @Override
+  public VectorPage getVectorPage(final RevisionRootPage revisionRoot) {
+    requireNonNull(revisionRoot);
+    return revisionRoot == newRevisionRootPage
+        ? prepareSecondaryIndexPage(IndexType.VECTOR)
+        : storageEngineReader.getVectorPage(revisionRoot);
   }
 
   @Override
@@ -5892,6 +5904,10 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     }
 
     final Function<IndexLogKey, PageContainer> fetchPageContainer = _ -> {
+      if (indexType == IndexType.VECTOR) {
+        // The trie below hangs new references into this page, so it has to be the copy this commit writes.
+        prepareSecondaryIndexPage(IndexType.VECTOR);
+      }
       final PageReference pageReference =
           storageEngineReader.getPageReference(newRevisionRootPage, indexType, indexNumber);
 

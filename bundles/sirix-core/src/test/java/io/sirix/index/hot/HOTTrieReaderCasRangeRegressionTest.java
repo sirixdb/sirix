@@ -68,6 +68,35 @@ final class HOTTrieReaderCasRangeRegressionTest {
   File temporaryDirectory;
 
   @Test
+  void rangeCanStartInsideThePreviousLeaf() throws Exception {
+    final StringBuilder json = new StringBuilder("[{\"title\":\"a\"},{\"title\":\"v\"}");
+    for (int i = 0; i < 513; i++) {
+      json.append(",{\"title\":\"").append((char) ('P' + i % 11)).append(i).append("\"}");
+    }
+    json.append(",{\"title\":\"x\"}]");
+    final var databasePath = temporaryDirectory.toPath().resolve("cas-range-db");
+    Databases.createJsonDatabase(new DatabaseConfiguration(databasePath));
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(databasePath)) {
+      database.createResource(ResourceConfiguration.newBuilder(RESOURCE).build());
+      final IndexDef casDef;
+      try (JsonResourceSession session = database.beginResourceSession(RESOURCE);
+          JsonNodeTrx wtx = session.beginNodeTrx()) {
+        casDef = IndexDefs.createCASIdxDef(false, Type.STR, Collections.singleton(parse(PATH, PathParser.Type.JSON)), 0,
+            IndexDef.DbType.JSON);
+        session.getWtxIndexController(wtx.getRevisionNumber()).createIndexes(Set.of(casDef), wtx);
+        new JsonShredder.Builder(wtx, JsonShredder.createStringReader(json.toString()),
+            InsertPosition.AS_FIRST_CHILD).build().call();
+        wtx.commit();
+      }
+
+      try (JsonResourceSession session = database.beginResourceSession(RESOURCE);
+          JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx()) {
+        assertEquals(List.of("v"), titlesFrom(session, rtx, casDef, "h", true, "w"));
+      }
+    }
+  }
+
+  @Test
   @Timeout(value = 300, unit = TimeUnit.SECONDS)
   void rangesWithAnAbsentLowerBoundReturnEveryTitleInRange() throws Exception {
     final List<String> titles = new ArrayList<>(TITLES);

@@ -34,6 +34,7 @@ import io.sirix.index.hot.SparsePartialKeys;
 import io.sirix.node.BytesOut;
 import io.sirix.page.interfaces.Page;
 import io.sirix.settings.Constants;
+import io.sirix.utils.NativeVectors;
 import jdk.incubator.vector.ByteVector;
 import jdk.incubator.vector.VectorShuffle;
 import jdk.incubator.vector.VectorSpecies;
@@ -322,11 +323,12 @@ public final class HOTIndirectPage implements Page {
    * constructor returns and shared by every copy-on-write copy of an unchanged layout. Final fields:
    * complete routing state exists before a page reference can expose the page, and it never changes,
    * so a lookup reads no flag and no separate holder. {@code gatherShuffle} is null on the scalar
-   * path (no extraction bytes, or a span wider than the vector).
+   * path (no extraction bytes, a span wider than the vector, or a processor whose vectors are
+   * narrower, where the shuffle would run in allocating Java code, CONV-310).
    */
   private final @Nullable VectorShuffle<Byte> gatherShuffle;
   private final int gatherLoadOffset; // min extraction position (start of load window)
-  private final boolean gatherFitsInVector; // true if span ≤ 32 bytes
+  private final boolean gatherFitsInVector; // true if span ≤ 32 bytes and such a vector is native
 
   /** Work counter: shuffles built; a copy of an unchanged layout builds none. */
   private static final LongAdder GATHER_CONSTRUCTIONS = new LongAdder();
@@ -548,8 +550,8 @@ public final class HOTIndirectPage implements Page {
         maxPos = pos;
     }
     final int vectorLen = BYTE_SPECIES.length();
-    if (maxPos - minPos + 1 > vectorLen) {
-      // Span exceeds vector width (>32 bytes for AVX2) — use scalar fallback
+    if (!NativeVectors.WIDTH_256 || maxPos - minPos + 1 > vectorLen) {
+      // No such vector, or the span exceeds it (>32 bytes for AVX2) — use the scalar gather
       gatherShuffle = null;
       gatherLoadOffset = 0;
       gatherFitsInVector = false;
@@ -772,9 +774,10 @@ public final class HOTIndirectPage implements Page {
    * Compute partial key using MultiMask layout.
    *
    * <p>
-   * Dispatches to SIMD path (vpshufb gather) when extraction positions span ≤32 key bytes, otherwise
-   * falls back to scalar. The SIMD path uses {@code ByteVector.rearrange()} which compiles to vpshufb
-   * on x86 AVX2 — a single-cycle byte shuffle instruction.
+   * Dispatches to SIMD path (vpshufb gather) when extraction positions span ≤32 key bytes and the
+   * processor has 256-bit vectors, otherwise falls back to scalar. The SIMD path uses
+   * {@code ByteVector.rearrange()} which compiles to vpshufb on x86 AVX2 — a single-cycle byte
+   * shuffle instruction.
    * </p>
    *
    * <p>
@@ -971,7 +974,7 @@ public final class HOTIndirectPage implements Page {
     // UNCONDITIONAL volatile store, deliberately not guarded by a `!= null` pre-check. The guard
     // would be a check-then-act on a field a concurrent reader publishes: a reader inside
     // cacheChildFirstKey can observe null, this writer can then observe null and skip the clear,
-    // and the reader's subsequent store installs a memo holding the PRE-rewrite first key that
+    // and the reader's subsequent store installs a memo holding the PRE-rewrite extremum that
     // nothing will ever invalidate — after which a lower-bound sibling probe can use stale range
     // metadata and skip a subtree that holds in-range keys. The store also supplies the release edge
     // that publishes
@@ -980,14 +983,15 @@ public final class HOTIndirectPage implements Page {
   }
 
   /**
-   * Lazily memoized subtree first-key per child, for lower-bound sibling probes in read-only
-   * sessions. PURELY an in-memory memo of derivable data — never serialized, never consulted by
-   * writers (a write transaction can re-point a child {@link PageReference}'s page without touching
-   * this node, which no parent-local invalidation can observe; the trie reader therefore only
-   * reads/fills this when its storage engine is a read-only snapshot, where everything below a
-   * committed reference is immutable — swizzling and eviction reload the same revision's content).
-   * {@code volatile} + {@link AtomicReferenceArray} so concurrent readers sharing this committed page
-   * object publish cached keys safely; racing initializers are idempotent. The in-place mutators
+   * Lazily memoized subtree extrema for bound probes. The first numChildren slots store minima, the
+   * remaining numChildren slots store maxima. The keys are immutable in read-only sessions. PURELY an
+   * in-memory memo of derivable data — never serialized, never consulted by writers (a write
+   * transaction can re-point a child {@link PageReference}'s page without touching this node, which
+   * no parent-local invalidation can observe; the trie reader therefore only reads/fills this when
+   * its storage engine is a read-only snapshot, where everything below a committed reference is
+   * immutable — swizzling and eviction reload the same revision's content). {@code volatile} +
+   * {@link AtomicReferenceArray} so concurrent readers sharing this committed page object publish
+   * cached keys safely; racing initializers are idempotent. The in-place mutators
    * ({@link #setChildReference}, {@link #sortChildrenByFirstKey}) clear it defensively.
    */
   private volatile @Nullable AtomicReferenceArray<byte[]> childFirstKeyCache;
@@ -1008,12 +1012,29 @@ public final class HOTIndirectPage implements Page {
    * {@link #childFirstKeyCache}.
    */
   public void cacheChildFirstKey(final int index, final byte[] firstKey) {
+    cacheChildKey(index, firstKey);
+  }
+
+  /** Validated maximum of a read-only subtree, if a floor descent has seen its right edge. */
+  public byte @Nullable [] cachedChildLastKey(final int index) {
+    final AtomicReferenceArray<byte[]> cache = childFirstKeyCache;
+    return cache == null
+        ? null
+        : cache.get(numChildren + index);
+  }
+
+  /** The maximum shares the minimum's lifetime, publication rules and invalidation. */
+  public void cacheChildLastKey(final int index, final byte[] lastKey) {
+    cacheChildKey(numChildren + index, lastKey);
+  }
+
+  private void cacheChildKey(final int slot, final byte[] key) {
     AtomicReferenceArray<byte[]> cache = childFirstKeyCache;
     if (cache == null) {
-      cache = new AtomicReferenceArray<>(MAX_NODE_ENTRIES);
+      cache = new AtomicReferenceArray<>(2 * numChildren);
       childFirstKeyCache = cache;
     }
-    cache.set(index, firstKey);
+    cache.set(slot, key);
   }
 
   /**
@@ -1026,7 +1047,7 @@ public final class HOTIndirectPage implements Page {
   public void sortChildrenByFirstKey(final byte[][] firstKeys) {
     if (partialKeys == null || numChildren < 2)
       return;
-    childFirstKeyCache = null; // slot order changes — drop memoized first keys
+    childFirstKeyCache = null; // slot order changes — drop memoized extrema
     for (int i = 1; i < numChildren; i++) {
       final byte[] keyI = firstKeys[i];
       final int partI = partialKeys[i];
@@ -1692,7 +1713,7 @@ public final class HOTIndirectPage implements Page {
     }
     if (childReferences[offset] == null) {
       childReferences[offset] = new PageReference();
-      childFirstKeyCache = null; // a slot gained a subtree — drop memoized first keys
+      childFirstKeyCache = null; // a slot gained a subtree — drop memoized extrema
     }
     return childReferences[offset];
   }
@@ -1706,7 +1727,7 @@ public final class HOTIndirectPage implements Page {
     // UNCONDITIONAL volatile store, deliberately not guarded by a `!= null` pre-check. The guard
     // would be a check-then-act on a field a concurrent reader publishes: a reader inside
     // cacheChildFirstKey can observe null, this writer can then observe null and skip the clear,
-    // and the reader's subsequent store installs a memo holding the PRE-rewrite first key that
+    // and the reader's subsequent store installs a memo holding the PRE-rewrite extremum that
     // nothing will ever invalidate — after which a lower-bound sibling probe can use stale range
     // metadata and skip a subtree that holds in-range keys. The store also supplies the release edge
     // that publishes
