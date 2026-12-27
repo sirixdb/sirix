@@ -1844,7 +1844,8 @@ a cheap decline to the complete frontier, which places `K` correctly either way.
 
 Cases, in order:
 
-1. β ∈ D(d*), d* not full: new leaf {K}, `addChildAtCombination(d*, subtreePrefix | βbit)`; on a
+1. β ∈ D(d*), d* not full: new leaf {K}, `addChildAtCombination(d*, subtreePrefix | βbit)`. Whether the
+   partial is taken is read from the partials of d* before anything is made for `K`; on a
    partial-key collision try, in order, `subInsertAt` into the affected child if it keeps I8, the
    spine's order at the child's depth and the trie condition (a decline of the last goes straight to case 9;
    `#tryBranchIncremental` ("C2 -- comboPartial coincides")), a leaf-pair splice, an opposite-frontier wrap;
@@ -1925,7 +1926,9 @@ Cases, in order:
    (`hot/HOTIncrementalInsert.java`) clears those bits: each child loses the 1s it shares with the
    first retained child above the bit at which the two part. The first partial becomes zero (I4),
    and order and routes stay, since every key below a cleared bit carries it. Left standing, the bits
-   made every candidate malformed at every level, and the splice ended in its refusal above.
+   made every candidate malformed at every level, and the splice ended in its refusal above. This does
+   not need large values: 519 path keys with one posting each reach it (`HOTSmallValueInsertTest`), and
+   so did 69 of 100,000 random sequences of about 700 puts and deletes.
 
    Each level of that boundary split compresses the two slices of the node's children around the
    replaced child, and a compressed slice keeps only the columns which vary across the partials it

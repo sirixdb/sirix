@@ -16,6 +16,12 @@
   debugger to sequences from which no put can be left out: 12 to 19 puts for fault 1, 15 and 12 for
   fault 2, 5 for fault 3, 2 for fault 4. Fault 5 needs two large values and 37 of one byte, fault 6 needs
   48 operations. `HOTLargeValueInsertTest` contains them.
+- Fault 2 does not need large values. On 27 December the scheduled run of main failed with it in
+  `HOTVersionedBoundPropertyTest` (seed -1997636), for path keys with one posting each. Each repair was
+  switched off alone: only without `dropCutAwayBranches` does the sequence fail. It shrinks to 519 puts,
+  513 keys near each other and six far from them (`HOTSmallValueInsertTest`). Of 100,000 sequences of
+  that shape, about 700 puts and deletes each, 69 failed before the change with path keys and none with
+  name, CAS or valid-time keys. With it none of the 400,000 failed, and each trie was valid and complete.
 - Root cause: the published algorithm keeps one key in a leaf, and Sirix a page of up to 512. Six places
   relied on something that holds for one key only.
   1. *The split bit of a leaf is less significant than the bit of its parent.* For one key it is, since
@@ -59,13 +65,14 @@
   existed, but no test put a leaf half of two pages below two levels of nodes. Fault 5 needs a full node of
   32 children beside leaves with keys on both sides of a bit, which neither kind of test had.
 - Regression test: `HOTLargeValueInsertTest`, `HOTStraddlingLastChildTest`, `HOTUpperHalfTest`,
-  `HOTNodeCutPropertyTest` and `HOTLargeValuePropertyTest`. Before the fix 52 of the 64 cases
-  fail, both properties among them; with it all pass:
+  `HOTNodeCutPropertyTest`, `HOTLargeValuePropertyTest` and `HOTSmallValueInsertTest`. Before the fix 56
+  of the 68 cases fail, both properties among them; with it all pass:
 
   ```sh
   ./gradlew :sirix-core:test --tests 'io.sirix.index.hot.HOTLargeValue*Test' \
     --tests 'io.sirix.index.hot.HOTStraddlingLastChildTest' \
-    --tests 'io.sirix.index.hot.HOTUpperHalfTest' --tests 'io.sirix.index.hot.HOTNodeCutPropertyTest'
+    --tests 'io.sirix.index.hot.HOTUpperHalfTest' --tests 'io.sirix.index.hot.HOTNodeCutPropertyTest' \
+    --tests 'io.sirix.index.hot.HOTSmallValueInsertTest'
   ```
 
 - The first repair was not complete, three times. It passed 3.7 million puts of a search with long tries and
@@ -81,6 +88,11 @@
   memory of its exact size, so the answer was no, and the key got a leaf of its own where the old writer
   had put it into the leaf. The trie was valid, but two leaves larger. A test of the specified behaviour,
   the number of leaves, showed it; it was written because a mutant of that line survived.
+- A look at what the changed paths allocate found more than the change had added. For a key whose place
+  in a node was taken, the writer made a leaf page and learned from an exception that it had no use for
+  it; every sub-insert made a new route of three arrays; and the check of a node before and after
+  publication copied two keys of each child. Such a put took 8,015 bytes and takes 760
+  (`HOTSubInsertAllocationTest`).
 - Search after the fix, against a sorted map, with every invariant checked after each operation: 24,016,770
   puts, 964,290 deletes and 37,387 commits in 348,758 tries, no failure (seeds from 51,000,000,000 and
   52,000,000,000). It covers all seven index kinds, all versioning types, values of 0 to 65,532 bytes and

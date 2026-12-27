@@ -1629,6 +1629,25 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   }
 
   /**
+   * Copy the full key of the entry to the front of {@code target}, for a caller which compares many
+   * keys and keeps a buffer for them.
+   *
+   * @param index the entry index (checked)
+   * @param target at least {@link #getKeyLength(int)} bytes
+   */
+  public void copyKey(final int index, final byte[] target) {
+    final int keyLength = getKeyLength(index);
+    Objects.checkFromIndexSize(0, keyLength, target.length);
+    System.arraycopy(commonPrefix, 0, target, 0, commonPrefixLen);
+    if (packedBody != null) {
+      packedBody.copyKeyTail(index, MemorySegment.ofArray(target), commonPrefixLen);
+      return;
+    }
+    MemorySegment.copy(slotMemory, ValueLayout.JAVA_BYTE, slotOffsets[index] + 2L, target, commonPrefixLen,
+        keyLength - commonPrefixLen);
+  }
+
+  /**
    * Zero-alloc lexicographic comparison of the key at {@code index} against {@code bound} (treated as
    * an unsigned byte sequence). Returns the usual tri-value: {@code <0} if key&lt;bound, {@code 0} if
    * equal, {@code >0} if key&gt;bound. Avoids the {@code byte[]} allocation that {@link #getKey} and

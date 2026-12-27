@@ -235,12 +235,19 @@ public abstract class AbstractHOTIndexWriter<K> {
 
   // ===== Pre-allocated path-tracking state — ZERO allocation per mutation on the hot path =====
   // The writer is transaction-confined. descendToLeaf() overwrites these arrays and resets the
-  // one navigation carrier below; structural recursive sub-inserts deliberately use independent
-  // local routes so they cannot clobber the outer dispatch's spine.
+  // one navigation carrier below; a structural sub-insert uses the route one level further down
+  // (subInsertAt), so it cannot clobber the outer dispatch's spine.
   private final HOTIndirectPage[] _pathNodes = new HOTIndirectPage[MAX_PATH_DEPTH];
   private final PageReference[] _pathRefs = new PageReference[MAX_PATH_DEPTH];
   private final int[] _pathChildIndices = new int[MAX_PATH_DEPTH];
   private final LeafNavigationResult navigationScratch = new LeafNavigationResult();
+
+  /** The extremes of the child before the one {@link #nodeStructurallyMalformed} looks at. */
+  private byte[] previousFirstKey = new byte[64];
+  private byte[] previousLastKey = new byte[64];
+
+  /** The route of the innermost insert which is under way: the put's own, or a sub-insert's. */
+  private LeafNavigationResult innermostRoute = navigationScratch;
 
   /** Writer-confined result carrier reused by the new-key descent analysis. */
   private final HOTIncrementalInsert.DescentScratch descentScratch = new HOTIncrementalInsert.DescentScratch();
@@ -368,8 +375,21 @@ public abstract class AbstractHOTIndexWriter<K> {
     /** Whether the transaction log owns the leaf; it then owns every node above it as well. */
     private boolean leafLogged;
 
+    /** The route of a sub-insert which starts below this one, made when the first one needs it. */
+    private @Nullable LeafNavigationResult below;
+
     /** Private constructor for the writer-owned reusable carrier. */
     private LeafNavigationResult() {}
+
+    private LeafNavigationResult routeBelow() {
+      if (below == null) {
+        below = new LeafNavigationResult();
+        below.pathNodes = new HOTIndirectPage[MAX_PATH_DEPTH];
+        below.pathRefs = new PageReference[MAX_PATH_DEPTH];
+        below.pathChildIndices = new int[MAX_PATH_DEPTH];
+      }
+      return below;
+    }
 
     /**
      * A route whose pages the transaction log owns, in buffers which outlive another descent.
@@ -3217,8 +3237,9 @@ public abstract class AbstractHOTIndexWriter<K> {
    * normalization contract: {@code docs/HOT_INDEX_SPECIFICATION.md} §2.6).
    *
    * <p>
-   * Uses local descent arrays (not the shared {@code _pathNodes} field) so it is safe under recursive
-   * invocation (a sub-insert that itself triggers another C2). Bounded by tree depth
+   * Every nesting level has a route of its own (not the shared {@code _pathNodes} field), so it is safe
+   * under recursive invocation (a sub-insert that itself triggers another C2). The writer keeps the
+   * routes, and a sub-insert allocates none after the first of its level. Bounded by tree depth
    * ({@code MAX_PATH_DEPTH}). The overload receiving the outer route propagates height changes to its
    * ancestors. This local-only entry is for a split half whose caller recompresses and publishes the
    * outer path.
@@ -3244,28 +3265,31 @@ public abstract class AbstractHOTIndexWriter<K> {
         ? keyBuf
         : Arrays.copyOf(keyBuf, keyLen);
 
-    // Local descent arrays -- subInsertAt is recursion-safe (the shared _pathNodes are reserved
-    // for the outer descent).
     final Page subtreeRoot = resolveHOTPageForTraversal(subtreeRef);
     final int originalHeight = subtreeRoot instanceof HOTIndirectPage indirect
         ? indirect.getHeight()
         : 0;
-    final LeafNavigationResult subNav = new LeafNavigationResult();
-    subNav.begin(subtreeRef, new HOTIndirectPage[MAX_PATH_DEPTH], new PageReference[MAX_PATH_DEPTH],
-        new int[MAX_PATH_DEPTH]);
-    if (!walkToLeaf(subNav, keySlice, keySlice.length, true, false)) {
-      return false; // defensive: the descent failed or ended at no leaf
-    }
-    if (outer != null) {
-      // K is absent from the subtree, so the pages above it are about to get a changed child.
-      logRoute(outer, outerDepth);
-    }
+    final LeafNavigationResult enclosing = innermostRoute;
+    final LeafNavigationResult subNav = enclosing.routeBelow();
+    innermostRoute = subNav;
+    try {
+      subNav.begin(subtreeRef, subNav.pathNodes, subNav.pathRefs, subNav.pathChildIndices);
+      if (!walkToLeaf(subNav, keySlice, keySlice.length, true, false)) {
+        return false; // defensive: the descent failed or ended at no leaf
+      }
+      if (outer != null) {
+        // K is absent from the subtree, so the pages above it are about to get a changed child.
+        logRoute(outer, outerDepth);
+      }
 
-    dispatchInsert(subNav, keyBuf, keyLen, valueBuf, valueLen, false);
-    if (outer != null && structuralValidationScope != null) {
-      refreshOuterHeight(outer, outerDepth, subtreeRef, originalHeight);
+      dispatchInsert(subNav, keyBuf, keyLen, valueBuf, valueLen, false);
+      if (outer != null && structuralValidationScope != null) {
+        refreshOuterHeight(outer, outerDepth, subtreeRef, originalHeight);
+      }
+      return true;
+    } finally {
+      innermostRoute = enclosing;
     }
-    return true;
   }
 
   /**
@@ -4191,8 +4215,8 @@ public abstract class AbstractHOTIndexWriter<K> {
         return true; // I4: smallest stored partial must be 0
       }
     }
-    byte[] previousFirstKey = null;
-    byte[] previousLastKey = null;
+    int previousFirstLength = -1;
+    int previousLastLength = -1;
     final int parentMostSignificantBit = candidate.getMostSignificantBitIndex();
     for (int i = 0; i < n; i++) {
       final PageReference childRef = candidate.getChildReference(i);
@@ -4209,28 +4233,40 @@ public abstract class AbstractHOTIndexWriter<K> {
           return true; // I11: child bits must be strictly less significant than the parent's
         }
       }
-      final byte[] firstKey = firstKeyOfSubtree(childRef);
-      if (firstKey == null) {
+      final HOTLeafPage firstLeaf = extremeLeafOfSubtree(childRef, 0);
+      if (firstLeaf == null) {
         continue;
       }
-      if (previousFirstKey != null && Arrays.compareUnsigned(previousFirstKey, firstKey) >= 0) {
+      if (previousFirstLength >= 0 && firstLeaf.compareKeyWithBound(0, previousFirstKey, previousFirstLength) <= 0) {
         return true; // I8: children not ordered by first-key
       }
-      if (previousLastKey != null && Arrays.compareUnsigned(previousLastKey, firstKey) >= 0) {
+      if (previousLastLength >= 0 && firstLeaf.compareKeyWithBound(0, previousLastKey, previousLastLength) <= 0) {
         return true; // I12: the preceding sibling's range reaches into this child's
       }
-      previousFirstKey = firstKey;
       if (i < n - 1) {
-        // Only a PRECEDING sibling's maximum is ever compared, so the last child's rightmost
-        // descent (O(height) page resolutions plus a key materialization) would be pure waste on
+        // Only a PRECEDING sibling's extremes are ever compared, so the last child's rightmost
+        // descent (O(height) page resolutions plus a key copy) would be pure waste on
         // a guard that runs at every combo/fold site and every level of the path probe.
-        final byte[] lastKey = lastKeyOfSubtree(childRef);
-        if (lastKey != null) {
-          previousLastKey = lastKey;
+        previousFirstLength = firstLeaf.getKeyLength(0);
+        previousFirstKey = keyCopiedInto(previousFirstKey, firstLeaf, 0, previousFirstLength);
+        final HOTLeafPage lastLeaf = extremeLeafOfSubtree(childRef, 1);
+        if (lastLeaf != null) {
+          final int last = lastLeaf.getEntryCount() - 1;
+          previousLastLength = lastLeaf.getKeyLength(last);
+          previousLastKey = keyCopiedInto(previousLastKey, lastLeaf, last, previousLastLength);
         }
       }
     }
     return false;
+  }
+
+  /** {@code buffer} with the key of the entry in front, or a larger one if the key does not fit. */
+  private static byte[] keyCopiedInto(final byte[] buffer, final HOTLeafPage leaf, final int index, final int length) {
+    final byte[] target = length <= buffer.length
+        ? buffer
+        : new byte[length];
+    leaf.copyKey(index, target);
+    return target;
   }
 
   /**
@@ -4416,18 +4452,19 @@ public abstract class AbstractHOTIndexWriter<K> {
     final PageReference placement = placementDepth < navResult.pathDepth()
         ? navResult.pathRefs()[placementDepth]
         : navResult.leafRef();
-    final byte[] first = firstKeyOfSubtree(placement);
-    final byte[] last = lastKeyOfSubtree(placement);
-    if (first == null || last == null) {
+    final int first = compareSubtreeExtreme(placement, 0, keySlice, keySlice.length);
+    if (first == NO_EXTREME) {
       return false; // defensive: an unresolvable subtree cannot be proved safe
     }
-    if (Arrays.compareUnsigned(keySlice, first) < 0) {
+    if (first > 0) {
       return extremeKeepsSpineOrder(navResult, placementDepth - 1, 0, keySlice, keySlice.length);
     }
-    if (Arrays.compareUnsigned(keySlice, last) > 0) {
-      return extremeKeepsSpineOrder(navResult, placementDepth - 1, 1, keySlice, keySlice.length);
+    final int last = compareSubtreeExtreme(placement, 1, keySlice, keySlice.length);
+    if (last == NO_EXTREME) {
+      return false;
     }
-    return true; // K lies inside the subtree's range: no extreme on the spine changes
+    // Inside the subtree's range K changes no extreme on the spine.
+    return last >= 0 || extremeKeepsSpineOrder(navResult, placementDepth - 1, 1, keySlice, keySlice.length);
   }
 
   /**
@@ -4581,11 +4618,12 @@ public abstract class AbstractHOTIndexWriter<K> {
     final int[] childSlots = navResult.pathChildIndices();
     final HOTIndirectPage dStar = pathNodes[insertDepth];
 
-    final byte[] affectedFirstKey = firstKeyOfSubtree(dStar.getChildReference(affectedIdx));
-    if (affectedFirstKey == null) {
+    final int affectedFirst =
+        compareSubtreeExtreme(dStar.getChildReference(affectedIdx), 0, keySlice, keySlice.length);
+    if (affectedFirst == NO_EXTREME) {
       return false; // defensive: unresolvable subtree
     }
-    if (Arrays.compareUnsigned(keySlice, affectedFirstKey) >= 0) {
+    if (affectedFirst <= 0) {
       return true; // K >= affected.firstKey: no firstKey change.
     }
 
@@ -4612,20 +4650,15 @@ public abstract class AbstractHOTIndexWriter<K> {
    * subtree's first key.
    */
   private boolean isRangeStartSafeAtSlot(HOTIndirectPage node, int slot, byte[] keySlice) {
-    final int n = node.getNumChildren();
     if (slot > 0) {
-      final byte[] previousLastKey = lastKeyOfSubtree(node.getChildReference(slot - 1));
-      if (previousLastKey == null || Arrays.compareUnsigned(previousLastKey, keySlice) >= 0) {
+      final int previousLast = compareSubtreeExtreme(node.getChildReference(slot - 1), 1, keySlice, keySlice.length);
+      if (previousLast == NO_EXTREME || previousLast >= 0) {
         return false;
       }
     }
-    if (slot + 1 < n) {
-      final byte[] nextFirstKey = firstKeyOfSubtree(node.getChildReference(slot + 1));
-      if (nextFirstKey == null || Arrays.compareUnsigned(keySlice, nextFirstKey) >= 0) {
-        return false;
-      }
-    }
-    return true;
+    // NO_EXTREME is negative: a following subtree without a key declines too.
+    return slot + 1 >= node.getNumChildren()
+        || compareSubtreeExtreme(node.getChildReference(slot + 1), 0, keySlice, keySlice.length) > 0;
   }
 
   /**
@@ -5671,28 +5704,15 @@ public abstract class AbstractHOTIndexWriter<K> {
         final int comboPartial = info.subtreePrefix() | (betaValue == 1
             ? 1 << (nodeDiscBits.length - 1 - betaColumn)
             : 0);
-        final HOTLeafPage comboLeaf = new HOTLeafPage(pageKeyAllocator.getAsLong(), revision, indexType);
-        putFreshSingleEntryOrThrow(comboLeaf, keySlice, valueSlice);
-        final HOTIndirectPage newNode;
-        try {
-          newNode = HOTIncrementalInsert.addChildAtCombination(node, comboPartial, swizzle(comboLeaf), node.getHeight(),
-              revision, indexType, pageKeyAllocator);
-        } catch (final RuntimeException | Error constructionFailure) {
-          final int collisionSlot = findChildSlotByPartial(node, comboPartial);
-          if (!(constructionFailure instanceof IllegalArgumentException) || collisionSlot < 0) {
-            // addChildAtCombination owns the only C2 classification point. An exception without
-            // an actual partial collision is a violated construction precondition, not permission
-            // to enter Direction 1.
-            closeSpeculativeLeaf(comboLeaf, constructionFailure);
-            throw constructionFailure;
-          }
+        final int collisionSlot = findChildSlotByPartial(node, comboPartial);
+        if (collisionSlot >= 0) {
           // C2 -- comboPartial coincides with an existing child of d*. Direction 1 sub-insert
           // into affected (docs/HOT_REBUILD_FALLBACK_ELIMINATION_PLAN.md §11) is routing-correct
           // by the descent tautology; the only remaining risk is I8 (range-scan ordering) when
           // K becomes affected's new firstKey and the trie has an MSDB-closure gap at some
           // ancestor's mask. Pre-check via isDirectionOneI8Safe; if safe, sub-insert; else
-          // try the bounded incremental frontier primitives below.
-          comboLeaf.close();
+          // try the bounded incremental frontier primitives below. K gets no leaf of its own here,
+          // so none is made before the collision is known.
           if (isDirectionOneI8Safe(navResult, insertDepth, affectedChildIndex, keySlice)
               && keyKeepsSpineOrder(navResult, insertDepth + 1, keySlice)) {
             if (!subInsertKeepsTrieCondition(node, affectedChildIndex, keySlice, valueSlice)) {
@@ -5717,6 +5737,16 @@ public abstract class AbstractHOTIndexWriter<K> {
                 keySlice);
           }
           return false;
+        }
+        final HOTLeafPage comboLeaf = new HOTLeafPage(pageKeyAllocator.getAsLong(), revision, indexType);
+        putFreshSingleEntryOrThrow(comboLeaf, keySlice, valueSlice);
+        final HOTIndirectPage newNode;
+        try {
+          newNode = HOTIncrementalInsert.addChildAtCombination(node, comboPartial, swizzle(comboLeaf), node.getHeight(),
+              revision, indexType, pageKeyAllocator);
+        } catch (final RuntimeException | Error constructionFailure) {
+          closeSpeculativeLeaf(comboLeaf, constructionFailure);
+          throw constructionFailure;
         }
         boolean published = false;
         try {
@@ -5842,23 +5872,12 @@ public abstract class AbstractHOTIndexWriter<K> {
         final int comboPartial = childInfo.subtreePrefix() | (betaValue == 1
             ? 1 << (childDiscBits.length - 1 - betaColAtChild)
             : 0);
-        final HOTLeafPage comboLeaf = new HOTLeafPage(pageKeyAllocator.getAsLong(), revision, indexType);
-        putFreshSingleEntryOrThrow(comboLeaf, keySlice, valueSlice);
-        final HOTIndirectPage newChild;
-        try {
-          newChild = HOTIncrementalInsert.addChildAtCombination(child, comboPartial, swizzle(comboLeaf),
-              child.getHeight(), revision, indexType, pageKeyAllocator);
-        } catch (final RuntimeException | Error constructionFailure) {
-          final int collisionSlot = findChildSlotByPartial(child, comboPartial);
-          if (!(constructionFailure instanceof IllegalArgumentException) || collisionSlot < 0) {
-            closeSpeculativeLeaf(comboLeaf, constructionFailure);
-            throw constructionFailure;
-          }
+        final int collisionSlot = findChildSlotByPartial(child, comboPartial);
+        if (collisionSlot >= 0) {
           // Site 3 C2 -- comboPartial collides with an existing child of the boundary node.
           // Apply Direction 1 at the boundary level: sub-insert K into the boundary child's
           // affected slot if I8-safe (the routing tautology holds at depth+1 just as at d*),
           // otherwise try the bounded incremental frontier primitives below.
-          comboLeaf.close();
           if (isDirectionOneI8Safe(navResult, insertDepth + 1, childEntryIndex, keySlice)
               && keyKeepsSpineOrder(navResult, insertDepth + 2, keySlice)) {
             if (beta <= child.getMostSignificantBitIndex() && (navResult.pathDepth() != insertDepth + 2
@@ -5887,6 +5906,16 @@ public abstract class AbstractHOTIndexWriter<K> {
                 comboPartial, keySlice);
           }
           return false;
+        }
+        final HOTLeafPage comboLeaf = new HOTLeafPage(pageKeyAllocator.getAsLong(), revision, indexType);
+        putFreshSingleEntryOrThrow(comboLeaf, keySlice, valueSlice);
+        final HOTIndirectPage newChild;
+        try {
+          newChild = HOTIncrementalInsert.addChildAtCombination(child, comboPartial, swizzle(comboLeaf),
+              child.getHeight(), revision, indexType, pageKeyAllocator);
+        } catch (final RuntimeException | Error constructionFailure) {
+          closeSpeculativeLeaf(comboLeaf, constructionFailure);
+          throw constructionFailure;
         }
         boolean published = false;
         try {
@@ -6703,24 +6732,30 @@ public abstract class AbstractHOTIndexWriter<K> {
   private boolean subInsertKeepsTrieCondition(final HOTIndirectPage node, final int affectedIdx, final byte[] keySlice,
       final byte[] valueSlice) {
     final PageReference affected = node.getChildReference(affectedIdx);
-    final byte[] first = firstKeyOfSubtree(affected);
-    final byte[] last = lastKeyOfSubtree(affected);
-    if (first == null || last == null) {
-      return false; // defensive: an unresolvable subtree cannot be proved safe
-    }
-    final byte[] unionMin = Arrays.compareUnsigned(keySlice, first) < 0
-        ? keySlice
-        : first;
-    final byte[] unionMax = Arrays.compareUnsigned(keySlice, last) > 0
-        ? keySlice
-        : last;
-    if (Arrays.equals(unionMin, unionMax)
-        || HOTBulkBuilder.msdb(unionMin, unionMax) > node.getMostSignificantBitIndex()) {
+    final int msb = node.getMostSignificantBitIndex();
+    if (extremePartsFromKeyBelow(affected, 0, keySlice, msb) && extremePartsFromKeyBelow(affected, 1, keySlice, msb)) {
       return true; // every bit the sub-insert can introduce lies below the node's MSB
     }
     // K merges into the leaf in place: no split, no new bit
     return resolveHOTPageForTraversal(affected) instanceof HOTLeafPage leaf
         && leafTakesKeyInPlace(leaf, keySlice, valueSlice);
+  }
+
+  /**
+   * Whether the smallest ({@code side == 0}) or greatest ({@code side == 1}) key of the subtree at
+   * {@code ref} agrees with {@code K} in every bit up to and including {@code bit}. The key is read in
+   * its leaf, not copied. A subtree without a key to compare is not proved to agree.
+   */
+  private boolean extremePartsFromKeyBelow(final PageReference ref, final int side, final byte[] keySlice,
+      final int bit) {
+    final HOTLeafPage leaf = extremeLeafOfSubtree(ref, side);
+    if (leaf == null) {
+      return false;
+    }
+    final int index = side == 0
+        ? 0
+        : leaf.getEntryCount() - 1;
+    return leaf.compareKeyWithBound(index, keySlice) == 0 || leaf.msdbWith(index, keySlice) > bit;
   }
 
   /**
