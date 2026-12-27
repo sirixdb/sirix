@@ -995,10 +995,10 @@ class = "io.sirix.index.hot.page.HOTLeafPage"
 method = "simdEqualitySearchBytes"
 descriptor = "(B)I"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
-indexes = [20]
+indexes = [4]
 description = "negated conditional"
 kind = "equivalent"
-checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+checked_at = "703b22d1eabae8947227bb0fa9c37925984e898e"
 justification = """SIMD_256_SUPPORTED is negated: the equality search over the routing index's partial keys runs the
 scalar lane loop instead of the 256-bit vector compare (or the reverse). Both produce the same candidate
 bitmap for every input; the scalar loop is what hosts without AVX2 run. Cost-only. Maintainer decision (key pit-cost-boundaries-4, 2026-11-27)."""
