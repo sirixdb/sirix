@@ -4,6 +4,8 @@
 package io.sirix.index.projection;
 
 import com.sun.management.ThreadMXBean;
+import io.sirix.index.projection.ProjectionOrderHistory.Layout;
+import io.sirix.index.projection.ProjectionOrderHistory.Setup;
 import io.sirix.node.SirixDeweyID;
 import io.sirix.node.interfaces.immutable.ImmutableNode;
 import io.sirix.node.json.ObjectNode;
@@ -11,13 +13,16 @@ import io.sirix.spec.Verifies;
 import net.openhft.hashing.LongHashFunction;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.lang.management.ManagementFactory;
 import java.lang.reflect.InvocationTargetException;
+import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.Objects;
 import java.util.function.LongFunction;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -38,6 +43,41 @@ final class ProjectionStructuralOrderAllocationTest {
     assumeTrue(bean.isThreadAllocatedMemorySupported());
     bean.setThreadAllocatedMemoryEnabled(true);
     return bean;
+  }
+
+  @Test
+  void cachedPredecessorsNeedNoSplicePositions(@TempDir final Path directory) throws Throwable {
+    final ThreadMXBean bean = allocationBean();
+    try (ProjectionOrderHistory history =
+        ProjectionOrderHistory.create(directory.resolve("db"), Setup.of(Layout.RECORDS, 2500))) {
+      final ProjectionIndexHOTStorage storage = history.firstProjectionStorage();
+      final int groups = Objects.requireNonNull(ProjectionIndexMetadata.parse(storage.getBlob(0))).rowGroupCount();
+      final var fences = ProjectionIndexFences.open(storage, groups);
+      final var lookup = new ProjectionPersistedRecordLookup(storage, fences, ProjectionRecordLocator.open(storage));
+      final int first = fences.documentHead();
+      final int second = fences.next(first);
+      final byte[][] bounds = {lookup.keys(first).view().copyOrderLabelAt(0),
+          lookup.keys(first).view().copyOrderLabelAt(1), lookup.keys(second).view().copyOrderLabelAt(0),
+          lookup.keys(second).view().copyOrderLabelAt(1)};
+      final int[] expected = {0, first, first, second};
+      // Resolve once to allow the same test sources to compile against the fail-before base.
+      final MethodHandle predecessor = MethodHandles.lookup().findVirtual(ProjectionIndexFences.Accessor.class,
+          "documentPredecessor", MethodType.methodType(int.class, byte[].class, ProjectionPersistedRecordLookup.class));
+      final int[] slots = new int[8192];
+      long bytes = 0;
+      for (int pass = 0; pass < 6; pass++) {
+        final long start = bean.getCurrentThreadAllocatedBytes();
+        for (int probe = 0; probe < slots.length; probe++) {
+          slots[probe] = (int) predecessor.invokeExact(fences, bounds[probe & 3], lookup);
+        }
+        bytes = bean.getCurrentThreadAllocatedBytes() - start;
+      }
+      for (int probe = 0; probe < slots.length; probe++) {
+        assertEquals(expected[probe & 3], slots[probe]);
+      }
+      assertTrue(bytes <= 8192L, "cached predecessor searches allocated " + bytes + " bytes");
+      assertTrue(lookup.keySegmentsRead() <= groups);
+    }
   }
 
   /** Ordinary insertions each retain one label. A moved row already has one in the same map. */

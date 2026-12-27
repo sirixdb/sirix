@@ -3395,7 +3395,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
     if (fences.liveRowGroupCount() == 0) {
       return NO_RECORD_KEY;
     }
-    int slot = fences.documentPosition(label, persistedLookup).predecessors()[0];
+    int slot = fences.documentPredecessor(label, persistedLookup);
     int skippedRemoved = 0;
     while (slot != 0) {
       final ProjectionIndexColumnSegmentCodec.KeysView keys = persistedLookup.keys(slot).view();

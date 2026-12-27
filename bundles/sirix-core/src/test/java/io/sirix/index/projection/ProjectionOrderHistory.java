@@ -394,6 +394,10 @@ final class ProjectionOrderHistory implements AutoCloseable {
     }
   }
 
+  ProjectionIndexHOTStorage firstProjectionStorage() {
+    return new ProjectionIndexHOTStorage(writer.getStorageEngineWriter(), projections.getFirst().getID());
+  }
+
   /** Commit, then compare the new revision's rows with the list and check their labels. */
   void commit() {
     writer.commit();

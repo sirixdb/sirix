@@ -1394,7 +1394,9 @@ record. FMT-404 applies: this requirement changes which labels are chosen and no
    sibling. Assembling a stored row label MUST reuse scratch space for the path and local labels.
    An append sequence MUST need only its returned local IDs and their divisions. Insertion sorting
    MUST use the label bytes directly without allocating a wrapper per record. Returned labels own
-   their bytes and divisions even after the next lookup.
+   their bytes and divisions even after the next lookup. With the needed fences and key lanes
+   cached, finding the last leaf whose first label is strictly below a bound MUST allocate no
+   per-lookup storage and MUST NOT construct a splice position.
 
 ### FMT-401 — 1.0 format baseline
 
