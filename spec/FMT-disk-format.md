@@ -1401,6 +1401,9 @@ record. FMT-404 applies: this requirement changes which labels are chosen and no
    MUST transfer the reconstructed bytes and any correctly sized offsets to the result without
    copying. Results MUST remain independent of the input segment and every other decode. All length
    and order checks MUST apply even after reuse or a failed decode.
+   The KEYS writer MUST measure each adjacent pair's shared prefix once and reuse the result
+   in bounded scratch for mode selection, costing and emission. It MUST preserve the encoded
+   bytes, including the choice on equal sizes, even across nested or concurrent encodes.
 7. **Shortening in place.** When only labels change on ordinary sealed leaves, the writer MUST
    keep every key and exception bit at its existing ordinal. It MUST check exact membership, fence
    mirrors, label capacity and strict order within and between affected leaves and their neighbours

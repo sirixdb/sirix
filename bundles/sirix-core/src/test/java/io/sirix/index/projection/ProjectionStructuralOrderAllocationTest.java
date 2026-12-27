@@ -16,7 +16,12 @@ import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Isolated;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.lang.classfile.ClassFile;
+import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
@@ -26,6 +31,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.Objects;
 import java.util.function.LongFunction;
 
@@ -37,6 +43,7 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+@Isolated("Other codec tests toggle the process-wide compact label writer")
 @Verifies("FMT-310")
 final class ProjectionStructuralOrderAllocationTest {
 
@@ -47,6 +54,81 @@ final class ProjectionStructuralOrderAllocationTest {
     assumeTrue(bean.isThreadAllocatedMemorySupported());
     bean.setThreadAllocatedMemoryEnabled(true);
     return bean;
+  }
+
+  /** Costing and emission cannot each have their own loop counting common bytes. */
+  @Test
+  void onlyThePlanningPassMeasuresSharedPrefixes() throws IOException {
+    final Class<?> codec = ProjectionIndexRowGroupCodec.class;
+    try (var stream = Objects.requireNonNull(codec.getResourceAsStream(codec.getSimpleName() + ".class"))) {
+      int probes = 0;
+      for (final var method : ClassFile.of().parse(stream.readAllBytes()).methods()) {
+        if (method.code().isPresent()) {
+          for (final var instruction : method.code().orElseThrow()) {
+            if (instruction instanceof InvokeInstruction call && call.name().equalsString("sharedPrefixLength")) {
+              probes++;
+            }
+          }
+        }
+      }
+      assertEquals(1, probes, "independent prefix scans in the order-label codec");
+    }
+  }
+
+  private static ProjectionIndexRowGroupPage labelPage(final boolean run) {
+    final var page = new ProjectionIndexRowGroupPage(new byte[] {ProjectionIndexRowGroupPage.COLUMN_KIND_NUMERIC_LONG});
+    final int rows = run ? ProjectionIndexRowGroupPage.MAX_ROWS : 8;
+    for (int row = 0; row < rows; row++) {
+      final ByteBuffer label = ByteBuffer.allocate(run ? 8 : 8 + row % 2).putLong(run ? row + 255 : row + 1);
+      if (label.hasRemaining()) {
+        label.put((byte) 0xaa);
+      }
+      assertTrue(page.appendExtractedUtf8Row(row + 1L, new long[] {row}, new boolean[1], new byte[1][], new int[1],
+          new String[1][], new boolean[] {true}, new boolean[1], new boolean[1], new boolean[1], false, label.array()));
+    }
+    return page;
+  }
+
+  @Test
+  void nestedEncodingKeepsFrontCodedAndRunBytes() {
+    // Alternating lengths 8,9. Prefixes 0,7,...,7. Suffixes 8,2,1,2,1,2,1,2.
+    final byte[] front = HexFormat.of().parseHex(
+        "feffffff44000000030301000000f8ffff0f8220000000000000000102aa0304aa0506aa0708aa");
+    // Uniform stride one across a byte carry. One eight-byte anchor, two-byte tail, no delta bits.
+    final byte[] run = HexFormat.of().parseHex("ffffffff020001000000000000000100000000040800000000000000ff");
+    final var nested = new ByteArrayOutputStream();
+    final var inner = labelPage(true);
+    final var outer = new ByteArrayOutputStream() {
+      @Override
+      public void write(final int value) {
+        if (size() == 0) {
+          ProjectionIndexRowGroupCodec.encodeOrderLabels(nested, inner);
+        }
+        super.write(value);
+      }
+    };
+    ProjectionIndexRowGroupCodec.encodeOrderLabels(outer, labelPage(false));
+    assertArrayEquals(front, outer.toByteArray());
+    assertArrayEquals(run, nested.toByteArray());
+  }
+
+  @Test
+  void planningAndWritingAFullLaneReusesScratch() {
+    final ThreadMXBean bean = allocationBean();
+    final var page = labelPage(true);
+    final var out = new ByteArrayOutputStream(16384);
+    long bytes = 0;
+    for (int pass = 0; pass < 6; pass++) {
+      final long start = bean.getCurrentThreadAllocatedBytes();
+      for (int index = 0; index < 256; index++) {
+        out.reset();
+        ProjectionIndexRowGroupCodec.encodeOrderLabels(out, page);
+      }
+      bytes = bean.getCurrentThreadAllocatedBytes() - start;
+    }
+    // Three small bit writers may survive escape analysis. No run bitmap or prefix array per leaf.
+    assertTrue(bytes <= 128L * 256, "run encoding allocated " + bytes + " bytes");
+    assertEquals(29, out.size());
   }
 
   @Test

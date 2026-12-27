@@ -323,30 +323,16 @@ final class ProjectionIndexRowGroupCodec {
     }
     ProjectionIndexRowGroupPage.validateOrderLabels(rowCount, bytes, offsets, length);
     if (synthesizedOrderLabels && rowCount > 0) {
-      final int legacyBytes = Integer.BYTES + (rowCount + 1) * Integer.BYTES + length;
-      int bestTailLen = 0;
-      int bestBytes = legacyBytes;
-      int candidates = synthesizedTailCandidates(bytes, offsets, rowCount);
-      while (candidates != 0) {
-        final int tailLen = Integer.numberOfTrailingZeros(candidates);
-        candidates &= candidates - 1;
-        final int candidate = synthesizedOrderLabelBytes(bytes, offsets, rowCount, tailLen);
-        if (candidate < bestBytes) {
-          bestBytes = candidate;
-          bestTailLen = tailLen;
+      final LabelPlan cached = LABEL_PLAN.get();
+      // A stream override can call the encoder again while the outer plan is still live.
+      final LabelPlan plan = cached.inUse ? new LabelPlan() : cached;
+      plan.inUse = true;
+      try {
+        if (encodeCompactLabels(out, rowCount, bytes, offsets, length, plan)) {
+          return;
         }
-      }
-      final int frontCodedBytes = frontCodedOrderLabelBytes(bytes, offsets, rowCount);
-      // Smaller wins; ties go to the simpler reader — legacy over both (bestBytes starts at its
-      // size and only a STRICTLY smaller candidate displaces it), and the run over front coding,
-      // whose random access has to rebuild a label from its predecessor.
-      if (bestTailLen != 0 && bestBytes <= frontCodedBytes) {
-        encodeSynthesizedOrderLabels(out, bytes, offsets, rowCount, bestTailLen);
-        return;
-      }
-      if (frontCodedBytes < legacyBytes) {
-        encodeFrontCodedOrderLabels(out, bytes, offsets, rowCount, length);
-        return;
+      } finally {
+        plan.inUse = false;
       }
     }
     putIntLE(out, length);
@@ -354,6 +340,48 @@ final class ProjectionIndexRowGroupCodec {
       putIntLE(out, offsets[row]);
     }
     out.write(bytes, 0, length);
+  }
+
+  private static final ThreadLocal<LabelPlan> LABEL_PLAN = ThreadLocal.withInitial(LabelPlan::new);
+
+  private static final class LabelPlan {
+    final int[] prefixes = new int[ProjectionIndexRowGroupPage.MAX_ROWS];
+    final long[] runBits = new long[(ProjectionIndexRowGroupPage.MAX_ROWS + 63) >>> 6];
+    int prefixWidth;
+    int suffixWidth;
+    int minSuffix;
+    int frontBytes;
+    boolean inUse;
+  }
+
+  private static boolean encodeCompactLabels(final ByteArrayOutputStream out, final int rowCount, final byte[] bytes,
+      final int[] offsets, final int length, final LabelPlan plan) {
+    final int legacyBytes = Integer.BYTES + (rowCount + 1) * Integer.BYTES + length;
+    int bestTailLen = 0;
+    int bestBytes = legacyBytes;
+    int candidates = planLabels(bytes, offsets, rowCount, plan);
+    while (candidates != 0) {
+      final int tailLen = Integer.numberOfTrailingZeros(candidates);
+      candidates &= candidates - 1;
+      final int candidate = synthesizedOrderLabelBytes(bytes, offsets, rowCount, tailLen, plan.prefixes);
+      if (candidate < bestBytes) {
+        bestBytes = candidate;
+        bestTailLen = tailLen;
+      }
+    }
+    final int frontCodedBytes = plan.frontBytes;
+    // Smaller wins; ties go to the simpler reader — legacy over both (bestBytes starts at its
+    // size and only a STRICTLY smaller candidate displaces it), and the run over front coding,
+    // whose random access has to rebuild a label from its predecessor.
+    if (bestTailLen != 0 && bestBytes <= frontCodedBytes) {
+      encodeSynthesizedOrderLabels(out, bytes, offsets, rowCount, bestTailLen, plan);
+      return true;
+    }
+    if (frontCodedBytes < legacyBytes) {
+      encodeFrontCodedOrderLabels(out, bytes, offsets, rowCount, length, plan);
+      return true;
+    }
+    return false;
   }
 
   /**
@@ -366,19 +394,32 @@ final class ProjectionIndexRowGroupCodec {
    * Costing those widths alone is exact, and on real label runs it is one or two probes instead of
    * seven.
    */
-  private static int synthesizedTailCandidates(final byte[] bytes, final int[] offsets, final int rowCount) {
+  private static int planLabels(final byte[] bytes, final int[] offsets, final int rowCount, final LabelPlan plan) {
+    // Row zero is always a literal. Its prefix slot stays zero for the lifetime of the plan.
     int candidates = 0;
+    int maxPrefix = 0;
+    int minSuffix = offsets[1];
+    int maxSuffix = minSuffix;
+    int suffixTotal = minSuffix;
     for (int row = 1; row < rowCount; row++) {
       final int start = offsets[row];
       final int length = offsets[row + 1] - start;
-      if (length != start - offsets[row - 1]) {
-        continue;
-      }
-      final int needed = length - sharedPrefixLength(bytes, offsets, row);
-      if (needed >= 1 && needed <= MAX_SYNTHESIZED_TAIL_BYTES) {
-        candidates |= 1 << needed;
+      final int prefix = sharedPrefixLength(bytes, offsets, row);
+      plan.prefixes[row] = prefix;
+      final int suffix = length - prefix;
+      maxPrefix = Math.max(maxPrefix, prefix);
+      minSuffix = Math.min(minSuffix, suffix);
+      maxSuffix = Math.max(maxSuffix, suffix);
+      suffixTotal += suffix;
+      if (length == start - offsets[row - 1] && suffix >= 1 && suffix <= MAX_SYNTHESIZED_TAIL_BYTES) {
+        candidates |= 1 << suffix;
       }
     }
+    plan.prefixWidth = widthOf(maxPrefix);
+    plan.suffixWidth = rangeWidth(minSuffix, maxSuffix);
+    plan.minSuffix = minSuffix;
+    plan.frontBytes = Integer.BYTES + Integer.BYTES + 1 + 1 + Integer.BYTES
+        + ((rowCount * plan.prefixWidth + 7) >>> 3) + ((rowCount * plan.suffixWidth + 7) >>> 3) + suffixTotal;
     return candidates;
   }
 
@@ -388,18 +429,11 @@ final class ProjectionIndexRowGroupCodec {
    * predicate both the sizing pass and the emitting pass consult, so a plan can never disagree with
    * what is written.
    */
-  private static boolean isSynthesizedRunRow(final byte[] bytes, final int[] offsets, final int row,
+  private static boolean isSynthesizedRunRow(final int[] prefixes, final int[] offsets, final int row,
       final int tailLen) {
-    final int previousStart = offsets[row - 1];
     final int start = offsets[row];
     final int length = offsets[row + 1] - start;
-    return length == start - previousStart && length >= tailLen
-        && equalPrefix(bytes, previousStart, start, length - tailLen);
-  }
-
-  /** {@code count} bytes from {@code leftOff} equal to {@code count} bytes from {@code rightOff}. */
-  private static boolean equalPrefix(final byte[] bytes, final int leftOff, final int rightOff, final int count) {
-    return Arrays.equals(bytes, leftOff, leftOff + count, bytes, rightOff, rightOff + count);
+    return length == start - offsets[row - 1] && length >= tailLen && prefixes[row] >= length - tailLen;
   }
 
   /** Big-endian unsigned value of the {@code count} bytes at {@code off}; {@code count <= 7}. */
@@ -413,7 +447,7 @@ final class ProjectionIndexRowGroupCodec {
 
   /** Exact size {@link #encodeSynthesizedOrderLabels} would emit at this tail width. */
   private static int synthesizedOrderLabelBytes(final byte[] bytes, final int[] offsets, final int rowCount,
-      final int tailLen) {
+      final int tailLen, final int[] prefixes) {
     int anchorCount = 1;
     int anchorByteTotal = offsets[1] - offsets[0];
     int maxAnchorRow = 0;
@@ -423,7 +457,7 @@ final class ProjectionIndexRowGroupCodec {
     for (int row = 1; row < rowCount; row++) {
       final int start = offsets[row];
       final int end = offsets[row + 1];
-      if (isSynthesizedRunRow(bytes, offsets, row, tailLen)) {
+      if (isSynthesizedRunRow(prefixes, offsets, row, tailLen)) {
         final long delta = tailValue(bytes, end - tailLen, tailLen) - tailValue(bytes, start - tailLen, tailLen);
         if (delta < minDelta) {
           minDelta = delta;
@@ -459,11 +493,12 @@ final class ProjectionIndexRowGroupCodec {
    * <p>
    * The run/anchor classification is evaluated ONCE into {@code runBits} and then read four times —
    * the four output streams have to agree on it exactly, and re-deciding per stream would both cost
-   * four prefix compares per row and open the door to them disagreeing.
+   * four classification checks per row and open the door to them disagreeing.
    */
   private static void encodeSynthesizedOrderLabels(final ByteArrayOutputStream out, final byte[] bytes,
-      final int[] offsets, final int rowCount, final int tailLen) {
-    final long[] runBits = new long[(ProjectionIndexRowGroupPage.MAX_ROWS + 63) >>> 6];
+      final int[] offsets, final int rowCount, final int tailLen, final LabelPlan plan) {
+    final long[] runBits = plan.runBits;
+    Arrays.fill(runBits, 0, (rowCount + 63) >>> 6, 0L);
     int anchorCount = 1;
     int maxAnchorRow = 0;
     int maxAnchorLength = offsets[1] - offsets[0];
@@ -472,7 +507,7 @@ final class ProjectionIndexRowGroupCodec {
     for (int row = 1; row < rowCount; row++) {
       final int start = offsets[row];
       final int end = offsets[row + 1];
-      if (isSynthesizedRunRow(bytes, offsets, row, tailLen)) {
+      if (isSynthesizedRunRow(plan.prefixes, offsets, row, tailLen)) {
         runBits[row >>> 6] |= 1L << (row & 63);
         final long delta = tailValue(bytes, end - tailLen, tailLen) - tailValue(bytes, start - tailLen, tailLen);
         if (delta < minDelta) {
@@ -561,88 +596,31 @@ final class ProjectionIndexRowGroupCodec {
     return shared;
   }
 
-  /** Exact size {@link #encodeFrontCodedOrderLabels} would emit. */
-  private static int frontCodedOrderLabelBytes(final byte[] bytes, final int[] offsets, final int rowCount) {
-    int maxPrefix = 0;
-    int minSuffix = Integer.MAX_VALUE;
-    int maxSuffix = 0;
-    int suffixTotal = 0;
-    for (int row = 0; row < rowCount; row++) {
-      final int prefix = row == 0
-          ? 0
-          : sharedPrefixLength(bytes, offsets, row);
-      final int suffix = offsets[row + 1] - offsets[row] - prefix;
-      if (prefix > maxPrefix) {
-        maxPrefix = prefix;
-      }
-      if (suffix < minSuffix) {
-        minSuffix = suffix;
-      }
-      if (suffix > maxSuffix) {
-        maxSuffix = suffix;
-      }
-      suffixTotal += suffix;
-    }
-    final int prefixWidth = widthOf(maxPrefix);
-    final int suffixWidth = rangeWidth(minSuffix, maxSuffix);
-    return Integer.BYTES + Integer.BYTES + 1 + 1 + Integer.BYTES + ((rowCount * prefixWidth + 7) >>> 3)
-        + ((rowCount * suffixWidth + 7) >>> 3) + suffixTotal;
-  }
-
-  /**
-   * Writer for {@link #ORDER_LABEL_MARKER_FRONT_CODED}; mirrors {@link #frontCodedOrderLabelBytes}.
-   */
+  /** Emit the exact front-coded sizes and prefixes used in the mode comparison. */
   private static void encodeFrontCodedOrderLabels(final ByteArrayOutputStream out, final byte[] bytes,
-      final int[] offsets, final int rowCount, final int length) {
-    int maxPrefix = 0;
-    int minSuffix = Integer.MAX_VALUE;
-    int maxSuffix = 0;
-    for (int row = 0; row < rowCount; row++) {
-      final int prefix = row == 0
-          ? 0
-          : sharedPrefixLength(bytes, offsets, row);
-      final int suffix = offsets[row + 1] - offsets[row] - prefix;
-      if (prefix > maxPrefix) {
-        maxPrefix = prefix;
-      }
-      if (suffix < minSuffix) {
-        minSuffix = suffix;
-      }
-      if (suffix > maxSuffix) {
-        maxSuffix = suffix;
-      }
-    }
-    final int prefixWidth = widthOf(maxPrefix);
-    final int suffixWidth = rangeWidth(minSuffix, maxSuffix);
-
+      final int[] offsets, final int rowCount, final int length, final LabelPlan plan) {
     putIntLE(out, ORDER_LABEL_MARKER_FRONT_CODED);
     putIntLE(out, length);
-    out.write(prefixWidth);
-    out.write(suffixWidth);
-    putIntLE(out, minSuffix);
+    out.write(plan.prefixWidth);
+    out.write(plan.suffixWidth);
+    putIntLE(out, plan.minSuffix);
 
     final BitWriter prefixWriter = new BitWriter(out);
     for (int row = 0; row < rowCount; row++) {
-      prefixWriter.write(row == 0
-          ? 0
-          : sharedPrefixLength(bytes, offsets, row), prefixWidth);
+      prefixWriter.write(plan.prefixes[row], plan.prefixWidth);
     }
     prefixWriter.flush();
 
     final BitWriter suffixWriter = new BitWriter(out);
     for (int row = 0; row < rowCount; row++) {
-      final int prefix = row == 0
-          ? 0
-          : sharedPrefixLength(bytes, offsets, row);
-      suffixWriter.write((long) (offsets[row + 1] - offsets[row] - prefix) - minSuffix, suffixWidth);
+      final int suffix = offsets[row + 1] - offsets[row] - plan.prefixes[row];
+      suffixWriter.write(suffix - plan.minSuffix, plan.suffixWidth);
     }
     suffixWriter.flush();
 
     for (int row = 0; row < rowCount; row++) {
-      final int prefix = row == 0
-          ? 0
-          : sharedPrefixLength(bytes, offsets, row);
-      out.write(bytes, offsets[row] + prefix, offsets[row + 1] - offsets[row] - prefix);
+      final int start = offsets[row] + plan.prefixes[row];
+      out.write(bytes, start, offsets[row + 1] - start);
     }
   }
 
