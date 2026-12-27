@@ -37,10 +37,10 @@
   6. Different: a record read from the writer is bound to the frame of its page. A page that has no
      room for a longer record moves to a frame of twice the size and gives the former one back. The
      move went on reading the moved record's links from there, and `setName` read the path of the
-     element through the cursor, which was bound there too. An XML move now copies the record out
-     of its page as soon as it has read it. A JSON move needs the links only, so it reads
-     those and nothing from the page afterwards; a copy would hold the value as well. Both repair 5 too. `setName`
-     binds the cursor again when the page got another frame.
+     element through the cursor, which was bound there too. A move now reads the links as
+     soon as it has the record and nothing of it from the page afterwards; the hash maintenance of an XML
+     move prepares the record itself. This repairs 5 too. `setName` binds the cursor again when the page
+     got another frame.
 - Why tests missed it: Tests of large values used one or two records, and tests of many records used
   small ones, so no page was ever full while a record in it grew. Each record leaves its page only
   once, so a test needs many records at the limit. Fault 1 needs a revision number that takes another
@@ -59,6 +59,6 @@
   [cursor of a write transaction](2026-12-25-writer-misreads-general-records.md). They stay as a guard.
 - Lesson: Store a record after every change that can resize it, before the next change of the same
   object. Take what the operation still needs from a record before
-  the first change: its keys, or a copy if it needs the value. Test each writing
+  the first change. Test each writing
   operation in a page that is full, against a model of every record. See
   [LESSONS.md](../LESSONS.md).
