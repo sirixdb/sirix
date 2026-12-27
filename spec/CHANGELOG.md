@@ -6,6 +6,11 @@
   returns normally has taken effect, however large the value and however full the page, and a commit
   stores what the transaction read. A change that cannot be stored is refused with an exception that
   names the limit. Where a record is stored is not observable. No stored byte changes its form.
+- Add [TXN-313](TXN-transactions-durability.md#txn-313--a-commit-stores-no-hot-page-that-did-not-change).
+  A commit stores no leaf page and no indirect page of a HOT index that the transaction did not
+  change; the new revision keeps the reference, with its key and its fragment chain. The
+  requirement defines what a change is, and holds the table of what each versioning type stores for
+  a changed leaf. No stored byte changes its form.
 - Add [JAPI-306](JAPI-java-api.md#japi-306--a-flat-json-diff-applied-to-the-first-revision-yields-the-second):
   the flat JSON diff of any two revisions, applied to the first, yields the second, node keys
   included, and holds no operation without effect. A diff served from the file a commit wrote serves

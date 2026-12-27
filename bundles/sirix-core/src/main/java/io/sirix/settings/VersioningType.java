@@ -1625,7 +1625,7 @@ public enum VersioningType {
           // from the packed reference preserves the posting tombstone and fails closed on an
           // unreadable extent instead of silently converting corruption into a deletion.
           final byte[] value = olderPage.copyStoredValue(j);
-          final boolean inserted = result.mergeWithNodeRefs(key, key.length, value, value.length);
+          final boolean inserted = result.mergeWithNodeRefsAt(existingIdx, key, key.length, value, value.length);
           if (!inserted) {
             throw new IllegalStateException("HOT fragment merge cannot fit key from leaf " + olderPage.getPageKey()
                 + " into leaf " + result.getPageKey());
