@@ -7,6 +7,35 @@
   change; the new revision keeps the reference, with its key and its fragment chain. The
   requirement defines what a change is, and holds the table of what each versioning type stores for
   a changed leaf. No stored byte changes its form.
+- Add [JAPI-306](JAPI-java-api.md#japi-306--a-flat-json-diff-applied-to-the-first-revision-yields-the-second):
+  the flat JSON diff of any two revisions, applied to the first, yields the second, node keys
+  included, and holds no operation without effect. A diff served from the file a commit wrote serves
+  the net effect of that log.
+  [REST-208](REST-api.md#rest-208--json-only-diff) and
+  [FMT-218](FMT-disk-format.md#fmt-218--update-diff-sidecar-identity) refer to it. The file is unchanged.
+- Add [JAPI-307](JAPI-java-api.md#japi-307--equal-json-numbers): two JSON numbers are equal when
+  their texts denote the same decimal number, whatever Java class, scale or notation they are stored
+  in. [JAPI-301](JAPI-java-api.md#japi-301--json-type-changing-value-replacement) and
+  [REST-302](REST-api.md#rest-302--change-entries-are-a-function-of-the-two-revisions) use the rule.
+- Amend [REST-308](REST-api.md#rest-308--change-sources-and-identical-results) and
+  [REST-309](REST-api.md#rest-309--work-response-size-and-allocation-budgets-of-the-diff-read): a pair
+  of revisions across which the document's page trie changed its height keeps the bounds that depend
+  on the change and not on the document.
+
+- Add [VER-307](VER-versioning-bitemporal.md#ver-307--what-a-restore-window-promises). A restore window
+  of n bounds how many stored pages one page is restored from, for every n from 1 on. With a window of
+  1 every changed page is stored in full. A window above 256 stores pages as a window of 256 does. The
+  window never changes what a revision holds, and a record page that names more fragments than its
+  window admits is refused.
+- Amend [VER-301](VER-versioning-bitemporal.md#ver-301--versioning-strategy-equivalence). A record that
+  no longer fits its page once the fragments are combined is stored outside it, and every page written
+  from the combined one names it there. Writing a page fails if a record it has to keep is missing.
+  Compressing the strings of a page while it is written changes neither a value nor a DeweyID, and a
+  record that moves to another page takes along no bytes that only its former page can read. A resource
+  that already lacks records stays readable and writable, and its update log leaves open the array
+  positions it cannot count.
+- Amend [TXN-202](TXN-transactions-durability.md#txn-202--private-uncommitted-changes). A write
+  transaction reads every node of its revision as it is, in whichever form the page stores the record.
 - Add [CONV-310](CONV-conventions.md#conv-310--kernels-with-a-pinned-vector-width). A kernel written
   for a fixed vector width runs it only where the processor has that width. Elsewhere it takes a form
   that allocates nothing and returns the same result.
