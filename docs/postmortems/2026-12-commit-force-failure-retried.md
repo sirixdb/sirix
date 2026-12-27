@@ -77,3 +77,15 @@
   later call on that path.
 - Lesson: a failed durability barrier is a state of the file, not of the call. See
   [Lessons](../LESSONS.md).
+
+## Interrupts during size queries and truncation (TXN-705 clause 1)
+
+On JDK 25, interrupting a thread before it asked for the file size or truncated a file closed
+the underlying channel while the guard still reported it open. The pool could then hand a dead
+channel to the next writer. The interrupt tests exercised reads, writes and forces alone. Both
+metadata operations can also throw `ClosedByInterruptException`. The guard now closes itself
+on either closed-channel exception and leaves the resource available.
+
+Run `./gradlew :sirix-core:test --tests '*DurabilityFenceTest.anInterruptedSizeOrTruncation*'`.
+Before the fix both operations left `isOpen()` true. Both must leave it false and record no failed
+barrier. Exercise every interruptible operation when testing a pooled channel's lifetime.

@@ -353,13 +353,23 @@ public final class DurabilityFence {
 
     @Override
     public long size() throws IOException {
-      return channel.size();
+      try {
+        return channel.size();
+      } catch (final ClosedChannelException closed) {
+        close();
+        throw closed;
+      }
     }
 
     @Override
     public FileChannel truncate(final long size) throws IOException {
-      channel.truncate(size);
-      return this;
+      try {
+        channel.truncate(size);
+        return this;
+      } catch (final ClosedChannelException closed) {
+        close();
+        throw closed;
+      }
     }
 
     @Override
