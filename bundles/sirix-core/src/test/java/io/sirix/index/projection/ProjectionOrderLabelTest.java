@@ -498,7 +498,9 @@ final class ProjectionOrderLabelTest {
     final long moved = siblings.insertAfter(left);
     siblings.seed(left, 1, 2, 2, 2, 2, 2, 2, 3);
     siblings.seed(moved, 1, 2, 2, 2, 2, 2, 2, 3);
-    siblings.directory.relabelDisplaced(moved, siblings::node, ProjectionStructuralOrderDirectory.RelabelSink.SEALED);
+    final LongArrayList crowded = new LongArrayList();
+    siblings.directory.relabelDisplaced(moved, siblings::node, Siblings.sink(crowded, new HashSet<>(), null));
+    assertTrue(crowded.isEmpty(), "an eight-division move must not schedule another maintenance pass");
     final SirixDeweyID label = siblings.directory.localLabel(moved);
     assertEquals(8, label.getNumberOfDivisions());
     final Set<Long> relabelled = new HashSet<>();
