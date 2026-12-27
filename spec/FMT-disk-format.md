@@ -1354,7 +1354,7 @@ Let a transaction add `n` values to a dictionary.
 - **Code:** [ProjectionStructuralOrderDirectory.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionStructuralOrderDirectory.java):`Spread`, `relabelCluster`; [ProjectionIndexChangeListener.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexChangeListener.java):`applyPendingMaintenance`
 - **Verified by:** [ProjectionOrderLabelTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelTest.java); [ProjectionOrderLabelPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelPropertyTest.java); [ProjectionOrderHistoryPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ProjectionOrderHistoryPropertyTest.java); [ProjectionOrderLabelWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelWorkBudgetTest.java)
 - **Evidence class:** code+test (counted relabelled rows)
-- **Gap/note:** One run of more than 2^30 - 2 new siblings between two labelled ones is refused. A projection that an earlier build published with two rows under one label can carry that order into later revisions. Dropping and recreating the projection rebuilds it for future revisions only. Read affected historical revisions from the document.
+- **Gap/note:** One run of more than 2^30 - 2 new siblings between two labelled ones is refused.
 
 A projection keeps its rows in document order without the document's DeweyIDs. It gives each record,
 and each node on the way from the document root to a record (a **container**), a **local label**

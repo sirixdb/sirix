@@ -3,10 +3,7 @@
 - Fix / issue: FMT-310; reported for batches inserted at the front of an indexed array.
 - Symptom: a commit fails with `projection structural-order spread exceeded 8 descents`, or with
   `projection Dewey order labels are not strictly increasing`. The transaction can only be rolled
-  back. The resource reopens, the revisions before it are readable and correct, and an update, an
-  append or a single insert commits; the next batch at the same place fails again, for good. With
-  moves the failure can also be silent: a revision is committed whose projection has two rows in the
-  wrong order.
+  back. With moves the failure can also be silent. A commit can swap two projection rows.
 - Trigger, on `main`: 200 inserts before the first element per commit fail after 50 commits, whether
   the array holds 200 or 20,000 records; batches of 50 after 184 commits, of 1,000 after 17. XML
   elements fail in the same way. 100 moves to random places per commit among 3,000 records fail after
@@ -14,8 +11,6 @@
   after 28. A smaller reproduction loads 1,800 records and moves the last record to position 1,025
   three times, then the last to 1,026, removes position 1,025 and commits (zero-based positions).
   Moving the last record to 1,025 again swaps rows 1,024 and 1,025 in the projection on commit.
-  Reopening with the repair and appending or updating another record preserves the swap. Rebuild the
-  affected projection for future revisions and use the document for affected historical reads.
   Batches in the middle, single records and one large transaction do not fail.
 - Root cause: three defects in how `ProjectionStructuralOrderDirectory` chose labels.
   1. `Spread.between` spread each batch evenly over what was left before the first label and so left
