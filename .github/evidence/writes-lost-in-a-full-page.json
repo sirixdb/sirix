@@ -4,8 +4,8 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.access.trx.node.fullpagewritetest",
       "kind": "fail-before",
-      "commit": "6e392e3b214046639342c6947220ab033dd9ccfd",
-      "base": "d4cb0f7bc90ef5e623336e96af331c48e1acd926",
+      "commit": "286e1df1cca2f35c194039ae55fa81d696206eee",
+      "base": "cc942d754f6410d76b255261c07084428ec41ce6",
       "task": ":sirix-core:test",
       "filter": "io.sirix.access.trx.node.FullPageWriteTest",
       "verdict": "proven",
@@ -20,8 +20,8 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.access.trx.node.json.jsonautocommitmovetest",
       "kind": "fail-before",
-      "commit": "6e392e3b214046639342c6947220ab033dd9ccfd",
-      "base": "d4cb0f7bc90ef5e623336e96af331c48e1acd926",
+      "commit": "286e1df1cca2f35c194039ae55fa81d696206eee",
+      "base": "cc942d754f6410d76b255261c07084428ec41ce6",
       "task": ":sirix-core:test",
       "filter": "io.sirix.access.trx.node.json.JsonAutoCommitMoveTest",
       "verdict": "proven",
@@ -31,13 +31,13 @@
       "head_failed": 0,
       "head_skipped": 0,
       "base_tests": 8,
-      "base_failed": 1
+      "base_failed": 3
     },
     {
       "id": "fail-before-sirix-core-test-io.sirix.index.path.summary.pathclasslookupaftercommittest",
       "kind": "fail-before",
-      "commit": "6e392e3b214046639342c6947220ab033dd9ccfd",
-      "base": "d4cb0f7bc90ef5e623336e96af331c48e1acd926",
+      "commit": "286e1df1cca2f35c194039ae55fa81d696206eee",
+      "base": "cc942d754f6410d76b255261c07084428ec41ce6",
       "task": ":sirix-core:test",
       "filter": "io.sirix.index.path.summary.PathClassLookupAfterCommitTest",
       "verdict": "proven",
@@ -48,6 +48,22 @@
       "head_skipped": 0,
       "base_tests": 3,
       "base_failed": 1
+    },
+    {
+      "id": "fail-before-sirix-core-test-io.sirix.access.trx.node.growingpagewritetest",
+      "kind": "fail-before",
+      "commit": "286e1df1cca2f35c194039ae55fa81d696206eee",
+      "base": "cc942d754f6410d76b255261c07084428ec41ce6",
+      "task": ":sirix-core:test",
+      "filter": "io.sirix.access.trx.node.GrowingPageWriteTest",
+      "verdict": "proven",
+      "head_exit": 0,
+      "base_exit": 1,
+      "head_tests": 10,
+      "head_failed": 0,
+      "head_skipped": 0,
+      "base_tests": 10,
+      "base_failed": 10
     }
   ]
 }
