@@ -29,10 +29,11 @@ import java.util.function.LongFunction;
  * read or a write.
  *
  * <h2>Laziness</h2> Nothing is written when a node changes. A label is minted the first time
- * {@link Accessor#fullLabel} needs it, which is exactly once per record, at the point where that
- * record's row is emitted. Minting places the new label strictly between the nearest LABELLED left
- * and right siblings, which makes the result independent of the order records are minted in: an
- * unlabelled sibling is always filled in later, strictly inside its own (correct) bounds.
+ * {@link Accessor#fullLabel} or {@link Accessor#fullLabelBytes} needs it. A record's first lookup
+ * also labels its consecutive unlabelled siblings. Minting places the new label strictly between
+ * the nearest LABELLED left and right siblings, which makes the result independent of the order
+ * records are minted in: an unlabelled sibling is always filled in later, strictly inside its own
+ * (correct) bounds.
  *
  * <h2>Bounded labels</h2> Siblings that arrive at one place, singly or in batches, take labels a
  * fixed step apart, so the usual patterns never lengthen a label. A place that is split again and
@@ -84,8 +85,8 @@ final class ProjectionStructuralOrderDirectory {
   interface RelabelSink {
     /**
      * For callers whose rows are not rewritable: a full build and a bulk load emit their rows in
-     * document order into storage they have already sealed. Those paths only append, and an append does
-     * not lengthen a label, so ignoring a long one costs them nothing.
+     * document order into storage they have already sealed. Rows already emitted cannot follow a later
+     * relabel; these callers retain their append labels without cluster shortening.
      */
     RelabelSink SEALED = new RelabelSink() {
       @Override
