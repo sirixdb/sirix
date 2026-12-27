@@ -376,7 +376,9 @@ was restored afterwards.
 `HotWriterLeafRetentionAllocationBudgetTest` compares two kinds of put in one loop: one that reads a
 committed neighbour, which the page cache owns, and one that reads a neighbour the transaction log
 owns. Their allocation must be equal, and neither may take a guard on a leaf of the page cache. It
-runs in the same `dictionaryReadViewAllocationTest` fork: in the shared core JVM the first kind read
+runs in the `zeroAllocationBudgetTest` fork without a top-tier compiler: blocking compilation alone
+does not exclude one-off compile-request allocations from either arm. Its runtime lane assertion
+rejects the former configuration. In the shared core JVM the first kind read
 24 bytes per put higher (2026-11-18), because it asks the transaction log two more questions and a
 sibling suite's inline mock of `TransactionIntentLog` had instrumented that class.
 Its third case (2026-12-25) bounds a put of the opaque value a stored leaf already holds at one

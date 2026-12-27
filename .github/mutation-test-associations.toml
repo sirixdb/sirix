@@ -282,6 +282,10 @@ class = "io.sirix.index.hot.AbstractHOTIndexWriter"
 tests = ["io.sirix.index.name.NameIndexLongSharedPrefixRoutingTest", "io.sirix.index.hot.HOTBranchRouteGuardTest", "io.sirix.index.hot.HOTDirectionOneSplitHalfAtomicityTest", "io.sirix.index.hot.HOTTraversalResolutionTest", "io.sirix.index.hot.HOTConstructedShapeIntegrationTest"]
 
 [[association]]
+class = "io.sirix.index.hot.HOTIncrementalInsert"
+tests = ["io.sirix.index.hot.HOTDescentAnalysisTest"]
+
+[[association]]
 class = "io.sirix.index.hot.NameKeySerializer"
 tests = ["io.sirix.index.hot.NameKeySerializerRoutableBoundTest", "io.sirix.index.name.NameIndexLongSharedPrefixRoutingTest"]
 
