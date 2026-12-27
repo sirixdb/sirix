@@ -38,8 +38,8 @@
      room for a longer record moves to a frame of twice the size and gives the former one back. The
      move went on reading the moved record's links from there, and `setName` read the path of the
      element through the cursor, which was bound there too. An XML move now copies the record out
-     of its page as soon as it has read it. A JSON move needs the keys only, so it takes those and
-     never reads the record again; a copy would hold the value as well. Both repair 5 too. `setName`
+     of its page as soon as it has read it. A JSON move needs the links only, so it reads
+     those and nothing from the page afterwards; a copy would hold the value as well. Both repair 5 too. `setName`
      binds the cursor again when the page got another frame.
 - Why tests missed it: Tests of large values used one or two records, and tests of many records used
   small ones, so no page was ever full while a record in it grew. Each record leaves its page only
