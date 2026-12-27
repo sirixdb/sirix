@@ -216,10 +216,9 @@ kind, both attributes or both child elements, and MUST differ. Creating an XML r
 other path MUST fail before the resource exists, and the error MUST name the path. The conventional
 paths of an XML resource are `@_validFrom` and `@_validTo`.
 
-`xn:store` and `xn:load` MUST accept the options `validFromPath`, `validToPath`,
-`useConventionalValidTime` and `autoCreateValidTimeIndex` with the meaning and defaults they have for
-`jn:store`. When the index is created automatically, it MUST be in the revision that stores the
-document. For child-element bounds nothing is created automatically, and that is not an error.
+`xn:store` and `xn:load` MUST accept valid-time configuration through
+[XML creation options](../docs/STORE_LOAD_FUNCTIONS_SPEC.md#xml-creation-options), which defines the
+accepted members, defaults and refusals. Automatic index creation is deferred with VER-403.
 
 A resource created before this requirement can hold any two paths. It MUST stay usable. `xn:valid-at`
 and `xn:open-bitemporal` MUST refuse it with a query error that names the path, and `sdb:valid-from`

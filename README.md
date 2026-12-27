@@ -566,7 +566,7 @@ See the [JSON revision-diff sidecar contract](docs/DISK_FORMAT.md#json-revision-
 
 Query both time dimensions (see [Bitemporal: Two Kinds of Time](#bitemporal-two-kinds-of-time) above for why this matters).
 
-Configure a resource with valid time paths (also settable via REST query parameters). The JSONiq
+Configure a JSON resource with valid time paths (also settable via REST query parameters). The JSONiq
 and REST store layers create a VALIDTIME interval index and dateTime CAS indexes automatically;
 configuration through the core API alone does not create indexes:
 

@@ -2001,18 +2001,18 @@ public final class ResourceConfiguration {
      * Set the valid time configuration for bitemporal queries.
      *
      * <p>
-     * When set, this enables first-class valid time support with optimized bitemporal queries using
-     * functions like jn:valid-at() and jn:open-bitemporal().
+     * When set, this enables valid time queries using {@code jn:valid-at}/{@code jn:open-bitemporal}
+     * for JSON and {@code xn:valid-at}/{@code xn:open-bitemporal} for XML.
      * </p>
      *
      * <p>
-     * The persistent valid-time interval index and two {@code xs:dateTime} CAS indexes over the
-     * valid-time fields are created automatically by the store layers (JSONiq
+     * For JSON, the persistent valid-time interval index and two {@code xs:dateTime} CAS indexes over
+     * the valid-time fields are created automatically by the store layers (JSONiq
      * {@code jn:store}/{@code jn:load} with valid-time options and the REST create handler); resources
      * created directly through the Java API can create them explicitly via
      * {@code jn:create-valid-time-index}/{@code jn:create-cas-index} or the
      * {@code io.sirix.query.json.ValidTimeIndexes} helper. Setting this configuration alone does not
-     * create any index.
+     * create any index. XML queries use an exact scan; XML indexes are deferred (VER-403).
      * </p>
      *
      * @param validTimeConfig the valid time configuration, or null to disable
@@ -2059,8 +2059,8 @@ public final class ResourceConfiguration {
      * resource refuses any other path (CONF-112).
      * </p>
      *
-     * @param validFromPath JSON path to the validFrom field (e.g., "$.validFrom" or "validFrom")
-     * @param validToPath JSON path to the validTo field (e.g., "$.validTo" or "validTo")
+     * @param validFromPath path to the start bound; XML paths follow {@link XmlValidTimePath}
+     * @param validToPath path to the end bound; XML paths follow {@link XmlValidTimePath}
      * @return reference to the builder object
      * @throws NullPointerException if any argument is null
      */

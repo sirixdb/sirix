@@ -1006,8 +1006,9 @@ Open engineering questions (not optional release scope):
   repeated isolate cycles. I2 identified custom snapshot append workers as the
   teardown laggards ([postmortem](../docs/postmortems/native-snapshot-executor-teardown.md));
   the complete runtime owner and repeated teardown remain release gates.
-- I6/XML parity: implement the XML valid-time path adapter above and choose the
-  index implementation; scan/index equivalence is required before release.
+- I6/XML parity: expose the engine's XML valid-time path adapter through the library and implement
+  [VER-403](VER-versioning-bitemporal.md#ver-403--xml-valid-time-index); scan/index equivalence is
+  required before release.
 - I8/XML parity: prove the full XML diff observer and include-data serializer
   remain within admitted workspace for deep/wide documents; the current list
   implementations are not evidence of bounded delivery.

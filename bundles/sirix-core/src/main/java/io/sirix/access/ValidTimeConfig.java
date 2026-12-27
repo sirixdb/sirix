@@ -42,9 +42,9 @@ import static java.util.Objects.requireNonNull;
  * </p>
  *
  * <p>
- * This configuration specifies the JSON paths where valid time boundaries are stored, enabling
- * optimized bitemporal queries. The paths of an XML resource are those of {@link XmlValidTimePath};
- * the methods that normalize or split a path are for JSON paths only.
+ * This configuration specifies the paths where valid time boundaries are stored, enabling optimized
+ * bitemporal queries. The paths of an XML resource are those of {@link XmlValidTimePath}; the
+ * methods that normalize or split a path are for JSON paths only.
  * </p>
  *
  * @author Johannes Lichtenberger
@@ -52,12 +52,12 @@ import static java.util.Objects.requireNonNull;
 public final class ValidTimeConfig {
 
   /**
-   * JSON path to the validFrom field (start of valid time interval).
+   * Configured path to the start of the valid time interval.
    */
   private final String validFromPath;
 
   /**
-   * JSON path to the validTo field (end of valid time interval).
+   * Configured path to the end of the valid time interval.
    */
   private final String validToPath;
 
@@ -71,8 +71,8 @@ public final class ValidTimeConfig {
   /**
    * Creates a new valid time configuration.
    *
-   * @param validFromPath JSON path to the validFrom field (e.g., "$.validFrom" or "validFrom")
-   * @param validToPath JSON path to the validTo field (e.g., "$.validTo" or "validTo")
+   * @param validFromPath path to the start bound; XML paths follow {@link XmlValidTimePath}
+   * @param validToPath path to the end bound; XML paths follow {@link XmlValidTimePath}
    * @throws NullPointerException if any argument is null
    */
   public ValidTimeConfig(String validFromPath, String validToPath) {
@@ -113,8 +113,8 @@ public final class ValidTimeConfig {
   /**
    * Creates a valid time configuration with custom paths.
    *
-   * @param validFromPath JSON path to the validFrom field
-   * @param validToPath JSON path to the validTo field
+   * @param validFromPath path to the start bound; XML paths follow {@link XmlValidTimePath}
+   * @param validToPath path to the end bound; XML paths follow {@link XmlValidTimePath}
    * @return a new ValidTimeConfig
    */
   public static ValidTimeConfig withPaths(String validFromPath, String validToPath) {
@@ -122,7 +122,7 @@ public final class ValidTimeConfig {
   }
 
   /**
-   * Gets the JSON path to the validFrom field.
+   * Gets the path to the start bound; XML paths follow {@link XmlValidTimePath}.
    *
    * @return the validFrom path
    */
@@ -131,7 +131,7 @@ public final class ValidTimeConfig {
   }
 
   /**
-   * Gets the JSON path to the validTo field.
+   * Gets the path to the end bound; XML paths follow {@link XmlValidTimePath}.
    *
    * @return the validTo path
    */

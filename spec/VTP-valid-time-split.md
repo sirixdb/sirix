@@ -52,7 +52,7 @@ One interval planner and one batch service serve both. Only this adapter differs
 | | JSON | XML |
 |---|---|---|
 | Record | object whose parent is an array, at any depth | element whose parent is an element |
-| Bounds | direct members, by the configured names | one attribute each (recommended), or one text-only child element each (the path rules arrive with XML valid time) |
+| Bounds | direct members, by the configured names | one attribute each (recommended), or one text-only child element each (paths follow [CONF-112](CONF-configuration.md#conf-112--valid-time-paths-of-an-xml-resource)) |
 | Place of the pieces | the array slot of the original | the sibling position of the original |
 | Finite bound on a piece that had none | replaces a stored null in place; an absent member is appended last | attribute added, or child element appended last |
 | Content | members, any nesting | attributes, namespaces, text, comments, processing instructions, child elements |

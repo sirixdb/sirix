@@ -409,6 +409,9 @@ subtree copy, attribute insert, value change, attribute rename, attribute remova
 record removal, move of a record or of an ancestor, replacement, rollback, revert and truncate. A
 failure while the index is maintained MUST leave the transaction rollback-only.
 
+When automatic index creation is supported, it MUST be in the revision that stores the document.
+For child-element bounds nothing is created automatically, and that is not an error.
+
 Creating the index on a resource whose bounds are child elements MUST fail before any change, and
 the error MUST name the layout. Temporal functions then use the scan.
 

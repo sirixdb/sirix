@@ -103,8 +103,8 @@
   parameters). The records, the paths and the read functions are implemented on the exact scan; the
   index, its functions and the REST parameters are not. The disk format does not change.
 - Change the XML bound paths of the
-  [native library](NATIVE-embedded-c-api.md) from paths of several steps to the one step of CONF-112,
-  which is what the JSON readers support.
+  [native library](NATIVE-embedded-c-api.md) from paths of several steps to the one step defined by
+  [CONF-112](CONF-configuration.md#conf-112--valid-time-paths-of-an-xml-resource).
 - Change [CONF-111](CONF-configuration.md#conf-111--supported-hash-kinds) and
   [JAPI-113](JAPI-java-api.md#japi-113--hash-kind-api-domain): every creation surface names the
   hash choice `hashType`. `ResourceConfiguration.Builder.hashKind` becomes `hashType` without an
