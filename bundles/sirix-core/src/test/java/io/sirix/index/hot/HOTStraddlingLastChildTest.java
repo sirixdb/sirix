@@ -194,6 +194,29 @@ final class HOTStraddlingLastChildTest {
     }
   }
 
+  /** The same beside the last two children: there is no child behind them. */
+  @ParameterizedTest
+  @CsvSource({"8000, 8080, 8600", "8600, 8680, 8080", "8000, 8080 8480, 8600", "8200 8600, 8680, 8080"})
+  void aFullNodeIsSplitForAKeyBesideItsLastChildren(final String first, final String second, final String next) {
+    try (HOTRawTrie trie = trie()) {
+      final PageReference[] children = new PageReference[32];
+      final int[] partials = new int[32];
+      for (int i = 0; i < 30; i++) {
+        children[i] = trie.leaf(1, "00%02x".formatted(i << 3));
+        partials[i] = i;
+      }
+      children[30] = trie.leaf(1, first.split(" "));
+      partials[30] = 0b100000;
+      children[31] = trie.leaf(1, second.split(" "));
+      partials[31] = 0b110000;
+      trie.install(trie.node(new int[] {0, 8, 9, 10, 11, 12}, partials, children));
+      trie.put(key(next), value(1, 2));
+      trie.check();
+      trie.commit();
+      trie.reopen();
+    }
+  }
+
   /**
    * A key which parts from the leaf at bit 12 (08), which the node has for its second child only,
    * goes into the leaf. While that has room, to the last byte, it is not split, and it does not

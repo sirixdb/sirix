@@ -5,6 +5,7 @@ package io.sirix.index.hot;
 
 import io.sirix.access.Databases;
 import io.sirix.index.IndexType;
+import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.page.PageReference;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
@@ -15,8 +16,11 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 import java.nio.file.Path;
+import java.util.Arrays;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * The writer publishes a node only if its children are in key order: a child's keys all come after
@@ -61,6 +65,24 @@ final class HOTNodeOrderCheckTest {
     // A shorter key after a longer one: what the buffer still holds behind it does not count.
     assertEquals(false, refused(shared + " | 20 | 2001"));
     assertEquals(false, refused(shared + " | 20 + 21 | 2101"));
+  }
+
+  /**
+   * A key goes into the buffer the writer has if it fits, to the last byte; only a longer one gets a
+   * new buffer.
+   */
+  @ParameterizedTest
+  @CsvSource({"3, true", "4, true", "5, false"})
+  void aKeyWhichFitsAllocatesNothing(final int length, final boolean fits) {
+    try (HOTLeafPage leaf = new HOTLeafPage(1, 1, IndexType.PROJECTION)) {
+      final byte[] key = {9, 8, 7, 6, 5};
+      final byte[] stored = Arrays.copyOf(key, length);
+      assertTrue(leaf.put(stored, new byte[1]));
+      final byte[] buffer = new byte[4];
+      final byte[] copy = AbstractHOTIndexWriter.keyCopiedInto(buffer, leaf, 0, length);
+      assertEquals(fits, copy == buffer);
+      assertArrayEquals(stored, Arrays.copyOf(copy, length));
+    }
   }
 
   private boolean refused(final String children) throws ReflectiveOperationException {

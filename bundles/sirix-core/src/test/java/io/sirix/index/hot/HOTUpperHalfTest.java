@@ -43,7 +43,11 @@ final class HOTUpperHalfTest {
   }
 
   private static void splitAndGoOn(final HOTRawTrie trie, final String next) {
-    trie.put(key("0b00"), value(32_000, 2));
+    splitAndGoOn(trie, "0b00", next);
+  }
+
+  private static void splitAndGoOn(final HOTRawTrie trie, final String splitting, final String next) {
+    trie.put(key(splitting), value(32_000, 2));
     trie.check();
     trie.put(key(next), value(1, 3));
     trie.check();
@@ -68,6 +72,30 @@ final class HOTUpperHalfTest {
       trie.install(trie.node(new int[] {0, 4, 6}, new int[] {0b000, 0b001, 0b100, 0b110}, trie.leaf(0, "0000"),
           trie.leaf(32_000, "0200", "0a00"), trie.leaf(0, "8000"), trie.leaf(0, "8800")));
       splitAndGoOn(trie, next);
+    }
+  }
+
+  /**
+   * The split leaf lies on the one-side of two branches above the split bit; both halves stay there.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"c800", "c900", "cc00", "ce00"})
+  void theUpperHalfKeepsTheBranchesAboveTheSplitBit(final String next) {
+    try (HOTRawTrie trie = trie()) {
+      trie.install(trie.node(new int[] {0, 1, 6}, new int[] {0b000, 0b100, 0b110, 0b111}, trie.leaf(0, "0000"),
+          trie.leaf(0, "8000"), trie.leaf(0, "c000"), trie.leaf(32_000, "c200", "ca00")));
+      splitAndGoOn(trie, "cb00", next);
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"c800", "c900", "cc00", "ce00"})
+  void theUpperHalfKeepsThemInANodeWithTheSplitBit(final String next) {
+    try (HOTRawTrie trie = trie()) {
+      trie.install(
+          trie.node(new int[] {0, 1, 4, 6}, new int[] {0b0000, 0b0010, 0b1000, 0b1100, 0b1101}, trie.leaf(0, "0000"),
+              trie.leaf(0, "0800"), trie.leaf(0, "8000"), trie.leaf(0, "c000"), trie.leaf(32_000, "c200", "ca00")));
+      splitAndGoOn(trie, "cb00", next);
     }
   }
 

@@ -9,6 +9,7 @@ import io.sirix.page.PageReference;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -17,6 +18,7 @@ import java.nio.file.Path;
 
 import static io.sirix.index.hot.HOTRawTrie.key;
 import static io.sirix.index.hot.HOTRawTrie.value;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
@@ -70,7 +72,10 @@ final class HOTKeyInFrontOfUpperHalfTest {
     }
   }
 
-  /** An empty leaf below a node is structural corruption: there is no key to ask, so nothing is folded. */
+  /**
+   * An empty leaf below a node is structural corruption: there is no key to ask, so nothing is
+   * folded.
+   */
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
   void anEmptyLeafInFrontRefusesTheInsert(final boolean alone) {
@@ -82,6 +87,21 @@ final class HOTKeyInFrontOfUpperHalfTest {
           : trie.node(new int[] {0, 6, 7}, new int[] {0b000, 0b001, 0b010, 0b100}, trie.leaf(1),
               inFront(trie, "0100 2100"), split, behind));
       assertThrows(RuntimeException.class, () -> trie.put(key("2a01"), value(32_000, 2)));
+    }
+  }
+
+  /**
+   * With a leaf in front of the empty one there is a first key, and the insert succeeds. The last key
+   * is missing, so the halves are not folded into the node: they get one of their own.
+   */
+  @Test
+  void anEmptyLeafBehindAnotherInFrontKeepsTheHalvesApart() {
+    try (HOTRawTrie trie = trie()) {
+      trie.install(trie.node(new int[] {0, 6, 7}, new int[] {0b000, 0b001, 0b010, 0b100}, inFront(trie, "0000"),
+          trie.leaf(1), trie.leaf(32_000, "2200", "2a00"), trie.leaf(0, "8000")));
+      trie.put(key("2a01"), value(32_000, 2));
+      trie.check();
+      assertEquals(4, trie.childrenOfRoot());
     }
   }
 

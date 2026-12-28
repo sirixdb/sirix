@@ -191,6 +191,13 @@ final class HOTRawTrie implements AutoCloseable {
     compare(writer.getRootReference(), transaction.getStorageEngineWriter(), model);
   }
 
+  /** How many children the root node of the open transaction has. */
+  int childrenOfRoot() {
+    final Page root =
+        transaction.getStorageEngineWriter().loadHOTPage(Objects.requireNonNull(writer.getRootReference()));
+    return ((HOTIndirectPage) Objects.requireNonNull(root)).getNumChildren();
+  }
+
   /** How many leaf pages the trie of the open transaction has. */
   int leaves() {
     return leaves(Objects.requireNonNull(writer.getRootReference()));
