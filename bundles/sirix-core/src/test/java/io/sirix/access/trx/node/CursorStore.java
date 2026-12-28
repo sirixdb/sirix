@@ -1,0 +1,251 @@
+package io.sirix.access.trx.node;
+
+import io.sirix.access.DatabaseConfiguration;
+import io.sirix.access.Databases;
+import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.page.NodeStorageEngineReader;
+import io.sirix.api.Database;
+import io.sirix.api.NodeCursor;
+import io.sirix.api.NodeReadOnlyTrx;
+import io.sirix.api.NodeTrx;
+import io.sirix.api.ResourceSession;
+import io.sirix.api.json.JsonNodeReadOnlyTrx;
+import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.api.json.JsonResourceSession;
+import io.sirix.api.xml.XmlNodeReadOnlyTrx;
+import io.sirix.api.xml.XmlNodeTrx;
+import io.sirix.api.xml.XmlResourceSession;
+import io.sirix.cache.IndexLogKey;
+import io.sirix.index.IndexType;
+import io.sirix.page.KeyValueLeafPage;
+import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.service.xml.shredder.XmlShredder;
+import io.sirix.settings.Constants;
+import io.sirix.settings.VersioningType;
+
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * A store with one container whose children fill several record pages, as JSON or as XML: what the
+ * tests of cursor movement (JAPI-105, JAPI-114) move over. The JSON document is an array of numbers
+ * and strings, the XML document an element with one element per child, each around a text.
+ */
+public final class CursorStore implements AutoCloseable {
+
+  /** The two kinds of document a cursor reads. */
+  public enum Format {
+    JSON, XML
+  }
+
+  /** Node keys per record page. */
+  public static final int PAGE_SPAN = 1 << Constants.NDP_NODE_COUNT_EXPONENT;
+
+  private static final String RESOURCE = "cursors";
+
+  private final Format format;
+  private final Database<?> database;
+  private final ResourceSession<? extends NodeReadOnlyTrx, ? extends NodeTrx> session;
+
+  private CursorStore(final Format format, final Database<?> database,
+      final ResourceSession<? extends NodeReadOnlyTrx, ? extends NodeTrx> session) {
+    this.format = format;
+    this.database = database;
+    this.session = session;
+  }
+
+  /** Create a store and commit a document with the given number of children as revision 1. */
+  public static CursorStore create(final Path directory, final Format format, final VersioningType versioning,
+      final int children) {
+    return create(directory, format, versioning, children, false);
+  }
+
+  /** As above, with or without DeweyIDs. */
+  public static CursorStore create(final Path directory, final Format format, final VersioningType versioning,
+      final int children, final boolean deweyIds) {
+    final Path file = directory.resolve(format.name().toLowerCase(Locale.ROOT));
+    final ResourceConfiguration config = ResourceConfiguration.newBuilder(RESOURCE)
+                                                              .versioningApproach(versioning)
+                                                              .maxNumberOfRevisionsToRestore(3)
+                                                              .useDeweyIDs(deweyIds)
+                                                              .build();
+    final StringBuilder document = new StringBuilder(children * 12);
+    if (format == Format.JSON) {
+      for (int i = 0; i < children; i++) {
+        document.append(i == 0
+            ? '['
+            : ',');
+        if (i % 3 == 0) {
+          document.append('"').append(textOf(i)).append('"');
+        } else {
+          document.append(i);
+        }
+      }
+      document.append(']');
+      Databases.createJsonDatabase(new DatabaseConfiguration(file));
+      final Database<JsonResourceSession> database = Databases.openJsonDatabase(file);
+      database.createResource(config);
+      final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+      try (JsonNodeTrx writer = session.beginNodeTrx()) {
+        writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(document.toString()));
+      }
+      return new CursorStore(format, database, session);
+    }
+    document.append("<r>");
+    for (int i = 0; i < children; i++) {
+      document.append("<e>").append(textOf(i)).append("</e>");
+    }
+    document.append("</r>");
+    Databases.createXmlDatabase(new DatabaseConfiguration(file));
+    final Database<XmlResourceSession> database = Databases.openXmlDatabase(file);
+    database.createResource(config);
+    final XmlResourceSession session = database.beginResourceSession(RESOURCE);
+    try (XmlNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader(document.toString()));
+    }
+    return new CursorStore(format, database, session);
+  }
+
+  public static String textOf(final int child) {
+    return "text " + child;
+  }
+
+  public Format format() {
+    return format;
+  }
+
+  /** A read-only cursor on the latest revision. */
+  public NodeCursor reader() {
+    return (NodeCursor) session.beginNodeReadOnlyTrx();
+  }
+
+  public NodeCursor reader(final int revision) {
+    return (NodeCursor) session.beginNodeReadOnlyTrx(revision);
+  }
+
+  /** A write cursor; {@link #transaction} is its other face. */
+  public NodeCursor writer() {
+    return (NodeCursor) session.beginNodeTrx();
+  }
+
+  /** The transaction behind a cursor. */
+  public static NodeReadOnlyTrx transaction(final NodeCursor cursor) {
+    return (NodeReadOnlyTrx) cursor;
+  }
+
+  public static void commit(final NodeCursor writer) {
+    ((NodeTrx) writer).commit();
+  }
+
+  /** Remove the node a write cursor stands on, with its descendants. */
+  public void remove(final NodeCursor writer) {
+    if (format == Format.JSON) {
+      ((JsonNodeTrx) writer).remove();
+    } else {
+      ((XmlNodeTrx) writer).remove();
+    }
+  }
+
+  public int latestRevision() {
+    return session.getMostRecentRevisionNumber();
+  }
+
+  public long databaseId() {
+    return session.getResourceConfig().getDatabaseId();
+  }
+
+  /** Every node key the latest revision holds, in document order of the container's children. */
+  public long[] keys() {
+    final NodeCursor reader = reader();
+    try (NodeReadOnlyTrx transaction = transaction(reader)) {
+      final List<Long> keys = new ArrayList<>();
+      reader.moveToDocumentRoot();
+      while (reader.hasFirstChild() || reader.hasRightSibling() || reader.getNodeKey() != 0) {
+        keys.add(reader.getNodeKey());
+        if (reader.moveToFirstChild()) {
+          continue;
+        }
+        while (!reader.hasRightSibling() && reader.moveToParent()) {
+          if (reader.getNodeKey() == 0) {
+            return toArray(keys);
+          }
+        }
+        reader.moveToRightSibling();
+      }
+      return toArray(keys);
+    }
+  }
+
+  private static long[] toArray(final List<Long> keys) {
+    return keys.stream().mapToLong(Long::longValue).toArray();
+  }
+
+  /** Change the value of a leaf in a write transaction whose cursor may stand anywhere. */
+  public void setText(final NodeCursor writer, final long leafKey, final String text) {
+    if (!writer.moveTo(leafKey)) {
+      throw new IllegalStateException("no leaf " + leafKey);
+    }
+    if (format == Format.JSON) {
+      ((JsonNodeTrx) writer).setStringValue(text);
+    } else {
+      ((XmlNodeTrx) writer).setValue(text);
+    }
+  }
+
+  /** Whether the record a cursor stands on is a leaf that {@link #setText} can change. */
+  public boolean onTextLeaf(final NodeCursor cursor) {
+    return format == Format.JSON
+        ? ((JsonNodeReadOnlyTrx) cursor).isStringValue()
+        : ((XmlNodeReadOnlyTrx) cursor).isText();
+  }
+
+  /** Everything a caller can read about the record a cursor stands on. */
+  public List<Object> recordAt(final NodeCursor cursor) {
+    final List<Object> record = new ArrayList<>(8);
+    record.add(cursor.getNodeKey());
+    record.add(cursor.getKind());
+    record.add(cursor.getParentKey());
+    record.add(cursor.getLeftSiblingKey());
+    record.add(cursor.getRightSiblingKey());
+    record.add(cursor.getFirstChildKey());
+    if (cursor instanceof JsonNodeReadOnlyTrx json) {
+      if (json.isStringValue()) {
+        record.add(json.getValue());
+      } else if (json.isNumberValue()) {
+        record.add(json.getNumberValue());
+      }
+    } else if (cursor instanceof XmlNodeReadOnlyTrx xml) {
+      record.add(xml.isText()
+          ? xml.getValue()
+          : String.valueOf(xml.getName()));
+    }
+    return record;
+  }
+
+  /**
+   * The page a fresh reader of the same revision finds for a key: the instance every reader of that
+   * revision shares while it is cached. No guard is left on it.
+   */
+  public KeyValueLeafPage pageOf(final NodeCursor cursor, final long nodeKey) {
+    try (NodeReadOnlyTrx probe = transaction(reader(transaction(cursor).getRevisionNumber()))) {
+      final var engine = (NodeStorageEngineReader) probe.getStorageEngineReader();
+      return (KeyValueLeafPage) engine.getRecordPage(new IndexLogKey(IndexType.DOCUMENT,
+          nodeKey >> Constants.NDP_NODE_COUNT_EXPONENT, -1, engine.getRevisionNumber())).page();
+    }
+  }
+
+  /** Drop everything the buffer manager caches for this store, as an invalidation does. */
+  public void evictEverything() {
+    Databases.clearCachesForDatabase(databaseId());
+  }
+
+  @Override
+  public void close() {
+    final long databaseId = databaseId();
+    session.close();
+    Databases.clearCachesForDatabase(databaseId);
+    database.close();
+  }
+}

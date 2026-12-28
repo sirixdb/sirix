@@ -4078,7 +4078,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
           final boolean carriersKnownResolved = inPlace && carriers == KeyValueLeafPage.OverflowReferenceState.RESOLVED;
           // NO trie-lane resolution here, deliberately. This runs inside serializeSnapshotWindowAsync's
           // runAsync + parallel forEach, so many ForkJoinPool threads would enter a reader that is
-          // declared single-threaded, concurrently mutating currentPageGuard, a parse scratch buffer
+          // declared single-threaded, concurrently mutating guardedPage, a parse scratch buffer
           // and the resolver's own maps -- guard-count corruption and torn parses, neither visible to
           // a correctness witness. deepCopy()'s own refuseUnresolvedGlobalTags throws loudly on the
           // exact state a front would have handled, so no front is strictly SAFER than a front here.

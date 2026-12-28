@@ -199,7 +199,10 @@ run as proof of it.
 ## Remaining, in order — NOT queued; see *The verdict*
 
 Kept because each step's reasoning outlives the decision, and because a future workload with no
-record-page locality would revive the question.
+record-page locality would revive the question. The names are those of the time. A move now resolves
+its page through `acquireDocumentPage`, takes one guard without an object, and keeps it in the field
+`guardedPage`; `lookupSlotWithGuard` and `moveToSingletonSlowPath` are gone
+([cursor page lookup](CURSOR_PAGE_LOOKUP.md)).
 
 - **(a)** Guard-free page resolve on `NodeStorageEngineReader`: a `getRecordPage` variant that does
   not touch `currentPageGuard`.

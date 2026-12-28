@@ -1602,7 +1602,7 @@ pre-loaded. Record materialization is the other half of the problem — it runs 
 
 **The guard transfer is load-bearing.** The dictionary walk re-enters `getRecordPage` for NAME,
 PROJECTION and PATH_SUMMARY pages, and every entry calls `closeCurrentPageGuard()` and repoints
-`currentPageGuard` — while the caller of the outer lookup is about to read *this* page's `MemorySegment`
+`currentPageGuard` (now `guardedPage`) — while the caller of the outer lookup is about to read *this* page's `MemorySegment`
 believing it is guarded. A guard is therefore taken on entry and **adopted** into `currentPageGuard` on
 exit rather than re-acquired, so the count never dips. The failure mode is a use-after-free under
 eviction pressure, not a wrong value, so no correctness witness would see it. `setMostRecentPage` needs
