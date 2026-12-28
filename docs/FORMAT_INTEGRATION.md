@@ -42,10 +42,11 @@ and all others stay.
 | 2 | `ChangeLogFlagBlock`, `ChangeLogSlabDecoder`, `ChangeLogSlabEncoder`, `BitUnpackSimd`, four change-log tests |
 | 1 | `AbstractHOTIndexWriter`, `PageKind`, two tests. Part 2 then needs its stopgap back: without either, a small commit stores leaves it only passed |
 
-**The joined lists of node history** (FMT-244) came after the seven parts, as one commit of its own: "Let nodes that
-change together share their revisions". No later commit touches its code. `git revert` of it needs no other change
-and leaves part 5 as it was; [the maintainer decides](#nodes-that-change-together) whether it stays. To take out
-part 5, revert it first.
+**The joined lists of node history** (FMT-244) came after the seven parts, as three commits of their own: "Let nodes that
+change together share their revisions", the repair of its lookup, "Decode a common list once per loaded page", and
+"Count the repaired lookup of joined lists". No other commit touches their code. `git revert` of the three, the newest
+first, needs no other change and leaves part 5 as it was; [the maintainer decides](#nodes-that-change-together) whether it stays. To take out
+part 5, revert them first.
 
 ## Decisions where the parts met
 
@@ -178,7 +179,7 @@ operations:
 | Extrema of all groups, empty cache, last revision, bytes read | 13,866,275 | 14,892,242 | Part 4: fuller leaves. 18 % fewer read calls, 61 % fewer bytes allocated |
 | Publication of one record, 1,500 rows, commits 201 to 400, bytes | 16,653 | 22,713 | [below](#small-aggregate-trees) |
 | The same in the change-log kit's store of 2,000 records, bytes | 4,784 | 16,953 | [below](#small-aggregate-trees) |
-| Read of the history of a node with common irregular changes, instructions | 4,373 | 7,340 to 7,521 | [below](#nodes-that-change-together) |
+| Read of the history of a node with common irregular changes, instructions | 4,463 to 4,509 | 2,106 to 2,245 | [below](#nodes-that-change-together) |
 | Leaves of the path and name index, commit of one record, bytes | 148,916 | 148,940 | 3 bytes for each leaf |
 | Pages written by a commit of 5,000 records to 10,000 orders | 669 | 674 | 11 more valid-time leaves, in fewer bytes |
 
@@ -256,11 +257,15 @@ A list can therefore join a common list of its page now and say only what differ
 | the same, all pages | 11,814,732 | 15,988,098 | 8,406,631 |
 | SH1 25k, all pages | 120,211,887 | 61,226,058 | 61,226,058 |
 
-It adds no byte to a store without such nodes. A lookup of a long list there takes 1,563 → 1,629 instructions. The
-writer looks at five lists of a page that has four or more long ones, 4 to 5 % of the instructions that write that
+It adds no byte to a store without such nodes. A lookup of a long list there takes 1,563
+instructions without it and 1,567 to 1,631 with it, against 1,737 to 1,770 on main. The writer looks at five lists of a page that has four or more long ones, 4 to 5 % of the instructions that write that
 page; in whole commits the difference is smaller than that between two counts of the same code. Where nodes do change together,
-a commit of 200 changes takes 5.46 ms of processor time as on main, against 5.04 without the form, and **a lookup of
-such a node takes more**: 7,340 to 7,521 instructions against 4,373 on main and 5,671 without the form, about 0.2 µs.
+a commit of 200 changes takes the processor time of main.
+
+A lookup of such a node took 7,340 to 7,521 instructions at first, against 4,373 on main. It is
+[repaired](NODE_HISTORY_LAYOUT_STUDY.md#the-lookup-was-repaired) without a change of the stored bytes: a loaded page
+keeps its common lists decoded, within its size in the cache. Now it takes 2,106 to 2,245 instructions, against 4,463 to 4,509 on main in
+the same count.
 
 **The maintainer decides** before the freeze whether it stays. Without it the numbers of the middle column hold.
 What it brings and costs is in [the study](NODE_HISTORY_LAYOUT_STUDY.md#joined-lists).

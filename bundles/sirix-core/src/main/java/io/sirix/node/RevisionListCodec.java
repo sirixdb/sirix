@@ -495,19 +495,40 @@ public final class RevisionListCodec {
    */
   public static int @Nullable [] decodeJoined(final MemorySegment source, final long ownFrom, final long ownEnd,
       final long commonFrom, final long commonEnd) {
-    final int ownCount = count(source, ownFrom, ownEnd);
     final int commonCount = count(source, commonFrom, commonEnd);
-    if (ownCount < 0 || commonCount < 0) {
+    if (commonCount < 0) {
       return null;
     }
-    // Both parts are read once and dropped, so they lie in memory of the thread.
+    // Read once and dropped, so it lies in memory of the thread.
     final RevisionListCodec scratch = SCRATCH.get();
-    final int[] own = scratch.ownPart(ownCount);
     final int[] common = scratch.commonList(commonCount);
+    return decodeInto(source, commonFrom, commonEnd, commonCount, common)
+        ? scratch.joinOwn(source, ownFrom, ownEnd, common, commonCount)
+        : null;
+  }
+
+  /**
+   * {@link #decodeJoined} with a common list that is decoded already.
+   *
+   * @param source has at least {@link #SLACK} bytes behind {@code ownEnd}
+   * @param common the revisions of the common list, which stay as they are
+   * @return the revisions, or {@code null} when the own part is no packed history
+   */
+  public static int @Nullable [] join(final MemorySegment source, final long ownFrom, final long ownEnd,
+      final int[] common) {
+    return SCRATCH.get().joinOwn(source, ownFrom, ownEnd, common, common.length);
+  }
+
+  private int @Nullable [] joinOwn(final MemorySegment source, final long ownFrom, final long ownEnd,
+      final int[] common, final int commonCount) {
+    final int ownCount = count(source, ownFrom, ownEnd);
+    if (ownCount < 0) {
+      return null;
+    }
+    final int[] own = ownPart(ownCount);
     return decodeInto(source, ownFrom, ownEnd, ownCount, own)
-        && decodeInto(source, commonFrom, commonEnd, commonCount, common)
-            ? scratch.join(own, ownCount, common, commonCount)
-            : null;
+        ? join(own, ownCount, common, commonCount)
+        : null;
   }
 
   private int[] ownPart(final int count) {

@@ -344,7 +344,8 @@ have different lists with the same end. They can share a *common list* now. Each
 only what differs: a common change it missed, or a change of its own.
 
 **The maintainer decides whether it stays.** It changes the format, so the decision has to be made before the freeze.
-It is one commit, and reverting that commit takes it out again without another change.
+It is three commits: the form, the [repair of its lookup](#the-lookup-was-repaired) and the counts of the repair.
+Reverting them, the newest first, takes it out again without another change.
 
 ### What it brings
 
@@ -397,10 +398,11 @@ spread over 1.3 ms). A lookup of a node there takes 1,563 → 1,629 instructions
 
 ### What it costs where it does
 
-* **A lookup of a joined node** decodes the common list, which has at most twice as many revisions as the node, and a
-  short list more. In `SHARED` it takes 4,373 instructions on main, 5,671 without joined lists and 7,340 to 7,521 with
-  them, or 570, 604 and 756 ns of processor time (medians of three processes). It allocates the record and its array and
-  nothing else: 1,886, 1,548 and 1,548 to 1,572 bytes.
+* **A lookup of a joined node** copies the common list and applies the short list of its own. A loaded page decodes a
+  common list for the first lookup that needs it and keeps it ([below](#the-lookup-was-repaired)). In `SHARED` that is
+  2,106 to 2,245 instructions, against 4,463 to 4,509 on main.
+* **A page keeps the decoded common lists**, 4 bytes for a revision and 65,536 bytes at most. They count in the size by
+  which the cache charges the page, from the time it is loaded.
 * **The writer** compares each changed list of a page with the two common lists that most nodes share, then with at most
   four new ones, and makes a new one only if it halves what the nodes have of their own. Before these limits a page
   collected more than ten slightly different common lists, and after a thousand commits one of 200 changes took four times
@@ -412,13 +414,68 @@ spread over 1.3 ms). A lookup of a node there takes 1,563 → 1,629 instructions
 * **Two images.** Which lists are joined may depend on the joins that a page had when it was read, so equal contents can
   have different bytes on such a page. Elsewhere one content still has one image.
 
+### The lookup was repaired
+
+At first a lookup decoded the common list each time, up to twice the revisions of the node, and took 7,340 to 7,521
+instructions where main takes 4,373. The maintainer's condition of 2026-12-26 is that such a lookup is no slower than on
+main, with the same bytes and without a loss elsewhere. The stored bytes did not change; what a page in memory keeps
+did. All counts are of the kit's stores with 20,000 nodes and sliding snapshots: instructions
+are from two processes (one for `COUNTERS` and for commits), times are medians of five processes for `SHARED` and for
+commits and of three for the others, unless a row says otherwise.
+
+| Lookup of one node, warm | Main | Before | After |
+| --- | ---: | ---: | ---: |
+| `SHARED`, instructions | 4,463 to 4,509 | 7,444 to 7,679 | 2,106 to 2,245 |
+| `SHARED`, ns of processor time | 538 | 683 | 358 |
+| `HISTORIES`, instructions | 1,737 to 1,770 | 1,631 | 1,567 to 1,631 |
+| `HISTORIES`, ns | 152 | 144 | 146 |
+| `COUNTERS`, instructions | 1,015 | 958 | 962 |
+| `COUNTERS`, ns | 86 | 76 | 74 |
+
+The times of `SHARED` depend on how fast the machine writes the new arrays: between 148 and 411 ns after the repair, and
+between 349 and 625 on main. In every group of runs the lookup was faster than on main. The JIT compiler decides about
+24 allocated bytes of a lookup, before the repair and after it; otherwise it allocates the record and its array.
+
+| Other work | Main | Before | After |
+| --- | ---: | ---: | ---: |
+| `SHARED`, page loaded and merged for one lookup, all caches cleared, million instructions | 2.74 | 2.19 | 2.19 |
+| the same, allocated bytes | 36,877 | 31,542 | 32,421 |
+| `SHARED`, lookup in a write transaction, page modified, ns (two processes) | 587 | 695 | 384 |
+| `HISTORIES`, the same | 114 | 147 | 117 |
+| `SHARED`, commit of 200 changes, ms of processor time | 4.65 | 4.58 | 4.58 |
+| the same, million instructions | 25.6 | 25.7 | 25.5 |
+| `SHARED`, commit of one change, ms (three processes) | 1.45 | 1.39 | 1.36 |
+| `HISTORIES`, commit of 200 changes, ms | 4.74 | 4.00 | 4.03 |
+| the same, million instructions | 29.7 | 27.3 | 27.3 |
+| `COUNTERS`, commit of 200 changes, ms (three processes) | 13.9 | 12.6 | 12.5 |
+
+| Size in the caches after every node was read, merged pages / fragments | Main | Before | After |
+| --- | ---: | ---: | ---: |
+| `SHARED` | 163,840 / 376,832 | 40,960 / 90,112 | 44,060 / 96,288 |
+| `HISTORIES` | 196,608 / 393,216 | 114,688 / 221,184 | the same |
+| `COUNTERS` | 671,744 / 1,359,872 | 114,688 / 311,296 | the same |
+
+The time before the repair in a write transaction is from another run, in which main took 531 ns. The rows on merging,
+on the commit of one change and on the caches were counted before the last step of the repair, which only changed how a
+transaction reads packed lists from slots.
+
+A fragment is charged for its common lists too, although only a lookup in it would decode them.
+
+What a merge, a scan of the runs, the writer and the page on disk do with joined lists is as before: none of them decodes
+one more. In a page under modification the slots repeat the bytes of the common list, so the transaction finds a decoded
+one by these bytes. It reads packed lists from their slots in place now as well, which it copied first before.
+
+**Left:** the first lookup of a common list on a loaded page decodes it, as every lookup did before. A lookup also
+decodes a common list again that lies beyond the 65,536 bytes of its page, and one in a cached page whose fragments did
+not fit an encoded page together and which therefore has slots. No store counted here has such a page.
+
 ### Choices in it
 
 | Choice | Why | The other choice |
 | --- | --- | --- |
 | A node lists what differs, missed changes too | A missed change costs one revision | "My beginning, then the end of list *n*" cannot say a missed change, and a commit that sets a value to what it is records none (TXN-313) |
 | The common list is a list of its own | It can be what most nodes have | The longest list of a node as the common one. It was not counted: a missed change of that node would have to be repaired in all others, and a commit to it changes all others |
-| A common list has at most twice the revisions of a list that joins it | It bounds a lookup | Four times: up to 5 % fewer bytes on the pages of 200 nodes above, a third more with 1,024, and a lookup decodes up to twice as much |
+| A common list has at most twice the revisions of a list that joins it | It bounds the copy that a lookup makes, and what the first one decodes | Four times: up to 5 % fewer bytes on the pages of 200 nodes above, a third more with 1,024, and a lookup copies up to twice as much |
 | The page finds the groups by itself | No setting to know | |
 
 ## Choices a maintainer could take differently
