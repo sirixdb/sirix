@@ -5995,8 +5995,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * @param hi largest matching long, inclusive
    * @param needsSum whether the function reads the sum; without it the bounds of a page whose every
    *        value matches already answer the page
+   * @param needsExtremes whether the function reads the minimum or the maximum
    */
-  private record NumberAggregatePlan(long lo, long hi, boolean needsSum) {
+  private record NumberAggregatePlan(long lo, long hi, boolean needsSum, boolean needsExtremes) {
   }
 
   /** The plan of QRY-906, or {@code null} for every other shape. */
@@ -6008,7 +6009,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     final RegionCountPlan interval = foldNumericInterval(cp);
     return interval == null
         ? null
-        : new NumberAggregatePlan(interval.lo(), interval.hi(), "sum".equals(func) || "avg".equals(func));
+        : new NumberAggregatePlan(interval.lo(), interval.hi(), "sum".equals(func) || "avg".equals(func),
+            "min".equals(func) || "max".equals(func));
   }
 
   /**
@@ -6284,7 +6286,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     }
     final long[] out = columns.aggregate;
     if (!NumberRegionSimd.aggregateMatching(page.regionPayload(RegionTable.KIND_NUMBER), h, tag, plan.lo(), plan.hi(),
-        liveBits, out)) {
+        liveBits, plan.needsExtremes(), out)) {
       return false;
     }
     acc.addLongBatch(out[NumberRegionSimd.AGG_COUNT], out[NumberRegionSimd.AGG_SUM_HI],

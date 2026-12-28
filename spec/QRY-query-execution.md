@@ -869,7 +869,7 @@ lies between two neighbouring doubles.
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** `parallelGenericPredicateAggregate`, `setRegionOnlyCountEnabled` and the `filteredAggregatePages*` counters of [SirixVectorizedExecutor.java](../bundles/sirix-query/src/main/java/io/sirix/query/scan/SirixVectorizedExecutor.java); `aggregateMatching` of [NumberRegionSimd.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/NumberRegionSimd.java)
-- **Verified by:** [FilteredNumberAggregateWorkBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/FilteredNumberAggregateWorkBudgetTest.java); [FilteredNumberAggregateReadsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/FilteredNumberAggregateReadsTest.java); [NumberRegionFilteredAggregateAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/pax/NumberRegionFilteredAggregateAllocationTest.java)
+- **Verified by:** [FilteredNumberAggregateWorkBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/FilteredNumberAggregateWorkBudgetTest.java); [FilteredNumberAggregateReadsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/FilteredNumberAggregateReadsTest.java); [NumberRegionFilteredAggregateAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/pax/NumberRegionFilteredAggregateAllocationTest.java); [NumberRegionFilteredAggregateTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/pax/NumberRegionFilteredAggregateTest.java)
 - **Evidence class:** code+test (local execution)
 - **Gap/note:** A page that falls back costs its column read in addition to its record read. The stop rule bounds that per query. With 128-bit vectors the kernel takes its scalar loop, because x86 compiles neither masks nor shuffles of two longs. The older kernels of the package do not check this: on x86 with 128-bit vectors they allocate for every group of packed values.
 
@@ -881,11 +881,16 @@ lies between two neighbouring doubles.
 - The column route MUST NOT allocate per value, and the compiled kernel MUST allocate nothing. Nor
   may it before the vector kernels are warm: vector operations create an object each until they are
   compiled, so until then, and always with vectors of fewer than four longs, it reads value by value.
+- The kernel MUST read a column at most once, and its loop does only what the query needs: it computes
+  the extremes for `min` and `max` alone and the sum for no `min` or `max`, and where at most a quarter
+  of a column's values are current it visits those values and no others.
+- The span of the interval MUST NOT decide between the vector loop and the scalar one. The
+  vector loop's sum is exact in 128 bits like every other (QRY-903).
 - The switch of the filtered count, `sirix.scan.regionsOnly`, also switches this route. It is on by
   default and changes no answer.
 - The executor counts the pages it answered from columns and the pages that fell back.
 - The executor reaches the stored form of the number column through one method, which takes the
-  interval and gives count, exact sum, minimum and maximum, or declines. It MUST NOT read the
+  interval and gives the count with the exact sum, or with minimum and maximum, or declines. It MUST NOT read the
   encoding itself.
 
 ### QRY-906 — Aggregates the number column answers
@@ -1050,7 +1055,7 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-902 | `XmlDiffSessionTest`; `XmlDiffScriptPropertyTest` | partial |
 | QRY-903 | jqwik `FilteredNumberAggregateProperty` and `NumberRegionFilteredAggregateProperty`; `FilteredNumberAggregateTest`; `FilteredNumberAggregateVersioningTest`; `MixedNumberExtremesTest` | partial |
 | QRY-904 | jqwik `DecimalBoundsProperty`; `ColumnFilterDoubleLiteralTest`; `DecimalLiteralFilterTest`; `SignedZeroBoundsTest` | partial |
-| QRY-905 | `FilteredNumberAggregateWorkBudgetTest`; `FilteredNumberAggregateReadsTest`; `NumberRegionFilteredAggregateAllocationTest` | partial |
+| QRY-905 | `FilteredNumberAggregateWorkBudgetTest`; `FilteredNumberAggregateReadsTest`; `NumberRegionFilteredAggregateAllocationTest`; `NumberRegionFilteredAggregateTest` | partial |
 | QRY-906 | `FilteredNumberAggregateTest`; `NumberRegionFilteredAggregateTest` | partial |
 | QRY-907 | `FilteredNumberAggregateTest`; `FilteredNumberAggregateVersioningTest` | partial |
 | QRY-910 | See [QRY-910 verification](#qry-910--xml-temporal-functions). | partial |

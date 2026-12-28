@@ -28,7 +28,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 /**
  * The compiled aggregates over one number column allocate nothing, whatever the stored width. 7 and
  * 40 bits take the vector loop over packed values, with one and with two loads per group on 256-bit
- * vectors, and 64 the vector loop over plain values; 60 takes the scalar loop.
+ * vectors, 56 the same over a span whose sum leaves 64 bits, and 64 the vector loop over plain
+ * values; 60 takes the scalar loop.
  *
  * <p>
  * An exact-zero budget on {@link ZeroAllocationBudget} in its drained top-tier lane (CONV-306): the
@@ -44,8 +45,11 @@ final class NumberRegionFilteredAggregateAllocationTest {
   private static final int CALLS = 1024;
   private static final int VALUES = 1000;
 
-  /** Bits the values spread over: few enough that the vector loop can add all of them in 64 bits. */
+  /** Bits the values spread over: few enough that all of them add up within 64 bits. */
   private static final int SPREAD = 40;
+
+  /** Bits the values spread over whose sum leaves 64 bits. */
+  private static final int WIDE_SPREAD = 64;
 
   @AfterEach
   void restoreWarmup() {
@@ -53,11 +57,15 @@ final class NumberRegionFilteredAggregateAllocationTest {
   }
 
   private static FilteredAggregateFixture column(final int width) {
+    return column(width, SPREAD);
+  }
+
+  private static FilteredAggregateFixture column(final int width, final int spread) {
     BitUnpackSimd.setWarmupRemainingForTesting(0);
     final Random random = new Random(width);
     final long[] residuals = new long[VALUES];
     for (int i = 0; i < VALUES; i++) {
-      residuals[i] = random.nextLong() >>> 64 - Math.min(width, SPREAD);
+      residuals[i] = random.nextLong() >>> 64 - Math.min(width, spread);
     }
     return FilteredAggregateFixture.perTag(residuals, width, width == 64
         ? 0L
@@ -81,7 +89,7 @@ final class NumberRegionFilteredAggregateAllocationTest {
     long bytes = 0L;
     for (int call = 0; call < 2; call++) {
       final long before = counter.getThreadAllocatedBytes(thread);
-      NumberRegionSimd.aggregateMatching(column.payload, column.header, 0, lo, hi, null, out);
+      NumberRegionSimd.aggregateMatching(column.payload, column.header, 0, lo, hi, null, true, out);
       bytes = counter.getThreadAllocatedBytes(thread) - before;
     }
     assertNotEquals(0L, out[NumberRegionSimd.AGG_COUNT], "fixture");
@@ -92,10 +100,26 @@ final class NumberRegionFilteredAggregateAllocationTest {
   @Order(2)
   @ValueSource(ints = {7, 40, 60, 64})
   void aCompiledCallAllocatesNothing(final int width) throws Exception {
-    final FilteredAggregateFixture column = column(width);
+    assertAggregatesAllocateNothing(width, column(width));
+  }
+
+  /** The sum of a wide span takes the same vector loop. */
+  @ParameterizedTest
+  @Order(2)
+  @ValueSource(ints = {56, 64})
+  void aCompiledCallOverAWideSpanAllocatesNothing(final int width) throws Exception {
+    assertAggregatesAllocateNothing(width, column(width, WIDE_SPREAD));
+  }
+
+  private static void assertAggregatesAllocateNothing(final int width, final FilteredAggregateFixture column)
+      throws Exception {
     final long[] liveBits = new long[ColumnLoad.bitmapWords(VALUES)];
+    final long[] fewLiveBits = new long[liveBits.length];
     for (int i = 0; i < VALUES; i++) {
       liveBits[i >>> 6] |= (long) (i % 3 & 1) << (i & 63);
+      fewLiveBits[i >>> 6] |= (i % 9 == 0
+          ? 1L
+          : 0L) << (i & 63);
     }
     final long lo = column.header.tagMin[0] + 1L;
     final long hi = column.header.tagMax[0] - 1L;
@@ -104,11 +128,15 @@ final class NumberRegionFilteredAggregateAllocationTest {
     final long[] out = new long[NumberRegionSimd.AGG_SLOTS];
     assertAllocatesNothing("filtered aggregate at width " + width, () -> {
       long matched = 0L;
-      if (NumberRegionSimd.aggregateMatching(column.payload, column.header, 0, lo, hi, null, out)) {
-        matched += out[NumberRegionSimd.AGG_COUNT];
-      }
-      if (NumberRegionSimd.aggregateMatching(column.payload, column.header, 0, lo, hi, liveBits, out)) {
-        matched += out[NumberRegionSimd.AGG_COUNT];
+      for (int form = 0; form < 6; form++) {
+        final long[] bits = form < 2
+            ? null
+            : form < 4
+                ? liveBits
+                : fewLiveBits;
+        if (NumberRegionSimd.aggregateMatching(column.payload, column.header, 0, lo, hi, bits, (form & 1) == 0, out)) {
+          matched += out[NumberRegionSimd.AGG_COUNT];
+        }
       }
       return matched;
     });

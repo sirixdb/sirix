@@ -175,7 +175,7 @@ final class NumberRegionFilteredAggregateTest {
     final FilteredAggregateFixture column = FilteredAggregateFixture.perTag(new long[] {3L, 9L, 5L}, 4, 100L);
     final long[] out = new long[NumberRegionSimd.AGG_SLOTS];
     for (final long[] interval : new long[][] {{110L, 200L}, {0L, 102L}, {105L, 104L}}) {
-      assertTrue(NumberRegionSimd.aggregateMatching(MemorySegment.NULL, column.header, 0, interval[0], interval[1],
+      assertTrue(FilteredAggregateFixture.aggregate(MemorySegment.NULL, column.header, 0, interval[0], interval[1],
           null, out));
       FilteredAggregateFixture.assertAggregate(column.values, interval[0], interval[1], null, out, "no value read");
     }
@@ -190,14 +190,14 @@ final class NumberRegionFilteredAggregateTest {
       final long[] out = new long[NumberRegionSimd.AGG_SLOTS];
       final String what = "constant " + constant;
       assertTrue(
-          NumberRegionSimd.aggregateMatching(MemorySegment.NULL, column.header, 0, constant, constant, null, out));
+          FilteredAggregateFixture.aggregate(MemorySegment.NULL, column.header, 0, constant, constant, null, out));
       FilteredAggregateFixture.assertAggregate(column.values, constant, constant, null, out, what);
       assertTrue(
-          NumberRegionSimd.aggregateMatching(MemorySegment.NULL, column.header, 0, constant, constant, live, out));
+          FilteredAggregateFixture.aggregate(MemorySegment.NULL, column.header, 0, constant, constant, live, out));
       FilteredAggregateFixture.assertAggregate(column.values, constant, constant, live, out, what + ", some deleted");
       final long[] none = new long[live.length];
       assertTrue(
-          NumberRegionSimd.aggregateMatching(MemorySegment.NULL, column.header, 0, constant, constant, none, out));
+          FilteredAggregateFixture.aggregate(MemorySegment.NULL, column.header, 0, constant, constant, none, out));
       FilteredAggregateFixture.assertAggregate(column.values, constant, constant, none, out, what + ", all deleted");
     }
   }
@@ -238,7 +238,7 @@ final class NumberRegionFilteredAggregateTest {
             Arrays.sort(sorted);
             for (final long[] bits : new long[][] {null, live}) {
               final long[] out = new long[NumberRegionSimd.AGG_SLOTS];
-              assertTrue(NumberRegionSimd.aggregateMatching(payload, header, tag, sorted[40], sorted[250], bits, out));
+              assertTrue(FilteredAggregateFixture.aggregate(payload, header, tag, sorted[40], sorted[250], bits, out));
               FilteredAggregateFixture.assertAggregate(byTag[field], sorted[40], sorted[250], bits, out,
                   "layout " + header.encodingKind + ", field " + field);
             }
@@ -272,7 +272,7 @@ final class NumberRegionFilteredAggregateTest {
     inBothLoops(() -> {
       for (final long lo : new long[] {Long.MIN_VALUE, -(1L << 61), 0L}) {
         final long[] out = new long[NumberRegionSimd.AGG_SLOTS];
-        assertTrue(NumberRegionSimd.aggregateMatching(payload, header, tag, lo, 1L << 61, null, out));
+        assertTrue(FilteredAggregateFixture.aggregate(payload, header, tag, lo, 1L << 61, null, out));
         FilteredAggregateFixture.assertAggregate(second, lo, 1L << 61, null, out, "verbatim longs");
       }
     });
@@ -291,16 +291,90 @@ final class NumberRegionFilteredAggregateTest {
     final NumberRegion.Header header = new NumberRegion.Header().parseInto(payload);
     assertTrue(NumberRegion.isDelta(header.encodingKind), "the fixture must elect the delta layout");
     final long[] out = new long[NumberRegionSimd.AGG_SLOTS];
-    assertFalse(NumberRegionSimd.aggregateMatching(payload, header, 0, values[10], values[20], null, out));
-    assertTrue(NumberRegionSimd.aggregateMatching(payload, header, 0, 0L, values[0] - 1L, null, out));
+    assertFalse(FilteredAggregateFixture.aggregate(payload, header, 0, values[10], values[20], null, out));
+    assertTrue(FilteredAggregateFixture.aggregate(payload, header, 0, 0L, values[0] - 1L, null, out));
     FilteredAggregateFixture.assertAggregate(values, 0L, values[0] - 1L, null, out, "delta, nothing matches");
+  }
+
+  /**
+   * QRY-905: the span decides nothing but the form of the sum. Every value here is as far from the
+   * lower bound as its width allows, so whole offsets overflow 64 bits after a few of them.
+   */
+  @ParameterizedTest
+  @Verifies("QRY-905")
+  @ValueSource(ints = {55, 56, 57, 58, 63, 64})
+  void sumsOfTheWidestSpansAreExact(final int width) {
+    final int n = 1024;
+    final long[] residuals = new long[n];
+    Arrays.fill(residuals, BitUnpackSimd.maskFor(width));
+    residuals[3] = 0L;
+    residuals[900] = BitUnpackSimd.maskFor(width) >>> 1;
+    if (width == Long.SIZE) {
+      Arrays.fill(residuals, Long.MAX_VALUE);
+      residuals[3] = Long.MIN_VALUE;
+      residuals[900] = 0xFFFF_FFFFL;
+    }
+    final FilteredAggregateFixture column = FilteredAggregateFixture.perTag(residuals, width, width == Long.SIZE
+        ? 0L
+        : -(1L << (width - 1)));
+    final long[] live = randomLiveBits(n, width);
+    inBothLoops(() -> {
+      column.assertMatchesReference(Long.MIN_VALUE, Long.MAX_VALUE, null, "width " + width);
+      column.assertMatchesReference(Long.MIN_VALUE, Long.MAX_VALUE, live, "width " + width + ", some deleted");
+      column.assertMatchesReference(column.header.tagMin[0] + 1L, Long.MAX_VALUE, null, "width " + width + ", open");
+    });
+  }
+
+  /** QRY-905: few current values, in every position of a word, across words that hold none. */
+  @Test
+  @Verifies("QRY-905")
+  void fewCurrentValuesMatchThePlainLoop() {
+    final int n = 700;
+    final FilteredAggregateFixture column = FilteredAggregateFixture.perTag(randomResiduals(n, 11, 29L), 11, -900L);
+    inBothLoops(() -> {
+      for (int only = 0; only < n; only++) {
+        final long[] live = new long[ColumnLoad.bitmapWords(n)];
+        live[only >>> 6] |= 1L << (only & 63);
+        column.assertMatchesReference(Long.MIN_VALUE, Long.MAX_VALUE, live, "only value " + only);
+        live[0] |= 1L;
+        live[(n - 1) >>> 6] |= 1L << ((n - 1) & 63);
+        column.assertMatchesReference(Long.MIN_VALUE, Long.MAX_VALUE, live, "both ends and value " + only);
+      }
+    });
+  }
+
+  /** QRY-905: at most a quarter current means value by value; one more than that means groups. */
+  @Test
+  @Verifies("QRY-905")
+  void aQuarterOfTheValuesDecidesTheLoop() {
+    assertEquals(0, NumberRegionSimd.valuesWorthGrouping(0, 1000));
+    assertEquals(0, NumberRegionSimd.valuesWorthGrouping(250, 1000));
+    assertEquals(1000, NumberRegionSimd.valuesWorthGrouping(251, 1000));
+    assertEquals(1000, NumberRegionSimd.valuesWorthGrouping(1000, 1000));
+  }
+
+  /** The prefix that one 8-byte load decodes is as long as the bytes allow, and never longer. */
+  @Test
+  void oneLoadDecodesExactlyThePrefixWhoseEightBytesAreStored() {
+    for (int width = 1; width <= 64; width++) {
+      for (int bytes = 0; bytes <= 80; bytes++) {
+        int expected = 0;
+        if (width <= 57 || width == 64) {
+          while ((((long) expected * width) >>> 3) + Long.BYTES <= bytes) {
+            expected++;
+          }
+        }
+        assertEquals(expected, NumberRegionSimd.oneWordEnd(bytes, width), "width " + width + ", bytes " + bytes);
+      }
+    }
+    assertEquals(Integer.MAX_VALUE, NumberRegionSimd.oneWordEnd(1L << 40, 1));
   }
 
   @Test
   void theSumHasASignedHighLimb() {
     final FilteredAggregateFixture column = FilteredAggregateFixture.perTag(new long[] {1L, 2L, 3L}, 2, -10L);
     final long[] out = new long[NumberRegionSimd.AGG_SLOTS];
-    assertTrue(NumberRegionSimd.aggregateMatching(column.payload, column.header, 0, -9L, -8L, null, out));
+    assertTrue(FilteredAggregateFixture.aggregate(column.payload, column.header, 0, -9L, -8L, null, out));
     assertEquals(BigInteger.valueOf(-17L), FilteredAggregateFixture.sumOf(out));
     assertEquals(-1L, out[NumberRegionSimd.AGG_SUM_HI]);
   }

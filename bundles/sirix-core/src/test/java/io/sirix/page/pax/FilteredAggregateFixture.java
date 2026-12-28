@@ -7,6 +7,7 @@ import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.math.BigInteger;
+import java.util.Arrays;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -82,10 +83,31 @@ final class FilteredAggregateFixture {
     return out;
   }
 
+  /**
+   * All five results of the kernel: it is asked once for the sum and once for the extremes. Both
+   * answers must count alike, and hold in the slots not asked for what no value would give.
+   */
+  static boolean aggregate(final MemorySegment payload, final NumberRegion.Header header, final int tag, final long lo,
+      final long hi, final long[] liveBits, final long[] out) {
+    final long[] extremes = {-7L, -7L, -7L, -7L, -7L};
+    Arrays.fill(out, -7L);
+    final boolean answered = NumberRegionSimd.aggregateMatching(payload, header, tag, lo, hi, liveBits, false, out);
+    assertEquals(answered, NumberRegionSimd.aggregateMatching(payload, header, tag, lo, hi, liveBits, true, extremes));
+    if (answered) {
+      assertEquals(out[NumberRegionSimd.AGG_COUNT], extremes[NumberRegionSimd.AGG_COUNT], "both forms count alike");
+      assertEquals(Long.MAX_VALUE, out[NumberRegionSimd.AGG_MIN], "minimum not asked for");
+      assertEquals(Long.MIN_VALUE, out[NumberRegionSimd.AGG_MAX], "maximum not asked for");
+      assertEquals(BigInteger.ZERO, sumOf(extremes), "sum not asked for");
+      out[NumberRegionSimd.AGG_MIN] = extremes[NumberRegionSimd.AGG_MIN];
+      out[NumberRegionSimd.AGG_MAX] = extremes[NumberRegionSimd.AGG_MAX];
+    }
+    return answered;
+  }
+
   /** Runs the kernel over the whole tag and compares every result with the reference. */
   void assertMatchesReference(final long lo, final long hi, final long[] liveBits, final String what) {
-    final long[] out = {-7L, -7L, -7L, -7L, -7L};
-    assertTrue(NumberRegionSimd.aggregateMatching(payload, header, 0, lo, hi, liveBits, out), what + ": declined");
+    final long[] out = new long[NumberRegionSimd.AGG_SLOTS];
+    assertTrue(aggregate(payload, header, 0, lo, hi, liveBits, out), what + ": declined");
     assertAggregate(values, lo, hi, liveBits, out, what);
   }
 

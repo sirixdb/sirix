@@ -7,6 +7,9 @@
   `max` and `avg` over a number field that the same query filters are answered from the page's
   number column. They state when a page falls back to its records, that both routes give the same
   exact answer, and what a page that falls back may cost.
+  [QRY-905](QRY-query-execution.md#qry-905--cost-switch-and-kernel-boundary) also bounds the kernel's
+  loop: the sum or the extremes, never both, one vector loop whatever the interval's span, and only the
+  current values where few are current.
   [QRY-904](QRY-query-execution.md#qry-904--a-filter-decided-by-columns-compares-as-the-language-does)
   states for every filter decided by columns that a comparison with an `xs:double` literal compares
   doubles, that one with an `xs:decimal` literal is exact for integers and decimals, and when a filter
