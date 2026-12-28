@@ -308,7 +308,8 @@ final class ReferenceBlock {
         if (revision < 0 || revision > 0xFFFF_FFFFL) {
           throw refusal("a fragment revision beyond 32 bits");
         }
-        revision = (int) revision;
+        final int signed = (int) revision;
+        revision = signed;
       } else {
         final long step = readSigned(in);
         final long next = revision - step;

@@ -323,7 +323,8 @@ final class SettingsFormatNamesConformanceTest {
 
   private static int first(final JsonResourceSession session, final int revision) {
     try (final JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(revision)) {
-      assertTrue(reader.moveToFirstChild() && reader.moveToFirstChild());
+      assertTrue(reader.moveToFirstChild());
+      assertTrue(reader.moveToFirstChild());
       return reader.getNumberValue().intValue();
     }
   }
