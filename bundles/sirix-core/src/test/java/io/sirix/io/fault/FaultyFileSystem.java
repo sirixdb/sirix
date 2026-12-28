@@ -12,6 +12,7 @@ import java.lang.foreign.MemorySegment;
 import java.net.URI;
 import java.nio.ByteBuffer;
 import java.nio.MappedByteBuffer;
+import java.nio.channels.ClosedChannelException;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.channels.ReadableByteChannel;
@@ -37,6 +38,7 @@ import java.nio.file.attribute.FileAttributeView;
 import java.nio.file.attribute.UserPrincipalLookupService;
 import java.nio.file.spi.FileSystemProvider;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -57,6 +59,11 @@ import static java.util.Objects.requireNonNull;
  * <p>
  * Only the settings files escape, because the engine writes them through {@code java.io} streams.
  * No commit writes them.
+ *
+ * <p>
+ * A force is numbered and can fail like every other operation, but one that works does not reach
+ * the device. The tests ask what the files hold after a failure of the storage, not after a loss of
+ * power, and every process of the machine sees the bytes of a file with and without the force.
  */
 public final class FaultyFileSystem extends FileSystem {
 
@@ -439,7 +446,10 @@ public final class FaultyFileSystem extends FileSystem {
           && Files.notExists(file)) {
         change(Kind.CREATE, file);
       }
-      return new FaultyChannel(file, files.newFileChannel(file, options, attributes));
+      final Set<OpenOption> buffered = new HashSet<>(options);
+      // A write of such a channel is a write and a force in one; see the note on forces above.
+      buffered.removeAll(List.of(StandardOpenOption.DSYNC, StandardOpenOption.SYNC));
+      return new FaultyChannel(file, files.newFileChannel(file, buffered, attributes));
     }
 
     @Override
@@ -520,6 +530,12 @@ public final class FaultyFileSystem extends FileSystem {
       return files.getFileStore(real(path));
     }
 
+    /** Without this, the engine's many questions for a missing file would each cost an exception. */
+    @Override
+    public boolean exists(final Path path, final LinkOption... options) {
+      return files.exists(real(path), options);
+    }
+
     @Override
     public void checkAccess(final Path path, final AccessMode... modes) throws IOException {
       files.checkAccess(real(path), modes);
@@ -598,7 +614,9 @@ public final class FaultyFileSystem extends FileSystem {
     @Override
     public void force(final boolean metaData) throws IOException {
       change(Kind.FORCE, file);
-      channel.force(metaData);
+      if (!channel.isOpen()) {
+        throw new ClosedChannelException();
+      }
     }
 
     @Override

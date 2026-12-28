@@ -26,6 +26,8 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
+import io.sirix.axis.DescendantAxis;
+import io.sirix.axis.IncludeSelf;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexDefs;
 import io.sirix.index.IndexType;
@@ -50,6 +52,7 @@ import io.sirix.service.xml.shredder.XmlShredder;
 import org.jspecify.annotations.Nullable;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Iterator;
 import java.util.List;
@@ -214,19 +217,28 @@ public enum FaultedShape {
   }
 
   /**
-   * Appends a string of 384 KiB that does not compress well: more than a storage has in reserve.
+   * A string that does not compress well.
+   *
+   * @param length the number of its characters
+   * @return the string, always the same for one length
+   */
+  public static String incompressible(final int length) {
+    return new SplittableRandom(length).ints(length, '0', 'z')
+                                       .collect(StringBuilder::new, StringBuilder::appendCodePoint,
+                                           StringBuilder::append)
+                                       .toString();
+  }
+
+  /**
+   * One mutation: appends a string.
    *
    * @param wtx a write transaction of a JSON resource
-   * @param value what the string is derived from
+   * @param value the string
    */
-  public void appendLarge(final NodeTrx wtx, final int value) {
-    final JsonNodeTrx json = (JsonNodeTrx) wtx;
-    json.moveToDocumentRoot();
-    json.moveToFirstChild();
-    json.insertStringValueAsLastChild(
-        new SplittableRandom(value).ints(384 << 10, '0', 'z')
-                                   .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append)
-                                   .toString());
+  public static void appendString(final JsonNodeTrx wtx, final String value) {
+    wtx.moveToDocumentRoot();
+    wtx.moveToFirstChild();
+    wtx.insertStringValueAsLastChild(value);
   }
 
   private static Path<QNm> json(final String path) {
@@ -344,6 +356,31 @@ public enum FaultedShape {
         answers.append(operation);
       }
     }
+  }
+
+  /**
+   * The document and the diff of one revision of a JSON resource, node by node and operation by
+   * operation. That is what {@link #answers} gives for {@link #JSON}, without writing a long value
+   * out as JSON text only to compare it.
+   *
+   * @param session a session of the resource
+   * @param revision the revision to read
+   * @return kind, name and value of each node in document order, then the update operations
+   */
+  public static List<@Nullable Object> nodesAndDiff(final JsonResourceSession session, final int revision) {
+    final List<@Nullable Object> found = new ArrayList<>();
+    try (final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx(revision)) {
+      for (final var nodes = new DescendantAxis(rtx, IncludeSelf.YES); nodes.hasNext();) {
+        nodes.nextLong();
+        found.add(rtx.getKind());
+        found.add(rtx.getName());
+        found.add(rtx.getValue());
+      }
+      if (revision > 1) {
+        found.addAll(rtx.getUpdateOperations());
+      }
+    }
+    return found;
   }
 
   /**

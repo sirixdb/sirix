@@ -16,6 +16,7 @@ import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixUsageException;
 import io.sirix.index.aggregate.DerivedIndexMaintainer;
+import io.sirix.io.IOStorage;
 import io.sirix.io.StorageType;
 import io.sirix.io.fault.FaultedShape;
 import io.sirix.io.fault.FaultedStore;
@@ -24,7 +25,9 @@ import io.sirix.io.fault.FaultyFileSystem.Fault;
 import io.sirix.spec.Verifies;
 import io.sirix.utils.OS;
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.TestFactory;
@@ -38,7 +41,9 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.lang.reflect.Field;
+import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -80,6 +85,19 @@ final class FailedWriteConformanceTest {
   private static final int NODE_LIMIT = 16;
 
   private static final int BULK_NODES = 40;
+
+  /** The cap of what a storage takes in reserve when it extends the data file. */
+  private static final String RESERVE = "sirix.commit.preallocChunkBytes";
+
+  private static final int GROWN_RESERVE = 32 << 10;
+
+  /** More than the grown store has in reserve. */
+  private static final String LARGE = FaultedShape.incompressible(384 << 10);
+
+  /**
+   * The newest revisions of a grown store, and those around its middle, whose diffs a case may read.
+   */
+  private static final int READ_DIFFS = 8;
 
   private static final List<StorageType> PERSISTENT = List.of(StorageType.FILE_CHANNEL, StorageType.MEMORY_MAPPED);
 
@@ -156,12 +174,28 @@ final class FailedWriteConformanceTest {
   }
 
   /** A run without a fault. */
-  private record Reference(int operations, List<String> trace, Map<Integer, String> answers, int newest) {
+  private record Reference(int operations, List<String> trace, Map<Integer, Object> answers, int newest) {
   }
+
+  /** One store of each kind; a case gets a copy, because creating one costs more than most cases. */
+  private static final Map<String, Path> STORES = new HashMap<>();
+
+  private static @Nullable Path stores;
 
   private Path workRoot;
 
   private int databases;
+
+  @BeforeAll
+  static void createStores() throws IOException {
+    stores = Files.createTempDirectory("sirix-failed-write-stores");
+  }
+
+  @AfterAll
+  static void deleteStores() throws IOException {
+    STORES.clear();
+    FaultedStore.deleteRecursive(requireNonNull(stores));
+  }
 
   @BeforeEach
   void setUp() throws IOException {
@@ -349,16 +383,28 @@ final class FailedWriteConformanceTest {
   /** The store of one case: each case has a file system and a database of its own. */
   private Path newDatabase(final FaultyFileSystem files, final FaultedShape shape, final StorageType storage,
       final @Nullable Path template) throws IOException {
-    if (template != null) {
-      return files.path(copyOf(template));
+    return files.path(copyOf(template == null
+        ? store(shape, storage)
+        : template));
+  }
+
+  /**
+   * The store every case of a kind starts from: revision 1, and only the database for a volatile one.
+   */
+  private static Path store(final FaultedShape shape, final StorageType storage) {
+    final String name = storage + "-" + shape;
+    Path store = STORES.get(name);
+    if (store == null) {
+      store = requireNonNull(stores).resolve(name);
+      final Path database = new FaultyFileSystem().path(store);
+      if (storage == StorageType.IN_MEMORY) {
+        shape.createDatabase(database);
+      } else {
+        shape.create(database, storage);
+      }
+      STORES.put(name, store);
     }
-    final Path database = files.path(workRoot.resolve("db" + databases++));
-    if (storage == StorageType.IN_MEMORY) {
-      shape.createDatabase(database);
-    } else {
-      shape.create(database, storage);
-    }
-    return database;
+    return store;
   }
 
   private Path copyOf(final Path template) throws IOException {
@@ -371,28 +417,53 @@ final class FailedWriteConformanceTest {
     return copy;
   }
 
-  /** A store whose next commit has to extend the revisions file. */
+  /** A store whose next commit has to extend the revisions file, and which has little in reserve. */
   private Path grownStore(final StorageType storage) throws IOException {
-    final Path probe = workRoot.resolve("db" + databases++);
-    final int revisions = commitsUntilExtended(probe, storage, Integer.MAX_VALUE);
-    final Path database = workRoot.resolve("db" + databases++);
-    commitsUntilExtended(database, storage, revisions - 1);
-    return database;
+    final Path grown = copyOf(store(FaultedShape.JSON, storage));
+    final String reserve = System.getProperty(RESERVE);
+    System.setProperty(RESERVE, Integer.toString(GROWN_RESERVE));
+    final int newest;
+    try (
+        final Database<? extends ResourceSession<?, ?>> db = FaultedShape.JSON.open(new FaultyFileSystem().path(grown));
+        final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE);
+        final NodeTrx wtx = session.beginNodeTrx();
+        final FileChannel revisions = FileChannel.open(file(grown, "sirix.revisions"))) {
+      do {
+        wtx.commit();
+      } while (!holdsARecordInItsLastSlot(revisions));
+      newest = session.getMostRecentRevisionNumber();
+    } finally {
+      if (reserve == null) {
+        System.clearProperty(RESERVE);
+      } else {
+        System.setProperty(RESERVE, reserve);
+      }
+    }
+    // A diff file is a cache (clause 6). A copy of thousands that no case reads would cost most of it.
+    try (final DirectoryStream<Path> diffs =
+        Files.newDirectoryStream(grown.resolve("resources")
+                                      .resolve(FaultedStore.RESOURCE)
+                                      .resolve(ResourceConfiguration.ResourcePaths.UPDATE_OPERATIONS.getPath()))) {
+      for (final Path diff : diffs) {
+        final int revision = diffRevision(diff);
+        if (Math.abs(revision - newest / 2) > READ_DIFFS && newest - revision > READ_DIFFS) {
+          Files.delete(diff);
+        }
+      }
+    }
+    return grown;
   }
 
-  private static int commitsUntilExtended(final Path database, final StorageType storage, final int limit)
-      throws IOException {
-    FaultedShape.JSON.create(database, storage);
-    final Path file = file(database, "sirix.revisions");
-    try (final Database<? extends ResourceSession<?, ?>> db = FaultedShape.JSON.open(database);
-        final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE);
-        final NodeTrx wtx = session.beginNodeTrx()) {
-      final long size = Files.size(file);
-      while (session.getMostRecentRevisionNumber() < limit && Files.size(file) == size) {
-        wtx.commit();
-      }
-      return session.getMostRecentRevisionNumber();
-    }
+  private static boolean holdsARecordInItsLastSlot(final FileChannel revisions) throws IOException {
+    final ByteBuffer slot = ByteBuffer.allocate(IOStorage.REVISIONS_FILE_RECORD_SIZE);
+    revisions.read(slot, revisions.size() - slot.capacity());
+    return !slot.flip().equals(ByteBuffer.allocate(slot.capacity()));
+  }
+
+  /** The newer revision in the name of a diff file, as 7 in {@code diffFromRev6toRev7.json}. */
+  private static int diffRevision(final Path diff) {
+    final String name = diff.getFileName().toString();
+    return Integer.parseInt(name, name.lastIndexOf("toRev") + "toRev".length(), name.lastIndexOf('.'), 10);
   }
 
   private static Path file(final Path database, final String name) {
@@ -401,7 +472,7 @@ final class FailedWriteConformanceTest {
 
   private Reference reference(final FaultedShape shape, final StorageType storage, final Program program,
       final FaultyFileSystem files, final @Nullable Path existing) throws IOException {
-    final Map<Integer, String> answers = new HashMap<>();
+    final Map<Integer, Object> answers = new HashMap<>();
     final Path database = existing == null
         ? newDatabase(files, shape, storage, null)
         : files.path(existing);
@@ -428,7 +499,7 @@ final class FailedWriteConformanceTest {
         }
         final int last = session.getMostRecentRevisionNumber();
         for (final int revision : checked(last)) {
-          answers.put(revision, shape.answers(session, revision, revision));
+          answers.put(revision, answers(shape, session, program, revision));
         }
         return new Reference(trace.size(), trace, answers, newest);
       }
@@ -474,7 +545,7 @@ final class FailedWriteConformanceTest {
         wtx.commit();
       }
       case LARGE_COMMITS -> {
-        shape.appendLarge(wtx, newest + 1);
+        FaultedShape.appendString((JsonNodeTrx) wtx, LARGE);
         wtx.commit();
         shape.append(wtx, newest + 2);
         wtx.commit();
@@ -493,6 +564,14 @@ final class FailedWriteConformanceTest {
     wtx.close();
   }
 
+  /** Everything one revision answers, in a form that compares with {@code equals}. */
+  private static Object answers(final FaultedShape shape, final ResourceSession<?, ?> session, final Program program,
+      final int revision) {
+    return program == Program.LARGE_COMMITS
+        ? FaultedShape.nodesAndDiff((JsonResourceSession) session, revision)
+        : shape.answers(session, revision, revision);
+  }
+
   /** One failing operation and everything after it. */
   private final class Case {
     private final FaultedShape shape;
@@ -500,7 +579,7 @@ final class FailedWriteConformanceTest {
     private final Program program;
     private final @Nullable Path template;
     private final List<String> problems;
-    private final Map<Integer, String> expected;
+    private final Map<Integer, Object> expected;
     private final List<String> trace;
     private final FaultyFileSystem files = new FaultyFileSystem();
     private String name = "";
@@ -709,11 +788,11 @@ final class FailedWriteConformanceTest {
       }
       for (final int revision : checked(head)) {
         try {
-          final String answers = shape.answers(session, revision, revision);
-          final String before = expected.putIfAbsent(revision, answers);
+          final Object answers = answers(shape, session, program, revision);
+          final Object before = expected.putIfAbsent(revision, answers);
           if (before != null && !before.equals(answers)) {
-            problems.add(name + ": " + when + " revision " + revision + " answers " + shortened(answers) + ", not "
-                + shortened(before));
+            problems.add(name + ": " + when + " revision " + revision + " answers " + shortened(answers.toString())
+                + ", not " + shortened(before.toString()));
           }
         } catch (final RuntimeException | AssertionError failure) {
           problem(when + " revision " + revision, failure);
@@ -753,8 +832,7 @@ final class FailedWriteConformanceTest {
           ? List.of(Fault.REFUSED)
           : List.of(Fault.values())) {
         final FaultyFileSystem files = new FaultyFileSystem();
-        final Path database = files.path(workRoot.resolve("db" + databases++));
-        shape.createDatabase(database);
+        final Path database = newDatabase(files, shape, StorageType.IN_MEMORY, null);
         String name = "creation";
         try {
           boolean unknown = false;
