@@ -73,8 +73,10 @@
   32 children beside leaves with keys on both sides of a bit, which neither kind of test had.
 - Regression test: `HOTLargeValueInsertTest`, `HOTStraddlingLastChildTest`, `HOTUpperHalfTest`,
   `HOTNodeCutPropertyTest`, `HOTLargeValuePropertyTest` and `HOTSmallValueInsertTest`; for fault 7
-  `HOTKeyInFrontOfUpperHalfTest`. Before the fix 56
-  of the 68 cases of the first six fail, both properties among them; with it all pass:
+  `HOTKeyInFrontOfUpperHalfTest`. Before the fix 68
+  of the 82 cases of the first six fail, both properties among them; with it all pass
+  (`.github/evidence/hot-large-value-splits.json`). The 21 cases for fault 7 fail there too, by fault 6,
+  which hid it:
 
   ```sh
   ./gradlew :sirix-core:test --tests 'io.sirix.index.hot.HOTLargeValue*Test' \
