@@ -22,6 +22,9 @@ import io.sirix.page.PageReference;
 import io.sirix.settings.Constants;
 import org.jspecify.annotations.Nullable;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
@@ -534,26 +537,42 @@ public final class ProjectionColumnStore {
         }
         return result;
       }
-      final long laneBits = width == 1
-          ? -1L
-          : width == 2
-              ? 0x5555555555555555L
-              : 0x1111111111111111L;
-      final long repeated = laneBits * target;
-      final int valuesPerWord = 64 / width;
       final int start = offset + ((rowBase * width) >>> 3);
-      long result = 0L;
-      for (int part = 0; part < width; part++) {
-        long mismatch = ProjectionIndexRowGroupCodec.getLongLE(bytes, start + part * Long.BYTES) ^ repeated;
-        if (width == 4) {
-          mismatch |= mismatch >>> 2;
-        }
-        if (width >= 2) {
-          mismatch |= mismatch >>> 1;
-        }
-        result |= Long.compress(~mismatch & laneBits, laneBits) << (part * valuesPerWord);
+      if (width == 1) {
+        return (long) WORD.get(bytes, start) ^ (target - 1L);
       }
-      return result;
+      if (width == 2) {
+        final long repeated = 0x5555555555555555L * target;
+        return matchPairs((long) WORD.get(bytes, start) ^ repeated)
+            | (matchPairs((long) WORD.get(bytes, start + 8) ^ repeated) << 32);
+      }
+      final long repeated = 0x1111111111111111L * target;
+      return matchNibbles((long) WORD.get(bytes, start) ^ repeated)
+          | (matchNibbles((long) WORD.get(bytes, start + 8) ^ repeated) << 16)
+          | (matchNibbles((long) WORD.get(bytes, start + 16) ^ repeated) << 32)
+          | (matchNibbles((long) WORD.get(bytes, start + 24) ^ repeated) << 48);
+    }
+
+    private static final VarHandle WORD = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
+
+    // Collapse each mismatch to its low lane bit, invert for equality, then close the gaps
+    // between adjacent groups. Each stage doubles the number of contiguous row flags.
+    private static long matchPairs(final long mismatch) {
+      long bits = ~(mismatch | (mismatch >>> 1)) & 0x5555555555555555L;
+      bits = (bits | (bits >>> 1)) & 0x3333333333333333L;
+      bits = (bits | (bits >>> 2)) & 0x0F0F0F0F0F0F0F0FL;
+      bits = (bits | (bits >>> 4)) & 0x00FF00FF00FF00FFL;
+      bits = (bits | (bits >>> 8)) & 0x0000FFFF0000FFFFL;
+      return (bits | (bits >>> 16)) & 0xFFFFFFFFL;
+    }
+
+    private static long matchNibbles(final long mismatch) {
+      final long pairs = mismatch | (mismatch >>> 2);
+      long bits = ~(pairs | (pairs >>> 1)) & 0x1111111111111111L;
+      bits = (bits | (bits >>> 3)) & 0x0303030303030303L;
+      bits = (bits | (bits >>> 6)) & 0x000F000F000F000FL;
+      bits = (bits | (bits >>> 12)) & 0x000000FF000000FFL;
+      return (bits | (bits >>> 24)) & 0xFFFFL;
     }
   }
 
