@@ -10,6 +10,18 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 final class ByteLaneSearchTest {
   @Test
+  void allLaneMasksKeepLittleEndianOrder() {
+    final byte[] lanes = new byte[8];
+    for (int pattern = 0; pattern <= 255; pattern++) {
+      for (int i = 0; i < 8; i++) {
+        lanes[i] = (byte) ((pattern >>> i) & 1);
+      }
+      assertEquals(pattern, ByteLaneSearch.equal(lanes, 8, (byte) 1));
+      assertEquals(pattern ^ 255, ByteLaneSearch.subset(lanes, 8, (byte) 0));
+    }
+  }
+
+  @Test
   void everyBytePairAndLiveLaneCountMatchesScalarOracle() {
     final byte[] entries = new byte[8];
     for (int stored = 0; stored < 256; stored++) {

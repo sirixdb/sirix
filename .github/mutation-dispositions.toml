@@ -777,10 +777,11 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [46]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+checked_at = "5d0279c8cffc85d7e264744cc08d8c758be4f1db"
 justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The single input is i == max(keyLength, otherLen): the mutant runs one
 more iteration in which both operands are past their ends and read as zero, so the difference is zero and
-the loop ends as before, returning or refusing exactly as the original."""
+the loop ends as before, returning or refusing exactly as the original.
+Re-reviewed at the suffix-address widening: offset + 2L addresses the same u16 slot suffix; the packed loop and its zero extension are unchanged."""
 
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
@@ -790,10 +791,11 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [27]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+checked_at = "5d0279c8cffc85d7e264744cc08d8c758be4f1db"
 justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The single input is pos == commonPrefixLen: the original reads the
 four bytes as the first word of the packed key tail, the mutant assembles the same four key bytes one by
-one through packedKeyByte; both return the same big-endian int."""
+one through packedKeyByte; both return the same big-endian int.
+Re-reviewed at the suffix-address widening: offset + 2L preserves every valid u16 slot address; the packed branch and its checked four-byte range are unchanged."""
 
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
@@ -997,10 +999,10 @@ class = "io.sirix.index.hot.page.HOTLeafPage"
 method = "simdEqualitySearchBytes"
 descriptor = "(B)I"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
-indexes = [20]
+indexes = [4]
 description = "negated conditional"
 kind = "equivalent"
-checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+checked_at = "703b22d1eabae8947227bb0fa9c37925984e898e"
 justification = """SIMD_256_SUPPORTED is negated: the equality search over the routing index's partial keys runs the
 scalar lane loop instead of the 256-bit vector compare (or the reverse). Both produce the same candidate
 bitmap for every input; the scalar loop is what hosts without AVX2 run. Cost-only. Maintainer decision (key pit-cost-boundaries-4, 2026-11-27)."""

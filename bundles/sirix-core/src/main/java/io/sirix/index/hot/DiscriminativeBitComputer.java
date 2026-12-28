@@ -421,34 +421,6 @@ public final class DiscriminativeBitComputer {
   }
 
   /**
-   * Extract partial key from a full key using a discriminative bit mask.
-   * 
-   * <p>
-   * <b>Reference:</b> SingleMaskPartialKeyMapping.hpp line 180-182 uses
-   * {@code _pext_u64(inputMask, mSuccessiveExtractionMask)}
-   * </p>
-   * 
-   * <p>
-   * Java equivalent uses {@code Long.compress()} (Java 19+).
-   * </p>
-   * 
-   * @param key the full key
-   * @param mask the discriminative bit mask
-   * @param startBytePos starting byte position in key
-   * @return extracted partial key (bits packed into low positions)
-   */
-  public static int extractPartialKey(byte[] key, long mask, int startBytePos) {
-    // Build 64-bit value from key bytes
-    long keyBits = 0L;
-    for (int i = 0; i < 8 && (startBytePos + i) < key.length; i++) {
-      keyBits |= ((long) (key[startBytePos + i] & 0xFF)) << ((7 - i) * 8);
-    }
-
-    // Use Long.compress (PEXT equivalent) to extract bits at mask positions
-    return (int) Long.compress(keyBits, mask);
-  }
-
-  /**
    * Get the byte index for an absolute bit index.
    * 
    * @param absoluteBitIndex the absolute bit index
