@@ -4178,6 +4178,12 @@ public abstract class AbstractHOTIndexWriter<K> {
   }
 
   /**
+   * Stands for a key's length where there is no key to compare with. Zero is the length of the empty
+   * key.
+   */
+  private static final int NO_KEY = -1;
+
+  /**
    * Cheap single-node structural check covering the O(children)-class invariants that a combo-add /
    * fold can break under multi-value leaves: I3/I7 (stored partials unique and strictly ascending),
    * I4 (smallest stored partial must be 0 — Binna's "first mask always zero"), I8 (children ordered
@@ -4215,8 +4221,8 @@ public abstract class AbstractHOTIndexWriter<K> {
         return true; // I4: smallest stored partial must be 0
       }
     }
-    int previousFirstLength = -1;
-    int previousLastLength = -1;
+    int previousFirstLength = NO_KEY;
+    int previousLastLength = NO_KEY;
     final int parentMostSignificantBit = candidate.getMostSignificantBitIndex();
     for (int i = 0; i < n; i++) {
       final PageReference childRef = candidate.getChildReference(i);
@@ -4243,10 +4249,11 @@ public abstract class AbstractHOTIndexWriter<K> {
       if (firstLeaf == null) {
         continue;
       }
-      if (previousFirstLength >= 0 && firstLeaf.compareKeyWithBound(0, previousFirstKey, previousFirstLength) <= 0) {
+      if (previousFirstLength != NO_KEY
+          && firstLeaf.compareKeyWithBound(0, previousFirstKey, previousFirstLength) <= 0) {
         return true; // I8: children not ordered by first-key
       }
-      if (previousLastLength >= 0 && firstLeaf.compareKeyWithBound(0, previousLastKey, previousLastLength) <= 0) {
+      if (previousLastLength != NO_KEY && firstLeaf.compareKeyWithBound(0, previousLastKey, previousLastLength) <= 0) {
         return true; // I12: the preceding sibling's range reaches into this child's
       }
       if (i < n - 1) {
@@ -4255,7 +4262,7 @@ public abstract class AbstractHOTIndexWriter<K> {
         // a guard that runs at every combo/fold site and every level of the path probe.
         final HOTLeafPage lastLeaf;
         if (childLeaf != null) {
-          previousFirstLength = -1; // the keys of a leaf ascend, so I12 for its last key says more
+          previousFirstLength = NO_KEY; // the keys of a leaf ascend, so I12 for its last key says more
           lastLeaf = childLeaf;
         } else {
           previousFirstLength = firstLeaf.getKeyLength(0);
@@ -4273,7 +4280,7 @@ public abstract class AbstractHOTIndexWriter<K> {
   }
 
   /** {@code buffer} with the key of the entry in front, or a larger one if the key does not fit. */
-  private static byte[] keyCopiedInto(final byte[] buffer, final HOTLeafPage leaf, final int index, final int length) {
+  static byte[] keyCopiedInto(final byte[] buffer, final HOTLeafPage leaf, final int index, final int length) {
     final byte[] target = length <= buffer.length
         ? buffer
         : new byte[length];
@@ -4391,8 +4398,7 @@ public abstract class AbstractHOTIndexWriter<K> {
    * the whole spine. The pair keeps the leaf's slot, so {@code K} becomes that slot's new minimum
    * ({@code betaValue == 0}) or maximum ({@code betaValue == 1}); at every ancestor whose route slot
    * is the first (respectively last) child, the change reaches that ancestor's own extreme, so the
-   * neighbour boundary has to hold there too — the dual of {@link #isDirectionOneI8Safe}'s first-key
-   * propagation, on the side the pair moves. The walk stops at the first level whose slot has a
+   * neighbour boundary has to hold there too. The walk stops at the first level whose slot has a
    * neighbour on that side, since the extreme change goes no further.
    */
   private boolean pairKeepsSpineOrder(final LeafNavigationResult navResult, final int betaValue,
@@ -4603,73 +4609,6 @@ public abstract class AbstractHOTIndexWriter<K> {
         : held.compareKeyWithBound(side == 0
             ? 0
             : held.getEntryCount() - 1, keyBuf, keyLen);
-  }
-
-  /**
-   * I8 (children-sorted-by-firstkey) safety predicate for sub-inserting {@code K} into the
-   * {@code affected} subtree at {@code insertDepth}. Direction 1 sub-insert
-   * ({@code docs/HOT_REBUILD_FALLBACK_ELIMINATION_PLAN.md} §11) is routing-correct by the descent
-   * tautology -- but if K becomes the new {@code firstKey} of {@code affected}, that change
-   * PROPAGATES up the spine through every ancestor where {@code affected}'s slot at that level is 0
-   * (the leftmost child). At each such ancestor, I8 demands {@code K} also fits between the left and
-   * right siblings' first keys. An MSDB-closure gap in the ancestor's mask can put K outside that
-   * interval -- a real failure mode (a regression surfaced by HOTVersionedLeafStressTest's
-   * interleavedInsertDeleteMultiRev).
-   *
-   * <p>
-   * Returns {@code true} iff sub-inserting K is safe at every affected level. The cost is O(height)
-   * per check (leftmost-walk per inspected sibling, capped at {@link #MAX_PATH_DEPTH}).
-   *
-   * <p>
-   * <b>Short-circuit.</b> When {@code K >= affected.firstKey}, K cannot become the new leftmost key
-   * of {@code affected}, so no firstKey changes on the spine -- I8 is trivially preserved.
-   */
-  private boolean isDirectionOneI8Safe(LeafNavigationResult navResult, int insertDepth, int affectedIdx,
-      byte[] keySlice) {
-    final HOTIndirectPage[] pathNodes = navResult.pathNodes();
-    final int[] childSlots = navResult.pathChildIndices();
-    final HOTIndirectPage dStar = pathNodes[insertDepth];
-
-    final int affectedFirst = compareSubtreeExtreme(dStar.getChildReference(affectedIdx), 0, keySlice, keySlice.length);
-    if (affectedFirst == NO_EXTREME) {
-      return false; // defensive: unresolvable subtree
-    }
-    if (affectedFirst <= 0) {
-      return true; // K >= affected.firstKey: no firstKey change.
-    }
-
-    // K < affected.firstKey -> K becomes new firstKey of affected. Check I8 at d*.
-    if (!isRangeStartSafeAtSlot(dStar, affectedIdx, keySlice)) {
-      return false;
-    }
-    // K's firstKey-change propagates upward as long as the current slot is 0 (leftmost).
-    int currentSlot = affectedIdx;
-    for (int depth = insertDepth - 1; depth >= 0 && currentSlot == 0; depth--) {
-      final int parentSlot = childSlots[depth];
-      if (!isRangeStartSafeAtSlot(pathNodes[depth], parentSlot, keySlice)) {
-        return false;
-      }
-      currentSlot = parentSlot;
-    }
-    return true;
-  }
-
-  /**
-   * Check the ordered-range boundary around {@code slot} of {@code node} given {@code keySlice} as
-   * the slot's new (smaller) first key. The preceding subtree's <em>last</em> key must stay below K
-   * (I12, which strictly implies the first-key-only I8 check) and K must stay below the following
-   * subtree's first key.
-   */
-  private boolean isRangeStartSafeAtSlot(HOTIndirectPage node, int slot, byte[] keySlice) {
-    if (slot > 0) {
-      final int previousLast = compareSubtreeExtreme(node.getChildReference(slot - 1), 1, keySlice, keySlice.length);
-      if (previousLast == NO_EXTREME || previousLast >= 0) {
-        return false;
-      }
-    }
-    // NO_EXTREME is negative: a following subtree without a key declines too.
-    return slot + 1 >= node.getNumChildren()
-        || compareSubtreeExtreme(node.getChildReference(slot + 1), 0, keySlice, keySlice.length) > 0;
   }
 
   /**
@@ -5735,11 +5674,10 @@ public abstract class AbstractHOTIndexWriter<K> {
           // into affected (docs/HOT_REBUILD_FALLBACK_ELIMINATION_PLAN.md §11) is routing-correct
           // by the descent tautology; the only remaining risk is I8 (range-scan ordering) when
           // K becomes affected's new firstKey and the trie has an MSDB-closure gap at some
-          // ancestor's mask. Pre-check via isDirectionOneI8Safe; if safe, sub-insert; else
+          // ancestor's mask. Pre-check via keyKeepsSpineOrder; if safe, sub-insert; else
           // try the bounded incremental frontier primitives below. K gets no leaf of its own here,
           // so none is made before the collision is known.
-          if (isDirectionOneI8Safe(navResult, insertDepth, affectedChildIndex, keySlice)
-              && keyKeepsSpineOrder(navResult, insertDepth + 1, keySlice)) {
+          if (keyKeepsSpineOrder(navResult, insertDepth + 1, keySlice)) {
             if (!subInsertKeepsTrieCondition(node, affectedChildIndex, keySlice, valueSlice)) {
               return false; // the child's new root bit has no place below d*: complete frontier
             }
@@ -5903,8 +5841,7 @@ public abstract class AbstractHOTIndexWriter<K> {
           // Apply Direction 1 at the boundary level: sub-insert K into the boundary child's
           // affected slot if I8-safe (the routing tautology holds at depth+1 just as at d*),
           // otherwise try the bounded incremental frontier primitives below.
-          if (isDirectionOneI8Safe(navResult, insertDepth + 1, childEntryIndex, keySlice)
-              && keyKeepsSpineOrder(navResult, insertDepth + 2, keySlice)) {
+          if (keyKeepsSpineOrder(navResult, insertDepth + 2, keySlice)) {
             if (beta <= child.getMostSignificantBitIndex() && (navResult.pathDepth() != insertDepth + 2
                 || !leafTakesKeyInPlace(navResult.leaf(), keySlice, valueSlice))) {
               // A local structural root at beta would repeat the containing child's MSB (I11).
@@ -6391,16 +6328,16 @@ public abstract class AbstractHOTIndexWriter<K> {
   private boolean keysInFrontHaveZeroAt(final HOTIndirectPage node, final int slot, final int beta) {
     final int[] bits = HOTIncrementalInsert.discriminativeBits(node);
     final int found = Arrays.binarySearch(bits, beta);
-    final int columnsBelow = bits.length - (found >= 0
-        ? found + 1
-        : -found - 1);
-    final int slotPartial = node.getPartialKey(slot);
-    final int above = slotPartial >>> columnsBelow;
-    if (slotPartial == above << columnsBelow) {
+    // From beta's place on; its own column, if the node has one, is zero in the slot and in front of
+    // it.
+    final int columnsFromBeta = bits.length - (found ^ found >> 31);
+    final long slotPartial = Integer.toUnsignedLong(node.getPartialKey(slot)); // 32 columns shift out whole
+    final long above = slotPartial >>> columnsFromBeta;
+    if (slotPartial == above << columnsFromBeta) {
       return true;
     }
     int first = slot;
-    while (first > 0 && node.getPartialKey(first - 1) >>> columnsBelow == above) {
+    while (first > 0 && Integer.toUnsignedLong(node.getPartialKey(first - 1)) >>> columnsFromBeta == above) {
       first--;
     }
     final HOTLeafPage firstLeaf = extremeLeafOfSubtree(node.getChildReference(first), 0);

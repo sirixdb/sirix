@@ -1808,13 +1808,13 @@ fixes. So `keyKeepsSpineOrder` asks the question at entry, before any candidate 
 `false` hands the insert to the complete-frontier splice (case 9). Every branch-placement delegation
 for this reason counts `BRANCH_SPINE_ORDER_DELEGATED`; the pair and strand sites below decline
 through their handlers' own uncounted paths. Cases that place `K` *deeper* than d*'s own slot ask
-again at that depth: case 1's and case 5's Direction-1 sub-insert (together with
-`isDirectionOneI8Safe`), case 5's boundary-child decomposition and case 7's boundary-node join. Case
-6 asks the dual form for the slot its pair keeps (`pairKeepsSpineOrder`), the strand discharge asks
-it for the leaf slot a BiNode takes over (`strandDischargeSplitIntegrate`, where both of its entry
-points pass), and `isSplitHalfDirectionOneSafe` asks it for a sub-insert into a freshly compressed
-split half, which is not on the spine at all. All of them share one walk (`extremeKeepsSpineOrder`),
-which stops at the first level whose slot has a neighbour on the side the extreme moves.
+again at that depth: case 1's and case 5's Direction-1 sub-insert, case 5's boundary-child
+decomposition and case 7's boundary-node join. Case 6 asks the dual form for the slot its pair keeps
+(`pairKeepsSpineOrder`), the strand discharge asks it for the leaf slot a BiNode takes over
+(`strandDischargeSplitIntegrate`, where both of its entry points pass), and
+`isSplitHalfDirectionOneSafe` asks it for a sub-insert into a freshly compressed split half, which
+is not on the spine at all. All of them share one walk (`extremeKeepsSpineOrder`), which stops at
+the first level whose slot has a neighbour on the side the extreme moves.
 
 **A sub-insert must not give its child a root bit the node above does not admit.** The sub-insert
 works on a route which starts at the child, so it cannot see that a leaf it splits has keys on both
