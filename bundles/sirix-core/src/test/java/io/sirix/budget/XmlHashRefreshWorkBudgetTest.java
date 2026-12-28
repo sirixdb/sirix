@@ -564,11 +564,12 @@ final class XmlHashRefreshWorkBudgetTest {
                 throw failure.getCause();
               }
             });
-        final var hashes = WorkCounter.alwaysOn("disabledRenameOwnHashes", "one own-hash computation",
-            () -> computations[0]);
+        final var hashes =
+            WorkCounter.alwaysOn("disabledRenameOwnHashes", "one own-hash computation", () -> computations[0]);
         field.set(writer, counting);
         try {
-          WorkCapture.of(hashes).run(() -> writer.setName(name))
+          WorkCapture.of(hashes)
+                     .run(() -> writer.setName(name))
                      .assertExactly(hashes, 0, "disabled hashing has no hash state to maintain");
         } finally {
           field.set(writer, original);
