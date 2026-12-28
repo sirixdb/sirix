@@ -1131,16 +1131,45 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     return fence != null && fence.failedBarrier() != null;
   }
 
-  /** Refuses a writer while an unknown commit outcome fences the resource. spec: TXN-705 clause 3 */
+  @Override
+  public final boolean leaveHistoryInDoubtIfBarrierFailed() {
+    final DurabilityFence fence = durabilityFence();
+    if (fence == null || fence.failedBarrier() == null) {
+      return false;
+    }
+    fence.leaveHistoryInDoubt();
+    return true;
+  }
+
+  @Override
+  public final boolean isHistoryInDoubt() {
+    final DurabilityFence fence = durabilityFence();
+    return fence != null && fence.isHistoryInDoubt();
+  }
+
+  @Override
+  public final void requireSettledHistory() {
+    final DurabilityFence fence = durabilityFence();
+    if (fence != null) {
+      fence.requireSettledHistory();
+    }
+  }
+
+  /**
+   * Refuses a writer while an unknown commit outcome or a failed truncation fences the resource.
+   * {@code spec: TXN-705} clause 3
+   */
   private void requireKnownCommitOutcome() {
     final DurabilityFence fence = durabilityFence();
+    if (fence == null) {
+      return;
+    }
     // The writer asks for admission, so the commit in doubt is not its own.
-    final CommitOutcomeUnknownException unknown = fence == null
-        ? null
-        : fence.unknownOutcome(true);
+    final CommitOutcomeUnknownException unknown = fence.unknownOutcome(true);
     if (unknown != null) {
       throw unknown;
     }
+    fence.requireSettledHistory();
   }
 
   @Override
@@ -2202,7 +2231,8 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
   public void setLastCommittedUberPage(final UberPage page) {
     assertNotClosed();
 
-    if (isCommitOutcomeUnknown()) {
+    final DurabilityFence fence = durabilityFence();
+    if (fence != null && (fence.isFenced() || fence.isHistoryInDoubt())) {
       // spec: TXN-705 clause 3 -- a fenced resource publishes nothing, whatever its beacons hold.
       return;
     }

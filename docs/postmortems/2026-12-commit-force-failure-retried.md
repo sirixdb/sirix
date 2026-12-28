@@ -111,3 +111,26 @@ recovery or retried recovery while the cached primary was still readable.
 reproduces this order on both backends. Recovery now validates the frame and forces the other
 beacon before rewriting the source. Only then may it shorten either file. Test recovery as another
 fallible write and lose power before giving it a second chance.
+
+`FailedRecoveryConformanceTest` fails every step of the recovery after every failed barrier of a
+commit and of a truncation, and lets each beacon copy on the device be old, new or damaged. Its first
+version could not see some of these faults: the test storage forgot the older device bytes of a page
+whose second force failed, and it counted a page that a failed force had left clean as covered by the
+next force. Check such a storage model against the rule it stands for: after a failed force a page
+reaches the device only when it is written again and forced.
+
+## Writes on a history in doubt (TXN-705 clauses 1 and 3)
+
+A failed barrier of `truncateTo` recorded the failed force but not that the history was in doubt; only
+an unknown commit outcome refused the writers. Three things followed in the same process. The close or
+the rollback of the writer read the beacons back and published the target as the newest revision,
+although the device might still name the old one. The next writer started a recovery and wrote a
+beacon copy before its first force was refused. And if an earlier recovery had settled the frontier of
+that instance, the recovery needed no force at all and shortened the files.
+
+The existing tests closed the database after the failure, where recovery is correct. They never asked
+the same process for a writer. `FailedTruncationConformanceTest` does, compares the bytes of both
+files before and after each refusal, and reads the published history again. A failed truncation now
+refuses every write until the reopen, at the same places as an unknown commit outcome. When a failure
+leaves a resource unusable for writes, test each operation the process can still call, not only the
+reopen.

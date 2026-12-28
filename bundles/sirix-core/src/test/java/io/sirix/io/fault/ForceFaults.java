@@ -49,7 +49,8 @@ import static java.util.Objects.requireNonNull;
  * <p>
  * Bytes that a failed barrier left readable are clean in the page cache and perhaps not on the
  * device: no later force writes them, unless the page is written again first. {@link #powerLoss()}
- * takes back exactly those pages, so a test can ask what a caller was told about them.
+ * takes back exactly those pages, so a test can ask what a caller was told about them. A device may
+ * also have stored some of them, or part of one: {@link #powerLoss(PageFate)} lets a test choose.
  */
 public final class ForceFaults implements StorageChannels.Decorator, AutoCloseable {
 
@@ -85,7 +86,24 @@ public final class ForceFaults implements StorageChannels.Decorator, AutoCloseab
     }
   }
 
-  private static final int PAGE_BYTES = 4096;
+  /** What a power loss leaves of a page that a failed barrier left clean in the page cache. */
+  @FunctionalInterface
+  public interface PageFate {
+
+    /**
+     * Chooses the bytes of one page.
+     *
+     * @param file the file
+     * @param page the number of the page in the file
+     * @param device what the device held before the failed barrier
+     * @param cached what was readable until the power was lost
+     * @return what is readable afterwards, as many bytes as {@code device} has
+     */
+    byte[] choose(Path file, long page, byte[] device, byte[] cached);
+  }
+
+  /** The unit in which the page cache is written back. */
+  public static final int PAGE_BYTES = 4096;
 
   private record Undo(long position, byte[] previous, long previousSize, int length) {
   }
@@ -126,6 +144,10 @@ public final class ForceFaults implements StorageChannels.Decorator, AutoCloseab
   private int failWriteAt;
 
   private int modifications;
+
+  private int truncations;
+
+  private int failTruncationAt;
 
   private ForceFaults(final Path root) {
     this.root = root;
@@ -172,6 +194,8 @@ public final class ForceFaults implements StorageChannels.Decorator, AutoCloseab
     barriersAfterFailure = 0;
     bufferedWrites = 0;
     failWriteAt = 0;
+    truncations = 0;
+    failTruncationAt = 0;
     trace.clear();
     closeBarriers.clear();
   }
@@ -185,6 +209,30 @@ public final class ForceFaults implements StorageChannels.Decorator, AutoCloseab
   public synchronized void armWrite(final int ordinal) {
     arm(0, Loss.KEPT);
     failWriteAt = ordinal;
+  }
+
+  /**
+   * Restarts the numbering and arms one truncation of a file to fail and to change nothing. It is no
+   * durability barrier: no barrier is armed.
+   *
+   * @param ordinal the truncation to fail, counted from 1
+   */
+  public synchronized void armTruncation(final int ordinal) {
+    arm(0, Loss.KEPT);
+    failTruncationAt = ordinal;
+  }
+
+  /**
+   * Whether the device may lack a page that is readable, because a barrier failed on it and none
+   * covered it since.
+   *
+   * @param file a file below the root
+   * @param page the number of a page in it
+   * @return {@code true} if a power loss can change that page
+   */
+  public synchronized boolean isInDoubt(final Path file, final long page) {
+    final Map<Long, byte[]> pages = onDevice.get(file.toAbsolutePath().normalize());
+    return pages != null && pages.containsKey(page);
   }
 
   /**
@@ -218,16 +266,16 @@ public final class ForceFaults implements StorageChannels.Decorator, AutoCloseab
   }
 
   /**
-   * Whether the armed barrier was reached and failed.
+   * Whether the armed barrier or truncation was reached and failed.
    *
-   * @return {@code true} once the armed barrier has thrown
+   * @return {@code true} once it has thrown
    */
   public synchronized boolean fired() {
     return failedBarrier != null;
   }
 
   /**
-   * The barrier that failed.
+   * The barrier or truncation that failed.
    *
    * @return its description, or {@code null} if none failed
    */
@@ -307,6 +355,8 @@ public final class ForceFaults implements StorageChannels.Decorator, AutoCloseab
   }
 
   private void takeBackUnforcedWrites(final Path file, final FileChannel delegate) throws IOException {
+    // The pages are clean again, so a later barrier does not cover them.
+    writtenAgain.remove(file);
     final Deque<Undo> undoLog = unforced.remove(file);
     if (undoLog == null) {
       return;
@@ -334,7 +384,19 @@ public final class ForceFaults implements StorageChannels.Decorator, AutoCloseab
    * @return the number of pages that changed
    * @throws IOException if a file cannot be written
    */
-  public synchronized int powerLoss() throws IOException {
+  public int powerLoss() throws IOException {
+    return powerLoss((_, _, device, _) -> device);
+  }
+
+  /**
+   * The same, for a device that may have stored some of those pages, or a part of one, before the
+   * barrier failed.
+   *
+   * @param fate chooses what is left of each page
+   * @return the number of pages that changed
+   * @throws IOException if a file cannot be written
+   */
+  public synchronized int powerLoss(final PageFate fate) throws IOException {
     int changed = 0;
     for (final Map.Entry<Path, Map<Long, byte[]>> entry : onDevice.entrySet()) {
       if (!Files.exists(entry.getKey())) {
@@ -347,8 +409,10 @@ public final class ForceFaults implements StorageChannels.Decorator, AutoCloseab
           final long position = page.getKey() * PAGE_BYTES;
           // A page that a truncation removed stays removed.
           final int length = (int) Math.max(0L, Math.min(PAGE_BYTES, size - position));
-          final byte[] held = Arrays.copyOf(page.getValue(), length);
-          if (!Arrays.equals(held, readBytes(channel, position, length))) {
+          final byte[] cached = readBytes(channel, position, length);
+          final byte[] held =
+              fate.choose(entry.getKey(), page.getKey(), Arrays.copyOf(page.getValue(), length), cached.clone());
+          if (!Arrays.equals(held, cached)) {
             writeBytes(channel, position, held);
             changed++;
           }
@@ -362,6 +426,8 @@ public final class ForceFaults implements StorageChannels.Decorator, AutoCloseab
 
   /** The pages of the unforced writes, with those writes undone; the readable bytes stay. */
   private void rememberWhatTheDeviceHolds(final Path file, final FileChannel delegate) throws IOException {
+    // The pages are clean again, so a later barrier does not cover them.
+    writtenAgain.remove(file);
     final Deque<Undo> undoLog = unforced.remove(file);
     if (undoLog == null) {
       return;
@@ -382,7 +448,10 @@ public final class ForceFaults implements StorageChannels.Decorator, AutoCloseab
             : 0;
       }
     }
-    onDevice.computeIfAbsent(file, key -> new HashMap<>()).putAll(pages);
+    // Undoing the writes gives what was readable before them. For a page that an earlier barrier failed
+    // on that is not what the device holds, so the older entry stays.
+    final Map<Long, byte[]> held = onDevice.computeIfAbsent(file, key -> new HashMap<>());
+    pages.forEach(held::putIfAbsent);
   }
 
   private static byte[] readBytes(final FileChannel channel, final long position, final int length) throws IOException {
@@ -467,6 +536,15 @@ public final class ForceFaults implements StorageChannels.Decorator, AutoCloseab
     }
   }
 
+  private synchronized void truncation(final Path file) throws InjectedWriteFailure {
+    truncations++;
+    if (truncations == failTruncationAt) {
+      failedBarrier = "truncation " + truncations + " of " + file.getFileName();
+      trace.add(failedBarrier + " FAILED");
+      throw new InjectedWriteFailure("injected failure of " + failedBarrier);
+    }
+  }
+
   private final class FaultChannel extends FileChannel {
     private final Path file;
 
@@ -533,6 +611,7 @@ public final class ForceFaults implements StorageChannels.Decorator, AutoCloseab
 
     @Override
     public FileChannel truncate(final long size) throws IOException {
+      truncation(file);
       modified();
       delegate.truncate(size);
       return this;

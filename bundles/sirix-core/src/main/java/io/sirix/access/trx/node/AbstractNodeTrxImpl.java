@@ -442,6 +442,9 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     // spec: TXN-705 clause 3 -- every write is refused with the report of the first failure.
     reportUnknownCommitOutcome();
     if (postDurableFailureTerminal) {
+      // spec: TXN-705 clause 3 -- a failed truncation refuses every write as well; the close, which
+      // must succeed, does not come here.
+      resourceSession.requireSettledHistory();
       throw new IllegalStateException("Transaction is terminal after a durable commit cleanup failure");
     }
   }
@@ -808,8 +811,10 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
 
   /** A known durable commit whose terminal writer refuses truncation before changing history. */
   public final boolean hasTerminalDurableCommit() {
-    // A writer that is terminal because its commit outcome is unknown has no known durable commit.
-    return postDurableFailureTerminal && !resourceSession.isCommitOutcomeUnknown();
+    // A writer that is terminal because its commit outcome is unknown, or because a truncation failed,
+    // has no known durable commit.
+    return postDurableFailureTerminal && !resourceSession.isCommitOutcomeUnknown()
+        && !resourceSession.isHistoryInDoubt();
   }
 
   // ==================== ASYNC COMMIT PIPELINE (KEEP_OPEN_ASYNC_COMMIT) ====================
@@ -1943,6 +1948,8 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     return self();
   }
 
+  // An Error of a truncation leaves the history in doubt as an exception does; it is rethrown.
+  @SuppressWarnings("java:S1181")
   @Override
   public final void runStorageMaintenance(final Runnable maintenance) {
     requireNonNull(maintenance);
@@ -1955,6 +1962,13 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       final @Nullable InternalNodeTrx<?> previous = resourceSession.enterHistoryRetirement(this);
       try {
         maintenance.run();
+      } catch (final RuntimeException | Error failure) {
+        if (resourceSession.isHistoryInDoubt()) {
+          // spec: TXN-705 clause 3 -- this writer refuses every write from here on; its close still ends it.
+          postDurableFailureTerminal = true;
+          state = State.COMMITTED;
+        }
+        throw failure;
       } finally {
         resourceSession.exitHistoryRetirement(previous);
       }
@@ -2123,7 +2137,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     }
     if (!abort && modificationCount > 0 && !outcomeUnknown) {
       final SirixUsageException dirty = new SirixUsageException(postDurableFailureTerminal
-          ? "The transaction ended after a durable commit cleanup failure; its uncommitted changes are lost."
+          ? "The transaction ended after a storage failure; its uncommitted changes are lost."
           : "Must commit/rollback transaction first!");
       cleanupFailure = ShardedPageCache.retainCleanupFailure(cleanupFailure, dirty);
       // spec: TXN-307 -- a pipelined commit can end the writer when it has begun the next revision. That

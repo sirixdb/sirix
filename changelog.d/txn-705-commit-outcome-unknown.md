@@ -12,7 +12,8 @@ section: Fixed
   auto-commit that fails is reported by the transaction's next operation or its close, and
   `awaitPendingAsyncCommit()` never returns normally while the outcome of the pipelined commit is
   unknown. A failure inside hardening before the commit point is reported the same way, where it
-  used to read as "nothing committed". The REST API answers 500 with `commitOutcome`, `database`,
+  used to read as "nothing committed". A truncation that could not be made durable refuses every
+  later write in the same way until the reopen, with an ordinary `SirixIOException`. The REST API answers 500 with `commitOutcome`, `database`,
   `resource`, `revision` and `commitTimestamp` instead of 400 or a generic 500, marks the history of
   a resource whose outcome is still open, and no longer removes anything but what
   the failed request itself created; an MCP tool returns `commit_outcome_unknown` or

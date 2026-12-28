@@ -4,6 +4,7 @@
 package io.sirix.io;
 
 import io.sirix.exception.CommitOutcomeUnknownException;
+import io.sirix.exception.SirixIOException;
 import io.sirix.utils.CommitTimestamps;
 import org.jspecify.annotations.Nullable;
 
@@ -71,6 +72,9 @@ public final class DurabilityFence {
 
   /** See {@link #isFrontierSettled()}. */
   private volatile boolean frontierSettled;
+
+  /** See {@link #isHistoryInDoubt()}. */
+  private volatile boolean historyInDoubt;
 
   private DurabilityFence() {}
 
@@ -192,6 +196,34 @@ public final class DurabilityFence {
    */
   public void settleFrontier() {
     frontierSettled = true;
+  }
+
+  /**
+   * Whether a durability barrier of an explicit truncation failed: the beacons may name the target
+   * only in the operating system's cache, so nothing may be written or published on top of either
+   * history before the reopen. {@code spec: TXN-705} clauses 1 and 3
+   *
+   * @return {@code true} from {@link #leaveHistoryInDoubt()} until the fence is discarded
+   */
+  public boolean isHistoryInDoubt() {
+    return historyInDoubt;
+  }
+
+  /** Records that an explicit truncation met a failed durability barrier. */
+  public void leaveHistoryInDoubt() {
+    historyInDoubt = true;
+  }
+
+  /**
+   * Refuses a write while a failed truncation leaves the history in doubt.
+   *
+   * @throws SirixIOException if it does, with the first failed barrier as cause
+   */
+  public void requireSettledHistory() {
+    if (historyInDoubt) {
+      throw new SirixIOException("A truncation of this resource could not be made durable. The operation was refused"
+          + " and wrote nothing; close and reopen the database to continue", failedBarrier.get());
+    }
   }
 
   /**

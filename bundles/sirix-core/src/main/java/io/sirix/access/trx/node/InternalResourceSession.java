@@ -9,6 +9,7 @@ import io.sirix.api.ResourceSession;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.exception.CommitOutcomeUnknownException;
+import io.sirix.exception.SirixIOException;
 import io.sirix.index.Indexes;
 import io.sirix.index.hot.HOTCommitNormalizer;
 import io.sirix.io.Reader;
@@ -114,6 +115,28 @@ public interface InternalResourceSession<R extends NodeReadOnlyTrx & NodeCursor,
    * @return {@code true} once a force or a write-through write of the resource's files failed
    */
   boolean durabilityBarrierFailed();
+
+  /**
+   * Leaves the history in doubt if a durability barrier of this resource failed: called by a
+   * truncation that failed. {@code spec: TXN-705} clause 1
+   *
+   * @return whether the history is in doubt
+   */
+  boolean leaveHistoryInDoubtIfBarrierFailed();
+
+  /**
+   * Whether a failed truncation leaves the history of this resource in doubt. {@code spec: TXN-705}
+   *
+   * @return {@code true} until the open database instance ends
+   */
+  boolean isHistoryInDoubt();
+
+  /**
+   * Refuses a write while the history is in doubt. {@code spec: TXN-705} clause 3
+   *
+   * @throws SirixIOException if it is
+   */
+  void requireSettledHistory();
 
   void assertNotInCommitCallback();
 

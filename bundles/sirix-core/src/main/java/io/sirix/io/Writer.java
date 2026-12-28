@@ -85,8 +85,8 @@ public interface Writer extends Reader {
   Writer truncateTo(int revision);
 
   /**
-   * Recovers a frontier inherited from an earlier database instance. Validate the revision, write
-   * and force each beacon in turn, then truncate. A cached beacon may be marked clean after a failed
+   * Recovers a frontier inherited from an earlier database instance. Validate the revision, write and
+   * force each beacon in turn, then truncate. A cached beacon may be marked clean after a failed
    * force even though the device still names pages that truncation would discard.
    * {@code spec: TXN-705} clause 5
    *

@@ -4528,15 +4528,16 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   }
 
   /**
-   * Refuses a commit, rollback or truncation of this writer while an unknown commit outcome fences
-   * the resource: each of them would write or force the files whose state is in doubt.
-   * {@code spec: TXN-705} clause 3
+   * Refuses a commit, rollback or truncation of this writer while an unknown commit outcome or a
+   * failed truncation fences the resource: each of them would write or force the files whose state is
+   * in doubt. {@code spec: TXN-705} clause 3
    */
   private void requireKnownCommitOutcome() {
     final CommitOutcomeUnknownException unknown = storageEngineReader.resourceSession.unknownCommitOutcome();
     if (unknown != null) {
       throw unknown;
     }
+    storageEngineReader.resourceSession.requireSettledHistory();
   }
 
   /**
@@ -6859,7 +6860,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     try {
       return truncateStorageToUnderCommitLock(revision);
     } catch (final RuntimeException | Error failure) {
-      if (storageEngineReader.resourceSession.durabilityBarrierFailed()) {
+      if (storageEngineReader.resourceSession.leaveHistoryInDoubtIfBarrierFailed()) {
         // spec: TXN-705 clause 1 -- the beacons may name the target only in the operating system's cache.
         // The marker makes the first writer after the reopen settle which history it is; without it, that
         // writer would overwrite pages the device's older beacon still refers to.

@@ -293,8 +293,7 @@ final class DurabilityFenceTest {
   /** TXN-705 clause 1. The next writer must be able to detect and replace either dead channel. */
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
-  void anInterruptedSizeOrTruncationRetiresTheChannelWithoutFailingABarrier(final boolean truncate)
-      throws IOException {
+  void anInterruptedSizeOrTruncationRetiresTheChannelWithoutFailingABarrier(final boolean truncate) throws IOException {
     final DurabilityFence fence = DurabilityFence.of(directory);
     final Path file = Files.writeString(directory.resolve("file"), "data");
     try (final FileChannel guarded = fence.guard(FileChannel.open(file, StandardOpenOption.WRITE), false)) {
