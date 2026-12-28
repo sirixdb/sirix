@@ -1901,14 +1901,13 @@ public final class HOTIncrementalInsert {
     System.arraycopy(oldPartials, upperSlot, newPartials, upperSlot + 1, n - upperSlot);
 
     final PageReference[] newChildren = new PageReference[n + 1];
-    for (int i = 0; i < affectedChildIndex; i++) {
-      newChildren[i] = node.getChildReference(i);
+    for (int i = 0; i < n; i++) {
+      newChildren[i < upperSlot
+          ? i
+          : i + 1] = node.getChildReference(i);
     }
     newChildren[affectedChildIndex] = canonicalHalf;
     newChildren[upperSlot] = straddleHalf;
-    for (int i = upperSlot; i < n; i++) {
-      newChildren[i + 1] = node.getChildReference(i);
-    }
     int maxChildHeight = 0;
     for (final PageReference child : newChildren) {
       maxChildHeight = Math.max(maxChildHeight, heightOf(child.getPage()));

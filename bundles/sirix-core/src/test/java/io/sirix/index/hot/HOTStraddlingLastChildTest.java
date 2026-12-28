@@ -118,14 +118,19 @@ final class HOTStraddlingLastChildTest {
     }
   }
 
-  /** The parent is the root: no node above it has a say when the split bit becomes its first bit. */
+  /**
+   * The parent is the root: no node above it has a say when the split bit becomes its first bit. With
+   * room it takes both halves in place of the leaf. A full one goes below a new root, beside the two
+   * parts of the leaf.
+   */
   @ParameterizedTest
-  @ValueSource(ints = {13, 32})
-  void theLeafOverflowsBelowTheRoot(final int children) {
+  @CsvSource({"13, 14", "32, 3"})
+  void theLeafOverflowsBelowTheRoot(final int children, final int childrenOfRoot) {
     try (HOTRawTrie trie = trie()) {
       trie.install(nodeWithStraddlingLastChild(trie, children, 20_000, "4700", "590000", "590001"));
       trie.put(key("590002"), value(20_000, 2));
       trie.check();
+      assertEquals(childrenOfRoot, trie.childrenOfRoot());
       trie.commit();
       trie.reopen();
     }
