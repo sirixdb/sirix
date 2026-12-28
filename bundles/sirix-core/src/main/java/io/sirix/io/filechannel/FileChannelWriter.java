@@ -467,6 +467,16 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
 
   @Override
   public Writer truncateTo(final int revision) {
+    truncateTo(revision, false);
+    return this;
+  }
+
+  @Override
+  public void recoverTo(final int revision) {
+    truncateTo(revision, true);
+  }
+
+  private void truncateTo(final int revision, final boolean rewriteBoth) {
     try {
       ResourceFormatCompatibility.verifyRepair(dataFileChannel, revisionsFileChannel, reader);
       requireCompatibleRevisionRoots(revision);
@@ -481,6 +491,9 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
           "truncateTo(" + revision + ")");
       final long newSize = frame.frameEnd();
 
+      // A failed truncateTo may have left only the cached primary pointing at this lower revision.
+      // Settle both beacons before removing any page the on-device primary might still reference.
+      alignBeaconSlots(revision, rewriteBoth);
       RevisionRecordDurability.invalidateFor(revisionsFilePath);
 
       dataAllocationDurability.markMetadataDirty();
@@ -511,8 +524,6 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
         highestWrittenRevision = revision;
       }
 
-      alignBeaconSlots(revision);
-
       if (preallocatedCommit) {
         // Recovery seeds the frontier from the revision we trimmed back to, so subsequent
         // preallocated writes resume at the recovered data end (not past the crashed garbage).
@@ -524,80 +535,47 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
     } catch (IOException e) {
       throw new IllegalStateException(e);
     }
-
-    return this;
   }
 
   /**
-   * After truncating to {@code revision}, or before a writer first risks the beacons of a frontier it
-   * derived on its own, both beacon slots must advertise exactly that revision. The crash this
-   * recovery handles (died between the secondary and primary beacon writes) leaves the SECONDARY
-   * advertising the truncated-away revision — harmless for the happy path (the primary wins), but
-   * until the next commit rewrote the slots, a primary corruption made fallback dereference the
-   * stale-forward secondary and the resource unopenable although every surviving revision was intact.
-   * Repair by copying the slot that matches the truncated-to revision over the one that doesn't
-   * (which also heals a torn primary right at recovery instead of at the next commit).
+   * Repair a torn or stale slot from the one that names the validated revision. On first recovery
+   * even matching slots may be cached only. Force the other copy before touching the source, so a
+   * crash at any step leaves one whole copy. {@code spec: TXN-705} clause 5
    */
-  private void alignBeaconSlots(final int revision) throws IOException {
+  private void alignBeaconSlots(final int revision, final boolean rewriteBoth) throws IOException {
     final int primaryRevision = reader.beaconRevisionOrMinusOne(IOStorage.PRIMARY_BEACON_OFFSET);
     final int secondaryRevision = reader.beaconRevisionOrMinusOne(IOStorage.SECONDARY_BEACON_OFFSET);
-    if (primaryRevision == revision && secondaryRevision == revision) {
+    if (!rewriteBoth && primaryRevision == revision && secondaryRevision == revision) {
       return;
     }
-    final long goodOffset;
-    final long staleOffset;
+    final long source;
+    final long other;
     if (primaryRevision == revision) {
-      goodOffset = IOStorage.PRIMARY_BEACON_OFFSET;
-      staleOffset = IOStorage.SECONDARY_BEACON_OFFSET;
+      source = IOStorage.PRIMARY_BEACON_OFFSET;
+      other = IOStorage.SECONDARY_BEACON_OFFSET;
     } else if (secondaryRevision == revision) {
-      goodOffset = IOStorage.SECONDARY_BEACON_OFFSET;
-      staleOffset = IOStorage.PRIMARY_BEACON_OFFSET;
+      source = IOStorage.SECONDARY_BEACON_OFFSET;
+      other = IOStorage.PRIMARY_BEACON_OFFSET;
+    } else if (rewriteBoth) {
+      throw new SirixIOException("Neither beacon names the recovery revision " + revision);
     } else {
-      // Crash recovery always truncates to the revision one of the slots was opened from, so
-      // one slot matches and the other gets repaired above. An EXPLICIT rollback
-      // (StorageEngineWriter.truncateTo to an older revision) instead truncates AWAY the
-      // revision both slots advertise — no slot carries the target revision's uber page, and
-      // the caller's subsequent commit rewrites both slots. Leave them alone in that flow.
+      // An explicit rollback to an older revision may have no matching slot.
       return;
     }
 
     try (ScratchLease lease = ScratchLease.of(IOStorage.BEACON_SLOT_BYTES, ScratchUse.WRITE_IO)) {
-      // A borrowed buffer is larger than the slot: the limit, not the capacity, bounds the copy.
       final ByteBuffer slot = lease.buffer().limit(IOStorage.BEACON_SLOT_BYTES);
-      readFully(dataFileChannel, slot, goodOffset);
+      readFully(dataFileChannel, slot, source);
       slot.flip();
       unforcedDataWrites = true;
-      writeFully(dataFileChannel, slot, staleOffset);
+      writeFully(dataFileChannel, slot, other);
       forceDataFile(false);
-    }
-  }
-
-  @Override
-  public void rewriteBeacons(final int revision) {
-    try {
-      final int primaryRevision = reader.beaconRevisionOrMinusOne(IOStorage.PRIMARY_BEACON_OFFSET);
-      final int secondaryRevision = reader.beaconRevisionOrMinusOne(IOStorage.SECONDARY_BEACON_OFFSET);
-      if (primaryRevision != revision || secondaryRevision != revision) {
-        throw new SirixIOException("rewriteBeacons(" + revision + "): the beacons name the revisions " + primaryRevision
-            + " and " + secondaryRevision);
-      }
-      try (ScratchLease lease = ScratchLease.of(IOStorage.BEACON_SLOT_BYTES, ScratchUse.WRITE_IO)) {
-        // A borrowed buffer is larger than the slot: the limit, not the capacity, bounds the copy.
-        final ByteBuffer slot = lease.buffer().limit(IOStorage.BEACON_SLOT_BYTES);
-        readFully(dataFileChannel, slot, IOStorage.PRIMARY_BEACON_OFFSET);
-        slot.flip();
-        // The secondary first, and durable before the primary is touched: at every instant one slot on the
-        // device is whole, whichever revision it names.
-        unforcedDataWrites = true;
-        writeFully(dataFileChannel, slot, IOStorage.SECONDARY_BEACON_OFFSET);
-        forceDataFile(false);
+      if (rewriteBoth) {
         slot.rewind();
         unforcedDataWrites = true;
-        writeFully(dataFileChannel, slot, IOStorage.PRIMARY_BEACON_OFFSET);
+        writeFully(dataFileChannel, slot, source);
         forceDataFile(false);
       }
-    } catch (final IOException e) {
-      throw new SirixIOException(e);
     }
   }
 
@@ -846,7 +824,7 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
       // copy naming this frontier and fall back to an older revision. Give it a durable twin first.
       // Free when the slots agree; the handoff adopted above only establishes that the
       // primary-selected durable revision equals the cached one, not that both slots name it.
-      alignBeaconSlots(lastRevision);
+      alignBeaconSlots(lastRevision, false);
     }
     frontiersInitialised = true;
   }

@@ -85,15 +85,16 @@ public interface Writer extends Reader {
   Writer truncateTo(int revision);
 
   /**
-   * Writes both copies of the durable root of {@code revision} again and forces each, the second only
-   * after the first is durable. Recovery calls it after {@link #truncateTo} for a frontier that an
-   * earlier instance left behind: its root may be readable from the operating system's cache although
-   * the device does not hold it, and a force alone does not cover bytes that an earlier failed force
-   * marked clean. A backend without durable bytes does nothing. {@code spec: TXN-705} clause 5
+   * Recovers a frontier inherited from an earlier database instance. Validate the revision, write
+   * and force each beacon in turn, then truncate. A cached beacon may be marked clean after a failed
+   * force even though the device still names pages that truncation would discard.
+   * {@code spec: TXN-705} clause 5
    *
-   * @param revision the committed frontier, which both copies already name
+   * @param revision the committed frontier read from the surviving beacon
    */
-  default void rewriteBeacons(final int revision) {}
+  default void recoverTo(final int revision) {
+    throw new UnsupportedOperationException("Storage cannot recover a persistent frontier");
+  }
 
   default void requireCompatibleRevisionRoots(final int lastRevision) {
     throw new UnsupportedOperationException("Storage cannot validate revision-root format compatibility");

@@ -221,8 +221,10 @@ public final class FaultInjectingWriter implements Writer {
   }
 
   @Override
-  public void rewriteBeacons(final int revision) {
-    delegate.rewriteBeacons(revision);
+  public void recoverTo(final int revision) {
+    maybeFire(Point.BEFORE_TRUNCATE_TO);
+    delegate.recoverTo(revision);
+    maybeFire(Point.AFTER_TRUNCATE_TO);
   }
 
   /**

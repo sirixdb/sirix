@@ -98,3 +98,16 @@ The original end-to-end update test covered only a command's own force failure. 
 exception and refusal cases in `UnknownCommitOutcomeCliTest` reproduced both omissions.
 The CLI now identifies the database and preserves the refusal's instruction to reopen before
 repeating the operation. Test both ownership states at each boundary that translates the error.
+
+## Recovery after an interrupted truncation (TXN-705 clause 5)
+
+A failed last barrier of `truncateTo(2)` left a cached primary naming revision 2 while the device
+still named revision 4. Recovery truncated both files before forcing the cached frontier. After a
+second failed force and power loss, the original primary reappeared without its pages or revision
+record. Both persistent backends refused the open. Earlier tests lost power only after successful
+recovery or retried recovery while the cached primary was still readable.
+
+`UnknownCommitOutcomeRecoveryTest.aFailedRecoveryOfATruncationKeepsTheHistoryOnTheDevice`
+reproduces this order on both backends. Recovery now validates the frame and forces the other
+beacon before rewriting the source. Only then may it shorten either file. Test recovery as another
+fallible write and lose power before giving it a second chance.

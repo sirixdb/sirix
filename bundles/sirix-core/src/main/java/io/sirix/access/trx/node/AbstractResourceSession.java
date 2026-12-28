@@ -1185,9 +1185,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
       final int revision = durable.getRevisionNumber();
       stage = "truncation";
       notifyRecoveryTestHook(stage);
-      writer.truncateTo(revision);
-      stage = "beacon rewrite";
-      settleFrontier(writer, revision);
+      recoverTo(writer, revision);
       stage = "index catalogue invalidation";
       notifyRecoveryTestHook(stage);
       invalidateIndexCataloguesAfter(revision);
@@ -1212,10 +1210,12 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
    * sees from now on, and what {@link #resolveCommitOutcome} answers, survives a power failure.
    * {@code spec: TXN-705} clause 5
    */
-  private void settleFrontier(final Writer writer, final int revision) {
+  private void recoverTo(final Writer writer, final int revision) {
     final DurabilityFence fence = requireNonNull(durabilityFence(), "a persistent resource has a fence");
-    if (!fence.isFrontierSettled()) {
-      writer.rewriteBeacons(revision);
+    if (fence.isFrontierSettled()) {
+      writer.truncateTo(revision);
+    } else {
+      writer.recoverTo(revision);
       fence.settleFrontier();
     }
   }
