@@ -1136,7 +1136,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
       return false;
     }
 
-    final long suffixStart = offset + 2;
+    final long suffixStart = offset + 2L;
     int i = 0;
     // Only whole words within the suffix. A partial-key collision can differ in any tail byte.
     final int wholeBytes = suffixLen & -Long.BYTES;
@@ -1237,7 +1237,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
         if (READ_WORK_DIAG) {
           SUFFIX_PROBE_READS.increment();
         }
-        final long stored = SegmentAccess.getLongBE(slotMemory, offset + Short.BYTES);
+        final long stored = SegmentAccess.getLongBE(slotMemory, (long) offset + Short.BYTES);
         cmp = stored != probe
             ? Long.compareUnsigned(stored, probe)
             : compareSuffixRange(offset, storedLength, key, length, Long.BYTES);
@@ -1360,7 +1360,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
 
   private int compareSuffixRange(final int offset, final int suffixLen, final byte[] key, final int keySuffixLen,
       int i) {
-    final long suffixStart = offset + 2;
+    final long suffixStart = offset + 2L;
     final int keySuffixStart = commonPrefixLen;
     final int minLen = Math.min(suffixLen, keySuffixLen);
 
@@ -1777,7 +1777,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     final int suffixLen = Short.toUnsignedInt(SegmentAccess.getShortLE(slotMemory, offset));
     final int keyLen = commonPrefixLen + suffixLen;
     Objects.checkFromIndexSize(pos, Integer.BYTES, keyLen);
-    final long suffixStart = offset + 2;
+    final long suffixStart = offset + 2L;
     if (pos >= commonPrefixLen) {
       return SegmentAccess.getIntBE(slotMemory, suffixStart + pos - commonPrefixLen);
     }
@@ -1834,7 +1834,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     final int offset = slotOffsets[index];
     final int suffixLen = Short.toUnsignedInt(SegmentAccess.getShortLE(slotMemory, offset));
     final int keyLen = commonPrefixLen + suffixLen;
-    final long suffixStart = offset + 2;
+    final long suffixStart = offset + 2L;
     final int max = Math.max(keyLen, otherLen);
     for (int i = 0; i < max; i++) {
       final int leafByte = i < commonPrefixLen
