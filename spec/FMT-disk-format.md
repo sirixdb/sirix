@@ -2254,8 +2254,8 @@ the shortest list of each kind, 1 and 1,024 rows, 1 and 1,024 shapes, and both s
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [FormatReservations.java](../bundles/sirix-core/src/main/java/io/sirix/page/FormatReservations.java):`refusedValueClassMessage` **Planned:** ValueClass.java, TimestampText.java, MonthTable.java.
-- **Verified by:** No existing test mapped. **Planned:** TimestampTextConformanceTest.java, TimestampTextPropertyTest.java, TimestampTextAllocationTest.java, RowPageConformanceTest.java.
+- **Code:** [ValueClass.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/ValueClass.java); [TimestampText.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/TimestampText.java); [MonthTable.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/MonthTable.java); [FormatReservations.java](../bundles/sirix-core/src/main/java/io/sirix/page/FormatReservations.java):`refusedValueClassMessage`
+- **Verified by:** [TimestampTextConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/TimestampTextConformanceTest.java); [TimestampTextPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/TimestampTextPropertyTest.java); [TimestampTextAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/TimestampTextAllocationTest.java) **Planned:** RowPageConformanceTest.java.
 - **Evidence class:** code+test
 - **Gap/note:** The older [TemporalTextCodec.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/TemporalTextCodec.java) belongs to the string region of the slotted form and knows two of the five text forms. It goes when that region goes.
 
