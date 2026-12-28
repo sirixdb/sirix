@@ -24,6 +24,7 @@ import io.sirix.page.CASPage;
 import io.sirix.page.FormatReservations;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageKind;
+import io.sirix.page.PageReference;
 import io.sirix.page.PagePersister;
 import io.sirix.page.PathPage;
 import io.sirix.page.RevisionRootPage;
@@ -129,7 +130,8 @@ public final class GoldenFormatTest {
           + "CASPAGE=8,OVERFLOWPAGE=9,PATHPAGE=10,DEWEYIDPAGE=11,HOT_LEAF_PAGE=12,HOT_INDIRECT_PAGE=13,"
           // IDs 7 and 14 are retired (FMT-224) and ID 20 is reserved (FMT-225).
           + "VECTORPAGE=15,PROJECTIONPAGE=16,VALIDTIMEPAGE=17,TEMPORAL_AGGREGATEPAGE=18,CHANGE_LOGPAGE=19,"
-          + "NODE_HISTORY_PAGE=21";
+          // ID 22 is reserved for the row page (FMT-269).
+          + "NODE_HISTORY_PAGE=21,SHAPE_TABLE_PAGE=23";
 
   // ID 2 is retired (FMT-224) and ID 14 is reserved (FMT-225).
   private static final String GOLDEN_INDEX_TYPE_IDS =
@@ -311,11 +313,11 @@ public final class GoldenFormatTest {
     assertEquals(0x04, FormatReservations.RESERVED_PAGE_EXTENSION_PAGE_DIGEST);
 
     // The values the reservations sit beside: the hash forms 1.0 reads, the one feature bit it
-    // knows and the slot count the reserved slot follows.
+    // knows and the slot count, whose last slot stands behind the reserved one.
     assertEquals(0, SerializationType.HASH_FORM_NONE);
     assertEquals(1, SerializationType.HASH_FORM_XXH3_64);
     assertEquals(0x00000001, StoreFeatures.CONDITIONAL_WRITE_METADATA);
-    assertEquals(13, RevisionRootPage.REVISION_ROOT_PAGE_REFERENCE_COUNT);
+    assertEquals(15, RevisionRootPage.REVISION_ROOT_PAGE_REFERENCE_COUNT);
   }
 
   /** The retired and reserved IDs of each registry, written out from FMT-224 and FMT-225. */
@@ -353,10 +355,20 @@ public final class GoldenFormatTest {
     for (final int id : RESERVED_INDEX_TYPE_IDS) {
       assertThrows(IllegalStateException.class, () -> IndexType.getType((byte) id));
     }
-    // The reserved reference slot is the first one a 1.0 revision root does not have, and no
-    // feature bit the core knows or reserves lies in the range that belongs to extensions.
-    assertEquals(RevisionRootPage.REVISION_ROOT_PAGE_REFERENCE_COUNT,
-        FormatReservations.RESERVED_REVISION_ROOT_SLOT_ERASURE_LOG);
+    // A revision root with a reference in each slot that has a name leaves the reserved slot and the
+    // retired one empty, and no feature bit the core knows or reserves lies in the range that belongs
+    // to extensions.
+    final RevisionRootPage root = new RevisionRootPage();
+    root.getIndirectDocumentIndexPageReference();
+    root.getIndirectRecordToRevisionsIndexPageReference();
+    root.getTemporalAggregateIndexPageReference();
+    root.getChangeLogIndexPageReference();
+    root.setShapeTableReference(new PageReference());
+    final int named = root.getReferencesCount();
+    assertEquals(RevisionRootPage.REVISION_ROOT_PAGE_REFERENCE_COUNT - 2, named);
+    root.getOrCreateReference(FormatReservations.RESERVED_REVISION_ROOT_SLOT_ERASURE_LOG);
+    root.getOrCreateReference(FormatReservations.RETIRED_REVISION_ROOT_SLOT_1);
+    assertEquals("neither was there", named + 2, root.getReferencesCount());
     final int coreBits = 0x01 | 0x02 | 0x04 | 0x08 | 0x10;
     assertEquals(0, coreBits & StoreFeatures.EXTENSION_FEATURE_BITS);
   }

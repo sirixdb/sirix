@@ -22,6 +22,7 @@ import io.sirix.access.ResourceStore;
 import io.sirix.access.User;
 import io.sirix.access.trx.node.xml.XmlResourceSessionImpl;
 import io.sirix.access.trx.page.NodeStorageEngineReader;
+import io.sirix.access.trx.page.ResourceShapes;
 import io.sirix.access.trx.page.StorageEngineWriterFactory;
 import io.sirix.access.trx.page.StorageEngineReaderFactory;
 import io.sirix.access.trx.page.RevisionRootPageReader;
@@ -441,6 +442,8 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
 
   private final AtomicReference<CatalogueRevisions> knownIndexCatalogueRevisions;
 
+  private final ResourceShapes shapes;
+
   /**
    * The parsed definitions of recent catalogue files this resource's sessions have read, by the
    * file's revision, shared between handles for the lifetime of their shared resource session. See
@@ -539,6 +542,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     pendingRevisionRoot = new AtomicReference<>();
     knownIndexCatalogueRevisions = new AtomicReference<>(new CatalogueRevisions(EMPTY_INT_ARRAY, false));
     parsedIndexCatalogues = new Int2ObjectLinkedOpenHashMap<>(PARSED_INDEX_CATALOGUE_CACHE_SIZE);
+    shapes = new ResourceShapes();
     pool = new AtomicReference<>();
 
     // Use GLOBAL epoch tracker (shared across all databases/resources)
@@ -580,6 +584,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     pendingRevisionRoot = sharedSession.pendingRevisionRoot;
     knownIndexCatalogueRevisions = sharedSession.knownIndexCatalogueRevisions;
     parsedIndexCatalogues = sharedSession.parsedIndexCatalogues;
+    shapes = sharedSession.shapes;
     revisionEpochTracker = sharedSession.revisionEpochTracker;
     trxIDCounter = sharedSession.trxIDCounter;
     nodeTrxMap = new ConcurrentHashMap<>();
@@ -1097,6 +1102,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
       stage = "index catalogue invalidation";
       notifyRecoveryTestHook(stage);
       invalidateIndexCataloguesAfter(revision);
+      shapes.forget();
       stage = "resource cache invalidation";
       notifyRecoveryTestHook(stage);
       Databases.clearCachesForResource(resourceConfig.getDatabaseId(), resourceConfig.getID());
@@ -1107,6 +1113,11 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     } catch (final RuntimeException | Error failure) {
       throw new SirixIOException("Recovery of " + marker + " failed during " + stage, failure);
     }
+  }
+
+  @Override
+  public ResourceShapes getShapes() {
+    return shapes;
   }
 
   @Override

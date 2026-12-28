@@ -1,0 +1,249 @@
+/*
+ * Copyright (c) 2026, SirixDB. All rights reserved.
+ */
+package io.sirix.page.row;
+
+import io.sirix.exception.UnsupportedFormatVersionException;
+import io.sirix.page.PageReference;
+import io.sirix.page.ShapeTablePage;
+import io.sirix.page.row.ShapeFixture.Entry;
+import io.sirix.page.row.ShapeFixture.Shape;
+import io.sirix.spec.Verifies;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+
+import java.util.Arrays;
+import java.util.HexFormat;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** FMT-266 and FMT-268: the bytes of shape-table pages, and the refusal of each broken rule. */
+@Verifies("FMT-266")
+@Verifies("FMT-268")
+final class ShapeTablePageConformanceTest {
+
+  /** {@code {"a": "text", "b": 1}} with name keys 3 and -4 and path node keys 5 and 6. */
+  private static final Shape OBJECT = new Shape(List.of(
+      new Entry(24, 0, ShapeFixture.LANE, ShapeFixture.LANE, ShapeFixture.LANE, 1, 2, 0, 0, 2, 2),
+      Entry.leaf(50, 3, -1, 1, ShapeFixture.NONE, 3, 5), Entry.leaf(49, 1, -2, ShapeFixture.LISTED, -1, -4, 6)));
+
+  // 3 records; object: first +1 -> 4, last +2 -> 6, 2 children -> 3, 2 descendants -> 4;
+  // text: parent -1 -> 3, right +1 -> 4, left none, name 3 -> 6, path 5 -> 10;
+  // number: parent -2 -> 5, right listed -> 1, left -1 -> 3, name -4 -> 7, path 6 -> 12.
+  private static final String OBJECT_BYTES = "03" + "1804060304" + "32030304" + "00060a" + "3101050103" + "070c";
+
+  private static ShapeTablePage segment(final String shapes, final int count) {
+    return new ShapeTablePage(List.of(), new int[0], new int[0], count, HexFormat.of().parseHex(shapes));
+  }
+
+  private static PageReference reference(final long key, final long hash) {
+    final PageReference reference = new PageReference().setKey(key);
+    reference.setHash(hash);
+    return reference;
+  }
+
+  @Test
+  void aPageWithoutOlderSegmentsIsPinned() {
+    assertEquals(OBJECT_BYTES, HexFormat.of().formatHex(OBJECT.bytes()));
+    final byte[] image = ShapeFixture.image(segment(OBJECT_BYTES + "0105", 2));
+    assertEquals("170000" + "00" + "02" + OBJECT_BYTES + "0105", HexFormat.of().formatHex(image));
+    final ShapeTable table = ShapeTable.read(ShapeTable.EMPTY, reference(1, 2), at -> ShapeFixture.page(image));
+    assertEquals(
+        List.of(OBJECT, new Shape(List.of(new Entry(5, 0, ShapeFixture.NONE, ShapeFixture.NONE, ShapeFixture.NONE,
+            ShapeFixture.NONE, ShapeFixture.NONE, 0, 0, 0, 0)))),
+        ShapeFixture.shapes(table));
+  }
+
+  @Test
+  void aPageWithOlderSegmentsIsPinned() {
+    final ShapeTablePage page = new ShapeTablePage(
+        List.of(reference(0x1000, 0x0102030405060708L), reference(0x2000, 0x1112131415161718L)),
+        new int[] {300, 1}, new int[] {70_000, 2}, 1, new byte[] {1, 5});
+    final String image = HexFormat.of().formatHex(ShapeFixture.image(page));
+    assertEquals("170000" + "02", image.substring(0, 8));
+    // Sizes 300 and 70,000, then 1 and 2, then one shape: a removed marker.
+    assertTrue(image.endsWith("ac02" + "f0a204" + "01" + "02" + "01" + "0105"), image);
+    assertTrue(image.contains("0102030405060708") && image.contains("1112131415161718"), image);
+    final ShapeTablePage read = ShapeFixture.page(HexFormat.of().parseHex(image));
+    assertEquals(2, read.olderSegments());
+    assertEquals(301, read.firstShape());
+    assertEquals(1, read.shapes());
+    assertEquals(300, read.olderShapes(0));
+    assertEquals(70_000, read.olderBytes(0));
+    assertEquals(0x2000, read.olderReference(1).getKey());
+    assertEquals(0x1112131415161718L, read.olderReference(1).getHashAsLong());
+    assertEquals(2, read.getReferences().size());
+    assertArrayEquals(HexFormat.of().parseHex(image), ShapeFixture.image(read));
+  }
+
+  /** Each image breaks one rule of FMT-266. */
+  @ParameterizedTest(name = "{0}: {1}")
+  @CsvSource(delimiter = '|', textBlock = """
+      00 05                            | a shape of 0 records
+      8108 05                          | number of records is stored as 1025
+      0205                             | a shape of 2 records in 1 bytes
+      8100 05                          | number of records is not a varint of minimal length
+      ffffffffff01                     | number of records is not a varint of minimal length
+      01 06                            | a record of kind 6
+      01 ff                            | a record of kind 255
+      01 1b 01                         | a record of kind 27 with value class 1
+      01 1e 01                         | a record of kind 30 with value class 1
+      01 1c 03                         | a record of kind 28 with value class 3
+      01 1c 00                         | value class 0
+      01 1c 0e                         | value class 14
+      01 1c ff                         | value class 255
+      01 1c                            | the last shape is cut
+      02 1d 18 00 00 00 00 00 01 01    | a record of kind 24 that does not start its row
+      02 1d 1f 00 00 01 01             | a record of kind 31 that does not start its row
+      02 05 1d 00 00 00                | removed markers and records in one row
+      02 1d 05                         | removed markers and records in one row
+      03 05 05 05                      | a row of 3 removed markers
+      02 1d 1d 05 00 00                | a link from record 1 to record -1 of 2
+      02 1d 1d 00 06 00                | a link from record 1 to record 3 of 2
+      02 1d 1d 00 02 00                | marked as the parent of the root
+      02 1d 1d 00 00 02                | marked as the parent of the root
+      01 18 02 00 01 01                | marked as the parent of the root
+      01 18 00 02 01 01                | marked as the parent of the root
+      02 1d 1d 8310 00 00              | link is stored as 2051
+      01 18 00 01 01 01                | a child count in the shape of a record whose last child is listed
+      01 18 00 00 8208 01              | child count is stored as 1026
+      01 18 00 00 01 03                | descendant count is stored as 3
+      01 19 00 00 8080808020 01 01     | path node key is stored as 8589934592
+      01 33 8080808010 00              | name key is stored as 4294967296
+      """)
+  void aBrokenRuleIsRefusedWithItsReason(final String shape, final String reason) {
+    final ShapeTablePage page = segment(shape.replace(" ", ""), 1);
+    final String message = String.valueOf(assertThrows(IllegalStateException.class,
+        () -> ShapeTable.read(ShapeTable.EMPTY, reference(1, 2), at -> page)).getMessage());
+    assertTrue(message.startsWith("Damaged shape table: ") && message.contains(reason), message);
+  }
+
+  @Test
+  void theLargestValuesOfEachFieldAreRead() {
+    final Shape largest = new Shape(List.of(new Entry(53, 0, ShapeFixture.LANE, ShapeFixture.LANE, ShapeFixture.LANE,
+        1, 1, Integer.MIN_VALUE, Integer.MAX_VALUE, 1_024, 0)));
+    final ShapeTablePage page =
+        new ShapeTablePage(List.of(), new int[0], new int[0], 1, largest.bytes());
+    assertEquals(List.of(largest),
+        ShapeFixture.shapes(ShapeTable.read(ShapeTable.EMPTY, reference(1, 2), at -> page)));
+  }
+
+  @Test
+  void twoEqualShapesAreRefused() {
+    final String message = String.valueOf(assertThrows(IllegalStateException.class, () -> ShapeTable.read(ShapeTable.EMPTY,
+        reference(1, 2), at -> segment(OBJECT_BYTES + "0105" + OBJECT_BYTES, 3))).getMessage());
+    assertTrue(message.contains("shape 2 is an earlier one once more"), message);
+  }
+
+  @Test
+  void aSegmentThatDoesNotFitItsPageIsRefused() {
+    final PageReference head = reference(1, 2);
+    final PageReference older = reference(3, 4);
+    final ShapeTablePage first = segment("0105", 1);
+    // As many shapes and bytes as the older page has, one too many of either, and a page further on.
+    final int[][] sizes = {{1, 2}, {2, 4}, {1, 3}};
+    for (int i = 0; i < sizes.length; i++) {
+      final ShapeTablePage newest = new ShapeTablePage(List.of(older), new int[] {sizes[i][0]},
+          new int[] {sizes[i][1]}, 1, HexFormat.of().parseHex(OBJECT_BYTES));
+      final ShapeTable.PageSource source = at -> at.getKey() == head.getKey()
+          ? newest
+          : first;
+      if (i == 0) {
+        assertEquals(2, ShapeTable.read(ShapeTable.EMPTY, head, source).size());
+      } else {
+        final String message = String.valueOf(assertThrows(IllegalStateException.class,
+            () -> ShapeTable.read(ShapeTable.EMPTY, head, source)).getMessage());
+        assertTrue(message.contains("the page at 3 is not segment 0 of the page at 1"), message);
+      }
+    }
+    final ShapeTablePage behindOther = new ShapeTablePage(List.of(older), new int[] {1}, new int[] {2}, 1,
+        HexFormat.of().parseHex(OBJECT_BYTES));
+    final ShapeTablePage newest = new ShapeTablePage(List.of(older), new int[] {1},
+        new int[] {OBJECT_BYTES.length() / 2}, 1, new byte[] {1, 29});
+    assertThrows(IllegalStateException.class, () -> ShapeTable.read(ShapeTable.EMPTY, head, at -> at.getKey() == head.getKey()
+        ? newest
+        : behindOther));
+  }
+
+  /** The numbers in front of the shapes: more than allowed, more than there is, or not minimal. */
+  @ParameterizedTest(name = "{0}")
+  @CsvSource(delimiter = '|', textBlock = """
+      8108                | older segments
+      05 00               | older segments
+      00                  | bytes behind a field
+      00 00 0105          | shapes of a segment
+      00 818004 0105      | shapes of a segment
+      00 02 0105          | shape bytes of a segment
+      00 01 05            | shape bytes of a segment
+      00 8100 0105        | varint of minimal length
+      00 ffffffffff 0105  | varint of minimal length
+      """)
+  void aBrokenNumberOfAPageIsRefused(final String bytes, final String reason) {
+    final byte[] image = HexFormat.of().parseHex("170000" + bytes.replace(" ", ""));
+    final String message =
+        String.valueOf(assertThrows(IllegalStateException.class, () -> ShapeFixture.page(image)).getMessage());
+    assertTrue(message.startsWith("Damaged shape-table page: ") && message.contains(reason), message);
+  }
+
+  @Test
+  void theLimitsOfAPageHoldForWhoeverMakesIt() {
+    final List<PageReference> two = List.of(reference(1, 1), reference(2, 2));
+    assertThrows(IllegalArgumentException.class,
+        () -> new ShapeTablePage(two, new int[] {1}, new int[] {2, 2}, 1, new byte[2]));
+    assertThrows(IllegalArgumentException.class,
+        () -> new ShapeTablePage(two, new int[] {1, 1}, new int[] {2}, 1, new byte[2]));
+    assertEquals(65_535, new ShapeTablePage(two, new int[] {65_534, 1}, new int[] {1 << 26, 2}, 1,
+        new byte[2]).firstShape());
+    assertThrows(IllegalStateException.class,
+        () -> new ShapeTablePage(two, new int[] {65_534, 1}, new int[] {1 << 26, 2}, 2, new byte[4]));
+    assertThrows(IllegalStateException.class,
+        () -> new ShapeTablePage(two, new int[] {1, 1}, new int[] {(1 << 26) + 1, 2}, 1, new byte[2]));
+    assertThrows(IllegalStateException.class,
+        () -> new ShapeTablePage(two, new int[] {1, 0}, new int[] {2, 2}, 1, new byte[2]));
+    final PageReference[] many = new PageReference[1_025];
+    Arrays.fill(many, reference(1, 1));
+    final int[] ones = new int[1_025];
+    Arrays.fill(ones, 1);
+    final int[] sizes = new int[1_025];
+    Arrays.fill(sizes, 2);
+    assertThrows(IllegalStateException.class,
+        () -> new ShapeTablePage(Arrays.asList(many), ones, sizes, 1, new byte[2]));
+    assertEquals(1_024, new ShapeTablePage(Arrays.asList(many).subList(0, 1_024), Arrays.copyOf(ones, 1_024),
+        Arrays.copyOf(sizes, 1_024), 1, new byte[2]).olderSegments());
+  }
+
+  @Test
+  void everyDamagedByteOfAPageIsRefusedOrIsAnotherPage() {
+    final byte[] image = ShapeFixture.image(new ShapeTablePage(
+        List.of(reference(0x1000, 0x0102030405060708L), reference(0x2000, 0x1112131415161718L)),
+        new int[] {300, 1}, new int[] {70_000, 2}, 1, OBJECT.bytes()));
+    for (int at = 1; at < image.length; at++) {
+      for (int change = 1; change < 256; change++) {
+        final byte[] damaged = image.clone();
+        damaged[at] ^= (byte) change;
+        assertRefusedOrExact(damaged, at);
+      }
+    }
+    for (int length = 3; length < image.length; length++) {
+      final byte[] cut = Arrays.copyOf(image, length);
+      assertThrows(IllegalStateException.class, () -> ShapeFixture.page(cut), "cut to " + length);
+    }
+  }
+
+  private static void assertRefusedOrExact(final byte[] damaged, final int at) {
+    final ShapeTablePage page;
+    try {
+      page = ShapeFixture.page(damaged);
+    } catch (final IllegalStateException | UnsupportedFormatVersionException refused) {
+      return;
+    }
+    if (at >= 3) {
+      assertArrayEquals(damaged, ShapeFixture.image(page), "byte " + at);
+    }
+  }
+}

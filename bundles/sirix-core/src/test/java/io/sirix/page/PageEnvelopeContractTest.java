@@ -18,6 +18,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.util.Arrays;
+import java.util.List;
 import java.util.HexFormat;
 import java.util.Random;
 
@@ -113,6 +114,7 @@ public final class PageEnvelopeContractTest {
     return new Page[] {new NamePage(), new UberPage(), new IndirectPage(), new RevisionRootPage(),
         new PathSummaryPage(), new CASPage(), new PathPage(), new DeweyIDPage(), new VectorPage(),
         new ProjectionIndexPage(), new ValidTimeIndexPage(), new TemporalAggregateIndexPage(), new ChangeLogIndexPage(),
+        new ShapeTablePage(List.of(), new int[0], new int[0], 1, new byte[] {1, 5}),
         new OverflowPage(new byte[] {1, 2, 3}), new HOTLeafPage(42, 1, IndexType.CAS), HOTIndirectPage.createSpanNode(
             42, 1, 0, 1L, new int[] {0, 1}, new PageReference[] {new PageReference(), new PageReference()}, 1)};
   }

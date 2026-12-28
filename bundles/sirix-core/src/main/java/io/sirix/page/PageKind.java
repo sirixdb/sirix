@@ -6291,6 +6291,27 @@ public enum PageKind {
         final SerializationType type) {
       KEYVALUELEAFPAGE.serializePage(resourceConfig, sink, page, type);
     }
+  },
+
+  /** A page of the shape table of a resource (FMT-266). */
+  SHAPE_TABLE_PAGE((byte) 23) {
+    @Override
+    public Page deserializePage(final ResourceConfiguration resourceConfig, final BytesIn<?> source,
+        final SerializationType type, final ByteHandler.DecompressionResult decompressionResult) {
+      final BinaryEncodingVersion binaryVersion = readVersionAndFlags(source);
+      return switch (binaryVersion) {
+        case V0 -> ShapeTablePage.read(source);
+        default -> throw new IllegalStateException("Unknown binary encoding version: " + binaryVersion);
+      };
+    }
+
+    @Override
+    public void serializePage(final ResourceConfiguration resourceConfig, final BytesOut<?> sink, final Page page,
+        final SerializationType type) {
+      sink.writeByte(SHAPE_TABLE_PAGE.id);
+      writeVersionAndFlags(sink);
+      ((ShapeTablePage) page).write(sink);
+    }
   };
 
   private static void writeDelegateType(Page delegate, BytesOut<?> sink) {
@@ -9588,6 +9609,9 @@ public enum PageKind {
       }
       if (clazz == ChangeLogIndexPage.class) {
         return CHANGE_LOGPAGE;
+      }
+      if (clazz == ShapeTablePage.class) {
+        return SHAPE_TABLE_PAGE;
       }
       throw new IllegalStateException("Unknown PageKind class: " + clazz);
     }

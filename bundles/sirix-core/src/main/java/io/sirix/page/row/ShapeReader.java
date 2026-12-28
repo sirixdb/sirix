@@ -1,0 +1,214 @@
+/*
+ * Copyright (c) 2026, SirixDB. All rights reserved.
+ */
+package io.sirix.page.row;
+
+import io.sirix.page.pax.VarInt;
+
+/**
+ * Reads the shapes of a segment of the shape table one after the other and refuses what no writer
+ * gives (FMT-266, FMT-268).
+ */
+public final class ShapeReader {
+
+  private static final int MAX_DISTANCE_CODE = 2 * ShapeEntry.MAX_COUNT + ShapeCodec.STORED_DISTANCE;
+  private static final long MAX_INT_CODE = 0xFFFF_FFFFL;
+  private static final int MAX_REMOVED = 64;
+
+  private final byte[] bytes;
+  private int position;
+  private final long[] entries = new long[ShapeEntry.MAX_COUNT * ShapeEntry.LONGS];
+
+  ShapeReader(final byte[] bytes) {
+    this.bytes = bytes;
+  }
+
+  /**
+   * Check the shapes of a page by themselves.
+   *
+   * @throws IllegalStateException if the bytes are not exactly so many shapes
+   */
+  public static void requireShapes(final byte[] bytes, final int shapes) {
+    final ShapeReader reader = new ShapeReader(bytes);
+    for (int shape = 0; shape < shapes; shape++) {
+      reader.next();
+    }
+    reader.requireEnd(shapes);
+  }
+
+  void requireEnd(final int shapes) {
+    if (position != bytes.length) {
+      throw damage("Trailing bytes behind the last of " + shapes + " shapes");
+    }
+  }
+
+  /** The shape that {@link #next} read, from the first long on. */
+  long[] entries() {
+    return entries;
+  }
+
+  /**
+   * Read the next shape.
+   *
+   * @return its records
+   * @throws IllegalStateException if the bytes are no shape
+   */
+  int next() {
+    final int records = (int) unsigned("number of records", ShapeEntry.MAX_COUNT);
+    if (records == 0 || records > bytes.length - position) {
+      throw damage("a shape of " + records + " records in " + (bytes.length - position) + " bytes");
+    }
+    int values = 0;
+    for (int record = 0; record < records; record++) {
+      final int kind = octet();
+      final int fields = RowRecordKinds.fields(kind);
+      requireKindFits(kind, fields, record, records);
+      int valueClass = ValueClass.NONE;
+      if ((fields & RowRecordKinds.VALUE) != 0) {
+        valueClass = octet();
+        requireKnownClass(valueClass);
+        if (!RowRecordKinds.allows(kind, valueClass)) {
+          throw damage("a record of kind " + kind + " with value class " + valueClass);
+        }
+      }
+      readFields(record, records, kind, fields, valueClass, valueClass == ValueClass.NONE
+          ? ShapeEntry.NO_VALUE
+          : values++);
+    }
+    return records;
+  }
+
+  private void requireKindFits(final int kind, final int fields, final int record, final int records) {
+    if (fields == 0) {
+      throw damage("a record of kind " + kind);
+    }
+    if (record > 0 && (kind == RowRecordKinds.OBJECT || kind == RowRecordKinds.DOCUMENT_ROOT)) {
+      throw damage("a record of kind " + kind + " that does not start its row");
+    }
+    final boolean removed = kind == RowRecordKinds.REMOVED;
+    if (record > 0 && removed != (ShapeEntry.kind(entries[0]) == RowRecordKinds.REMOVED)) {
+      throw damage("removed markers and records in one row");
+    }
+    if (removed && (records > MAX_REMOVED || Integer.bitCount(records) != 1)) {
+      throw damage("a row of " + records + " removed markers");
+    }
+  }
+
+  private void requireKnownClass(final int valueClass) {
+    try {
+      ValueClass.requireKnown(valueClass);
+    } catch (final IllegalStateException unknown) {
+      throw damage(String.valueOf(unknown.getMessage()));
+    }
+  }
+
+  private void readFields(final int record, final int records, final int kind, final int fields,
+      final int valueClass, final int valueIndex) {
+    int parent = ShapeEntry.NONE;
+    int right = ShapeEntry.NONE;
+    int left = ShapeEntry.NONE;
+    if ((fields & RowRecordKinds.SIBLINGS) != 0) {
+      if (record == 0) {
+        parent = ShapeEntry.IN_LANE;
+        right = ShapeEntry.IN_LANE;
+        left = ShapeEntry.IN_LANE;
+      } else {
+        parent = link(record, records, true);
+        right = link(record, records, false);
+        left = link(record, records, false);
+      }
+    }
+    int first = ShapeEntry.NONE;
+    int last = ShapeEntry.NONE;
+    final boolean container = (fields & RowRecordKinds.CONTAINER) != 0;
+    if (container) {
+      first = link(record, records, false);
+      last = link(record, records, false);
+    }
+    final int name = (fields & RowRecordKinds.NAME) != 0
+        ? integer("name key")
+        : 0;
+    final int path = (fields & RowRecordKinds.PATH) != 0
+        ? integer("path node key")
+        : 0;
+    int children = 0;
+    int descendants = 0;
+    if (container) {
+      children = (int) unsigned("child count", ShapeEntry.MAX_COUNT + ShapeCodec.STORED_CHILDREN)
+          - ShapeCodec.STORED_CHILDREN;
+      if (children != ShapeEntry.COUNT_LISTED && last == ShapeEntry.LISTED) {
+        throw damage("a child count in the shape of a record whose last child is listed");
+      }
+      descendants = descendants(records - 1 - record);
+    }
+    final int at = record * ShapeEntry.LONGS;
+    entries[at + ShapeEntry.HEAD] = ShapeEntry.head(kind, valueClass, valueIndex, path);
+    entries[at + ShapeEntry.NAME] = ShapeEntry.name(name, parent, right);
+    entries[at + ShapeEntry.LINKS] = ShapeEntry.links(left, first, last);
+    entries[at + ShapeEntry.COUNTS] = ShapeEntry.counts(children, descendants);
+  }
+
+  private int descendants(final int behind) {
+    final int code = (int) unsigned("descendant count", (long) behind + ShapeCodec.STORED_DESCENDANTS);
+    return switch (code) {
+      case ShapeCodec.STORED_COUNT_LISTED -> ShapeEntry.COUNT_LISTED;
+      case ShapeCodec.STORED_COUNT_ABSENT -> ShapeEntry.COUNT_ABSENT;
+      default -> code - ShapeCodec.STORED_DESCENDANTS;
+    };
+  }
+
+  private int link(final int record, final int records, final boolean parent) {
+    final int code = (int) unsigned("link", MAX_DISTANCE_CODE);
+    if (code == ShapeCodec.STORED_NONE) {
+      return ShapeEntry.NONE;
+    }
+    if (code == ShapeCodec.STORED_LISTED) {
+      return ShapeEntry.LISTED;
+    }
+    if (code == ShapeCodec.STORED_AS_ROOT) {
+      if (parent) {
+        return ShapeEntry.AS_ROOT;
+      }
+      throw damage("a sibling or child marked as the parent of the root");
+    }
+    final int distance = (int) VarInt.zigZagDecode(code - ShapeCodec.STORED_DISTANCE);
+    final int target = record + distance;
+    if (target < 0 || target > records) {
+      throw damage("a link from record " + record + " to record " + target + " of " + records);
+    }
+    return distance;
+  }
+
+  private int integer(final String field) {
+    return (int) VarInt.zigZagDecode(unsigned(field, MAX_INT_CODE));
+  }
+
+  private int octet() {
+    if (position == bytes.length) {
+      throw damage("the last shape is cut");
+    }
+    return bytes[position++] & 0xFF;
+  }
+
+  private long unsigned(final String field, final long limit) {
+    long value = 0;
+    int shift = 0;
+    int octet;
+    do {
+      octet = octet();
+      value |= (octet & 0x7FL) << shift;
+      shift += 7;
+    } while (octet >= 0x80 && shift <= Integer.SIZE);
+    if (octet >= 0x80 || octet == 0 && shift > 7) {
+      throw damage("its " + field + " is not a varint of minimal length");
+    }
+    if (value > limit) {
+      throw damage("its " + field + " is stored as " + value + ", the limit is " + limit);
+    }
+    return value;
+  }
+
+  private IllegalStateException damage(final String what) {
+    return new IllegalStateException("Damaged shape table: byte " + position + " of the shapes: " + what);
+  }
+}

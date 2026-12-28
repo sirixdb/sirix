@@ -31,6 +31,7 @@ import io.sirix.page.PageReference;
 import io.sirix.page.PathPage;
 import io.sirix.page.PathSummaryPage;
 import io.sirix.page.RevisionRootPage;
+import io.sirix.page.row.ShapeTable;
 import io.sirix.page.UberPage;
 import io.sirix.page.interfaces.KeyValuePage;
 import io.sirix.page.interfaces.Page;
@@ -155,6 +156,11 @@ public abstract class AbstractForwardingStorageEngineReader extends ForwardingOb
   @Override
   public long pageKey(long recordKey, IndexType indexType) {
     return delegate().pageKey(recordKey, indexType);
+  }
+
+  @Override
+  public ShapeTable shapes() {
+    return delegate().shapes();
   }
 
   @Override

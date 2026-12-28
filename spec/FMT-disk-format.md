@@ -2112,7 +2112,7 @@ reader does not exist, and that a store holds no page of this kind.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** Not written yet. **Planned:** RowPageEncoder.java, ShapeEntry.java.
+- **Code:** [ShapeEntry.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/ShapeEntry.java) **Planned:** RowPageEncoder.java.
 - **Verified by:** No existing test mapped. **Planned:** RowPageConformanceTest.java, RowPagePropertyTest.java.
 - **Evidence class:** code+test
 - **Gap/note:** The prototype kept links of up to 30,000 keys and counts of up to 1,024 in the shape wherever they led. A list to which every commit appends then gave the table a new shape with every commit, and the table never shrinks. The rules below keep everything that leaves a row out of its shape. ROW_FORM_BUILD.md has the sizes with both rules.
@@ -2386,8 +2386,8 @@ the table is the same afterwards.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`SHAPE_TABLE_PAGE`; [RevisionRootPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/RevisionRootPage.java):`getShapeTableReference` **Planned:** ShapeTablePage.java, ShapeCodec.java.
-- **Verified by:** [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java) **Planned:** ShapeTablePageConformanceTest.java, ShapeCodecPropertyTest.java.
+- **Code:** [ShapeTablePage.java](../bundles/sirix-core/src/main/java/io/sirix/page/ShapeTablePage.java); [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`SHAPE_TABLE_PAGE`; [ShapeCodec.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/ShapeCodec.java); [RevisionRootPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/RevisionRootPage.java):`getShapeTableReference`
+- **Verified by:** [ShapeTablePageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeTablePageConformanceTest.java); [ShapeCodecPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeCodecPropertyTest.java); [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java)
 - **Evidence class:** code+test
 - **Gap/note:** The table is in the data file and not in a file of its own: recovery, truncation, backup and the checksum chain then hold for it without a rule of their own, and a commit needs no second sync.
 
@@ -2420,7 +2420,8 @@ most 65,536 shapes and 1,048,576 records. A shape is:
 | descendant count | varint | containers: 0 listed, 1 absent, else the count plus 2 |
 
 A distance of 0 does not exist, so the smallest value of a distance is 3. No two shapes of a table are
-equal.
+equal. A record of kind 24 or 31 is the first of its shape. Removed markers stand only with removed
+markers, 1, 2, 4, 8, 16, 32 or 64 of them. A record whose last child is listed has a listed child count.
 
 *Adding shapes.* A commit that adds shapes MUST write exactly one shape-table page. Its segment holds
 the new shapes. It also takes over the newest older segment as long as that one has fewer than 65,536
@@ -2439,8 +2440,8 @@ every file, the page reads and the page writes of the same resource without the 
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java); [StorageEngineWriterFactory.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/StorageEngineWriterFactory.java) **Planned:** ShapeTable.java, ResourceShapes.java.
-- **Verified by:** No existing test mapped. **Planned:** ShapeTableStoreConformanceTest.java, ShapeTableHistoryPropertyTest.java, ShapeTableCrashRecoveryTest.java, ShapeTableAllocationBudgetTest.java.
+- **Code:** [ShapeTable.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/ShapeTable.java); [ResourceShapes.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/ResourceShapes.java); [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java); [StorageEngineWriterFactory.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/StorageEngineWriterFactory.java)
+- **Verified by:** [ShapeTableStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/ShapeTableStoreConformanceTest.java); [ShapeTableHistoryPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeTableHistoryPropertyTest.java); [ShapeTableCrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/ShapeTableCrashRecoveryTest.java); [ShapeTableAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeTableAllocationBudgetTest.java)
 - **Evidence class:** code+test
 - **Gap/note:** No product path adds a shape yet. The tests add shapes through the storage-engine writer.
 
@@ -2468,7 +2469,7 @@ holds in memory, together with its cached pages.
 
 *Readers.* One table in memory serves all transactions of a resource, whatever revision they read. It is
 read on the first need and not when the resource or a transaction is opened. When a revision has more
-shapes than the table in memory, only the missing segments are read. A reader of a loaded table takes no
+shapes than the table in memory, only the segments that it does not have are read. A reader of a loaded table takes no
 lock and allocates nothing.
 A page that names a number that the table of its revision does not have is damaged (FMT-268).
 
@@ -2484,8 +2485,8 @@ writer adds shapes. Count locks and allocations of a read: none.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** Not written yet. **Planned:** RowPageDirectory.java, RowPageDecoder.java, RowPageCheck.java, ShapeCodec.java.
-- **Verified by:** No existing test mapped. **Planned:** RowPageDamageConformanceTest.java, ShapeTablePageConformanceTest.java.
+- **Code:** [ShapeReader.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/ShapeReader.java) **Planned:** RowPageDirectory.java, RowPageDecoder.java, RowPageCheck.java.
+- **Verified by:** [ShapeTablePageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeTablePageConformanceTest.java) **Planned:** RowPageDamageConformanceTest.java.
 - **Evidence class:** code+test
 - **Gap/note:** The page checksum (FMT-202, FMT-249) finds accidental damage first. These rules hold when it is off or matches. They cannot tell a changed letter of a text from the right one; the checksum can.
 
@@ -2519,10 +2520,11 @@ and that a number is one that its class has (FMT-263).
 images. A page that passes is the one the writer gives for its records and has one form (FMT-404). A
 reader does not need to find out that a writer could have chosen a shorter form.
 
-*Shape table.* A reader MUST check every field of FMT-266 before it uses a shape: limits, minimal
+*Shape table.* A shape-table page is checked by itself when it is read, and against the pages it names
+when the table is made. A reader MUST check every field of FMT-266 before it uses a shape: limits, minimal
 varints, known kinds, classes that fit the kind, distances that lead to a record of the shape or the
 slot behind it, a parent *as the root* only behind the first record, counts within the bounds of
-FMT-261, no two equal shapes, sizes of older segments that agree with their pages, and the exact end.
+FMT-261, the order and number of kinds that FMT-266 allows, no two equal shapes, sizes of older segments that agree with their pages, and the exact end.
 
 **Acceptance criteria.** For each rule write an image that breaks only this rule and require the
 refusal with its reason. For pages with every section and for shape-table pages change each byte to
@@ -2566,8 +2568,8 @@ for a free neighbour one that does not.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`shapes` **Planned:** ResourceShapes.java.
-- **Verified by:** No existing test mapped. **Planned:** ShapeTableStoreConformanceTest.java, ShapeTableCrashRecoveryTest.java.
+- **Code:** [ResourceShapes.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/ResourceShapes.java); [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`shapes`
+- **Verified by:** [ShapeTableStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/ShapeTableStoreConformanceTest.java); [ShapeTableCrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/ShapeTableCrashRecoveryTest.java)
 - **Evidence class:** code+test
 - **Gap/note:** Row pages themselves appear in no store yet, so the last paragraph has nothing to act on.
 
@@ -2601,8 +2603,8 @@ rest of the resource reads.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java) **Planned:** ResourceShapes.java.
-- **Verified by:** No existing test mapped. **Planned:** ShapeTableUnusedWorkBudgetTest.java, RowPageAllocationBudgetTest.java.
+- **Code:** [ResourceShapes.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/ResourceShapes.java); [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java)
+- **Verified by:** [ShapeTableUnusedWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ShapeTableUnusedWorkBudgetTest.java); [ShapeTableAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeTableAllocationBudgetTest.java) **Planned:** RowPageAllocationBudgetTest.java.
 - **Evidence class:** code+test
 - **Gap/note:** Counts, not times. The paired timing follows on a quiet machine.
 
@@ -2661,7 +2663,7 @@ read, a walk of an object and a merge.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** A proof obligation; its code is that of FMT-260 to FMT-272.
-- **Verified by:** No existing test mapped. **Planned:** ModelHistoryConformanceTest.java, ShapeTableCrashRecoveryTest.java, RowPagePropertyTest.java.
+- **Verified by:** [ShapeTableCrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/ShapeTableCrashRecoveryTest.java) **Planned:** ModelHistoryConformanceTest.java, RowPagePropertyTest.java.
 - **Evidence class:** test
 - **Gap/note:** The requirement is a proof obligation for each step that changes what is written or how it is read. For the first blocks this is the shape table in the store, and the round trip of every page of every history through encoder and decoder. The reader and the writer have to run the same histories against the row form.
 

@@ -105,6 +105,9 @@ import io.sirix.page.PathSummaryPage;
 import io.sirix.page.ProjectionIndexPage;
 import io.sirix.page.RevisionRootPage;
 import io.sirix.page.SerializationType;
+import io.sirix.page.ShapeTablePage;
+import io.sirix.page.row.ShapeAppender;
+import io.sirix.page.row.ShapeTable;
 import io.sirix.page.StoreFeatures;
 import io.sirix.page.UberPage;
 import io.sirix.page.ValidTimeIndexPage;
@@ -285,6 +288,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
 
   /** Per-page resolver factory; when set it supersedes {@link #documentStringDictionaries}. */
   private volatile @Nullable LongFunction<GlobalStringDictionaries> documentStringDictionaryFactory;
+
+  /** The shapes this transaction adds, once it needs the table. */
+  private volatile @Nullable ShapeAppender shapeAppender;
 
   /** Told each encoded document leaf's key, so a segment-scoped dictionary knows when it may seal. */
   private volatile @Nullable LongConsumer documentPageEncodedListener;
@@ -5378,6 +5384,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     // the forwarding reader's lifecycle. Failed close hands recovery to the next admission.
     final ResourceConfiguration resourceConfiguration = storageEngineReader.resourceSession.getResourceConfig();
     Databases.clearCachesForResource(resourceConfiguration.getDatabaseId(), resourceConfiguration.getID());
+    if (shapeAppender != null) {
+      storageEngineReader.resourceSession.getShapes().forget();
+    }
     hasUncommittedReclaimableWrites = false;
     firstUncommittedPageOffset = Long.MAX_VALUE;
     clearRecordSnapshot();
@@ -6070,6 +6079,46 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
         }
       }
     }
+  }
+
+  @Override
+  public ShapeAppender shapeAppender() {
+    final ShapeAppender appender = shapeAppender;
+    return appender == null
+        ? openShapeAppender()
+        : appender;
+  }
+
+  private synchronized ShapeAppender openShapeAppender() {
+    ShapeAppender appender = shapeAppender;
+    if (appender == null) {
+      storageEngineReader.assertNotClosed();
+      // The new root and not the reader's: a revert reads an old revision and adds to the newest table.
+      appender = new ShapeAppender(storageEngineReader.shapes(newRevisionRootPage));
+      shapeAppender = appender;
+    }
+    return appender;
+  }
+
+  @Override
+  public ShapeTable shapes() {
+    return shapeAppender().table();
+  }
+
+  @Override
+  public void commitShapeTable(final RevisionRootPage root) {
+    final ShapeAppender appender = shapeAppender;
+    if (appender == null || !appender.hasNewShapes()) {
+      return;
+    }
+    final PageReference head = new PageReference().setDatabaseId(storageEngineReader.getDatabaseId())
+                                                  .setResourceId(storageEngineReader.getResourceId());
+    final ShapeTablePage page = appender.page();
+    writeUncommittedPage(getResourceSession().getResourceConfig(), head, page, bufferBytes);
+    root.setShapeTableReference(head);
+    // The reader finds a table by the checksum of its page, so a commit that fails from here on leaves
+    // one that no root names.
+    storageEngineReader.resourceSession.getShapes().publish(head, appender.storedTable(page, head));
   }
 
   @Override
@@ -6873,6 +6922,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     ((InternalResourceSession<?, ?>) resourceSession).setLastCommittedUberPage(rolledBackUberPage);
 
     storageEngineReader.resourceSession.invalidateIndexCataloguesAfter(revision);
+    storageEngineReader.resourceSession.getShapes().forget();
     storagePageReaderWriter.truncateTo(revision);
 
     // The truncated range's offsets are reused by the next commit — drop THIS RESOURCE's cached

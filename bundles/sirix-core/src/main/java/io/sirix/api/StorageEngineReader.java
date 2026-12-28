@@ -23,6 +23,7 @@ import io.sirix.page.PageReference;
 import io.sirix.page.PathPage;
 import io.sirix.page.PathSummaryPage;
 import io.sirix.page.RevisionRootPage;
+import io.sirix.page.row.ShapeTable;
 import io.sirix.page.UberPage;
 import io.sirix.cache.BufferManager;
 import io.sirix.cache.IndexLogKey;
@@ -206,6 +207,12 @@ public interface StorageEngineReader extends AutoCloseable {
    * @param page the page whose symbol table should be resolved
    */
   default void ensureFsstSymbolTable(KeyValueLeafPage page) {}
+
+  /**
+   * The shape table of the revision (FMT-267), with the shapes added so far in a writing transaction.
+   * It is read when it is first asked for.
+   */
+  ShapeTable shapes();
 
   /**
    * Current reference to actual revision-root page.

@@ -11,6 +11,8 @@ import io.sirix.node.BytesOut;
 import io.sirix.node.NodeKind;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageReference;
+import io.sirix.page.RevisionRootPage;
+import io.sirix.page.row.ShapeAppender;
 import io.sirix.page.UberPage;
 import io.sirix.page.interfaces.Page;
 import io.sirix.page.pax.GlobalStringDictionaries;
@@ -33,6 +35,16 @@ public abstract class AbstractForwardingStorageEngineWriter extends AbstractForw
    * Constructor for use by subclasses.
    */
   protected AbstractForwardingStorageEngineWriter() {}
+
+  @Override
+  public ShapeAppender shapeAppender() {
+    return delegate().shapeAppender();
+  }
+
+  @Override
+  public void commitShapeTable(final RevisionRootPage root) {
+    delegate().commitShapeTable(root);
+  }
 
   @Override
   public int getRevisionToRepresent() {

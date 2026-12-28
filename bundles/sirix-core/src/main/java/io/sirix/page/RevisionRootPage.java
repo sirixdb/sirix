@@ -108,11 +108,16 @@ public final class RevisionRootPage extends AbstractForwardingPage {
   private static final int CHANGE_LOG_REFERENCE_OFFSET = 12;
 
   /**
+   * Offset of the newest page of the shape table (FMT-266). Offset 13 is reserved (FMT-225).
+   */
+  private static final int SHAPE_TABLE_REFERENCE_OFFSET = 14;
+
+  /**
    * Number of sibling references held in this revision root page (the highest reference offset plus
    * one). Kept in sync with the {@code *_REFERENCE_OFFSET} constants above and with the
    * {@code BitmapReferencesPage} deserialization in {@code PageKind.REVISIONROOTPAGE}.
    */
-  public static final int REVISION_ROOT_PAGE_REFERENCE_COUNT = 13;
+  public static final int REVISION_ROOT_PAGE_REFERENCE_COUNT = 15;
 
   /**
    * Last allocated node key.
@@ -369,6 +374,32 @@ public final class RevisionRootPage extends AbstractForwardingPage {
   }
 
   /**
+   * The newest page of the shape table (FMT-266).
+   *
+   * @return its reference, or {@code null} if no revision up to this one has added a shape. Asking
+   *         does not give the page a slot
+   */
+  public @Nullable PageReference getShapeTableReference() {
+    return ((BitmapReferencesPage) delegate).referenceAtOffset(SHAPE_TABLE_REFERENCE_OFFSET);
+  }
+
+  /** Set the newest page of the shape table. */
+  public void setShapeTableReference(final PageReference reference) {
+    delegate.setOrCreateReference(SHAPE_TABLE_REFERENCE_OFFSET, requireNonNull(reference));
+  }
+
+  /**
+   * Carry on the shape table of the newest revision when this one continues an older revision: the
+   * numbers of the shapes added in between must keep their meaning (FMT-267).
+   */
+  public void carryOnShapeTable(final RevisionRootPage newestRevision) {
+    final PageReference newest = newestRevision.getShapeTableReference();
+    if (newest != null) {
+      setShapeTableReference(new PageReference(newest));
+    }
+  }
+
+  /**
    * Get commitMessage when is serialized page RevisionRootPage
    *
    * @return String commitMessage
@@ -465,6 +496,8 @@ public final class RevisionRootPage extends AbstractForwardingPage {
   public void commit(final StorageEngineWriter storageEngineWriter) {
     if (revision == storageEngineWriter.getUberPage().getRevisionNumber()) {
       super.commit(storageEngineWriter);
+      // Every page that can name a new shape is written now, and the page with the root is not.
+      storageEngineWriter.commitShapeTable(this);
     }
   }
 

@@ -104,6 +104,7 @@ import io.sirix.page.PathPage;
 import io.sirix.page.PathSummaryPage;
 import io.sirix.page.RegionsOnlyPage;
 import io.sirix.page.RevisionRootPage;
+import io.sirix.page.row.ShapeTable;
 import io.sirix.page.pax.GlobalStringDictionaries;
 import io.sirix.page.pax.RegionTable;
 import io.sirix.page.pax.ResolvedGlobalStrings;
@@ -274,6 +275,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * Cached name page of this revision.
    */
   private final RevisionRootPage rootPage;
+
+  /** The shape table of the revision once somebody asked for it. */
+  private @Nullable ShapeTable shapes;
 
   /**
    * {@link NamePage} of this revision, resolved LAZILY through {@link #namePage()}.
@@ -1759,6 +1763,25 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       namesByOffset[offset] = cached;
     }
     return cached;
+  }
+
+  @Override
+  public ShapeTable shapes() {
+    ShapeTable table = shapes;
+    if (table == null) {
+      assertNotClosed();
+      table = shapes(rootPage);
+      shapes = table;
+    }
+    return table;
+  }
+
+  /** The shape table that a revision root names. */
+  ShapeTable shapes(final RevisionRootPage root) {
+    final ResourceShapes tables = resourceSession == null
+        ? new ResourceShapes()
+        : resourceSession.getShapes();
+    return tables.table(root.getShapeTableReference(), pageReader, resourceConfig);
   }
 
   /**

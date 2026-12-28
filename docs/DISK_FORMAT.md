@@ -538,6 +538,10 @@ fail-fast lookups, never ordinals.
   region cannot hold, each tag encoded PLAIN, ALP, ALP-RD or exact-decimal — see
   `page/pax/DoubleRegion` for that region's wire format and what each encoding means for a
   comparison), overflow pointers with one hash-form byte and their checksums, optional FSST symbol table.
+- **Shape-table page** (page kind 23, revision-root slot 14;
+  [FMT-266](../spec/FMT-disk-format.md#fmt-266--shape-table)): a segment of the shapes that the row
+  form of document pages names by number, and the references of the older segments. Only a resource
+  with row pages has one; no 1.0 writer emits row pages yet, so no store has one today.
 - **Node-history page** (page kind 21;
   [FMT-241](../spec/FMT-disk-format.md#fmt-241--node-history-page)): the leaf page of the
   record-to-revisions index (index type 3). It stores runs of neighbouring nodes with the same

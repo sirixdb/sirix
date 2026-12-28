@@ -12,6 +12,8 @@ import io.sirix.node.interfaces.DataRecord;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.pax.GlobalStringDictionaries;
 import io.sirix.page.PageReference;
+import io.sirix.page.RevisionRootPage;
+import io.sirix.page.row.ShapeAppender;
 import io.sirix.page.UberPage;
 import io.sirix.page.interfaces.Page;
 import org.jspecify.annotations.Nullable;
@@ -769,4 +771,16 @@ public interface StorageEngineWriter extends StorageEngineReader {
    * @param page the page, or {@code null}
    */
   default void releasePageForRead(@Nullable KeyValueLeafPage page) {}
+
+  /**
+   * What this transaction adds to the shape table of the resource (FMT-267). The first call reads the
+   * table; a transaction that never calls this does not look at it.
+   */
+  ShapeAppender shapeAppender();
+
+  /**
+   * Write the shapes that this transaction has added, if any, and name their page in {@code root}
+   * (FMT-266). Called once in a commit, when every page below the root is written and the root is not.
+   */
+  void commitShapeTable(RevisionRootPage root);
 }
