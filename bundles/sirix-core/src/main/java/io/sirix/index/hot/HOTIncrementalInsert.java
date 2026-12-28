@@ -1235,7 +1235,31 @@ public final class HOTIncrementalInsert {
         partials[target++] = sourcePartials[source];
       }
     }
+    dropCutAwayBranches(partials);
     return compressHalf(children, partials, discriminativeBits(node), revision, indexType, pageKeyAllocator);
+  }
+
+  /**
+   * Clear the one-bits which the children of a suffix slice have from BiNodes the cut took apart: the
+   * zero-side of such a BiNode lies in front of the slice, so the slice no longer branches there.
+   *
+   * <p>
+   * The first child sits on the one-side of exactly the BiNodes whose zero-side is gone. Another
+   * child shares those above the bit at which the two part, and only those; the bits below it are its
+   * own path and stay. The first partial becomes zero (I4) and the order of the partials and the
+   * route of every key of the slice are as before, because all keys below a cleared bit carry it.
+   * </p>
+   */
+  private static void dropCutAwayBranches(final int[] partials) {
+    final int first = partials[0];
+    if (first == 0) {
+      return; // a prefix of the node cuts no zero-side away
+    }
+    partials[0] = 0;
+    for (int i = 1; i < partials.length; i++) {
+      final int parting = Integer.highestOneBit(partials[i] ^ first);
+      partials[i] &= ~(first & -(parting << 1));
+    }
   }
 
   /**
@@ -1645,7 +1669,11 @@ public final class HOTIncrementalInsert {
       if (newChildren[j] == null) {
         newChildren[j] = node.getChildReference(oldIndex);
       }
-      newPartials[j] = reencodeWithNewBit(oldPartials[oldIndex], m, betaColumn, betaValue);
+      // The upper half leaves the slot's branches below beta; see upperHalfPartial.
+      final int inherited = betaValue == 0
+          ? oldPartials[oldIndex]
+          : oldPartials[oldIndex] & -(1 << (m - betaColumn));
+      newPartials[j] = reencodeWithNewBit(inherited, m, betaColumn, betaValue);
       final int h = heightOf(newChildren[j].getPage());
       if (h > maxChildHeight)
         maxChildHeight = h;
@@ -1698,6 +1726,23 @@ public final class HOTIncrementalInsert {
       return false; // a sibling would sort between the two halves of one key range
     }
     return true;
+  }
+
+  /**
+   * The partial of the upper half when the child under {@code slotPartial} is split at a bit the node
+   * has already, whose column has the weight {@code betaWeight}.
+   *
+   * <p>
+   * The slot can have one-bits below that column: the child's keys then differ at a bit more
+   * significant than the branch which parts it from its neighbour in front. The writer's
+   * keysInFrontHaveZeroAt guard proves that neighbour is below the split bit, as is the lower half
+   * beside it. The upper half is not. It parts from both at the split bit and has no branch below it
+   * yet, so it must not carry their bits. A bit left there routes a key which parts from the half
+   * later to the half instead of to the key's own leaf.
+   * </p>
+   */
+  static int upperHalfPartial(final int slotPartial, final int betaWeight) {
+    return slotPartial & -(betaWeight << 1) | betaWeight;
   }
 
   /**
@@ -1815,9 +1860,6 @@ public final class HOTIncrementalInsert {
 
     final int[] oldPartials = node.getPartialKeysRef();
     final int oldPartial = oldPartials[affectedChildIndex];
-    final int v = (oldPartial & columnBit) != 0
-        ? 1
-        : 0;
 
     // v is always 0 in the cross-level-overlap scenario: the overlap arises precisely because
     // β was added to node's mask by an addEntry whose zero-fill set the (then non-affected)
@@ -1825,19 +1867,14 @@ public final class HOTIncrementalInsert {
     // affectedChildIndex encodes β=0 while the original child's content has both β values.
     // splitIndirect puts the β=0 keys (incl. the original child's firstKey, since β = child.MSB)
     // in biNode.left, so canonicalHalf=biNode.left keeps oldPartial (firstKey PEXT matches), and
-    // the β=1 straddle half gets oldPartial | β-bit — exactly addChildAtCombination's comboPartial
-    // (proven routing-correct by BetaIsDiscBitRoutingProbe). The v==1 branch is kept for
-    // completeness but is not expected to fire; the assertion documents the invariant.
-    assert v == 0
+    // the β=1 straddle half gets upperHalfPartial — exactly addChildAtCombination's comboPartial.
+    // canMergeBiNodeAtExistingDiscBit declines v==1; the assertion documents the invariant.
+    assert (oldPartial & columnBit) == 0
         : "cross-level-overlap merge expected β-column=0 at the straddled slot, got v=1 " + "(affectedChildIndex="
             + affectedChildIndex + " oldPartial=0x" + Integer.toHexString(oldPartial) + " beta=" + beta + ")";
 
-    final PageReference canonicalHalf = v == 0
-        ? biNode.left()
-        : biNode.right();
-    final PageReference straddleHalf = v == 0
-        ? biNode.right()
-        : biNode.left();
+    final PageReference canonicalHalf = biNode.left();
+    final PageReference straddleHalf = biNode.right();
     final int straddlePartial = oldPartial ^ columnBit;
 
     // C2 pre-check: the straddle's flipped partial must not collide with any other slot's
@@ -1856,36 +1893,25 @@ public final class HOTIncrementalInsert {
           + ") — a sibling sorts between the two halves of the split child");
     }
 
-    final int newN = n + 1;
-    final int[] newPartials = new int[newN];
-    final PageReference[] newChildren = new PageReference[newN];
+    // No partial lies between the slot's and straddlePartial, which is the larger of the two, so the
+    // upper half comes right behind the slot (I7).
+    final int upperSlot = affectedChildIndex + 1;
+    final int[] newPartials = new int[n + 1];
+    System.arraycopy(oldPartials, 0, newPartials, 0, upperSlot);
+    newPartials[upperSlot] = upperHalfPartial(oldPartial, columnBit);
+    System.arraycopy(oldPartials, upperSlot, newPartials, upperSlot + 1, n - upperSlot);
 
-    // Build new arrays: every old slot's partial stays (except affectedChildIndex's child, which
-    // is replaced with canonicalHalf), and (straddlePartial, straddleHalf) inserts at its I7
-    // position. Walk both source and destination in lock-step.
-    int srcIdx = 0;
-    int dstIdx = 0;
-    boolean straddleInserted = false;
+    final PageReference[] newChildren = new PageReference[n + 1];
+    for (int i = 0; i < n; i++) {
+      newChildren[i < upperSlot
+          ? i
+          : i + 1] = node.getChildReference(i);
+    }
+    newChildren[affectedChildIndex] = canonicalHalf;
+    newChildren[upperSlot] = straddleHalf;
     int maxChildHeight = 0;
-    while (dstIdx < newN) {
-      final int srcPartial = srcIdx < n
-          ? oldPartials[srcIdx]
-          : Integer.MAX_VALUE;
-      if (!straddleInserted && straddlePartial < srcPartial) {
-        newPartials[dstIdx] = straddlePartial;
-        newChildren[dstIdx] = straddleHalf;
-        straddleInserted = true;
-      } else {
-        newPartials[dstIdx] = oldPartials[srcIdx];
-        newChildren[dstIdx] = (srcIdx == affectedChildIndex)
-            ? canonicalHalf
-            : node.getChildReference(srcIdx);
-        srcIdx++;
-      }
-      final int h = heightOf(newChildren[dstIdx].getPage());
-      if (h > maxChildHeight)
-        maxChildHeight = h;
-      dstIdx++;
+    for (final PageReference child : newChildren) {
+      maxChildHeight = Math.max(maxChildHeight, heightOf(child.getPage()));
     }
 
     return HOTBulkBuilder.assembleIndirect(discBits, newPartials, newChildren, maxChildHeight + 1, revision, indexType,
@@ -2538,18 +2564,10 @@ public final class HOTIncrementalInsert {
       final int m = parentDiscBits.length;
       final int columnBit = 1 << (m - 1 - column);
       final int oldPartial = parent.getPartialKeys()[affectedChildIndex];
-      final int v = (oldPartial & columnBit) != 0
-          ? 1
-          : 0;
-      final PageReference canonicalHalf = v == 0
-          ? biNode.left()
-          : biNode.right();
-      final PageReference straddleHalf = v == 0
-          ? biNode.right()
-          : biNode.left();
-      final int straddlePartial = oldPartial ^ columnBit;
-      cascaded = splitIndirectWithSlotReplaceAndInsertion(parent, affectedChildIndex, canonicalHalf, straddlePartial,
-          straddleHalf, revision, indexType, pageKeyAllocator);
+      // canMergeBiNodeAtExistingDiscBit has declined a slot with a one at beta before.
+      assert (oldPartial & columnBit) == 0 : "the split child is on the one-side of its split bit";
+      cascaded = splitIndirectWithSlotReplaceAndInsertion(parent, affectedChildIndex, biNode.left(),
+          upperHalfPartial(oldPartial, columnBit), biNode.right(), revision, indexType, pageKeyAllocator);
     } else {
       if (parent.getMostSignificantBitIndex() >= biNode.discriminativeBitIndex()) {
         throw new IllegalStateException("trie condition violated at depth " + parentDepth + ": parent.MSB="
@@ -2695,7 +2713,7 @@ public final class HOTIncrementalInsert {
    * that contract fail-closed.
    * </p>
    */
-  private static int heightOf(final @Nullable Page page) {
+  static int heightOf(final @Nullable Page page) {
     if (page == null) {
       throw new IllegalStateException("HOT structural height requires a resolved child page");
     }
