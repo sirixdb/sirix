@@ -1226,8 +1226,10 @@ def matrix_combinations(strategy):
     matrix = strategy.get('matrix') if isinstance(strategy, dict) else None
     if not isinstance(matrix, dict):
         return [{}]
+    # An expression in place of a list is computed at run time: its values are not known here.
+    matrix = {name: values for name, values in matrix.items() if isinstance(values, list)}
     axes = {name: values for name, values in matrix.items()
-            if name not in ('include', 'exclude') and isinstance(values, list)}
+            if name not in ('include', 'exclude')}
     combinations = [dict(zip(axes, values)) for values in itertools.product(*axes.values())]
     combinations = [combination for combination in combinations if not any(
         entry.items() <= combination.items() for entry in matrix.get('exclude') or [])]
