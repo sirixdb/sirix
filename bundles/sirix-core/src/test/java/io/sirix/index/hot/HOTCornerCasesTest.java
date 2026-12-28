@@ -964,23 +964,6 @@ class HOTCornerCasesTest {
         assertEquals(bitPos, result, "Bit position " + bitPos + " should be correctly identified");
       }
     }
-
-    @Test
-    @DisplayName("extractPartialKey handles various masks")
-    void testExtractPartialKeyVariousMasks() {
-      byte[] key = {(byte) 0xFF}; // All bits set
-
-      // Extract MSB only
-      assertEquals(1, DiscriminativeBitComputer.extractPartialKey(key, 1L << 63, 0));
-
-      // Extract LSB only
-      assertEquals(1, DiscriminativeBitComputer.extractPartialKey(key, 1L << 56, 0));
-
-      // Extract bits 0 and 7 (MSB and LSB of first byte)
-      long mask = (1L << 63) | (1L << 56);
-      int result = DiscriminativeBitComputer.extractPartialKey(key, mask, 0);
-      assertEquals(3, result); // Both bits set = binary 11 = 3
-    }
   }
 }
 

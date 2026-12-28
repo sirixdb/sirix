@@ -469,6 +469,7 @@ def hotNarrowVectorEquivalenceTest = tasks.register('hotNarrowVectorEquivalenceT
         includeTestsMatching 'io.sirix.index.hot.page.HOTIndirectPageTest'
         includeTestsMatching 'io.sirix.index.hot.page.HOTGatherPublicationTest'
         includeTestsMatching 'io.sirix.index.hot.page.HOTNodeRoutingPropertyTest'
+        includeTestsMatching 'io.sirix.index.hot.page.HOTNavigationPropertyTest'
     }
 }
 
