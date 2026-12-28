@@ -311,7 +311,8 @@ final class ProjectionIndexRowGroupCodec {
    * delta stream packs to zero bits and a 1,024-row leaf costs one label plus ~20 bytes.
    */
   static void encodeOrderLabels(final ByteArrayOutputStream out, final ProjectionIndexRowGroupPage page) {
-    encodeOrderLabels(out, page.getRowCount(), page.orderLabelBytes(), page.orderLabelOffsets(), page.orderLabelLength());
+    encodeOrderLabels(out, page.getRowCount(), page.orderLabelBytes(), page.orderLabelOffsets(),
+        page.orderLabelLength());
   }
 
   static void encodeOrderLabels(final ByteArrayOutputStream out, final int rowCount, final byte[] bytes,
@@ -325,7 +326,9 @@ final class ProjectionIndexRowGroupCodec {
     if (synthesizedOrderLabels && rowCount > 0) {
       final LabelPlan cached = LABEL_PLAN.get();
       // A stream override can call the encoder again while the outer plan is still live.
-      final LabelPlan plan = cached.inUse ? new LabelPlan() : cached;
+      final LabelPlan plan = cached.inUse
+          ? new LabelPlan()
+          : cached;
       plan.inUse = true;
       try {
         if (encodeCompactLabels(out, rowCount, bytes, offsets, length, plan)) {
@@ -411,15 +414,16 @@ final class ProjectionIndexRowGroupCodec {
       minSuffix = Math.min(minSuffix, suffix);
       maxSuffix = Math.max(maxSuffix, suffix);
       suffixTotal += suffix;
-      if (length == start - offsets[row - 1] && suffix >= 1 && suffix <= MAX_SYNTHESIZED_TAIL_BYTES) {
+      // Strictly ordered equal-length labels must differ in at least one byte.
+      if (length == start - offsets[row - 1] && suffix <= MAX_SYNTHESIZED_TAIL_BYTES) {
         candidates |= 1 << suffix;
       }
     }
     plan.prefixWidth = widthOf(maxPrefix);
     plan.suffixWidth = rangeWidth(minSuffix, maxSuffix);
     plan.minSuffix = minSuffix;
-    plan.frontBytes = Integer.BYTES + Integer.BYTES + 1 + 1 + Integer.BYTES
-        + ((rowCount * plan.prefixWidth + 7) >>> 3) + ((rowCount * plan.suffixWidth + 7) >>> 3) + suffixTotal;
+    plan.frontBytes = Integer.BYTES + Integer.BYTES + 1 + 1 + Integer.BYTES + ((rowCount * plan.prefixWidth + 7) >>> 3)
+        + ((rowCount * plan.suffixWidth + 7) >>> 3) + suffixTotal;
     return candidates;
   }
 

@@ -2423,8 +2423,8 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
 
   /**
    * Apply the collected changes and leave no order label too long (FMT-310). The rows are persisted
-   * under their long labels first. Only the second pass changes these labels, normally without
-   * moving a row, so no label changes under a pass that already sorted its rows by it.
+   * under their long labels first. Only the second pass changes these labels, normally without moving
+   * a row, so no label changes under a pass that already sorted its rows by it.
    */
   private void applyPendingMaintenance() {
     applyPendingChanges(null);

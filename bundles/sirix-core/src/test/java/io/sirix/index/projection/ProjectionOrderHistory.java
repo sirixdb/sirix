@@ -394,6 +394,15 @@ final class ProjectionOrderHistory implements AutoCloseable {
     }
   }
 
+  NodeTrx writer() {
+    return writer;
+  }
+
+  ProjectionIndexChangeListener firstProjectionListener() {
+    return new ProjectionIndexChangeListener(writer.getStorageEngineWriter(), writer.getPathSummary(),
+        projections.getFirst(), writer);
+  }
+
   ProjectionIndexHOTStorage firstProjectionStorage() {
     return new ProjectionIndexHOTStorage(writer.getStorageEngineWriter(), projections.getFirst().getID());
   }

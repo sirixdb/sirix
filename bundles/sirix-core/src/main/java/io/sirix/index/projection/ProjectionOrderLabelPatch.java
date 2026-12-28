@@ -15,8 +15,8 @@ import java.util.Arrays;
 import java.util.function.LongFunction;
 
 /**
- * FMT-310 shortening after membership was installed. The skip links name slots, not label bytes.
- * If the replacement preserves every seam, those links, all routing keys, columns, summaries and
+ * FMT-310 shortening after membership was installed. The skip links name slots, not label bytes. If
+ * the replacement preserves every seam, those links, all routing keys, columns, summaries and
  * aggregates are still current. Stage the complete set before the first write so a split or a
  * conflict can restart on the general path with the original leaves intact.
  */
@@ -114,20 +114,22 @@ final class ProjectionOrderLabelPatch {
             : view.orderLabels().copyInto(row, labels, start);
       }
       final int end = start + length;
-      if (length <= 0 || (row > 0 && ProjectionIndexRowGroupPage.compareOrderLabels(labels, offsets[row - 1],
-          start, labels, start, end) >= 0)) {
+      // Stored and installed local labels are nonempty. The retry has room for the entire label.
+      if (row > 0
+          && ProjectionIndexRowGroupPage.compareOrderLabels(labels, offsets[row - 1], start, labels, start, end) >= 0) {
         return null;
       }
       offsets[row + 1] = end;
     }
     // Preserve the verified header, record-key encoding and exception bits byte for byte.
-    final int labelStart = view.orderBitsOffset() + (view.dense() ? ((rows + 63) >>> 6) * Long.BYTES : 0);
+    final int labelStart = view.orderBitsOffset() + (view.dense()
+        ? ((rows + 63) >>> 6) * Long.BYTES
+        : 0);
     segment.reset();
     segment.write(view.segment(), 0, labelStart);
     ProjectionIndexRowGroupCodec.encodeOrderLabels(segment, rows, labels, offsets, offsets[rows]);
-    if (segment.size() > RowGroupDescriptor.MAX_SEGMENT_BYTES) {
-      return null;
-    }
+    // Even the legacy lane (256 KiB plus 1025 offsets) and unpacked keys fit under the
+    // segment limit. withKeysSegment validates the complete descriptor before publication.
     final byte[] keys = segment.toByteArray();
     return new Replacement(keys, RowGroupDescriptor.withKeysSegment(prior.descriptor(), keys),
         Arrays.copyOf(labels, offsets[1]), Arrays.copyOfRange(labels, offsets[rows - 1], offsets[rows]));

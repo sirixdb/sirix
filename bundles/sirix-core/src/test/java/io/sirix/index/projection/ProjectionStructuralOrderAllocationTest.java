@@ -14,14 +14,15 @@ import net.openhft.hashing.LongHashFunction;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
+import jdk.jfr.Recording;
+import jdk.jfr.consumer.RecordingFile;
+import jdk.jfr.consumer.RecordedMethod;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.lang.classfile.ClassFile;
-import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
@@ -41,6 +42,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -49,7 +51,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 @Verifies("FMT-310")
 final class ProjectionStructuralOrderAllocationTest {
 
-  private static ThreadMXBean allocationBean() {
+  static ThreadMXBean allocationBean() {
     final var platform = ManagementFactory.getThreadMXBean();
     assumeTrue(platform instanceof ThreadMXBean);
     final ThreadMXBean bean = (ThreadMXBean) platform;
@@ -58,30 +60,54 @@ final class ProjectionStructuralOrderAllocationTest {
     return bean;
   }
 
-  /** Costing and emission cannot each have their own loop counting common bytes. */
+  /** FMT-310.6 counts actual scans, including those during mode selection and emission. */
   @Test
-  void onlyThePlanningPassMeasuresSharedPrefixes() throws IOException {
-    final Class<?> codec = ProjectionIndexRowGroupCodec.class;
-    try (var stream = Objects.requireNonNull(codec.getResourceAsStream(codec.getSimpleName() + ".class"))) {
-      int probes = 0;
-      for (final var method : ClassFile.of().parse(stream.readAllBytes()).methods()) {
-        if (method.code().isPresent()) {
-          for (final var instruction : method.code().orElseThrow()) {
-            if (instruction instanceof InvokeInstruction call && call.name().equalsString("sharedPrefixLength")) {
-              probes++;
-            }
+  void onePrefixMeasurementPerAdjacentPair(@TempDir final Path path) throws IOException {
+    final String codec = ProjectionIndexRowGroupCodec.class.getName();
+    for (final int rows : new int[] {8, 64, ProjectionIndexRowGroupPage.MAX_ROWS}) {
+      final var run = labelPage(true, rows);
+      final var front = labelPage(false, rows);
+      final Path file = path.resolve(rows + ".jfr");
+      try (var recording = new Recording()) {
+        recording.enable("jdk.MethodTrace")
+                 .with("filter", codec + "::sharedPrefixLength")
+                 .withoutStackTrace()
+                 .withoutThreshold();
+        recording.start();
+        ProjectionIndexRowGroupCodec.encodeOrderLabels(new ByteArrayOutputStream(), run);
+        ProjectionIndexRowGroupCodec.encodeOrderLabels(new ByteArrayOutputStream(), front);
+        recording.stop();
+        recording.dump(file);
+      }
+      int scans = 0;
+      for (final var event : RecordingFile.readAllEvents(file)) {
+        if (event.getEventType().getName().equals("jdk.MethodTrace")
+            && event.getThread().getJavaThreadId() == Thread.currentThread().threadId()) {
+          final RecordedMethod method = event.getValue("method");
+          if (method.getType().getName().equals(codec) && method.getName().equals("sharedPrefixLength")) {
+            scans++;
           }
         }
       }
-      assertEquals(1, probes, "independent prefix scans in the order-label codec");
+      assertEquals(2 * (rows - 1), scans, "prefix scans for two " + rows + "-row leaves");
     }
   }
 
   private static ProjectionIndexRowGroupPage labelPage(final boolean run) {
+    return labelPage(run, run
+        ? ProjectionIndexRowGroupPage.MAX_ROWS
+        : 8);
+  }
+
+  private static ProjectionIndexRowGroupPage labelPage(final boolean run, final int rows) {
     final var page = new ProjectionIndexRowGroupPage(new byte[] {ProjectionIndexRowGroupPage.COLUMN_KIND_NUMERIC_LONG});
-    final int rows = run ? ProjectionIndexRowGroupPage.MAX_ROWS : 8;
     for (int row = 0; row < rows; row++) {
-      final ByteBuffer label = ByteBuffer.allocate(run ? 8 : 8 + row % 2).putLong(run ? row + 255 : row + 1);
+      final ByteBuffer label = ByteBuffer.allocate(run
+          ? 8
+          : 8 + row % 2)
+                                         .putLong(run
+                                             ? row + 255
+                                             : row + 1);
       if (label.hasRemaining()) {
         label.put((byte) 0xaa);
       }
@@ -128,6 +154,8 @@ final class ProjectionStructuralOrderAllocationTest {
     assertTrue(copy.append(1, false, labels[1]));
     assertFalse(copy.append(2, false, labels[2]));
     assertEquals(limit - 3, page.orderLabelLength());
+    final var empty = rewritePage(kinds, labels, 2, 0);
+    assertNull(empty.orderLabelBytes(), "empty slice must not reserve a lane");
     final var next = rewritePage(kinds, labels, 2, 1);
     assertEquals(Integer.BYTES, next.orderLabelBytes().length);
   }
@@ -135,16 +163,18 @@ final class ProjectionStructuralOrderAllocationTest {
   private static ProjectionIndexRowGroupPage rewritePage(final byte[] kinds, final byte[][] labels, final int from,
       final int count) throws Throwable {
     // Resolve the new factory at run time so the same test sources compile on the fail-before base.
-    final MethodHandle factory = MethodHandles.lookup().findStatic(ProjectionIndexRowGroupPage.class, "forRewrite",
-        MethodType.methodType(ProjectionIndexRowGroupPage.class, byte[].class, List.class, int.class, int.class));
+    final MethodHandle factory =
+        MethodHandles.lookup()
+                     .findStatic(ProjectionIndexRowGroupPage.class, "forRewrite", MethodType.methodType(
+                         ProjectionIndexRowGroupPage.class, byte[].class, List.class, int.class, int.class));
     return (ProjectionIndexRowGroupPage) factory.invokeExact(kinds, Arrays.asList(labels), from, count);
   }
 
   @Test
   void nestedEncodingKeepsFrontCodedAndRunBytes() {
     // Alternating lengths 8,9. Prefixes 0,7,...,7. Suffixes 8,2,1,2,1,2,1,2.
-    final byte[] front = HexFormat.of().parseHex(
-        "feffffff44000000030301000000f8ffff0f8220000000000000000102aa0304aa0506aa0708aa");
+    final byte[] front =
+        HexFormat.of().parseHex("feffffff44000000030301000000f8ffff0f8220000000000000000102aa0304aa0506aa0708aa");
     // Uniform stride one across a byte carry. One eight-byte anchor, two-byte tail, no delta bits.
     final byte[] run = HexFormat.of().parseHex("ffffffff020001000000000000000100000000040800000000000000ff");
     final var nested = new ByteArrayOutputStream();
@@ -196,7 +226,9 @@ final class ProjectionStructuralOrderAllocationTest {
     final ByteBuffer expected = ByteBuffer.allocate(length);
     for (int row = 0; row < rows; row++) {
       expected.putLong(row);
-      final int skip = row == 0 ? 0 : 1;
+      final int skip = row == 0
+          ? 0
+          : 1;
       wire.put(expected.array(), row * Long.BYTES + skip, Long.BYTES - skip);
     }
     final byte[] original = wire.array().clone();
@@ -216,13 +248,21 @@ final class ProjectionStructuralOrderAllocationTest {
     results[0].offsets()[1] = 42;
     assertArrayEquals(original, wire.array());
     final byte[] truncated = Arrays.copyOf(original, original.length - 1);
-    assertThrows(IllegalStateException.class, () -> ProjectionIndexRowGroupCodec.decodeOrderLabels(
-        new ProjectionIndexRowGroupCodec.Cursor(truncated, 0), rows));
+    assertThrows(IllegalStateException.class,
+        () -> ProjectionIndexRowGroupCodec.decodeOrderLabels(new ProjectionIndexRowGroupCodec.Cursor(truncated, 0),
+            rows));
     // Zero-width lengths must overwrite both arrays even after a failure.
-    final byte[] small = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN).putInt(-2).putInt(2)
-        .putShort((short) 0).putInt(1).put((byte) 7).put((byte) 8).array();
-    assertArrayEquals(new byte[] {7, 8}, ProjectionIndexRowGroupCodec.decodeOrderLabels(
-        new ProjectionIndexRowGroupCodec.Cursor(small, 0), 2).bytes());
+    final byte[] small = ByteBuffer.allocate(16)
+                                   .order(ByteOrder.LITTLE_ENDIAN)
+                                   .putInt(-2)
+                                   .putInt(2)
+                                   .putShort((short) 0)
+                                   .putInt(1)
+                                   .put((byte) 7)
+                                   .put((byte) 8)
+                                   .array();
+    assertArrayEquals(new byte[] {7, 8},
+        ProjectionIndexRowGroupCodec.decodeOrderLabels(new ProjectionIndexRowGroupCodec.Cursor(small, 0), 2).bytes());
     for (int index = 1; index < results.length; index++) {
       assertArrayEquals(expected.array(), results[index].bytes());
       assertEquals(Long.BYTES, results[index].offsets()[1]);
@@ -240,13 +280,15 @@ final class ProjectionStructuralOrderAllocationTest {
       final var lookup = new ProjectionPersistedRecordLookup(storage, fences, ProjectionRecordLocator.open(storage));
       final int first = fences.documentHead();
       final int second = fences.next(first);
-      final byte[][] bounds = {lookup.keys(first).view().copyOrderLabelAt(0),
-          lookup.keys(first).view().copyOrderLabelAt(1), lookup.keys(second).view().copyOrderLabelAt(0),
-          lookup.keys(second).view().copyOrderLabelAt(1)};
+      final byte[][] bounds =
+          {lookup.keys(first).view().copyOrderLabelAt(0), lookup.keys(first).view().copyOrderLabelAt(1),
+              lookup.keys(second).view().copyOrderLabelAt(0), lookup.keys(second).view().copyOrderLabelAt(1)};
       final int[] expected = {0, first, first, second};
       // Resolve once to allow the same test sources to compile against the fail-before base.
-      final MethodHandle predecessor = MethodHandles.lookup().findVirtual(ProjectionIndexFences.Accessor.class,
-          "documentPredecessor", MethodType.methodType(int.class, byte[].class, ProjectionPersistedRecordLookup.class));
+      final MethodHandle predecessor =
+          MethodHandles.lookup()
+                       .findVirtual(ProjectionIndexFences.Accessor.class, "documentPredecessor",
+                           MethodType.methodType(int.class, byte[].class, ProjectionPersistedRecordLookup.class));
       final int[] slots = new int[8192];
       long bytes = 0;
       for (int pass = 0; pass < 6; pass++) {
@@ -407,10 +449,16 @@ final class ProjectionStructuralOrderAllocationTest {
     final var sealed = ProjectionStructuralOrderDirectory.RelabelSink.SEALED;
     final ImmutableNode[] nodes = {node(0, -1, -1, -1), node(1, 0, -1, -1), node(2, 1, -1, 3), node(3, 1, 2, -1)};
     final LongFunction<ImmutableNode> lookup = key -> nodes[(int) key];
-    final byte[][] expected = {directory.fullLabel(2, lookup, sealed).toBytes(),
-        directory.fullLabel(3, lookup, sealed).toBytes()};
-    final MethodHandle write = MethodHandles.lookup().findVirtual(ProjectionStructuralOrderDirectory.Accessor.class,
-        "writeFullLabel", MethodType.methodType(int.class, long.class, LongFunction.class, byte[].class, int.class));
+    // A tier-four division leaves the next division unaligned in the reused destination.
+    final var put = directory.getClass().getDeclaredMethod("putLocalLabel", long.class, SirixDeweyID.class);
+    put.setAccessible(true);
+    put.invoke(directory, 2L, new SirixDeweyID(new int[] {1, 270549120, 3}));
+    final byte[][] expected =
+        {directory.fullLabel(2, lookup, sealed).toBytes(), directory.fullLabel(3, lookup, sealed).toBytes()};
+    final MethodHandle write =
+        MethodHandles.lookup()
+                     .findVirtual(ProjectionStructuralOrderDirectory.Accessor.class, "writeFullLabel",
+                         MethodType.methodType(int.class, long.class, LongFunction.class, byte[].class, int.class));
     final byte[] target = new byte[8192 * 16];
     final int[] ends = new int[8193];
     long bytes = 0;

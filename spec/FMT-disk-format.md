@@ -1351,8 +1351,8 @@ Let a transaction add `n` values to a dictionary.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [ProjectionStructuralOrderDirectory.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionStructuralOrderDirectory.java):`Spread`, `relabelCluster`; [ProjectionIndexChangeListener.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexChangeListener.java):`applyPendingMaintenance`; [ProjectionOrderLabelPatch.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionOrderLabelPatch.java):`apply`
-- **Verified by:** [ProjectionOrderLabelTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelTest.java); [ProjectionOrderLabelPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelPropertyTest.java); [ProjectionOrderHistoryPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ProjectionOrderHistoryPropertyTest.java); [ProjectionOrderLabelWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelWorkBudgetTest.java); [ProjectionStructuralOrderAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionStructuralOrderAllocationTest.java)
+- **Code:** [ProjectionStructuralOrderDirectory.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionStructuralOrderDirectory.java):`Spread`, `relabelCluster`; [ProjectionIndexChangeListener.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexChangeListener.java):`applyPendingMaintenance`; [ProjectionOrderLabelPatch.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionOrderLabelPatch.java):`apply`; [ProjectionIndexRowGroupCodec.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexRowGroupCodec.java):`encodeOrderLabels`; [ProjectionIndexRowGroupPage.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexRowGroupPage.java):`forRewrite`; [ProjectionIndexHOTStorage.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexHOTStorage.java):`putOrderLabels`; [RowGroupDescriptor.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/RowGroupDescriptor.java):`withKeysSegment`
+- **Verified by:** [ProjectionOrderLabelTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelTest.java); [ProjectionOrderLabelPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelPropertyTest.java); [ProjectionOrderHistoryPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ProjectionOrderHistoryPropertyTest.java); [ProjectionOrderLabelWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelWorkBudgetTest.java); [ProjectionStructuralOrderAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionStructuralOrderAllocationTest.java); [ProjectionOrderLabelEncodingTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelEncodingTest.java); [ProjectionOrderLabelPatchTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelPatchTest.java)
 - **Evidence class:** code+test (counted relabelled rows)
 - **Gap/note:** One run of more than 2^30 - 2 new siblings between two labelled ones is refused.
 
@@ -1404,6 +1404,8 @@ record. FMT-404 applies: this requirement changes which labels are chosen and no
    The KEYS writer MUST measure each adjacent pair's shared prefix once and reuse the result
    in bounded scratch for mode selection, costing and emission. It MUST preserve the encoded
    bytes, including the choice on equal sizes, even across nested or concurrent encodes.
+   A label copy MUST fill an exact fit. If space is short, it MUST return the negated byte
+   count and leave the destination unchanged, for stored and synthesized labels alike.
    When rewriting a leaf with known labels, maintenance MUST reserve the label lane once for
    the rows that fit, including the temporary four-byte ordinal of the last row. It MUST NOT
    grow the buffer while copying those rows or reserve bytes for a following leaf. The same
@@ -1417,6 +1419,11 @@ record. FMT-404 applies: this requirement changes which labels are chosen and no
    folded, maintenance MUST use the general membership path. Corrupt input MUST still fail closed.
    On this fallback a pure shortening batch MUST reuse its set of identities and one shared
    all-columns mask. Membership tables with a known batch size MUST reserve that capacity up front.
+   With a cached lookup, staging MUST reuse label scratch whenever it fits. Growing a
+   leaf MUST copy at most a linear number of bytes, even when only the first label grows.
+   A successful label-only pass MUST advance the maintenance epoch once and respect the
+   telemetry setting. A publication failure MUST mark the writer for rollback and prevent
+   further maintenance in the failed transaction.
 
 ### FMT-401 — 1.0 format baseline
 

@@ -51,7 +51,9 @@ final class ProjectionOrderLabelWorkBudgetTest {
     try (ProjectionOrderHistory history = ProjectionOrderHistory.create(directory.resolve("db"), setup)) {
       for (int insert = 0; insert < 120; insert++) {
         final long prior = history.relabelledRows();
-        history.insert(1 + (insert + 1) / 2, containers ? 48 : 1);
+        history.insert(1 + (insert + 1) / 2, containers
+            ? 48
+            : 1);
         history.commit();
         if (history.relabelledRows() > prior) {
           final var work = ProjectionIndexChangeListener.lastMaintenanceLocality();
@@ -66,7 +68,9 @@ final class ProjectionOrderLabelWorkBudgetTest {
           widest = Math.max(widest, work.descriptorsWritten());
         }
       }
-      assertTrue(widest >= (containers ? 2 : 1), "widest shortening covered " + widest + " groups");
+      assertTrue(widest >= (containers
+          ? 2
+          : 1), "widest shortening covered " + widest + " groups");
       history.assertEveryRevisionAfterReopening();
     }
   }
