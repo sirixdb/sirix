@@ -13,11 +13,12 @@ section: Fixed
   `awaitPendingAsyncCommit()` never returns normally while the outcome of the pipelined commit is
   unknown. A failure inside hardening before the commit point is reported the same way, where it
   used to read as "nothing committed". A truncation that could not be made durable refuses every
-  later write in the same way until the reopen, with an ordinary `SirixIOException`. The REST API answers 500 with `commitOutcome`, `database`,
-  `resource`, `revision` and `commitTimestamp` instead of 400 or a generic 500, marks the history of
-  a resource whose outcome is still open, and no longer removes anything but what
-  the failed request itself created; an MCP tool returns `commit_outcome_unknown` or
-  `commit_outcome_refused`; the command line ends with exit status 3; the query store keeps the report through its wrappers and throws it
-  from its close instead of logging it
+  later write in the same way until the reopen, with an ordinary `SirixIOException`. The REST API
+  answers 500 with `commitOutcome`, `database`, `resource`, `revision` and `commitTimestamp` instead
+  of 400 or a generic 500, marks the history of a resource whose outcome is still open, and no
+  longer removes anything but what the failed request itself created; an MCP tool returns
+  `commit_outcome_unknown` or `commit_outcome_refused`; the command line ends with exit status 3;
+  the query store keeps the report through its wrappers and throws it from its close instead of
+  logging it
   ([TXN-705](spec/TXN-transactions-durability.md#txn-705--unknown-durability-outcome-and-no-fsync-retry),
   [postmortem](docs/postmortems/2026-12-commit-force-failure-retried.md)).

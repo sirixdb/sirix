@@ -546,6 +546,13 @@ moment, or restart the server.
 A request that created the resource it failed to commit to removes it and reports an ordinary
 failure: nothing of it exists.
 
+`NodeTrx.truncateTo(revision)` whose force fails throws an ordinary unchecked exception, not a
+`CommitOutcomeUnknownException`. The published revisions stay readable. From then on the transaction and
+every other writer of the resource refuse to write with a `SirixIOException` that carries the first
+failed force as its cause. Close the database and open it again. The resource then holds either all
+revisions from before the call or only those up to `revision`; ask for the most recent revision number
+and repeat the truncation if it is still needed.
+
 The answer after a reopen comes from the files as the operating system returns them. If the
 device itself lost data that an earlier, successful force had acknowledged, no answer of the engine
 can be trusted; see [the commit protocol and integrity limits](DISK_FORMAT.md).
