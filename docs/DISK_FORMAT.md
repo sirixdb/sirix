@@ -344,6 +344,8 @@ None of these features exists in 1.0. The values are constants of `FormatReserva
 | Value | Where | Reserved for | A 1.0 reader |
 |---|---|---|---|
 | page kind `20` | the page-kind byte of a page image | a redirect page, standing in for a rewritten one | refuses the page |
+| page kind `22` | the page-kind byte of a page image | the row form of a document page ([FMT-260](../spec/FMT-disk-format.md#fmt-260--row-page)); the encoder and the decoder exist, the page reader does not | refuses the page |
+| value classes `14` and `15` | the value class of a shape ([FMT-269](../spec/FMT-disk-format.md#fmt-269--room-left-in-the-row-form)) | times with microseconds and with a zone offset | refuses the shape-table page |
 | record kind `46` | the kind of a record | the tombstone left where a record was erased | refuses the record |
 | record kind `47` | the kind of a record | a protected value, kept under a key that can be destroyed | refuses the record |
 | index type `14` | the index-type byte of a record page | the erasure log | refuses the page |

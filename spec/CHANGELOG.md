@@ -2,6 +2,11 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [FMT-260](FMT-disk-format.md#fmt-260--row-page) to
+  [FMT-273](FMT-disk-format.md#fmt-273--no-record-is-lost-by-the-row-form): the row form of document pages. A
+  page says what its rows have in common once, by the number of a shape in a table of the resource, and packs the
+  rest; times are numbers. Page kind 22 is reserved for it, page kind 23 and slot 14 of the revision root hold the
+  shape table. No writer emits either yet.
 - Add [FMT-249](FMT-disk-format.md#fmt-249--which-references-carry-a-checksum) and amend FMT-228 to FMT-230: the
   children of HOT nodes, older fragments and overflow pages have a checksum in the reference that names them.
 - Add [FMT-248](FMT-disk-format.md#fmt-248--a-page-that-cannot-be-read): a read that needs an unreadable page fails.

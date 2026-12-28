@@ -190,6 +190,30 @@ public final class FormatReservations {
   /** The predicate phrase of a retired identifier. */
   private static final String RETIRED = "permanently unassigned";
 
+  /**
+   * Page kind of the row page, the row form of a document page (FMT-260). It is reserved until the
+   * page reader knows the form; no writer emits it.
+   */
+  public static final byte RESERVED_PAGE_KIND_ID_ROW_PAGE = 22;
+
+  /**
+   * The bits of the header word of a row page that are reserved for the number of a trained
+   * dictionary (FMT-269). They are zero in 1.0.
+   */
+  public static final long RESERVED_ROW_PAGE_DICTIONARY_BITS = 0xFFFF_0000_0000_0000L;
+
+  /**
+   * The bit of a text-column descriptor of a row page that is reserved for texts coded with a symbol
+   * table (FMT-269).
+   */
+  public static final int RESERVED_ROW_PAGE_TEXT_CODED_BIT = 0x0001;
+
+  /** Value class of a shape reserved for a time with microseconds (FMT-269). */
+  public static final int RESERVED_VALUE_CLASS_TIME_MICROSECONDS = 14;
+
+  /** Value class of a shape reserved for a time with a zone offset (FMT-269). */
+  public static final int RESERVED_VALUE_CLASS_TIME_WITH_OFFSET = 15;
+
   /** The reserved bits of the {@code incompat} word, in ascending order, and what each is for. */
   private static final int[] RESERVED_INCOMPAT_BITS = {RESERVED_INCOMPAT_FEATURE_ACCESS_GROUP_ENCRYPTION,
       RESERVED_INCOMPAT_FEATURE_REDACTIONS, RESERVED_INCOMPAT_FEATURE_PROTECTED_VALUES,
@@ -325,6 +349,44 @@ public final class FormatReservations {
     }
   }
 
+  /**
+   * The message of a refusal of a row page whose header names a trained dictionary (FMT-269). Only
+   * the refusal calls this.
+   *
+   * @param dictionary the number that the header names, not 0
+   * @return the message
+   */
+  public static String refusedRowPageDictionaryMessage(final int dictionary) {
+    return withReservation("The header names dictionary " + dictionary, "the dictionary number of a row page",
+        "reserved for trained dictionaries", "page");
+  }
+
+  /**
+   * The message of a refusal of a text column of a row page that is coded (FMT-269). Only the refusal
+   * calls this.
+   *
+   * @return the message
+   */
+  public static String refusedCodedTextColumnMessage() {
+    return withReservation("A text column is coded", "bit 0 of a text descriptor of a row page",
+        "reserved for texts coded with a symbol table", "page");
+  }
+
+  /**
+   * The message of a refusal of the value class of a shape (FMT-263, FMT-269). Only the refusal calls
+   * this.
+   *
+   * @param valueClass the refused class, unsigned
+   * @return the message, with the reservation when the class is reserved
+   */
+  public static String refusedValueClassMessage(final int valueClass) {
+    return withReservation("Unknown value class " + valueClass, "value class " + valueClass, switch (valueClass) {
+      case RESERVED_VALUE_CLASS_TIME_MICROSECONDS -> "reserved for times with microseconds";
+      case RESERVED_VALUE_CLASS_TIME_WITH_OFFSET -> "reserved for times with a zone offset";
+      default -> "";
+    }, "page");
+  }
+
   /** The reservation of an index-type ID as a predicate phrase; empty for every other ID. */
   private static String indexTypeReservation(final int id) {
     return switch (id) {
@@ -339,6 +401,7 @@ public final class FormatReservations {
     return switch (id) {
       case RETIRED_PAGE_KIND_ID_7, RETIRED_PAGE_KIND_ID_14 -> RETIRED;
       case RESERVED_PAGE_KIND_ID_REDIRECT -> "reserved for redirect pages";
+      case RESERVED_PAGE_KIND_ID_ROW_PAGE -> "reserved for the row form of document pages";
       default -> "";
     };
   }

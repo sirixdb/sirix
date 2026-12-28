@@ -38,6 +38,7 @@ import io.sirix.page.interfaces.Page;
 import io.sirix.settings.Fixed;
 import io.sirix.counts.CountModel;
 import io.sirix.counts.CountSteps;
+import io.sirix.spec.Verifies;
 import org.junit.After;
 import org.junit.Assume;
 import org.junit.Before;
@@ -318,7 +319,7 @@ public final class GoldenFormatTest {
   }
 
   /** The retired and reserved IDs of each registry, written out from FMT-224 and FMT-225. */
-  private static final int[] RESERVED_PAGE_KIND_IDS = {7, 14, 20};
+  private static final int[] RESERVED_PAGE_KIND_IDS = {7, 14, 20, 22};
   private static final int[] RESERVED_NODE_KIND_IDS = {17, 18, 19, 26, 46, 47, 55};
   private static final int[] RESERVED_INDEX_TYPE_IDS = {2, 14};
 
@@ -358,6 +359,41 @@ public final class GoldenFormatTest {
         FormatReservations.RESERVED_REVISION_ROOT_SLOT_ERASURE_LOG);
     final int coreBits = 0x01 | 0x02 | 0x04 | 0x08 | 0x10;
     assertEquals(0, coreBits & StoreFeatures.EXTENSION_FEATURE_BITS);
+  }
+
+  /**
+   * FMT-269: the room left in the row form, written out here. Each value is refused with its purpose,
+   * and a free neighbour without one.
+   */
+  @Test
+  @Verifies("FMT-269")
+  public void rowFormReservationsArePinned() {
+    assertEquals(22, FormatReservations.RESERVED_PAGE_KIND_ID_ROW_PAGE);
+    assertEquals(0xFFFF_0000_0000_0000L, FormatReservations.RESERVED_ROW_PAGE_DICTIONARY_BITS);
+    assertEquals(1, FormatReservations.RESERVED_ROW_PAGE_TEXT_CODED_BIT);
+    assertEquals(14, FormatReservations.RESERVED_VALUE_CLASS_TIME_MICROSECONDS);
+    assertEquals(15, FormatReservations.RESERVED_VALUE_CLASS_TIME_WITH_OFFSET);
+
+    final String notYet = " and is not supported in this version; the page was written by a newer version";
+    assertEquals("the row form of document pages",
+        purpose(assertThrows(IllegalStateException.class, () -> PageKind.getKind((byte) 22)).getMessage(), notYet));
+    assertEquals("trained dictionaries",
+        purpose(FormatReservations.refusedRowPageDictionaryMessage(7), notYet));
+    assertTrue(FormatReservations.refusedRowPageDictionaryMessage(7).contains("7"));
+    assertEquals("texts coded with a symbol table",
+        purpose(FormatReservations.refusedCodedTextColumnMessage(), notYet));
+    assertEquals("times with microseconds", purpose(FormatReservations.refusedValueClassMessage(14), notYet));
+    assertEquals("times with a zone offset", purpose(FormatReservations.refusedValueClassMessage(15), notYet));
+    for (final int free : new int[] {0, 16, 255}) {
+      assertEquals("Unknown value class " + free, FormatReservations.refusedValueClassMessage(free));
+    }
+  }
+
+  /** What a refusal says a value is reserved for; fails when the refusal names no reservation. */
+  private static String purpose(final String message, final String end) {
+    final String start = " is reserved for ";
+    assertTrue(message, message.contains(start) && message.endsWith(end));
+    return message.substring(message.indexOf(start) + start.length(), message.length() - end.length());
   }
 
   /** FMT-226: the positions of the reserved header fields. */
