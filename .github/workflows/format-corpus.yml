@@ -1,0 +1,60 @@
+name: Format corpus on every platform
+
+# FMT-406 in spec/FMT-disk-format.md: the generator of the frozen corpus writes the same files on
+# every platform. Each job writes the corpus and the digests of its files, the last one compares
+# them. Not part of the pull-request pipeline.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '43 4 * * 0' # Sunday, between the soak and the crash harnesses
+
+permissions:
+  contents: read
+
+jobs:
+  generate:
+    name: Generate on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # Full history so Spotless can resolve the origin/main ratchet ref.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup-jdk
+        with:
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+      - name: Write the corpus and the digests of its files
+        shell: bash
+        run: ./gradlew :sirix-core:formatCorpusDigest "-PcorpusDigests=$PWD/corpus-${{ matrix.os }}.txt" --stacktrace
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: corpus-${{ matrix.os }}
+          path: corpus-${{ matrix.os }}.txt
+          if-no-files-found: error
+          retention-days: 14
+
+  compare:
+    name: Compare the platforms
+    needs: generate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: corpus-*
+          path: digests
+          merge-multiple: true
+      - name: Require the same digests everywhere
+        run: |
+          status=0
+          for file in ubuntu-24.04-arm macos-latest windows-latest; do
+            diff -u digests/corpus-ubuntu-latest.txt "digests/corpus-$file.txt" || status=1
+          done
+          exit "$status"

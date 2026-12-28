@@ -23,6 +23,7 @@ well they catch the characteristic failure mode of AI-generated (and, frankly, h
 | JUnit framework consistency | Query test classes do not mix standard JUnit 4 and Jupiter annotation markers, including inherited fixtures | `sirix-query/src/test/java/io/sirix/query/JUnitFrameworkConsistencyTest.java` (owns the guard's scope) |
 | Specification traceability | Which MUSTs no test cites, which citations lead nowhere, and which requirements only an opt-in lane verifies | [`spec_trace.py`](../spec/tools/spec_trace.py), [report-only CI job](#specification-traceability) |
 | Document references | Documents that cite code by line number, cite a symbol that does not exist, or link to nothing | [`doc_references.py`](../.github/scripts/doc_references.py), [blocking CI step](#document-references) |
+| Frozen format corpus | Every form of the 1.0 format is in a store whose content, indexes and history a reader still answers as recorded | [Frozen format corpus](#frozen-format-corpus) |
 | Error Prone + NullAway | Compile-time rejection of bug patterns and nullness-contract violations in `@NullMarked` code | Main CI, release, stress and deep verification; local `-PerrorProne` |
 | SonarCloud / Checkstyle | Static analysis and style rules | [SonarCloud analysis](#sonarcloud-analysis), `checkstyle.xml` |
 
@@ -959,6 +960,32 @@ python3 .github/scripts/doc_references.py check      # needs PyYAML; `just doc-r
 The check proves that a symbol exists, not that the sentence about it is still true. The record of its
 mutation test is
 [`MUTATION_DISPOSITIONS_DOC_REFERENCES.md`](../.github/scripts/tests/MUTATION_DISPOSITIONS_DOC_REFERENCES.md).
+
+## Frozen format corpus
+
+The corpus is a set of small stores that a later release has to read as 1.0 did. The requirements are
+[FMT-208](../spec/FMT-disk-format.md#fmt-208--composite-formats-and-codecs) and
+[FMT-405](../spec/FMT-disk-format.md#fmt-405--inventory-of-the-frozen-corpus) to
+[FMT-408](../spec/FMT-disk-format.md#fmt-408--the-freeze-and-the-frozen-files). It is not frozen yet:
+until then the test writes the stores with the current code and reads them back.
+
+- **You add a form to the format** (a page kind, a codec, a setting, an index kind): the test names
+  it. Add a row to the [inventory](../spec/FMT-corpus-inventory.md), and when no member holds the
+  form yet, a script to `CorpusMembers`.
+- **You change the bytes of a form before the freeze**: nothing to do. The scripts state operations.
+- **After the freeze**, a failure of the test means that the change breaks stores of an earlier
+  release. The archives are never regenerated; the job *Frozen format corpus* refuses it.
+
+```bash
+# The corpus: inventory against code and stores, answers against the recorded ones, two runs compared
+./gradlew :sirix-core:test --tests 'io.sirix.format.corpus.*'
+# The digests of every generated file, to compare two machines; format-corpus.yml does it weekly
+./gradlew :sirix-core:formatCorpusDigest -PcorpusDigests=/tmp/corpus.txt
+# Once, by the maintainer, when the format is final and no row of the inventory is open
+./gradlew :sirix-core:freezeFormatCorpus -Prelease=1.0
+# The guard of the frozen files
+python3 .github/scripts/frozen_corpus.py check --base-sha "$(git rev-parse origin/main)"
+```
 
 ## Evidence manifest
 

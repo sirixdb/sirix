@@ -1488,7 +1488,7 @@ between the merge base and the checked-out revision:
    uses, the rule's own script, and any path the lists do not name.
 
 The jobs that judge the pull request as a whole always run: compilation, sign-off, changelog, private text,
-evidence, traceability and the Python and benchmark tooling tests. An empty list of changed files,
+evidence, frozen format corpus, traceability and the Python and benchmark tooling tests. An empty list of changed files,
 and every event other than a pull request, runs every job. When the rule cannot be evaluated the run
 MUST fail; it MUST NOT leave a job out. A new job or a new module test MUST be entered in the
 rule's table; a test compares the table with the workflow.

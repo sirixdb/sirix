@@ -29,7 +29,7 @@ settings.load_profile('scope')
 
 ROOT = SCRIPTS.parents[1]
 WORKFLOWS = ROOT / '.github/workflows'
-ALWAYS = {'Build', 'PythonTooling', 'ChangelogFragments', 'PrivateText', 'EvidenceManifest',
+ALWAYS = {'Build', 'PythonTooling', 'ChangelogFragments', 'FrozenCorpus', 'PrivateText', 'EvidenceManifest',
           'SpecTrace', 'BenchTooling'}
 MUTATION = {'MutationTesting', 'MutationTestingRest'}
 CORE_TESTS = {'TestCore', 'TestPlatformsCore'}
@@ -136,7 +136,7 @@ class RuleTest(unittest.TestCase):
 
     def test_another_event_runs_every_job_that_exists_for_it(self):
         platforms = {'TestPlatformsMacOS'}
-        pull_request_only = {'ChangelogFragments', 'PrivateText', 'EvidenceManifest'} | MUTATION
+        pull_request_only = {'ChangelogFragments', 'FrozenCorpus', 'PrivateText', 'EvidenceManifest'} | MUTATION
         for event, expected in (('push', EVERY - pull_request_only | platforms | {'Deploy'}),
                                 ('schedule', EVERY - pull_request_only | platforms | {'Deploy'}),
                                 ('workflow_dispatch', EVERY - pull_request_only | platforms)):
@@ -605,6 +605,9 @@ class RepositoryTest(unittest.TestCase):
             self.assertIn('sirix-core', self.modules[name].dependencies)
         self.assertTrue(ci_scope.reads(self.modules['sirix-core'],
                                        'spec/JAPI-stable-api-manifest.md'))
+        self.assertTrue(ci_scope.reads(self.modules['sirix-core'], 'spec/FMT-corpus-inventory.md'))
+        self.assertTrue(ci_scope.reads(self.modules['sirix-query'],
+                                       'docs/cost-based-optimizer-design.md'))
         self.assertFalse(ci_scope.reads(self.modules['sirix-core'], 'spec/CONV-conventions.md'))
 
     def test_the_verdict_waits_for_every_job_and_runs_whatever_they_did(self):

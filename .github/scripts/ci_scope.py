@@ -54,6 +54,7 @@ JOBS = {
                                               'sirix-pit-changed-lines')),
     'PythonTooling': Job(('Python mutation tooling',)),
     'ChangelogFragments': Job(('Changelog fragments',), event=PULL_REQUEST),
+    'FrozenCorpus': Job(('Frozen format corpus',), event=PULL_REQUEST),
     'PrivateText': Job(('Private text gate',), event=PULL_REQUEST),
     'EvidenceManifest': Job(('Evidence manifest',), event=PULL_REQUEST),
     'SpecTrace': Job(('Specification traceability',)),
