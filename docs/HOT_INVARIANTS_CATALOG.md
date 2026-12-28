@@ -257,6 +257,9 @@ if (partials != null && partials.length > 0 && partials[0] != 0) {
 **Preservation operations**:
 - `addEntryWithPDep` — when adding β to parent's mask, β must be > all parent's existing disc bits (or, more precisely, β's absolute position ≥ parent.mostSigBitIndex's absolute position).
 - `splitParentAndRecurse` — recursion preserves trie condition by construction.
+- A leaf split — one page holds many keys, so its split bit can be more significant than the parent's
+  MSB. The writer asks first whether the parent admits it
+  ([HOT specification §4.5.3](HOT_INDEX_SPECIFICATION.md#453-integrate-propagating-a-binode), "Trie condition of a leaf split").
 
 **Current coverage**:
 - Validator: ❌ **NOT CHECKED**. ★ GAP — Stage C must add.

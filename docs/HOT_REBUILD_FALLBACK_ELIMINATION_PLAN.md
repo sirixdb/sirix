@@ -3,6 +3,9 @@
 Historical design and review record. The height-minimality arguments below were withdrawn
 after the lost-outer-spine regression; current height and normalization requirements are owned
 by [HOT Index Specification §2.6](HOT_INDEX_SPECIFICATION.md#26-partial-keys-and-routing).
+The `isDirectionOneI8Safe` references below record the former guard; current sub-insert
+ordering and trie-condition checks are owned by
+[HOT Index Specification §4.5.4](HOT_INDEX_SPECIFICATION.md#454-branch-path).
 
 ## Status snapshot (2026-08-12, Stage 6 — zero detector heals on the shred workload)
 
