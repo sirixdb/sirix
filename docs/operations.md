@@ -16,9 +16,9 @@ format internals, see [DISK_FORMAT.md](DISK_FORMAT.md).
 | Dimension | Value |
 |---|---|
 | **JDK** | Java 25 LTS (sourceCompatibility / targetCompatibility = 25). Earlier JDKs are not supported. |
-| **OS / arch** | Linux x86_64 — fully supported, including the bundled native LZ77 decoder. macOS and Windows run on the pure-Java LZ77 fallback (correct, slower). |
+| **OS / arch** | What is supported and what merely builds is specified per artifact in [OPS-101](../spec/OPS-operations.md#ops-101--supported-platforms). Linux x86_64 includes the bundled native LZ77 decoder; macOS and Windows run on the pure-Java LZ77 fallback (correct, slower). |
 | **Other JVMs** | OpenJDK HotSpot is the reference. GraalVM Community / EE work; the perf-campaign baseline runs on a recent EA build for the MemorySegment fixes (see `graal-issue-13377.md` in project memory). |
-| **Native image** | Supported via GraalVM `native-image` for `sirix-rest-api` and `sirix-kotlin-cli`. See `docs/NATIVE_IMAGE.md`. |
+| **Native image** | Each release attaches `sirix-rest-api` and `sirix-cli` for Linux x64. To build them, see [release binaries](NATIVE_IMAGE.md#release-binaries). |
 | **Cluster** | Single-node only. No replication, no consensus. Multi-tenancy at the database level (one resource session writer per resource). |
 
 ---

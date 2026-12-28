@@ -6,11 +6,12 @@ The `:sirix-query:nativeCompile` task builds a Graal native image for
 ## Toolchain
 
 The native build is pinned to **Oracle GraalVM 25.6 GA** (`GRAALVM_VERSION` 25.6.5.1,
-`JAVA_VERSION` 25.0.5.1) in `.github/workflows/gradle.yml` and
-`.github/workflows/native-library-smoke.yml`. `.github/workflows/native-library.yml` names no
-version: its pin step is `tests/native/check_library.py pin --github-output "$GITHUB_OUTPUT"`,
-which writes the step output itself and fails the step when the workflows disagree, and the
-libsirix check rejects a binary built by another version
+`JAVA_VERSION` 25.0.5.1) in `.github/workflows/gradle.yml`,
+`.github/workflows/native-library-smoke.yml` and `.github/workflows/release.yml`.
+`.github/workflows/native-library.yml` names no version: its pin step is
+`tests/native/check_library.py pin --github-output "$GITHUB_OUTPUT"`, which writes the step output
+itself and fails the step when the workflows disagree, and the libsirix check rejects a binary
+built by another version
 ([NATIVE-503](../spec/NATIVE-embedded-c-api.md#native-503--pinned-toolchain-dependencies-and-cpu-target)).
 It therefore follows the GraalVM **innovation** line, not the 25.0.x LTS line: Native Image on the
 LTS line cannot build build-time-initialized, address-less FFM downcall handles
@@ -87,6 +88,49 @@ no inlining, GC slow-path allocation), and for the sub-millisecond queries that 
 parser, the AST rewrites and the tuple/ordering code, with membership changing by training run
 (about 10 % on those queries between two trainings of the same classes). Full coverage runs them
 20-30 % faster and makes two trainings agree within 1-3 %; the binary grows from 62 MB to 126 MB.
+
+## Release binaries
+
+A release attaches `sirix-cli-<version>-linux-x64.tar.gz` and
+`sirix-rest-api-<version>-linux-x64.tar.gz`. What they must contain, where they are supported and
+how they are tested is specified in [OPS-101 to OPS-104](../spec/OPS-operations.md). The
+[release workflow](../.github/workflows/release.yml) builds each of them twice: instrumented, to
+collect a profile, and then with that profile. The profile belongs to one commit and is never
+stored or reused.
+
+**The training workload** is [`tests/release/train-profile.sh`](../tests/release/train-profile.sh).
+It generates its input, 20,000 JSON products and 2,001 XML products, the same on every run, and
+exercises the operations a user runs most:
+
+| Operation | `sirix-cli` | `sirix-rest-api` |
+|---|---|---|
+| Store the JSON and the XML document | once each | once each |
+| Seven JSONiq queries: filter, nested filter with projection, count, sum, group by, order by, array access | once each, one process per query | 20 rounds in one process |
+| Full read | head and revision 2, XML head | depth 3 of a past revision and the XML document in each round, the head once |
+| Insert, which commits a revision | once | once per round |
+| Diff of two adjacent revisions | once | once per round |
+| History | once | once per round |
+| Revert to revision 1 | once | once |
+| XML query with a value predicate | once | - |
+
+Every command-line run writes its own profile and the image builder merges them, so start-up
+weighs as much as it does for a user of the tool. A training step that fails, or that leaves no
+profile, fails the build.
+
+To build, pack and test a release binary locally, with the [toolchain](#toolchain) selected:
+
+```bash
+module=sirix-kotlin-cli binary=sirix-cli        # or: module=sirix-rest-api binary=sirix-rest-api
+version="$(grep '^version=' gradle.properties | cut -d= -f2)"
+build="bundles/$module/build/native/nativeCompile"
+./gradlew ":$module:nativeCompile" -Ppgo-instrument
+profiles="$(tests/release/train-profile.sh "$build/$binary" /tmp/sirix-profile)"
+./gradlew ":$module:nativeCompile" "-Ppgo=$profiles"
+tests/release/smoke.sh "$(tests/release/package-native.sh "$build" "$binary" "$version" /tmp/sirix-release)"
+```
+
+The instrumented server image needs the most memory of these builds: its builder exhausts a heap of
+8 GB and completes with 10 GB, which is what the release passes as `-Pnative.builderXmx=10g`.
 
 ## Arena blocker — RESOLVED (`io.sirix.io.SharedArenas`)
 

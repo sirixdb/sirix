@@ -351,11 +351,11 @@ def validTimeDisabledLookupCacheTest = tasks.register('validTimeDisabledLookupCa
 }
 
 // Inline Mockito mocks in sibling suites retransform real storage classes and allocate in their
-// interception prologues. Measure production dictionary, HOT sibling-read, name-index recheck and
+// interception prologues. Measure production dictionary, HOT bound-seek, name-index recheck and
 // page-envelope allocation bounds in a clean JVM.
 def dictionaryReadViewAllocationTest = tasks.register('dictionaryReadViewAllocationTest', Test) {
     group = 'verification'
-    description = 'Checks dictionary read-view, HOT sibling-read, name-index and page-envelope allocation bounds in a separate JVM.'
+    description = 'Checks dictionary read-view, HOT bound-seek, name-index and page-envelope allocation bounds in a separate JVM.'
     testClassesDirs = sourceSets.test.output.classesDirs
     classpath = sourceSets.test.runtimeClasspath
     useJUnitPlatform()
@@ -365,7 +365,7 @@ def dictionaryReadViewAllocationTest = tasks.register('dictionaryReadViewAllocat
     }
     filter {
         includeTestsMatching 'io.sirix.index.projection.GlobalValueDictionaryReadViewMissPathTest'
-        includeTestsMatching 'io.sirix.budget.HotWriterLeafRetentionAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.budget.HOTBoundSeekAllocationBudgetTest'
         includeTestsMatching 'io.sirix.page.HOTLeafRefusalAllocationTest'
         includeTestsMatching 'io.sirix.index.name.NameIndexRecheckAllocationBudgetTest'
         includeTestsMatching 'io.sirix.page.PageEnvelopeAllocationTest'
@@ -377,7 +377,7 @@ def dictionaryReadViewAllocationTest = tasks.register('dictionaryReadViewAllocat
 // writes it and no compile request resolves string constants on the measuring thread.
 def zeroAllocationBudgetTest = tasks.register('zeroAllocationBudgetTest', Test) {
     group = 'verification'
-    description = 'Checks exact-zero allocation budgets in a clean JVM without a top-tier compiler.'
+    description = 'Checks exact-zero and paired HOT allocation budgets in a clean JVM without a top-tier compiler.'
     testClassesDirs = sourceSets.test.output.classesDirs
     classpath = sourceSets.test.runtimeClasspath
     useJUnitPlatform()
@@ -386,6 +386,8 @@ def zeroAllocationBudgetTest = tasks.register('zeroAllocationBudgetTest', Test) 
         exceptionFormat = 'full'
     }
     filter {
+        // Paired HOT puts must not count one-off top-tier compile-request allocations.
+        includeTestsMatching 'io.sirix.budget.HotWriterLeafRetentionAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.ZeroAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.DiffReadWorkObservationAllocationTest'
         includeTestsMatching 'io.sirix.service.json.serialize.DiffReadWireAllocationBudgetTest'
@@ -396,12 +398,15 @@ def zeroAllocationBudgetTest = tasks.register('zeroAllocationBudgetTest', Test) 
         includeTestsMatching 'io.sirix.budget.InlineSlotCopyAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.LifecycleLockAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.ValidTimeTimestampAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.service.validtime.ValidTimeSplitAllocationBudgetTest'
         includeTestsMatching 'io.sirix.cache.CompactImageAllocationBudgetTest'
         includeTestsMatching 'io.sirix.cache.PressureReliefAllocationBudgetTest'
         includeTestsMatching 'io.sirix.page.pax.RegionTableInstallAllocationTest'
         includeTestsMatching 'io.sirix.cache.ScratchLeaseTest'
         includeTestsMatching 'io.sirix.diff.JsonDiffSidecarIdentityAllocationBudgetTest'
         includeTestsMatching 'io.sirix.io.bytepipe.JavaLz4BlockDecoderAllocationTest'
+        includeTestsMatching 'io.sirix.index.hot.NarrowSubsetSearchAllocationTest'
+        includeTestsMatching 'io.sirix.index.hot.HOTSubInsertAllocationTest'
     }
 }
 
@@ -423,16 +428,17 @@ def topTierAllocationBudgetTest = tasks.register('topTierAllocationBudgetTest', 
         includeTestsMatching 'io.sirix.cache.FrameReuseAllocationBudgetTest'
         includeTestsMatching 'io.sirix.index.hot.HOTCommitAllocationBudgetTest'
         includeTestsMatching 'io.sirix.index.hot.page.HOTLeafLookupAllocationTest'
+        includeTestsMatching 'io.sirix.index.hot.page.HOTNodeLookupAllocationTest'
         includeTestsMatching 'io.sirix.page.HOTLeafCodecAllocationTest'
         includeTestsMatching 'io.sirix.page.pax.NumberRegionFilteredAggregateAllocationTest'
     }
 }
 
-// The HOT leaf and number column classes as the drained lane above, with narrow vectors; CONV-306
+// The HOT and number column classes of the drained lane above, with narrow vectors; CONV-306's drained lane
 // needs blocking compilation here too, which this fork already has.
 def hotLeafNarrowVectorAllocationTest = tasks.register('hotLeafNarrowVectorAllocationTest', Test) {
     group = 'verification'
-    description = 'Checks HOT leaf and number column allocations with 128-bit HotSpot vectors in a clean JVM.'
+    description = 'Checks HOT lookup, codec, commit and number column allocations with 128-bit HotSpot vectors in a clean JVM.'
     testClassesDirs = sourceSets.test.output.classesDirs
     classpath = sourceSets.test.runtimeClasspath
     useJUnitPlatform()
@@ -441,9 +447,11 @@ def hotLeafNarrowVectorAllocationTest = tasks.register('hotLeafNarrowVectorAlloc
         exceptionFormat = 'full'
     }
     filter {
+        includeTestsMatching 'io.sirix.index.hot.HOTCommitAllocationBudgetTest'
         includeTestsMatching 'io.sirix.page.HOTLeafCodecAllocationTest'
         includeTestsMatching 'io.sirix.index.hot.page.HOTLeafLookupAllocationTest'
         includeTestsMatching 'io.sirix.page.pax.NumberRegionFilteredAggregateAllocationTest'
+        includeTestsMatching 'io.sirix.index.hot.page.HOTNodeLookupAllocationTest'
     }
 }
 
@@ -461,6 +469,27 @@ def numberColumnAvx2AllocationTest = tasks.register('numberColumnAvx2AllocationT
     }
     filter {
         includeTestsMatching 'io.sirix.page.pax.NumberRegionFilteredAggregateAllocationTest'
+    }
+}
+
+// CONV-310: a processor with 128-bit vectors runs another form of the HOT kernels, so the suites that
+// define their answers run at that width too. A JVM of its own: the allocation forks stay clean.
+def hotNarrowVectorEquivalenceTest = tasks.register('hotNarrowVectorEquivalenceTest', Test) {
+    group = 'verification'
+    description = 'Checks the answers of the HOT index kernels with 128-bit vectors.'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform()
+    filter {
+        includeTestsMatching 'io.sirix.utils.NativeVectorsTest'
+        includeTestsMatching 'io.sirix.index.hot.SubsetSearchPropertyTest'
+        includeTestsMatching 'io.sirix.index.hot.SparsePartialKeysTest'
+        includeTestsMatching 'io.sirix.index.hot.ByteLaneSearchTest'
+        includeTestsMatching 'io.sirix.index.hot.HOTLeafPageTest'
+        includeTestsMatching 'io.sirix.index.hot.page.HOTIndirectPageTest'
+        includeTestsMatching 'io.sirix.index.hot.page.HOTGatherPublicationTest'
+        includeTestsMatching 'io.sirix.index.hot.page.HOTNodeRoutingPropertyTest'
+        includeTestsMatching 'io.sirix.index.hot.page.HOTNavigationPropertyTest'
     }
 }
 
@@ -578,7 +607,7 @@ tasks.register('confinedWriterArenaLeakCheck', JavaExec) {
 // finalizes task inputs. This also preserves immutable JVM properties such as java.io.tmpdir.
 gradle.projectsEvaluated {
     def standardTest = tasks.named('test', Test).get()
-    ([durabilityTest, validTimeDisabledLookupCacheTest, dictionaryReadViewAllocationTest, zeroAllocationBudgetTest, topTierAllocationBudgetTest, hotLeafNarrowVectorAllocationTest, numberColumnAvx2AllocationTest, descendantCountAllocationTest, storageEpochStoreIdentityTest, configurationStartupTest, allocatorColdStartupTest, cleanerStartupTest] + sharedArenaPolicyTests + lz4OwnershipTests).each { testTask ->
+    ([durabilityTest, validTimeDisabledLookupCacheTest, dictionaryReadViewAllocationTest, zeroAllocationBudgetTest, topTierAllocationBudgetTest, hotLeafNarrowVectorAllocationTest, numberColumnAvx2AllocationTest, hotNarrowVectorEquivalenceTest, descendantCountAllocationTest, storageEpochStoreIdentityTest, configurationStartupTest, allocatorColdStartupTest, cleanerStartupTest] + sharedArenaPolicyTests + lz4OwnershipTests).each { testTask ->
         testTask.configure { isolatedTest ->
             standardTest.copyTo(isolatedTest)
             // copyTo flattens argument providers (including JaCoCo) into jvmArgs. Keep only
@@ -644,8 +673,14 @@ gradle.projectsEvaluated {
     }
     hotLeafNarrowVectorAllocationTest.configure {
         // C2 must exercise its software-vector fallback even on wider-vector/GraalVM workstations.
-        // Temurin requires the experimental unlock before even disabling JVMCI.
-        jvmArgs '-Xbatch', '-XX:+UnlockExperimentalVMOptions', '-XX:-UseJVMCICompiler', '-XX:MaxVectorSize=16'
+        // Temurin requires the experimental unlock before even disabling JVMCI. The exact graph
+        // budgets of this fork read object sizes, so its layout is pinned as the other forks' is.
+        jvmArgs '-Xbatch', '-XX:+UnlockExperimentalVMOptions', '-XX:-UseJVMCICompiler', '-XX:MaxVectorSize=16',
+                '-XX:+UseCompressedOops', '-XX:+UseCompressedClassPointers',
+                '-XX:-UseCompactObjectHeaders', '-XX:ObjectAlignmentInBytes=8'
+    }
+    hotNarrowVectorEquivalenceTest.configure {
+        jvmArgs '-XX:MaxVectorSize=16'
     }
     numberColumnAvx2AllocationTest.configure {
         // UseAVX exists on x86 only; elsewhere the flag is ignored and the fork repeats the native width.
@@ -664,7 +699,7 @@ gradle.projectsEvaluated {
 tasks.named('jacocoTestReport') {
     executionData validTimeDisabledLookupCacheTest.get(), dictionaryReadViewAllocationTest.get(),
             zeroAllocationBudgetTest.get(), topTierAllocationBudgetTest.get(), hotLeafNarrowVectorAllocationTest.get(),
-            numberColumnAvx2AllocationTest.get(),
+            numberColumnAvx2AllocationTest.get(), hotNarrowVectorEquivalenceTest.get(),
             descendantCountAllocationTest.get(), storageEpochStoreIdentityTest.get(), configurationStartupTest.get(),
             allocatorColdStartupTest.get(), cleanerStartupTest.get()
     executionData sharedArenaPolicyTests.collect { it.get() }
@@ -720,10 +755,14 @@ tasks.named('test', Test).configure {
     exclude 'io/sirix/page/HOTLeafCodecAllocationTest*.class'
     exclude 'io/sirix/page/HOTLeafRefusalAllocationTest*.class'
     exclude 'io/sirix/index/hot/page/HOTLeafLookupAllocationTest*.class'
+    exclude 'io/sirix/index/hot/page/HOTNodeLookupAllocationTest*.class'
+    exclude 'io/sirix/index/hot/NarrowSubsetSearchAllocationTest*.class'
+    exclude 'io/sirix/index/hot/HOTSubInsertAllocationTest*.class'
     exclude 'io/sirix/io/bytepipe/JavaLz4BlockDecoderAllocationTest*.class'
     exclude 'io/sirix/budget/LifecycleLockAllocationBudgetTest*.class'
     exclude 'io/sirix/index/hot/HOTCommitAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/HotWriterLeafRetentionAllocationBudgetTest*.class'
+    exclude 'io/sirix/budget/HOTBoundSeekAllocationBudgetTest*.class'
     exclude 'io/sirix/index/name/NameIndexRecheckAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/CommitTimestampProbeAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/OwnHashAllocationBudgetTest*.class'
@@ -740,6 +779,7 @@ tasks.named('test', Test).configure {
     exclude 'io/sirix/service/json/serialize/DiffReadWireAllocationBudgetTest*.class'
     exclude 'io/sirix/service/json/serialize/NodeRevisionAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/ValidTimeTimestampAllocationBudgetTest*.class'
+    exclude 'io/sirix/service/validtime/ValidTimeSplitAllocationBudgetTest*.class'
     exclude 'io/sirix/cache/ScratchLeaseTest*.class'
     exclude 'io/sirix/diff/JsonDiffSidecarIdentityAllocationBudgetTest*.class'
     exclude 'io/sirix/access/trx/page/StorageEpochStoreIdentityTest*.class'
@@ -751,6 +791,7 @@ tasks.named('test', Test).configure {
     dependsOn topTierAllocationBudgetTest
     dependsOn hotLeafNarrowVectorAllocationTest
     dependsOn numberColumnAvx2AllocationTest
+    dependsOn hotNarrowVectorEquivalenceTest
     dependsOn descendantCountAllocationTest
     dependsOn storageEpochStoreIdentityTest
 }
