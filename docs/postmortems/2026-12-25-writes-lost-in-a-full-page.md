@@ -22,8 +22,8 @@
 - Root cause: The node transactions change a record through a reusable object bound to the page's
   memory. When the changed record no longer fits, the page stores a *copy*, and the object is left
   without a page. A further change of the same object then reaches nothing unless the caller stores
-  the object again. The invariant broken is: after each change that can resize a record, the record is
-  stored before the object is used for anything else.
+  the object again. The prepared-record invariant is documented on
+  [AbstractNodeHashing.persistIfDetached](../../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeHashing.java).
   1. The setter took the object of the read cursor, which has no page to grow in.
   2. The hash maintenance of a move, an insert and an import changed the count and then the hash of an
      ancestor, and stored neither. The move also counted children that the resource does not store, so
@@ -57,8 +57,8 @@
   change. The property and `WriteCursorAccessorTest` pass there now: they found faults that `main` has
   since repaired, in [string compression](2026-12-25-string-compression-loses-content.md) and in the
   [cursor of a write transaction](2026-12-25-writer-misreads-general-records.md). They stay as a guard.
-- Lesson: Store a record after every change that can resize it, before the next change of the same
-  object. Take what the operation still needs from a record before
+- Lesson: Follow the prepared-record invariant on `AbstractNodeHashing.persistIfDetached`.
+  Take what the operation still needs from a record before
   the first change. Test each writing
   operation in a page that is full, against a model of every record. See
   [LESSONS.md](../LESSONS.md).
