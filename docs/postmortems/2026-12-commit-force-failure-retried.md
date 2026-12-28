@@ -89,3 +89,12 @@ on either closed-channel exception and leaves the resource available.
 Run `./gradlew :sirix-core:test --tests '*DurabilityFenceTest.anInterruptedSizeOrTruncation*'`.
 Before the fix both operations left `isOpen()` true. Both must leave it false and record no failed
 barrier. Exercise every interruptible operation when testing a pooled channel's lifetime.
+
+## Command ownership (TXN-705 clause 7)
+
+The CLI assumed that one process per command meant every unknown outcome belonged to that
+command. It omitted the database and told even a refused caller to check for its own revision.
+The original end-to-end update test covered only a command's own force failure. The wrapped
+exception and refusal cases in `UnknownCommitOutcomeCliTest` reproduced both omissions.
+The CLI now identifies the database and preserves the refusal's instruction to reopen before
+repeating the operation. Test both ownership states at each boundary that translates the error.

@@ -3,12 +3,25 @@
 package io.sirix.cli
 
 
-import kotlinx.cli.*
 import io.sirix.cli.commands.CliCommand
-import io.sirix.cli.parser.*
+import io.sirix.cli.parser.AbstractArgSubCommand
+import io.sirix.cli.parser.BackupSubCommand
+import io.sirix.cli.parser.CreateResourceSubCommand
+import io.sirix.cli.parser.CreateSubcommand
+import io.sirix.cli.parser.DropResourceSubCommand
+import io.sirix.cli.parser.DropSubCommand
+import io.sirix.cli.parser.DumpResourceHistorySubCommand
+import io.sirix.cli.parser.QuerySubCommand
+import io.sirix.cli.parser.RestoreSubCommand
+import io.sirix.cli.parser.UpdateSubCommand
 import io.sirix.exception.CommitOutcomeUnknownException
 import java.io.PrintStream
 import kotlin.system.exitProcess
+import kotlinx.cli.ArgParser
+import kotlinx.cli.ArgType
+import kotlinx.cli.ExperimentalCli
+import kotlinx.cli.Subcommand
+import kotlinx.cli.required
 
 
 /**
@@ -50,16 +63,19 @@ internal fun run(command: CliCommand, err: PrintStream): Int {
         return 0
     } catch (failure: Exception) {
         val unknown = CommitOutcomeUnknownException.findIn(failure) ?: throw failure
-        // A command is a process of its own and commits one resource at a time, so the commit is its own.
-        err.println(
-            "The outcome of the commit of revision ${unknown.revision} (commit timestamp " +
-                "${unknown.commitTimestamp}) of resource '${unknown.resourceName}' is unknown: the revision " +
-                "may or may not exist."
-        )
-        err.println(
-            "Do not run the command again before checking: 'resource-history' lists revision " +
-                "${unknown.revision} with this commit timestamp only if the commit happened."
-        )
+        if (unknown.isRefusal) {
+            err.println(unknown.message)
+        } else {
+            err.println(
+                "The outcome of the commit of revision ${unknown.revision} (commit timestamp " +
+                    "${unknown.commitTimestamp}) of resource '${unknown.resourceName}' in database " +
+                    "'${unknown.databaseName}' is unknown. The revision may or may not exist."
+            )
+            err.println(
+                "Do not run the command again before checking whether 'resource-history' lists revision " +
+                    "${unknown.revision} with this commit timestamp."
+            )
+        }
         err.println("Cause: ${unknown.cause}")
         return EXIT_COMMIT_OUTCOME_UNKNOWN
     }
