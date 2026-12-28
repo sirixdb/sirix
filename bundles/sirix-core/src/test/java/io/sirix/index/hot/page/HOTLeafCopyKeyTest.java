@@ -11,6 +11,7 @@ import io.sirix.page.PagePersister;
 import io.sirix.page.SerializationType;
 import org.junit.jupiter.api.Test;
 
+import java.lang.reflect.InvocationTargetException;
 import java.util.Arrays;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -44,22 +45,34 @@ final class HOTLeafCopyKeyTest {
     }
   }
 
-  private static void check(final HOTLeafPage leaf) {
+  /** By name, so that the other tests of this module still compile on a leaf without the method. */
+  private static void copyKey(final HOTLeafPage leaf, final int index, final byte[] target) throws Exception {
+    try {
+      HOTLeafPage.class.getMethod("copyKey", int.class, byte[].class).invoke(leaf, index, target);
+    } catch (final InvocationTargetException failure) {
+      if (failure.getCause() instanceof RuntimeException refusal) {
+        throw refusal;
+      }
+      throw failure;
+    }
+  }
+
+  private static void check(final HOTLeafPage leaf) throws Exception {
     assertEquals(KEYS.length, leaf.getEntryCount());
     for (int index = 0; index < KEYS.length; index++) {
       final byte[] key = KEYS[index];
       final byte[] buffer = new byte[key.length + 2];
       Arrays.fill(buffer, (byte) 77);
-      leaf.copyKey(index, buffer);
+      copyKey(leaf, index, buffer);
       assertArrayEquals(key, Arrays.copyOf(buffer, key.length));
       assertEquals(77, buffer[key.length]);
       assertEquals(77, buffer[key.length + 1]);
       final byte[] exact = new byte[key.length];
-      leaf.copyKey(index, exact);
+      copyKey(leaf, index, exact);
       assertArrayEquals(key, exact);
       final int entry = index;
-      assertThrows(IndexOutOfBoundsException.class, () -> leaf.copyKey(entry, new byte[key.length - 1]));
+      assertThrows(IndexOutOfBoundsException.class, () -> copyKey(leaf, entry, new byte[key.length - 1]));
     }
-    assertThrows(IndexOutOfBoundsException.class, () -> leaf.copyKey(KEYS.length, new byte[8]));
+    assertThrows(IndexOutOfBoundsException.class, () -> copyKey(leaf, KEYS.length, new byte[8]));
   }
 }

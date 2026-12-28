@@ -4280,7 +4280,7 @@ public abstract class AbstractHOTIndexWriter<K> {
   }
 
   /** {@code buffer} with the key of the entry in front, or a larger one if the key does not fit. */
-  static byte[] keyCopiedInto(final byte[] buffer, final HOTLeafPage leaf, final int index, final int length) {
+  private static byte[] keyCopiedInto(final byte[] buffer, final HOTLeafPage leaf, final int index, final int length) {
     final byte[] target = length <= buffer.length
         ? buffer
         : new byte[length];

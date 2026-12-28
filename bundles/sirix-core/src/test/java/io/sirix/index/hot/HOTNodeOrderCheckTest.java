@@ -15,6 +15,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
+import java.lang.reflect.Method;
 import java.nio.file.Path;
 import java.util.Arrays;
 
@@ -73,16 +74,25 @@ final class HOTNodeOrderCheckTest {
    */
   @ParameterizedTest
   @CsvSource({"3, true", "4, true", "5, false"})
-  void aKeyWhichFitsAllocatesNothing(final int length, final boolean fits) {
+  void aKeyWhichFitsAllocatesNothing(final int length, final boolean fits) throws ReflectiveOperationException {
     try (HOTLeafPage leaf = new HOTLeafPage(1, 1, IndexType.PROJECTION)) {
       final byte[] key = {9, 8, 7, 6, 5};
       final byte[] stored = Arrays.copyOf(key, length);
       assertTrue(leaf.put(stored, new byte[1]));
       final byte[] buffer = new byte[4];
-      final byte[] copy = AbstractHOTIndexWriter.keyCopiedInto(buffer, leaf, 0, length);
+      final byte[] copy = keyCopiedInto(buffer, leaf, length);
       assertEquals(fits, copy == buffer);
       assertArrayEquals(stored, Arrays.copyOf(copy, length));
     }
+  }
+
+  /** By name, so that the other tests of this module still compile on a writer without the method. */
+  private static byte[] keyCopiedInto(final byte[] buffer, final HOTLeafPage leaf, final int length)
+      throws ReflectiveOperationException {
+    final Method method = AbstractHOTIndexWriter.class.getDeclaredMethod("keyCopiedInto", byte[].class,
+        HOTLeafPage.class, int.class, int.class);
+    method.setAccessible(true);
+    return (byte[]) method.invoke(null, buffer, leaf, 0, length);
   }
 
   private boolean refused(final String children) throws ReflectiveOperationException {
