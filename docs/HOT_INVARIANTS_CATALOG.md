@@ -218,7 +218,7 @@ if (partials != null && partials.length > 0 && partials[0] != 0) {
 
 ### I9 — Height-Bounded
 
-**Predicate**: tree.height ≤ MAX_TREE_HEIGHT (currently 64, in `HOTTrieReader.java:92`).
+**Predicate**: tree.height ≤ MAX_TREE_HEIGHT (currently 64, in `HOTTrieReader.java#MAX_TREE_HEIGHT`).
 
 **Source**: C++ overall design.
 

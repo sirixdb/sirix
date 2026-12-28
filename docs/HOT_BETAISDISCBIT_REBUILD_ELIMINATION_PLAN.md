@@ -15,13 +15,13 @@ After the straddle-guard removal, the HOT insert path still falls back to a rebu
 exactly three places — the **complete branch-path inventory**, read from
 `AbstractHOTIndexWriter`:
 
-- **(A)** `tryBranchIncremental:877-878` — `info.betaIsDiscBit() && node` **full** →
+- **(A)** `tryBranchIncremental` — `info.betaIsDiscBit() && node` **full** →
   `return false` → `branchAboveLeaf` → `rebuildSubtree(insertDepth)`. The branch key's
   mismatch bit β collides with an existing discriminative bit of a *full* compound node d*.
-- **(B)** `tryBranchIncremental:932-933` — `singleEntry && !leafEntry`, the boundary child
+- **(B)** `tryBranchIncremental` — `singleEntry && !leafEntry`, the boundary child
   `pathNodes[insertDepth+1]` is **not full**, and **β is already a discriminative bit of
   that boundary child** → `return false` → `rebuildSubtree(insertDepth)`.
-- **(C)** `branchAboveLeaf:840` and the twin in `mergeIntoLeaf` — `catch
+- **(C)** `branchAboveLeaf` and the twin in `mergeIntoLeaf` — `catch
   (IllegalArgumentException | IllegalStateException)` → `rebuildWholeIndex`. The
   structural self-heal.
 
@@ -168,7 +168,7 @@ applied to `c`:
   `pathRefs[insertDepth+1]`.
 - `c` **full** → the §4.1 decomposition on `c`, integrated at `insertDepth+1`.
 
-(The `c`-full sub-case currently flows to `tryBranchIncremental:976`, which wraps `c`
+(The `c`-full sub-case currently flows to `tryBranchIncremental`, which wraps `c`
 under `BiNode(β)` — but β is *inside* `c`, so that BiNode would put β twice on one path,
 an I11 breach. §6 C5 — this plan routes a full `c` with β ∈ D(c) through the §4.1
 decomposition instead.)
@@ -213,7 +213,7 @@ This section discharges the branch path.
 and `d*.MSB` more significant than every bit of `D(L)`, `D(R)`
 (`HOT_INCREMENTAL_SPLIT_VERIFICATION.md` Theorem II). K's half `H ∈ {L, R}` is not full
 (d* had `MAX_NODE_ENTRIES` children; a split at `d*.MSB` is a non-degenerate prefix/suffix
-cut — `splitIndirect:228` rejects `s∈{0,n}` — so each half has `1 ≤ k ≤ 31` children).
+cut — `splitIndirect` rejects `s∈{0,n}` — so each half has `1 ≤ k ≤ 31` children).
 Two cases by §3.2's dispatch:
 
 - **β ∈ D(H).** `addChildAtCombination(H, comboPartial, K-leaf)` adds one child, disc
@@ -228,7 +228,7 @@ Two cases by §3.2's dispatch:
   differs from them at β (`β = msdb(K, resident)`), so β genuinely partitions {K} vs H —
   a valid new disc bit. `addEntryWithInsertInfo(H, β, …)` folds it (precondition `β ∉
   D(H)` holds). This is the *same* verified op the live not-full multi-affected branch
-  case uses (`tryBranchIncremental:993`); it preserves I3–I8/I11 (its existing
+  case uses (`tryBranchIncremental`); it preserves I3–I8/I11 (its existing
   correctness). β's significance: β was a non-MSB disc bit of d*, `D(H) ⊆ D(d*)`, so β
   slots consistently among `D(H)`; β below `d*.MSB` keeps I11 vs the `BiNode`. ∎
 
@@ -288,7 +288,7 @@ per-insert probe must show zero structural exceptions across all canaries before
 | C2 | `addChildAtCombination`'s `comboPartial` **already a child** of the (not-full) node | K's combo coincides with an existing child `c` — K actually belongs *inside* `c`'s subtree (the descent stopped one level too shallow). Re-descend into `c` and re-run the branch analysis at that depth (the betaIsDiscBit handling is depth-recursive). Must be handled or it throws → (C). §8 probes it. |
 | C3 | β **survives** the split into K's half | `addChildAtCombination` on the half — §4.1, Theorem 1 case 1. Probe: 32/74. |
 | C4 | β **dropped** from K's half by `compressHalf` | `addEntryWithInsertInfo` re-adds β as a genuinely new bit — §4.1, Theorem 1 case 2. Probe: 42/74. **The dispatch that the prior attempts missed.** |
-| C5 | (B) boundary child `c` is **full** and β ∈ D(c) | Currently `tryBranchIncremental:976` would wrap `c` under `BiNode(β)` — β twice on a path, an I11 breach. This plan routes it through the §4.1 decomposition on `c` (integrated at `insertDepth+1`). |
+| C5 | (B) boundary child `c` is **full** and β ∈ D(c) | Currently `tryBranchIncremental` would wrap `c` under `BiNode(β)` — β twice on a path, an I11 breach. This plan routes it through the §4.1 decomposition on `c` (integrated at `insertDepth+1`). |
 | C6 | MultiMask layout (disc bits span > 8 bytes) | `discriminativeBits` / `getInsertInformation` / `compressHalf` are absolute-bit-index based, layout-agnostic. Probe Q4 covers 40-byte MultiMask `widespan` keys (the prior "WIDE_SPAN beta=242" failure does **not** reproduce). |
 | C7 | The decomposed `BiNode` cascades when `integrate`d (parent full) | `integrate`'s capacity cascade — verified, unchanged. The `BiNode`'s height is `d*.height + 1` (a split raises height one); `integrate` handles it exactly as the leaf-overflow cascade. |
 | C8 | Folded half's height vs the `BiNode`'s recorded height | `addChildAtCombination` / `addEntryWithInsertInfo` keep the half's height (a leaf child never raises it), so `split.height()` stays valid after the fold — no recompute needed. |
@@ -308,9 +308,9 @@ per-insert probe must show zero structural exceptions across all canaries before
 1. **`branchFullNodeAtExistingBit`** — new private method in `AbstractHOTIndexWriter`
    implementing §4.1 (parallel to `branchSplitFullNode`). Includes the C1 (1:31) and
    C2 (`comboPartial` collision → re-descend) handling.
-2. **`tryBranchIncremental:877-878`** — replace `return false` with
+2. **`tryBranchIncremental`** — replace `return false` with
    `return branchFullNodeAtExistingBit(…)`.
-3. **`tryBranchIncremental:929-935`** — replace the `singleEntry && !leafEntry` +
+3. **`tryBranchIncremental`** — replace the `singleEntry && !leafEntry` +
    `return false` with the §4.2 boundary-child betaIsDiscBit handling (not-full →
    `addChildAtCombination` on `c`; full → `branchFullNodeAtExistingBit` on `c` at
    `insertDepth+1`). Route the C5 full-`c`-with-β∈D(c) case here too.
