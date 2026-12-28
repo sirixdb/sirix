@@ -49,12 +49,45 @@ also passes all three record-kind cases with the final code; forcing the old has
 to zero in every mode fails all three. Thus both removal of the NONE guard and
 removal of enabled-mode hashing are detected by behavior/work-budget tests.
 
-**Latency acceptance remains unresolved.** The final paired campaign was stopped
-(exit 143) when sampled host load reached 20.33, exceeding the original campaign's
-load admission limit of 20. No final latency verdict is claimed; the no-measurable-
-slowdown intent still requires a quiet-host replay. Disposable timing children
-were stopped before cleanup. Earlier experimental guard edits were discarded;
-only skipping the unused NONE hash remains in production.
+**Latency acceptance is closed by the final-source paired measurements.**
+
+Method: `main` at `a54d9e07b` against this branch at `127c80930`, both compiled
+in full with the same compiler: 45 pairs of fresh JVMs (90 in all, order
+alternating), five pairs at each of nine settings of the compile threshold, one
+JVM at a time on the performance cores of an otherwise quiet machine (about 2 of
+20 cores busy, 4.2 at most), 100,000 warm-up and 100,000 measured round trips per
+operation. No pair was left out. The rule was fixed before the first run: an
+operation is measurably slower when its 95 % interval lies wholly above zero.
+The eight settings are 0.5 to 2.0 without the default (interval over the eight
+medians); the default, 1.0, stands alone (interval over its five pairs). JVM
+options: `-Xbatch -Xms1g -Xmx1g`, GraalVM 25.0.3, CPU affinity 0-11. "none" and
+"rolling" are the hash modes NONE and ROLLING. One round trip is two writes.
+
+| Round trip | Hashes | `main`, ns (eight settings) | Branch, ns (eight settings) | Eight settings: difference (95 % interval) | Default setting: difference (95 % interval) |
+| --- | --- | --- | --- | --- | --- |
+| XML, move a leaf | none | 8,756 | 8,469 | -4.0 % (-6.8 to -1.1) | -3.9 % (-6.0 to -1.8) |
+| XML, move an element | none | 9,076 | 8,827 | -2.5 % (-3.2 to -1.8) | -3.6 % (-5.3 to -1.9) |
+| XML `setName` | none | 4,548 | 4,069 | -11.4 % (-13.2 to -9.6) | -14.2 % (-16.9 to -11.5) |
+| JSON, move a value | none | 4,309 | 4,195 | -2.5 % (-3.8 to -1.1) | -2.5 % (-7.0 to +2.0) |
+| JSON, move an object | none | 8,565 | 8,465 | -1.2 % (-2.3 to -0.1) | -1.9 % (-3.6 to -0.2) |
+| XML, move a leaf | rolling | 8,958 | 8,697 | -3.5 % (-5.0 to -2.0) | -5.8 % (-7.4 to -4.2) |
+| XML, move an element | rolling | 11,004 | 10,868 | -1.4 % (-2.5 to -0.2) | -2.4 % (-3.8 to -0.9) |
+| XML `setName` | rolling | 6,134 | 5,947 | -1.9 % (-4.3 to +0.5) | -2.2 % (-5.8 to +1.3) |
+| JSON, move a value | rolling | 21,858 | 21,307 | -2.4 % (-4.1 to -0.8) | -0.6 % (-3.7 to +2.6) |
+| JSON, move an object | rolling | 23,374 | 23,163 | -1.3 % (-2.7 to +0.1) | -1.0 % (-4.3 to +2.3) |
+
+Result: no operation is measurably slower than main in either column. The XML
+rename without hashes, the subject of this write-up, is faster: -11.4 % over the
+eight settings and -14.2 % at the default setting, both intervals wholly below
+zero. With rolling hashes no difference is shown (-1.9 %, interval -4.3 to +0.5;
+default setting -2.2 %, interval -5.8 to +1.3).
+
+Limit: where an interval contains zero, no difference is shown, and a slowdown
+up to its upper end is not excluded. Over the eight settings that is at most
+0.5 % (XML `setName`) and 0.1 % (move of a JSON object), both with rolling hashes.
+The default setting has only five pairs, so its intervals are wider: up to 2.6 %
+(move of a JSON value, rolling), 2.3 % (move of a JSON object, rolling), 2.0 %
+(move of a JSON value, no hashes) and 1.3 % (XML `setName`, rolling).
 
 The completed original-code reproduction used ten accepted alternating pairs and
 stopped at its first permitted precision decision. Raw rename measurements below
