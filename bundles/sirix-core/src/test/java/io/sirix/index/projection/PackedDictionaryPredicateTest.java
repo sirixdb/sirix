@@ -25,6 +25,31 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 final class PackedDictionaryPredicateTest {
+  @Test
+  void everyPackedByteAndTargetPreserveRowOrderAcrossWordBoundaries() {
+    for (final int width : new int[] {1, 2, 4}) {
+      final byte[] bytes = new byte[1 + 8 * width];
+      bytes[0] = (byte) width;
+      final PackedDictionaryIds ids = new PackedDictionaryIds(bytes, 1, 64, width);
+      final int mask = (1 << width) - 1;
+      for (int pattern = 0; pattern <= 255; pattern++) {
+        for (int i = 1; i < bytes.length; i++) {
+          bytes[i] = (byte) (pattern + 17 * i);
+        }
+        for (int target = 0; target <= mask; target++) {
+          long expected = 0;
+          for (int row = 0; row < 64; row++) {
+            final int bit = row * width;
+            if (((bytes[1 + bit / 8] >>> (bit % 8)) & mask) == target) {
+              expected |= 1L << row;
+            }
+          }
+          assertEquals(expected, ids.matchingWord(0, 1L << target));
+        }
+      }
+    }
+  }
+
 
   @Test
   void packedWordsMatchTheRowOracleForEveryLaneWidthAndPartialWord() {

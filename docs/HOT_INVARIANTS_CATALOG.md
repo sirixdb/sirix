@@ -360,8 +360,8 @@ for (int depth = 0; depth < pathDepth; depth++) {
 - Tests: ❌ none. `MultiMaskSubLayoutTest` (12 tests) was removed in `09a20540c` together with the
   `HOTTrieWriter` helpers it exercised (`extractMultiMaskSubset`, `computePartialKeyMultiMaskDirect`,
   `MultiMaskSubLayout`) — no symbol of that sub-layout repositioning path survives, so the identity has
-  no consumer left to break. `PartialKeyMappingTest` and `HOTInvariantValidator` still use
-  `Long.compress` for partial-key extraction, but neither asserts the compress→expand round trip.
+  no consumer left to break. `HOTInvariantValidator` still uses
+  `Long.compress` for partial-key extraction, but does not assert the compress→expand round trip.
 - Writer: relies on JDK 21+'s correct `Long.compress` / `Long.expand` implementations.
 
 ---

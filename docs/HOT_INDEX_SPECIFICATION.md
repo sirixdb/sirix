@@ -80,8 +80,7 @@ Short class names used without an alias: `AbstractHOTIndexWriter` = `hot/Abstrac
   byte 0 (`hot/DiscriminativeBitComputer.java#computeDifferingBit`, `#isBitSet`, `#getByteIndex`, `#getBitPositionInByte`). "MSB-first" below means
   "smaller absolute index first".
 - **Key words** used for partial-key extraction are loaded **big-endian**: key byte `p` lands in
-  long bits 56-63 (`hot/page/HOTIndirectPage.java#getKeyWordAt`, `#computeMultiMaskPartialKeySIMD`, `hot/page/HOTLeafPage.java#loadWordBE`). Several
-  field comments say "LE" for these masks; they are wrong (§8.3).
+  long bits 56-63 (`hot/page/HOTIndirectPage.java#getKeyWordAt`, `#computeMultiMaskPartialKeySIMD`, `hot/page/HOTLeafPage.java#loadWordBE`). See §8.3.
 - **On-disk integers** of page bodies are little-endian; see the
   [endianness contract](DISK_FORMAT.md#endianness). "varlong" is the stop-bit encoding: 7 data bits per byte,
   least significant group first, `0x80` = continuation (`bundles/sirix-core/src/main/java/io/sirix/node/MemorySegmentBytesOut.java#writeStopBit`).
@@ -457,7 +456,7 @@ into a *dense partial key*:
 
 | Layout (id) | Stored fields | Extraction |
 |---|---|---|
-| `SINGLE_MASK` (0) | `initialBytePos` (int in memory, u16 on disk) and a 64-bit `bitMask` over the 8-byte big-endian window starting there | `Long.compress(getKeyWordAt(key, initialBytePos, keyLen), bitMask)` — PEXT (`hot/page/HOTIndirectPage.java#computeDensePartialKey`) |
+| `SINGLE_MASK` (0) | `initialBytePos` (int in memory, u16 on disk) and a 64-bit `bitMask` over the 8-byte big-endian window starting there | `Long.compress(getKeyWordAt(key, initialBytePos, keyLen), bitMask)` in bit order (`hot/page/HOTIndirectPage.java#computeDensePartialKey`) |
 | `MULTI_MASK` (1) | `extractionPositions[]` (key byte indices, u8 each) and `extractionMasks[]` (one u64 per 8 extraction bytes) | gather the extraction bytes into big-endian chunk words, compress each with its mask, concatenate MSB-first (SIMD `vpshufb` if the span is ≤ 32 bytes and the processor has 256-bit vectors, otherwise scalar) (`hot/page/HOTIndirectPage.java#computeMultiMaskPartialKey`, `#computeMultiMaskPartialKeySIMD`, `#computeMultiMaskPartialKeyScalar`) |
 
 - Enum ids are explicit stable bytes, not ordinals (`hot/page/HOTIndirectPage.java#NodeType` and `#LayoutType`, each with `getID` and
@@ -478,7 +477,10 @@ from the node's root to child `i` are set, all other bits of `D` are 0
 (`hot/SparsePartialKeys.java` class Javadoc). The search (`hot/page/HOTIndirectPage.java#findChildByPartialKey`):
 
 1. `SINGLE_MASK` and `initialBytePos ≥ keyLen` → child 0.
-2. `dense = extract(key)`.
+2. `dense = extract(key)`. Each word contributes its selected bits in order. One or two
+   contiguous runs use shifts and masks. More fragmented masks use `Long.compress` once per
+   word to bound the work independently of the run count. The diagnostic work budget counts
+   these general compressions, including a control with alternating bits.
 3. `matchMask = SparsePartialKeys.search(dense)`: bit `i` is set iff `(dense & sparse[i]) == sparse[i]`.
    The storage arrays always have 32 elements so whole vector blocks can be loaded; byte
    keys with at most eight live entries use the allocation-free machine-word lanes in
@@ -492,6 +494,9 @@ from the node's root to child `i` are set, all other bits of `D` are 0
 4. `matchMask == 0` → `NOT_FOUND` (−1), which callers treat as structural corruption.
 5. Prefer a match whose partial key equals `dense`; otherwise take the highest set bit of `matchMask`.
 
+With two children, the route evaluates steps 3–5 directly. An exact left child wins first,
+then a right subset, then a left subset, otherwise the result is −1.
+
 Taking the highest subset match is Binna's rule; preferring equality is a SirixDB addition that the
 code now explains (`hot/page/HOTIndirectPage.java#findChildByPartialKey`, comment "Equality-preferred with subset fallback").
 
@@ -499,8 +504,7 @@ code now explains (`hot/page/HOTIndirectPage.java#findChildByPartialKey`, commen
 
 - Width by `|D|`: ≤ 8 bits → 1 byte, ≤ 16 → 2 bytes, otherwise 4 bytes
   (`hot/page/HOTIndirectPage.java#determinePartialKeyWidthFromBitCount`). The invariant is `|D| ≤ 32`:
-  `extractPartialKey` casts the compressed value to `int`
-  (`hot/DiscriminativeBitComputer.java#extractPartialKey`). Compatible-child preparation refuses
+  `HOTIndirectPage.computeDensePartialKey` returns an `int`. Compatible-child preparation refuses
   unions above 32 bits, and `HOTIndirectPage.createFoldedNode` checks that bound again
   before allocating a replacement.
 - Node types: `SPAN_NODE` (id 0) and `MULTI_NODE` (id 1), in both `SINGLE_MASK` and `MULTI_MASK`
@@ -628,15 +632,14 @@ are insufficient to establish routing equivalence for multi-entry leaves.
 Binna's height-optimal insertion keeps the trie a binary Patricia trie over the keys, grouped into
 nodes of at most 32 children so that height is minimal. SirixDB uses related structural
 primitives in three places, without promising that minimality for multi-entry leaves.
-**`HeightOptimalSplitter`, `PartialKeyMapping`, `NodeUpgradeManager` and `SiblingMerger` are not
+**`HeightOptimalSplitter`, `NodeUpgradeManager` and `SiblingMerger` are not
 among them**: they have no production callers (only each other, tests, and a Javadoc mention in
 `bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/stats/JsonCostModel.java#HOT_EFFECTIVE_FANOUT`).
 `HeightOptimalSplitter.splitLeafPage` splits at the midpoint and every branch of
 `splitLeafPageOptimal` returns that BiNode (`hot/HeightOptimalSplitter.java#splitLeafPage`, `#splitLeafPageOptimal`, `#createSpanNodeSplit`,
-`#findOptimalSplitPoint`); `PartialKeyMapping` has a byte-layout mismatch between `getSuccessiveMaskForBit` and
-extraction (`hot/PartialKeyMapping.java#getSuccessiveMaskForBit` vs `#forSingleBit`, `#extractMask`); `SiblingMerger` concatenates partial
+`#findOptimalSplitPoint`); `SiblingMerger` concatenates partial
 keys of differently masked nodes without re-extraction (`hot/SiblingMerger.java#mergeSiblings` ("Collect all children from both nodes")). Treat these
-four classes as dead code; do not reimplement from them.
+three classes as dead code; do not reimplement from them.
 
 The production criterion:
 
@@ -713,7 +716,7 @@ and their implementation.
 |---|---|---|---|
 | `DEFAULT_SIZE` | 65 536 | off-heap frame of a mutable leaf | `hot/page/HOTLeafPage.java#DEFAULT_SIZE` |
 | `MAX_ENTRIES` | 512 | entry limit | `#MAX_ENTRIES` |
-| `PEXT_MAX_ENTRIES` | 32 | in-leaf PEXT/SIMD search used for 2..32 entries | `#PEXT_MAX_ENTRIES`, `#buildPextIndex` |
+| `PEXT_MAX_ENTRIES` | 32 | in-leaf routing on decoded leaves with 16..32 entries | `#PEXT_MAX_ENTRIES`, `#buildPextIndex` |
 | `MAX_KEY_VALUE_LENGTH` | 0xFFFF | suffix and value length limit (u16 fields) | `#MAX_KEY_VALUE_LENGTH`, `#requireStorableLengths` |
 | `FLAG_OVERFLOW_PAGE_REFS` | 0x01 | envelope flag: side-reference map present | `#FLAG_OVERFLOW_PAGE_REFS` |
 | min free space before split | 128 bytes | `needsSplit()` is true below 128 free bytes or at 512 entries | `#needsSplit` |
@@ -764,9 +767,16 @@ dirtyBitmap[8 longs]         bit i = entry i changed since this page was copied
 - **Updates**: a smaller or equal value is overwritten in place; a larger one is appended and the
   offset repointed; dead bytes are reclaimed only by `compact()` when an append does not fit
   (`#updateValue`, `#updateValueRange`, `#compact`).
-- **Ordinary in-leaf search**: common-prefix check, then for 2..32 entries a lazily built PEXT index
-  over the leaf's own discriminative bits (spanning < 8 bytes, ≤ 32 bits). `ByteLaneSearch.equal`
-  handles byte keys with at most eight entries; other partial-key searches use 256-bit SIMD equality
+- **Ordinary in-leaf search** compares the common prefix first. Decoded, non-compact leaves
+  with 16..32 entries can index their discriminative bits within an eight-byte suffix window.
+  Smaller and larger leaves, writable copies and leaves whose key set has changed use binary
+  search directly. When stored partials are unique, a decoded indexed hit needs only its
+  candidate check, with no suffix loads for binary search. A raw candidate of the same length
+  costs at most one load per complete eight-byte word and one per residual byte, excluding
+  the length header. The work diagnostic counts these separately from binary search.
+  In raw binary search on keys longer than eight bytes, a complete leading probe suffix
+  word is loaded once per lookup and reused across the search steps.
+  An available index uses 256-bit SIMD equality
   when the runtime's preferred vector width is at least 256 bits, or scalar equality on narrower
   runtimes. Candidates are verified against the full suffix, with binary search over suffixes as
   the fallback; the result is the index or
@@ -1068,9 +1078,10 @@ then `IllegalStateException(... "sustained allocator thrashing")`
 still validates is rethrown as corruption, not retried (`hot/reader/HOTTrieReader.java#get`, the `catch (RuntimeException e)` branch). The returned slice views
 unpinned memory: the caller must validate again after reading it or copy it (`hot/reader/HOTTrieReader.java#get`, its javadoc).
 
-**Complexity**: O(h) page loads with h ≤ 64 (typically 3-5 levels per the comment on `hot/reader/HOTTrieReader.java#loadPage`); per
-indirect node one PEXT and one machine-word or ≤ 256-bit SIMD compare; per ordinary leaf O(1)
-machine-word or SIMD compares for ≤ 32 entries, otherwise O(log 512) suffix comparisons; at most 64 retries.
+**Complexity**: O(h) page loads with h ≤ 64 (typically 3-5 levels per the comment on `hot/reader/HOTTrieReader.java#loadPage`);
+per indirect node bounded bit extraction and subset search over at most 32 children. An ordinary
+leaf takes a binary search over at most 512 entries or a routing-index probe (§3.2.2) with binary
+search on a miss. At most 64 retries.
 
 #### 4.2.2 Index level: chunk walk
 
@@ -2570,7 +2581,6 @@ resolve any of their citations by the symbol it names, not by the line.
 
 ### 8.3 Byte-order comments
 
-`hot/page/HOTLeafPage.java#discBitMask` and `#buildPextIndex` ("LE word layout") and `hot/page/HOTIndirectPage.java#extractionMasks` ("LE order"),
-`#createSpanNodeMultiMask` and `#createMultiNodeMultiMask` ("packed LE") describe masks whose words are assembled big-endian (`hot/page/HOTLeafPage.java#buildPextIndex`,
-`hot/page/HOTIndirectPage.java#computeMultiMaskPartialKey`). The masks are written to disk as little-endian `u64`s like every
-long; the big-endian statement of `docs/DISK_FORMAT.md#endianness` is the correct one.
+The in-memory masks use big-endian key words (`hot/page/HOTLeafPage.java#buildPextIndex`,
+`hot/page/HOTIndirectPage.java#computeMultiMaskPartialKey`). The page codec writes those masks
+as little-endian `u64` values (see [endianness](DISK_FORMAT.md#endianness)).

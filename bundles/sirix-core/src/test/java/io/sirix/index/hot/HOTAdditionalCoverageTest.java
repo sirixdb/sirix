@@ -270,34 +270,6 @@ class HOTAdditionalCoverageTest {
   }
 
   @Nested
-  @DisplayName("PartialKeyMapping Tests")
-  class PartialKeyMappingTests {
-
-    @Test
-    @DisplayName("Create mapping for single bit")
-    void testForSingleBit() {
-      PartialKeyMapping mapping = PartialKeyMapping.forSingleBit(7);
-      assertNotNull(mapping);
-    }
-
-    @Test
-    @DisplayName("Add additional bit to mapping")
-    void testWithAdditionalBit() {
-      PartialKeyMapping initial = PartialKeyMapping.forSingleBit(7);
-      PartialKeyMapping extended = PartialKeyMapping.withAdditionalBit(initial, 15);
-      assertNotNull(extended);
-    }
-
-    @Test
-    @DisplayName("Get prefix bits mask")
-    void testGetPrefixBitsMask() {
-      PartialKeyMapping mapping = PartialKeyMapping.forSingleBit(7);
-      int prefixMask = mapping.getPrefixBitsMask(8);
-      assertTrue(prefixMask >= 0);
-    }
-  }
-
-  @Nested
   @DisplayName("PathKeySerializer Tests")
   class PathKeySerializerTests {
 
@@ -506,45 +478,6 @@ class HOTAdditionalCoverageTest {
 
       int mask = spk.search(0x02);
       assertTrue((mask & 0x02) != 0, "Should find entry 1");
-    }
-  }
-
-  @Nested
-  @DisplayName("PartialKeyMapping Extended Tests")
-  class PartialKeyMappingExtendedTests {
-
-    @Test
-    @DisplayName("Extract mask from key")
-    void testExtractMask() {
-      PartialKeyMapping mapping = PartialKeyMapping.forSingleBit(7);
-      byte[] key = new byte[] {(byte) 0x80, 0x00};
-
-      int extracted = mapping.extractMask(key);
-      assertTrue(extracted >= 0);
-    }
-
-    @Test
-    @DisplayName("Get mask for highest bit")
-    void testGetMaskForHighestBit() {
-      PartialKeyMapping mapping = PartialKeyMapping.forSingleBit(7);
-      int mask = mapping.getMaskForHighestBit();
-      assertTrue(mask >= 0);
-    }
-
-    @Test
-    @DisplayName("Get most significant bit index")
-    void testGetMostSignificantBitIndex() {
-      PartialKeyMapping mapping = PartialKeyMapping.forSingleBit(15);
-      int msb = mapping.getMostSignificantBitIndex();
-      assertTrue(msb >= 0);
-    }
-
-    @Test
-    @DisplayName("Get least significant bit index")
-    void testGetLeastSignificantBitIndex() {
-      PartialKeyMapping mapping = PartialKeyMapping.forSingleBit(7);
-      int lsb = mapping.getLeastSignificantBitIndex();
-      assertTrue(lsb >= 0);
     }
   }
 
