@@ -68,6 +68,13 @@ final class ProjectionOrderLabelEncodingTest {
       for (int tail = 1; tail <= 8; tail++) {
         final byte[][] labels = run(count, tail, tail);
         assertArrayEquals(reference(labels), encode(labels), "whole-label tail " + tail + " rows " + count);
+        // The first adjacent pair need not advertise a run. Put literals of a different
+        // length at both edges so only the interior determines the best tail width.
+        if (count >= 4) {
+          labels[0] = new byte[tail + 1];
+          labels[count - 1] = Arrays.copyOf(labels[count - 1], tail + 1);
+          assertArrayEquals(reference(labels), encode(labels), "interior tail " + tail + " rows " + count);
+        }
         for (int row = 0; row < count; row++) {
           final byte[] label = new byte[tail + random.nextInt(4)];
           random.nextBytes(label);
