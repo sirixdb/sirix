@@ -1734,10 +1734,11 @@ public final class HOTIncrementalInsert {
    *
    * <p>
    * The slot can have one-bits below that column: the child's keys then differ at a bit more
-   * significant than the branch which parts it from its neighbour in front. That neighbour is below
-   * the split bit, and so is the lower half beside it. The upper half is not. It parts from both at
-   * the split bit and has no branch below it yet, so it must not carry their bits. A bit left there
-   * routes a key which parts from the half later to the half instead of to the key's own leaf.
+   * significant than the branch which parts it from its neighbour in front. The writer's
+   * keysInFrontHaveZeroAt guard proves that neighbour is below the split bit, as is the lower half
+   * beside it. The upper half is not. It parts from both at the split bit and has no branch below it
+   * yet, so it must not carry their bits. A bit left there routes a key which parts from the half
+   * later to the half instead of to the key's own leaf.
    * </p>
    */
   static int upperHalfPartial(final int slotPartial, final int betaWeight) {

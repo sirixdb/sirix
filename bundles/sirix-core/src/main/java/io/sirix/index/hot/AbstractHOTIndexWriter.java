@@ -5665,12 +5665,10 @@ public abstract class AbstractHOTIndexWriter<K> {
         final int collisionSlot = findChildSlotByPartial(node, comboPartial);
         if (collisionSlot >= 0) {
           // C2 -- comboPartial coincides with an existing child of d*. Direction 1 sub-insert
-          // into affected (docs/HOT_REBUILD_FALLBACK_ELIMINATION_PLAN.md §11) is routing-correct
-          // by the descent tautology; the only remaining risk is I8 (range-scan ordering) when
-          // K becomes affected's new firstKey and the trie has an MSDB-closure gap at some
-          // ancestor's mask. Pre-check via keyKeepsSpineOrder; if safe, sub-insert; else
-          // try the bounded incremental frontier primitives below. K gets no leaf of its own here,
-          // so none is made before the collision is known.
+          // into affected must preserve both extremes on the outer spine (I8/I12), and any new
+          // subtree root must satisfy the containing node's trie condition (I11). The sub-insert's
+          // own route cannot check that containing node (docs/HOT_INDEX_SPECIFICATION.md §4.5.4).
+          // K gets no leaf of its own here, so none is made before the collision is known.
           if (keyKeepsSpineOrder(navResult, insertDepth + 1, keySlice)) {
             if (!subInsertKeepsTrieCondition(node, affectedChildIndex, keySlice, valueSlice)) {
               return false; // the child's new root bit has no place below d*: complete frontier
