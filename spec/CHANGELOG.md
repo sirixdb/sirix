@@ -2,6 +2,10 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [JAPI-114](JAPI-java-api.md#japi-114--a-cursor-holds-the-page-of-its-record): a read-only cursor
+  holds the page of its record exactly once, a page that disappears before it is held is looked up
+  again and never read as an absent node, a move that fails or throws leaves the cursor as it was,
+  and a move to a record in memory allocates nothing. No stored byte changes its form.
 - Add [FMT-309](FMT-disk-format.md#fmt-309--a-hot-index-takes-every-value-a-leaf-page-can-hold).
   A HOT index takes every value of at most 65,532 bytes, under a new key and in place of a smaller
   or larger one, whatever else it holds, and stays valid. The requirement states four rules which

@@ -85,6 +85,7 @@ proposals alongside the descriptions of implemented designs.
 | [JSON_MOVE_LAST_CHILD_FOLLOWUP.md](JSON_MOVE_LAST_CHILD_FOLLOWUP.md) | Design | The child-chain invariant for moving a node in `JsonNodeTrxImpl`, and the regression test that holds it. |
 | [LET_MATERIALIZATION_VERIFICATION.md](LET_MATERIALIZATION_VERIFICATION.md) | Report | Evidence that a repeatedly referenced, pure let-bound FLWOR result is materialised once. |
 | [UPDATE_DIFF_INGEST_POSITIONS.md](UPDATE_DIFF_INGEST_POSITIONS.md) | Report | The measurement, and then the design, of transient ingest positions for update diffs. |
+| [CURSOR_PAGE_LOOKUP.md](CURSOR_PAGE_LOOKUP.md) | Design | How a node cursor finds and holds the page of its record, what the lookup no longer does, and the counts before and after. |
 | [RECORD_PATH_DEPINNING.md](RECORD_PATH_DEPINNING.md) | Design | Replacing page pinning on the record path with the stamp-validated optimistic reads the HOT readers already use. |
 | [WRITER_HEAP_RETENTION.md](WRITER_HEAP_RETENTION.md) | Design | How a closed storage engine stays reachable through a revision's cached index controller, and the bound that prevents it. |
 | [ASYNC_COMMIT_DESIGN.md](ASYNC_COMMIT_DESIGN.md) | Design | Asynchronous durable commits: the phase 1 pipeline, ownership of buffers and teardown, and what phase 2 would background. |
