@@ -36,7 +36,12 @@
 - Regression test: `./gradlew :sirix-core:test --tests '*FailedWriteConformanceTest' --tests
   '*FailedWritePropertyTest' --tests '*FullDiskTest' --tests '*NodeTransactionAbortLifecycleTest'`.
   A file system fails at each file operation of a commit in turn: refused, cut short, full from there
-  on. `FullDiskTest` fills a real `tmpfs`. The runs before and after the fix are recorded in the
-  [evidence manifest](../../.github/evidence/full-disk.json).
+  on. `FullDiskTest` fills a real `tmpfs`. The [original fail-before runs](https://github.com/sirixdb/sirix/blob/a5cb5e914882557867437d469eb601ab76f184c9/.github/evidence/full-disk.json)
+  compared `e1dd4214c` with `d90bb48de`. The former failed 8 of 41 cases in
+  `FailedWriteConformanceTest`, 2 of 4 in `UnfinishedCommitLogTest`, 4 of 151 in
+  `NodeTransactionAbortLifecycleTest` and 1 of 4 in `FullDiskTest`. All 200 passed on the latter.
+  These counts describe the original change only. After integration with main, the combined test
+  sources require both the new `DurabilityFence` missing from main and `ValidTimeSplitPlanner`
+  missing from `e1dd4214c`. Neither base can compile that entire set for a new CONV-308 proof.
 - Lesson: a write has two failures, the exception and the short count, and an object that hides either
   must not stand between a commit and its file. See [LESSONS.md](../LESSONS.md).
