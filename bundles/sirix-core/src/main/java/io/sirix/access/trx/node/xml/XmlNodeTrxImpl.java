@@ -26,6 +26,7 @@ import io.brackit.query.atomic.Str;
 import io.brackit.query.update.UpdateList;
 import io.sirix.access.trx.node.AbstractNodeHashing;
 import io.sirix.access.trx.node.AbstractNodeTrxImpl;
+import io.sirix.access.trx.node.HashType;
 import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.access.trx.node.IndexController;
 import io.sirix.access.trx.node.InternalResourceSession;
@@ -1947,7 +1948,10 @@ final class XmlNodeTrxImpl extends
           // Get a TIL-owned copy via prepareRecordForModification (proper COW).
           final NameNode node =
               (NameNode) storageEngineWriter.prepareRecordForModification(getNodeKey(), IndexType.DOCUMENT, -1);
-          final long oldHash = node.computeHash(bytes);
+          // Disabled hashing has no own-hash state to preserve before the rename.
+          final long oldHash = resourceSession.getResourceConfig().hashType == HashType.NONE
+              ? 0
+              : node.computeHash(bytes);
 
           // The rollback-only latch arms at the first statement a failed rename would need to
           // unwind — the DELETE de-index below. The CoW registration and hash read above leave

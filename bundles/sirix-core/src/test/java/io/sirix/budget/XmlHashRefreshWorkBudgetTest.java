@@ -532,6 +532,58 @@ final class XmlHashRefreshWorkBudgetTest {
     }
   }
 
+  /** TXN-912: disabled hash maintenance has no own-hash work, while names still persist. */
+  @Verifies("TXN-912")
+  @Test
+  void aRenameWithoutHashesComputesNoHash() throws Exception {
+    final Path path = directory.resolve("no-hashes");
+    Databases.createXmlDatabase(new DatabaseConfiguration(path));
+    try (final var database = Databases.openXmlDatabase(path)) {
+      database.createResource(ResourceConfiguration.newBuilder("resource")
+                                                   .storageType(StorageType.FILE_CHANNEL)
+                                                   .hashType(HashType.NONE)
+                                                   .build());
+      final QNm name = new QNm("urn:renamed", "p", "renamed");
+      final long renamed;
+      try (final var session = database.beginResourceSession("resource"); final var writer = session.beginNodeTrx()) {
+        writer.insertElementAsFirstChild(new QNm("root"));
+        renamed = writer.getNodeKey();
+        writer.commit();
+        final Field field = writer.getClass().getDeclaredField("bytes");
+        field.setAccessible(true);
+        final BytesOut<?> original = (BytesOut<?>) field.get(writer);
+        final long[] computations = {0};
+        final BytesOut<?> counting = (BytesOut<?>) Proxy.newProxyInstance(BytesOut.class.getClassLoader(),
+            new Class<?>[] {BytesOut.class}, (proxy, method, arguments) -> {
+              if (method.getName().equals("hashDirect")) {
+                computations[0]++;
+              }
+              try {
+                return method.invoke(original, arguments);
+              } catch (final InvocationTargetException failure) {
+                throw failure.getCause();
+              }
+            });
+        final var hashes = WorkCounter.alwaysOn("disabledRenameOwnHashes", "one own-hash computation",
+            () -> computations[0]);
+        field.set(writer, counting);
+        try {
+          WorkCapture.of(hashes).run(() -> writer.setName(name))
+                     .assertExactly(hashes, 0, "disabled hashing has no hash state to maintain");
+        } finally {
+          field.set(writer, original);
+        }
+        assertEquals(name, writer.getName());
+        writer.commit();
+      }
+      try (final var session = database.beginResourceSession("resource");
+          final var reader = session.beginNodeReadOnlyTrx()) {
+        assertTrue(reader.moveTo(renamed));
+        assertEquals(name, reader.getName());
+      }
+    }
+  }
+
   /** Gives the element at the cursor more attributes than fit into a record of a page. */
   private static void keepOutsideItsPage(final XmlNodeTrx writer) {
     final long element = writer.getNodeKey();

@@ -1648,6 +1648,9 @@ record in a page, outside it. The page is an implementation detail, so:
    the resource does not store, such as the child count of a resource without child counts, reads the
    same before and after its record leaves the page, so a hash computed from it stays valid.
 
+A rename with hashing disabled performs no own-hash computation: it has no hash state to
+maintain. This cost is checked by `XmlHashRefreshWorkBudgetTest.aRenameWithoutHashesComputesNoHash`.
+
 ## Conditional write preconditions (TXN-311)
 
 `R` is the token revision, `head` the head revision the writer is based on, and
