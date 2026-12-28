@@ -1145,6 +1145,8 @@ adds one exploratory seed. The identity suite inherits the JVM hash default, so 
 (cd bundles/sirix-query/bench/common && python3 -B -m unittest discover -p 'test_*.py')
 # TXN-908's write-path gate definition (descendant counts); see its README for the timed run.
 (cd bundles/sirix-query/bench/descendant-counts && python3 -B -m unittest discover -p 'test_*.py')
+# The reports of the cursor move gate (JAPI-114); its stages are in CURSOR_MOVE_GATE.md.
+(cd bundles/sirix-benchmarks/scripts && python3 -B -m unittest test_cursor_move_report)
 
 # Mutation testing (report: bundles/sirix-core/build/reports/pitest/index.html)
 ./gradlew :sirix-core:pitest

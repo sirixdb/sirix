@@ -1,0 +1,106 @@
+package io.sirix.benchmark;
+
+import com.sun.management.ThreadMXBean;
+import io.sirix.settings.VersioningType;
+
+import java.io.IOException;
+import java.lang.management.ManagementFactory;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * Runs the operations of {@link CursorMoveBenchmark} for counting instead of timing.
+ *
+ * <pre>
+ *   CursorMoveCounts callgrind|allocation FORMAT VERSIONING TRANSACTION KEYS RECORDS WARMUP BATCHES
+ * </pre>
+ *
+ * <p>
+ * {@code callgrind} has to run under {@code valgrind --tool=callgrind --instr-atstart=no}. Every
+ * operation is warmed up without counting and then counted into a dump of its own, whose trigger is
+ * the operation's name. {@code allocation} prints the bytes this thread allocated for every
+ * operation, exactly.
+ * </p>
+ */
+public final class CursorMoveCounts {
+
+  private static final List<String> OPERATIONS =
+      List.of("nothing", "move", "firstChild", "rightSibling", "parent", "links", "number", "text", "name", "children");
+
+  private CursorMoveCounts() {}
+
+  public static void main(final String[] args) throws Exception {
+    if (args.length != 8) {
+      throw new IllegalArgumentException(
+          "usage: callgrind|allocation FORMAT VERSIONING TRANSACTION KEYS RECORDS WARMUP BATCHES");
+    }
+    final boolean callgrind = switch (args[0]) {
+      case "callgrind" -> true;
+      case "allocation" -> false;
+      default -> throw new IllegalArgumentException("mode must be callgrind or allocation: " + args[0]);
+    };
+    final int warmup = Integer.parseInt(args[6]);
+    final int batches = Integer.parseInt(args[7]);
+    if (warmup < 0 || batches < 1) {
+      throw new IllegalArgumentException("WARMUP must not be negative and BATCHES must be positive");
+    }
+    final CursorMoveBenchmark benchmark = new CursorMoveBenchmark();
+    benchmark.format = args[1];
+    benchmark.versioning = VersioningType.valueOf(args[2]);
+    benchmark.transaction = args[3];
+    benchmark.keys = args[4];
+    benchmark.records = Integer.parseInt(args[5]);
+    benchmark.setUp();
+    long sum = 0;
+    try {
+      // All operations first, so that the shared code below them has seen every caller once.
+      for (int round = 0; round < warmup; round++) {
+        for (final String operation : OPERATIONS) {
+          sum += benchmark.runByName(operation);
+        }
+      }
+      for (final String operation : OPERATIONS) {
+        if (callgrind) {
+          control("--instr=on");
+          // The simulated caches start empty; what fills them belongs to no operation.
+          sum += benchmark.runByName(operation);
+          control("--zero");
+          for (int batch = 0; batch < batches; batch++) {
+            sum += benchmark.runByName(operation);
+          }
+          control("--dump=" + operation);
+          control("--instr=off");
+        } else {
+          System.out.println("allocation " + String.join(" ", args[1], args[2], args[3], args[4]) + " " + operation
+              + " " + allocatedBytesPerOperation(benchmark, operation, batches));
+        }
+      }
+    } finally {
+      benchmark.tearDown();
+    }
+    System.out.println("sum " + sum);
+  }
+
+  private static double allocatedBytesPerOperation(final CursorMoveBenchmark benchmark, final String operation,
+      final int batches) {
+    final ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+    benchmark.runByName(operation);
+    final long before = threads.getCurrentThreadAllocatedBytes();
+    for (int batch = 0; batch < batches; batch++) {
+      benchmark.runByName(operation);
+    }
+    final long after = threads.getCurrentThreadAllocatedBytes();
+    // The two readings and the loop allocate nothing, so the quotient is the operation's own.
+    return (after - before) / (double) ((long) batches * CursorMoveBenchmark.OPERATIONS);
+  }
+
+  private static void control(final String command) throws IOException, InterruptedException {
+    final Process process =
+        new ProcessBuilder("callgrind_control", command, Long.toString(ProcessHandle.current().pid())).inheritIO()
+                                                                                                      .start();
+    if (!process.waitFor(2, TimeUnit.MINUTES) || process.exitValue() != 0) {
+      process.destroyForcibly();
+      throw new IllegalStateException("callgrind_control " + command + " failed");
+    }
+  }
+}
