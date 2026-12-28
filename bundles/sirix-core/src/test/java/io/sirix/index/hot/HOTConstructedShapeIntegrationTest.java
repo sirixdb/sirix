@@ -248,6 +248,35 @@ final class HOTConstructedShapeIntegrationTest {
     }
   }
 
+  /**
+   * The key routes to the second leaf of the boundary child, which has room, but it sorts below a key
+   * of the first one. In the second leaf it would make the ranges of the two overlap.
+   */
+  @Test
+  void boundaryChildKeepsAKeyBehindTheLeafInFront() {
+    try (final Fixture fixture = new Fixture(temporaryDirectory.resolve("boundary-child-order"), VersioningType.FULL)) {
+      installBoundaryChildWithTwoLeavesInFront(fixture);
+      fixture.commitBaselineAndReopen();
+      installBoundaryChildWithTwoLeavesInFront(fixture);
+      final long before = AbstractHOTIndexWriter.DIRECTION_ONE_SUBINSERT.get();
+      fixture.put(0x08000000L, payload(3));
+      assertEquals(before, AbstractHOTIndexWriter.DIRECTION_ONE_SUBINSERT.get());
+      fixture.commitAndVerifyHistory("a key below the leaf in front is not put into the leaf it routes to");
+    }
+  }
+
+  private static void installBoundaryChildWithTwoLeavesInFront(final Fixture fixture) {
+    final HOTLeafPage front = fixture.emptyLeaf();
+    fixture.add(front, 0x00000000L, EMPTY);
+    fixture.add(front, 0x10000000L, EMPTY);
+    final HOTLeafPage routed = fixture.emptyLeaf();
+    fixture.add(routed, 0x68000000L, EMPTY);
+    fixture.add(routed, 0x6f000000L, EMPTY);
+    final PageReference child = fixture.node(new int[] {33, 35, 36}, new int[] {0b000, 0b001, 0b110},
+        fixture.register(front), fixture.register(routed), fixture.leaf(0x70000000L));
+    fixture.install(fixture.node(new int[] {32}, new int[] {0, 1}, child, fixture.leaf(0x80000000L)));
+  }
+
   private static void installBoundaryChildSpine(final Fixture fixture) {
     installBoundaryChildSpine(fixture, true);
   }
