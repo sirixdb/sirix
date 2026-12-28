@@ -68,3 +68,16 @@
   committed row with a separately maintained document list after reopening, and replays those
   revisions through identity import. Premature relabelling can reject the move or corrupt row order.
 - Lesson: a storage flush is not the completion boundary of the logical operation that owns labels.
+
+## Follow-up — repeated allocation during a leaf rewrite
+
+- Inserting one record into the same gap for 300 commits raised writer allocation by 0.31%
+  against main. Longer labels made copied rows outgrow the initial 4 KiB lane. Each expansion
+  allocated another array and copied the preceding bytes, even though the writer already had
+  every label in the planned group.
+- The writer now reserves one lane for the prefix that fits the existing row and byte limits.
+  The last append needs room for its temporary four-byte ordinal even when its label is shorter.
+  The append checks still decide the split.
+- `ProjectionStructuralOrderAllocationTest.rewritingKnownLabelsNeedsOneBoundedLane` observed
+  the array replacement before the fix. `rewritingStopsAtTheFirstLabelThatCannotFit` covers
+  the byte limit and the start of the next leaf.

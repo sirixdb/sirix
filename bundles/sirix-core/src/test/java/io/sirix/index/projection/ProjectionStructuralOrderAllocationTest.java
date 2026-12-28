@@ -32,12 +32,14 @@ import java.nio.ByteOrder;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Objects;
 import java.util.function.LongFunction;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -87,6 +89,55 @@ final class ProjectionStructuralOrderAllocationTest {
           new String[1][], new boolean[] {true}, new boolean[1], new boolean[1], new boolean[1], false, label.array()));
     }
     return page;
+  }
+
+  @Test
+  void rewritingKnownLabelsNeedsOneBoundedLane() throws Throwable {
+    final byte[] kinds = {ProjectionIndexRowGroupPage.COLUMN_KIND_NUMERIC_LONG};
+    final var source = labelPage(true);
+    final int rows = source.getRowCount();
+    final byte[][] labels = new byte[rows + 2][];
+    labels[0] = new byte[97];
+    for (int row = 1; row < rows; row++) {
+      labels[row] = ByteBuffer.allocate(16).putLong(row).array();
+    }
+    labels[rows] = new byte[] {1};
+    labels[rows + 1] = new byte[43];
+
+    final var page = rewritePage(kinds, labels, 1, rows);
+    final var copy = page.copierFrom(source);
+    final byte[] lane = page.orderLabelBytes();
+    for (int row = 0; row < rows; row++) {
+      assertTrue(copy.append(row, false, labels[row + 1]));
+    }
+    assertSame(lane, page.orderLabelBytes(), "rewriting a known group replaced its label lane");
+    assertEquals((rows - 1) * 16 + Integer.BYTES, lane.length);
+    assertEquals((rows - 1) * 16 + 1, page.orderLabelLength());
+    assertArrayEquals(labels[rows], page.copyOrderLabelAt(rows - 1));
+  }
+
+  @Test
+  void rewritingStopsAtTheFirstLabelThatCannotFit() throws Throwable {
+    final byte[] kinds = {ProjectionIndexRowGroupPage.COLUMN_KIND_NUMERIC_LONG};
+    final int limit = ProjectionIndexRowGroupPage.MAX_ORDER_LABEL_BYTES;
+    final byte[][] labels = {new byte[limit - 4], {1}, {2}, {3}};
+    final var page = rewritePage(kinds, labels, 0, labels.length);
+    final var copy = page.copierFrom(labelPage(false));
+    assertEquals(limit, page.orderLabelBytes().length);
+    assertTrue(copy.append(0, false, labels[0]));
+    assertTrue(copy.append(1, false, labels[1]));
+    assertFalse(copy.append(2, false, labels[2]));
+    assertEquals(limit - 3, page.orderLabelLength());
+    final var next = rewritePage(kinds, labels, 2, 1);
+    assertEquals(Integer.BYTES, next.orderLabelBytes().length);
+  }
+
+  private static ProjectionIndexRowGroupPage rewritePage(final byte[] kinds, final byte[][] labels, final int from,
+      final int count) throws Throwable {
+    // Resolve the new factory at run time so the same test sources compile on the fail-before base.
+    final MethodHandle factory = MethodHandles.lookup().findStatic(ProjectionIndexRowGroupPage.class, "forRewrite",
+        MethodType.methodType(ProjectionIndexRowGroupPage.class, byte[].class, List.class, int.class, int.class));
+    return (ProjectionIndexRowGroupPage) factory.invokeExact(kinds, Arrays.asList(labels), from, count);
   }
 
   @Test

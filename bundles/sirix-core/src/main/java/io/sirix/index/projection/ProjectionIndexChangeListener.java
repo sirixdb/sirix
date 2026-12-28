@@ -3060,7 +3060,11 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
                   ? 1
                   : 0)
               : Math.min(ProjectionIndexRowGroupPage.MAX_ROWS, rows - from);
-          ProjectionIndexRowGroupPage page = new ProjectionIndexRowGroupPage(persistedKinds);
+          if (tailFirstRows != null) {
+            from = priorRows;
+          }
+          ProjectionIndexRowGroupPage page = ProjectionIndexRowGroupPage.forRewrite(persistedKinds, edit.orderLabels,
+              from, Math.min(targetGroupSize, rows - from));
           page.setGlobalDictionaries(globalDictionaries);
           ProjectionIndexRowGroupPage.RowCopier carry = null;
           if (carriedKeys != null) {
@@ -3068,9 +3072,6 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
             Objects.requireNonNull(carriedRows).clear();
           }
           int appendedRows = 0;
-          if (tailFirstRows != null) {
-            from = priorRows;
-          }
           while (from < rows && appendedRows < targetGroupSize) {
             final long key = edit.recordKeys.getLong(from);
             final byte[] orderLabel = edit.orderLabels.get(from);

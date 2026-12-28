@@ -1404,6 +1404,10 @@ record. FMT-404 applies: this requirement changes which labels are chosen and no
    The KEYS writer MUST measure each adjacent pair's shared prefix once and reuse the result
    in bounded scratch for mode selection, costing and emission. It MUST preserve the encoded
    bytes, including the choice on equal sizes, even across nested or concurrent encodes.
+   When rewriting a leaf with known labels, maintenance MUST reserve the label lane once for
+   the rows that fit, including the temporary four-byte ordinal of the last row. It MUST NOT
+   grow the buffer while copying those rows or reserve bytes for a following leaf. The same
+   row and byte limits apply to splitting, regardless of the reserved capacity.
 7. **Shortening in place.** When only labels change on ordinary sealed leaves, the writer MUST
    keep every key and exception bit at its existing ordinal. It MUST check exact membership, fence
    mirrors, label capacity and strict order within and between affected leaves and their neighbours
