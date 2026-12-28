@@ -31,8 +31,9 @@ Binna's reference has *compound nodes* + *single-entry leaves*. Sirix has:
   ≤ 31 BiNodes; SingleMask or MultiMask discriminative-bit layout; per-child
   partial keys; `mostSignificantBitIndex`; `height`).
 - **`HOTLeafPage`** = a *multi-value bucket* of ≤ `C = 512` sorted entries. This is
-  **not** in Binna's model. A leaf page stores a *complete `R(S)`-subtree* flat
-  (`HOT_FORMAL_FOUNDATION.md` §3.2).
+  **not** in Binna's model. The original assumption that every bucket is a complete
+  `R(S)`-subtree was superseded; current leaf-split admission rules are owned by
+  [HOT specification §4.5.3](HOT_INDEX_SPECIFICATION.md#453-integrate-propagating-a-binode).
 
 Consequence: there are **two** overflow events, both feeding the *same*
 `integrateBiNodeIntoTree`:
@@ -212,7 +213,7 @@ path (safe, isolated). Steps 3–5 touch `doIndex`.
 | per-node height unreliable | `BiNode.height = splitNode.height + 1` exactly; never default to 0 |
 | missing trie-condition check | assert `index(parent.MSB) < index(biNode.discBit)` at every integration |
 | missing pull-up ⇒ in-place mask repair | implement the pull-up; never `mask |= bit` |
-| leaf page is not an `R(S)`-subtree | the merge-vs-branch decision keeps every bucket a complete `R(S)`-subtree |
+| leaf page is not an `R(S)`-subtree | see the current leaf-split admission rules linked in §1.1 |
 
 ---
 

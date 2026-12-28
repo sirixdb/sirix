@@ -892,23 +892,6 @@ full-size slot memory or grows a smaller one at the entry instead of a few state
 
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
-method = "updateValue"
-descriptor = "(I[B)Z"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
-indexes = [5]
-description = "negated conditional"
-kind = "equivalent"
-checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
-justification = """Refusing to mutate a packed or decoder-only image happens at two points: this entry guard and the
-slow path of ensureMutableSlotMemory, which every slot write reaches first. Negating one operand of one
-check leaves the other refusal in place: an immutable image is still refused (IllegalStateException, or
-AssertionError under -ea) before its slots, prefix or entries change, and before a split moves an entry;
-HOTLeafPageImmutableImageTest exercises every public mutation of both image kinds and checks the content is
-unchanged. On a writable leaf the mutant only adds a call to the slow path, which returns at once for a
-full-size slot memory or grows a smaller one at the entry instead of a few statements later. Maintainer decision (key pit-cost-boundaries-4, 2026-11-27)."""
-
-[[mutant]]
-class = "io.sirix.index.hot.page.HOTLeafPage"
 method = "splitTo"
 descriptor = "(Lio/sirix/index/hot/page/HOTLeafPage;)[B"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
@@ -1856,6 +1839,64 @@ the byte loop below it compares these eight bytes instead. Both loops compare th
 and value for equality, so the result is the same for every value and every length, and no other length is
 affected. Nothing is allocated. The boundary input costs at most eight byte comparisons in place of one word
 comparison, a constant which does not grow with the value."""
+
+# FMT-309, large values in a HOT index: four mutants which change no result, error, page or cost.
+[[mutant]]
+class = "io.sirix.index.hot.AbstractHOTIndexWriter"
+method = "leafSplitKeepsTrieCondition"
+descriptor = "(Lio/sirix/index/hot/AbstractHOTIndexWriter$LeafNavigationResult;I)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [42]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4d7c8b6b5d29a8922dc5592c40fdd333ef80ee0c"
+justification = """The two differ only if the split bit of the leaf is the most significant bit of the node
+asked. Both keys which part at that bit, one of them possibly the new one, route to that node's child on the
+way. A child whose partial key has a one there gets only keys with a one. One with a zero gets only keys with a
+zero: the first child on the one-side has zeros in all other columns (FMT-309, a one-bit names a branch), so it
+matches every key with a one at the bit, and it comes after every child of the zero-side. The two values are
+never equal."""
+
+[[mutant]]
+class = "io.sirix.index.hot.AbstractHOTIndexWriter"
+method = "keyKeepsSpineOrder"
+descriptor = "(Lio/sirix/index/hot/AbstractHOTIndexWriter$LeafNavigationResult;I[B)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [54]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4d7c8b6b5d29a8922dc5592c40fdd333ef80ee0c"
+justification = """Asked for a branch insert only, and that needs a bit at which K parts from the keys of its
+leaf: K is not in the index. So K never equals the smallest key of the subtree and the comparison is never 0, the
+one value for which the two differ. With 0 the answer would be true both times, as the neighbour in front is
+in order with the keys the subtree has."""
+
+[[mutant]]
+class = "io.sirix.index.hot.AbstractHOTIndexWriter"
+method = "keyKeepsSpineOrder"
+descriptor = "(Lio/sirix/index/hot/AbstractHOTIndexWriter$LeafNavigationResult;I[B)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [78]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4d7c8b6b5d29a8922dc5592c40fdd333ef80ee0c"
+justification = """Asked for a branch insert only, and that needs a bit at which K parts from the keys of its
+leaf: K is not in the index. So K never equals the greatest key of the subtree and the comparison is never 0, the
+one value for which the two differ. With 0 the answer would be true both times, as the neighbour behind is
+in order with the keys the subtree has."""
+
+[[mutant]]
+class = "io.sirix.index.hot.AbstractHOTIndexWriter"
+method = "branchSplitFullNode"
+descriptor = "(Lio/sirix/index/hot/AbstractHOTIndexWriter$LeafNavigationResult;Lio/sirix/index/hot/HOTIncrementalInsert$InsertInfo;Lio/sirix/index/hot/page/HOTIndirectPage;III[B[B)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanFalseReturnValsMutator"
+indexes = [182]
+description = "replaced boolean return with false for io/sirix/index/hot/AbstractHOTIndexWriter::branchSplitFullNode"
+kind = "equivalent"
+checked_at = "4d7c8b6b5d29a8922dc5592c40fdd333ef80ee0c"
+justification = """The source line is `return false`. It stands in a try block with resources, so the compiler
+keeps the constant in a local while it closes them, and PIT sees a variable. The mutant returns the same false
+after the same calls."""
 
 [[mutant]]
 class = "io.sirix.index.projection.ProjectionIndexChangeListener"

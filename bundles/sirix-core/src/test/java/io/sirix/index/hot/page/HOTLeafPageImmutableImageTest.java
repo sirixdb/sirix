@@ -89,7 +89,10 @@ final class HOTLeafPageImmutableImageTest {
   private static void assertEveryMutationRefused(final HOTLeafPage image, final String kind) throws Exception {
     assertRefusedAndUnchanged(image, () -> image.put(new byte[] {21, 22, 23, 99}, value(99)), kind + " put");
     assertRefusedAndUnchanged(image, () -> image.put(new byte[] {9}, value(98)), kind + " put shortening the prefix");
+    // The first value has two bytes: a longer one is appended, the others would be written over it.
     assertRefusedAndUnchanged(image, () -> image.updateValue(0, new byte[] {1, 2, 3}), kind + " updateValue");
+    assertRefusedAndUnchanged(image, () -> image.updateValue(0, new byte[] {1, 2}), kind + " updateValue, same length");
+    assertRefusedAndUnchanged(image, () -> image.updateValue(0, new byte[] {1}), kind + " updateValue, shorter");
     assertRefusedAndUnchanged(image, image::recomputePrefixForCombine, kind + " recomputePrefix");
     try (HOTLeafPage target = new HOTLeafPage(10, 1, IndexType.NAME)) {
       assertRefusedAndUnchanged(image, () -> image.splitTo(target), kind + " splitTo from it");

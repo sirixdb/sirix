@@ -6,6 +6,12 @@
   are in document order in every revision, and its maintenance does not fail however many commits
   insert or move records, however many each of them holds and wherever they are placed. States the
   label length, amortized relabelling budget and scratch space reuse. The stored form is unchanged.
+- Add [FMT-309](FMT-disk-format.md#fmt-309--a-hot-index-takes-every-value-a-leaf-page-can-hold).
+  A HOT index takes every value of at most 65,532 bytes, under a new key and in place of a smaller
+  or larger one, whatever else it holds, and stays valid. The requirement states four rules which
+  leaves with many keys need and the published trie does not: where the split of a leaf may go, which
+  children a new branch may stand beside, that a one-bit of a partial key names a branch, and that a
+  half of several pages counts in the heights above. No stored byte changes its form.
 - Add [TXN-313](TXN-transactions-durability.md#txn-313--a-commit-stores-no-hot-page-that-did-not-change).
   A commit stores no leaf page and no indirect page of a HOT index that the transaction did not
   change; the new revision keeps the reference, with its key and its fragment chain. The
