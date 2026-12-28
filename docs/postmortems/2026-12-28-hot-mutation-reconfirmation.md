@@ -22,3 +22,17 @@
   compiling CLI and REST classes needed for static disposition checks.
   No new mutation status or runtime regression test is claimed for these unchanged lines.
 - Lesson: [re-confirm method-level mutation reviews after arithmetic edits](../lessons.d/hot-mutation-reconfirmation.md).
+
+## Follow-up: lesson fragment rejected by CI
+
+- Symptom: the Changelog fragments check rejected `hot-mutation-reconfirmation.md`.
+- Root cause: the lesson was written as standalone Markdown without the required front matter;
+  both validation and collection require a destination kind even for prose notes.
+- Why verification missed it: the mutation disposition checker validates review records, not
+  lesson fragments; the fragment check was omitted from the local verification.
+- Regression verification: `python3 .github/scripts/changelog_fragments.py check --base-sha
+  04dfa0b9b4c6c41f4fdf40a08f515381c5aeba3f` reproduced exit 2 with the missing-delimiter
+  diagnostic before the fix. Adding `kind: note` front matter makes the same check pass.
+  The existing `ParseFragment.test_missing_front_matter_is_rejected` test covers rejection.
+- Lesson: validate each changed artifact with its own consumer, including lesson fragment
+  validation ([permanent lesson destination](../LESSONS.md)).
