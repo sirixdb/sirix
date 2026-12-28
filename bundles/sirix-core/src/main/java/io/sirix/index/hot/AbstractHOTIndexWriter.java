@@ -3274,19 +3274,19 @@ public abstract class AbstractHOTIndexWriter<K> {
     innermostRoute = subNav;
     try {
       subNav.begin(subtreeRef, subNav.pathNodes, subNav.pathRefs, subNav.pathChildIndices);
-      if (!walkToLeaf(subNav, keySlice, keySlice.length, true, false)) {
-        return false; // defensive: the descent failed or ended at no leaf
-      }
-      if (outer != null) {
-        // K is absent from the subtree, so the pages above it are about to get a changed child.
-        logRoute(outer, outerDepth);
-      }
+      final boolean atLeaf = walkToLeaf(subNav, keySlice, keySlice.length, true, false);
+      if (atLeaf) {
+        if (outer != null) {
+          // K is absent from the subtree, so the pages above it are about to get a changed child.
+          logRoute(outer, outerDepth);
+        }
 
-      dispatchInsert(subNav, keyBuf, keyLen, valueBuf, valueLen, false);
-      if (outer != null && structuralValidationScope != null) {
-        refreshOuterHeight(outer, outerDepth, subtreeRef, originalHeight);
+        dispatchInsert(subNav, keyBuf, keyLen, valueBuf, valueLen, false);
+        if (outer != null && structuralValidationScope != null) {
+          refreshOuterHeight(outer, outerDepth, subtreeRef, originalHeight);
+        }
       }
-      return true;
+      return atLeaf; // defensive: false if the descent failed or ended at no leaf
     } finally {
       innermostRoute = enclosing;
     }
@@ -4477,12 +4477,10 @@ public abstract class AbstractHOTIndexWriter<K> {
     if (first > 0) {
       return extremeKeepsSpineOrder(navResult, placementDepth - 1, 0, keySlice, keySlice.length);
     }
-    final int last = compareSubtreeExtreme(placement, 1, keySlice, keySlice.length);
-    if (last == NO_EXTREME) {
-      return false;
-    }
-    // Inside the subtree's range K changes no extreme on the spine.
-    return last >= 0 || extremeKeepsSpineOrder(navResult, placementDepth - 1, 1, keySlice, keySlice.length);
+    // Inside the subtree's range K changes no extreme on the spine. NO_EXTREME is negative: with an
+    // unknown last key the neighbour behind decides.
+    return compareSubtreeExtreme(placement, 1, keySlice, keySlice.length) >= 0
+        || extremeKeepsSpineOrder(navResult, placementDepth - 1, 1, keySlice, keySlice.length);
   }
 
   /**
@@ -5508,16 +5506,12 @@ public abstract class AbstractHOTIndexWriter<K> {
    * </p>
    */
   private static boolean leafSplitKeepsTrieCondition(final LeafNavigationResult route, final int beta) {
-    final int depth = route.pathDepth();
-    if (depth == 0) {
-      return true;
+    int above = route.pathDepth() - 1;
+    if (above >= 0 && route.pathNodes()[above].getHeight() == 1
+        && route.pathNodes()[above].getNumChildren() < HOTIndirectPage.MAX_NODE_ENTRIES) {
+      above--; // the parent takes the bit in, at any place among its own
     }
-    final HOTIndirectPage parent = route.pathNodes()[depth - 1];
-    if (parent.getMostSignificantBitIndex() < beta) {
-      return true;
-    }
-    return parent.getHeight() == 1 && parent.getNumChildren() < HOTIndirectPage.MAX_NODE_ENTRIES
-        && (depth == 1 || route.pathNodes()[depth - 2].getMostSignificantBitIndex() < beta);
+    return above < 0 || route.pathNodes()[above].getMostSignificantBitIndex() < beta;
   }
 
   /**
@@ -5703,16 +5697,10 @@ public abstract class AbstractHOTIndexWriter<K> {
         }
         final HOTLeafPage comboLeaf = new HOTLeafPage(pageKeyAllocator.getAsLong(), revision, indexType);
         putFreshSingleEntryOrThrow(comboLeaf, keySlice, valueSlice);
-        final HOTIndirectPage newNode;
-        try {
-          newNode = HOTIncrementalInsert.addChildAtCombination(node, comboPartial, swizzle(comboLeaf), node.getHeight(),
-              revision, indexType, pageKeyAllocator);
-        } catch (final RuntimeException | Error constructionFailure) {
-          closeSpeculativeLeaf(comboLeaf, constructionFailure);
-          throw constructionFailure;
-        }
         boolean published = false;
         try {
+          final HOTIndirectPage newNode = HOTIncrementalInsert.addChildAtCombination(node, comboPartial,
+              swizzle(comboLeaf), node.getHeight(), revision, indexType, pageKeyAllocator);
           final StrandVerdict strandVerdict = branchAddStrandsExisting(node, newNode, keySlice);
           if (strandVerdict != StrandVerdict.NONE) {
             comboLeaf.close();
@@ -5842,12 +5830,8 @@ public abstract class AbstractHOTIndexWriter<K> {
           // affected slot if I8-safe (the routing tautology holds at depth+1 just as at d*),
           // otherwise try the bounded incremental frontier primitives below.
           if (keyKeepsSpineOrder(navResult, insertDepth + 2, keySlice)) {
-            if (beta <= child.getMostSignificantBitIndex() && (navResult.pathDepth() != insertDepth + 2
-                || !leafTakesKeyInPlace(navResult.leaf(), keySlice, valueSlice))) {
-              // A local structural root at beta would repeat the containing child's MSB (I11).
-              // Commit can fold valid excess levels; this collision needs the existing outer
-              // frontier before publication. A certain in-place leaf write creates no such root.
-              return false;
+            if (!subInsertKeepsTrieCondition(child, childEntryIndex, keySlice, valueSlice)) {
+              return false; // the entry's new root bit has no place below the child: complete frontier
             }
             lastDispatchHandler = "h:d1-subinsert";
             DIRECTION_ONE_SUBINSERT.incrementAndGet();
@@ -5871,16 +5855,10 @@ public abstract class AbstractHOTIndexWriter<K> {
         }
         final HOTLeafPage comboLeaf = new HOTLeafPage(pageKeyAllocator.getAsLong(), revision, indexType);
         putFreshSingleEntryOrThrow(comboLeaf, keySlice, valueSlice);
-        final HOTIndirectPage newChild;
-        try {
-          newChild = HOTIncrementalInsert.addChildAtCombination(child, comboPartial, swizzle(comboLeaf),
-              child.getHeight(), revision, indexType, pageKeyAllocator);
-        } catch (final RuntimeException | Error constructionFailure) {
-          closeSpeculativeLeaf(comboLeaf, constructionFailure);
-          throw constructionFailure;
-        }
         boolean published = false;
         try {
+          final HOTIndirectPage newChild = HOTIncrementalInsert.addChildAtCombination(child, comboPartial,
+              swizzle(comboLeaf), child.getHeight(), revision, indexType, pageKeyAllocator);
           final StrandVerdict strandVerdict = branchAddStrandsExisting(child, newChild, keySlice);
           if (strandVerdict != StrandVerdict.NONE) {
             comboLeaf.close();

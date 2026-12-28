@@ -1553,7 +1553,9 @@ accepts it, and the question comes up only when it overflows. `leafSplitKeepsTri
 (`hot/AbstractHOTIndexWriter.java`) answers it before anything is published, for the merge path and
 the strand discharge:
 
-- β less significant than the parent's MSB: allowed. This is the case of the published algorithm.
+- β less significant than the parent's MSB: allowed. This is the case of the published algorithm. The
+  bit then follows the MSB of the node above too, so for a parent that takes β in, that node alone is
+  asked.
 - β more significant, and the parent has only leaves, has room, and is the root or stands below a node
   whose MSB is more significant than β: allowed. The parent takes β in as its new MSB (`addEntry`), if
   the halves keep the order of the children (`canIntegrateBiNodeCleanly`)
@@ -1820,8 +1822,9 @@ the first level whose slot has a neighbour on the side the extreme moves.
 works on a route which starts at the child, so it cannot see that a leaf it splits has keys on both
 sides of a bit at or above the node's MSB. `subInsertKeepsTrieCondition` asks before it starts, from
 the MSDB of `K` with the child's extremes, and a decline goes to the complete frontier. It is asked in
-case 1 and for a split half in case 2; case 1 did not ask before FMT-309. Case 5 asks about β alone. It
-needs no more: β ∈ D(child) with an insert depth above the child means that β is the child's own MSB.
+cases 1 and 5 and for a split half in case 2; case 1 did not ask before FMT-309. In case 5 only a leaf
+that takes `K` in place passes: β ∈ D(child) with an insert depth above the child means that β is the
+child's own MSB, and `K` parts from the entry there.
 
 **A split-half sub-insert, in detail.** Case 2's C2 arm
 measures the split halves before the sub-insert and re-splits the original node afterwards, so the

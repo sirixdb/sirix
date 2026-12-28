@@ -1892,39 +1892,26 @@ public final class HOTIncrementalInsert {
           + ") — a sibling sorts between the two halves of the split child");
     }
 
-    // No partial lies between the slot's and straddlePartial, which is the larger of the two.
-    final int insertedPartial = upperHalfPartial(oldPartial, columnBit);
+    // No partial lies between the slot's and straddlePartial, which is the larger of the two, so the
+    // upper half comes right behind the slot (I7).
+    final int upperSlot = affectedChildIndex + 1;
+    final int[] newPartials = new int[n + 1];
+    System.arraycopy(oldPartials, 0, newPartials, 0, upperSlot);
+    newPartials[upperSlot] = upperHalfPartial(oldPartial, columnBit);
+    System.arraycopy(oldPartials, upperSlot, newPartials, upperSlot + 1, n - upperSlot);
 
-    final int newN = n + 1;
-    final int[] newPartials = new int[newN];
-    final PageReference[] newChildren = new PageReference[newN];
-
-    // Build new arrays: every old slot's partial stays (except affectedChildIndex's child, which
-    // is replaced with canonicalHalf), and (insertedPartial, straddleHalf) inserts at its I7
-    // position. Walk both source and destination in lock-step.
-    int srcIdx = 0;
-    int dstIdx = 0;
-    boolean straddleInserted = false;
+    final PageReference[] newChildren = new PageReference[n + 1];
+    for (int i = 0; i < affectedChildIndex; i++) {
+      newChildren[i] = node.getChildReference(i);
+    }
+    newChildren[affectedChildIndex] = canonicalHalf;
+    newChildren[upperSlot] = straddleHalf;
+    for (int i = upperSlot; i < n; i++) {
+      newChildren[i + 1] = node.getChildReference(i);
+    }
     int maxChildHeight = 0;
-    while (dstIdx < newN) {
-      final int srcPartial = srcIdx < n
-          ? oldPartials[srcIdx]
-          : Integer.MAX_VALUE;
-      if (!straddleInserted && insertedPartial < srcPartial) {
-        newPartials[dstIdx] = insertedPartial;
-        newChildren[dstIdx] = straddleHalf;
-        straddleInserted = true;
-      } else {
-        newPartials[dstIdx] = oldPartials[srcIdx];
-        newChildren[dstIdx] = (srcIdx == affectedChildIndex)
-            ? canonicalHalf
-            : node.getChildReference(srcIdx);
-        srcIdx++;
-      }
-      final int h = heightOf(newChildren[dstIdx].getPage());
-      if (h > maxChildHeight)
-        maxChildHeight = h;
-      dstIdx++;
+    for (final PageReference child : newChildren) {
+      maxChildHeight = Math.max(maxChildHeight, heightOf(child.getPage()));
     }
 
     return HOTBulkBuilder.assembleIndirect(discBits, newPartials, newChildren, maxChildHeight + 1, revision, indexType,
