@@ -49,7 +49,7 @@ dependencies {
     testImplementation testLibraries.jsonassert
     testImplementation 'org.yaml:snakeyaml:2.7'
     // OpenApiResponses validates REST responses against openapi.yaml.
-    testImplementation 'com.networknt:json-schema-validator:3.0.8'
+    testImplementation 'com.networknt:json-schema-validator:3.0.9'
     testImplementation testLibraries.mockitoCore
     // XmlLimitedReadProperty is a jqwik property.
     testImplementation testLibraries.jqwik
