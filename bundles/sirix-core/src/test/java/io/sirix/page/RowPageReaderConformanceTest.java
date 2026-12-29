@@ -560,4 +560,43 @@ final class RowPageReaderConformanceTest {
     assertTrue(refusal(page, shapes.table()).contains("slot 20 "));
     page.close();
   }
+
+  /**
+   * Values that lead far stand behind the list of their two-byte keys. Here the first value begins with the bytes of its
+   * own key, whatever numbers the links have: a reader that has read the last entry must not take the value for a key.
+   */
+  @Test
+  void aListedValueThatLooksLikeItsKeyIsNotTakenForOne() {
+    for (int link = 0; link < 64; link++) {
+      final long far = (80L << 16) + link;
+      final List<RowRecordFixture> records = new ArrayList<>();
+      for (int slot = 0; slot < 3; slot++) {
+        records.add(new RowRecordFixture(slot, 25, new long[] {-1, -1, -1, slot + far, slot + 2 * far}, 2, 9, 0, 1, -1,
+            1, null));
+      }
+      final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+      final byte[] image = image(0, records, shapes);
+      final KeyValueLeafPage page = RowPageReaderPropertyTest.open(image, shapes.table());
+      final RowRecord reader = new RowRecord();
+      reader.moveTo(page.rows(), 2);
+      assertEquals(9, reader.descendantCount()); // the last entry: a container lists its links first and then its counts
+      reader.moveTo(page.rows(), 0);
+      assertEquals(far, reader.firstChildKey(), "with a value that ends with " + link);
+      page.close();
+    }
+  }
+
+  @Test
+  void aPageKnowsTheNodeKeysOfItsSlots() {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] image = image(2, List.of(new RowRecordFixture(5, 25, new long[] {-1, -1, -1, -1, -1}, 0, 0, 0, 1, -1,
+        1, null)), shapes);
+    final KeyValueLeafPage page = RowPageReaderPropertyTest.open(image, shapes.table());
+    final RowPage rows = page.rows();
+    assertTrue(rows.isPageOf(2 * 1_024L) && rows.isPageOf(2 * 1_024L + 5) && rows.isPageOf(3 * 1_024L - 1));
+    for (final long other : new long[] {-1, 0, 5, 2 * 1_024L - 1, 3 * 1_024L, 1L << 40}) {
+      assertFalse(rows.isPageOf(other), "node " + other);
+    }
+    page.close();
+  }
 }

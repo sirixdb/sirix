@@ -2976,15 +2976,17 @@ class = "io.sirix.page.row.RowPageDirectory"
 method = "checkLinks"
 descriptor = "()V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [89]
+indexes = [95]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "8de3c1de12fef0fc65c800f9d8fb11a2cf77dfaf"
+checked_at = "a3ac11f3ab7fd81b363da7d77913dfdf78dc7d00"
 justification = """The condition is next < outliers and the row of outlier next is this row. With <= the entry behind the
 list is looked at once, when all outliers are used up. The page is refused either way with the same
-message: if the two bytes there are another row, by this condition; if they are this row, next becomes
-outliers + 1, no later comparison and no later step brings it back, and the check behind the loop refuses
-it. The two bytes lie in the image or in the slack of eight bytes that every body has behind it."""
+exception for a damaged page. If the two bytes there are another row, this condition refuses it. If they
+are this row, the bytes behind the values are taken for a link: they are refused as no node key, or next
+becomes outliers + 1, no later comparison and no later step brings it back, and the check behind the loop
+refuses the page. Only the wording may differ. The bytes lie in the image or in the slack of eight bytes
+that every body has behind it."""
 
 [[mutant]]
 class = "io.sirix.page.row.RowRecords"
@@ -3212,12 +3214,12 @@ before."""
 [[mutant]]
 class = "io.sirix.page.row.RowPage"
 method = "findText"
-descriptor = "(J)J"
+descriptor = "(JJI)J"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [61]
+indexes = [55]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "b78b9db7aa0350c018e08f639aafc6c654a38000"
+checked_at = "a3ac11f3ab7fd81b363da7d77913dfdf78dc7d00"
 justification = """The sign of the word says whether the texts have a dictionary. The two conditions differ only for a word
 of 0, and the word holds the place of the texts in the page, counted from its start, where the header
 lies. The place is therefore above 0 for every column of texts, and so is the word. The same instructions
@@ -3228,10 +3230,10 @@ class = "io.sirix.page.row.RowRecord"
 method = "firstChildKey"
 descriptor = "()J"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [11]
+indexes = [12]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "b78b9db7aa0350c018e08f639aafc6c654a38000"
+checked_at = "a3ac11f3ab7fd81b363da7d77913dfdf78dc7d00"
 justification = """The two differ only for a shape that stores IN_LANE for this link. ShapeReader accepts IN_LANE for the
 parent and the siblings of the first record of a row and for no other link, and refuses the table
 otherwise, so no shape of an open table has the value here. The same instructions run in both programs."""
@@ -3241,10 +3243,10 @@ class = "io.sirix.page.row.RowRecord"
 method = "lastChildKey"
 descriptor = "()J"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [11]
+indexes = [12]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "b78b9db7aa0350c018e08f639aafc6c654a38000"
+checked_at = "a3ac11f3ab7fd81b363da7d77913dfdf78dc7d00"
 justification = """The two differ only for a shape that stores IN_LANE for this link. ShapeReader accepts IN_LANE for the
 parent and the siblings of the first record of a row and for no other link, and refuses the table
 otherwise, so no shape of an open table has the value here. The same instructions run in both programs."""

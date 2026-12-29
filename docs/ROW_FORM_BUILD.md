@@ -579,24 +579,36 @@ frozen**: the writer takes its place, and the histories then run with the writer
 
 ## Mutation testing
 
-PIT over the classes of the row form made about 2,425 mutants. All but 18 are found by a test.
-17 of these change nothing that can be observed; each has an entry with its reason in
-[`.github/mutation-dispositions.toml`](../.github/mutation-dispositions.toml). The entries were checked against
-a local report, and only the lane of a pull request can confirm them.
+PIT over the classes of the row form that only write made about 2,425 mutants; all but 18 are found by a test. This was counted before the
+reader changed and those classes did not, except for `RowLaneEncoder`, which got one line that counts.
 
-The reader adds `RowPage`, `RowPageOpener`, `RowRecord` and `RowLeaf` (764 mutants, 758 found) and, in the classes that were there
-before, its own methods: engine, cursor, page class and node views (99 mutants, 98 found with the allocation test in its
-lane and a chain of three fragments; the one without coverage is the merge of node histories, which is older than the reader and has
-its own tests). `RowRecords` was measured again (295, 292 found). Four of the reader's survivors have an entry.
+For the present reader:
 
-Four are open, because their answers are the same but not their work, and that is not equivalent. No test counts it,
-and the lane will ask for a decision:
+| Classes | Mutants | Found by a test | What is left |
+|---|---:|---:|---|
+| `RowPage`, `RowPageOpener`, `RowRecord` | 794 | being repeated | |
+| `RowPageDirectory`, `RowLaneEncoder`, `RowPageDecoder`, `ShapeEntry` | 810 | being repeated | |
+| Node views and their factory, the methods for rows | 54 | 54 | |
+| Record path of the engine, on the lines of this change | 43 | 41, and 1 by a test written after the run | a condition inside a debug message |
+| Cursor, on the lines of this change | 70 | 68, and 2 by tests of this change | |
 
-- `RowRecord.moveTo`, two bounds: `<=` for `<` enters a row again when the record is the first or the last of the row at
-  which the reader stands.
-- `RowRecord.key`: `>` for `>=` calls the check of a key for the document root, which passes.
-- `RowLaneEncoder.choose`: `<=` for `<` compares one more width of a lane before it stops, or a few in a page with less
-  than eight rows. The bytes are the same.
+The runs of the first two lines are repeated, because one test of `RowLeafConformanceTest` failed by chance and claimed mutants that no test had found
+([write-up](postmortems/test-read-behind-the-record.md)). The numbers of the first reader for these classes had the same fault. The other lines did not use
+that test.
+
+The ten mutants that tests found only after the run were put into the source by hand, one after the other, and a test failed for each. One
+of them is found by an allocation test that cannot run in PIT.
+
+One of the ten was more than work. A reader that has read the last listed value looks behind it first; a bound that is off by one would read the
+first value as a key and could give a wrong link. The code was right, but no test held it. `aListedValueThatLooksLikeItsKeyIsNotTakenForOne` does now.
+
+Four mutants of the first reader were open, because their answers are the same but not their work. That work is counted now, by
+`RowRecordWorkBudgetTest` for a record and `RowLaneWorkBudgetTest` for the widths of a lane, and the runs find all four. The way of a
+record from the page to its row is counted by `RowReadWorkBudgetTest`, with a control for its budgets of zero.
+
+Mutants that change nothing that can be observed have an entry with the reason in
+[`.github/mutation-dispositions.toml`](../.github/mutation-dispositions.toml). The entries were checked against local reports, and only the
+lane of a pull request can confirm them.
 
 ## What the next session must know
 

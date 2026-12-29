@@ -112,7 +112,8 @@ final class RowRecordWorkBudgetTest {
   void theRevisionsOfAPageThatHasOnePairAreReadOnce() {
     final RowPage rows = open(RowPageReaderConformanceTest.objects(5, 3));
     reader.moveTo(rows, 0);
-    assertTrue(pageLongs(reader::previousRevision) > 0);
+    // Two for the places of the shape, and the base and the form of both lanes.
+    assertEquals(2 + 4, pageLongs(reader::previousRevision));
     for (int slot = 0; slot < 20; slot++) {
       reader.moveTo(rows, slot);
       assertEquals(0, pageLongs(() -> assertEquals(-1, reader.previousRevision())));
@@ -131,7 +132,10 @@ final class RowRecordWorkBudgetTest {
     for (int row = 0; row < 5; row++) {
       final int last = 1 + row;
       reader.moveTo(rows, 4 * row);
-      assertTrue(pageLongs(() -> assertEquals(last, reader.lastModifiedRevision())) > 0);
+      // As above, but for the places after the first row, and two for the code of each lane and what it stands for.
+      assertEquals((row == 0
+          ? 2
+          : 0) + 4 + 2 * 2, pageLongs(() -> assertEquals(last, reader.lastModifiedRevision())));
       for (int slot = 0; slot < 4; slot++) {
         reader.moveTo(rows, 4 * row + slot);
         assertEquals(0, pageLongs(() -> assertEquals(last, reader.lastModifiedRevision())));
@@ -155,6 +159,7 @@ final class RowRecordWorkBudgetTest {
     reader.moveTo(rows, 0);
     reader.firstChildKey();
     final long direct = pageLongs(() -> assertEquals(FAR, reader.lastChildKey()));
+    assertEquals(3, direct, "where the list is, the key in it, and the value");
     assertEquals(direct, pageLongs(() -> assertEquals(2_000, reader.childCount())));
     assertEquals(direct, pageLongs(() -> assertEquals(9_000, reader.descendantCount())));
     for (int slot = 1; slot < count; slot++) {
@@ -184,9 +189,20 @@ final class RowRecordWorkBudgetTest {
     reader.firstChildKey();
     final long direct = pageLongs(reader::lastChildKey);
     reader.moveTo(rows, count - 1);
-    assertEquals(FAR + 3L * (count - 1), reader.firstChildKey()); // somewhere in the list, by a search
+    // Somewhere in the list, by a search that halves the 799 entries behind the first one: nine or ten steps.
+    assertEquals(direct + 1 + 9, pageLongs(() -> assertEquals(FAR + 3L * (count - 1), reader.firstChildKey())));
     reader.moveTo(rows, 0);
     assertEquals(direct + 1, pageLongs(() -> assertEquals(FAR, reader.firstChildKey())));
     assertEquals(direct, pageLongs(() -> assertEquals(FAR, reader.lastChildKey())));
+  }
+
+  @Test
+  void aLinkInsideTheRowIsOneLongOfItsShape() throws Exception {
+    final RowPage rows = open(RowPageReaderConformanceTest.objects(5, 3));
+    reader.moveTo(rows, 1);
+    WorkCapture.of(EngineWorkCounters.ROW_READS)
+               .run(() -> assertEquals(2, reader.rightSiblingKey()))
+               .assertExactly(EngineWorkCounters.ROW_SHAPE_LONGS, 1, "the right sibling")
+               .assertExactly(EngineWorkCounters.ROW_PAGE_LONGS, 0, "the right sibling");
   }
 }
