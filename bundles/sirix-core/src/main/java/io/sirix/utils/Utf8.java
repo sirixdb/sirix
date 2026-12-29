@@ -206,12 +206,13 @@ public final class Utf8 {
   private static int questionMarks(final byte[] encoded) {
     final int length = encoded.length;
     int count = 0;
-    final int end = length & -Long.BYTES;
+    final int words = length >>> 3;
     int at = 0;
-    for (; at < end; at += Long.BYTES) {
-      final long word = (long) WORDS.get(encoded, at) ^ QUESTION_MARKS;
+    for (int word = 0; word < words; word++) {
+      final long bytes = (long) WORDS.get(encoded, at) ^ QUESTION_MARKS;
       // The high bit of a byte is set exactly where the byte is zero, with no carry between bytes.
-      count += Long.bitCount(~((word & LOW_BITS) + LOW_BITS | word | LOW_BITS));
+      count += Long.bitCount(~((bytes & LOW_BITS) + LOW_BITS | bytes | LOW_BITS));
+      at += Long.BYTES;
     }
     for (; at < length; at++) {
       if (encoded[at] == '?') {
