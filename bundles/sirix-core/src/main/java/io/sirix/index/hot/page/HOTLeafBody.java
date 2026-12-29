@@ -39,9 +39,8 @@ public final class HOTLeafBody {
   static final int VALUE_POSTINGS = 1;
   static final int VALUE_FORM_SHIFT = 4;
 
-  /** FMT-234: longest suffix in bit columns, and the words it is cut into. */
+  /** FMT-234: longest suffix in bit columns. */
   static final int MAX_BIT_KEY_LENGTH = 64;
-  private static final int MAX_WORDS = MAX_BIT_KEY_LENGTH / Long.BYTES;
 
   /** FMT-235: ordinals of one plain posting, its bytes in front of them, and the largest ordinal. */
   static final int MAX_POSTING_COUNT = 64;
