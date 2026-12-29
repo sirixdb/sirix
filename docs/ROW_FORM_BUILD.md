@@ -66,6 +66,13 @@ if (reason != null) {
   starts, a population count, the run of the row, its shape. `moveTo(rows, slot)` is the same with a slot.
 - The bits 60 to 62 of a run in an **opened** page say how many runs behind it (at most 7) are the same but for their place.
   The opener writes them; no stored byte has them.
+- **A copy of a record (`getRecord`) in a read transaction reads the page when it is asked.** It has its key and kind, and keeps the page and
+  the place of its row (`FlyweightNode.referToRow`, made by `FlyweightNodeFactory.createForRow`). It is bound (`isBound()`) until `unbind()`,
+  a change, a snapshot or its serialization takes everything out of the page. It does not hold the page. When the page was given back, each
+  question fails with `IllegalStateException` ("Page N was given back …"): **whoever keeps a copy longer than the page has to unbind it
+  first**, as with a slot. A write transaction still gets copies that have everything (`createFromRow`), because it unbinds each one anyway.
+- `RowPage` answers a single question about a record from its key and run (`…OfCopy`), or gives the places of a row once for a caller
+  that wants all of it (`entryAt`, `lanesAt`, `headAt`, …). `RowRecord.run()` gives the run.
 - `slottedRest()` has the records of a merged page that came from fragments in the slotted form.
 - A removed marker is a record of its own and says that the record is gone. A slot without a row can still have a
   record: when a page names an overflow page for such a slot, the whole record is there (FMT-260).
@@ -189,13 +196,18 @@ Reading, after the first use of a thread:
 | the same, and a text of the record | 100.8 | 100.8 | 81.6 | 56.1 | counted |
 | the same, and a time as text | 115.2 | 115.2 | 96.0 | 64.1 | counted |
 | the same, and a number as an object | 28.9 | 28.9 | 7.3 | 8.3 | counted |
-| a copy of a record (`getRecord`) on a held page, one field read | 167.0 | 143.0 | 176.3 | 152.3 | counted |
-| the same, and the copy is kept | 184.1 | 160.1 | 176.3 | 152.3 | counted |
+| a copy of a record (`getRecord`) on a held page, one field read | 167.0 | 143.0 | 176.3 | **143.0** | `RowReadAllocationBudgetTest` |
+| the same, and the copy is kept | 184.1 | 160.1 | 176.3 | **152.3** | `RowReadAllocationBudgetTest` |
+| the same, a text is read | 232.1 | 208.1 | | **184.1** | `RowReadAllocationBudgetTest` |
+| the same, a number is read | 200.3 | 176.3 | | **152.3** | `RowReadAllocationBudgetTest` |
 | cursor that goes to another page that is in the cache | 180.5 | 180.5 | 141.3 | 141.3 | counted |
-| a copy of a record on another page, one field read | 230.8 | 230.4 | | 240.2 | counted |
-| the same, and the copy is kept | 248.1 | 247.7 | | 240.2 | counted |
+| a copy of a record on another page, one field read | 230.8 | 167.6 | | **167.6** | `RowReadAllocationBudgetTest` |
+| the same, and the copy is kept | 248.1 | 184.9 | | **177.4** | `RowReadAllocationBudgetTest` |
 | open a page with 4 to 512 records, or with 1,024 | | | 784, 936 | 784, 936 | `RowReadAllocationBudgetTest` |
 | open a page of the store, with all that a transaction adds | 4,458.2 | 4,461.1 | 2,159.3 | 2,131.5 | counted |
+
+By kind, a copy of which one field is read takes 128 bytes (boolean, null) to 176 (object) on a held page and 24 more on another one. The test holds each
+copy of a row to the bytes of the same copy of a slot, and to 231 bytes, the average of today.
 
 *Counted* is exact: the program below with the interpreter, which removes no allocation. The averages are over the kinds of records of
 the store. The 3 bytes in the last line belong to a transaction and not to a page.
@@ -280,27 +292,30 @@ What replaced them:
   first of the list, and searches only after that. This matters most for going up the tree in a write transaction, where each step copies a
   record: 4,906 today, 5,002 with the first reader and 4,444 now for the first of the three stores below.
 
-### The one open item
+### The copy at a random key
 
-`getRecord` gives a copy that may outlive the page, so it may not refer to the page (FMT-272, rule 8). A copy of a row therefore takes the value
-along at once. A copy from a slotted page does not: it keeps the address of the slot and reads the value when somebody asks, from
-page memory that nobody holds for it. Whoever keeps such a copy has to call `unbind()` first, which reads everything.
+This was the one read above the slotted form: with the reader of `1aa1fd87` a copy of which one field is read took 1,339 instructions with
+`SLIDING_SNAPSHOT` and 1,458 with `FULL`, against 1,041 and 1,038. It took everything along, so that it was free of the page. A copy of a slot takes its
+address and reads later. Now both read later, and the way to a page in memory is shorter for both.
 
-| Copy of a record | 64 keys of a held page: today, before, now | Random key, `SLIDING_SNAPSHOT` | Random key, `FULL` |
-|---|---:|---:|---:|
-| one field read | 589 · 1,049 · **588** | 1,041 · 1,519 · **1,339** | 1,038 · 1,559 · **1,458** |
-| kept, so free of the page | 1,072 · 1,113 · **652** | 1,530 · 1,584 · **1,403** | 1,529 · 1,624 · **1,501** |
+COPYTABLE
 
-- On a page that the cursor holds, the copy takes as many instructions as today, although it reads the whole record and the count then asks
-  for one field only.
-- **At a random key it takes about 298 to 420 more**, because the row, its shape, the places of its values and its revisions are all new to the
-  reader, and a slotted copy reads none of what they stand for. In a profile, finding the row and its shape is 114 instructions, the places
-  39, the revisions 47 and the value 98; reading the slot, which they replace, is 119 today. The same copy, once it is made free of the page, takes less than today.
-- It would take less than today only if the copy read its value and its revisions late. Then it would have to hold the page until somebody lets it
-  go, and nobody says when a copy is done; or it would read memory that may belong to another page by then, and give a wrong value without an
-  error. Leaving out what need not be done at once, such as writing a time as text, saves 8 to 20 instructions.
-- **Navigation is not concerned.** In a read-only transaction no step of an axis makes a copy. In a write transaction every step does, and
-  each axis takes less than today there all the same, as the tables below show.
+**Taking the row's own bytes along was looked at first and does not close the gap.** The bytes of a record do not lie side by side. Its value is in
+a column of the shape, its revisions and hash are in the lanes or once on the page, its name is in the shape and its links are nowhere. To copy
+these bytes one has to find them, and finding them is the work: of the 247 instructions for the revisions with `FULL`, 40 to 60 turn bits
+into a number. The rest are the places and the loads, which a copy of the bytes needs as well.
+
+So the copy keeps where it is, not what it is:
+
+- It takes the key, the kind, the page and the run of the row: 4 longs of the page and 1 of the shape. A question then reads 1 to 6 longs.
+  `RowReadWorkBudgetTest.aCopyReadsWhatItIsAskedFor` holds each number.
+- **It cannot give the value of another page.** Closing a page marks it before its memory goes back. A question looks at the mark before
+  it reads and again after it has read, and fails if it is set. A copy of a slot has no such check today.
+- The page that a reader looks for is most often in memory. Asking for that first, before anything else is prepared, saves about 290 instructions for
+  each copy, of rows and of slots.
+- **A long text** is not read before somebody asks, whatever its length, and `unbind()` reads it: the copy of a slot does the same today. A
+  text in an overflow page is read whole by `getRecord` in both forms, as before.
+- A copy that is kept on a held page takes more than it did before this change, when it read everything in one go. It is below today.
 
 ### Along whole axes
 
@@ -481,7 +496,8 @@ These were open or came up on the way:
 | The cursor has no view of a record before somebody asks for a node: links, name, path and values come from the row | A view at each move: 46 to 59 instructions more, and a call through the interface of the views |
 | An opened run says how many rows behind it are the same but for their place, so the step to the next row reads nothing | A lookup for each row: about 75 instructions, once for each object of a list |
 | One `RowRecord` for each cursor, which the views share; a view that is asked after the cursor went on finds its record again, or fails if the page was left | One for each view: no such case, but the place of the row would be read again for each kind |
-| `getRecord` gives a copy that is free of the page and has everything at once, its value too | A copy that reads later, as a slotted one does, takes less at a random key when nobody asks for the value (see the open item under [Counts](#counts)). It would read page memory that nobody holds, and could give the value of another page |
+| A copy of a record in a read transaction reads its page when it is asked, checks that the page is still there, and fails if not | *Everything at once*, as built before: a copy is free of the page from the start, and code that forgets `unbind()` works. It costs about 300 instructions more with `SLIDING_SNAPSHOT` and 420 with `FULL` at a random key, more than the slotted form. *Holding the page:* no copy ever fails, but nobody says when a copy is done, so pages would stay in memory. *Its own bytes:* nearly the price of everything at once, see [the copy at a random key](#the-copy-at-a-random-key) |
+| A write transaction still gets copies that have everything | Late copies there too: each is unbound at once, so the work is the same and is done twice in part. The axes of a write transaction would read four times as many longs of the page |
 | A merge keeps the bodies of older fragments and only cuts their rows | Building one body: one copy of all rows for each merged page, and new shapes for cut rows |
 | A merged page takes the shape table of its reader | The largest table of its fragments, as first built: no argument, but after a truncation a cached fragment can bring a table of the old history, and the newest rows would be read with wrong shapes |
 | Whoever needs slots gets them of the whole page, once | Single records on demand: less work for one record, but a second state for each slot, and each method on slots would have to know it |
@@ -545,9 +561,8 @@ page. The encoder declines such a page, as it has to, and the check of the test 
 case is now a test of its own (`aFragmentThatOnlyNamesAnOverflowPage`), and the numbers are those of the run after that.
 
 The histories clear the caches after a truncation: what a process keeps in memory about revisions that a truncation
-touched has a task of its own. They also leave out one length of text. `FULL` versioning misreads a text of 1,009 to 1,014 bytes on this base; main has the
-repair (#1682). Example: store `["x",["y",<text of 1,009 bytes>]]`, commit, reopen, remove the inner array:
-`NegativeArraySizeException`.
+touched has a task of its own. Until the merge of `143e8279e` they also left out texts of about 1,000 bytes with `FULL`, which the base misread; #1682
+repaired that, and the histories take every length now.
 
 The same with row pages in the store, which the reader reads. Each setting runs twice: once in the slotted form, and once with
 every page as rows that can be (1 and 3 revisions to restore) or with a random choice for each page and revision (2 and 8).
@@ -620,7 +635,8 @@ lane of a pull request can confirm them.
   with the writer's choice.
 - The page that a commit leaves in the cache is slotted. The next reader gets the row page only from the
   store. Whether a writer should hand over the row form is open; it would save memory.
-- Take the exception for `FULL` out of `ModelHistory` once the base has main's repair.
+- A copy of a record that outlives its page has to be unbound first, in the row form as in the slotted one. With rows a forgotten `unbind()`
+  is an error that names the page; with slots it can be a wrong value.
 - The regions of the slotted form serve today's scans. Until scans can read rows, a store in
   the row form loses them.
 - `RowPageEncoder.encodeAgain` throws when a decoded record cannot be read back from its own image. No page reaches
@@ -629,8 +645,7 @@ lane of a pull request can confirm them.
   `PartialGroupAggregationTest`, `GroupTableSpillPassPlanTest` (aggregation grant) and `JacksonJsonShredderTest.testLarge`
   (page slots). The base branch stops there in the same way. Gradle then skips the classes that are left, so look at
   which classes ran and not only at the failures. With a heap of 3 GB in a process of their own they pass.
-- Nothing here has been timed. The counts are above; the paired timing needs a quiet machine. Time a copy of a record at a
-  random key first: it is the only operation that counts above the slotted form. The writer should not become the default before that.
+- Nothing here has been timed. The counts are above; the paired timing needs a quiet machine. The writer should not become the default before that.
 - [ROW_FORM_EXPLAINED.md](ROW_FORM_EXPLAINED.md) says that the code that saves pages as rows is not built. The session that merges the writer updates
   its part about writing. Its two examples are held by tests of `RowPageConformanceTest`; change both or none.
 - A reader that wants to go through a page row by row can stand on a `RowRecord` like the cursor does. The counters of
