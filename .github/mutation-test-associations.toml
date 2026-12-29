@@ -1066,7 +1066,7 @@ tests = ["io.sirix.index.path.summary.PathSummaryRevisionContractTest"]
 
 [[association]]
 class = "io.sirix.settings.VersioningType"
-tests = ["io.sirix.access.trx.page.DifferentialPageHistoryTest", "io.sirix.settings.VersioningTypeFsstMetadataCopyTest", "io.sirix.settings.FragmentChainRulesTest"]
+tests = ["io.sirix.access.trx.page.DifferentialPageHistoryTest", "io.sirix.settings.VersioningTypeFsstMetadataCopyTest", "io.sirix.settings.FragmentChainRulesTest", "io.sirix.settings.NodeHistoryCombineThreadsTest"]
 
 [[association]]
 class = "io.sirix.index.interval.OrderedStore"
@@ -1478,3 +1478,8 @@ tests = ["io.sirix.query.function.xml.temporal.XmlTemporalFunctionsTest", "io.si
 [[association]]
 class = "io.sirix.access.ValidTimeConfig"
 tests = ["io.sirix.access.XmlValidTimePathTest"]
+
+# FMT-249: a read of the regions alone steps over the checksums of the overflow references.
+[[association]]
+class = "io.sirix.page.OverflowReferences"
+tests = ["io.sirix.page.OverflowSlotSidecarWireTest"]

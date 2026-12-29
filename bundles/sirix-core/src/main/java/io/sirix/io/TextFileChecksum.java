@@ -20,6 +20,9 @@ public final class TextFileChecksum {
 
   private static final int DIGITS = 16;
 
+  /** The length of {@code {"":0}}, the shortest object with a member. */
+  private static final int SHORTEST_OBJECT = 6;
+
   private static final Frame JSON = new Frame(",\"checksum\":\"", "\"}", "a last member 'checksum'");
 
   private static final Frame XML = new Frame("<?checksum ", "?>", "a last processing instruction 'checksum'");
@@ -33,7 +36,7 @@ public final class TextFileChecksum {
    * @return the UTF-8 bytes of the object with its checksum as last member
    */
   public static byte[] sealJson(final String object) {
-    if (object.length() < 3 || object.charAt(object.length() - 1) != '}') {
+    if (object.length() < SHORTEST_OBJECT || object.charAt(object.length() - 1) != '}') {
       throw new IllegalArgumentException("not the text of an object with a member");
     }
     // The checksum brings the closing brace.
