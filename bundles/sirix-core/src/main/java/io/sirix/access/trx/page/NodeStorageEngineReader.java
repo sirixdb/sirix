@@ -3134,6 +3134,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         rows |= ((KeyValueLeafPage) pages.get(i)).holdsRows();
       }
       if (rows) {
+        versioningApproach.requireCompleteChain(pages, maxRevisionsToRestore);
         return KeyValueLeafPage.mergeRows(pages, revisionNumber, shapesOfPage(reference));
       }
     }

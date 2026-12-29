@@ -17,9 +17,11 @@ import io.sirix.cache.PageContainer;
 import io.sirix.cache.TransactionIntentLog;
 import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexType;
+import io.sirix.page.ForcedForms;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageFragmentKeyImpl;
 import io.sirix.page.PageReference;
+import io.sirix.page.SlottedPages;
 import io.sirix.page.interfaces.PageFragmentKey;
 import io.sirix.page.pax.RegionTable;
 import io.sirix.service.json.serialize.JsonSerializer;
@@ -492,14 +494,21 @@ final class RestoreWindowConformanceTest {
 
   /**
    * A store whose pages name more fragments than its window admits, as earlier versions wrote for a
-   * window of one: it is refused, never read or written as if it were complete.
+   * window of one: it is refused, never read or written as if it were complete, in either form of its pages.
    */
-  @ParameterizedTest(name = "{0}: a chain longer than the window is refused")
-  @EnumSource(value = VersioningType.class, names = {"INCREMENTAL", "SLIDING_SNAPSHOT"})
-  void aStoredChainLongerThanTheWindowIsRefused(final VersioningType type) throws IOException {
+  @ParameterizedTest(name = "{0}, rows {1}: a chain longer than the window is refused")
+  @CsvSource({"INCREMENTAL, false", "INCREMENTAL, true", "SLIDING_SNAPSHOT, false", "SLIDING_SNAPSHOT, true"})
+  void aStoredChainLongerThanTheWindowIsRefused(final VersioningType type, final boolean rows) throws IOException {
     final Path path = directory.resolve("too-long");
     final int revisions = 4;
-    final long[] keys = createSmallValues(path, type, 3, revisions);
+    final long rowPages = ForcedForms.rowPages();
+    final long[] keys;
+    try (final ForcedForms ignored = rows
+        ? ForcedForms.rows()
+        : ForcedForms.slotted()) {
+      keys = createSmallValues(path, type, 3, revisions);
+      assertEquals(rows, ForcedForms.rowPages() > rowPages);
+    }
     setPersistedWindow(path, 1);
 
     Databases.clearGlobalCaches();
@@ -540,6 +549,7 @@ final class RestoreWindowConformanceTest {
    * one longer than the window goes to the path that refuses it, and one longer than the 64 fragments
    * it reads at once goes to the path that restores the records.
    */
+  @SlottedPages("the columns that a fragment stores beside its records")
   @ParameterizedTest(name = "columns of {0} fragments, window {1}: served {2}")
   @CsvSource({"2, 1, false", "2, 2, true", "2, 3, true", "64, 64, true", "65, 65, false"})
   void columnsAreServedOnlyFromAWholeChainWithinTheWindow(final int fragments, final int window, final boolean served)

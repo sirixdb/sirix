@@ -254,6 +254,10 @@ A load of 100,000 objects, for each page, in an ordinary process:
 | JSONBench | 214,332 → 214,595 | 15,698 → 15,697 |
 
 Encoding alone, instructions for each page, made by the optimising compiler: SH1 1,234,795 → 1,125,356, ClickBench 4,864,296 → 4,268,703.
+The tables were made before the joined format branch (`143e8279e`) was merged in. Counted again as that branch without and with the writer,
+the twelve rows keep their sign and size. Instructions, in the order of the table: −45.2, −70.8, −64.6 and −5.6 %; −31.4, −5.1, −6.2 and
++13.1 %; +2.6, −5.0, −0.8 and +4.3 %. The stored bytes are the same as in the table.
+
 A commit that adds a shape writes one page more, the table page. Any other writes and reads the same number of pages as before
 (`ShapeTableUnusedWorkBudgetTest`).
 
@@ -636,6 +640,20 @@ These histories found an error that is older than the row form: after a flush th
 path of a removed field failed ([post-mortem](postmortems/path-name-lost-after-flush.md)). Main had repaired it too (#1727), and its repair is the one in the code since the merge.
 They also found that a record out of the slots beside the rows referred to a page that the writer had released
 ([post-mortem](postmortems/row-page-record-bound-to-released-page.md)). That one needs row pages in a store, so no release has it.
+
+### The frozen corpus
+
+The corpus of FMT-404 came with the joined format branch, whose inventory did not know the row form. It has a section *Row pages* now: every page
+kind and flag, every value class, every form of the descriptors of links, revisions, numbers and texts, and each record kind that a
+shape can hold. A new constant of `ValueClass` without a row stops the check, so the next text form has to give the corpus a member.
+`json-rows` holds these forms, `json-defaults` the salt.
+
+The rule turned the pages of most members into rows, and 26 forms of the slotted page were in no store any more. The members that hold
+them store hashes now, so that both forms stay in the corpus; the rule itself keeps their pages slotted, and nothing is forced. The price is that
+these members no longer show their form without hashes. The other choice, a second member for each, would show both; its price is more files that are frozen for ever and a longer test.
+
+The suite of the joined branch also found that rows were joined without the refusal of a chain that is longer than the restore window (VER-307;
+[post-mortem](postmortems/row-pages-longer-chain-than-window.md)).
 
 ## Mutation testing
 

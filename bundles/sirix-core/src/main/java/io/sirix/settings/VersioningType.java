@@ -1035,6 +1035,20 @@ public enum VersioningType {
   }
 
   /**
+   * The check of VER-307 for a caller that joins the fragments itself, as pages of rows are joined: under a type
+   * whose pages are restored from a chain, one that is longer than the window is refused.
+   *
+   * @param pages the fragments, newest first
+   * @param revToRestore the restore window
+   * @throws SirixIOException if there are more fragments than the window admits
+   */
+  public void requireCompleteChain(final List<? extends KeyValuePage<?>> pages, final int revToRestore) {
+    if (this == INCREMENTAL || this == SLIDING_SNAPSHOT) {
+      requireWithinRestoreWindow(pages, revToRestore);
+    }
+  }
+
+  /**
    * Refuse a chain of fragments longer than the restore window (VER-307). No writer produces one, but
    * earlier versions did for a window of one, and dropped the fragments that did not fit: such a
    * chain no longer says which records are missing, so combining it could return or store a page

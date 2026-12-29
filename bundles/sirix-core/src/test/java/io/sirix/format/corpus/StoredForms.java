@@ -29,6 +29,7 @@ import io.sirix.page.PageLayout;
 import io.sirix.page.PagePersister;
 import io.sirix.page.PageReference;
 import io.sirix.page.SerializationType;
+import io.sirix.page.ShapeTablePage;
 import io.sirix.page.SirixLZ77Codec;
 import io.sirix.page.StoreFeatures;
 import io.sirix.page.UberPage;
@@ -37,10 +38,14 @@ import io.sirix.page.interfaces.Page;
 import io.sirix.page.pax.DoubleRegion;
 import io.sirix.page.pax.PathNodeKeyRegion;
 import io.sirix.page.pax.StringRegion;
+import io.sirix.page.row.RowPage;
+import io.sirix.page.row.RowPageForms;
+import io.sirix.page.row.ShapeTable;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.SegmentAllocator;
@@ -49,6 +54,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -95,6 +101,9 @@ final class StoredForms {
   private final Map<Long, byte[]> bodies = new HashMap<>();
   /** The number of rows of every body whose column holds integers, by the same checksum. */
   private final Map<Long, Integer> integerBodies = new HashMap<>();
+  /** The row pages, which can be read when the last page of the shape table is known. */
+  private final List<byte[]> rowPages = new ArrayList<>();
+  private long newestShapes;
 
   StoredForms(final DeclaredForms declared, final ResourceConfiguration configuration, final ByteBuffer file,
       final SegmentAllocator allocator) {
@@ -161,10 +170,11 @@ final class StoredForms {
       if (length == 0) {
         break; // the preallocated tail
       }
-      scan.page(scan.image(offset));
+      scan.page(offset, scan.image(offset));
       offset = offset + Integer.BYTES + length + Writer.PAGE_FRAGMENT_BYTE_ALIGN - 1
           & -(long) Writer.PAGE_FRAGMENT_BYTE_ALIGN;
     }
+    scan.rowPages();
     scan.integerLanes();
     return scan.forms;
   }
@@ -241,7 +251,7 @@ final class StoredForms {
     return input.asSlice(0, length);
   }
 
-  private void page(final byte[] image) throws IOException {
+  private void page(final long offset, final byte[] image) throws IOException {
     final PageKind kind = PageKind.getKind(image[0]);
     add("PageKind." + kind.name());
     add("BinaryEncodingVersion.V" + image[1]);
@@ -252,7 +262,7 @@ final class StoredForms {
       }
     }
     switch (kind) {
-      case KEYVALUELEAFPAGE, NODE_HISTORY_PAGE, OVERFLOWPAGE -> {
+      case KEYVALUELEAFPAGE, ROW_PAGE, NODE_HISTORY_PAGE, OVERFLOWPAGE -> {
       }
       default -> {
         final List<PageReference> references = decode(image).getReferences();
@@ -268,6 +278,13 @@ final class StoredForms {
     }
     switch (kind) {
       case KEYVALUELEAFPAGE -> recordPage(image);
+      case ROW_PAGE -> rowPages.add(image);
+      case SHAPE_TABLE_PAGE -> {
+        newestShapes = offset;
+        if (((ShapeTablePage) decode(image)).olderSegments() > 0) {
+          add("shape-table:older-segments");
+        }
+      }
       case NODE_HISTORY_PAGE -> nodeHistory(image);
       case HOT_LEAF_PAGE -> hotLeaf(image);
       case HOT_INDIRECT_PAGE -> {
@@ -390,6 +407,39 @@ final class StoredForms {
       page.close();
     }
     body(image, chunked);
+  }
+
+  /** The row pages. A shape has its number for ever, so the last table of the file serves all (FMT-270). */
+  private void rowPages() throws IOException {
+    if (rowPages.isEmpty()) {
+      return;
+    }
+    final ShapeTable shapes = ShapeTable.read(ShapeTable.EMPTY, new PageReference().setKey(newestShapes), reference -> {
+      try {
+        return (ShapeTablePage) decode(image(reference.getKey()));
+      } catch (final IOException e) {
+        throw new UncheckedIOException(e);
+      }
+    });
+    for (final byte[] image : rowPages) {
+      flags("RowPageImage.FLAG_", image[2]);
+      final KeyValueLeafPage page = (KeyValueLeafPage) decode(image);
+      try {
+        page.openRows(shapes);
+        final RowPage rows = Objects.requireNonNull(page.rows());
+        final byte[] body = new byte[rows.bodyBytes(0) + Long.BYTES];
+        rows.copyBody(0, body);
+        flags("RowPageLayout.FLAG_", body[0]);
+        RowPageForms.read(body, rows.bodyBytes(0), rows.pageKey(), shapes, this::add);
+        recordsOutside(page);
+        add("IndexType." + page.getIndexType().name());
+        if (rows.coveredSlots() == PageLayout.SLOT_COUNT) {
+          add("extreme:full-row-page");
+        }
+      } finally {
+        page.close();
+      }
+    }
   }
 
   /** The records of a page that lie on pages of their own. */

@@ -390,7 +390,8 @@ older fragment, under every versioning type.
 
 A record page that names more older fragments than its window admits cannot be trusted to be
 complete. Under INCREMENTAL and SLIDING_SNAPSHOT, reading it and writing to it MUST fail with an error
-that names the page and the window. The fragments MUST NOT be combined. The one exception is a page
+that names the page and the window, in whichever form (FMT-260) the fragments are stored. The fragments
+MUST NOT be combined. The one exception is a page
 whose newest fragment holds a record in every one of its 1,024 slots: that fragment alone is the page,
 older ones are not needed, and it is read and written as usual.
 

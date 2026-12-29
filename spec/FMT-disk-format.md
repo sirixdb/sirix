@@ -3428,7 +3428,7 @@ refusal; write the image a 1.0 writer emits for the same content and require tha
 - **Gap/note:** Three rows are open and block the freeze, four are left out; the inventory gives the reasons. The identifiers of the page-body, region, chunk and overflow codecs, of the projection slot layouts and of the forms the inventory names with a colon are literals in the code, not constants. A new one is found only when a store holds it, not when the code declares it. A form listed as part of another one is not looked for separately.
 
 The [inventory](FMT-corpus-inventory.md) MUST list every form (FMT-404) of every page kind, every
-record kind, index kind and index key type, every versioning type with the restore windows 1, 2, 3
+record kind in each form of a document page that can hold it (FMT-265), every value class of a row (FMT-263), index kind and index key type, every versioning type with the restore windows 1, 2, 3
 and 8, every resource setting with each value of a boolean one, and these extremes: a resource
 without a commit, an empty document and an emptied one, a full record page and a full inner page, a
 record and a key too large for their page, a deleted record, more revisions than the ring of a
