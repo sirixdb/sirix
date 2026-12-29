@@ -300,8 +300,9 @@ A row page is read whole, once, and stays in the cache.
 for they are up to 99 % of a run of SH1. First-level data cache of the machine, last level of 16 MB. Two runs of one
 query differ by up to 15 %, a ratio of two medians by about 3 %. The stores are smaller than above where valgrind needs it: ClickBench
 with 20,000 rows, JSONBench with 60,000 posts. ClickBench Q2, Q3 and all cold queries were counted without AVX for both
-forms, for valgrind stops at an instruction of theirs with it. A cold query is the median of the runs that ended in 15
-minutes, two to six, each with empty caches but compiled code. Four of the cold queries of ClickBench were counted, not all.
+forms, for valgrind stops at an instruction of theirs with it. This can make the slotted form look dearer than it is where it has vector code. A cold query is the median of the runs that ended in 15
+minutes, two to six, each with empty caches but compiled code. Queries that the table does
+not have were not counted in instructions; their allocations and page reads are in the table above.
 
 | Query, warm where nothing else is said | Million instructions, slotted | Rows | Rows to slotted | First-level misses | Last-level misses |
 |---|---:|---:|---:|---:|---:|
@@ -330,10 +331,12 @@ minutes, two to six, each with empty caches but compiled code. Four of the cold 
 | JSONBench Q3 | 1014.1 | 1076.0 | 1.06 | 0.80 | 0.76 |
 | JSONBench Q4 | 613.2 | 677.5 | 1.10 | 0.78 | 0.70 |
 | JSONBench Q5 | 622.5 | 684.9 | 1.10 | 0.79 | 0.70 |
+| SH1 Q1, cold | 62.7 | 51.4 | 0.82 | 0.97 | 1.03 |
 | ClickBench Q1, cold | 8893.0 | 311.7 | 0.04 | 0.26 | 0.24 |
 | ClickBench Q3, cold | 214.0 | 308.0 | 1.44 | 3.15 | 1.11 |
 | ClickBench Q5, cold | 8849.6 | 309.3 | 0.03 | 0.27 | 0.23 |
 | ClickBench Q20, cold | 10114.8 | 319.6 | 0.03 | 0.24 | 0.24 |
+| JSONBench Q1, cold | 4446.3 | 839.0 | 0.19 | 0.41 | 0.60 |
 
 A warm query of SH1 is answered by indexes. It spends less than 2 % of its time with records, by samples of Q3, so its
 1.00 to 1.07 are not the work of rows but how the compiler of the JVM took the rest.
