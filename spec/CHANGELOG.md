@@ -33,6 +33,10 @@
   mutator and description. [CONV-103](CONV-conventions.md#conv-103--specification-before-implementation)
   and [CONV-201](CONV-conventions.md#conv-201--mutation-disposition-record) name that test; every
   other uncovered mutant stays refused.
+- Add [TXN-912](TXN-transactions-durability.md#txn-912--a-write-takes-effect-or-is-refused). A call that
+  returns normally has taken effect, however large the value and however full the page, and a commit
+  stores what the transaction read. A change that cannot be stored is refused with an exception that
+  names the limit. Where a record is stored is not observable. No stored byte changes its form.
 - Add [FMT-309](FMT-disk-format.md#fmt-309--a-hot-index-takes-every-value-a-leaf-page-can-hold).
   A HOT index takes every value of at most 65,532 bytes, under a new key and in place of a smaller
   or larger one, whatever else it holds, and stays valid. The requirement states four rules which
