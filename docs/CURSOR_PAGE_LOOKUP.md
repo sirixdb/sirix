@@ -37,12 +37,13 @@ Duties that stay, each for a reason:
 - **The new page is held before the old one is given up**, and the old one is given up last. Whatever
   fails before leaves the cursor as it was.
 - **The reader remembers the page found last.** A cursor often comes back to it.
-
 - **A new cursor takes over the page of the document root.** The reader has read that record and holds
   its page, but only until its next read. The cursor takes the reader's guard, so nothing is counted
   up or down ([write-up](postmortems/2026-12-29-new-cursor-on-a-borrowed-page.md)).
 
-A write cursor resolves pages through the transaction's own log and takes no guard. Finding the slot
+A write cursor resolves pages through the transaction's own log on every move. It takes no guard and
+does not remember the key of its page, only the page, to which it is bound again when a move fails
+half way. Finding the slot
 and binding the record is the same code for both cursors (`bindRecord`).
 
 ## Choices
@@ -102,12 +103,13 @@ Two branches change the same places. Neither is part of this change. What a merg
 
 `claude/row-form-building-blocks-y9qcw2` (reader of a new page form):
 
-- `AbstractNodeReadOnlyTrx.moveToSingleton`, `moveToSingletonFromPage`: that branch calls `bindRow`
-  there. The slot is now found in `bindRecord`, which has to ask for the page form first and map the
+- `AbstractNodeReadOnlyTrx.moveToSingleton` and `moveToSingletonFromPage`, which is gone here: that
+  branch calls `bindRow` there. The slot is now found in `bindRecord`, which has to ask for the page form first and map the
   outcomes of a row to `RECORD_BOUND`, `RECORD_ABSENT` and `RECORD_NOT_INLINE`. Guards stay with
   `moveToOtherPage`.
-- `NodeStorageEngineReader.tryAcquireReadable`: a page of the new form has no slotted memory, so the
-  test for readable memory has to become that branch's `isReadable`.
+- `NodeStorageEngineReader.acquireDocumentPage`, `acquireOrLoadDocumentPage`: they take a guard and ask
+  nothing else, because a page that lets itself be guarded has its memory until it is closed. A page of
+  the new form has to keep that promise for its own memory; then its `isReadable` is not needed here.
 - `NodeStorageEngineReader.loadAndGuardRecordPage`: the loaders need that branch's `opened` step and its
   `requireRequestedPage`, with the guard given back on failure as above.
 
