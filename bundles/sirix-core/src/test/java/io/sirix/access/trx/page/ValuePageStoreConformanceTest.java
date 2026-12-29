@@ -56,6 +56,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -435,6 +436,42 @@ final class ValuePageStoreConformanceTest {
     }
   }
 
+  /** TXN-308: neither does it look a name up, whether it has looked one up before or not. */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aTransactionThatCanOnlyBeRolledBackLooksUpNoName(final boolean lookedUpBefore) {
+    create(DatabaseType.JSON, VersioningType.FULL);
+    commit(DatabaseType.JSON, writer -> addName(writer, 0));
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(store());
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        final JsonNodeTrx transaction = session.beginNodeTrx()) {
+      final StorageEngineWriter writer = transaction.getStorageEngineWriter();
+      final NodeKind kind = NodeKind.OBJECT_NAMED_STRING;
+      if (lookedUpBefore) {
+        writer.keyForName("name", kind);
+      }
+      writer.markTransactionRollbackOnly(new IllegalStateException("a failed operation"));
+      assertThrows(SirixIOException.class, () -> writer.keyForName("name", kind));
+      assertThrows(SirixIOException.class, () -> writer.getName(1, kind));
+      assertThrows(SirixIOException.class, () -> writer.getRawName(1, kind));
+      transaction.rollback();
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(DatabaseType.class)
+  void aClosedReaderHasNoValuePage(final DatabaseType type) {
+    create(type, VersioningType.FULL);
+    commit(type, writer -> addTable(writer, "table"));
+    try (final var database = open(type, store()); final var session = database.beginResourceSession(RESOURCE)) {
+      final StorageEngineReader reader = session.beginStorageEngineReader(1);
+      final RevisionRootPage revision = reader.getActualRevisionRootPage();
+      assertNotNull(reader.getValuePage(revision));
+      reader.close();
+      assertThrows(AssertionError.class, () -> reader.getValuePage(revision));
+    }
+  }
+
   /** A load reads the nodes of its dictionaries again and again; each is decoded once (FMT-307). */
   @Test
   void aWriterKeepsTheValuesThatItRead() {
@@ -727,6 +764,23 @@ final class ValuePageStoreConformanceTest {
       assertEquals(3, latestTable(writer, writer.getActualRevisionRootPage()));
       assertEquals(1, latestTable(writer, writer.loadRevRoot(1)));
       assertEquals(2, latestTable(writer, writer.loadRevRoot(2)));
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(DatabaseType.class)
+  void onlyAPositiveNumberOfKeysIsGivenOutAndARefusalAddsNothing(final DatabaseType type) {
+    create(type, VersioningType.FULL);
+    commit(type, transaction -> {
+      final StorageEngineWriter writer = transaction.getStorageEngineWriter();
+      for (final long count : new long[] {0, -1, Long.MIN_VALUE}) {
+        assertThrows(IllegalArgumentException.class, () -> ValuePage.reserveProjectionValueKeys(count, writer));
+      }
+      addName(transaction, 0);
+    }, transaction -> assertEquals(1, addValue(transaction, "the first value")));
+    try (final var database = open(type, store()); final var session = database.beginResourceSession(RESOURCE)) {
+      assertNull(place(session, 1));
+      assertNotNull(place(session, 2));
     }
   }
 

@@ -1135,6 +1135,10 @@ class = "io.sirix.index.projection.GlobalValueDictionaryWriter"
 tests = ["io.sirix.page.GlobalValueDictionaryStoreTest", "io.sirix.index.projection.GlobalValueDictionaryHeldIndexTest", "io.sirix.index.projection.ProjectionStreamingGlobalDictionaryTest", "io.sirix.index.projection.GlobalValueDictionaryHistoryTest"]
 
 [[association]]
+class = "io.sirix.index.projection.ProjectionIndexCatalog"
+tests = ["io.sirix.index.projection.SegmentDictionaryLaneEndToEndTest"]
+
+[[association]]
 class = "io.sirix.index.projection.GlobalValueDictionary"
 tests = ["io.sirix.page.GlobalValueDictionaryStoreTest", "io.sirix.index.projection.GlobalValueDictionaryHeldIndexTest", "io.sirix.index.projection.RankTableReadViewTest"]
 

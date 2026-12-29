@@ -342,12 +342,6 @@ public final class ValuePage implements IndexRootPage {
     throw new UnsupportedOperationException("The first key of a sub-trie makes its root");
   }
 
-  @Override
-  public String toString() {
-    return "ValuePage[symbol tables: " + largestKeys[SYMBOL_TABLES] + ", keys of projection values: "
-        + largestKeys[PROJECTION_VALUES] + "]";
-  }
-
   // ---------------------------------------------------------------------------------------------
   // Stored form (FMT-274)
   // ---------------------------------------------------------------------------------------------

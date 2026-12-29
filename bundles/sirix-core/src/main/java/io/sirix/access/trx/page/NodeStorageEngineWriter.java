@@ -2011,13 +2011,13 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
    * make the commit write the name page (FMT-275).
    */
   private NamePage namePageForLookup() {
+    assertTransactionWritable();
     if (currentNamePage != null) {
       return currentNamePage;
     }
     if (unchangedNamePage != null) {
       return unchangedNamePage;
     }
-    assertTransactionWritable();
     if (log.get(newRevisionRootPage.getNamePageReference()) != null) {
       return currentNamePage();
     }

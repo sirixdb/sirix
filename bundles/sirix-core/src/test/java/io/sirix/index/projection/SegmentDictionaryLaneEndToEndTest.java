@@ -178,6 +178,12 @@ final class SegmentDictionaryLaneEndToEndTest {
           assertEquals(anchor.headerKey(), slots.headerKey(0));
           assertEquals(DISTINCT_CODES, slots.entryCount(0));
 
+          // What a query opens knows from the directory which segment a record belongs to.
+          final ProjectionIndexRegistry.Handle handle =
+              ProjectionIndexCatalog.load(session, rtx.getRevisionNumber(), projectionDef());
+          assertNotNull(handle, "the projection serves queries");
+          assertEquals(0, handle.segmentOfRowGroup(1), "every record lies in the only segment");
+
           // And the document: every string value, in order, through the ids the pages carry.
           assertTrue(rtx.moveToDocumentRoot());
           assertTrue(rtx.moveToFirstChild(), "the record-set array");

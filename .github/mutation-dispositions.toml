@@ -3597,3 +3597,33 @@ BUILD FAILED in 4s
 [[mutant.evidence.sources]]
 path = "bundles/sirix-core/src/main/java/io/sirix/node/RevisionListCodec.java"
 sha256 = "8c2b62754b82eb8d2f858d2ced7911c809397e9785d00ede69138fb5ed1653cd"
+
+[[mutant]]
+class = "io.sirix.index.projection.GlobalValueDictionaryRadix"
+method = "writeCollisionPlan"
+descriptor = "(Lio/sirix/index/projection/GlobalValueDictionaryRadix$CollisionTree;Lio/sirix/index/projection/GlobalValueDictionaryRadix$KeyCursor;Lio/sirix/api/StorageEngineWriter;I)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [63]
+description = "Replaced integer addition with subtraction"
+kind = "equivalent"
+checked_at = "69fd451e974f044f4f0a6581462468f68346654f"
+justification = """The depth of the left child is used by one check alone, which refuses a planned node at
+MAX_COLLISION_TREE_DEPTH or deeper. Every planned node comes from plannedCollision, which refuses a height above
+MAX_COLLISION_TREE_DEPTH, and a node at depth d has a root of height d + 1 at least. So d stays below the bound with
+"depth + 1", and with "depth - 1" it is smaller still: the check never fires in either form, and the keys, records and
+number of steps are the same."""
+
+[[mutant]]
+class = "io.sirix.index.projection.GlobalValueDictionaryRadix"
+method = "writeCollisionPlan"
+descriptor = "(Lio/sirix/index/projection/GlobalValueDictionaryRadix$CollisionTree;Lio/sirix/index/projection/GlobalValueDictionaryRadix$KeyCursor;Lio/sirix/api/StorageEngineWriter;I)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [74]
+description = "Replaced integer addition with subtraction"
+kind = "equivalent"
+checked_at = "69fd451e974f044f4f0a6581462468f68346654f"
+justification = """The depth of the right child is used by one check alone, which refuses a planned node at
+MAX_COLLISION_TREE_DEPTH or deeper. Every planned node comes from plannedCollision, which refuses a height above
+MAX_COLLISION_TREE_DEPTH, and a node at depth d has a root of height d + 1 at least. So d stays below the bound with
+"depth + 1", and with "depth - 1" it is smaller still: the check never fires in either form, and the keys, records and
+number of steps are the same."""
