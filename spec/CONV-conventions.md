@@ -71,6 +71,82 @@ The traceability tool MUST report unmapped MUSTs, unknown or retired test IDs, s
 
 Spec 1.0 MUST accompany product 1.0.0. A frozen requirement change that removes a guarantee or rejects previously valid use MUST be classified as breaking and require a major release; additive compatible behavior is minor and editorial repair is patch. Each behavioral change MUST update its requirement and CHANGELOG in the same change.
 
+### CONV-106 — Documents cite code by symbol
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [doc_references.py](../.github/scripts/doc_references.py) `line_references`, `symbol_references`, `JavaMembers`; the `Specification traceability` job of [gradle.yml](../.github/workflows/gradle.yml)
+- **Verified by:** [test_doc_references.py](../.github/scripts/tests/test_doc_references.py) `LineReferenceTest`, `SymbolReferenceTest`, `JavaMembersTest`, `MemberPropertyTest`, `FailClosedTest`, `WorkflowTest`
+- **Evidence class:** code+test (mapped tests not yet passed in a default CI lane for this baseline)
+- **Gap/note:** Issue 1418. The check proves that a cited symbol exists, not that the sentence around it is true: a changed method keeps its name, and that stays with review. Symbols are checked for Java; for the other languages only the line number is refused. A phrase quoted after a citation is not searched for, and a number outside a code span that only continues an earlier citation is not seen.
+
+A line number is wrong as soon as somebody edits the file above it, and nothing says so. A symbol
+moves with its code, and a check can see that it is gone.
+
+1. **Documents.** The rule covers every Markdown document at the root of the repository, below
+   `docs/`, `spec/` and `changelog.d/`. Fenced code blocks are not covered: they hold program text
+   and output as they were. Markdown below `bundles/` and `.github/` is not covered: it holds
+   measurement evidence and mutation records that name the exact revision they were taken on.
+2. **No line numbers.** A document MUST NOT cite source code by line. Refused are: a line or a range
+   of lines after the name of a source file or an alias (clause 3) of one; a code span that holds
+   nothing but such a number, when the last file the document named before it is a source file (a
+   link to a section of a document names no file); and a code span that gives a member a line number.
+   The one exception is a link that names a full commit ID, because the file behind it cannot change.
+   The C++ headers (`.hpp`) of the HOT reference implementation are not code of this repository.
+
+   ```text
+   Trie.java:12    Trie.java:12-34    Trie.java:L12    Trie.java#L12    Trie.java, lines 12-34
+   `:12-34`        `splitIndirect:228`
+   ```
+3. **Symbols.** The form is `path/File.java#member`, in a code span. The path is relative to the
+   repository, or starts with an alias the document defines in a table row of a code-span alias and
+   a code-span path, or is the end of exactly one tracked path. The member is a type, method,
+   constructor, field, constant, enum constant or record component that this file declares, the body
+   of an enum constant included. A
+   parenthesised list of parameter types picks an overload. A code span `#member` alone continues
+   the last Java file the document named, and is not looked up when a code span in between names a
+   member of anything else, as in `Trie#get`. The file and the member MUST exist, and an overload MUST
+   have the listed parameter types. `File.java` stands for any file and is not looked up.
+4. **Code that is gone.** The form of clause 3 claims that the symbol exists now. A document about
+   an earlier state MUST name removed code without it, as `HOTTrieWriter.addEntryWithPDep`.
+5. **Verdict.** The check runs on every pull request and every push to `main`, blocks, and has no
+   list of exceptions. It exits 1 and names the document, the line and the citation of every fault,
+   and exits 2 when it cannot read a document or a cited source.
+
+### CONV-107 — Links between documents lead somewhere
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [doc_references.py](../.github/scripts/doc_references.py) `dead_links`; the `Specification traceability` job of [gradle.yml](../.github/workflows/gradle.yml)
+- **Verified by:** [test_doc_references.py](../.github/scripts/tests/test_doc_references.py) `LinkTest`, `WorkflowTest`
+- **Evidence class:** code+test (mapped tests not yet passed in a default CI lane for this baseline)
+- **Gap/note:** CONV-402 already reports such links in `spec/` without blocking. This requirement covers the documents of CONV-106 and blocks. Links to the web are not followed.
+
+In the documents of CONV-106, an inline link to a file or directory of the repository MUST name one
+that exists, and its fragment MUST name a heading or an explicit anchor of that Markdown document. A
+fragment file ([convention](../changelog.d/README.md)) is read as part of the document it is
+collected into: its links are relative to that document, and its anchors count as anchors of it. The
+verdict is that of CONV-106 clause 5.
+
+### CONV-108 — The documented optimizer pipeline is the one that is built
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [SirixOptimizer.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/SirixOptimizer.java); [cost-based-optimizer-design.md](../docs/cost-based-optimizer-design.md#stage-inventory)
+- **Verified by:** [OptimizerStageInventoryTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/compiler/optimizer/OptimizerStageInventoryTest.java)
+- **Evidence class:** code+test (mapped tests not yet passed in a default CI lane for this baseline)
+- **Gap/note:** Issue 1419. The test compares names, order, shedding and the join budget. That the purpose column is true stays with review.
+
+The optimizer document MUST hold one table of the stages that a default `SirixOptimizer` runs, in
+the order in which it runs them, numbered from 1 without a gap. The table MUST name every stage of
+the built pipeline, those of the query library included, and no other. It MUST say of each stage
+whether the join budget can skip it, and the document MUST state the default of that budget. A
+change that adds, removes, renames or moves a stage, or changes the budget, therefore changes the
+table in the same pull request.
+
 ### CONV-201 — Mutation disposition record
 
 - **Level:** MUST
@@ -166,7 +242,7 @@ Malformed, unreadable or changed-line-violating census evidence MUST appear in t
 The repository file `.github/mutation-test-associations.toml` MUST state which existing behavior tests the lane must run for a changed class, and nothing more. Its only top-level key MUST be `association`, an array of tables with exactly the fields `class`, the binary name of a top-level main class declared by a source the lane can select, and `tests`, a non-empty list of binary names of top-level test classes declared in the same module. Names MUST be exact; a pattern character, an unknown or missing field, a duplicate `class`, a class with no declaring main source, or a test not declared in that module MUST make the file invalid, and an invalid file MUST make the run not clean with a message naming the entry and the rule. Ownership MUST follow the declared package and top-level Java/Kotlin types, including Kotlin file facades for top-level functions or properties (the default `<File>Kt`, or the file's `JvmName`), independently of source filenames and directories. Class literals and other member references MUST NOT count as declarations or hide subsequent declarations. When a source is selected, the tests associated with every top-level binary class it declares MUST be added to its candidate tests and mark it resolved even if no name-based rule matched; they MUST count toward that source's candidate limit as other candidates do; the union across sources MUST NOT be truncated.
 
 **Tests that need a service.** A behaviour test that needs a service started by the repository's own test fixture MUST be selectable by the same rules as any other test, and the lane MUST analyse that module with the service running. For `sirix-rest-api` the service is the Keycloak container of the module's Docker Compose test fixture. Before the module's analysis, the lane MUST start it and MUST select the module's Keycloak-backed tests together with its `offline` tests. It MUST stop the container afterwards. A tag that marks a test as needing Keycloak MUST NOT exclude it from the lane. Code reachable only through a Keycloak-protected route MUST NOT be exempted, dispositioned or filtered because of that dependency; its `NO_COVERAGE` mutants are resolved as CONV-202 lists. No tag of the module is excluded beyond the baseline exclusions that hold for every module (this requirement's note), and the summary MUST name every excluded tag.
-The module's analysis MAY run in a job of its own with its own deadline. Coverage MUST still be collected once per module per run (CONV-205), and that job's verdict MUST be part of the PR's mutation verdict.
+The module's analysis MAY run in a job of its own with its own deadline. Coverage MUST still be collected once per module per run or part (CONV-205, CONV-207), and that job's verdict MUST be part of the PR's mutation verdict.
 
 ### CONV-205 — PR mutation lane mutant scope
 
@@ -214,7 +290,7 @@ Test selection for one invocation MUST equal the union of the per-source selecti
 Completed mutation analysis units MUST reach the result stream without waiting for earlier submitted units. A deadline that interrupts an unfinished unit MUST preserve the statuses of later units that already finished, without duplicating records or marking the module complete.
 If the completion adapter's wait is interrupted, it MUST propagate failure with the calling thread's interrupt status restored; a failed analysis unit MUST propagate failure without marking the run complete.
 
-Coverage MUST be collected at most once per module per run: the lane MUST NOT execute one module's test scope for more than one mutation scope in the same run. Apart from leaving out comment-only and not-built sources, nothing in this requirement changes mutators, target classes, test selection, time limits or thread count, and the restriction MUST NOT be used to remove a mutant for any other reason than its line.
+Coverage MUST be collected at most once per module per run, or per part of a divided run (CONV-207): the lane MUST NOT execute one module's test scope for more than one mutation scope in the same run. Apart from leaving out comment-only and not-built sources, nothing in this requirement changes mutators, target classes, test selection, time limits or thread count, and the restriction MUST NOT be used to remove a mutant for any other reason than its line.
 
 ### CONV-206 — Scheduled full-scope mutation report
 
@@ -232,17 +308,54 @@ Its window base MUST be the last commit before the cutoff on the checked-out bra
 
 The scheduled run MUST NOT read the dispositions file for a verdict. It MAY report, as advisory information only, entries that its complete generated set proves stale under CONV-202 rule 5 — a judgement the PR lane's restricted scope cannot make. A run that did not complete MUST report itself incomplete and MUST NOT be read as a complete debt report.
 
+### CONV-207 — A mutation analysis divided over jobs
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [pr_mutation.py](../.github/scripts/pr_mutation.py) `divide`, `run_part`, `read_part`, `judge`; [gradle.yml](../.github/workflows/gradle.yml) (`Build`, `MutationParts`, `MutationTesting`, `MutationTestingRest`)
+- **Verified by:** [test_pr_mutation_parts.py](../.github/scripts/tests/test_pr_mutation_parts.py) `DivisionTest`, `DivisionPropertyTest` (against a plain model: every line in exactly one part, sizes, determinism), `PartRunTest`, `JudgePartsTest` (the divided verdict equals the undivided one; a missing, doubled, foreign or incomplete part is never clean)
+- **Evidence class:** code+test (local execution; the CI jobs arrive with the same change)
+- **Gap/note:** Issue 1411. A PR lane job has 40 minutes for PIT. Over 184 measured runs the slowest core analyses took 36 minutes for 570 changed lines and used the whole budget for 842, while others judged 1,490 lines in 22 minutes: the cost of a line varies by a factor of about five. 400 lines per part keep the slowest measured rate at about 26 minutes. Coverage is collected again in every part; that is the price of the division, and a change of 400 lines or fewer does not pay it. A change above 4,000 lines gets larger parts and may run out of its budget; it is then reported incomplete, as before.
+
+The lane MUST judge a change of up to 4,000 changed lines without giving any one analysis more than
+400 of them. For each mutation job (CONV-204) the lane divides the changed lines that job analyses
+into **parts**:
+
+1. A job with at most 400 lines has one part and runs it itself; no further job starts.
+2. Otherwise the number of parts is at least the number of lines divided by 400, rounded up. A module with more than
+   400 lines is divided by itself, its lines dealt out in turn in the order of source and line, so
+   the parts of one module differ by at most one line. Modules with at most 400 lines are packed
+   together, whole, up to 400 lines a part.
+3. A job has at most ten parts. When rule 2 needs more, the 400 is raised to the smallest number of lines that fits ten parts,
+   and the summary MUST say how many lines a part holds.
+
+The division MUST depend on the selection alone, so every job that computes it gets the same parts.
+Every changed line MUST be in exactly one part. A part MUST select the same target classes and tests
+for a module as an undivided run (CONV-204, CONV-205), so a mutant meets the same tests whichever
+part it is in; only the changed-line map differs. Each part has the time budget of an undivided run.
+
+The verdict MUST be given once, by the job that carries the mutation check's name, over the reports
+of all parts, and MUST be the one an undivided run gives for the same statuses. That job MUST NOT
+be clean when a part is missing, was made for another selection, revision or division, appears twice
+or did not complete. A disposition entry MUST be judged once, against all parts together. A mutant
+that a part's census removed because its line belongs to another part is judged where it was
+measured; a mutant on a changed line that every part removed MUST fail the run (CONV-205).
+The judge compares each part with the effective analysis scope derived from its own selection:
+targets, tests, unmapped sources and their resolution, restriction flag, excluded tags, services
+and mutants per class. A difference makes the evidence unusable.
+
 ### CONV-301 — Official work budgets
 
 - **Level:** MUST
-- **Status:** proposed
+- **Status:** partial
 - **Since:** 1.0
 - **Code:** [README.md](../bundles/sirix-core/src/test/java/io/sirix/budget/README.md); [VERIFICATION.md](../docs/VERIFICATION.md)
-- **Verified by:** Lifecycle refinement: [LifecycleWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/LifecycleWorkBudgetTest.java), [LifecycleLockAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/LifecycleLockAllocationBudgetTest.java) (local execution). **Planned:** Budget inventory reconciliation against executable work-counter assertions; execute the six mapped suites and the Work budgets block for affected product changes.
-- **Evidence class:** doc-only inventory automation; code+local-test lifecycle refinement (not final-head CI acceptance)
-- **Gap/note:** The official classification is decided. Command/catalogue reconciliation remains planned follow-up work. Exact six-class inventory is below.
+- **Verified by:** Inventory: [test_work_budget_block.py](../.github/scripts/tests/test_work_budget_block.py) (every class that captures engine work is run by the *Work budgets* block or by an isolated allocation task, every selector of the block runs a class, every such class is in the catalogue). Lifecycle refinement: [LifecycleWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/LifecycleWorkBudgetTest.java), [LifecycleLockAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/LifecycleLockAllocationBudgetTest.java) (local execution).
+- **Evidence class:** code+local-test inventory check; code+local-test lifecycle refinement (not final-head CI acceptance)
+- **Gap/note:** The official classification is decided. The check sees a class that uses the shared capture; one that counts work with means of its own is found by review only. The exact inventory of the classes outside the budget packages is below.
 
-Existing deterministic work-bound assertions, including those outside the current Work budgets command block, MUST be treated as official performance requirements. A bound MUST NOT be widened merely to pass a regression, and a wall-clock assertion MUST NOT replace it. Read, load and query changes MUST run the applicable work budgets and allocation checks. The six classes listed below MUST join the maintained budget inventory and invocation in follow-up tooling work.
+Existing deterministic work-bound assertions, including those outside the current Work budgets command block, MUST be treated as official performance requirements. A bound MUST NOT be widened merely to pass a regression, and a wall-clock assertion MUST NOT replace it. Read, load and query changes MUST run the applicable work budgets and allocation checks. Every test class that captures engine work with the shared `WorkCapture` MUST be run by the *Work budgets* command block of `docs/VERIFICATION.md` or by an isolated allocation task, except a self-test of a counting instrument; each MUST have a row in the catalogue, and the block MUST name the classes listed below.
 
 Lifecycle budget refinement (campaign round 097, TXN-503/504/802): on FILE_CHANNEL JSON and XML
 resources with hashing, path summaries and diff storage disabled, an empty KEEP_OPEN,
@@ -1251,7 +1364,8 @@ the tasks `-x` names; or a `unittest discover` command over a directory. A lane 
 lane when its workflow is triggered by pull requests or by pushes to a branch other than a release
 branch (`release/…`), and neither the job nor the step is restricted to other events; or when a
 default lane calls its workflow. Every other lane (scheduled, dispatched, release-only) is
-**opt-in**. A matrix job is one lane per combination.
+**opt-in**. A matrix job is one lane per combination; a list of the matrix that is computed at run
+time adds no combination, so no test counts as run because of it.
 
 A lane runs a JUnit test only when all of the following hold; otherwise the reason is reported:
 
@@ -1351,6 +1465,119 @@ what was derived. A lane without the file derives nothing: the step that writes 
 stop its lane, because the traceability check, not the mutation lane, owns the inputs it refuses
 (CONV-405). A file in another shape MUST fail the run.
 
+### CONV-501 — The jobs a pull request runs
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [ci_scope.py](../.github/scripts/ci_scope.py) `JOBS`, `decide`, `affected_by`, `read_modules`; [gradle.yml](../.github/workflows/gradle.yml) (`Build`)
+- **Verified by:** [test_ci_scope.py](../.github/scripts/tests/test_ci_scope.py) `RuleTest`, `RulePropertyTest`, `ReadersTest`, `RepositoryTest` (every job of the workflow is in the table with its check names, its condition and the modules its Gradle commands name)
+- **Evidence class:** code+test (local execution; the CI jobs arrive with the same change)
+- **Gap/note:** Replayed over the last 250 commits of `main`, the rule leaves out a job in 52 of them; a change to `sirix-core` runs everything, because everything depends on it. Reading outside a module is recognised in its text: a source that never goes above its own directory and builds the path from parts it computes is not seen. No such source is known. When `main` moved between the push and the run, GitHub's merge revision holds those commits too and their files count as changed, so more jobs run than needed, never fewer.
+
+A job of [gradle.yml](../.github/workflows/gradle.yml) MUST NOT start for a pull request when no
+changed file can affect its result. One rule decides, for every job, from the files that differ
+between the merge base and the checked-out revision:
+
+1. A file in the directory of a module that `settings.gradle` includes **affects** the jobs that
+   test that module or one that depends on it, directly or not. The dependencies are read from the
+   build scripts.
+2. A file outside the modules also affects the jobs that test a module whose sources or build script
+   name that file, or a directory above it, as a path outside the module. A script that a job runs
+   directly or sources as part of its smoke test also affects that job, including the REST release
+   smoke test and the Native Image executable check.
+3. Otherwise a **text** file (documentation, specification chapters, changelog fragments, images,
+   evidence manifests) affects no test, mutation or analysis job, and a file of the **repository's
+   own tooling** (its scripts, their tests, the workflows other than `gradle.yml`) affects the
+   analysis job, and the mutation jobs when they read it. Both kinds are closed lists in the script.
+4. Every other file affects **every** job: build scripts, `gradle/`, this workflow, the actions it
+   uses, the rule's own script, and any path the lists do not name.
+
+The jobs that judge the pull request as a whole always run: compilation, sign-off, changelog, private text,
+evidence, frozen format corpus, traceability and the Python and benchmark tooling tests. An empty list of changed files,
+and every event other than a pull request, runs every eligible job. Event restrictions, the Sonar
+eligibility condition and the presence of divided mutation work still apply. When the rule cannot be evaluated the run
+MUST fail; it MUST NOT leave a job out. A new job or a new module test MUST be entered in the
+rule's table; a test compares the table with the workflow.
+
+### CONV-502 — Left out, passed and not judged are different results
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [ci_scope.py](../.github/scripts/ci_scope.py) `judge`, `format_verdict`; [gradle.yml](../.github/workflows/gradle.yml) (`Verdict`)
+- **Verified by:** [test_ci_scope.py](../.github/scripts/tests/test_ci_scope.py) `VerdictTest`, `RepositoryTest`
+- **Evidence class:** code+test (local execution; the CI jobs arrive with the same change)
+- **Gap/note:** GitHub reports `skipped` both for a job its condition left out and for a job whose prerequisite failed, counts either as satisfied when the check is required, and shows a matrix job that was left out once, under its name before the matrix is filled in. `DCO sign-off` is the one required check of `main`; whether `CI verdict` joins it is the maintainer's decision. The merge script is not in this repository.
+
+Every check name that a pull request had before the rule of CONV-501 MUST keep its name when it
+runs. A job that is left out MUST appear with the conclusion `skipped`, never as a passed job that
+did nothing.
+
+The last job of the workflow, `CI verdict`, MUST run whatever the others did, unless the whole run
+is cancelled; the verdict is then cancelled too, and a cancelled check satisfies no requirement. It
+compares the plan of CONV-501 with GitHub's result for every job and gives each check, by its full name, exactly one
+state: **passed**, **left out** with the rule's reason, **failed**, or **not judged** (a job that was
+planned and was cancelled or skipped, for example because its prerequisite failed). It MUST fail
+when a check failed or was not judged, except a job whose failure is advisory (CONV-202), which it
+names as such. A job that is allowed to fail MUST report the outcome of its check itself, because GitHub
+may show its failure to later jobs as a success. Without a plan every job counts as planned. The states MUST be in the job summary and,
+machine-readable, in the `ci-verdict` artifact.
+
+For a rerun, each matrix check uses its latest applicable job record across attempts of the same
+workflow run, retaining successful siblings that were not rerun. Two records for the same check
+and attempt are duplicate evidence. Retried producers replace their uniquely named verdict and
+mutation-part artifacts so that consumers receive the current evidence.
+Only declared check names contribute individual evidence. Skipped, unexpanded matrix names
+are not checks and may repeat; they must not prevent a verdict. A missing declared check still
+remains not judged when planned, even if an unexpanded record exists.
+
+### CONV-503 — A new push ends the older run of its pull request
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** `concurrency` of the workflows in [.github/workflows](../.github/workflows)
+- **Verified by:** [test_ci_scope.py](../.github/scripts/tests/test_ci_scope.py) `SupersededRunTest`
+- **Evidence class:** code+test (local execution; the CI jobs arrive with the same change)
+- **Gap/note:** 22 of the 85 completed pull-request runs among the last 100 were outdated when they ended and used 1,781 runner minutes after the newer push. Until this change `native-library-smoke.yml`, `native-library.yml` and the Sonar job cancelled older runs on `main`.
+
+In every workflow that a pull request starts, a new push to the pull request MUST cancel the runs of
+its older revisions, and MUST NOT cancel a run of another pull request or another workflow. A run
+for any other event (a push to `main` or a release branch, a tag, a schedule, a dispatch) MUST NOT
+be cancelled or replaced while waiting by another run because of this rule. A workflow that no pull request starts
+MUST NOT cancel its runs because a newer one exists.
+
+### CONV-504 — What each platform runs
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [gradle.yml](../.github/workflows/gradle.yml) (`TestCore`, `TestPlatformsCore`, `TestPlatformsQuery`, `TestPlatformsMacOS`); [build.gradle](../bundles/sirix-core/build.gradle) (`coreTestLane`)
+- **Verified by:** [test_ci_scope.py](../.github/scripts/tests/test_ci_scope.py) `PlatformTest`; `:sirix-core:verifyCoreTestLanes` and the task lists recorded in [CI_CORE_HEADROOM.md](../docs/CI_CORE_HEADROOM.md)
+- **Evidence class:** code+test (local execution; the CI jobs arrive with the same change)
+- **Gap/note:** In 300 measured runs every failure macOS found was in a test of its `core-non-index` job, where the storage, file and crash tests are; `core-index` and `query` found none, waited 47 and 55 minutes at the median, and found no runner at all in about half of the last 100 runs. Linux ARM found no failure of its own either, but a download failure hid its results in 28 of the last 100 runs, so it keeps its jobs.
+
+Linux x86 runs every test of every module. Windows and Linux ARM run every module's tests except the
+suites tagged heavy, on every pull request the rule of CONV-501 lets them start for. macOS runs, on a
+pull request, the `sirix-core` tests outside `io.sirix.index` and the isolated test tasks; its index
+and query tests run for every push to `main`, for release branches and nightly.
+
+Before running the tests, the build MUST check the compiled `sirix-core` test classes against both
+partitions. A missing class, a class selected twice or an empty lane MUST fail the check. The
+partition applies before the exclusions common to all lanes, including classes run in isolated tasks.
+
+On Linux x86 the four lanes are `hot-property`, `remaining-index`, `storage` and `non-index`. The
+first two divide the index tree. Outside it, `storage` includes the package trees on one list and
+`non-index` takes everything else. Each job keeps its 35-minute limit. When coverage is requested,
+all four MUST supply test results and execution data. The other platforms keep the two complementary
+filters `index` and `non-index`, with the heavy tests excluded. The macOS pull request exception above
+still applies.
+
+The isolated test tasks of `sirix-core`, which the partition by `coreTestLane` does not cover, MUST
+run in exactly one `sirix-core` job of each platform, the `non-index` one, and MUST run when no
+lane is named.
+
 ## Status and terminology (CONV-101, CONV-102)
 
 | Status | Meaning |
@@ -1366,7 +1593,7 @@ Evidence classes are `code+test`, `code-only`, and `doc-only (unverified)`.
 Source inspection establishes what code and assertions say; it does not establish a test pass.
 `implementation-defined` means documented in CONF; `unspecified` promises no behavior.
 `Draft` means awaiting chapter adoption; `Adopted` means binding; `Frozen` adds compatibility protection.
-Paths are repository-relative, with symbols rather than drifting line numbers.
+Paths are repository-relative, with symbols rather than drifting line numbers (CONV-106).
 
 Trace rollout: report-only before 1.0; then unknown IDs, stale mappings, ID hygiene and dead
 citations become blocking, and unmapped MUSTs block new requirements. Passing-result evidence,
@@ -1376,8 +1603,9 @@ CONV-404 what a waiver is.
 
 ## Official budget inventory (CONV-301)
 
-These six production-work assertions are official budgets despite not matching the current
-Work budgets selectors (the probe infrastructure self-test is not counted).
+These eight production-work assertions are official budgets although they stand outside the budget
+packages. The *Work budgets* block names each of them (the self-tests of the counting instruments,
+`SortedViewReadProbeTest` and `CoreDiffReadOracleTest`, are not counted).
 Each row refines CONV-301 and maps directly to executable assertions; bounds apply to
 that suite's stated fixture, not to arbitrary datasets.
 
@@ -1389,9 +1617,11 @@ that suite's stated fixture, not to arbitrary datasets.
 | [TemporalAggregateBoundPresenceTest](../bundles/sirix-query/src/test/java/io/sirix/query/TemporalAggregateBoundPresenceTest.java) | exactly one live group head per binding, 0 projection BODY segments, 0 valid-time interval references, same result as the independent query oracle |
 | [BitemporalTemporalAggregateTimestampTest](../bundles/sirix-query/src/test/java/io/sirix/query/bench/bitemporal/BitemporalTemporalAggregateTimestampTest.java) | Q6/Q7/Q8/Q11 decode exactly two declared group heads per binding, 0 projection BODY segments, 0 valid-time interval references, oracle parity |
 | [ValidTimeContainerMoveQueryTest](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/temporal/ValidTimeContainerMoveQueryTest.java):assertArrayScope | 0 posting-reference enumeration; empty membership uses 1 lookup and 0–1 evidence visits, present membership 2 lookups and 1–2 visits, exact expected node keys |
+| [ValidTimeAdmissionTest](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/temporal/ValidTimeAdmissionTest.java) | 0 posting chunks for a warmed proof of an immutable cohort, at least 1 after a change, a revert or another point; exact expected identifiers |
+| [BucketedSideReuseInterleavingTest](../bundles/sirix-query/src/test/java/io/sirix/query/compiler/translator/BucketedSideReuseInterleavingTest.java) | 0 bucketed sides built by a reader whose side another reader published between its two lookups |
 
-Planned tooling adds these exact selectors to the maintained invocation/catalogue and
-checks drift. Existing budgets remain official as well; no bound is weakened here.
+A test checks that a class of this kind is not added without its selector. Existing budgets remain
+official as well; no bound is weakened here.
 
 The normal Work budgets selector also includes this cold-open discovery budget:
 
@@ -1421,13 +1651,17 @@ remain required follow-up work.
 | CONV-103 | No existing test mapped. **Planned:** Review acceptance: requirement-to-test-to-change mapping, PIT artifact with survivor dispositions; for docs-only changes, links, IDs, traceability and evidence audit instead of artificial application tests. | proposed |
 | CONV-104 | [test_spec_trace.py](tools/tests/test_spec_trace.py): see CONV-401 to CONV-406. | partial |
 | CONV-105 | No existing test mapped. **Planned:** SpecChangeCompatibilityTest and release review: compare the frozen requirement corpus and API/format baselines, reject an unclassified incompatible change. | proposed |
+| CONV-106 | [test_doc_references.py](../.github/scripts/tests/test_doc_references.py) `LineReferenceTest`, `SymbolReferenceTest`, `JavaMembersTest`, `MemberPropertyTest`, `FailClosedTest`, `WorkflowTest`. | partial |
+| CONV-107 | [test_doc_references.py](../.github/scripts/tests/test_doc_references.py) `LinkTest`, `WorkflowTest`. | partial |
+| CONV-108 | [OptimizerStageInventoryTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/compiler/optimizer/OptimizerStageInventoryTest.java). | partial |
 | CONV-201 | [test_pr_mutation_dispositions.py](../.github/scripts/tests/test_pr_mutation_dispositions.py) `DispositionRecordTest`. | partial |
 | CONV-202 | [test_pr_mutation_dispositions.py](../.github/scripts/tests/test_pr_mutation_dispositions.py) `VerdictTest`, `MergeBaseFileTest`, `CensusVerdictTest`, `PartialResultTest`, `ClassReaderTest`. | partial |
 | CONV-203 | [test_pr_mutation_dispositions.py](../.github/scripts/tests/test_pr_mutation_dispositions.py) `ReviewTest`, `RefactorHelperTest`, `CounterfactualTest`; review acceptance; sample-refactor churn in the PR. | partial |
 | CONV-204 | [test_pr_mutation_dispositions.py](../.github/scripts/tests/test_pr_mutation_dispositions.py) `AssociationTest`; release-contract selection tests in test_pr_mutation.py. | partial |
 | CONV-205 | [ChangedLineInterceptorTest.java](../tools/pit-changed-lines/src/test/java/io/sirix/pit/ChangedLineInterceptorTest.java); [test_pr_mutation_dispositions.py](../.github/scripts/tests/test_pr_mutation_dispositions.py) `CensusVerdictTest`; [test_pr_mutation.py](../.github/scripts/tests/test_pr_mutation.py) command construction. | partial |
 | CONV-206 | [test_pr_mutation.py](../.github/scripts/tests/test_pr_mutation.py) `FullScopeTest`; workflow review acceptance. | partial |
-| CONV-301 | LifecycleWorkBudgetTest and LifecycleLockAllocationBudgetTest locally verify the lifecycle refinement. **Planned:** Budget inventory reconciliation against executable work-counter assertions; execute the six mapped suites and the Work budgets block for affected product changes. | proposed |
+| CONV-207 | [test_pr_mutation_parts.py](../.github/scripts/tests/test_pr_mutation_parts.py) `DivisionTest`, `DivisionPropertyTest`, `PartRunTest`, `JudgePartsTest`. | partial |
+| CONV-301 | [test_work_budget_block.py](../.github/scripts/tests/test_work_budget_block.py) checks the inventory; LifecycleWorkBudgetTest and LifecycleLockAllocationBudgetTest locally verify the lifecycle refinement. | partial |
 | CONV-302 | [test_timed_gate.py](../bundles/sirix-query/bench/common/test_timed_gate.py): pinned thresholds, scale invariance, the 2026-11-23 A/A control, shifted arms, the stop rule, allocation and the error cases; [test_bench_ledger.py](../bundles/sirix-query/bench/common/test_bench_ledger.py): allocation legs refused unless measured with escape analysis off, the Graal JIT disabled (HotSpot C2), a non-collecting collector and a fixed batch, and their figure per operation; [test_kit_recording.py](../bundles/sirix-query/bench/common/test_kit_recording.py) `ClickBenchColdRoundsTest`. | partial |
 | CONV-303 | [test_bench_ledger.py](../bundles/sirix-query/bench/common/test_bench_ledger.py): capture, fingerprint, hosted runner class (`RunnerTest`), CPU leg (`CpuLegTest`), conditions record, row schema, append-only file, run directory, importers; [test_kit_recording.py](../bundles/sirix-query/bench/common/test_kit_recording.py). | partial |
 | CONV-304 | [test_bench_trend.py](../bundles/sirix-query/bench/common/test_bench_trend.py): steady, step, slow drift, unconfirmed outlier, speedup, unstable series, short history, conditions boundary, report, zero levels, hosted informational series, hosted allocation pooled over CPU classes (on the recorded ledger); [bench/nightly](../bundles/sirix-query/bench/nightly/README.md) tests: recorder, analysis and merge of the two detectors, window and schedule with start delays up to 20 hours, night naming, deferred nights merged from recorded artifacts, site dispatch, publisher, issues, dashboard. | partial |
@@ -1443,3 +1677,7 @@ remain required follow-up work.
 | CONV-404 | [test_spec_trace.py](tools/tests/test_spec_trace.py) `WaiverTest`; [test_spec_trace_properties.py](tools/tests/test_spec_trace_properties.py) `WaiverPropertyTest`. | partial |
 | CONV-405 | [test_spec_trace.py](tools/tests/test_spec_trace.py) `BlockingTest`, `WorkflowTest`. | partial |
 | CONV-406 | [test_spec_trace.py](tools/tests/test_spec_trace.py) `SelectionTest`, `WorkflowTest`; [test_pr_mutation_requirements.py](../.github/scripts/tests/test_pr_mutation_requirements.py) `RequirementTestsTest`, `ExcludedSourceTest`. | partial |
+| CONV-501 | [test_ci_scope.py](../.github/scripts/tests/test_ci_scope.py) `RuleTest`, `RulePropertyTest`, `ReadersTest`, `RepositoryTest`. | partial |
+| CONV-502 | [test_ci_scope.py](../.github/scripts/tests/test_ci_scope.py) `VerdictTest`, `RepositoryTest`. | partial |
+| CONV-503 | [test_ci_scope.py](../.github/scripts/tests/test_ci_scope.py) `SupersededRunTest`. | partial |
+| CONV-504 | [test_ci_scope.py](../.github/scripts/tests/test_ci_scope.py) `PlatformTest`. | partial |
