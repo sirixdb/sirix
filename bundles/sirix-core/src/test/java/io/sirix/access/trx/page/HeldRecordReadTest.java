@@ -41,8 +41,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * A page may hold a record as an object beside its slots, and a read has to answer with it
- * ({@link StorageEngineReader#getValue}). A compressed string is readable only with the symbol table
- * its page names, so the read hands the record that table.
+ * ({@link StorageEngineReader#getValue}). A compressed string is readable only with the symbol
+ * table its page names, so the read hands the record that table.
  */
 final class HeldRecordReadTest {
 
