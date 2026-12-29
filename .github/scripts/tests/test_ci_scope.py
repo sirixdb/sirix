@@ -5,6 +5,7 @@ against a plain model of it. `RepositoryTest` compares the rule's table with the
 new job, a renamed check or a new module test that the table does not know fails here.
 """
 import contextlib
+from dataclasses import dataclass
 import io
 import itertools
 import json
@@ -688,6 +689,74 @@ class RepositoryTest(unittest.TestCase):
                         self.assertEqual([argv[i + 1] for i, token in enumerate(argv) if token == f'--{key}'], list(modules))
                     self.assertEqual(argv[argv.index('--output') + 1], f'$RUNNER_TEMP/{artifact}')
 
+
+
+@dataclass(frozen=True)
+class ArtifactUpload:
+    name: str
+    replace: bool
+
+    def publish(self, artifacts, contents):
+        if self.name in artifacts and not self.replace:
+            raise ValueError('artifact already exists: ' + self.name)
+        artifacts[self.name] = contents
+
+
+class ArtifactRetryTest(unittest.TestCase):
+    """CONV-502, CONV-207, FMT-406: effective inputs under the pinned upload contract."""
+
+    def parts(self):
+        import pr_mutation
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp)
+            modules = {'sirix-core': ['A.java'], 'sirix-rest-api': ['B.java']}
+            changed = {'sirix-core': {'A.java': list(range(1, 4002))},
+                       'sirix-rest-api': {'B.java': list(range(1, 4002))}}
+            (output / 'selection.json').write_text(json.dumps({'modules': modules, 'changed_lines': changed}))
+            return pr_mutation.list_parts(output)
+
+    def uploads(self, workflow, parts):
+        found = {}
+        for job_name, job in workflow['jobs'].items():
+            entries = parts if job_name == 'MutationParts' else combinations(job)
+            for entry in entries:
+                producer = json.dumps({key: value for key, value in entry.items() if key != 'artifact'}, sort_keys=True)
+                for index, step in enumerate(job['steps']):
+                    if not step.get('uses', '').startswith('actions/upload-artifact@'):
+                        continue
+                    inputs = step['with']
+                    name = fill(inputs['name'], entry)
+                    self.assertNotIn('${{', name)
+                    replace = inputs.get('overwrite', 'false').lower()
+                    self.assertIn(replace, ('true', 'false'))
+                    found[(job_name, producer, index)] = ArtifactUpload(name, replace == 'true')
+        return found
+
+    def test_artifact_names_are_unique_stable_and_match_their_consumers(self):
+        parts = self.parts()
+        core = self.uploads(load(WORKFLOWS / 'gradle.yml'), parts)
+        digest = self.uploads(load(WORKFLOWS / 'format-corpus.yml'), [])
+        self.assertEqual(core, self.uploads(load(WORKFLOWS / 'gradle.yml'), list(reversed(parts))))
+        self.assertEqual(len(core), len({upload.name for upload in core.values()}))
+        self.assertEqual({upload.name for key, upload in core.items() if key[0] == 'Verdict'}, {'ci-verdict'})
+        self.assertEqual({upload.name for key, upload in core.items() if key[0] == 'MutationParts'},
+                         {f'{lane}-part-{number}' for lane in ('pr-mutation', 'pr-mutation-rest')
+                          for number in range(1, 11)})
+        self.assertEqual({upload.name for upload in digest.values()},
+                         {'corpus-ubuntu-latest', 'corpus-ubuntu-24.04-arm',
+                          'corpus-macos-latest', 'corpus-windows-latest'})
+
+    def test_retry_replaces_each_producers_artifact_without_changing_siblings(self):
+        for file in ('gradle.yml', 'format-corpus.yml'):
+            uploads = self.uploads(load(WORKFLOWS / file), self.parts())
+            for producer, upload in uploads.items():
+                with self.subTest(workflow=file, producer=producer):
+                    artifacts = {'unrelated-sibling': 'keep'}
+                    for sibling in uploads.values():
+                        sibling.publish(artifacts, 'attempt-one')
+                    expected = {**artifacts, upload.name: 'attempt-two'}
+                    upload.publish(artifacts, 'attempt-two')
+                    self.assertEqual(artifacts, expected)
 
 
 class RetryEvidenceTest(unittest.TestCase):

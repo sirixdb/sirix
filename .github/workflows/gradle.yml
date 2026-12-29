@@ -199,6 +199,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: coverage-pit-tooling
+          overwrite: true
           path: tools/pit-changed-lines/build/reports/jacoco/test/jacocoTestReport.xml
           if-no-files-found: error
           retention-days: 3
@@ -252,6 +253,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: coverage-python
+          overwrite: true
           path: ${{ runner.temp }}/python-coverage.xml
           if-no-files-found: error
           retention-days: 3
@@ -397,6 +399,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: spec-trace
+          overwrite: true
           path: ${{ runner.temp }}/spec-trace
           if-no-files-found: warn
           retention-days: 14
@@ -542,6 +545,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: pr-mutation
+          overwrite: true
           path: ${{ runner.temp }}/pr-mutation
           if-no-files-found: warn
           retention-days: 14
@@ -648,6 +652,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: pr-mutation-rest
+          overwrite: true
           path: ${{ runner.temp }}/pr-mutation-rest
           if-no-files-found: warn
           retention-days: 14
@@ -699,6 +704,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ${{ matrix.artifact }}
+          overwrite: true
           path: ${{ runner.temp }}/${{ matrix.lane }}
           if-no-files-found: warn
           retention-days: 14
@@ -914,6 +920,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: test-reports-${{ matrix.os }}-${{ matrix.lane.name }}
+          overwrite: true
           path: |
             **/build/reports/tests/
             **/build/test-results/
@@ -999,6 +1006,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: test-reports-sirix-rest-api
+          overwrite: true
           path: 'bundles/sirix-rest-api/build/reports/tests'
           retention-days: 14
       - name: Checkout Python client
@@ -1150,6 +1158,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ci-verdict
+          overwrite: true
           path: ${{ runner.temp }}/ci-verdict.json
           if-no-files-found: warn
           retention-days: 14
