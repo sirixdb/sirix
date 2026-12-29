@@ -1947,15 +1947,19 @@ public final class StringRegion {
         int longest = 0;
         for (int entry = 0; entry < entries; entry++) {
           final int length = lengths[entry];
-          // A time is a number on a row page, in another column.
-          if (length > TimestampText.BEHIND_YEAR && TimestampText.mayBeTime(length,
-              tagStores[tag][entry].byteAt(tagOffsets[tag][entry] + TimestampText.BEHIND_YEAR))) {
-            continue;
+          if (length > TimestampText.BEHIND_YEAR) {
+            final ValueStore store = tagStores[tag][entry];
+            final int offset = tagOffsets[tag][entry];
+            if (TimestampText.mayBeTime(length, store.byteAt(offset + TimestampText.BEHIND_YEAR))
+                && bound.takesTime(store.segment(), offset, length)) {
+              continue;
+            }
           }
           different++;
           bytes += length;
           longest = Math.max(longest, length);
         }
+        bound.addTimes(tagDictIds[tag].size(), entries);
         if (different == entries) {
           bound.addTexts(tagDictIds[tag].size(), different, bytes, longest);
         } else {
@@ -2792,6 +2796,8 @@ public final class StringRegion {
      */
     private static final class ValueStore {
       private byte[] bytes = new byte[1024];
+      /** The bytes for whoever reads memory, made when it is asked for the first time. */
+      private @Nullable MemorySegment segment;
       private int length;
       private int foreignReferences;
       private boolean resetPending;
@@ -2807,6 +2813,13 @@ public final class StringRegion {
         System.arraycopy(source, sourceOffset, bytes, offset, sourceLength);
         length = required;
         return offset;
+      }
+
+      private MemorySegment segment() {
+        if (segment == null) {
+          segment = MemorySegment.ofArray(bytes);
+        }
+        return segment;
       }
 
       private byte byteAt(final int offset) {
@@ -2861,6 +2874,7 @@ public final class StringRegion {
         }
         final long doubled = Math.min((long) Integer.MAX_VALUE, (long) bytes.length << 1);
         bytes = Arrays.copyOf(bytes, checkedEncodedLength(Math.max((long) required, doubled)));
+        segment = null;
       }
 
       private int capacity() {
