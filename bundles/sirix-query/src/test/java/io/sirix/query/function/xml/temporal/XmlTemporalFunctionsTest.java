@@ -12,6 +12,7 @@ import io.brackit.query.jdm.Iter;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.StoreTextFiles;
 import io.sirix.access.ValidTimeConfig;
 import io.sirix.access.XmlValidTimePaths;
 import io.sirix.api.Database;
@@ -24,7 +25,6 @@ import io.sirix.query.node.XmlDBCollection;
 import io.sirix.query.node.XmlDBNode;
 import io.sirix.spec.Verifies;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -321,10 +321,10 @@ final class XmlTemporalFunctionsTest {
                                  .resolve(DatabaseConfiguration.DatabasePaths.DATA.getFile())
                                  .resolve(XmlValidTimeFixture.RESOURCE)
                                  .resolve(ResourceConfiguration.ResourcePaths.CONFIG_BINARY.getPath());
-    final String written = Files.readString(settings);
+    final String written = StoreTextFiles.readSettings(settings);
     final String earlier = written.replace("\"@validFrom\"", "\"$.validFrom\"");
     assertNotEquals(written, earlier);
-    Files.writeString(settings, earlier);
+    StoreTextFiles.writeSettings(settings, earlier);
 
     for (final Executable call : List.<Executable>of(() -> fixture.validAt(FEBRUARY),
         () -> fixture.openBitemporal(FEBRUARY))) {
