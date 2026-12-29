@@ -51,8 +51,11 @@ public final class FaultInjectingStorage implements IOStorage {
 
   private final IOStorage delegate;
 
-  private FaultInjectingStorage(final IOStorage delegate) {
+  private final String resourceName;
+
+  private FaultInjectingStorage(final IOStorage delegate, final String resourceName) {
     this.delegate = Objects.requireNonNull(delegate, "delegate");
+    this.resourceName = Objects.requireNonNull(resourceName, "resourceName");
   }
 
   @Override
@@ -66,6 +69,10 @@ public final class FaultInjectingStorage implements IOStorage {
       throw new SimulatedCrashException("successor writer creation");
     }
     final FaultInjectingWriter writer = new FaultInjectingWriter(delegate.createWriter());
+    final PlannedFault planned = PLANNED.get();
+    if (planned != null && planned.resourceName.equals(resourceName) && PLANNED.compareAndSet(planned, null)) {
+      writer.injectAt(planned.point, planned.afterNCalls);
+    }
     LAST_WRITER.set(writer);
     return writer;
   }
@@ -104,6 +111,24 @@ public final class FaultInjectingStorage implements IOStorage {
     return FAIL_NEXT_WRITER.get();
   }
 
+  private record PlannedFault(String resourceName, FaultInjectingWriter.Point point, int afterNCalls) {
+  }
+
+  private static final AtomicReference<PlannedFault> PLANNED = new AtomicReference<>();
+
+  /**
+   * Arms the next writer that the resource gets, for code that opens and closes its own write
+   * transaction, so that {@link #lastWriter()} comes too late.
+   *
+   * @param resourceName the resource; other resources under the root are left alone
+   * @param point where the writer fails
+   * @param afterNCalls see {@link FaultInjectingWriter#injectAt}
+   */
+  public static void injectAtNextWriterOf(final String resourceName, final FaultInjectingWriter.Point point,
+      final int afterNCalls) {
+    PLANNED.set(new PlannedFault(resourceName, point, afterNCalls));
+  }
+
   private static final AtomicReference<Path> INJECTING_ROOT = new AtomicReference<>();
 
   /** The provider instance currently registered, for exact removal on uninstall. */
@@ -139,7 +164,7 @@ public final class FaultInjectingStorage implements IOStorage {
         final Path root = INJECTING_ROOT.get();
         final IOStorage builtIn = StorageType.FILE_CHANNEL.getInstance(resourceConfig);
         if (root != null && resolveReal(resourceConfig.resourcePath).startsWith(root)) {
-          return new FaultInjectingStorage(builtIn);
+          return new FaultInjectingStorage(builtIn, resourceConfig.getName());
         }
         return builtIn;
       }
@@ -161,6 +186,7 @@ public final class FaultInjectingStorage implements IOStorage {
       providersMap().remove(PROVIDER_NAME, installed);
     }
     FAIL_NEXT_WRITER.set(false);
+    PLANNED.set(null);
     INJECTING_ROOT.set(null);
     LAST_WRITER.set(null);
   }

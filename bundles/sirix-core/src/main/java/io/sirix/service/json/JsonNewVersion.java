@@ -40,14 +40,15 @@ public final class JsonNewVersion {
    *        transaction
    * @param document the complete new document, exactly one JSON value
    * @return the difference as JSON text, in the format of {@link BasicJsonDiff}
-   * @throws SirixUsageException if {@code document} is not exactly one JSON value; nothing is stored
+   * @throws SirixUsageException if {@code document} is not exactly one JSON value, or nested more
+   *         than 255 levels deep; nothing is stored
    */
   public static String store(final JsonResourceSession session, final String document) {
     requireNonNull(session, "session");
     requireNonNull(document, "document");
     if (!JsonFMSEImport.isOneJsonValue(document)) {
-      throw new SirixUsageException("The new version must be exactly one JSON value, for example {\"price\":95}.",
-          "A path or a URL is not accepted.");
+      throw new SirixUsageException("The new version must be exactly one JSON value, for example {\"price\":95},",
+          "nested at most 255 levels deep. A path or a URL is not accepted.");
     }
     final int revision;
     try {

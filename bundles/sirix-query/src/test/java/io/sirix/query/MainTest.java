@@ -537,7 +537,7 @@ final class MainTest {
   void batchQueryErrorExitsTheProcessWithADiagnostic() throws Exception {
     final Path error = directory.resolve("error.txt");
     final Process process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-        "--enable-preview", "--add-modules=jdk.incubator.vector", "--enable-native-access=ALL-UNNAMED", "-Xmx128m",
+        "--add-modules=jdk.incubator.vector", "--enable-native-access=ALL-UNNAMED", "-Xmx128m",
         "-Dstderr.encoding=UTF-8", "-Duser.home=" + directory, "-cp", System.getProperty("java.class.path"),
         Main.class.getName(), "-q", "1+").redirectOutput(directory.resolve("out.txt").toFile())
                                          .redirectError(error.toFile())
@@ -562,7 +562,7 @@ final class MainTest {
     for (int mode = 0; mode < 3; mode++) {
       final List<String> arguments =
           new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-              "--enable-preview", "--add-modules=jdk.incubator.vector", "--enable-native-access=ALL-UNNAMED",
+              "--add-modules=jdk.incubator.vector", "--enable-native-access=ALL-UNNAMED",
               "-Xmx128m", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "-Duser.home=" + directory,
               "-Dlogback.configurationFile=" + logging, "-cp", System.getProperty("java.class.path"),
               Main.class.getName(), "-qf", query.toString()));

@@ -115,6 +115,19 @@ final class JsonNewVersionTest {
     assertEquals(JsonParser.parseString(text), JsonParser.parseString(text(2)));
   }
 
+  /** The JSON reader counts the levels itself, so that a hostile text cannot exhaust the stack. */
+  @Test
+  void aDocumentHasAtMost255Levels() {
+    final String deepest = "[".repeat(255) + "]".repeat(255);
+    JsonNewVersion.store(session, deepest);
+    assertEquals(deepest, text(2));
+    final SirixUsageException refusal =
+        assertThrows(SirixUsageException.class, () -> JsonNewVersion.store(session, "[" + deepest + "]"));
+    assertTrue(refusal.getMessage().contains("255"), refusal::getMessage);
+    assertEquals(2, session.getMostRecentRevisionNumber());
+    assertTrue(session.getNodeTrx().isEmpty());
+  }
+
   @Test
   void theCallLeavesNoFileBehind() throws IOException {
     JsonNewVersion.store(session, "[1,2,3]");

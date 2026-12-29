@@ -7,6 +7,7 @@ import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.MutationGate;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.diff.algorithm.fmse.json.JsonFMSE;
 import io.sirix.exception.SirixException;
@@ -98,12 +99,32 @@ public final class JsonFMSEImport {
   private static int importStaged(final JsonResourceSession target, final Path staged) {
     try (final var database = Databases.openJsonDatabase(staged);
         final var session = database.beginResourceSession("shredded");
-        final var reader = session.beginNodeReadOnlyTrx();
-        final var writer = target.beginNodeTrx();
-        final var diff = JsonFMSE.createInstance()) {
-      final int revision = writer.getRevisionNumber();
-      diff.diff(writer, reader); // committed when diff is closed
-      return revision;
+        final var reader = session.beginNodeReadOnlyTrx()) {
+      final JsonNodeTrx writer = target.beginNodeTrx();
+      try {
+        final int revision = writer.getRevisionNumber();
+        try (final var diff = JsonFMSE.createInstance()) {
+          diff.diff(writer, reader); // committed when diff is closed
+        }
+        writer.close();
+        return revision;
+      } catch (final RuntimeException | Error failure) {
+        discard(writer, failure);
+        throw failure;
+      }
+    }
+  }
+
+  /**
+   * Ends the transaction of an import that failed. A commit that failed leaves its changes in the
+   * transaction, and {@code close} refuses those: the transaction would stay open, and with it the
+   * resource closed to every later writer.
+   */
+  private static void discard(final JsonNodeTrx writer, final Throwable failure) {
+    try (writer) {
+      writer.rollback();
+    } catch (final RuntimeException | Error cleanupFailure) {
+      failure.addSuppressed(cleanupFailure);
     }
   }
 

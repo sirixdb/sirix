@@ -83,7 +83,8 @@ reflection, and the programs of `FewestOptionsTest` run without it.
 The build passes the shorter list as well, to the compiler, the tests, the start scripts and the
 container image, so a new need shows as a failure there. Three places keep the old options:
 
-- the benchmark tasks, because their results are compared with results taken under those options;
+- the benchmark tasks and the scripts that start them, because their results are compared with results
+  taken under those options;
 - the native image builds, because no GraalVM was at hand to test a change;
 - the tests of `sirix-query`, which keep `--enable-preview` for one test that uses a preview API.
 
@@ -162,6 +163,6 @@ Each row names what was done and the price of the alternative.
 | Signing | A local publication is unsigned, except in the release rehearsal, which asks for signatures. | Sign always. Nobody without a key can try `main` in another project. |
 | Which node is a changed field? | A field of a kept object keeps its node if name and JSON type stay. | Similarity only, as on `main`. Shorter code, but the answer to "what changed" is a deletion and an insertion, and the history of the field ends. |
 | Elements of an array | Matched by similarity; an element that changed by more than half becomes a new node. | A key named by the caller, such as `id`. Orders in a list would keep their history whatever changes. It needs an option on the resource or the call, and rules for missing and repeated keys. |
-| A stable method for a new version | `JsonNewVersion.store` is listed as stable. | List it as expert until 1.1. The name could still change, and nobody could rely on it in 1.0. |
+| A stable method for a new version | `JsonNewVersion.store` is listed as expert: its name and its answer can still change. | List it as stable. A program could rely on it for all of 1.x, and a better name or a second argument would have to come beside it. |
 | The difference of XML in Java | Not built. | (a) Move the update script to `sirix-core`: quick, but the caller gets a program, not data. (b) A format like the one of JSON, with paths for attributes and mixed text: useful to every client, and a new contract to specify and keep. Recommended: (b), after 1.0. |
 | A REST route for a new version | Not built. | `PUT` with a parameter that keeps the history. One request for clients of any language; it needs its own rules for conditional writes. |

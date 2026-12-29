@@ -16,7 +16,8 @@ mvn -q compile exec:exec     # with Maven
 ```
 
 The JVM prints a few warnings first. They are harmless: one is about the Vector API, which Java still
-calls incubating, the others about `sun.misc.Unsafe` in a library for checksums. Then you see:
+calls incubating, the others about `sun.misc.Unsafe` in a library for checksums and, with some versions of
+Maven, in Maven itself. Then you see:
 
 ```text
 What changed between revision 1 and 3:
@@ -28,7 +29,12 @@ The price in each revision:
 The price on 10 January
   as we knew it before the correction: 100
   as we know it now:                   95
+
+The database is in /tmp/order-history8431071808430178268
 ```
+
+Version 1.0.0-beta7 ends with one more line, `# [StorageProfile] dump called: …`. It means nothing; later
+versions do not print it.
 
 If you see `release version 25 not supported` or `SirixDB needs JDK 25`, set `JAVA_HOME` to the folder
 of a JDK 25.
@@ -89,10 +95,12 @@ mvn -q compile exec:exec -Dexample=LawHistory     # or: ./gradlew -q run -Pexamp
 ```
 
 ```text
-Revision 1, 2026-12-29T01:49:44.433935Z: Shops close at 20:00.
-Revision 2, 2026-12-29T01:49:44.458511Z: Shops close at 22:00.
+Revision 1, 2026-12-29T05:41:51.287Z: Shops close at 20:00.
+Revision 2, 2026-12-29T05:41:51.406Z: Shops close at 22:00.
 
-At 2026-12-29T01:49:44.451555157Z the law said: Shops close at 20:00.
+At 2026-12-29T05:41:51.351122993Z the law said: Shops close at 20:00.
+
+The database is in /tmp/law-history909469117536944906/laws
 ```
 
 [`LawInForce.java`](examples/first-program/src/main/java/LawInForce.java) adds the difference and both

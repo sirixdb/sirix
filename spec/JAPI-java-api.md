@@ -329,15 +329,15 @@ The public API of `sirix-query` exposes types of `sirix-core`. Its published met
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [JsonNewVersion.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/JsonNewVersion.java); [JsonFMSEImport.java](../bundles/sirix-core/src/main/java/io/sirix/diff/service/JsonFMSEImport.java):`importNewVersion`; [Import.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/io/Import.java)
-- **Verified by:** [JsonNewVersionTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/JsonNewVersionTest.java); [JsonNewVersionPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/JsonNewVersionPropertyTest.java)
+- **Verified by:** [JsonNewVersionTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/JsonNewVersionTest.java); [JsonNewVersionFailureTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/JsonNewVersionFailureTest.java); [JsonNewVersionPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/JsonNewVersionPropertyTest.java); [JsonNewVersionOraclePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonNewVersionOraclePropertyTest.java)
 - **Evidence class:** code+test (local execution)
-- **Gap/note:** JSON only. XML has the same import in `xn:import`, but its difference exists as an XQuery script in `sirix-query` only; which form a Java caller should get is open for the maintainer ([decision](../docs/FIRST_HOUR.md#decisions-for-the-maintainer)). The call reads both documents completely and builds the new one in a temporary database beside the target.
+- **Gap/note:** Listed as [expert](JAPI-stable-api-manifest.md), so its signature is no 1.x promise yet. JSON only. XML has the same import in `xn:import`, but its difference exists as an XQuery script in `sirix-query` only; which form a Java caller should get is open for the maintainer ([decision](../docs/FIRST_HOUR.md#decisions-for-the-maintainer)). The call reads both documents completely and builds the new one in a temporary database beside the target.
 
 A program that holds the complete new text of a JSON document MUST be able to store it as the next revision and learn what changed with one call and without a query: `JsonNewVersion.store(session, document)`.
 
 1. **One revision.** A successful call MUST commit exactly one revision. That revision holds `document`: the same values, the same member names, the same order. Every earlier revision stays as it was. A document equal to the newest revision is committed as well; its difference is empty.
 2. **The answer.** The call MUST return what `BasicJsonDiff.generateDiff` returns for the revision the document was compared with and the revision it became, also when other writers commit before or after it. The answer names both revision numbers.
-3. **Refusal.** Text that is not exactly one JSON value under RFC 8259 MUST be refused with `SirixUsageException`. After any failure before the commit there MUST be no new revision, no open write transaction and no file left behind.
+3. **Refusal.** Text that is not exactly one JSON value under RFC 8259, or is nested more than 255 levels deep, MUST be refused with `SirixUsageException`. After any failure before the new revision is durable, a failed commit included, there MUST be no new revision, no open write transaction and no file left behind, and the next call MUST work.
 4. **Ownership.** The call opens and closes its own write transaction. If the session already has one, the call MUST fail as `beginNodeTrx` does. It MUST NOT close the session.
 5. **One algorithm.** `jn:import` MUST store the same revision for the same text.
 
@@ -436,7 +436,7 @@ Every comparison of two JSON revisions MUST use this rule: the flat diff in all 
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [JsonFMSE.java](../bundles/sirix-core/src/main/java/io/sirix/diff/algorithm/fmse/json/JsonFMSE.java):`matchFieldsByName`
-- **Verified by:** [JsonNewVersionPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/JsonNewVersionPropertyTest.java); [JsonNewVersionTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/JsonNewVersionTest.java)
+- **Verified by:** [JsonNewVersionPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/JsonNewVersionPropertyTest.java); [JsonNewVersionOraclePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonNewVersionOraclePropertyTest.java); [JsonNewVersionTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/JsonNewVersionTest.java)
 - **Evidence class:** code+test (local execution)
 - **Gap/note:** Array elements have no name. They are matched by similarity, and this requirement does not promise which element is matched with which. An object in an array is a candidate if at least half of its descendants are unchanged; below that it becomes a new node. A key of its own for array elements, such as an `id` member, is open for the maintainer ([decision](../docs/FIRST_HOUR.md#decisions-for-the-maintainer)).
 
