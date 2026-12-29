@@ -63,7 +63,9 @@ public final class NewDatabase<S extends ResourceSession<?, ?>> implements AutoC
 
   public static DocumentException translateFailure(final Throwable failure) {
     final Throwable cause = failure.getCause();
-    final DocumentException translated = new DocumentException(cause == null ? failure : cause);
+    final DocumentException translated = new DocumentException(cause == null
+        ? failure
+        : cause);
     for (final Throwable cleanupFailure : failure.getSuppressed()) {
       translated.addSuppressed(cleanupFailure);
     }

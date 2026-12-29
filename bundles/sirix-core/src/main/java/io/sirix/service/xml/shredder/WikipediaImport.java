@@ -177,8 +177,7 @@ public final class WikipediaImport implements Import<StartElement> {
   }
 
   @SuppressWarnings("java:S1181")
-  private WikipediaImport(final Path xmlFile, final Database<XmlResourceSession> database,
-      final boolean ownsDatabase) {
+  private WikipediaImport(final Path xmlFile, final Database<XmlResourceSession> database, final boolean ownsDatabase) {
     this.ownsDatabase = ownsDatabase;
     mDatabase = database;
     FileInputStream opened = null;

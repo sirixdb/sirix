@@ -38,5 +38,5 @@
 - Evidence for the CI failure: the failing test method itself, with its read-ahead workers held until the
   directory was gone, failed 5 of 5 times, twice with the message and stack of the CI run. With the
   repair, held in the same way, it passed 5 of 5 times.
-- Lesson: see [LESSONS.md](../LESSONS.md): opening for reading must not create, and `false` must have one
-  meaning.
+- Lesson: see the [lesson fragment](../lessons.d/late-reader-recreates-removed-database.md), for
+  collection into [LESSONS.md](../LESSONS.md).
