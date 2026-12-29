@@ -7,6 +7,7 @@ import io.sirix.cache.IndexLogKey;
 import io.sirix.cache.PageGuard;
 import io.sirix.index.IndexType;
 import io.sirix.page.KeyValueLeafPage;
+import io.sirix.page.NamePage;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.io.TempDir;
@@ -73,6 +74,62 @@ final class DocumentPageLookupTest {
       assertFalse(again.isClosed());
       assertEquals(1, again.getGuardCount());
       assertTrue(PageGuard.release(again));
+    }
+  }
+
+  /**
+   * A page the caches dropped stays whole for whoever holds it. A reader that resolved it last goes
+   * on reading that page, and gives the page of a record up only for the page of another.
+   */
+  @Verifies("JAPI-114")
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void thePageResolvedLastIsReadOnThoughTheCachesDroppedIt(final VersioningType versioning) throws Exception {
+    try (CursorStore store = CursorStore.create(directory, Format.JSON, versioning, 4_000);
+        NodeCursor transaction = store.reader()) {
+      final NodeStorageEngineReader reader =
+          (NodeStorageEngineReader) CursorStore.transaction(transaction).getStorageEngineReader();
+      store.evictEverything();
+      final KeyValueLeafPage a = recordPage(reader, ON_A);
+      store.evictEverything();
+      assertFalse(a.isClosed(), "the reader holds the page of the record it handed out");
+      assertSame(a, recordPage(reader, ON_A + 1), "the page is still the page of its neighbours");
+      assertEquals(1, a.getGuardCount(), "and is held once");
+
+      final KeyValueLeafPage b = recordPage(reader, ON_B);
+      assertTrue(a.isClosed(), "the reader gave the page up, and nobody else held it");
+      assertEquals(1, b.getGuardCount());
+
+      store.evictEverything();
+      assertSame(b, reader.acquireDocumentPage(ON_B), "a move goes to the page the reader has resolved");
+      assertEquals(1, b.getGuardCount(), "the caller holds it now, the reader no longer");
+      assertSame(b, recordPage(reader, ON_B), "a record read goes to the page a move has resolved");
+      assertTrue(PageGuard.release(b));
+
+      final KeyValueLeafPage c = reader.acquireDocumentPage(ON_A);
+      assertNotNull(c);
+      store.evictEverything();
+      assertSame(c, recordPage(reader, ON_A), "also when the reader resolved nothing but the move's page");
+      assertTrue(PageGuard.release(c));
+    }
+  }
+
+  /** The names of a resource have pages of their own, which the reader remembers in the same way. */
+  @Verifies("JAPI-114")
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void theNamePageResolvedLastIsReadOnThoughTheCachesDroppedIt(final VersioningType versioning) throws Exception {
+    try (CursorStore store = CursorStore.create(directory, Format.XML, versioning, 10);
+        NodeCursor transaction = store.reader()) {
+      final NodeStorageEngineReader reader =
+          (NodeStorageEngineReader) CursorStore.transaction(transaction).getStorageEngineReader();
+      final IndexLogKey names =
+          new IndexLogKey(IndexType.NAME, 0, NamePage.ELEMENTS_REFERENCE_OFFSET, reader.getRevisionNumber());
+      store.evictEverything();
+      final var page = (KeyValueLeafPage) reader.getRecordPage(names).page();
+      store.evictEverything();
+      assertSame(page, reader.getRecordPage(names).page());
+      assertEquals(1, page.getGuardCount());
     }
   }
 

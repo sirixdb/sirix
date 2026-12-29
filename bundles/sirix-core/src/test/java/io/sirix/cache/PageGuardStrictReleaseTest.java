@@ -72,6 +72,18 @@ public final class PageGuardStrictReleaseTest {
   }
 
   @Test
+  void aFrameReusedUnderAGuardIsReportedAfterTheRelease() {
+    final KeyValueLeafPage page = newPage();
+    final PageGuard guard = new PageGuard(page);
+    page.incrementVersion();
+
+    assertThrows(FrameReusedException.class, guard::close, "the holder read another page's bytes");
+    assertEquals(0, page.getGuardCount(), "the guard is given back all the same");
+
+    page.close();
+  }
+
+  @Test
   void wrappingAnUnguardedPageIsReportedOnRelease() {
     final KeyValueLeafPage page = newPage();
 

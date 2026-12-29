@@ -21,6 +21,7 @@ import io.sirix.page.KeyValueLeafPage;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.service.xml.shredder.XmlShredder;
 import io.sirix.settings.Constants;
+import io.sirix.settings.StringCompressionType;
 import io.sirix.settings.VersioningType;
 
 import java.nio.file.Path;
@@ -65,11 +66,18 @@ public final class CursorStore implements AutoCloseable {
   /** As above, with or without DeweyIDs. */
   public static CursorStore create(final Path directory, final Format format, final VersioningType versioning,
       final int children, final boolean deweyIds) {
+    return create(directory, format, versioning, children, deweyIds, StringCompressionType.NONE);
+  }
+
+  /** As above, with strings compressed or not. */
+  public static CursorStore create(final Path directory, final Format format, final VersioningType versioning,
+      final int children, final boolean deweyIds, final StringCompressionType compression) {
     final Path file = directory.resolve(format.name().toLowerCase(Locale.ROOT));
     final ResourceConfiguration config = ResourceConfiguration.newBuilder(RESOURCE)
                                                               .versioningApproach(versioning)
                                                               .maxNumberOfRevisionsToRestore(3)
                                                               .useDeweyIDs(deweyIds)
+                                                              .stringCompressionType(compression)
                                                               .build();
     final StringBuilder document = new StringBuilder(children * 12);
     if (format == Format.JSON) {
