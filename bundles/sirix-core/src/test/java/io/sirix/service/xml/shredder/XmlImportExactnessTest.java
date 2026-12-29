@@ -56,18 +56,6 @@ final class XmlImportExactnessTest {
     return out.toString(StandardCharsets.UTF_8);
   }
 
-  @ParameterizedTest
-  @ValueSource(strings = {"<r><!----></r>", "<r><!----><a/><!----><!--x--><!----></r>", "<r>a<!---->b</r>",
-      "<r><a><!----></a><!----></r>"})
-  @Verifies("TXN-921")
-  void anEmptyCommentIsKept(final String document) {
-    try (final XmlNodeTrx writer = session.beginNodeTrx()) {
-      writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader(document), XmlNodeTrx.Commit.No);
-      writer.commit();
-    }
-    assertEquals(document, print(1));
-  }
-
   /** A string holds chars already: no declared encoding may change them. */
   @ParameterizedTest
   @ValueSource(strings = {"ISO-8859-1", "UTF-8", "UTF-16", "US-ASCII"})

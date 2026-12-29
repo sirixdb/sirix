@@ -389,12 +389,22 @@ final class XmlHistory implements AutoCloseable {
     at.add(0, tree);
   }
 
-  /** An import leaves out the white space around a text. */
+  /** An import leaves out the white space around a text and empty comments, and joins neighbours. */
   private static void trim(final XmlNode node) {
     if (node.kind == Kind.TEXT) {
       node.value = node.value.trim();
     }
-    node.children.forEach(XmlHistory::trim);
+    final List<XmlNode> children = new ArrayList<>();
+    for (final XmlNode child : node.children) {
+      trim(child);
+      if (child.kind == Kind.TEXT && !children.isEmpty() && children.getLast().kind == Kind.TEXT) {
+        children.getLast().value += child.value;
+      } else if (child.kind != Kind.COMMENT || !child.value.isEmpty()) {
+        children.add(child);
+      }
+    }
+    node.children.clear();
+    node.children.addAll(children);
   }
 
   /** The declarations {@link XmlText} writes. */

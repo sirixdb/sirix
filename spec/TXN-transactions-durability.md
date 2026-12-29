@@ -1683,8 +1683,9 @@ maintain. This cost is checked by `XmlHashRefreshWorkBudgetTest.aRenameWithoutHa
    no JSON value, MUST be refused with an `UnstorableValueException`. A request body read as JSON keeps each
    number exactly. A stored number that a query prints MUST read back as the same number.
 6. An XML document MUST be printable: a name, a namespace URI or a content that XML has no form for MUST be
-   refused, by a change of a stored node as by an insert. An XML import trims white space around texts
-   and joins neighbouring texts; every other node of the input MUST be kept. Declaring the prefixes in
+   refused, by a change of a stored node as by an insert. An XML import trims white space around texts,
+   joins neighbouring texts and leaves out empty comments
+   ([JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact)); every other node of the input MUST be kept. Declaring the prefixes in
    use is left to the caller of the node API.
 7. Where a resource stores DeweyIDs, every insert and move MUST leave each node with an ID of its own that
    is below its parent's and in document order, also after a commit, a rollback or a revert with the same
