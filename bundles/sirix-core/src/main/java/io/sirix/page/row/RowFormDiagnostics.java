@@ -21,6 +21,7 @@ public final class RowFormDiagnostics {
   private static final LongAdder SHAPE_LONGS = new LongAdder();
   private static final LongAdder PAGE_LONGS = new LongAdder();
   private static final LongAdder LANE_WIDTHS = new LongAdder();
+  private static final LongAdder LINKS_CHECKED = new LongAdder();
 
   private RowFormDiagnostics() {
     throw new AssertionError("no instances");
@@ -62,6 +63,17 @@ public final class RowFormDiagnostics {
     if (ENABLED) {
       LANE_WIDTHS.increment();
     }
+  }
+
+  static void linkChecked() {
+    if (ENABLED) {
+      LINKS_CHECKED.increment();
+    }
+  }
+
+  /** Links whose target was compared with node 0 when a page was opened. */
+  public static long linksChecked() {
+    return LINKS_CHECKED.sum();
   }
 
   /** Document pages that were asked for by a cursor or for a record. */

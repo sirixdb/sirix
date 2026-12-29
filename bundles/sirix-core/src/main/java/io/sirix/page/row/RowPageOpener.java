@@ -341,7 +341,6 @@ public final class RowPageOpener {
       final long at = blocksAt + (long) block * BLOCK_BYTES;
       final long here = startsOf(block);
       frame.set(LE.LONG, at, here);
-      frame.set(LE.LONG, at + RowPage.BLOCK_ELSEWHERE, 0);
       final int count = Long.bitCount(here);
       long to = at + RowPage.BLOCK_RUNS;
       if (count > RUNS_IN_BLOCK) {

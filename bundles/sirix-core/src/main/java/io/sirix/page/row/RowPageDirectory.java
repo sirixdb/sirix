@@ -772,6 +772,7 @@ final class RowPageDirectory {
   }
 
   private void requireKey(final long target) {
+    RowFormDiagnostics.linkChecked();
     if (target < 0) {
       throw damage("a link leads to node key " + target);
     }

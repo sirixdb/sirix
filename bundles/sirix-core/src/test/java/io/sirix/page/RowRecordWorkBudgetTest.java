@@ -12,9 +12,12 @@ import io.sirix.page.row.RowRecordFixture;
 import io.sirix.page.row.ShapeAppender;
 import io.sirix.page.row.ShapeTable;
 import io.sirix.spec.Verifies;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -35,11 +38,13 @@ final class RowRecordWorkBudgetTest {
   private static final int FAR = 5_000_000;
 
   private final RowRecord reader = new RowRecord();
-  private KeyValueLeafPage page;
+  private @Nullable KeyValueLeafPage page;
 
   @AfterEach
   void closePage() {
-    page.close();
+    if (page != null) {
+      page.close();
+    }
   }
 
   private RowPage open(final List<RowRecordFixture> records) {
@@ -84,6 +89,8 @@ final class RowRecordWorkBudgetTest {
     WorkCapture.of(EngineWorkCounters.ROW_READS)
                .run(() -> reader.moveTo(rows, 3))
                .assertExactly(EngineWorkCounters.ROW_LOOKUPS, 1, "a row in front needs a search")
+               // At most: where rows start, where their runs are, the run, the shape. It is counted as such.
+               .assertExactly(EngineWorkCounters.ROW_PAGE_LONGS, 4, "a search")
                .assertExactly(EngineWorkCounters.ROW_SHAPE_LONGS, 1, "more than the head of the record");
   }
 
@@ -204,5 +211,61 @@ final class RowRecordWorkBudgetTest {
                .run(() -> assertEquals(2, reader.rightSiblingKey()))
                .assertExactly(EngineWorkCounters.ROW_SHAPE_LONGS, 1, "the right sibling")
                .assertExactly(EngineWorkCounters.ROW_PAGE_LONGS, 0, "the right sibling");
+  }
+
+  private static long linksCheckedToOpen(final long pageKey, final List<RowRecordFixture> records) {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] image = RowPageReaderConformanceTest.image(pageKey, records, shapes);
+    final long before = RowFormDiagnostics.linksChecked();
+    RowPageReaderPropertyTest.open(image, shapes.table()).close();
+    return RowFormDiagnostics.linksChecked() - before;
+  }
+
+  /**
+   * A link of a shape leads at most 64 node keys back, so only those of the first 64 slots of page 0 can lead in front of
+   * node 0. The parents of the rows are node 0, which no code can lead in front of.
+   */
+  @Test
+  void onlyTheLinksOfTheFirstSlotsAreCheckedWhenAPageIsOpened() {
+    final List<RowRecordFixture> records = new ArrayList<>();
+    int expected = 0;
+    for (int root = 2; root < 1_000; root += 4) {
+      records.add(new RowRecordFixture(root, 24, new long[] {0, -1, -1, root + 1, root + 3}, 3, 3, -1, -1, -1, 1, null));
+      final int[] links = {2, 2, 3, 2}; // both children; the parent and the siblings that a field has
+      for (int field = 0; field < 3; field++) {
+        final int slot = root + 1 + field;
+        records.add(new RowRecordFixture(slot, 53, new long[] {root, field == 2
+            ? -1
+            : slot + 1, field == 0
+                ? -1
+                : slot - 1, -1, -1}, 0, 0, field, field + 1, -1, 1, null));
+      }
+      for (int slot = root; slot < Math.min(64, root + 4); slot++) {
+        expected += links[slot - root];
+      }
+    }
+    assertEquals(expected, linksCheckedToOpen(0, records));
+    assertEquals(16 * 9 - 5, expected);
+  }
+
+  /**
+   * The links in a lane are looked at one by one only if the base of the lane and a code with as many bits as the lane has
+   * could lead behind the largest node key.
+   */
+  @ParameterizedTest
+  @ValueSource(ints = {0, 1, 3, 7})
+  void theLinksOfALaneAreCheckedOnlyIfOneCouldBeWrong(final int width) {
+    final int rows = 256;
+    final long last = Long.MAX_VALUE - 1_024 - (1L << width);
+    for (final long base : new long[] {0, 5_000, last - 1, last, last + 1}) {
+      final List<RowRecordFixture> records = new ArrayList<>();
+      for (int row = 0; row < rows; row++) {
+        records.add(new RowRecordFixture(2 * row, 25, new long[] {base + (row & (1 << width) - 1), -1, -1, -1, -1}, 0, 0, 0,
+            1, -1, 1, null));
+      }
+      assertEquals(base > last
+          ? rows
+          : 0, linksCheckedToOpen(1, records), "base " + base);
+    }
   }
 }
