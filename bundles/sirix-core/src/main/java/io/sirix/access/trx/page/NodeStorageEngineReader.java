@@ -713,6 +713,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     RowFormDiagnostics.pageLookup();
     KeyValueLeafPage page = documentPageInMemory(recordPageKey);
     if (page == null) {
+      RowFormDiagnostics.longWayToPage();
       reusableIndexLogKey.setIndexType(IndexType.DOCUMENT)
                          .setRecordPageKey(recordPageKey)
                          .setIndexNumber(index)
@@ -750,11 +751,10 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     }
     ensureFsstSymbolTablesLoaded(); // it looks for other pages, so before this one is held
     final PageReference reference = documentPageReferenceInMemory(recordPageKey);
-    if (reference == null || !(reference.getPage() instanceof KeyValueLeafPage page) || !page.tryAcquireGuard()) {
-      return null;
-    }
-    if (!page.isReadable() || page.needsGlobalStringResolution()) {
-      page.releaseGuard();
+    // Once a page has its global strings it keeps them, so that can be asked before the page is held. A page that let itself
+    // be held is not closed and has its records.
+    if (reference == null || !(reference.getPage() instanceof KeyValueLeafPage page) || page.needsGlobalStringResolution()
+        || !page.tryAcquireGuard()) {
       return null;
     }
     closeCurrentPageGuard();

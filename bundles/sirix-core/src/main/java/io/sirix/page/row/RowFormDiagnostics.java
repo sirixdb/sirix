@@ -18,6 +18,7 @@ public final class RowFormDiagnostics {
   public static final boolean ENABLED = Boolean.getBoolean("sirix.rowform.workDiag");
 
   private static final LongAdder PAGE_LOOKUPS = new LongAdder();
+  private static final LongAdder LONG_WAYS_TO_PAGES = new LongAdder();
   private static final LongAdder ROW_LOOKUPS = new LongAdder();
   private static final LongAdder LONG_WAYS = new LongAdder();
   private static final LongAdder SHAPE_LONGS = new LongAdder();
@@ -36,6 +37,13 @@ public final class RowFormDiagnostics {
   public static void pageLookup() {
     if (ENABLED) {
       PAGE_LOOKUPS.increment();
+    }
+  }
+
+  /** The document page of a record is not found in memory at once, but on the way that all indexes and all states of a page share. */
+  public static void longWayToPage() {
+    if (ENABLED) {
+      LONG_WAYS_TO_PAGES.increment();
     }
   }
 
@@ -100,6 +108,11 @@ public final class RowFormDiagnostics {
   /** Document pages that were asked for by a cursor or for a record. */
   public static long pageLookups() {
     return PAGE_LOOKUPS.sum();
+  }
+
+  /** Document pages of a record that were looked for on the way that all indexes share. */
+  public static long longWaysToPages() {
+    return LONG_WAYS_TO_PAGES.sum();
   }
 
   /** Searches for the row of a slot in the table of an opened page. */

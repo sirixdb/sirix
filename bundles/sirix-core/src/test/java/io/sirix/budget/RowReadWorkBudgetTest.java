@@ -42,6 +42,7 @@ import java.util.function.ToLongFunction;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -216,14 +217,56 @@ final class RowReadWorkBudgetTest {
         }
         return sum;
       }).work().assertExactly(EngineWorkCounters.ROW_PAGE_LOOKUPS, 100, "records of two pages in turn")
+          .assertZero(EngineWorkCounters.ROW_LONG_WAYS_TO_PAGES, "both are in memory")
           .assertExactly(EngineWorkCounters.ROW_LOOKUPS, asRows
               ? 100
               : 0, "records of two pages in turn")
           .assertZero(EngineWorkCounters.ROW_LONG_WAYS, "a row has each of them");
+      // A page that was found in memory is held like one that was found the long way.
+      WorkCapture.of(EngineWorkCounters.ROW_READS).call(() -> {
+        long sum = 0;
+        for (int i = 0; i < 100; i++) {
+          sum += reader.getRecord(other + i, IndexType.DOCUMENT, -1).getNodeKey();
+        }
+        return sum;
+      }).work().assertExactly(EngineWorkCounters.ROW_PAGE_LOOKUPS, 1, "records of a page that was in memory")
+          .assertZero(EngineWorkCounters.ROW_LONG_WAYS_TO_PAGES, "records of a page that was in memory");
       // The first record of the document takes the same way as the others.
       WorkCapture.of(EngineWorkCounters.ROW_READS).call(() -> reader.getRecord(0, IndexType.DOCUMENT, -1)).work()
                  .assertExactly(EngineWorkCounters.ROW_PAGE_LOOKUPS, 1, "the document root")
                  .assertZero(EngineWorkCounters.ROW_LONG_WAYS, "the document root");
+    }
+  }
+
+  /** The same in a document whose pages need two levels above them, with pages of either half and with one that is not there. */
+  @Test
+  void aPageInMemoryIsFoundAtOnceUnderTwoLevels() throws Exception {
+    final Path store = directory.resolve("large");
+    final int numbers = (Constants.INP_REFERENCE_COUNT + 3) * Constants.NDP_NODE_COUNT;
+    Databases.createJsonDatabase(new DatabaseConfiguration(store));
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(store)) {
+      database.createResource(ResourceConfiguration.newBuilder("resource").build());
+      try (final JsonResourceSession session = database.beginResourceSession("resource")) {
+        try (final JsonNodeTrx writer = session.beginNodeTrx(1 << 17)) {
+          writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[7" + ",7".repeat(numbers) + ']'));
+        }
+        try (final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx()) {
+          final StorageEngineReader reader = cursor.getStorageEngineReader();
+          final long large = (long) Constants.INP_REFERENCE_COUNT * Constants.NDP_NODE_COUNT;
+          final long[] keys = {5, large + 5, 3L * Constants.NDP_NODE_COUNT + 9, large + 2L * Constants.NDP_NODE_COUNT + 9};
+          for (final long key : keys) {
+            assertNotNull(reader.getRecord(key, IndexType.DOCUMENT, -1));
+          }
+          WorkCapture.of(EngineWorkCounters.ROW_READS).call(() -> {
+            for (final long key : keys) {
+              assertEquals(key, reader.getRecord(key, IndexType.DOCUMENT, -1).getNodeKey());
+            }
+            return keys;
+          }).work().assertExactly(EngineWorkCounters.ROW_PAGE_LOOKUPS, keys.length, "each is on another page")
+              .assertZero(EngineWorkCounters.ROW_LONG_WAYS_TO_PAGES, "all are in memory");
+          assertNull(reader.getRecord(large * Constants.INP_REFERENCE_COUNT, IndexType.DOCUMENT, -1));
+        }
+      }
     }
   }
 
