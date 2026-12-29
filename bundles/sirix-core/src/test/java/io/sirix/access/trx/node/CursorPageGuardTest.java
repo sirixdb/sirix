@@ -18,6 +18,7 @@ import io.sirix.node.interfaces.immutable.ImmutableNode;
 import io.sirix.page.ChunkedBodyConfig;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageLayout;
+import io.sirix.page.SlottedPages;
 import io.sirix.page.PendingChunks;
 import io.sirix.settings.Constants;
 import io.sirix.settings.Fixed;
@@ -572,6 +573,7 @@ final class CursorPageGuardTest {
   /** The strings of a page are compressed with the symbol table of that page. */
   @Verifies("JAPI-105")
   @Verifies("JAPI-119")
+  @SlottedPages("the symbol table of the strings of slots")
   @ParameterizedTest
   @EnumSource(VersioningType.class)
   void compressedStringsAreReadWithTheTableOfTheirPage(final VersioningType versioning) throws Exception {
@@ -623,6 +625,7 @@ final class CursorPageGuardTest {
 
   @Verifies("JAPI-105")
   @Verifies("JAPI-119")
+  @SlottedPages("the damage is in the directory of the slots")
   @ParameterizedTest
   @MethodSource("stores")
   void aMoveToADamagedRecordThrowsAndChangesNothing(final Format format, final VersioningType versioning)
@@ -660,6 +663,7 @@ final class CursorPageGuardTest {
   /** The same for a writer between pages it has changed, whose record is read field by field. */
   @Verifies("JAPI-105")
   @Verifies("JAPI-119")
+  @SlottedPages("the damage is in the directory of the slots")
   @ParameterizedTest
   @MethodSource("stores")
   void aWriterThatMeetsADamagedRecordStandsWhereItStood(final Format format, final VersioningType versioning)
@@ -703,6 +707,7 @@ final class CursorPageGuardTest {
   /** A slot that names no byte holds no record. */
   @Verifies("JAPI-105")
   @Verifies("JAPI-119")
+  @SlottedPages("an entry of length zero in the directory of the slots")
   @ParameterizedTest
   @MethodSource("stores")
   void aSlotWithoutBytesHasNoNode(final Format format, final VersioningType versioning) throws Exception {
@@ -729,6 +734,7 @@ final class CursorPageGuardTest {
    * reach, and the other failure with it.
    */
   @Verifies("JAPI-119")
+  @SlottedPages("the damage is in the directory of the slots")
   @ParameterizedTest
   @MethodSource("stores")
   void aMoveBetweenDamagedRecordsReportsBoth(final Format format, final VersioningType versioning) throws Exception {
@@ -759,6 +765,7 @@ final class CursorPageGuardTest {
    */
   @Verifies("JAPI-105")
   @Verifies("JAPI-119")
+  @SlottedPages("the symbol table of the strings of slots")
   @ParameterizedTest
   @EnumSource(VersioningType.class)
   void aMoveToAStringWithoutItsSymbolTableThrowsAndChangesNothing(final VersioningType versioning) throws Exception {
@@ -787,6 +794,7 @@ final class CursorPageGuardTest {
    */
   @Verifies("JAPI-105")
   @Verifies("JAPI-119")
+  @SlottedPages("the compressed chunks of the slots")
   @ParameterizedTest
   @MethodSource("stores")
   void aMoveIntoADamagedChunkThrowsAndChangesNothing(final Format format, final VersioningType versioning)
@@ -1072,6 +1080,7 @@ final class CursorPageGuardTest {
   /** A slot that is taken but holds no bytes holds no record. */
   @Verifies("JAPI-105")
   @Verifies("JAPI-119")
+  @SlottedPages("an entry of length zero in the directory of the slots")
   @ParameterizedTest
   @MethodSource("stores")
   void aSlotWithoutBytesHoldsNoNode(final Format format, final VersioningType versioning) throws Exception {
@@ -1101,6 +1110,7 @@ final class CursorPageGuardTest {
    * The record the cursor stands on can be damaged as well; the move still reports its own failure.
    */
   @Verifies("JAPI-119")
+  @SlottedPages("the damage is in the directory of the slots")
   @ParameterizedTest
   @MethodSource("stores")
   void aMoveReportsItsOwnFailureWhenThereIsNoWayBackEither(final Format format, final VersioningType versioning)
