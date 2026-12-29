@@ -17,6 +17,7 @@ public final class RowFormDiagnostics {
 
   private static final LongAdder PAGE_LOOKUPS = new LongAdder();
   private static final LongAdder ROW_LOOKUPS = new LongAdder();
+  private static final LongAdder LONG_WAYS = new LongAdder();
   private static final LongAdder SHAPE_LONGS = new LongAdder();
   private static final LongAdder PAGE_LONGS = new LongAdder();
   private static final LongAdder LANE_WIDTHS = new LongAdder();
@@ -29,6 +30,13 @@ public final class RowFormDiagnostics {
   public static void pageLookup() {
     if (ENABLED) {
       PAGE_LOOKUPS.increment();
+    }
+  }
+
+  /** Somebody looks for a record of a page of rows on the way that all forms and all indexes share. */
+  public static void longWay() {
+    if (ENABLED) {
+      LONG_WAYS.increment();
     }
   }
 
@@ -64,6 +72,11 @@ public final class RowFormDiagnostics {
   /** Searches for the row of a slot in the table of an opened page. */
   public static long rowLookups() {
     return ROW_LOOKUPS.sum();
+  }
+
+  /** Records of pages of rows that were not found on the short way: those that no row has, or that lie elsewhere. */
+  public static long longWays() {
+    return LONG_WAYS.sum();
   }
 
   /** Longs that were read from shapes in memory, of which a record has {@value ShapeEntry#LONGS}. */

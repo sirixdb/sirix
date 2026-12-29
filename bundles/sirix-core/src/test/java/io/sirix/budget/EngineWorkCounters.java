@@ -478,6 +478,8 @@ public final class EngineWorkCounters {
       "one document page asked for by a cursor or for a record, in whatever form it is", RowFormDiagnostics::pageLookups);
   public static final WorkCounter ROW_LOOKUPS =
       rowForm("rowform.rowLookups", "one search for the row of a slot", RowFormDiagnostics::rowLookups);
+  public static final WorkCounter ROW_LONG_WAYS = rowForm("rowform.longWays",
+      "one record of a row page looked for on the way of all forms", RowFormDiagnostics::longWays);
   public static final WorkCounter ROW_SHAPE_LONGS =
       rowForm("rowform.shapeLongs", "one long read from a shape in memory", RowFormDiagnostics::shapeLongs);
   public static final WorkCounter ROW_PAGE_LONGS = rowForm("rowform.pageLongs",
@@ -485,7 +487,7 @@ public final class EngineWorkCounters {
   public static final WorkCounter ROW_LANE_WIDTHS = rowForm("rowform.laneWidths",
       "one width of a link lane compared with the best form so far", RowFormDiagnostics::laneWidths);
   public static final List<WorkCounter> ROW_READS =
-      List.of(ROW_PAGE_LOOKUPS, ROW_LOOKUPS, ROW_SHAPE_LONGS, ROW_PAGE_LONGS);
+      List.of(ROW_PAGE_LOOKUPS, ROW_LOOKUPS, ROW_LONG_WAYS, ROW_SHAPE_LONGS, ROW_PAGE_LONGS);
 
   private static WorkCounter rowForm(final String name, final String unit, final LongSupplier read) {
     return WorkCounter.gated(name, unit, read, "-Dsirix.rowform.workDiag=true", () -> RowFormDiagnostics.ENABLED);

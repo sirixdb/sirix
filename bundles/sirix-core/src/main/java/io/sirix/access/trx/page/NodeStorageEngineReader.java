@@ -882,6 +882,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    */
   private @Nullable DataRecord getRecordFromRows(final KeyValueLeafPage page, final RowPage rows, final long nodeKey,
       final int offset) {
+    RowFormDiagnostics.longWay();
     RowRecord record = rowRecord;
     if (record == null) {
       record = new RowRecord();

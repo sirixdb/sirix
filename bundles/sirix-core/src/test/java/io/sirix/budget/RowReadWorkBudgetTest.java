@@ -195,7 +195,8 @@ final class RowReadWorkBudgetTest {
               ? 1
               : 0, asRows
                   ? 9
-                  : 0, "records of one page");
+                  : 0, "records of one page")
+          .assertZero(EngineWorkCounters.ROW_LONG_WAYS, "a row has each of them");
       WorkCapture.of(EngineWorkCounters.ROW_READS).call(() -> {
         long sum = 0;
         for (int i = 0; i < 100; i++) {
@@ -209,7 +210,12 @@ final class RowReadWorkBudgetTest {
       }).work().assertExactly(EngineWorkCounters.ROW_PAGE_LOOKUPS, 100, "records of two pages in turn")
           .assertExactly(EngineWorkCounters.ROW_LOOKUPS, asRows
               ? 100
-              : 0, "records of two pages in turn");
+              : 0, "records of two pages in turn")
+          .assertZero(EngineWorkCounters.ROW_LONG_WAYS, "a row has each of them");
+      // The first record of the document takes the same way as the others.
+      WorkCapture.of(EngineWorkCounters.ROW_READS).call(() -> reader.getRecord(0, IndexType.DOCUMENT, -1)).work()
+                 .assertExactly(EngineWorkCounters.ROW_PAGE_LOOKUPS, 1, "the document root")
+                 .assertZero(EngineWorkCounters.ROW_LONG_WAYS, "the document root");
     }
   }
 
