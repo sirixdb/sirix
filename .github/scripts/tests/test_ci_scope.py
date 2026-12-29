@@ -324,10 +324,12 @@ class CommandLineTest(unittest.TestCase):
                 evidence = Path(temp) / 'jobs.json'
                 needs = json.loads(environment['NEEDS'])
                 evidence.write_text(json.dumps([{'jobs': [
-                    {'name': check, 'conclusion': need['result']}
+                    {'name': check, 'conclusion': need['result'], 'status': 'completed',
+                     'run_id': 42, 'run_attempt': 1}
                     for name, need in needs.items() if name in ci_scope.JOBS
                     for check in ci_scope.JOBS[name].checks]}]))
                 arguments = (*arguments, '--jobs', evidence)
+                environment.update(GITHUB_RUN_ID='42', GITHUB_RUN_ATTEMPT='1')
             out, err = io.StringIO(), io.StringIO()
             with patch.dict(os.environ, {**files, **environment}), contextlib.redirect_stdout(out), \
                     contextlib.redirect_stderr(err):
@@ -686,6 +688,87 @@ class RepositoryTest(unittest.TestCase):
                         self.assertEqual([argv[i + 1] for i, token in enumerate(argv) if token == f'--{key}'], list(modules))
                     self.assertEqual(argv[argv.index('--output') + 1], f'$RUNNER_TEMP/{artifact}')
 
+
+
+class RetryEvidenceTest(unittest.TestCase):
+    RUN = 42
+    CORE = ('Test sirix-core (hot-property)', 'Test sirix-core (remaining-index)',
+            'Test sirix-core (non-index)')
+
+    def record(self, name, attempt, conclusion='success', status='completed'):
+        return {'name': name, 'run_id': self.RUN, 'run_attempt': attempt,
+                'status': status, 'conclusion': conclusion}
+
+    def verdict(self, pages, parts=()):
+        plan = {name: {'run': name in ('TestCore', 'MutationParts') if parts else name == 'TestCore',
+                       'reason': 'fixture'} for name in ci_scope.JOBS}
+        needs = {name: {'result': 'success' if entry['run'] else 'skipped'} for name, entry in plan.items()}
+        with tempfile.TemporaryDirectory() as temp:
+            evidence, output = Path(temp) / 'jobs.json', Path(temp) / 'verdict.json'
+            evidence.write_text(json.dumps(pages))
+            with patch.dict(os.environ, {'PLAN': json.dumps(plan), 'NEEDS': json.dumps(needs),
+                            'GITHUB_RUN_ID': '42', 'GITHUB_RUN_ATTEMPT': '2',
+                            'MUTATION_PARTS': json.dumps(parts), 'GITHUB_STEP_SUMMARY': ''}), \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                code = ci_scope.main(['verdict', '--jobs', str(evidence), '--output', str(output)])
+            return code, json.loads(output.read_text()) if output.exists() else None
+
+    def test_partial_retry_retains_successful_siblings_across_pages(self):
+        pages = [{'jobs': [self.record(self.CORE[0], 2)]}, {'jobs': [
+            self.record(self.CORE[0], 1, 'failure'), self.record(self.CORE[1], 1), self.record(self.CORE[2], 1)]}]
+        code, result = self.verdict(pages)
+        self.assertEqual(code, 0)
+        self.assertTrue(result['passed'])
+        self.assertEqual([result['checks'][name]['state'] for name in self.CORE], ['passed'] * 3)
+
+    def test_newer_bad_or_incomplete_evidence_never_falls_back_to_success(self):
+        for conclusion, status, expected in (('failure', 'completed', 'failed'),
+                ('cancelled', 'completed', 'not judged'), (None, 'in_progress', 'not judged'),
+                ('success', 'queued', 'not judged'), (None, 'completed', 'not judged')):
+            with self.subTest(conclusion=conclusion, status=status):
+                jobs = [self.record(name, 1) for name in self.CORE]
+                jobs.append(self.record(self.CORE[0], 2, conclusion, status))
+                code, result = self.verdict([{'jobs': jobs}])
+                self.assertEqual(code, 1)
+                self.assertEqual([result['checks'][name]['state'] for name in self.CORE],
+                                 [expected, 'passed', 'passed'])
+
+    def test_missing_check_cannot_make_a_clean_result(self):
+        code, result = self.verdict([{'jobs': [self.record(name, 2) for name in self.CORE[:2]]}])
+        self.assertEqual(code, 1)
+        self.assertEqual(result['checks'][self.CORE[2]]['state'], 'not judged')
+
+    def test_ambiguous_duplicate_foreign_and_future_records_are_rejected(self):
+        base = [self.record(name, 1) for name in self.CORE]
+        newer = self.record(self.CORE[0], 2)
+        for bad in ([newer, newer], [{**newer, 'run_id': 43}],
+                    [{**newer, 'run_attempt': 3}], [{**newer, 'run_attempt': None}],
+                    [{key: value for key, value in newer.items() if key != 'run_attempt'}]):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.verdict([{'jobs': base}, {'jobs': bad}])[0], 2)
+
+    def test_same_retry_rule_applies_to_every_matrix_and_dynamic_part(self):
+        parts = [{'lane': 'pr-mutation', 'part': '1/2'}, {'lane': 'pr-mutation', 'part': '2/2'}]
+        names = [name for job in ci_scope.JOBS.values() if len(job.checks) > 1 for name in job.checks]
+        names += ['PIT analysis of a divided change (pr-mutation 1/2)',
+                  'PIT analysis of a divided change (pr-mutation 2/2)']
+        expected = ['cancelled' if i % 2 == 0 else 'success' for i in range(len(names) - 2)]
+        expected += ['cancelled', 'success']
+        jobs = [self.record(name, 1) for name in names]
+        jobs += [self.record(name, 2, outcome) for name, outcome in zip(names, expected) if outcome != 'success']
+        found = ci_scope.latest_job_results([{'jobs': jobs}], self.RUN, 2)
+        self.assertEqual([found[name] for name in names], expected)
+        code, result = self.verdict([{'jobs': jobs}], parts)
+        self.assertEqual(code, 1)
+        self.assertEqual(result['checks'][names[-1]]['state'], 'passed')
+
+    def test_workflow_fetches_all_attempts_for_this_run(self):
+        job = load(WORKFLOWS / 'gradle.yml')['jobs']['Verdict']
+        requests = [argv for step in job['steps'] for argv in commands(step.get('run', ''))
+                    if argv[:2] == ['gh', 'api']]
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(requests[0][:5], ['gh', 'api', '--paginate', '--slurp',
+                         'repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100'])
 
 
 class IndividualOutcomeTest(unittest.TestCase):

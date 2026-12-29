@@ -346,6 +346,26 @@ def own_result(need):
     return 'failure' if need['result'] == 'success' and outcome != 'success' else need['result']
 
 
+def latest_job_results(pages, run_id, current_attempt):
+    if run_id <= 0 or current_attempt <= 0:
+        raise ValueError('invalid workflow run identity')
+    latest, seen = {}, set()
+    for page in pages:
+        for job in page['jobs']:
+            attempt = job['run_attempt']
+            if job['run_id'] != run_id or type(attempt) is not int or not 1 <= attempt <= current_attempt:
+                raise ValueError('job evidence is not from an applicable attempt of this run')
+            name = job['name']
+            identity = (name, attempt)
+            if identity in seen:
+                raise ValueError('duplicate job evidence: ' + name)
+            seen.add(identity)
+            if name not in latest or attempt > latest[name][0]:
+                result = (job.get('conclusion') or 'missing') if job['status'] == 'completed' else 'missing'
+                latest[name] = (attempt, result)
+    return {name: result for name, (_, result) in latest.items()}
+
+
 def run_verdict(args):
     plan = json.loads(os.environ.get('PLAN') or 'null')
     results = {name: own_result(need) for name, need in json.loads(os.environ['NEEDS']).items()}
@@ -354,12 +374,9 @@ def run_verdict(args):
         plan = {name: {'run': True, 'reason': 'there is no plan'} for name in JOBS}
     individual = {}
     if args.jobs:
-        individual = {}
-        for page in json.loads(args.jobs.read_text()):
-            for job in page['jobs']:
-                if job['name'] in individual:
-                    raise ValueError('duplicate job evidence: ' + job['name'])
-                individual[job['name']] = job.get('conclusion') or 'missing'
+        individual = latest_job_results(json.loads(args.jobs.read_text()),
+                                        int(os.environ['GITHUB_RUN_ID']),
+                                        int(os.environ['GITHUB_RUN_ATTEMPT']))
     checks, failing = judge(plan, results, args.advisory, individual,
                             json.loads(os.environ.get('MUTATION_PARTS') or '[]'))
     args.output.write_text(json.dumps({'passed': not failing, 'checks': checks}, indent=2) + '\n',
