@@ -54,7 +54,6 @@ import javax.xml.stream.events.Namespace;
 import javax.xml.stream.events.StartElement;
 import javax.xml.stream.events.XMLEvent;
 import java.io.FileInputStream;
-import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -125,6 +124,8 @@ public final class WikipediaImport implements Import<StartElement> {
    * Sirix {@link Database}.
    */
   private final Database<XmlResourceSession> mDatabase;
+  private final boolean ownsDatabase;
+  private final FileInputStream input;
 
   /**
    * Revision-timespan by date.
@@ -164,7 +165,7 @@ public final class WikipediaImport implements Import<StartElement> {
    * @throws SirixUsageException if the destination is taken; nothing is read or changed
    */
   public WikipediaImport(final Path xmlFile, final Path sirixDatabase) throws SirixException {
-    this(xmlFile, createTarget(sirixDatabase));
+    this(xmlFile, createTarget(sirixDatabase), true);
   }
 
   private static Database<XmlResourceSession> createTarget(final Path target) {
@@ -175,21 +176,39 @@ public final class WikipediaImport implements Import<StartElement> {
     return created;
   }
 
-  private WikipediaImport(final Path xmlFile, final Database<XmlResourceSession> database) {
-    mPageEvents = new ArrayDeque<>();
-    final XMLInputFactory xmlif = XMLInputFactory.newInstance();
-    xmlif.setProperty(XMLInputFactory.SUPPORT_DTD, false);
-
-    try {
-      mReader = xmlif.createXMLEventReader(new FileInputStream(requireNonNull(xmlFile.toFile())));
-    } catch (XMLStreamException | FileNotFoundException e) {
-      throw new SirixIOException(e);
-    }
-
+  @SuppressWarnings("java:S1181")
+  private WikipediaImport(final Path xmlFile, final Database<XmlResourceSession> database,
+      final boolean ownsDatabase) {
+    this.ownsDatabase = ownsDatabase;
     mDatabase = database;
-    mDatabase.createResource(new ResourceConfiguration.Builder("shredded").build());
-    mResourceSession = mDatabase.beginResourceSession("shredded");
-    mWtx = mResourceSession.beginNodeTrx();
+    FileInputStream opened = null;
+    try {
+      mPageEvents = new ArrayDeque<>();
+      final XMLInputFactory xmlif = XMLInputFactory.newInstance();
+      xmlif.setProperty(XMLInputFactory.SUPPORT_DTD, false);
+      try {
+        opened = new FileInputStream(requireNonNull(xmlFile.toFile()));
+        mReader = xmlif.createXMLEventReader(opened);
+      } catch (final XMLStreamException | IOException failure) {
+        throw new SirixIOException(failure);
+      }
+      mDatabase.createResource(new ResourceConfiguration.Builder("shredded").build());
+      mResourceSession = mDatabase.beginResourceSession("shredded");
+      mWtx = mResourceSession.beginNodeTrx();
+      input = opened;
+    } catch (final Throwable failure) {
+      if (opened != null) {
+        try {
+          opened.close();
+        } catch (final Throwable cleanupFailure) {
+          failure.addSuppressed(cleanupFailure);
+        }
+      }
+      if (ownsDatabase) {
+        ShredderTarget.discard(database.getDatabaseConfig().getDatabaseFile(), database, failure);
+      }
+      throw failure;
+    }
   }
 
   /**
@@ -244,7 +263,7 @@ public final class WikipediaImport implements Import<StartElement> {
     mIsRev = false;
     boolean isFirst = true;
 
-    try {
+    try (input) {
       while (mReader.hasNext()) {
         final XMLEvent event = mReader.nextEvent();
 
@@ -310,9 +329,12 @@ public final class WikipediaImport implements Import<StartElement> {
       mWtx.commit();
       mWtx.close();
       mResourceSession.close();
-      mDatabase.close();
     } catch (final XMLStreamException | IOException e) {
       throw new SirixIOException(e);
+    } finally {
+      if (ownsDatabase) {
+        mDatabase.close();
+      }
     }
   }
 
@@ -623,7 +645,7 @@ public final class WikipediaImport implements Import<StartElement> {
     // Invoke import.
     // spec: JAPI-308 -- a taken target is refused before the input is opened
     ShredderTarget.fill(resource, Databases.createAndOpenXmlDatabase(new DatabaseConfiguration(resource)),
-        database -> new WikipediaImport(xml, database).importData(DateBy.HOURS, list));
+        database -> new WikipediaImport(xml, database, false).importData(DateBy.HOURS, list));
 
     LOGWRAPPER.info(" done in " + (System.nanoTime() - start) / 1_000_000_000 + "[s].");
   }

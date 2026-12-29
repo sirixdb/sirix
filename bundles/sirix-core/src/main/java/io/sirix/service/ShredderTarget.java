@@ -47,15 +47,29 @@ public final class ShredderTarget {
     if (created == null) {
       throw refusal(target);
     }
-    try (created) {
+    try {
       load.into(created);
     } catch (final Throwable failure) {
-      try {
-        Databases.removeDatabase(target);
-      } catch (final RuntimeException cleanupFailure) {
+      discard(target, created, failure);
+      throw failure;
+    }
+    created.close();
+  }
+
+  /** Remove a failed creation while owned, close its handle, and attach cleanup failures. */
+  @SuppressWarnings({"java:S1181", "ReferenceEquality"})
+  public static void discard(final Path target, final Database<?> created, final Throwable failure) {
+    final boolean interrupted = Thread.interrupted();
+    try (created) {
+      Databases.removeDatabase(target);
+    } catch (final Throwable cleanupFailure) {
+      if (cleanupFailure != failure) {
         failure.addSuppressed(cleanupFailure);
       }
-      throw failure;
+    } finally {
+      if (interrupted) {
+        Thread.currentThread().interrupt();
+      }
     }
   }
 }

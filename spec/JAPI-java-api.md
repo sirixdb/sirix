@@ -356,7 +356,7 @@ Every comparison of two JSON revisions MUST use this rule: the flat diff in all 
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [Databases.java](../bundles/sirix-core/src/main/java/io/sirix/access/Databases.java):`createAndOpenJsonDatabase`, `createAndOpenXmlDatabase`; [BasicJsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/BasicJsonDBStore.java):`createNew`; [BasicXmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/BasicXmlDBStore.java):`createNew`; [NewDatabase.java](../bundles/sirix-query/src/main/java/io/sirix/query/NewDatabase.java); [TakenDatabasePath.java](../bundles/sirix-query/src/main/java/io/sirix/query/TakenDatabasePath.java); [ShredderTarget.java](../bundles/sirix-core/src/main/java/io/sirix/service/ShredderTarget.java)
+- **Code:** [Databases.java](../bundles/sirix-core/src/main/java/io/sirix/access/Databases.java):`createAndOpenJsonDatabase`, `createAndOpenXmlDatabase`; [BasicJsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/BasicJsonDBStore.java):`createNew`; [BasicXmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/BasicXmlDBStore.java):`createNew`; [NewDatabase.java](../bundles/sirix-query/src/main/java/io/sirix/query/NewDatabase.java); [TakenDatabasePath.java](../bundles/sirix-query/src/main/java/io/sirix/query/TakenDatabasePath.java); [ShredderTarget.java](../bundles/sirix-core/src/main/java/io/sirix/service/ShredderTarget.java); [WikipediaImport.java](../bundles/sirix-core/src/main/java/io/sirix/service/xml/shredder/WikipediaImport.java)
 - **Verified by:** [TakenDatabaseNameTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/TakenDatabaseNameTest.java); [TakenShredderTargetTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/TakenShredderTargetTest.java); [DatabaseCreationFailureTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DatabaseCreationFailureTest.java)
 - **Evidence class:** code+test (CI verification pending)
 - **Gap/note:** Decided by the maintainer on 2026-12-29. Until then every `create` with content removed an existing database, with all its resources, before it read its input, so unreadable input, a full disk or a crash left neither the old content nor the new. Partial until the tests have passed in a default CI lane. A crash during a creation leaves the unfinished new database under its name: `drop` clears it, and `Databases.removeDatabase` also clears one whose settings were not written yet ([TXN-617](TXN-transactions-durability.md#txn-617--creating-a-database-says-why-it-failed)).
@@ -371,7 +371,9 @@ first, or add a resource to it.
 
 Of several callers that create one name at the same time, in one process or in several, exactly one
 MUST succeed. The others MUST be refused, and nothing of the database that was created may change. The
-creator MUST own the database from its creation on, so no other process can use it before it is filled.
+creator MUST own the database from its creation until it is filled or a failed creation has been
+removed, so no other process can use it before either completes. Rollback MUST preserve the original
+failure, attach cleanup failures (including errors), and restore an interrupt after cleanup.
 
 When a creation fails after it has begun, for example because its input is not well-formed or the disk
 is full, the call MUST remove what it made and nothing else, and the name MUST be free again. A
@@ -379,7 +381,9 @@ resource that another caller put into the database meanwhile MUST stay, and with
 failure of the creation MUST be raised, with a failure of the removal attached to it.
 
 The command-line tools `JsonShredder`, `JacksonJsonShredder`, `XmlShredder` and `WikipediaImport` MUST
-refuse an existing target database in the same way, before they open the input file.
+refuse an existing target database in the same way, before they open the input file. The public
+`WikipediaImport` constructor has the same failure cleanup contract, including input and resource
+initialization failures; a borrowed database remains owned by its caller.
 
 ## Replacement rationale (informative)
 

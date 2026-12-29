@@ -7,6 +7,15 @@ import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.exception.SirixUsageException;
+import io.sirix.exception.SirixIOException;
+import io.sirix.api.Database;
+import io.sirix.api.json.JsonResourceSession;
+import java.io.FileNotFoundException;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
+import javax.xml.stream.XMLEventFactory;
+import javax.xml.stream.events.StartElement;
+import org.junit.jupiter.params.provider.ValueSource;
 import io.sirix.service.json.serialize.JsonSerializer;
 import io.sirix.service.json.shredder.JacksonJsonShredder;
 import io.sirix.service.json.shredder.JsonShredder;
@@ -27,6 +36,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
 
 /** JAPI-308 for the command-line tools: none replaces the database at its target. */
 final class TakenShredderTargetTest {
@@ -118,6 +130,67 @@ final class TakenShredderTargetTest {
         })));
 
     assertFalse(Files.exists(target));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  @Verifies("JAPI-308")
+  @SuppressWarnings("unchecked")
+  void rollbackFinishesBeforeAnotherUserCanCommit(final boolean interrupted) {
+    final Path target = directory.resolve("target");
+    final Database<JsonResourceSession> real =
+        Databases.createAndOpenJsonDatabase(new DatabaseConfiguration(target));
+    final Database<JsonResourceSession> handle = mock(Database.class, delegatesTo(real));
+    final AtomicBoolean anotherUserCommitted = new AtomicBoolean();
+    doAnswer(invocation -> {
+      real.close();
+      if (Files.exists(target)) {
+        try (var next = Databases.openJsonDatabase(target)) {
+          next.createResource(ResourceConfiguration.newBuilder("another-user").build());
+          try (var session = next.beginResourceSession("another-user"); var writer = session.beginNodeTrx()) {
+            writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[42]"));
+            writer.commit();
+            anotherUserCommitted.set(true);
+          }
+        }
+      }
+      return null;
+    }).when(handle).close();
+    final IOException failure = new IOException("failed load");
+    try {
+      assertSame(failure, assertThrows(IOException.class, () -> ShredderTarget.fill(target, handle, database -> {
+        if (interrupted) {
+          Thread.currentThread().interrupt();
+        }
+        throw failure;
+      })));
+      assertEquals(interrupted, Thread.currentThread().isInterrupted());
+      assertEquals(0, failure.getSuppressed().length);
+      assertFalse(anotherUserCommitted.get(), "ownership was released while rollback could still delete a commit");
+      assertFalse(Files.exists(target), "rollback must finish before close gives another user the path");
+    } finally {
+      Thread.interrupted();
+      real.close();
+    }
+  }
+
+  @Test
+  @Verifies("JAPI-308")
+  void wikipediaConstructorFailureLeavesTheNameFreeForRetry() throws Exception {
+    final Path target = directory.resolve("target");
+    final Path input = directory.resolve("missing.xml");
+    final SirixIOException failure = assertThrows(SirixIOException.class, () -> new WikipediaImport(input, target));
+    assertTrue(failure.getCause() instanceof FileNotFoundException);
+    assertFalse(Files.exists(target));
+    Files.writeString(input, "<mediawiki/>");
+    final XMLEventFactory events = XMLEventFactory.newInstance();
+    final List<StartElement> elements = List.of(events.createStartElement("", "", "timestamp"),
+        events.createStartElement("", "", "page"), events.createStartElement("", "", "revision"),
+        events.createStartElement("", "", "id"), events.createStartElement("", "", "text"));
+    new WikipediaImport(input, target).importData(WikipediaImport.DateBy.HOURS, elements);
+    try (var database = Databases.openXmlDatabase(target)) {
+      assertTrue(database.existsResource("shredded"));
+    }
   }
 
   private static void storeTwoRevisions(final Path target) {
