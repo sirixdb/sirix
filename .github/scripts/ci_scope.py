@@ -69,6 +69,15 @@ JOBS = {
     'MutationParts': Job(('PIT analysis of a divided change',), event=PULL_REQUEST, mutation=True,
                          divided=True),
     'Sonar': Job(('Run Sonarqube',), sonar=True, code=True),
+    'FirstProgram': Job(('First program (Maven and Gradle)',),
+                        modules=('sirix-core', 'sirix-query'),
+                        inputs=('tests/examples/first-program.sh',
+                                *(f'docs/examples/first-program/{name}' for name in
+                                  ('build.gradle.kts', 'settings.gradle.kts', 'pom.xml', 'gradlew',
+                                   'gradle/wrapper/gradle-wrapper.jar',
+                                   'gradle/wrapper/gradle-wrapper.properties',
+                                   'src/main/java/LawHistory.java', 'src/main/java/LawInForce.java',
+                                   'src/main/java/OrderHistory.java')))),
     'TestPlatformsCore': Job(platform_checks(('windows-latest', 'ubuntu-24.04-arm'),
                                              ('core-index', 'core-non-index'))
                              + platform_checks(('macos-latest',), ('core-non-index',)),

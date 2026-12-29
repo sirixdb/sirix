@@ -18,6 +18,7 @@ package io.sirix.service.json.shredder;
 import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonToken;
+import com.fasterxml.jackson.core.StreamReadConstraints;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
@@ -39,6 +40,7 @@ import io.sirix.service.ShredderCommit;
 import io.sirix.service.json.JsonNumber;
 import io.sirix.settings.Fixed;
 import io.sirix.utils.LogWrapper;
+import io.sirix.utils.Utf8;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongStack;
 import org.slf4j.LoggerFactory;
@@ -47,7 +49,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.Reader;
 import java.io.UncheckedIOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.concurrent.Callable;
@@ -151,7 +152,9 @@ public final class JacksonJsonShredder implements Callable<Long> {
    * be reused.
    */
   private static JsonFactory createJsonFactory() {
-    JsonFactory factory = new JsonFactory();
+    // A store takes a member name of any length, so a load must not refuse a long one (TXN-921).
+    final StreamReadConstraints constraints = StreamReadConstraints.builder().maxNameLength(Integer.MAX_VALUE).build();
+    final JsonFactory factory = JsonFactory.builder().streamReadConstraints(constraints).build();
     // Enable lenient parsing features (equivalent to Gson's setLenient(true))
     factory.configure(JsonParser.Feature.ALLOW_COMMENTS, true);
     factory.configure(JsonParser.Feature.ALLOW_UNQUOTED_FIELD_NAMES, true);
@@ -527,14 +530,14 @@ public final class JacksonJsonShredder implements Callable<Long> {
    * <p>
    * Uses Jackson's {@code getTextCharacters()} which returns the internal char buffer without String
    * allocation. For ASCII-only content (the common case in JSON), this performs a direct 1:1
-   * char-to-byte copy into the reusable buffer (zero allocation). Non-ASCII content falls back to the
-   * JDK's {@link StandardCharsets#UTF_8} encoder for correctness with surrogates, BMP multi-byte, and
-   * emoji.
+   * char-to-byte copy into the reusable buffer (zero allocation). Other content takes the general
+   * encoder into the same buffer, which refuses half a surrogate pair (TXN-921).
    *
    * <p>
    * After this call, the encoded data is in {@code encodeBuf[0..encodeLen)}.
    *
    * @throws IOException if the parser cannot provide text
+   * @throws SirixUsageException if the text holds half a surrogate pair
    */
   private void encodeCurrentTextToUtf8() throws IOException {
     final var chars = parser.getTextCharacters();
@@ -561,14 +564,11 @@ public final class JacksonJsonShredder implements Callable<Long> {
       return;
     }
 
-    // Non-ASCII fallback: delegate to JDK for correctness (surrogates, BMP multi-byte, emoji)
-    final byte[] fallback = new String(chars, off, len).getBytes(StandardCharsets.UTF_8);
-    if (encodeBuf.length < fallback.length) {
-      encodeBuf = fallback;
-    } else {
-      System.arraycopy(fallback, 0, encodeBuf, 0, fallback.length);
+    final int worstCase = Utf8.maxLength(len);
+    if (encodeBuf.length < worstCase) {
+      encodeBuf = new byte[worstCase];
     }
-    encodeLen = fallback.length;
+    encodeLen = Utf8.encode(chars, off, len, encodeBuf, 0);
   }
 
   // ==================== Insert Methods ====================

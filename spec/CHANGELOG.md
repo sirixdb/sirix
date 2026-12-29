@@ -59,6 +59,24 @@
 - Amend [FMT-239](FMT-disk-format.md#fmt-239--change-log-leaves-as-integer-lanes). The leaf sections of
   FMT-233 to FMT-235 meet it. Suffixes count in bit positions, not in differences, and only a leaf
   that one stored image describes stays encoded in a cache (FMT-236).
+- Add [TXN-921](TXN-transactions-durability.md#txn-921--a-value-is-stored-exactly-or-the-call-fails). What a
+  commit stored reads back exactly as it was given, or the call that gave it was refused and changed nothing.
+  JSON refuses half a surrogate pair, which was stored as `?`, and NaN and the infinities, which it has no text for.
+- [FMT-305](FMT-disk-format.md#fmt-305--hot-routable-key-bound): every member name has a key in a NAME index,
+  the empty one (`0xFE`) and names with U+0000 (`0xFD`) among them. No other key changes its form.
+- Add [FMT-503](FMT-disk-format.md#fmt-503--the-entry-of-a-removed-name). The dictionary entry of a removed name
+  stays with a count of 0 while the next key is in use, so that a name behind it keeps its only key.
+- Add [JAPI-118](JAPI-java-api.md#japi-118--a-new-version-in-one-call) and
+  [JAPI-308](JAPI-java-api.md#japi-308--a-new-version-keeps-the-identity-of-its-fields). One call stores
+  a complete new JSON document as the next revision and returns the difference. In an import, a field
+  that keeps its name and its JSON type keeps its node key, so its history goes on when the value
+  changes. This changes the difference and the node keys after `jn:import`, not its document, and no
+  stored byte changes its form.
+- Add [JAPI-114](JAPI-java-api.md#japi-114--one-jvm-option) to
+  [JAPI-117](JAPI-java-api.md#japi-117--one-dependency-is-enough-to-compile). A program needs one JVM
+  option, `--add-modules=jdk.incubator.vector`; the first call names it when it is missing; the
+  library leaves standard output to the program; `sirix-query` alone is enough to compile. No stored
+  byte changes.
 - Add [TXN-912](TXN-transactions-durability.md#txn-912--a-write-takes-effect-or-is-refused). A call that
   returns normally has taken effect, however large the value and however full the page, and a commit
   stores what the transaction read. A change that cannot be stored is refused with an exception that

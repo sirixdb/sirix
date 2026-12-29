@@ -21,6 +21,7 @@ import java.io.PrintStream;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
+import io.sirix.access.RuntimeRequirements;
 
 /**
  * SirixDB MCP server entry point.
@@ -48,6 +49,8 @@ public final class SirixMcpServer {
     final PrintStream protocolOutput = System.out;
     System.setOut(System.err);
     var config = parseArgs(args);
+    // Before a client connects: otherwise each tool fails without telling the client why (JAPI-115).
+    RuntimeRequirements.check();
 
     LOG.info("Starting SirixDB MCP server (readOnly={}, transport={})", config.readOnly(), config.transport());
 

@@ -21,13 +21,14 @@ import io.sirix.service.ShredderCommit;
 import io.sirix.service.json.JsonNumber;
 import io.sirix.settings.Fixed;
 import io.sirix.utils.LogWrapper;
+import io.sirix.utils.Utf8;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongStack;
 import org.slf4j.LoggerFactory;
 
 import javax.xml.stream.XMLStreamReader;
+import java.io.FileInputStream;
 import java.io.FileNotFoundException;
-import java.io.FileReader;
 import java.io.IOException;
 import java.io.StringReader;
 import java.io.UncheckedIOException;
@@ -731,7 +732,8 @@ public final class JsonShredder implements Callable<Long> {
   }
 
   /**
-   * Create a new {@link JsonReader} instance on a file.
+   * Create a new {@link JsonReader} instance on a file. It is not lenient: a lenient one reads what
+   * is no JSON, and a number that is too long for it, as a string (TXN-921).
    *
    * @param path the path to the file
    * @return an {@link JsonReader} instance
@@ -740,17 +742,15 @@ public final class JsonShredder implements Callable<Long> {
     requireNonNull(path);
 
     try {
-      final var fileReader = new FileReader(path.toFile());
-      final var jsonReader = new JsonReader(fileReader);
-      jsonReader.setLenient(true);
-      return jsonReader;
+      final var fileReader = Utf8.reader(new FileInputStream(path.toFile()));
+      return new JsonReader(fileReader);
     } catch (final FileNotFoundException e) {
       throw new UncheckedIOException(e);
     }
   }
 
   /**
-   * Create a new {@link JsonReader} instance on a String.
+   * Create a new {@link JsonReader} instance on a String, not lenient either.
    *
    * @param json the JSON as a string
    * @return an {@link JsonReader} instance
@@ -759,8 +759,6 @@ public final class JsonShredder implements Callable<Long> {
     requireNonNull(json);
 
     final var stringReader = new StringReader(json);
-    final var jsonReader = new JsonReader(stringReader);
-    jsonReader.setLenient(true);
-    return jsonReader;
+    return new JsonReader(stringReader);
   }
 }

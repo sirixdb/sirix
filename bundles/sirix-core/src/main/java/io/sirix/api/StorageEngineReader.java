@@ -235,6 +235,20 @@ public interface StorageEngineReader extends AutoCloseable {
   long getNameCount(int nameKey, NodeKind recordKind);
 
   /**
+   * The key the name owns in the dictionary of the kind, without counting an occurrence. Names with
+   * one hash have keys of their own, so a stored key is compared with this one and never with a hash.
+   * A name that no node carries gets the key {@link StorageEngineWriter#createNameKey} would give it
+   * next, which no node carries either.
+   *
+   * @param name the name to resolve
+   * @param kind kind of node, selecting the dictionary
+   * @return the key for the name
+   */
+  default int keyForName(final String name, final NodeKind kind) {
+    return getNamePage(getActualRevisionRootPage()).keyForName(name, kind, this);
+  }
+
+  /**
    * Getting the raw name related to the name key and the record kind.
    *
    * @param nameKey name key for the term to search

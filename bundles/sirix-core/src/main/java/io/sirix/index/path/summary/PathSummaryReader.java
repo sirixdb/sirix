@@ -400,8 +400,7 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
     }
     moveTo(pathNodeKey);
     final BitSet matches = new BitSet();
-    for (final long nodeKey : new FilterAxis<>(new DescendantAxis(this, includeSelf),
-        new PathNameFilter(this, name.toString()))) {
+    for (final long nodeKey : new FilterAxis<>(new DescendantAxis(this, includeSelf), new PathNameFilter(this, name))) {
       matches.set((int) nodeKey);
     }
     return matches;

@@ -166,8 +166,8 @@ public final class JsonItemShredder implements Callable<Long> {
   private void json(Sequence parent, Sequence sequence, String objectField, boolean nextTokenIsParent) {
     switch (sequence) {
       case Atomic atomic -> {
-        if (atomic instanceof Numeric) {
-          final var number = JsonNumber.stringToNumber(atomic.toString());
+        if (atomic instanceof Numeric numeric) {
+          final var number = JsonNumber.of(numeric);
 
           if (objectField != null) {
             final var value = new NumberValue(number);

@@ -1,8 +1,11 @@
 package io.sirix.rest.crud
 
 import io.sirix.access.ResourceConfiguration
+import io.sirix.utils.Utf8
+import io.vertx.core.buffer.Buffer
 import io.vertx.ext.web.Route
 import io.vertx.ext.web.RoutingContext
+import java.nio.charset.CharacterCodingException
 import java.nio.file.Path
 import java.time.Instant
 import io.sirix.api.NodeCursor
@@ -20,7 +23,7 @@ abstract class AbstractUpdateHandler(protected val location: Path) {
         PathValidation.validatePathParam(databaseName, "database")
         PathValidation.validatePathParam(resource, "resource")
 
-        val body = ctx.body().asString()!!
+        val body = textOf(ctx.body().buffer()!!)
 
         // A non-numeric nodeId must be a client error — toLongOrNull silently degraded
         // "?nodeId=abc" to "no nodeId", redirecting the update to the document root.
@@ -30,6 +33,15 @@ abstract class AbstractUpdateHandler(protected val location: Path) {
 
         return ctx.currentRoute()!!
     }
+
+    /** TXN-921: `asString` would store U+FFFD in the place of bytes that are not UTF-8. */
+    private fun textOf(body: Buffer): String =
+        try {
+            Utf8.decode(body.bytes)
+        } catch (e: CharacterCodingException) {
+            throw IllegalArgumentException("The request body is not UTF-8", e)
+        }
+
     protected abstract suspend fun update(
         databaseName: String,
         resPathName: String,

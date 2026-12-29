@@ -779,9 +779,7 @@ final class XmlNodeTrxImpl extends
 
   @Override
   public XmlNodeTrx insertElementAsFirstChild(final QNm name) {
-    if (!XMLToken.isValidQName(requireNonNull(name))) {
-      throw new IllegalArgumentException("The QName is not valid!");
-    }
+    checkNodeName(name);
     if (lock != null) {
       lock.lock();
     }
@@ -821,9 +819,7 @@ final class XmlNodeTrxImpl extends
 
   @Override
   public XmlNodeTrx insertElementAsLeftSibling(final QNm name) {
-    if (!XMLToken.isValidQName(requireNonNull(name))) {
-      throw new IllegalArgumentException("The QName is not valid!");
-    }
+    checkNodeName(name);
     if (lock != null) {
       lock.lock();
     }
@@ -864,9 +860,7 @@ final class XmlNodeTrxImpl extends
 
   @Override
   public XmlNodeTrx insertElementAsRightSibling(final QNm name) {
-    if (!XMLToken.isValidQName(requireNonNull(name))) {
-      throw new IllegalArgumentException("The QName is not valid!");
-    }
+    checkNodeName(name);
     if (lock != null) {
       lock.lock();
     }
@@ -1110,9 +1104,7 @@ final class XmlNodeTrxImpl extends
     if (!XMLToken.isNCName(requireNonNull(targetBytes))) {
       throw new IllegalArgumentException("The target is not valid!");
     }
-    if (content.contains("?>-")) {
-      throw new SirixUsageException("The content must not contain '?>-'");
-    }
+    checkInstruction(content);
     checkXmlCharacters(content);
     if (lock != null) {
       lock.lock();
@@ -1458,6 +1450,37 @@ final class XmlNodeTrxImpl extends
     }
   }
 
+  /** XML has no escape for the end of a processing instruction inside its content. */
+  private static void checkInstruction(final String content) {
+    if (content.contains("?>")) {
+      throw new SirixUsageException("The content of a processing instruction must not contain \"?>\"!");
+    }
+  }
+
+  /**
+   * As {@link #checkName(QNm)}, for a node that is named by its local name; only a namespace has
+   * none.
+   */
+  private static void checkNodeName(final QNm name) {
+    checkName(name);
+    if (name.getLocalName().isEmpty()) {
+      throw new IllegalArgumentException("The local name must not be empty!");
+    }
+  }
+
+  /**
+   * A namespace URI is stored and printed like a value, so the rule for the characters of a value
+   * holds for it.
+   */
+  private static void checkName(final QNm name) {
+    if (!XMLToken.isValidQName(requireNonNull(name))) {
+      throw new IllegalArgumentException("The QName is not valid!");
+    }
+    if (!name.getNamespaceURI().isEmpty()) {
+      checkXmlCharacters(name.getNamespaceURI());
+    }
+  }
+
   @Override
   public XmlNodeTrx insertAttribute(final QNm name, final String value) {
     return insertAttribute(name, value, Movement.NONE);
@@ -1467,9 +1490,7 @@ final class XmlNodeTrxImpl extends
   public XmlNodeTrx insertAttribute(final QNm name, final String value, final Movement move) {
     requireNonNull(value);
     checkXmlCharacters(value);
-    if (!XMLToken.isValidQName(requireNonNull(name))) {
-      throw new IllegalArgumentException("The QName is not valid!");
-    }
+    checkNodeName(name);
     if (lock != null) {
       lock.lock();
     }
@@ -1555,9 +1576,7 @@ final class XmlNodeTrxImpl extends
 
   @Override
   public XmlNodeTrx insertNamespace(final QNm name, final Movement move) {
-    if (!XMLToken.isValidQName(requireNonNull(name))) {
-      throw new IllegalArgumentException("The QName is not valid!");
-    }
+    checkName(name);
     if (lock != null) {
       lock.lock();
     }
@@ -1575,6 +1594,7 @@ final class XmlNodeTrxImpl extends
         moveTo(element.getNamespaceKey(i));
         final QNm qName = getName();
         if (name.getPrefix().equals(qName.getPrefix())) {
+          moveTo(elementKey);
           throw new SirixUsageException("Duplicate namespace!");
         }
       }
@@ -1937,6 +1957,11 @@ final class XmlNodeTrxImpl extends
       final NodeKind currentKind = getKind();
       if (currentKind == NodeKind.ELEMENT || currentKind == NodeKind.ATTRIBUTE || currentKind == NodeKind.NAMESPACE
           || currentKind == NodeKind.PROCESSING_INSTRUCTION) {
+        if (currentKind == NodeKind.NAMESPACE) {
+          checkName(name);
+        } else {
+          checkNodeName(name);
+        }
         if (!getName().equals(name)) {
           checkAccessAndCommit();
 
@@ -2077,6 +2102,9 @@ final class XmlNodeTrxImpl extends
           if (value.endsWith("-")) {
             throw new SirixUsageException("Comment content must not end with \"-\"!");
           }
+        }
+        if (currentKind == NodeKind.PROCESSING_INSTRUCTION) {
+          checkInstruction(value);
         }
         checkAccessAndCommit();
 

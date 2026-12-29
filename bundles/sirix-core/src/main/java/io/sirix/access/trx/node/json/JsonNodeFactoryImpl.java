@@ -24,6 +24,7 @@ import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageLayout;
 import io.sirix.page.PathSummaryPage;
 import io.sirix.settings.Constants;
+import io.sirix.utils.Utf8;
 import io.sirix.settings.Fixed;
 import net.openhft.hashing.LongHashFunction;
 import io.brackit.query.atomic.QNm;
@@ -153,6 +154,12 @@ final class JsonNodeFactoryImpl implements JsonNodeFactory {
     //
     // keyForName rather than createNameKey: a path node is one per distinct path, not a record, so
     // it must not be counted as an occurrence of the name.
+    //
+    // An insertion changes the path summary first, so this is where a name that has no exact form is
+    // refused before anything changes (TXN-921); the name of an existing path was checked here.
+    if (name.getLocalName() != null) {
+      Utf8.check(name.getLocalName());
+    }
     final int localName = name.getLocalName() != null && !name.getLocalName().isEmpty()
         ? storageEngineWriter.keyForName(name.getLocalName(), kind)
         : -1;

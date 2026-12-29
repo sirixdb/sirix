@@ -4250,7 +4250,10 @@ the new tree and applies a minimal edit script \textbf{in place against the stor
 ordinary write transaction, then commits, so the import lands as one new revision that \code{jn:diff}
 can later reproduce.
 
-\textbf{Phase~1, the fast match}, pairs nodes bottom-up and label-first. Nodes are first bucketed by
+\textbf{Phase~1, the fast match}, pairs nodes bottom-up and label-first. JSON first anchors matching
+objects and their fields by name and kind; the identity rules are owned by
+\href{../spec/JAPI-java-api.md\#japi-308--a-new-version-keeps-the-identity-of-its-fields}{JAPI-308}.
+The remaining nodes are bucketed by
 \code{NodeKind} (a \code{LabelFMSEVisitor} pass), and only nodes of the same kind are ever paired.
 \emph{Leaves} are matched first: two leaves match when their values are similar enough, scored by a
 Levenshtein ratio (\code{Levenshtein}, via \code{FMSENodeComparisonUtils.calculateRatio}, which
@@ -8692,7 +8695,9 @@ are indicative given the unnormalised durability and drive models recorded above
 
 \subsection{Build}
 
-SirixDB is a Gradle multi-module build (JDK~25 with preview features). The deployable REST jar is the
+SirixDB is a Gradle multi-module build; its JDK and build requirements are owned by
+\href{../CONTRIBUTING.md\#requirements}{CONTRIBUTING.md} and its runtime options by the
+\href{operations.md\#2-jvm-options}{operations guide}. The deployable REST jar is the
 shadow (``fat'') jar of \code{sirix-rest-api}.
 
 \dcap{Common Gradle targets}

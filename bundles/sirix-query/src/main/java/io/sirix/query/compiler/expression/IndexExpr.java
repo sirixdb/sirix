@@ -1,12 +1,12 @@
 package io.sirix.query.compiler.expression;
 
 import io.sirix.utils.ChildCounts;
+import io.sirix.utils.Utf8;
 
 import io.sirix.query.compiler.optimizer.walker.json.Paths;
 import io.sirix.query.function.jn.JNFun;
 import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
-import java.nio.charset.StandardCharsets;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntArrays;
 import io.brackit.query.ErrorCode;
@@ -638,7 +638,7 @@ public final class IndexExpr implements Expr {
         break;
       }
       if (segment.pathSegmentName() != null) {
-        fields[step++] = segment.pathSegmentName().getBytes(StandardCharsets.UTF_8);
+        fields[step++] = Utf8.encodeAny(segment.pathSegmentName());
       }
       final var indexes = segment.arrayIndexes().descendingIterator();
       while (step < prefixSize && indexes.hasNext()) {

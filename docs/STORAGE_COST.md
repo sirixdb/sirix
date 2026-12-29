@@ -197,11 +197,10 @@ O(history) replay.
 ## Reproducing
 
 ```
-javac --enable-preview --release 25 --add-modules jdk.incubator.vector \
+javac --release 25 --add-modules jdk.incubator.vector \
   -cp "$(cat /tmp/sirix-test-cp.txt)" -d /tmp/wave5-a/classes \
   bundles/sirix-core/src/test/java/io/sirix/bench/StorageCostBenchMain.java
-java --enable-preview --add-modules jdk.incubator.vector --enable-native-access=ALL-UNNAMED \
-  --add-opens java.base/sun.nio.ch=ALL-UNNAMED --add-opens java.base/java.nio=ALL-UNNAMED \
+java --add-modules jdk.incubator.vector --enable-native-access=ALL-UNNAMED \
   -Xms1g -Xmx4g [-Dbench.label=… -Dbench.storeDiffs=… -Dbench.hashKind=… \
   -Dbench.buildPathSummary=… -Dbench.storeNodeHistory=… -Dbench.versioning=… \
   -Dsirix.pageSectionDiag=true -Dsirix.storage.profile=true] \

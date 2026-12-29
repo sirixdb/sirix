@@ -10,7 +10,10 @@ import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.query.json.JsonDBItem;
+import io.sirix.service.json.BasicJsonDiff;
+import io.sirix.service.json.JsonNewVersion;
 import io.sirix.service.json.serialize.JsonSerializer;
+import io.sirix.spec.Verifies;
 import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -50,6 +53,28 @@ class ImportIntegrationTest {
       new Query(chain, "jn:import('versions','doc'," + next + ")").evaluate(context);
       assertEquals(3, session.getMostRecentRevisionNumber(), "Even an identical import commits exactly one revision");
       assertJson(next, session, 3);
+    }
+  }
+
+  @Test
+  @Verifies("JAPI-118")
+  void theJavaCallAndTheFunctionStoreTheSameRevision() {
+    try (
+        final var store =
+            BasicJsonDBStore.newBuilder().location(directory).storageType(StorageType.FILE_CHANNEL).build();
+        final var context = SirixQueryContext.createWithJsonStore(store);
+        final var chain = SirixCompileChain.createWithJsonStore(store)) {
+      final String before = "{\"id\":1,\"to\":{\"city\":\"Bern\",\"zip\":3000},\"items\":[1,2,3]}";
+      final String after = "{\"to\":{\"zip\":8000,\"city\":\"Zurich\"},\"id\":true,\"items\":[3,1,{\"n\":4}]}";
+      store.create("versions", "query", before);
+      new Query(chain, "jn:store('versions','java','" + before + "')").evaluate(context);
+      final JsonDBItem imported =
+          (JsonDBItem) new Query(chain, "jn:import('versions','query','" + after + "')").evaluate(context);
+      final var database = store.lookup("versions").getDatabase();
+      final String byQuery = new BasicJsonDiff("versions").generateDiff(imported.getResourceSession(), 1, 2);
+      final String byJava = JsonNewVersion.store(database.beginResourceSession("java"), after);
+      assertEquals(byQuery.replace("\"resource\":\"query\"", "\"resource\":\"java\""), byJava);
+      assertJsonText(after, imported.getResourceSession(), 2);
     }
   }
 

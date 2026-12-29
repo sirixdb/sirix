@@ -21,14 +21,20 @@
 
 package io.sirix.access.trx.node.json.objectvalue;
 
+import io.sirix.exception.UnstorableValueException;
 import io.sirix.node.NodeKind;
+import io.sirix.service.json.JsonNumber;
 
 public final class NumberValue implements ObjectRecordValue<Number> {
 
   private final Number number;
 
+  /**
+   * @param number the number to store
+   * @throws UnstorableValueException if the number cannot be stored
+   */
   public NumberValue(final Number number) {
-    this.number = number;
+    this.number = JsonNumber.requireStorable(number);
   }
 
   @Override

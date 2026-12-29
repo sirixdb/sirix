@@ -10,7 +10,6 @@ import io.vertx.core.Vertx
 import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
 import io.vertx.core.parsetools.JsonEventType
-import io.vertx.core.parsetools.JsonParser
 import it.unimi.dsi.fastutil.longs.LongArrayList
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
@@ -35,7 +34,7 @@ import java.io.File
  */
 class KotlinJsonStreamingShredder(
     private val wtx: JsonNodeTrx,
-    private val parser: JsonParser,
+    private val parser: JsonBodyParser,
     private val vertx: Vertx? = null,  // Optional - if null, runs synchronously (for testing)
     private val httpRequest: io.vertx.core.http.HttpServerRequest? = null, // HTTP request for back-pressure control
     private var insert: InsertPosition = InsertPosition.AS_FIRST_CHILD,

@@ -32,6 +32,7 @@ import io.vertx.kotlin.ext.auth.oauth2.oAuth2OptionsOf
 import kotlinx.coroutines.withTimeoutOrNull
 import java.net.HttpURLConnection
 import io.sirix.access.DatabasesInternals
+import io.sirix.access.RuntimeRequirements
 import io.sirix.rest.crud.QuerySnapshot
 import io.sirix.rest.crud.AbstractCreateHandler.Companion.requestedDescendantCounts
 import io.sirix.rest.crud.AbstractCreateHandler.Companion.requireNoNameIndexes
@@ -89,6 +90,9 @@ class SirixVerticle : CoroutineVerticle() {
     private var diffAccumulationMaxOperations = 0L
 
     override suspend fun start() {
+        // Before the server listens: otherwise a missing JVM option fails the first request instead (JAPI-115).
+        RuntimeRequirements.check()
+
         // Auto-load config from sirix-docker-conf.json when no config is passed
         // (needed for native image where picocli -conf flag doesn't work)
         if (config.isEmpty) {
