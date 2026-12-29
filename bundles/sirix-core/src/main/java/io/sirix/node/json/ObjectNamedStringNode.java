@@ -260,34 +260,40 @@ public final class ObjectNamedStringNode extends AbstractFlyweightNode
 
   @Override
   public void bindRow(final RowRecord record) {
+    readRowLinks(record);
+    metadataParsed = false;
+    valueParsed = false;
+    lazySource = record;
+  }
+
+  @Override
+  public void copyRow(final RowRecord record) {
+    readRowLinks(record);
+    readRowFields(record);
+    readRowValue(record);
+    lazySource = null;
+  }
+
+  /** What a view of a row page and a copy both have at once. */
+  private void readRowLinks(final RowRecord record) {
     page = null;
     ownerPage = null;
     nodeKey = record.nodeKey();
     parentKey = record.parentKey();
     rightSiblingKey = record.rightSiblingKey();
     leftSiblingKey = record.leftSiblingKey();
-    metadataParsed = false;
-    valueParsed = false;
-    lazySource = record;
     isCompressed = false;
     fsstSymbolTable = null;
     decodedValue = null;
-  }
-
-  @Override
-  public void copyRow(final RowRecord record) {
-    bindRow(record);
-    readRowFields(record);
-    readRowValue(record);
-    lazySource = null;
   }
 
   /** Everything but the value of a record of a row page that is read later. */
   private void readRowFields(final RowRecord row) {
     nameKey = row.nameKey();
     pathNodeKey = row.pathNodeKey();
-    previousRevision = row.previousRevision();
-    lastModifiedRevision = row.lastModifiedRevision();
+    final long revisions = row.revisions();
+    previousRevision = (int) revisions;
+    lastModifiedRevision = (int) (revisions >>> Integer.SIZE);
     metadataParsed = true;
   }
 

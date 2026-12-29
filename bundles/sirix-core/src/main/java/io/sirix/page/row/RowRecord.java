@@ -288,7 +288,8 @@ public final class RowRecord {
     return (int) (revisions() >>> Integer.SIZE);
   }
 
-  private long revisions() {
+  /** Both in one: {@link #previousRevision()} in the low half, {@link #lastModifiedRevision()} in the high one. */
+  public long revisions() {
     final RowPage current = pageWithPlaces();
     final int row = RowPage.row(run);
     if (lanes != revisionLanes || revisionRow != ANY_ROW && revisionRow != row) {

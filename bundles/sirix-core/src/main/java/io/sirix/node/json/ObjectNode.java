@@ -263,6 +263,20 @@ public final class ObjectNode extends AbstractTrailingCountFlyweightNode
 
   @Override
   public void bindRow(final RowRecord record) {
+    readRowLinks(record);
+    lazyFieldsParsed = false;
+    lazySource = record;
+  }
+
+  @Override
+  public void copyRow(final RowRecord record) {
+    readRowLinks(record);
+    parseRowFields(record);
+    lazySource = null;
+  }
+
+  /** What a view of a row page and a copy both have at once. */
+  private void readRowLinks(final RowRecord record) {
     page = null;
     ownerPage = null;
     nodeKey = record.nodeKey();
@@ -271,21 +285,13 @@ public final class ObjectNode extends AbstractTrailingCountFlyweightNode
     leftSiblingKey = record.leftSiblingKey();
     firstChildKey = record.firstChildKey();
     lastChildKey = record.lastChildKey();
-    lazyFieldsParsed = false;
-    lazySource = record;
-  }
-
-  @Override
-  public void copyRow(final RowRecord record) {
-    bindRow(record);
-    parseRowFields(record);
-    lazySource = null;
   }
 
   /** What a view of a row page reads when somebody asks. */
   private void parseRowFields(final RowRecord row) {
-    previousRevision = row.previousRevision();
-    lastModifiedRevision = row.lastModifiedRevision();
+    final long revisions = row.revisions();
+    previousRevision = (int) revisions;
+    lastModifiedRevision = (int) (revisions >>> Integer.SIZE);
     childCount = row.childCount();
     descendantCount = row.descendantCount();
     hash = 0;
