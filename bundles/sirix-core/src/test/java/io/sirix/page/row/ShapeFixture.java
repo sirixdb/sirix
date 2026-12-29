@@ -48,6 +48,12 @@ public final class ShapeFixture {
     }
   }
 
+  /** How many bytes a shape takes in the table of a resource. */
+  public static int storedBytes(final ShapeTable table, final int shape) {
+    final int records = table.records(shape);
+    return ShapeCodec.write(table.entries(), table.firstLong(shape), records, new byte[ShapeCodec.maxBytes(records)], 0);
+  }
+
   private static boolean isContainer(final int kind) {
     return kind == 24 || kind == 25 || kind == 31 || kind == 52 || kind == 53;
   }

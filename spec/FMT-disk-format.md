@@ -2064,7 +2064,7 @@ page. Pin the bytes of a reference with a hash in every body.
 - **Code:** [RowPageEncoder.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageEncoder.java); [RowPageImage.java](../bundles/sirix-core/src/main/java/io/sirix/page/RowPageImage.java); [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`ROW_PAGE`
 - **Verified by:** [RowPageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageConformanceTest.java); [RowPagePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPagePropertyTest.java); [RowPageStoreRoundTripTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageStoreRoundTripTest.java)
 - **Evidence class:** code+test
-- **Gap/note:** Written on 2026-12-28 for the row form of document pages, FMT-260 to FMT-273. The encoder, the decoder, the page checks and the reader (FMT-272) exist. No writer that a user can reach emits page kind 22. What is built, the choices a maintainer could take differently and their price are in [ROW_FORM_BUILD.md](../docs/ROW_FORM_BUILD.md).
+- **Gap/note:** Written on 2026-12-28 for the row form of document pages, FMT-260 to FMT-273. The encoder, the decoder, the page checks and the reader (FMT-272) exist. No writer that a user can reach emits page kind 22. What is built, the choices a maintainer could take differently and their price are in [ROW_FORM_BUILD.md](../docs/ROW_FORM_BUILD.md). Explained in plain words in [ROW_FORM_EXPLAINED.md](../docs/ROW_FORM_EXPLAINED.md), which decides nothing.
 
 A leaf page of the document index (index type 0) of a JSON resource has one of two forms: the
 *slotted form*, which is the record page of kind 1, or the *row form*, a *row page* of kind `22`.
