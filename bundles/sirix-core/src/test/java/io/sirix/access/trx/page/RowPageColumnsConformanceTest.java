@@ -10,9 +10,11 @@ import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.cache.IndexLogKey;
+import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexType;
 import io.sirix.node.NodeKind;
 import io.sirix.page.KeyValueLeafPage;
+import io.sirix.page.PageReference;
 import io.sirix.page.RegionsOnlyPage;
 import io.sirix.page.pax.NumberRegion;
 import io.sirix.page.pax.RegionTable;
@@ -32,6 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** FMT-272, rule 12: a row page has no columns, and a read that wants only columns is told so. */
@@ -141,5 +144,36 @@ class RowPageColumnsConformanceTest {
       rows = store("rows", versioning);
     }
     check(rows, true);
+  }
+
+  /** FMT-245 holds for a page of rows: a sound page that belongs to another place is refused by name. */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  @Verifies("FMT-245")
+  void aRowPageOfAnotherPlaceIsRefused(final VersioningType versioning) {
+    final Path file;
+    try (final RowPagesSwitch _ = RowPagesSwitch.on()) {
+      file = store("foreign", versioning);
+    }
+    // The first revision has one image for a page, the second has two under most kinds of versioning.
+    for (int revision = 1; revision <= 2; revision++) {
+      Databases.clearGlobalCaches();
+      try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(file);
+          final JsonResourceSession session = database.beginResourceSession("r");
+          final var cursor = session.beginNodeReadOnlyTrx(revision)) {
+        final var reader = cursor.getStorageEngineReader();
+        final PageReference reference = reader.getLeafPageReference(2, -1, IndexType.DOCUMENT);
+        final PageReference other = reader.getLeafPageReference(1, -1, IndexType.DOCUMENT);
+        reference.setKey(other.getKey());
+        reference.copyHashFrom(other);
+        reference.setPageFragments(other.getPageFragments());
+        final IndexLogKey key = new IndexLogKey(IndexType.DOCUMENT, 2, -1, revision);
+        assertNull(reader.getRecordPageRegionsOnly(key, NUMBERS, 0), "no columns, which sends a reader to the page");
+        final SirixIOException refusal = assertThrows(SirixIOException.class, () -> cursor.moveTo(2 * PAGE + 1));
+        assertTrue(refusal.getMessage().contains("Expected record page 2"), refusal.getMessage());
+        assertTrue(refusal.getMessage().contains("found record page 1"), refusal.getMessage());
+        assertTrue(cursor.moveTo(PAGE + 1), "the page stays readable where it belongs");
+      }
+    }
   }
 }
