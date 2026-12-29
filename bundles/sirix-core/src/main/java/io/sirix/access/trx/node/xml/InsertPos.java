@@ -45,7 +45,8 @@ public enum InsertPos {
    */
   ASFIRSTCHILD {
     @Override
-    void processMove(final StructNode fromNode, final StructNode toNode, final XmlNodeTrx wtx) {
+    void processMove(final StructNode fromNode, final long formerParentKey, final StructNode toNode,
+        final XmlNodeTrx wtx) {
       assert fromNode != null;
       assert toNode != null;
       assert wtx != null;
@@ -53,8 +54,8 @@ public enum InsertPos {
       // Adapt childCount of parent where the subtree has to be inserted.
       StructNode newParent =
           wtx.getStorageEngineWriter().prepareRecordForModification(toNode.getNodeKey(), IndexType.DOCUMENT, -1);
-      if (fromNode.getParentKey() != toNode.getNodeKey()) {
-        newParent.incrementChildCount();
+      if (formerParentKey != toNode.getNodeKey()) {
+        countMovedChild(wtx, newParent);
         persistUpdatedRecord(wtx, newParent);
       }
 
@@ -161,17 +162,18 @@ public enum InsertPos {
    */
   ASRIGHTSIBLING {
     @Override
-    void processMove(final StructNode fromNode, final StructNode toNode, final XmlNodeTrx wtx) {
+    void processMove(final StructNode fromNode, final long formerParentKey, final StructNode toNode,
+        final XmlNodeTrx wtx) {
       assert fromNode != null;
       assert toNode != null;
       assert wtx != null;
 
       // Increment child count of parent node if moved node was not a child
       // before.
-      if (fromNode.getParentKey() != toNode.getParentKey()) {
+      if (formerParentKey != toNode.getParentKey()) {
         final StructNode parentNode =
             wtx.getStorageEngineWriter().prepareRecordForModification(toNode.getParentKey(), IndexType.DOCUMENT, -1);
-        parentNode.incrementChildCount();
+        countMovedChild(wtx, parentNode);
         persistUpdatedRecord(wtx, parentNode);
       }
 
@@ -304,7 +306,8 @@ public enum InsertPos {
    */
   ASNONSTRUCTURAL {
     @Override
-    void processMove(final StructNode fromNode, final StructNode toNode, final XmlNodeTrx wtx) {
+    void processMove(final StructNode fromNode, final long formerParentKey, final StructNode toNode,
+        final XmlNodeTrx wtx) {
       // Not allowed.
       throw new AssertionError("May never be invoked!");
     }
@@ -333,7 +336,8 @@ public enum InsertPos {
 
   ASLEFTSIBLING {
     @Override
-    void processMove(final StructNode fromNode, final StructNode toNode, final XmlNodeTrx wtx) {
+    void processMove(final StructNode fromNode, final long formerParentKey, final StructNode toNode,
+        final XmlNodeTrx wtx) {
       throw new UnsupportedOperationException();
     }
 
@@ -359,13 +363,15 @@ public enum InsertPos {
   /**
    * Process movement of a subtree.
    *
-   * @param fromNode root of subtree to move
+   * @param fromNode root of subtree to move; read for its node key and its kind only, since the page
+   *        of the record may already have grown (TXN-912)
+   * @param formerParentKey its parent before the move
    * @param toNode determines where the subtree has to be inserted
    * @param wtx write-transaction which implements the {@link XmlNodeTrx} interface
    * @throws SirixException if an I/O error occurs
    */
-  abstract void processMove(final StructNode fromNode, final StructNode toNode, final XmlNodeTrx wtx)
-      throws SirixException;
+  abstract void processMove(final StructNode fromNode, final long formerParentKey, final StructNode toNode,
+      final XmlNodeTrx wtx) throws SirixException;
 
   /**
    * Insert a node (copy operation).
@@ -375,6 +381,13 @@ public enum InsertPos {
    * @throws SirixException if insertion of node fails
    */
   abstract void insertNode(final XmlNodeTrx wtx, final XmlNodeReadOnlyTrx rtx) throws SirixException;
+
+  /** Count the moved child where the resource stores child counts; elsewhere the count stays zero. */
+  private static void countMovedChild(final XmlNodeTrx wtx, final StructNode newParent) {
+    if (wtx.getResourceSession().getResourceConfig().storeChildCount()) {
+      newParent.incrementChildCount();
+    }
+  }
 
   private static void persistUpdatedRecord(final XmlNodeTrx wtx, final Node record) {
     NodeRevisions.stamp(record, wtx.getStorageEngineWriter().getRevisionNumber());

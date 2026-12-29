@@ -14,6 +14,10 @@
   states for every filter decided by columns that a comparison with an `xs:double` literal compares
   doubles, that one with an `xs:decimal` literal is exact for integers and decimals, and when a filter
   may be answered without reading a page.
+- Add [TXN-912](TXN-transactions-durability.md#txn-912--a-write-takes-effect-or-is-refused). A call that
+  returns normally has taken effect, however large the value and however full the page, and a commit
+  stores what the transaction read. A change that cannot be stored is refused with an exception that
+  names the limit. Where a record is stored is not observable. No stored byte changes its form.
 - Add [FMT-309](FMT-disk-format.md#fmt-309--a-hot-index-takes-every-value-a-leaf-page-can-hold).
   A HOT index takes every value of at most 65,532 bytes, under a new key and in place of a smaller
   or larger one, whatever else it holds, and stays valid. The requirement states four rules which
