@@ -95,6 +95,23 @@ final class CompactReferenceBlockTest {
     assertImage("0000", fullBody(new PageReference[Constants.INP_REFERENCE_COUNT]));
   }
 
+  /** Entries of two resources in turn, whose owners are shared between neighbours only. */
+  @Test
+  void anOlderFragmentNamesItsDatabaseAndItsResource() {
+    final PageReference newest = reference(4096, 7L);
+    final long[][] owners = {{5, 6}, {5, 7}, {8, 7}, {8, 7}, {0, 0}, {0, 7}, {5, 0}, {5, 6}};
+    final List<PageFragmentKeyImpl> entries = new ArrayList<>();
+    for (final long[] owner : owners) {
+      entries.add(new PageFragmentKeyImpl(3, 160, owner[0], owner[1]));
+      entries.add(PageFragmentKeyImpl.ofNewest(4, newest, owner[0], owner[1]));
+    }
+    for (int i = 0; i < entries.size(); i++) {
+      assertEquals(owners[i / 2][0], entries.get(i).databaseId(), "entry " + i);
+      assertEquals(owners[i / 2][1], entries.get(i).resourceId(), "entry " + i);
+      assertEquals(i % 2 == 1, entries.get(i).hasHash());
+    }
+  }
+
   @Test
   void aChildWithoutAKeyTakesOneByte() {
     final List<PageReference> references = List.of(new PageReference(), reference(16));
