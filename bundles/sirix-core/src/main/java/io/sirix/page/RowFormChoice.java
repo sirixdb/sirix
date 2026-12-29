@@ -162,7 +162,9 @@ final class RowFormChoice {
     encoded = true;
     final KeyValueLeafPage current = requirePage();
     current.ensureAllChunks();
-    return encode(encoder, current, mostBytes);
+    return encode(encoder, current, mostBytes, bounded
+        ? bound.valueBytes()
+        : 0);
   }
 
   private boolean addShapes() {
@@ -242,7 +244,7 @@ final class RowFormChoice {
     }
     page.ensureAllChunks();
     final RowPageEncoder encoder = RowPageEncoder.current();
-    final String reason = encode(encoder, page, Long.MAX_VALUE);
+    final String reason = encode(encoder, page, Long.MAX_VALUE, 0);
     if (reason != null) {
       return reason;
     }
@@ -265,13 +267,13 @@ final class RowFormChoice {
   }
 
   private static @Nullable String encode(final RowPageEncoder encoder, final KeyValueLeafPage page,
-      final long mostBytes) {
+      final long mostBytes, final long valueBytes) {
     if (page.getSideSlotCount() != 0 || page.getPageKey() > RowPageImage.MAX_PAGE_KEY) {
       return "the page has records beside its heap, or its key is too large";
     }
     final String reason = encoder.encode(page.getSlottedPage(), page.getPageKey(), page.getFsstSymbolTable() == null
         ? null
-        : page.parsedFsstSymbols(), mostBytes);
+        : page.parsedFsstSymbols(), mostBytes, valueBytes);
     return reason != null
         ? reason
         : compareReferences(page, encoder);

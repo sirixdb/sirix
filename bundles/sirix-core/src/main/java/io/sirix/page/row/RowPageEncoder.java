@@ -43,7 +43,7 @@ public final class RowPageEncoder {
    * @return {@code null}, or why the page cannot have the row form
    */
   public @Nullable String encode(final MemorySegment page, final long pageKey) {
-    return encode(page, pageKey, null, RowPageOpener.MAX_BODY_BYTES);
+    return encode(page, pageKey, null, RowPageOpener.MAX_BODY_BYTES, 0);
   }
 
   /**
@@ -52,10 +52,12 @@ public final class RowPageEncoder {
    * @param page a page in the slotted form, with every record in its heap
    * @param symbols the symbol table of its compressed texts, {@code null} if it has none
    * @param mostBytes the encoder may give up as soon as it knows that the body has more bytes
+   * @param valueBytes so many bytes of the body the values are known to need, {@link RowSizeBound#valueBytes}; 0 if
+   *        nothing is known
    * @return {@code null}, or why the page cannot have the row form or {@link #TOO_LARGE}
    */
   public @Nullable String encode(final MemorySegment page, final long pageKey, final byte @Nullable [][] symbols,
-      final long mostBytes) {
+      final long mostBytes, final long valueBytes) {
     finished = false;
     final String reason = symbols == null
         ? records.parse(page, pageKey)
@@ -69,7 +71,7 @@ public final class RowPageEncoder {
     final boolean limited = mostBytes < RowPageOpener.MAX_BODY_BYTES;
     if (encoder.encode(records, limited
         ? mostBytes
-        : RowPageOpener.MAX_BODY_BYTES) && bodyBytes() <= RowPageOpener.MAX_BODY_BYTES) {
+        : RowPageOpener.MAX_BODY_BYTES, valueBytes) && bodyBytes() <= RowPageOpener.MAX_BODY_BYTES) {
       return null;
     }
     return limited
@@ -100,7 +102,7 @@ public final class RowPageEncoder {
       // A decoder that has read the page completely has refused such a record.
       throw new IllegalStateException("A decoded record of the page is not in the form that the writer gives");
     }
-    encoder.encode(records, Long.MAX_VALUE);
+    encoder.encode(records, Long.MAX_VALUE, 0);
     final ShapeBatch shapes = encoder.rows.shapes;
     final RowPageDirectory directory = decoder.directory;
     if (shapes.size != directory.shapes) {

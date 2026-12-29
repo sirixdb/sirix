@@ -21,6 +21,7 @@ public final class RowSizeBound {
   private static final int NUMBER_COLUMNS = 1 << 8;
   private static final int TABLE = NUMBER_COLUMNS << 1;
 
+  /** Of the columns of the values, with their descriptors. */
   private long bits;
 
   /** For each path and class of numbers: its place plus one, how many there are, and the smallest and largest. */
@@ -34,11 +35,16 @@ public final class RowSizeBound {
 
   /** Start with a page of one row. */
   public void clear() {
-    bits = (long) (RowPageLayout.HEADER_BYTES + RowPageLayout.SHAPE_NUMBER_BYTES) << 3;
+    bits = 0;
   }
 
   /** The bytes that the body of the row page has at least. */
   public long bytes() {
+    return RowPageLayout.HEADER_BYTES + RowPageLayout.SHAPE_NUMBER_BYTES + valueBytes();
+  }
+
+  /** The bytes that the values take in it at least: descriptors, words, dictionaries and texts. */
+  public long valueBytes() {
     return bits + 7 >>> 3;
   }
 
