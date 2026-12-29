@@ -309,6 +309,47 @@ With `w = 1` every changed leaf stores all its live entries. A leaf that did not
 
 **Check.** A leaf about to be stored without a changed entry, which is not new, for which the versioning type did not ask for all entries and whose segment reference map did not change, is a defect of the writer. While Java assertions are on for the serializer, serialization MUST stop with an error that names the leaf, before a byte of it is written. With assertions off, which is how a user's JVM runs, the leaf MUST be stored as an image of all its entries, exactly as a leaf for which the versioning type asks for all entries: no commit fails because a page is written for nothing. The check MUST cost no more than constant work per stored leaf.
 
+
+### TXN-314 — What a flush writes before the commit
+
+- **Level:** MUST
+- **Status:** designed
+- **Since:** 1.0
+- **Code:** [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`asyncFlush`
+- **Verified by:** No existing test mapped. **Planned:** the pages an import leaves in the file, JSON and XML, every versioning type; records written again and again against a model, and which of them go to an overflow page.
+- **Evidence class:** doc
+- **Gap/note:** The writer does not conform yet. HOT pages are outside this requirement. The writer puts them into the file ahead of the commit to bound the memory the log pins, and a page of a large index that random keys return to is then stored more than once. TXN-313 covers what the commit stores of them.
+
+A flush (TXN-701) writes pages of the transaction into the data file before the commit. No revision reaches them until the commit names them. A page that the transaction changes after it was written has to be written again, and the former image stays in the file without a reader. This requirement bounds what a transaction leaves behind that way. It changes neither what a revision holds nor the form of any stored page.
+
+**A page that goes on changing is held.** At a flush every record page the transaction changed since the last flush is either written or held in memory. The flush MUST hold
+
+- a page this transaction has written before and has changed again since;
+- the last page of the document and the last page of the record revisions, because the next inserts change them.
+
+A held page and its overflow pages are not written. A held page that no change reached between two flushes MUST be written by the second one, unless it is a last page that did change. The commit writes the pages that are still held, once.
+
+It follows that a page which changes between every two flushes of an import stands in the file at most twice: as its first image and as the image of the revision. A last page stands there once for the time it is the last one. A page that rests for a whole epoch and is changed later is written once more for each such return.
+
+**The bound.** At most 16 record pages are held at a time. If more qualify, those the transaction touched first in this epoch are held and the others are written as before. A held page does not count for the number of log entries that starts a flush, so it cannot make flushes more frequent.
+
+**A record page reuses its heap.** Bytes of a record that was replaced or resized on a page are garbage. Garbage MUST NOT push a record out of line: a record of at most 1,023 bytes stays on its page when the live records and it fit into the largest frame, except that up to one eighth of the frame may be lost to garbage. The page removes its garbage by moving the live records to a new frame. That is the same event as a page that grows, and the guarantees of TXN-912 for a write that goes on after it hold here as well.
+
+**An overflow page is written once per state of its record.** While the record does not change, the page of the record keeps naming the overflow page it has, whether a flush or the commit wrote it.
+
+**Nothing of it is visible.** A page written before the commit MUST NOT be reachable from an older revision, and a rollback, a failed flush or a crash leaves the state TXN-303 and TXN-702 describe.
+
+**Cost.** The decision is a constant number of field reads for a record page of the epoch. It MUST NOT cost anything per record and MUST NOT allocate. Removing garbage copies at most the largest frame and happens only after at least one eighth of the largest frame, or half of a smaller one, was written since.
+
+**Choices.** Each can be decided differently without a change to the stored form.
+
+| Choice | Price of the other one |
+|---|---|
+| 16 held pages, the size of an epoch | an unbounded number would leave no page twice, and keep every page of a large path summary in memory for the whole import |
+| A page is held after it came back once, not from its first change | holding every changed page is what a plain transaction does; a rule by index kind would save one image per page and would have to be kept for every new kind |
+| HOT pages keep their own rule | holding the leaves that come back would shrink an import that maintains CAS or name indexes further; it needs a memory bound of its own, because random keys return to every leaf |
+| One eighth of a frame may be garbage | no garbage at all would copy up to 256 KiB for every record of an almost full page |
+
 ### TXN-401 — Rollback state
 
 - **Level:** MUST

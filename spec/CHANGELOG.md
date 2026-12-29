@@ -2,6 +2,10 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [TXN-314](TXN-transactions-durability.md#txn-314--what-a-flush-writes-before-the-commit).
+  A flush holds the record pages that go on changing and writes a page again only when it rested in
+  between; a record goes to an overflow page because of its size or a full page, never because of
+  the garbage its page holds. No stored byte changes its form.
 - Add [TXN-912](TXN-transactions-durability.md#txn-912--a-write-takes-effect-or-is-refused). A call that
   returns normally has taken effect, however large the value and however full the page, and a commit
   stores what the transaction read. A change that cannot be stored is refused with an exception that
