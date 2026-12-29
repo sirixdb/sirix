@@ -15,6 +15,7 @@ import io.brackit.query.node.parser.DocumentParser;
 import io.brackit.query.node.parser.NodeSubtreeParser;
 import io.brackit.query.jsonitem.object.ArrayObject;
 import io.sirix.access.Databases;
+import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
@@ -57,6 +58,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import io.sirix.io.DurableFiles;
+import io.sirix.exception.SirixIOException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.mockito.MockedStatic;
 
@@ -69,6 +71,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 /**
  * JAPI-311: no {@code create} of a store replaces a database, and a creation that fails frees its
@@ -462,6 +465,120 @@ final class TakenDatabaseNameTest {
 
   @TempDir
   Path directory;
+
+  @ParameterizedTest
+  @EnumSource
+  @Verifies("JAPI-311")
+  @Verifies("TXN-617")
+  void aResourceIoFailureFreesItsName(final Model model) {
+    resourceFailure(model, false, false);
+    resourceFailure(model, false, true);
+  }
+
+  @ParameterizedTest
+  @EnumSource
+  @Verifies("JAPI-311")
+  @Verifies("TXN-617")
+  void aResourceIoFailureWithFailedCleanupFreesItsName(final Model model) {
+    resourceFailure(model, true, false);
+  }
+
+  @Test
+  @Verifies("JAPI-311")
+  @Verifies("TXN-617")
+  void announcingMoreResourcesRetainsOwnershipOfAnUnfinishedResource() throws IOException {
+    final Path path = directory.resolve(NAME);
+    final var configuration = new DatabaseConfiguration(path);
+    try (var created = NewDatabase.create(NAME, configuration, Databases::createAndOpenJsonDatabase, () -> {
+      Databases.removeDatabase(path);
+    })) {
+      created.expectResources(List.of(RESOURCE));
+      Files.createDirectory(path.resolve("resources").resolve(RESOURCE));
+      created.expectResources(List.of("next"));
+    }
+    assertFalse(Files.exists(path));
+  }
+
+  private void resourceFailure(final Model model, final boolean failCleanup, final boolean structure) {
+    final Path resource = directory.resolve(NAME).resolve("resources").resolve(RESOURCE);
+    final AtomicBoolean failed = new AtomicBoolean();
+    final AtomicBoolean cleanupFailed = new AtomicBoolean();
+    final MutationAuthorizer authorizer = mock(MutationAuthorizer.class);
+    final RuntimeException failure;
+    try (MockedStatic<DurableFiles> durable = resourceFailures(resource, failCleanup, failed, cleanupFailed);
+        MockedStatic<Files> files = mockStatic(Files.class, invocation -> {
+          if (structure && invocation.getMethod().getName().equals("createFile")
+              && ((Path) invocation.getArgument(0)).startsWith(resource)
+              && failed.compareAndSet(false, true)) {
+            throw new IOException("resource structure refused");
+          }
+          return invocation.callRealMethod();
+        })) {
+      failure = assertThrows(RuntimeException.class, () -> MutationAuthorization.where(authorizer).run(
+          () -> model.create(directory, "new")));
+    }
+    assertTrue(failed.get());
+    assertEquals(failCleanup, cleanupFailed.get());
+    assertFalse(failure.toString().contains("another user"), failure::toString);
+    if (structure) {
+      assertTrue(failure.getMessage().contains("the resource " + RESOURCE + " could not be created"), failure::toString);
+    } else {
+      Throwable reason = failure;
+      while (reason.getCause() != null) {
+        reason = reason.getCause();
+      }
+      assertEquals("resource persistence refused", reason.getMessage());
+    }
+    verifyNoInteractions(authorizer);
+    assertFalse(Files.exists(directory.resolve(NAME)), "the failed resource kept the database name");
+    model.create(directory, "retry");
+    Databases.removeDatabase(directory.resolve(NAME));
+  }
+
+  private static MockedStatic<DurableFiles> resourceFailures(final Path resource, final boolean failCleanup,
+      final AtomicBoolean failed, final AtomicBoolean cleanupFailed) {
+    return mockStatic(DurableFiles.class, invocation -> {
+      final String method = invocation.getMethod().getName();
+      if (method.equals("syncDirectory") && resource.equals(invocation.getArgument(0))
+          && failed.compareAndSet(false, true)) {
+        throw new SirixIOException(new IOException("resource persistence refused"));
+      }
+      if (failCleanup && method.equals("rename") && resource.equals(invocation.getArgument(0))
+          && cleanupFailed.compareAndSet(false, true)) {
+        throw new IOException("resource cleanup refused");
+      }
+      return invocation.callRealMethod();
+    });
+  }
+
+  @ParameterizedTest
+  @EnumSource
+  @Verifies("JAPI-311")
+  @Verifies("TXN-617")
+  void aResourceThatWinsTheCreationRaceKeepsItsRevisions(final Model model) {
+    final Path database = directory.resolve(NAME);
+    final Path resource = database.resolve("resources").resolve(RESOURCE);
+    final int[] looks = {0};
+    final AtomicBoolean inserted = new AtomicBoolean();
+    try (MockedStatic<Files> files = mockStatic(Files.class, invocation -> {
+      if (invocation.getMethod().getName().equals("exists") && resource.equals(invocation.getArgument(0))
+          && ++looks[0] == 2 && inserted.compareAndSet(false, true)) {
+        model.addForeign(database, RESOURCE, "first");
+        try (OpenDocument foreign = model.open(database)) {
+          foreign.prepend("second");
+        }
+      }
+      return invocation.callRealMethod();
+    })) {
+      assertThrows(DocumentException.class, () -> model.create(directory, "new"));
+    }
+    assertTrue(inserted.get());
+    try (OpenDocument foreign = model.open(database)) {
+      assertEquals(2, foreign.revisions());
+      assertEquals(model.text("first"), foreign.read(1));
+      assertEquals(model.text("second", "first"), foreign.read(2));
+    }
+  }
 
   @ParameterizedTest
   @EnumSource

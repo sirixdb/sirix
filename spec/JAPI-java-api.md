@@ -383,7 +383,9 @@ caller who may not write that resource gets the refusal that
 [REST-210](REST-api.md#rest-210--resource-creation-and-query-import-boundaries) asks for. The
 failure of the creation MUST be raised, with a failure of the removal attached to it. Store exception
 translation MUST retain attached cleanup failures as well as the original reason, including when a
-wrapper has no cause.
+wrapper has no cause. A resource this call failed to create MUST NOT be reported as belonging to
+another caller or require write authorization. Its unfinished files belong to this call for rollback;
+a resource present before creation (or before a parallel loader announces its names) does not.
 
 The command-line tools `JsonShredder`, `JacksonJsonShredder`, `XmlShredder` and `WikipediaImport` MUST
 refuse an existing target database in the same way, before they open the input file, and give the

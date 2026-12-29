@@ -9,6 +9,7 @@ import io.sirix.api.Database;
 import io.sirix.api.ResourceSession;
 import io.sirix.exception.SirixRuntimeException;
 import java.nio.file.Path;
+import java.nio.file.Files;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.Set;
@@ -85,21 +86,44 @@ public final class NewDatabase<S extends ResourceSession<?, ?>> implements AutoC
    *         caller who may not write that resource gets the refusal of its authorizer (REST-210)
    */
   public void createResource(final ResourceConfiguration configuration) {
-    if (!database.createResource(configuration)) {
-      MutationAuthorization.requireStore(name, configuration.getName(), true);
-      throw new DocumentException(
-          "Could not create document with name %s: it already holds a resource %s of another user", name,
-          configuration.getName());
+    final String resource = ResourceConfiguration.canonicalResourceName(configuration.getName());
+    final Path path = database.getDatabaseConfig().getDatabaseFile()
+                              .resolve(DatabaseConfiguration.DatabasePaths.DATA.getFile()).resolve(resource);
+    if (Files.exists(path)) {
+      throw foreignResource(configuration.getName());
     }
-    ownResources.add(ResourceConfiguration.canonicalResourceName(configuration.getName()));
+    final boolean created;
+    try {
+      created = database.createResource(configuration);
+    } catch (final RuntimeException | Error failure) {
+      ownResources.add(resource);
+      throw failure;
+    }
+    if (!created) {
+      if (Files.exists(path)) {
+        throw foreignResource(configuration.getName());
+      }
+      throw new DocumentException("Could not create document with name %s: the resource %s could not be created",
+          name, configuration.getName());
+    }
+    ownResources.add(resource);
+  }
+
+  private DocumentException foreignResource(final String resource) {
+    MutationAuthorization.requireStore(name, resource, true);
+    return new DocumentException(
+        "Could not create document with name %s: it already holds a resource %s of another user", name, resource);
   }
 
   /** Announce resources that a loader is going to create for this call. */
   public void expectResources(final Collection<String> names) {
+    final Set<String> stored = storedResources();
     for (final String name : names) {
-      ownResources.add(ResourceConfiguration.canonicalResourceName(name));
+      final String resource = ResourceConfiguration.canonicalResourceName(name);
+      if (!stored.contains(resource)) {
+        ownResources.add(resource);
+      }
     }
-    ownResources.removeAll(storedResources());
   }
 
   /**
