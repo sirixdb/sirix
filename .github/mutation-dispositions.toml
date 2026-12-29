@@ -3377,3 +3377,224 @@ search share it, equalsList or equalsWaiting alone decides which list is found, 
 is the same. NodeHistoryPageConformanceTest.differentListsAreLookedForInDifferentPlaces requires
 that 1,024 lists start in more than 700 of the 2,048 places, and the mutant meets it. The step is
 one subtraction instead of one addition."""
+
+[[mutant]]
+class = "io.sirix.page.NodeHistoryEncoder"
+method = "encodeLanes"
+descriptor = "()V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [100]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "2909a9dc8eaa892b3f0eee7dd63cf55836e203ff"
+justification = """For a page without packed lists the mutant calls encodeLongLists. Its loops have no list to go over, longBytes
+is 0 and so is the width of the ends, and HeapBits.pack stores no byte for one value of width 0.
+commonNumberWidth is 0 as well. The image is the same. It differs only at a single boundary input, by at most
+one extra constant-time step."""
+
+[[mutant]]
+class = "io.sirix.page.KeyValueLeafPage"
+method = "readLongNodeHistory"
+descriptor = "(J)Lio/sirix/node/interfaces/DataRecord;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [38]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "2909a9dc8eaa892b3f0eee7dd63cf55836e203ff"
+justification = """An image of exactly the header goes on to longListInSlot. No packed or joined list has so short an image,
+because its packed gaps take at least a byte, so the kind or the form differs there or the empty list is
+refused, and the result is null as well. The general way reads the slot then. It differs only at a single
+boundary input, by at most one extra constant-time step."""
+
+[[mutant]]
+class = "io.sirix.page.KeyValueLeafPage"
+method = "writeNodeHistoryImages"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JII)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [21]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "2909a9dc8eaa892b3f0eee7dd63cf55836e203ff"
+justification = """writeRecordImage returns the bytes of the image it wrote, or minus the bytes of the image it had no room for. An
+image has at least the byte of its kind, so the result is never 0, and "< 0" and "<= 0" choose the same way for
+every entry."""
+
+[[mutant]]
+class = "io.sirix.page.KeyValueLeafPage"
+method = "writeNodeHistoryImages"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JII)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [124]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "2909a9dc8eaa892b3f0eee7dd63cf55836e203ff"
+justification = """When the copies end exactly at the wanted bytes the mutant copies once more, and Math.min(done, bytes - done) is
+0 bytes then. The page is the same. It differs only at a single boundary input, by at most one extra constant-
+time step."""
+
+[[mutant]]
+class = "io.sirix.node.RevisionListCodec"
+method = "decode"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JJI[I)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [53]
+description = "negated conditional"
+kind = "killed-out-of-lane"
+checked_at = "2909a9dc8eaa892b3f0eee7dd63cf55836e203ff"
+test = "io.sirix.page.NodeHistoryLookupAllocationBudgetTest#longListsAreReadWithVectorsOnlyOnceAProcessIsWarm"
+justification = """The mutant reads long lists with vectors before the process is warm, and without them once it is. The revisions
+are the same either way, so no test of the result can tell. While a process is cold a vector operation allocates
+its vectors. The clean-fork allocation test, which runs outside the PIT lane because coverage instrumentation
+distorts allocation counts, fails on it (evidence below)."""
+
+[mutant.evidence]
+patch = '''
+diff --git a/bundles/sirix-core/src/main/java/io/sirix/node/RevisionListCodec.java b/bundles/sirix-core/src/main/java/io/sirix/node/RevisionListCodec.java
+--- a/bundles/sirix-core/src/main/java/io/sirix/node/RevisionListCodec.java
++++ b/bundles/sirix-core/src/main/java/io/sirix/node/RevisionListCodec.java
+@@ -404,7 +404,7 @@
+     at += varintBytes(first);
+     revisions[0] = (int) first;
+     final boolean vectors =
+-        count >= LEAST_FOR_VECTORS && BitUnpackSimd.vectorProfitable(count) && RevisionGapVectors.NATIVE;
++        count >= LEAST_FOR_VECTORS && !BitUnpackSimd.vectorProfitable(count) && RevisionGapVectors.NATIVE;
+     long revision = first;
+     for (int block = 1; block < count;) {
+       final int rest = count - block;
+'''
+command = ["./gradlew", ":sirix-core:zeroAllocationBudgetTest", "--tests", "io.sirix.page.NodeHistoryLookupAllocationBudgetTest"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+> Task :sirix-core:zeroAllocationBudgetTest
+
+NodeHistoryLookupAllocationBudgetTest > longListsAreReadWithVectorsOnlyOnceAProcessIsWarm() FAILED
+    org.opentest4j.AssertionFailedError: expected: <3225600> but was: <255705600>
+        at app//org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:673)
+        at app//io.sirix.page.NodeHistoryLookupAllocationBudgetTest.longListsAreReadWithVectorsOnlyOnceAProcessIsWarm(NodeHistoryLookupAllocationBudgetTest.java:118)
+
+> Task :sirix-core:zeroAllocationBudgetTest FAILED
+
+3 tests completed, 1 failed
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':sirix-core:zeroAllocationBudgetTest'.
+
+BUILD FAILED in 8s
+6 actionable tasks: 2 executed, 4 up-to-date'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-core/src/main/java/io/sirix/node/RevisionListCodec.java"
+sha256 = "8c2b62754b82eb8d2f858d2ced7911c809397e9785d00ede69138fb5ed1653cd"
+
+[[mutant]]
+class = "io.sirix.node.RevisionListCodec"
+method = "decode"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JJI[I)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [51]
+description = "negated conditional"
+kind = "killed-out-of-lane"
+checked_at = "2909a9dc8eaa892b3f0eee7dd63cf55836e203ff"
+test = "io.sirix.page.NodeHistoryLookupAllocationBudgetTest#longListsAreReadWithVectorsOnlyOnceAProcessIsWarm"
+justification = """The mutant leaves the vectors out where the processor has them. The revisions are the same either way, so no
+test of the result can tell. The warm process then pays the loop over single words for every long list. The
+clean-fork allocation test, which runs outside the PIT lane because coverage instrumentation distorts allocation
+counts, fails on it (evidence below)."""
+
+[mutant.evidence]
+patch = '''
+diff --git a/bundles/sirix-core/src/main/java/io/sirix/node/RevisionListCodec.java b/bundles/sirix-core/src/main/java/io/sirix/node/RevisionListCodec.java
+--- a/bundles/sirix-core/src/main/java/io/sirix/node/RevisionListCodec.java
++++ b/bundles/sirix-core/src/main/java/io/sirix/node/RevisionListCodec.java
+@@ -404,7 +404,7 @@
+     at += varintBytes(first);
+     revisions[0] = (int) first;
+     final boolean vectors =
+-        count >= LEAST_FOR_VECTORS && BitUnpackSimd.vectorProfitable(count) && RevisionGapVectors.NATIVE;
++        count >= LEAST_FOR_VECTORS && BitUnpackSimd.vectorProfitable(count) && !RevisionGapVectors.NATIVE;
+     long revision = first;
+     for (int block = 1; block < count;) {
+       final int rest = count - block;
+'''
+command = ["./gradlew", ":sirix-core:zeroAllocationBudgetTest", "--tests", "io.sirix.page.NodeHistoryLookupAllocationBudgetTest"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+> Task :sirix-core:zeroAllocationBudgetTest FAILED
+
+NodeHistoryLookupAllocationBudgetTest > longListsAreReadWithVectorsOnlyOnceAProcessIsWarm() FAILED
+    org.opentest4j.AssertionFailedError: a warm process allocated 3225600 bytes, the lists 3225600 ==> expected: <true> but was: <false>
+        at app//org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:1210)
+        at app//io.sirix.page.NodeHistoryLookupAllocationBudgetTest.longListsAreReadWithVectorsOnlyOnceAProcessIsWarm(NodeHistoryLookupAllocationBudgetTest.java:121)
+
+3 tests completed, 1 failed
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':sirix-core:zeroAllocationBudgetTest'.
+
+BUILD FAILED in 5s
+6 actionable tasks: 2 executed, 4 up-to-date'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-core/src/main/java/io/sirix/node/RevisionListCodec.java"
+sha256 = "8c2b62754b82eb8d2f858d2ced7911c809397e9785d00ede69138fb5ed1653cd"
+
+[[mutant]]
+class = "io.sirix.node.RevisionListCodec"
+method = "decode"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JJI[I)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [372]
+description = "negated conditional"
+kind = "killed-out-of-lane"
+checked_at = "2909a9dc8eaa892b3f0eee7dd63cf55836e203ff"
+test = "io.sirix.page.NodeHistoryLookupAllocationBudgetTest#longListsAreReadWithVectorsOnlyOnceAProcessIsWarm"
+justification = """The mutant takes the vector code where the list was judged unfit for it, and the loop where it was judged fit.
+The revisions are the same either way, so no test of the result can tell. While a process is cold a vector
+operation allocates its vectors. The clean-fork allocation test, which runs outside the PIT lane because
+coverage instrumentation distorts allocation counts, fails on it (evidence below)."""
+
+[mutant.evidence]
+patch = '''
+diff --git a/bundles/sirix-core/src/main/java/io/sirix/node/RevisionListCodec.java b/bundles/sirix-core/src/main/java/io/sirix/node/RevisionListCodec.java
+--- a/bundles/sirix-core/src/main/java/io/sirix/node/RevisionListCodec.java
++++ b/bundles/sirix-core/src/main/java/io/sirix/node/RevisionListCodec.java
+@@ -455,7 +455,7 @@
+           return false;
+         }
+       }
+-      if (vectors && held == BLOCK && width <= RevisionGapVectors.WIDEST) {
++      if (!vectors && held == BLOCK && width <= RevisionGapVectors.WIDEST) {
+         if (width <= RevisionGapVectors.WIDEST_OF_EIGHT) {
+           RevisionGapVectors.addGaps(source, lane, width, revisions, block, BLOCK, (int) revision);
+         } else {
+'''
+command = ["./gradlew", ":sirix-core:zeroAllocationBudgetTest", "--tests", "io.sirix.page.NodeHistoryLookupAllocationBudgetTest"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+> Task :sirix-core:zeroAllocationBudgetTest FAILED
+
+NodeHistoryLookupAllocationBudgetTest > longListsAreReadWithVectorsOnlyOnceAProcessIsWarm() FAILED
+    org.opentest4j.AssertionFailedError: expected: <3225600> but was: <255705600>
+        at app//org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:673)
+        at app//io.sirix.page.NodeHistoryLookupAllocationBudgetTest.longListsAreReadWithVectorsOnlyOnceAProcessIsWarm(NodeHistoryLookupAllocationBudgetTest.java:118)
+
+3 tests completed, 1 failed
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':sirix-core:zeroAllocationBudgetTest'.
+
+BUILD FAILED in 4s
+6 actionable tasks: 2 executed, 4 up-to-date'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-core/src/main/java/io/sirix/node/RevisionListCodec.java"
+sha256 = "8c2b62754b82eb8d2f858d2ced7911c809397e9785d00ede69138fb5ed1653cd"
