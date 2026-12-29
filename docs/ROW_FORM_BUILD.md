@@ -350,6 +350,17 @@ them has the same counts. `GapTextReads` makes these numbers.
 | ClickBench | merge of three | 6,235,977 / 12,283 | 368,840 / 2,173 | 1,101,419 / 3,002 |
 | ClickBench | small commit | 541,242 / 1,647 | 84,382 / 1,492 | 97,119 / 1,555 |
 
+*Encoding a page in a commit*, instructions / lines, without building the page. Allocation is as before (0 of its own):
+
+| Set | Page | Main | Rows | Rows with packed columns |
+|---|---|---|---|---|
+| JSONBench | load | 6,104,158 / 27,660 | 2,752,416 / 9,916 | 3,088,015 / 9,410 |
+| JSONBench | small commit | 235,632 / 3,468 | 88,964 / 1,146 | 102,973 / 1,107 |
+| ClickBench | load | 5,590,095 / 13,676 | 2,194,014 / 5,990 | 2,305,883 / 6,046 |
+| ClickBench | small commit | 795,974 / 3,483 | 303,827 / 938 | 335,428 / 972 |
+
+The encoder looks at every text of a column, which costs 5 % to 16 % more instructions than plain rows. Of JSONBench the writer made slotted pages before, so its commits get cheaper as well as smaller.
+
 ### Shapes that differ only in a value class
 
 Asked for before the format is frozen: numbers only, nothing was built for it. *Pages declined for shapes* would be rows if their

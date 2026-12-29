@@ -27,7 +27,10 @@ public final class RowFrames {
    * @throws OutOfMemoryError if the budget of the allocator has no room, even after the caches made some
    */
   public static MemorySegment allocate(final long bytes) {
-    final MemorySegmentAllocator allocator = Allocators.getInstance();
+    return allocate(Allocators.getInstance(), bytes);
+  }
+
+  static MemorySegment allocate(final MemorySegmentAllocator allocator, final long bytes) {
     if (bytes <= LARGEST_FRAME) {
       return allocator.allocate(bytes);
     }

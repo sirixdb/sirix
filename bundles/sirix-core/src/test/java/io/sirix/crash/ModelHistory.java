@@ -133,6 +133,8 @@ final class ModelHistory {
 
   private final boolean avoidMisreadTexts;
   private final Values values;
+  private @Nullable Map<String, List<String>> repeatedTexts;
+  private boolean repeatsTexts;
   private final Random random;
   private final Epochs epochs;
   /** On its own, so that a history has the same changes wherever its pages go. */
@@ -488,8 +490,24 @@ final class ModelHistory {
     log.add("insert packed record " + object.key + " into " + array);
   }
 
-  /** A text like the others of a field with this name. */
+  /**
+   * A text like the others of a field with this name. In half of the histories three of the fields have one of
+   * three texts each, so that their columns are shorter with a dictionary.
+   */
   private String fitting(final @Nullable String name) {
+    if (repeatedTexts == null) {
+      repeatedTexts = new HashMap<>();
+      repeatsTexts = random.nextBoolean();
+    }
+    if (repeatsTexts && name != null && !name.equals("d")) {
+      final List<String> texts =
+          repeatedTexts.computeIfAbsent(name, field -> List.of(newFitting(field), newFitting(field), newFitting(field)));
+      return texts.get(random.nextInt(texts.size()));
+    }
+    return newFitting(name);
+  }
+
+  private String newFitting(final @Nullable String name) {
     return switch (name == null
         ? "f"
         : name) {
