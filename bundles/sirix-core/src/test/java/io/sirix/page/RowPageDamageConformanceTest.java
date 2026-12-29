@@ -113,8 +113,8 @@ final class RowPageDamageConformanceTest {
       64000000   | 01000000         | a number column has an impossible divisor
       64000000   | 00000008         | a number column has an impossible divisor
       0001030200 | 0101030200       | symbol table
-      0001030200 | 0201030200       | decimal numbers with a common scale
-      0402c63b   | 0602c63b         | decimal numbers with a common scale
+      0001030200 | 0601030200       | a text column has an unknown form
+      0402c63b   | 0602c63b         | a text column has an unknown form
       0001030200 | 0801030200       | a text column has an unknown form
       0001030200 | 0001200200       | a text column has an impossible width
       0001030200 | 0001030300       | a dictionary of texts has an impossible size

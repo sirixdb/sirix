@@ -9,6 +9,9 @@ import io.sirix.access.trx.node.json.objectvalue.PrimitiveNumberValue;
 
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
+import java.nio.ByteOrder;
 import java.util.Arrays;
 
 /**
@@ -30,6 +33,8 @@ import java.util.Arrays;
  * not be closed while somebody reads it; the guard of the page that holds it sees to that.
  */
 public final class RowPage {
+
+  private static final VarHandle LONG = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
 
   // A run, one long. The highest bit is always set, so 0 is no run.
   static final long RUN_PRESENT = Long.MIN_VALUE;
@@ -69,6 +74,8 @@ public final class RowPage {
   static final int LANES_REVISIONS = 64;
   static final int LANES_BODY = 96;
   static final int LANES_BODY_BYTES = 100;
+  /** Where the texts end that the page has behind the body, or the body if it has none. */
+  static final int LANES_TEXTS_END = 104;
 
   static final int SIX_BITS = 0x3F;
   static final int SEVEN_BITS = 0x7F;
@@ -410,6 +417,10 @@ public final class RowPage {
   }
 
   SirixIOException damage(final String what) {
+    return damage(pageKey, what);
+  }
+
+  static SirixIOException damage(final long pageKey, final String what) {
     return new SirixIOException("Damaged row page " + pageKey + ": " + what);
   }
 
@@ -468,13 +479,25 @@ public final class RowPage {
     return number;
   }
 
-  /** Find a value of a text column: its place in the frame, and in the high 32 bits its length. */
+  /** The bytes of a body and of the texts that the page has behind it. */
+  int heldBytes(final int fragment) {
+    return frame.get(LE.INT, lanesOf(fragment) + (long) LANES_TEXTS_END);
+  }
+
+  /**
+   * Find a value of a text column: its place in the frame, and in the high 32 bits its length, or
+   * {@link PackedTexts#PACKED} for a number that the page has only as a number.
+   */
   private long findText(final long reference) {
     final long at = valueOf(reference);
     final long body = bodyOf(reference);
+    final int rank = rankOf(reference);
     final long texts = word(at);
     final long where = word(at + Long.BYTES);
-    final long bit = (where & BIT_MASK) + (long) rankOf(reference) * ((int) (where >>> VALUE_STRIDE_SHIFT) & SEVEN_BITS);
+    if (where < 0) {
+      return PackedTexts.find(frame, body, texts, where, rank, pageKey);
+    }
+    final long bit = (where & BIT_MASK) + (long) rank * ((int) (where >>> VALUE_STRIDE_SHIFT) & SEVEN_BITS);
     final long code = bits(body, bit, (int) (where >>> VALUE_WIDTH_SHIFT) & SEVEN_BITS);
     if (texts < 0) {
       final long different = texts >>> DIFFERENT_SHIFT & TEN_BITS;
@@ -546,15 +569,26 @@ public final class RowPage {
       return TimestampText.length(valueClass) == expected.length && Arrays.equals(text(reference), expected);
     }
     final long found = findText(reference);
-    if ((int) (found >>> 32) != expected.length) {
-      return false;
+    return (int) (found >>> 32) == expected.length && hasBytes((int) found, expected);
+  }
+
+  /** Whether these bytes stand at a place of the frame. Eight are compared at a time, the last ones twice. */
+  private boolean hasBytes(final long at, final byte[] expected) {
+    final int last = expected.length - Long.BYTES;
+    if (last < 0) {
+      for (int i = 0; i < expected.length; i++) {
+        if (frame.get(ValueLayout.JAVA_BYTE, at + i) != expected[i]) {
+          return false;
+        }
+      }
+      return true;
     }
-    for (int i = 0; i < expected.length; i++) {
-      if (frame.get(ValueLayout.JAVA_BYTE, (int) found + (long) i) != expected[i]) {
+    for (int i = 0; i < last; i += Long.BYTES) {
+      if (word(at + i) != (long) LONG.get(expected, i)) {
         return false;
       }
     }
-    return true;
+    return word(at + last) == (long) LONG.get(expected, last);
   }
 
   /**
@@ -574,6 +608,11 @@ public final class RowPage {
   /** A number that is stored as its tag and its bytes. */
   private Number bytesNumber(final long reference) {
     final long found = findText(reference);
+    if (found == PackedTexts.PACKED) {
+      final long at = valueOf(reference);
+      return PackedTexts.decimalNumber(frame, bodyOf(reference), word(at), word(at + Long.BYTES), rankOf(reference),
+          pageKey);
+    }
     final int length = (int) (found >>> 32);
     if (!RowRecords.isNumberOfBytes(frame, (int) found, length)) {
       throw damage(RowRecords.NOT_ONE_NUMBER);

@@ -34,6 +34,17 @@ public final class RowSizeBound {
   private final long[] divisors = new long[NUMBER_COLUMNS];
   private final int[] columnOf = new int[RowRecords.SLOTS];
 
+  // The texts of the path that is being taken, as long as they may be a packed column (FMT-278).
+  private final PackedColumnEncoder packed = new PackedColumnEncoder();
+  private final RowBytes texts = new RowBytes(1 << 12);
+  private MemorySegment textMemory = MemorySegment.ofArray(texts.bytes);
+  private final long[] textAt = new long[RowRecords.SLOTS];
+  private final int[] textLength = new int[RowRecords.SLOTS];
+  private final int[] inOrder = new int[RowRecords.SLOTS];
+  private int taken;
+  private boolean areNumbers;
+  private boolean haveOneLength;
+
   // The times of the path that is being taken, those of the class that came first.
   private int timeClass;
   private int times;
@@ -42,10 +53,66 @@ public final class RowSizeBound {
   private long mostTime;
   private long timeDivisor;
 
+  /** A bound of a page of one row. */
+  public RowSizeBound() {
+    for (int i = 0; i < inOrder.length; i++) {
+      inOrder[i] = i;
+    }
+  }
+
   /** Start with a page of one row. */
   public void clear() {
     bits = 0;
     times = 0;
+    startTexts();
+  }
+
+  /** Start with the texts of a path, which {@link #takeText} is told of one by one. */
+  public void startTexts() {
+    taken = 0;
+    texts.size = 0;
+    areNumbers = true;
+    haveOneLength = true;
+  }
+
+  /** Take one of the different texts of a path that is not a time. */
+  public void takeText(final MemorySegment memory, final int offset, final int length) {
+    if (!areNumbers && !haveOneLength) {
+      return;
+    }
+    areNumbers = areNumbers && WholeNumberText.isNumber(memory, offset, length);
+    haveOneLength = haveOneLength && length >= PackedLetters.LEAST_LENGTH && length <= PackedLetters.MOST_LENGTH
+        && (taken == 0 || length == textLength[0]);
+    if ((areNumbers || haveOneLength) && taken < RowRecords.SLOTS) {
+      textAt[taken] = texts.size;
+      textLength[taken++] = length;
+      texts.reserve(length);
+      texts.appendText(memory, offset, length);
+    }
+  }
+
+  /**
+   * What the texts that were taken need at least.
+   *
+   * @param values how many values the path has, or how many different ones are known
+   * @param different how many different texts are known
+   * @param isAll whether the column has no others
+   * @param plain what the column needs at least if it is not packed
+   */
+  private long leastBits(final int values, final int different, final boolean isAll, final long plain) {
+    if (taken != different || !areNumbers && (!haveOneLength || different < 2 && isAll)) {
+      return plain;
+    }
+    if (textMemory.heapBase().orElse(null) != texts.bytes) {
+      textMemory = MemorySegment.ofArray(texts.bytes);
+    }
+    if (!isAll) {
+      // The column can have more texts, and then other heads.
+      return Math.min(plain, packed.leastBits(textMemory, textAt, textLength, inOrder, different));
+    }
+    final long bitsOfForm =
+        packed.choose(false, textMemory, textAt, textLength, inOrder, 0, different, values, Long.MAX_VALUE);
+    return Math.min(plain, bitsOfForm);
   }
 
   /** The bytes that the body of the row page has at least. */
@@ -68,16 +135,16 @@ public final class RowSizeBound {
    * @param longest the bytes of the longest
    */
   public void addTexts(final int values, final long all, final int different, final long bytes, final int longest) {
-    bits += RowColumnEncoder.keepsTextsInRows(values, different, all, bytes)
+    bits += leastBits(values, different, true, RowColumnEncoder.keepsTextsInRows(values, different, all, bytes)
         ? all * Byte.SIZE + ownBits(values, longest)
-        : bytes * Byte.SIZE + dictionaryBits(values, different, bytes);
+        : bytes * Byte.SIZE + dictionaryBits(values, different, bytes));
   }
 
   /** Take some different texts of a path, each of which stands once or more often on the page. */
   public void addSomeTexts(final int different, final long bytes, final int longest) {
     if (different > 0) {
-      bits += bytes * Byte.SIZE
-          + Math.min(ownBits(different, longest), dictionaryBits(different, different, bytes));
+      bits += leastBits(different, different, false, bytes * Byte.SIZE
+          + Math.min(ownBits(different, longest), dictionaryBits(different, different, bytes)));
     }
   }
 

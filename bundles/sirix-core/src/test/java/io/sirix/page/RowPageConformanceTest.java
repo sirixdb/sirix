@@ -430,7 +430,8 @@ final class RowPageConformanceTest {
     }
     assertEquals(new TreeSet<>(Arrays.asList("64 bits", "absolute links", "class 1", "class 11", "class 12", "class 2",
         "class 4", "class 5", "class 6", "class 7", "class 8", "dictionary", "divisor", "gap lane", "gap list",
-        "listed", "no link", "outliers", "own texts", "relative links", "revision dictionary")), reached);
+        "letters", "listed", "no link", "numbers", "numbers of decimals", "outliers", "own", "own of decimals", "own texts",
+        "relative links", "revision dictionary")), reached);
   }
 
   /** Rows of one object each whose links and revisions lie together, but for some. */

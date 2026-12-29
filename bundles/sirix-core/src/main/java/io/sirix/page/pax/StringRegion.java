@@ -1945,16 +1945,18 @@ public final class StringRegion {
         int different = 0;
         long bytes = 0;
         int longest = 0;
+        bound.startTexts();
         for (int entry = 0; entry < entries; entry++) {
           final int length = lengths[entry];
+          final ValueStore store = tagStores[tag][entry];
+          final int offset = tagOffsets[tag][entry];
           if (length > TimestampText.BEHIND_YEAR) {
-            final ValueStore store = tagStores[tag][entry];
-            final int offset = tagOffsets[tag][entry];
             if (TimestampText.mayBeTime(length, store.byteAt(offset + TimestampText.BEHIND_YEAR))
                 && bound.takesTime(store.segment(), offset, length)) {
               continue;
             }
           }
+          bound.takeText(store.segment(), offset, length);
           different++;
           bytes += length;
           longest = Math.max(longest, length);
