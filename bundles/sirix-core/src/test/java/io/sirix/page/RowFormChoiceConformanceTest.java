@@ -6,21 +6,25 @@ package io.sirix.page;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.index.IndexType;
+import io.sirix.io.IOStorage;
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesIn;
 import io.sirix.node.BytesOut;
+import io.sirix.page.DocumentPageForms.Guess;
 import io.sirix.page.row.RowPageDecoder;
 import io.sirix.page.row.RowPageEncoder;
 import io.sirix.page.row.RowRecordFixture;
 import io.sirix.page.row.ShapeAppender;
 import io.sirix.page.row.ShapeFixture;
 import io.sirix.page.row.ShapeTable;
+import io.sirix.settings.Constants;
 import io.sirix.spec.Verifies;
 import io.sirix.utils.FSSTCompressor;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.foreign.MemorySegment;
 import java.nio.charset.StandardCharsets;
@@ -40,6 +44,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Verifies("FMT-265")
 final class RowFormChoiceConformanceTest {
 
+  private static final int SLOTTED_PAGE = 1;
+  private static final int ROW_PAGE = 22;
   private static final String TOO_LARGE = "the row form does not save a tenth";
   private static final String NOT_EXACT = "a record is not in the form that the row form gives back";
   private static final String NO_ROW_FORM = "the resource or the index has no row form";
@@ -486,6 +492,62 @@ final class RowFormChoiceConformanceTest {
       page.close();
       ChunkedBodyConfig.setEnabledForTesting(enabled);
       ChunkedBodyConfig.setPoisonForTesting(poison);
+    }
+  }
+
+  /** The image that the way of all writers gives, and not the plain one: whichever form is made first. */
+  private static byte[] written(final KeyValueLeafPage page, final ShapeAppender shapes, final boolean rowsFirst) {
+    final Guess guess = new Guess();
+    guess.learn(page.getCachedPopulatedCount(), rowsFirst);
+    page.setCompressedSegment(null);
+    page.setDocumentPageForms(new DocumentPageForms(() -> shapes, guess));
+    final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer();
+    PageKind.KEYVALUELEAFPAGE.serializePage(RowPageFixture.CONFIG, sink, page, SerializationType.DATA);
+    return sink.toByteArray();
+  }
+
+  private static KeyValueLeafPage pageOf(final RowRecordFixture... records) {
+    return RowPageFixture.page(0, 1, List.of(records));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aWriterWithAFullShapeTableKeepsKnownShapesAndTakesNoOther(final boolean rowsFirst) {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    try (final KeyValueLeafPage known = pageOf(text(RowRecordFixture.text("a")));
+        final KeyValueLeafPage other = pageOf(field(5, 4, 48, new byte[] {1}))) {
+      assertEquals(ROW_PAGE, written(known, shapes, rowsFirst)[0]);
+      for (int name = 0; name < ShapeTable.MAX_SHAPES - 1; name++) {
+        ShapeFixture.add(shapes, ShapeFixture.named(name));
+      }
+      final byte[] slotted = written(other, shapes, rowsFirst);
+      assertEquals(SLOTTED_PAGE, slotted[0]);
+      final BytesIn<?> image = Bytes.wrapForRead(slotted);
+      image.readByte();
+      try (final KeyValueLeafPage back = (KeyValueLeafPage) PageKind.KEYVALUELEAFPAGE.deserializePage(
+          RowPageFixture.CONFIG, image, SerializationType.DATA)) {
+        assertArrayEquals(other.getSlotAsByteArray(5), back.getSlotAsByteArray(5));
+      }
+      assertEquals(ROW_PAGE, written(known, shapes, rowsFirst)[0]);
+      assertEquals(ShapeTable.MAX_SHAPES, shapes.table().size());
+    }
+  }
+
+  /** FMT-265: such an image is never stored, so it asks for no form and leaves no shape. */
+  @ParameterizedTest
+  @ValueSource(longs = {Constants.NULL_ID_LONG, IOStorage.SPILL_KEY_BIT | 4_096})
+  void aPageWhoseOverflowPageHasNoPlaceYetIsNotAsked(final long place) {
+    for (final boolean rowsFirst : new boolean[] {false, true}) {
+      final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+      try (final KeyValueLeafPage page = pageOf(text(RowRecordFixture.text("a")))) {
+        page.setPageReference(7, new PageReference().setKey(4_096));
+        page.setPageReference(9, new PageReference().setKey(place));
+        assertEquals(SLOTTED_PAGE, written(page, shapes, rowsFirst)[0]);
+        assertEquals(0, shapes.table().size());
+        page.setPageReference(9, new PageReference().setKey(8_192));
+        assertEquals(ROW_PAGE, written(page, shapes, rowsFirst)[0]);
+        assertEquals(1, shapes.table().size());
+      }
     }
   }
 }

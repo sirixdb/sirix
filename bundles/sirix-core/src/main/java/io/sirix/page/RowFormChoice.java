@@ -65,8 +65,8 @@ final class RowFormChoice {
    * Begin with a page whose records are all in its frame.
    *
    * @param salted whether the page gets a salt
-   * @return the choice, which belongs to this thread and has to be ended by {@link #end}, or {@code null} if the page
-   *         keeps the slotted form without being asked
+   * @return the choice, which belongs to this thread and has to be given back by {@link #release}, or {@code null}
+   *         if the page keeps the slotted form without being asked
    */
   static @Nullable RowFormChoice begin(final KeyValueLeafPage page, final ResourceConfiguration config,
       final boolean salted) {
@@ -160,9 +160,7 @@ final class RowFormChoice {
 
   private @Nullable String encode(final long mostBytes) {
     encoded = true;
-    final KeyValueLeafPage current = requirePage();
-    current.ensureAllChunks();
-    return encode(encoder, current, mostBytes, bounded
+    return encode(encoder, requirePage(), mostBytes, bounded
         ? bound.valueBytes()
         : 0);
   }
@@ -185,13 +183,12 @@ final class RowFormChoice {
     }
   }
 
-  /** The page is written, in the row form or not. */
+  /** The page is written, in the row form or not. {@link #release} follows. */
   void end(final boolean rows) {
     requireForms().guess().learn(records, rows);
     if (rule != null) {
       rule.stored(requirePage(), rows, declined, encoded && slotted);
     }
-    release();
   }
 
   /** Forget the page, whether it was written or not. */
