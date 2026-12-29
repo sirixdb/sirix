@@ -3,12 +3,15 @@
  */
 package io.sirix.access.node.json;
 
+import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
+import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.page.NodeStorageEngineReader;
 import io.sirix.access.trx.page.RowPagesSwitch;
 import io.sirix.api.Database;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
+import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.cache.Allocators;
 import io.sirix.cache.MemorySegmentAllocator;
@@ -33,6 +36,8 @@ import io.sirix.node.json.ObjectNode;
 import io.sirix.node.json.StringNode;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.row.RowFormDiagnostics;
+import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.settings.StringCompressionType;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 
@@ -46,6 +51,7 @@ import com.sun.management.ThreadMXBean;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.lang.management.ManagementFactory;
+import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
@@ -65,7 +71,9 @@ import java.util.function.Function;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -453,6 +461,76 @@ final class RowCopyConformanceTest {
         }
       }
     }
+  }
+
+  /** A reader that starts finds the pages that others brought into memory, and does not need another page for that. */
+  @Test
+  void aNewReaderFindsThePagesOfOthers() {
+    final List<Long> keys = keys();
+    for (final long key : keys) {
+      try (final StorageEngineReader reader = rowSession.beginStorageEngineReader()) {
+        final DataRecord copy = reader.getRecord(key, IndexType.DOCUMENT, -1);
+        assertEquals(expected(key), copy);
+        assertEquals(expected(key).toString(), copy.toString());
+      }
+    }
+  }
+
+  /** The strings of a page can be compressed with a table that lies on another page. */
+  @Test
+  void aNewReaderFindsTheCompressedTextsOnThePagesOfOthers() throws ReflectiveOperationException {
+    final Path store = directory.resolve("compressed");
+    Databases.createJsonDatabase(new DatabaseConfiguration(store));
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(store)) {
+      database.createResource(ResourceConfiguration.newBuilder("r").stringCompressionType(StringCompressionType.FSST).build());
+      try (final JsonResourceSession session = database.beginResourceSession("r")) {
+        try (final JsonNodeTrx writer = session.beginNodeTrx()) {
+          final StringBuilder texts = new StringBuilder("[0");
+          for (int i = 0; i < 3_000; i++) {
+            texts.append(",\"a sentence that is much like the others, number ").append(i).append('"');
+          }
+          writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(texts.append(']').toString()));
+        }
+        Databases.clearGlobalCaches();
+        try (final StorageEngineReader other = session.beginStorageEngineReader()) {
+          assertEquals(NodeKind.ARRAY, other.getRecord(1, IndexType.DOCUMENT, -1).getKind());
+          final KeyValueLeafPage page = ((NodeStorageEngineReader) other).getCurrentPage();
+          assertNotEquals(KeyValueLeafPage.NO_FSST_SYMBOL_TABLE_ID, page.getFsstSymbolTableId(), "the texts are not compressed");
+          // A page out of the file has only the number of its table until somebody needs a text.
+          for (final String name : new String[] {"fsstSymbolTable", "parsedFsstSymbols"}) {
+            final Field table = KeyValueLeafPage.class.getDeclaredField(name);
+            table.setAccessible(true);
+            table.set(page, null);
+          }
+          try (final StorageEngineReader reader = session.beginStorageEngineReader()) {
+            for (int number = 0; number < 2; number++) {
+              final StringNode text = (StringNode) reader.getRecord(3 + number, IndexType.DOCUMENT, -1);
+              assertEquals("a sentence that is much like the others, number " + number,
+                  new String(text.getRawValue(), StandardCharsets.UTF_8));
+              reader.getRecord(2_000, IndexType.DOCUMENT, -1);
+            }
+            reader.getRecord(3, IndexType.DOCUMENT, -1);
+            assertSame(page, ((NodeStorageEngineReader) reader).getCurrentPage(), "the reader holds the page of its record");
+          }
+        }
+      }
+    }
+  }
+
+  /** A record of another page that is in memory costs one small object more than one of the same page: the hold on the page. */
+  @Test
+  void aChangeOfThePageAllocatesNothingButTheHold() {
+    final ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+    final long[] least = {Long.MAX_VALUE, Long.MAX_VALUE};
+    final long[] keys = {5, KEYS + 5};
+    for (int round = 0; round < 40; round++) {
+      final long before = threads.getCurrentThreadAllocatedBytes();
+      for (int i = 0; i < 1_000; i++) {
+        record(rows, keys[i & round & 1]);
+      }
+      least[round & 1] = Math.min(least[round & 1], threads.getCurrentThreadAllocatedBytes() - before);
+    }
+    assertTrue(least[1] - least[0] <= 1_000 * 32, "for a page: " + (least[1] - least[0]) / 1_000.0 + " bytes");
   }
 
   /** What can be asked of a node like this, each with an answer that has an equality. */

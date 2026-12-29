@@ -190,7 +190,8 @@ final class RowReadWorkBudgetTest {
         final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx()) {
       final StorageEngineReader reader = cursor.getStorageEngineReader();
       final long other = KEY - (1L << Constants.NDP_NODE_COUNT_EXPONENT);
-      assertNotNull(reader.getRecord(other, IndexType.DOCUMENT, -1));
+      WorkCapture.of(EngineWorkCounters.ROW_READS).call(() -> reader.getRecord(other, IndexType.DOCUMENT, -1)).work()
+                 .assertExactly(EngineWorkCounters.ROW_LONG_WAYS_TO_PAGES, 1, "a page that nobody has read yet");
       WorkCapture.of(EngineWorkCounters.ROW_READS).call(() -> {
         long sum = 0;
         for (int i = 0; i < 100; i++) {

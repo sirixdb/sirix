@@ -94,30 +94,30 @@ the class of the page is the only way to its memory, and `RowLeafConformanceTest
 | Code | Lines | With a row page |
 |---|---|---|
 | **Reader and cursor** (`sirix-core`) | | |
-| `NodeStorageEngineReader`: record by key | 678, 699, 782, 832, 3394 | in place; a value in an overflow page is read from there |
-| the same: slot for a cursor on another page | 1704, 1808 | in place; `SlotLocation.data()` is `null` for rows and the cursor binds the row |
-| the same: open a page, all fragments of a chain | 1963, 3222, 3799 | opens the rows with the shape table of the revision, merges them in place |
-| the same: is the cached page alive | 2310, 2338, 2344, 3457 | asks for a form of any kind |
-| the same: columns without the page | 2541, 2708 | refused: `null` when a page or a fragment is of rows, so the caller reads the page (FMT-272, rule 12) |
-| the same: columns of a page in memory | 2580, 2609 | slotted: made from all records of the page |
-| the same: symbol tables, texts that are numbers in a dictionary | 1220, 1334, 2253, 3362 | a row page has neither, and says so |
-| `AbstractNodeReadOnlyTrx`: move | 817, 827, 973, 1100, 1259 | in place |
-| the same: move of a writer | 1431 | slotted, for its pages are changed |
+| `NodeStorageEngineReader`: record by key | 702, 725, 863, 901, 3484 | in place; a value in an overflow page is read from there |
+| the same: slot for a cursor on another page | 1792, 1896 | in place; `SlotLocation.data()` is `null` for rows and the cursor binds the row |
+| the same: open a page, all fragments of a chain | 2051, 3309, 3887 | opens the rows with the shape table of the revision, merges them in place |
+| the same: is the cached page alive | 2398, 2426, 2432, 3547 | asks for a form of any kind |
+| the same: columns without the page | 2629, 2796 | refused: `null` when a page or a fragment is of rows, so the caller reads the page (FMT-272, rule 12) |
+| the same: columns of a page in memory | 2668, 2697 | slotted: made from all records of the page |
+| the same: symbol tables, texts that are numbers in a dictionary | 1308, 1422, 2341, 3452 | a row page has neither, and says so |
+| `AbstractNodeReadOnlyTrx`: move | 817, 827, 973, 1100, 1273 | in place |
+| the same: move of a writer | 1445 | slotted, for its pages are changed |
 | node views of `node/json` | `bindRow` | in place |
 | `XmlNodeFactoryImpl`, XML node views | all | an XML store has no row page |
 | **Writer** (`sirix-core`) | | |
 | `NodeStorageEngineWriter`: record to change, slot to copy | 1410, 1439, 1456, 1506, 1527 | slotted: the first change makes that form of the whole page |
-| the same: page to write | 3950, 3972, 4041, 5241 | slotted, the only form a writer has today |
-| the same: samples for a symbol table | 4766 | slotted |
-| `VersioningType`: copy of the last pages for a change | 76, 177, 198, 281, 398, 492, 642, 749, 932, 1094 | slotted |
-| the same: merge beside rows | 1110 | in place for the fragments of rows |
+| the same: page to write | 3955, 3977, 4046, 5246 | slotted, the only form a writer has today |
+| the same: samples for a symbol table | 4771 | slotted |
+| `VersioningType`: copy of the last pages for a change | 78, 179, 200, 283, 400, 496, 648, 757, 954, 1167 | slotted |
+| the same: merge beside rows | 1183 | in place for the fragments of rows |
 | `PageKind`: write a page | 1855, 1877, 2048, 2140, 2200 | slotted |
 | `NodeHistoryEncoder`, `GlobalValueDictionaryWriter`, `ElisionDeriver` | writer only | slotted |
 | `JsonNodeFactoryImpl`, `WorkerPageBuilder`, `ParallelBulkJsonImporter` | new records | see only pages that they made, or slotted through the methods above |
 | `FileChannelWriter` | 1455 to 1459 | takes the image that is there and does not look inside |
 | **Whole pages** (`sirix-core`) | | |
 | `PageScanIterator`, `ColumnarPageExtractor` | 132; 102, 244 | slotted |
-| `DiffReadPageCandidates` (difference of two revisions) | 136 to 192 | slotted: compares the bytes of the records, which come back as they were |
+| `DiffReadPageCandidates` (difference of two revisions) | 155 to 225 | slotted: compares the bytes of the records, which come back as they were |
 | `JsonReplayPageWalk` (replay of changes) | 151 to 168 | slotted |
 | `DocumentLongColumn`, `PreparedLongReader`, `PreparedScalarReader` | their pages | refused through the reads of columns above |
 | **Tools and copies** | | |
@@ -217,40 +217,91 @@ A number took 7.3 bytes before, because its view still had it when the same reco
 
 `RowReadCounts` in the tests runs one operation on 2,048 records again and again under `callgrind`, on a store of about
 40 pages in the cache, with three fragments for a page. `RowAxisCounts` goes along whole axes. Both count instructions of compiled code, one process
-at a time. *Today* is `daf6a9c6`, the last commit without a reader of rows. *Before* is `2e59ba5c`, the first reader. *Now* is the
-reader of this document, counted at `9ac0fa35`. The single operations with `SLIDING_SNAPSHOT` and the axes over the first store were counted again at `1aa1fd87`, whose code differs in a few lines:
-no number differs by more than 2, except for opening a page, where the newer one stands here. *Today* reads slotted pages, *before* and *now* read rows. Nothing here is a time.
+for each column. *Today* is `143e8279e`, the integration branch without any code of the row form. In each table a cell has three numbers: today with slotted pages ·
+**rows now** · slotted pages now. Nothing here is a time.
+
+**Every read of rows is below today:** 28 operations in three orders of keys with four versioning types, 336 numbers, and 108 along axes. The smallest
+gain of a single read is 7.8 %, a move to an object on a held page with `FULL`.
 
 ### On a page that the cursor holds
 
-| Operation | 64 keys: today, before, now | Whole page in order: today, before, now |
-|---|---:|---:|
-| move to any record | 339 · 507 · **181** | 340 · 415 · **110** |
-| to a field with a boolean | 248 · 414 · **175** | 302 · 506 · **153** |
-| to a text in an array | 279 · 416 · **175** | 344 · 509 · **152** |
-| to a boolean in an array | 246 · 413 · **176** | 301 · 505 · **153** |
-| to a field with an array | 247 · 439 · **176** | 303 · 538 · **152** |
-| to a field with an object | 239 · 415 · **167** | 303 · 529 · **153** |
-| to a field with null | 247 · 414 · **176** | 301 · 505 · **153** |
-| to a number in an array | 247 · 414 · **175** | 302 · 508 · **152** |
-| to null in an array | 246 · 421 · **176** | 302 · 516 · **151** |
-| to an object | 194 · 668 · **175** | 234 · 824 · **152** |
-| to a field with a text | 411 · 434 · **180** | 455 · 426 · **132** |
-| to a field with a number | 369 · 453 · **179** | 409 · 455 · **131** |
-| move, then parent and siblings | 1,172 · 1,322 · **514** | 1,173 · 1,227 · **452** |
-| move, then the name | 608 · 751 · **236** | 694 · 905 · **212** |
-| a text | 755 · 891 · **645** | 880 · 1,051 · **624** |
-| a time as text | 771 · 884 · **651** | 896 · 1,034 · **629** |
-| a number | 550 · 661 · **313** | 594 · 650 · **269** |
-| an object and all its fields | 4,096 · 4,490 · **1,716** | 4,081 · 4,507 · **1,708** |
-| a copy of a record, one field read | 589 · 1,049 · **588** | 588 · 952 · **530** |
-| a copy of a record that is kept | 1,072 · 1,113 · **652** | 1,073 · 1,017 · **595** |
+64 keys of one page, at random:
 
-The *64 keys* are taken at random from one page. For the whole page in order, the numbers that this document had before were a third
-too low: they counted 20 rounds and divided by 30. They are corrected here.
+| Operation | `SLIDING_SNAPSHOT` | `INCREMENTAL` | `DIFFERENTIAL` | `FULL` |
+|---|---:|---:|---:|---:|
+| move to any record | 333 · **181** · 328 | 332 · **181** · 330 | 333 · **179** · 329 | 339 · **187** · 331 |
+| to a field with a boolean | 245 · **173** · 240 | 244 · **173** · 240 | 245 · **173** · 239 | 245 · **177** · 238 |
+| to a text in an array | 276 · **171** · 271 | 275 · **175** · 272 | 277 · **171** · 273 | 276 · **177** · 271 |
+| to a boolean in an array | 246 · **172** · 239 | 244 · **172** · 240 | 245 · **171** · 240 | 245 · **177** · 238 |
+| to a field with an array | 245 · **174** · 241 | 245 · **173** · 241 | 246 · **172** · 241 | 246 · **177** · 239 |
+| to a field with an object | 236 · **166** · 231 | 236 · **166** · 232 | 237 · **164** · 232 | 237 · **169** · 231 |
+| to a field with null | 245 · **174** · 241 | 244 · **173** · 240 | 245 · **172** · 241 | 245 · **177** · 238 |
+| to a number in an array | 246 · **173** · 240 | 245 · **172** · 240 | 246 · **171** · 240 | 246 · **178** · 239 |
+| to null in an array | 244 · **172** · 239 | 244 · **173** · 240 | 245 · **171** · 240 | 245 · **178** · 238 |
+| to an object | 190 · **173** · 186 | 190 · **174** · 186 | 191 · **171** · 187 | 192 · **177** · 184 |
+| to a field with a text | 407 · **174** · 407 | 406 · **174** · 407 | 408 · **176** · 407 | 409 · **181** · 405 |
+| to a field with a number | 367 · **176** · 365 | 366 · **176** · 365 | 367 · **174** · 364 | 367 · **180** · 363 |
+| move, then links, count of children, revisions | 1,167 · **549** · 1,163 | 1,165 · **550** · 1,163 | 1,167 · **741** · 1,163 | 1,167 · **742** · 1,161 |
+| move, then the name | 604 · **234** · 586 | 603 · **235** · 587 | 604 · **234** · 586 | 605 · **239** · 585 |
+| a text | 749 · **642** · 727 | 748 · **642** · 728 | 749 · **639** · 728 | 750 · **680** · 726 |
+| a time as text | 765 · **654** · 743 | 764 · **653** · 744 | 765 · **654** · 744 | 766 · **650** · 742 |
+| a number | 551 · **314** · 524 | 545 · **314** · 524 | 546 · **312** · 466 | 486 · **318** · 522 |
+| an object and all its fields | 4,063 · **1,694** · 4,025 | 4,063 · **1,694** · 4,024 | 4,062 · **1,711** · 4,025 | 4,066 · **1,716** · 4,023 |
+| a copy of a record, its parent read | 615 · **417** · 479 | 615 · **416** · 480 | 616 · **416** · 479 | 616 · **419** · 478 |
+| a copy, its previous revision read | 654 · **444** · 515 | 652 · **444** · 516 | 653 · **495** · 516 | 654 · **498** · 515 |
+| a copy, its last changed revision read | 653 · **446** · 515 | 652 · **446** · 516 | 653 · **495** · 516 | 654 · **499** · 515 |
+| a copy, its name read | 697 · **391** · 572 | 695 · **391** · 574 | 697 · **391** · 574 | 698 · **397** · 574 |
+| a copy, its links to children and counts read | 576 · **394** · 431 | 573 · **393** · 433 | 574 · **393** · 431 | 575 · **398** · 432 |
+| a copy, a boolean read | 563 · **496** · 420 | 561 · **496** · 421 | 563 · **495** · 419 | 563 · **496** · 420 |
+| a copy, a number read | 782 · **522** · 653 | 781 · **522** · 655 | 782 · **523** · 599 | 727 · **527** · 654 |
+| a copy, a text read | 843 · **733** · 718 | 842 · **732** · 721 | 842 · **732** · 702 | 813 · **735** · 719 |
+| a copy, a time read as text | 849 · **720** · 724 | 846 · **723** · 725 | 847 · **721** · 697 | 818 · **723** · 725 |
+| a copy that is kept | 1,095 · **851** · 960 | 1,095 · **838** · 961 | 1,096 · **974** · 951 | 1,086 · **982** · 960 |
 
-Every line is at or below today. The closest is a copy of a record of which one field is read; at random keys, further down, it is the only
-line above today. See [The one open item](#the-one-open-item).
+The whole page in order:
+
+| Operation | `SLIDING_SNAPSHOT` | `INCREMENTAL` | `DIFFERENTIAL` | `FULL` |
+|---|---:|---:|---:|---:|
+| move to any record | 334 · **105** · 328 | 334 · **111** · 328 | 333 · **112** · 328 | 336 · **112** · 330 |
+| to a field with a boolean | 297 · **144** · 290 | 296 · **150** · 291 | 295 · **151** · 291 | 296 · **152** · 289 |
+| to a text in an array | 336 · **143** · 330 | 336 · **150** · 331 | 335 · **151** · 331 | 336 · **150** · 329 |
+| to a boolean in an array | 298 · **144** · 289 | 296 · **150** · 290 | 295 · **151** · 290 | 295 · **152** · 288 |
+| to a field with an array | 299 · **144** · 290 | 297 · **150** · 292 | 296 · **151** · 291 | 297 · **151** · 289 |
+| to a field with an object | 298 · **144** · 291 | 297 · **151** · 291 | 297 · **151** · 292 | 298 · **152** · 290 |
+| to a field with null | 297 · **144** · 290 | 296 · **150** · 290 | 295 · **151** · 290 | 295 · **152** · 289 |
+| to a number in an array | 298 · **144** · 290 | 297 · **151** · 292 | 296 · **151** · 291 | 298 · **152** · 289 |
+| to null in an array | 297 · **143** · 289 | 296 · **149** · 290 | 295 · **150** · 291 | 295 · **149** · 288 |
+| to an object | 229 · **143** · 223 | 228 · **149** · 223 | 227 · **150** · 223 | 227 · **150** · 222 |
+| to a field with a text | 449 · **122** · 448 | 449 · **129** · 448 | 447 · **130** · 448 | 449 · **128** · 446 |
+| to a field with a number | 405 · **123** · 400 | 404 · **129** · 402 | 404 · **129** · 403 | 403 · **128** · 399 |
+| move, then links, count of children, revisions | 1,166 · **482** · 1,161 | 1,168 · **490** · 1,162 | 1,164 · **501** · 1,162 | 1,165 · **500** · 1,160 |
+| move, then the name | 687 · **202** · 668 | 685 · **208** · 668 | 684 · **209** · 668 | 685 · **209** · 666 |
+| a text | 871 · **615** · 848 | 870 · **621** · 849 | 870 · **621** · 849 | 870 · **655** · 847 |
+| a time as text | 887 · **624** · 865 | 886 · **632** · 866 | 886 · **636** · 865 | 886 · **625** · 865 |
+| a number | 528 · **262** · 568 | 588 · **268** · 504 | 587 · **270** · 569 | 526 · **269** · 567 |
+| an object and all its fields | 4,047 · **1,681** · 4,007 | 4,046 · **1,688** · 4,007 | 4,045 · **1,701** · 4,007 | 4,048 · **1,692** · 4,005 |
+| a copy of a record, its parent read | 614 · **344** · 476 | 613 · **350** · 477 | 613 · **349** · 478 | 613 · **368** · 476 |
+| a copy, its previous revision read | 651 · **368** · 513 | 650 · **373** · 515 | 650 · **425** · 515 | 655 · **447** · 513 |
+| a copy, its last changed revision read | 651 · **371** · 514 | 650 · **375** · 514 | 650 · **425** · 513 | 651 · **448** · 513 |
+| a copy, its name read | 703 · **378** · 573 | 698 · **383** · 575 | 696 · **385** · 574 | 697 · **418** · 575 |
+| a copy, its links to children and counts read | 574 · **376** · 430 | 574 · **384** · 434 | 573 · **384** · 431 | 574 · **408** · 431 |
+| a copy, a boolean read | 562 · **476** · 419 | 562 · **482** · 420 | 561 · **482** · 420 | 562 · **506** · 418 |
+| a copy, a number read | 716 · **473** · 647 | 774 · **480** · 590 | 773 · **481** · 647 | 716 · **504** · 647 |
+| a copy, a text read | 813 · **717** · 719 | 843 · **723** · 691 | 842 · **723** · 721 | 814 · **746** · 721 |
+| a copy, a time read as text | 819 · **703** · 724 | 848 · **708** · 695 | 846 · **709** · 725 | 818 · **733** · 724 |
+| a copy that is kept | 1,087 · **762** · 959 | 1,095 · **768** · 951 | 1,094 · **904** · 960 | 1,086 · **927** · 960 |
+
+**Slotted pages now against today.** 331 of the 336 numbers are at or below today. The five others are the compiler's choice, as repeats show:
+
+- *A number* has two results on a held page, in both arms, because the compiler puts the reading of a number into its caller in one process and not in the next. The same
+  58 instructions are in or out for the copy of which a number is read. All processes over a whole page: today 587 to 589 seven times, 526 and 528; now 566 to 569
+  six times and 504. All on 64 keys: today 545 to 551 five times, 481 and 486; now 522 to 524 five times, 465 and 466. Each result of now is about 20
+  below the same one of today. The three numbers above today set the higher one of now beside the lower one of today.
+- *To a field with a text* is twice 1 instruction more, 407 for 406 and 448 for 447.
+
+Two things that were above today are repaired. Held text, name and time took 2 more, because the cursor asked first whether it stands on a row and then for its view. It
+asks once now: a text took 749, 744 and 749 today and 727, 726 and 726 now, a name 604, 600 and 603 today and 586, 585 and 585 now, a time 765, 759 and 764 today and 743, 742 and 743
+now. Opening a page is [further down](#random-keys-and-opening-a-page).
 
 ### What the first reader did too much
 
@@ -298,7 +349,7 @@ This was the one read above the slotted form: with the reader of `1aa1fd87` a co
 `SLIDING_SNAPSHOT` and 1,458 with `FULL`, against 1,041 and 1,038. It took everything along, so that it was free of the page. A copy of a slot takes its
 address and reads later. Now both read later, and the way to a page in memory is shorter for both.
 
-COPYTABLE
+The tables have all counts. A copy with rows takes 95 to 329 instructions less than today at a random key, with each versioning type.
 
 **Taking the row's own bytes along was looked at first and does not close the gap.** The bytes of a record do not lie side by side. Its value is in
 a column of the shape, its revisions and hash are in the lanes or once on the page, its name is in the shape and its links are nowhere. To copy
@@ -319,102 +370,115 @@ So the copy keeps where it is, not what it is:
 
 ### Along whole axes
 
-Instructions for each node that an axis gives. Read-only, over a complete store:
+Instructions for each node that an axis gives, with `SLIDING_SNAPSHOT`.
 
-| Axis | SH1: today, before, now | ClickBench: today, before, now | JSONBench: today, before, now |
+Read-only, over a complete store:
+
+| Axis | SH1: today, now | ClickBench: today, now | JSONBench: today, now |
 |---|---:|---:|---:|
-| child | 761 · 821 · **364** | 687 · 564 · **308** | 861 · 946 · **452** |
-| descendant | 763 · 748 · **397** | 753 · 622 · **376** | 743 · 734 · **423** |
-| following | 1,590 · 1,634 · **676** | 1,590 · 1,278 · **644** | 1,469 · 1,537 · **695** |
-| preceding | 1,281 · 1,334 · **643** | 1,252 · 1,033 · **589** | 1,387 · 1,452 · **755** |
-| following-sibling | 776 · 779 · **365** | 681 · 549 · **300** | 969 · 981 · **490** |
-| preceding-sibling | 904 · 935 · **417** | 708 · 579 · **321** | 1,342 · 1,420 · **645** |
-| ancestor | 1,679 · 1,947 · **1,357** | 1,631 · 1,900 · **1,292** | 1,266 · 1,558 · **1,025** |
-| post-order | 1,709 · 1,745 · **805** | 1,730 · 1,415 · **784** | 1,591 · 1,631 · **844** |
-| level-order | 777 · 774 · **421** | 766 · 636 · **400** | 764 · 791 · **466** |
+| child | 757 · **363** | 687 · **306** | 861 · **452** |
+| descendant | 759 · **397** | 752 · **378** | 743 · **424** |
+| following | 1,587 · **676** | 1,589 · **644** | 1,469 · **694** |
+| preceding | 1,278 · **645** | 1,252 · **589** | 1,387 · **754** |
+| following-sibling | 774 · **364** | 680 · **302** | 969 · **489** |
+| preceding-sibling | 902 · **418** | 708 · **321** | 1,342 · **644** |
+| ancestor | 1,678 · **1,354** | 1,631 · **1,293** | 1,266 · **1,025** |
+| post-order | 1,707 · **805** | 1,727 · **788** | 1,591 · **845** |
+| level-order | 775 · **421** | 765 · **398** | 763 · **463** |
 
 Read-only, on one held page:
 
-| Axis | SH1: today, before, now | ClickBench: today, before, now | JSONBench: today, before, now |
+| Axis | SH1: today, now | ClickBench: today, now | JSONBench: today, now |
 |---|---:|---:|---:|
-| child | 781 · 794 · **357** | 678 · 528 · **296** | 878 · 956 · **445** |
-| descendant | 858 · 866 · **455** | 761 · 611 · **380** | 852 · 883 · **487** |
-| following | 1,592 · 1,604 · **670** | 1,594 · 1,221 · **644** | 1,459 · 1,575 · **686** |
-| preceding | 1,287 · 1,320 · **652** | 1,313 · 1,050 · **611** | 1,333 · 1,432 · **752** |
-| following-sibling | 790 · 728 · **352** | 675 · 517 · **291** | 980 · 967 · **466** |
-| preceding-sibling | 924 · 894 · **400** | 702 · 545 · **310** | 1,367 · 1,434 · **631** |
-| ancestor | 1,362 · 1,665 · **834** | 1,352 · 1,484 · **833** | 874 · 1,096 · **532** |
-| post-order | 1,848 · 1,839 · **853** | 1,747 · 1,366 · **796** | 1,708 · 1,780 · **914** |
-| level-order | 711 · 1,166 · **616** | 878 · 1,420 · **787** | 782 · 1,290 · **653** |
+| child | 839 · **418** | 684 · **300** | 945 · **503** |
+| descendant | 861 · **465** | 761 · **382** | 861 · **492** |
+| following | 1,606 · **683** | 1,595 · **649** | 1,474 · **697** |
+| preceding | 1,301 · **663** | 1,314 · **613** | 1,344 · **762** |
+| following-sibling | 798 · **359** | 676 · **294** | 992 · **472** |
+| preceding-sibling | 931 · **408** | 703 · **312** | 1,380 · **642** |
+| ancestor | 1,367 · **839** | 1,353 · **835** | 878 · **534** |
+| post-order | 1,853 · **857** | 1,747 · **798** | 1,716 · **915** |
+| level-order | 712 · **616** | 897 · **813** | 786 · **651** |
 
 In a write transaction that has changed nothing, over a complete store:
 
-| Axis | SH1: today, before, now | ClickBench: today, before, now | JSONBench: today, before, now |
+| Axis | SH1: today, now | ClickBench: today, now | JSONBench: today, now |
 |---|---:|---:|---:|
-| child | 3,305 · 3,179 · **2,539** | 2,708 · 2,531 · **2,049** | 3,945 · 3,715 · **3,079** |
-| descendant | 2,863 · 2,729 · **2,175** | 2,658 · 2,479 · **2,004** | 2,693 · 2,601 · **2,171** |
-| following | 8,043 · 7,642 · **5,982** | 7,484 · 6,948 · **5,523** | 7,543 · 7,264 · **5,975** |
-| preceding | 5,967 · 5,709 · **4,565** | 5,396 · 5,040 · **4,086** | 6,673 · 6,411 · **5,370** |
-| following-sibling | 3,350 · 3,203 · **2,543** | 2,702 · 2,523 · **2,038** | 4,338 · 4,228 · **3,515** |
-| preceding-sibling | 4,146 · 3,967 · **3,163** | 2,869 · 2,687 · **2,191** | 6,803 · 6,484 · **5,373** |
-| ancestor | 4,906 · 5,002 · **4,444** | 4,547 · 4,641 · **4,186** | 4,079 · 4,100 · **3,577** |
-| post-order | 8,279 · 7,877 · **6,220** | 7,690 · 7,155 · **5,729** | 7,776 · 7,497 · **6,212** |
-| level-order | 2,963 · 2,843 · **2,282** | 2,746 · 2,569 · **2,093** | 2,816 · 2,764 · **2,322** |
+| child | 3,288 · **2,564** | 2,692 · **2,068** | 3,915 · **3,091** |
+| descendant | 2,848 · **2,200** | 2,642 · **2,023** | 2,676 · **2,169** |
+| following | 7,998 · **6,021** | 7,439 · **5,555** | 7,489 · **5,984** |
+| preceding | 5,936 · **4,598** | 5,365 · **4,113** | 6,629 · **5,371** |
+| following-sibling | 3,332 · **2,567** | 2,687 · **2,057** | 4,308 · **3,517** |
+| preceding-sibling | 4,124 · **3,198** | 2,853 · **2,218** | 6,754 · **5,385** |
+| ancestor | 4,880 · **4,480** | 4,522 · **4,226** | 4,053 · **3,607** |
+| post-order | 8,234 · **6,263** | 7,643 · **5,762** | 7,722 · **6,205** |
+| level-order | 2,948 · **2,306** | 2,730 · **2,111** | 2,798 · **2,322** |
 
 The same on one held page:
 
-| Axis | SH1: today, before, now | ClickBench: today, before, now | JSONBench: today, before, now |
+| Axis | SH1: today, now | ClickBench: today, now | JSONBench: today, now |
 |---|---:|---:|---:|
-| child | 3,386 · 3,253 · **2,593** | 2,689 · 2,498 · **2,013** | 4,053 · 3,777 · **3,144** |
-| descendant | 3,788 · 3,652 · **2,887** | 2,736 · 2,543 · **2,050** | 3,758 · 3,565 · **2,958** |
-| following | 8,022 · 7,667 · **5,968** | 7,454 · 6,888 · **5,460** | 7,569 · 7,263 · **5,968** |
-| preceding | 6,010 · 5,782 · **4,595** | 5,710 · 5,321 · **4,299** | 6,578 · 6,299 · **5,266** |
-| following-sibling | 3,360 · 3,206 · **2,514** | 2,683 · 2,490 · **2,004** | 4,420 · 4,271 · **3,542** |
-| preceding-sibling | 4,209 · 4,019 · **3,165** | 2,847 · 2,650 · **2,151** | 6,971 · 6,583 · **5,444** |
-| ancestor | 6,050 · 5,912 · **4,788** | 5,606 · 5,394 · **4,473** | 4,042 · 3,755 · **3,150** |
-| post-order | 8,851 · 8,453 · **6,639** | 7,788 · 7,213 · **5,777** | 8,441 · 8,084 · **6,708** |
-| level-order | 3,050 · 3,167 · **2,592** | 3,417 · 3,662 · **3,055** | 3,115 · 3,263 · **2,763** |
+| child | 3,368 · **2,603** | 2,674 · **2,032** | 4,025 · **3,143** |
+| descendant | 3,764 · **2,913** | 2,720 · **2,071** | 3,735 · **2,958** |
+| following | 7,975 · **5,996** | 7,409 · **5,493** | 7,514 · **5,976** |
+| preceding | 5,979 · **4,614** | 5,678 · **4,329** | 6,533 · **5,278** |
+| following-sibling | 3,346 · **2,534** | 2,668 · **2,023** | 4,390 · **3,538** |
+| preceding-sibling | 4,183 · **3,191** | 2,831 · **2,176** | 6,923 · **5,445** |
+| ancestor | 6,018 · **4,812** | 5,575 · **4,501** | 4,015 · **3,167** |
+| post-order | 8,804 · **6,683** | 7,742 · **5,812** | 8,381 · **6,699** |
+| level-order | 3,035 · **2,625** | 3,398 · **3,105** | 3,093 · **2,741** |
 
-All 108 lines are below today: 10 to 60 % for reading, 8 to 27 % in a write transaction. Before, 38 of them were above. `RowAxisWorkBudgetTest` keeps each axis there: it counts, for
+All 108 numbers are below today: by 9 to 59 % for reading, by 7 to 26 % in a write transaction. Slotted pages, counted over the first store, are below
+today too: by 1 to 3 % for reading and by 6 to 9 % in a write transaction. `RowAxisWorkBudgetTest` keeps each axis there: it counts, for
 each step, the page lookups (as many as with slots), the searches for a row, the longs read from shapes and those read
 from the page. `RowRecordWorkBudgetTest` does the same for one record.
 
 ### Random keys, and opening a page
 
-| Operation | Random key, `SLIDING_SNAPSHOT`: today, before, now | Random key, `FULL`: today, before, now |
-|---|---:|---:|
-| move to any record | 1,395 · 1,469 · **1,165** | 1,396 · 1,385 · **1,186** |
-| to a field with a boolean | 1,318 · 1,439 · **1,163** | 1,316 · 1,352 · **1,183** |
-| to a text in an array | 1,348 · 1,445 · **1,162** | 1,347 · 1,354 · **1,183** |
-| to a boolean in an array | 1,319 · 1,442 · **1,161** | 1,316 · 1,351 · **1,182** |
-| to a field with an array | 1,319 · 1,473 · **1,163** | 1,318 · 1,387 · **1,182** |
-| to a field with an object | 1,319 · 1,464 · **1,164** | 1,317 · 1,377 · **1,183** |
-| to a field with null | 1,319 · 1,440 · **1,163** | 1,316 · 1,351 · **1,182** |
-| to a number in an array | 1,320 · 1,442 · **1,165** | 1,318 · 1,355 · **1,183** |
-| to null in an array | 1,320 · 1,450 · **1,164** | 1,316 · 1,361 · **1,182** |
-| to an object | 1,301 · 1,759 · **1,163** | 1,297 · 1,631 · **1,184** |
-| to a field with a text | 1,569 · 1,428 · **1,164** | 1,567 · 1,367 · **1,184** |
-| to a field with a number | 1,537 · 1,446 · **1,163** | 1,533 · 1,360 · **1,183** |
-| move, then parent and siblings | 2,230 · 2,286 · **1,603** | 2,227 · 2,254 · **1,787** |
-| move, then the name | 1,815 · 1,847 · **1,230** | 1,810 · 1,719 · **1,251** |
-| a text | 2,001 · 1,993 · **1,680** | 1,998 · 1,941 · **1,734** |
-| a time as text | 2,016 · 1,975 · **1,688** | 2,014 · 1,933 · **1,703** |
-| a number | 1,720 · 1,647 · **1,353** | 1,718 · 1,562 · **1,363** |
-| an object and all its fields | 5,156 · 5,450 · **2,728** | 5,154 · 5,005 · **2,763** |
-| a copy of a record, one field read | 1,041 · 1,519 · **1,339** | 1,038 · 1,559 · **1,458** |
-| a copy of a record that is kept | 1,530 · 1,584 · **1,403** | 1,529 · 1,624 · **1,501** |
+| Operation | `SLIDING_SNAPSHOT` | `INCREMENTAL` | `DIFFERENTIAL` | `FULL` |
+|---|---:|---:|---:|---:|
+| move to any record | 1,371 · **1,140** · 1,313 | 1,371 · **1,140** · 1,315 | 1,369 · **1,142** · 1,315 | 1,370 · **1,163** · 1,316 |
+| to a field with a boolean | 1,297 · **1,137** · 1,238 | 1,297 · **1,136** · 1,239 | 1,295 · **1,139** · 1,240 | 1,292 · **1,159** · 1,237 |
+| to a text in an array | 1,326 · **1,136** · 1,267 | 1,325 · **1,136** · 1,268 | 1,324 · **1,139** · 1,267 | 1,320 · **1,158** · 1,265 |
+| to a boolean in an array | 1,297 · **1,137** · 1,248 | 1,297 · **1,136** · 1,238 | 1,294 · **1,139** · 1,239 | 1,292 · **1,159** · 1,237 |
+| to a field with an array | 1,297 · **1,137** · 1,240 | 1,297 · **1,137** · 1,239 | 1,297 · **1,139** · 1,240 | 1,293 · **1,159** · 1,238 |
+| to a field with an object | 1,297 · **1,137** · 1,239 | 1,297 · **1,136** · 1,240 | 1,296 · **1,138** · 1,240 | 1,293 · **1,159** · 1,239 |
+| to a field with null | 1,297 · **1,137** · 1,239 | 1,296 · **1,136** · 1,239 | 1,295 · **1,138** · 1,239 | 1,292 · **1,160** · 1,236 |
+| to a number in an array | 1,297 · **1,137** · 1,239 | 1,297 · **1,138** · 1,240 | 1,295 · **1,139** · 1,240 | 1,293 · **1,159** · 1,237 |
+| to null in an array | 1,296 · **1,136** · 1,237 | 1,296 · **1,137** · 1,238 | 1,294 · **1,138** · 1,239 | 1,291 · **1,159** · 1,237 |
+| to an object | 1,277 · **1,137** · 1,219 | 1,277 · **1,137** · 1,219 | 1,277 · **1,139** · 1,220 | 1,273 · **1,160** · 1,219 |
+| to a field with a text | 1,544 · **1,137** · 1,490 | 1,545 · **1,137** · 1,491 | 1,543 · **1,138** · 1,491 | 1,540 · **1,160** · 1,488 |
+| to a field with a number | 1,513 · **1,138** · 1,461 | 1,514 · **1,137** · 1,461 | 1,512 · **1,141** · 1,463 | 1,509 · **1,160** · 1,460 |
+| move, then links, count of children, revisions | 2,204 · **1,615** · 2,148 | 2,204 · **1,616** · 2,149 | 2,203 · **1,761** · 2,149 | 2,199 · **1,786** · 2,147 |
+| move, then the name | 1,786 · **1,201** · 1,713 | 1,786 · **1,200** · 1,714 | 1,785 · **1,202** · 1,715 | 1,782 · **1,223** · 1,712 |
+| a text | 1,972 · **1,655** · 1,895 | 1,971 · **1,655** · 1,895 | 1,970 · **1,650** · 1,896 | 1,967 · **1,708** · 1,895 |
+| a time as text | 1,987 · **1,667** · 1,911 | 1,987 · **1,667** · 1,912 | 1,986 · **1,666** · 1,912 | 1,983 · **1,678** · 1,909 |
+| a number | 1,695 · **1,324** · 1,627 | 1,636 · **1,324** · 1,627 | 1,694 · **1,321** · 1,629 | 1,692 · **1,341** · 1,561 |
+| an object and all its fields | 5,102 · **2,689** · 5,009 | 5,101 · **2,689** · 5,010 | 5,100 · **2,696** · 5,010 | 5,109 · **2,708** · 5,008 |
+| a copy of a record, its parent read | 1,057 · **834** · 765 | 1,057 · **834** · 765 | 1,057 · **834** · 766 | 1,053 · **830** · 768 |
+| a copy, its previous revision read | 1,096 · **870** · 803 | 1,096 · **868** · 805 | 1,094 · **911** · 802 | 1,091 · **908** · 801 |
+| a copy, its last changed revision read | 1,095 · **870** · 802 | 1,095 · **869** · 803 | 1,094 · **909** · 802 | 1,091 · **906** · 801 |
+| a copy, its name read | 1,140 · **813** · 857 | 1,140 · **811** · 858 | 1,140 · **812** · 858 | 1,136 · **809** · 858 |
+| a copy, its links to children and counts read | 1,017 · **812** · 721 | 1,018 · **811** · 721 | 1,017 · **813** · 721 | 1,013 · **808** · 722 |
+| a copy, a boolean read | 1,005 · **910** · 710 | 1,007 · **908** · 710 | 1,006 · **909** · 709 | 1,002 · **906** · 708 |
+| a copy, a number read | 1,217 · **941** · 928 | 1,160 · **940** · 929 | 1,217 · **941** · 928 | 1,213 · **937** · 869 |
+| a copy, a text read | 1,287 · **1,152** · 1,004 | 1,257 · **1,150** · 1,006 | 1,286 · **1,151** · 1,004 | 1,286 · **1,146** · 975 |
+| a copy, a time read as text | 1,292 · **1,137** · 1,008 | 1,261 · **1,136** · 1,009 | 1,290 · **1,138** · 1,008 | 1,287 · **1,135** · 980 |
+| a copy that is kept | 1,545 · **1,271** · 1,255 | 1,534 · **1,271** · 1,254 | 1,542 · **1,391** · 1,254 | 1,540 · **1,386** · 1,243 |
 
-- **Opening a page** of a store, with all that a transaction adds: 4,085,188 with slots, 263,517 with the first reader, **359,631** now. The first
-  reader did not check the links and did not count equal rows.
-
-- **Slotted pages today and now.** On a held page a copy takes 468 (today 589), and `text`, `name` and `time` differ by 2; the rest is at or below today. At a random key
-  everything is below today, a copy with 1,005 (today 1,041). In a write transaction over the first store the axes take 7 to 9 % less. Opening a page takes 4,109,663 with 4,085,188 today, 0.6 %
-  more. No single place causes it: the copy of a slot in a merge is compiled another way, and whether a page has slots is asked with a call now. Two
-  builds of the same source differed by 0.2 %.
+- **A copy of a slot has gained more than a copy of a row**, because both share the shorter way to a page in memory. At a random key a copy of a row takes up to
+  200 instructions more than one of a slot now, and both are below today. The row, its shape and the places of its values are new to
+  the reader there.
+- **Opening a page** of a store, with all that a transaction adds: 4,024,158 with slots today, **337,831** with rows, 3,937,859 with slots now. With
+  `FULL`, where a page has one fragment: 2,641,571 today and **106,552** with rows.
+- **Opening a slotted page with `FULL` takes as much as today, up to the choice of the compiler.** Four runs each: 2,641,571, 2,649,449, 2,660,285 and
+  2,663,386 today, 2,655,418, 2,659,925, 2,660,990 and 2,670,383 now, 0.3 % apart on average. The profiles of both say where: 7,068 instructions in `expandEntryInto` of the
+  page decoder and 7,193 in the machine itself, and every other method is the same to a few hundred. The bytecode of that class is the same in both.
+- **Opening a slotted page took 0.6 % more** and takes 2 % less now. The list of the name keys of a merged page asked for the memory of the page twice for
+  each field, by a call; it asks once now. Three repeats each: 4,015,658, 4,030,988 and 4,023,083 today, 4,038,314, 4,043,345 and 4,044,118
+  before the repair, 3,932,608, 3,941,014 and 3,946,802 after it.
 - **Page reads** are the same in both forms (`RowReadWorkBudgetTest`). A reader of rows also reads the segments of the
   shape table, once for each opened resource: two or three pages in the test.
-- The walk level by level over one ClickBench page has 45 nodes. It was counted after 6,000 rounds instead of 800, because the compiler had not
-  finished with it before; the other axes of that page were counted the same way.
 - Two builds of the same source differ by up to 12 instructions for an operation, depending on what the compiler puts into which caller. A
   difference below that means nothing.
 
@@ -623,6 +687,24 @@ record from the page to its row is counted by `RowReadWorkBudgetTest`, with a co
 Mutants that change nothing that can be observed have an entry with the reason in
 [`.github/mutation-dispositions.toml`](../.github/mutation-dispositions.toml). The entries were checked against local reports, and only the
 lane of a pull request can confirm them.
+
+## What a merge with this branch must know
+
+Tried with `git merge-tree` against `claude/row-form-writer-3rk4ar` at `9a330075` and `claude/sirixdb-valuepage-refactor-ma8sq2` at `5894f723`.
+
+- **`NodeStorageEngineReader` with the writer branch, three places.** Two read a record out of a page of rows whose guard is about to go
+  (`freeOfPage` here, `withoutPage` there). Both are right there, also for late copies, because those are bound; `freeOfPage` makes no second
+  object. Keep `withoutPage` where the record comes out of `page.getRecord`: the page keeps that one, so it must not be unbound. The third is the merge of row
+  fragments: take the writer's two lines, `requireCompleteChain` and `shapesOfPage(reference)`.
+- **`NodeStorageEngineReader` with the storage base, one place: `RecordPage`.** It is a class with fields that can change here, so that a reader at random keys does not make a new
+  object for each page (`RowReadAllocationBudgetTest`). Keep the class and `set`, and give it the `indexType` of the other branch as one more field.
+- **A copy of a record is late in read transactions only.** `copy(RowRecord)` decides that by `trxIntentLog`. Whatever new code calls `getRecord` through a reader and keeps the
+  record longer than the page has to call `unbind()`; the error names the page if it does not.
+- **`documentPageInMemory` knows only one way from the root to a document page:** `IndirectPage` by `INP_LEVEL_PAGE_COUNT_EXPONENT`. If the storage base changes that tree or its
+  keys, change `documentPageReferenceInMemory` too. `RowReadWorkBudgetTest.aPageInMemoryIsFoundAtOnceUnderTwoLevels` fails if it no longer finds the pages.
+- **Hooks of tests:** `RowFormDiagnostics.atPageRead` and `longWayToPage` are new, and compiled out without `-Dsirix.rowform.workDiag=true`.
+- **`.github/mutation-dispositions.toml`:** keep the entries of both sides. An entry names a method and an instruction in it, so those of a method that the merge changed have to be checked again.
+- The line numbers in [What each piece of code does with a row page](#what-each-piece-of-code-does-with-a-row-page) are those of this branch.
 
 ## What the next session must know
 

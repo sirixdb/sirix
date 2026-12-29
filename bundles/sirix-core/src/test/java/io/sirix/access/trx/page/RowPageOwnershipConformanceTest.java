@@ -234,6 +234,32 @@ final class RowPageOwnershipConformanceTest {
     requireNothingLeft(frames);
   }
 
+  /** Whoever reads a record from a page of its own gives the page back at once, so the record must not need it. */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void aDetachedRecordNeedsNoPage(final VersioningType versioning) {
+    final Path file = store(versioning);
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(file);
+        final JsonResourceSession session = database.beginResourceSession("r");
+        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx(2)) {
+      final NodeStorageEngineReader reader = assertInstanceOf(NodeStorageEngineReader.class,
+          cursor.getStorageEngineReader());
+      for (long key = PAGE; key < 2 * PAGE; key++) {
+        final boolean there = cursor.moveTo(key);
+        assertNotNull(reader.getRecord(PAGE + 1, IndexType.DOCUMENT, -1));
+        final KeyValueLeafPage page = reader.getCurrentPage();
+        assertTrue(page.holdsRows());
+        final DataRecord record = reader.readDetachedRecord(page, key);
+        assertEquals(there, record != null, "node " + key);
+        if (record != null) {
+          assertEquals(key, record.getNodeKey());
+          assertEquals(cursor.getKind(), record.getKind());
+          assertFalse(record instanceof FlyweightNode copy && copy.isBound(), "node " + key);
+        }
+      }
+    }
+  }
+
   /** VER-307: a chain with more fragments than the window admits may lack records, in rows as in slots. */
   @ParameterizedTest
   @EnumSource(value = VersioningType.class, names = {"INCREMENTAL", "SLIDING_SNAPSHOT"})

@@ -3907,3 +3907,31 @@ counts digits from the byte in front of the returned place back to the start: fr
 finds none, and the number is refused. The second compares the place with the limit, which lies behind at
 least three bytes and is therefore neither -1 nor 0. Both programs refuse the same images, in the same
 number of steps."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowPage"
+method = "firstChildKey"
+descriptor = "(JJJ)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [10]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "9a183c91befb8933eb3bb681faba8507e5652c90"
+justification = """The two differ only for a shape that stores IN_LANE for this link. ShapeReader accepts IN_LANE for the
+parent and the siblings of the first record of a row and for no other link, and refuses the table
+otherwise, so no shape of an open table has the value here. A copy whose page was given back while it was read
+can see any value; its answer is thrown away in both programs. The same instructions run in both."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowPage"
+method = "lastChildKey"
+descriptor = "(JJJ)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [10]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "9a183c91befb8933eb3bb681faba8507e5652c90"
+justification = """The two differ only for a shape that stores IN_LANE for this link. ShapeReader accepts IN_LANE for the
+parent and the siblings of the first record of a row and for no other link, and refuses the table
+otherwise, so no shape of an open table has the value here. A copy whose page was given back while it was read
+can see any value; its answer is thrown away in both programs. The same instructions run in both."""
