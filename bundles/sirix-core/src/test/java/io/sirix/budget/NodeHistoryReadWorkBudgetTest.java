@@ -126,6 +126,40 @@ final class NodeHistoryReadWorkBudgetTest {
               "the control: completing a history reads the revision before the revert as well");
   }
 
+  /** VER-207: the reverts from before a node was created add nothing to the read of its history. */
+  @Test
+  void afterARevertTheHistoryOfANewNodeCostsTheStoredLookup() throws Exception {
+    final Path path = write(directory.resolve("new-node"), true);
+    final long created;
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        final JsonNodeTrx writer = session.beginNodeTrx()) {
+      assertTrue(writer.moveTo(1));
+      writer.insertObjectRecordAsLastChild("new", new StringValue("1"));
+      created = writer.getNodeKey();
+      writer.commit(); // 8
+    }
+
+    final WorkCapture.Captured<DataRecord> stored = cold(path, session -> {
+      try (final StorageEngineReader reader = session.beginStorageEngineReader()) {
+        return CAPTURE.call(() -> reader.getRecord(created, IndexType.RECORD_TO_REVISIONS, 0));
+      }
+    });
+    final WorkCapture.Captured<int[]> looked = cold(path, session -> {
+      try (final StorageEngineReader reader = session.beginStorageEngineReader()) {
+        assertEquals(7, reader.getActualRevisionRootPage().getLastRevertRevision(),
+            "fixture: revision 7 published a revert");
+        return CAPTURE.call(() -> RecordRevisionsLookup.revisionsFor(reader, created));
+      }
+    });
+    assertNotNull(stored.result());
+    assertArrayEquals(new int[] {8}, looked.result());
+    stored.work().assertAtLeast(PAGE_READS, 1, "the control must read the index from storage");
+    looked.work()
+          .assertExactly(PAGE_READS, stored.work().of(PAGE_READS),
+              "no revision from before the node was created is read");
+  }
+
   /** VER-207: a revert does not make the first revision of a node dearer than its stored entry. */
   @Test
   void afterARevertTheFirstRevisionCostsTheStoredLookup() throws Exception {

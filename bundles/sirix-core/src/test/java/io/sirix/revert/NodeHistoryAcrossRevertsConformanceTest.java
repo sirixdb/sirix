@@ -4,6 +4,7 @@ import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.AbstractResourceSession;
+import io.sirix.access.trx.node.json.objectvalue.NumberValue;
 import io.sirix.api.Database;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
@@ -204,13 +205,15 @@ final class NodeHistoryAcrossRevertsConformanceTest {
 
   /**
    * The revision before a revert is needed to complete a history. When retention has pruned it
-   * (VER-303), a history read says so, and a prepared reader reads the values revision by revision.
+   * (VER-303), the history read of a node from before the revert says so, and a prepared reader reads
+   * the values revision by revision.
    */
   @Test
   void aPrunedRevisionBeforeARevertEndsAHistoryReadButNotAPreparedReader() throws IOException {
     final Path path = temporary.resolve("pruned");
     final long c = 3;
     final long d = 4;
+    final long created;
     final Path revisions;
     final long timestampMicros;
     try (final Database<JsonResourceSession> database = RevertScript.createJson(path, VersioningType.FULL);
@@ -227,6 +230,8 @@ final class NodeHistoryAcrossRevertsConformanceTest {
       writer.commit(); // 4
       assertTrue(writer.moveTo(c));
       writer.setNumberValue(50);
+      writer.insertObjectRecordAsRightSibling("e", new NumberValue(9));
+      created = writer.getNodeKey();
       writer.commit(); // 5
       revisions = session.getResourceConfig().getResource().resolve("data").resolve(IOStorage.REVISIONS_FILENAME);
       try (final JsonNodeReadOnlyTrx third = session.beginNodeReadOnlyTrx(3)) {
@@ -244,6 +249,8 @@ final class NodeHistoryAcrossRevertsConformanceTest {
         final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx();
         final StorageEngineReader pin = session.beginStorageEngineReader()) {
       assertThrows(SirixRevisionPrunedException.class, () -> session.getRecordChangeRevisions(c));
+      assertArrayEquals(new int[] {5}, session.getRecordChangeRevisions(created),
+          "a node created after the revert needs no revision from before it");
       assertTrue(cursor.moveTo(c));
       final int openReaders = openStorageReaders(session);
       final PreparedLongReader reader =

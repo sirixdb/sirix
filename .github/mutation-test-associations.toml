@@ -935,7 +935,7 @@ tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.function
 
 [[association]]
 class = "io.sirix.query.function.jn.temporal.LastExisting"
-tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.function.jn.temporal.LastExistingTest"]
+tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.function.jn.temporal.LastExistingTest", "io.sirix.query.function.jn.temporal.HistoryAfterRevertQueryTest"]
 
 [[association]]
 class = "io.sirix.query.function.jn.temporal.ValidTimeIntervalIndex"

@@ -10,8 +10,6 @@ import io.brackit.query.jdm.Signature;
 import io.brackit.query.jdm.json.JsonItem;
 import io.brackit.query.module.StaticContext;
 import io.sirix.query.ImplicitRevisionResolver;
-import io.sirix.api.json.JsonNodeReadOnlyTrx;
-import io.sirix.api.json.JsonResourceSession;
 import io.sirix.axis.temporal.RecordRevisionsLookup;
 import io.sirix.query.json.JsonDBItem;
 
@@ -55,6 +53,12 @@ public final class LastExisting extends AbstractFunction {
       return null;
     }
 
+    // VER-207: a node the resolved revision holds needs no history, however many reverts there are.
+    final JsonItem newest = TemporalNavigation.itemIn(item, mostRecent);
+    if (newest != null) {
+      return newest;
+    }
+
     final int[] revisions;
     try (final var pageReadOnlyTrx = resourceSession.beginStorageEngineReader(mostRecent)) {
       revisions = RecordRevisionsLookup.revisionsFor(pageReadOnlyTrx, item.getNodeKey());
@@ -63,34 +67,18 @@ public final class LastExisting extends AbstractFunction {
     }
 
     if (revisions != null) {
-      final int revision = revisions[revisions.length - 1];
-      if (revision < mostRecent) {
-        // Has been inserted, but never been removed, thus open most recent revision.
-        return TemporalNavigation.itemIn(item, exists(resourceSession, revision, item.getNodeKey())
-            ? mostRecent
-            : revision - 1);
-      }
-      final JsonItem changed = TemporalNavigation.itemIn(item, revision);
-      return changed == null
-          ? TemporalNavigation.itemIn(item, revision - 1)
-          : changed;
+      // The last change of a node that is gone took it away; the revision before still holds it.
+      return TemporalNavigation.itemIn(item, revisions[revisions.length - 1] - 1);
     }
 
     // Revision 1 is the first revision a resource can hold a record in; revision 0 is the empty
     // bootstrap revision, which the guard above already answers for.
-    for (int revisionNumber = mostRecent; revisionNumber >= 1; revisionNumber--) {
+    for (int revisionNumber = mostRecent - 1; revisionNumber >= 1; revisionNumber--) {
       final JsonItem found = TemporalNavigation.itemIn(item, revisionNumber);
       if (found != null) {
         return found;
       }
     }
     return null;
-  }
-
-  /** Whether {@code revision} holds the node; {@code false} for the revision that removed it. */
-  private static boolean exists(final JsonResourceSession session, final int revision, final long nodeKey) {
-    try (final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx(revision)) {
-      return rtx.moveTo(nodeKey);
-    }
   }
 }
