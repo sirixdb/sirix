@@ -192,6 +192,38 @@ line), so that one name turns hashes on everywhere. The persisted settings membe
 property. The CLI help text and the Java builder documentation MUST state the default, NONE unless
 `sirix.hashType` names another kind.
 
+### CONF-112 — Valid-time paths of an XML resource
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [XmlValidTimePath.java](../bundles/sirix-core/src/main/java/io/sirix/access/XmlValidTimePath.java); [XmlValidTimePaths.java](../bundles/sirix-core/src/main/java/io/sirix/access/XmlValidTimePaths.java); [ValidTimeConfig.java](../bundles/sirix-core/src/main/java/io/sirix/access/ValidTimeConfig.java):`withConventionalXmlPaths`; [LocalDatabase.java](../bundles/sirix-core/src/main/java/io/sirix/access/LocalDatabase.java):`createResourceQuiescent`; [XmlStoreOptions.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlStoreOptions.java)
+- **Verified by:** [XmlValidTimePathTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/XmlValidTimePathTest.java); [XmlValidTimeCreationTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/temporal/XmlValidTimeCreationTest.java); **Planned:** the automatic index in the revision that stores the document, with VER-403
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** The settings members stay `validFromPath` and `validToPath` (CONF-102). JSON paths are unchanged. Not implemented: `autoCreateValidTimeIndex`. It is not accepted until the index exists (VER-403) and is refused as an unknown option, with `true` and with `false`; it arrives with the index.
+
+In an XML database each of the two paths MUST be one step, relative to the record element:
+
+| Path | Selects |
+|---|---|
+| `@validFrom` | the attribute `validFrom` in no namespace |
+| `@Q{http://example.org/t}validFrom` | that attribute in a namespace |
+| `validFrom` | the direct child element in no namespace |
+| `Q{http://example.org/t}validFrom` | that child element in a namespace |
+
+The local name MUST be an NCName and the URI MUST NOT contain a brace. Both paths MUST be of the same
+kind, both attributes or both child elements, and MUST differ. Creating an XML resource with any
+other path MUST fail before the resource exists, and the error MUST name the path. The conventional
+paths of an XML resource are `@_validFrom` and `@_validTo`.
+
+`xn:store` and `xn:load` MUST accept valid-time configuration through
+[XML creation options](../docs/STORE_LOAD_FUNCTIONS_SPEC.md#xml-creation-options), which defines the
+accepted members, defaults and refusals. Automatic index creation is deferred with VER-403.
+
+A resource created before this requirement can hold any two paths. It MUST stay usable. `xn:valid-at`
+and `xn:open-bitemporal` MUST refuse it with a query error that names the path, and `sdb:valid-from`
+and `sdb:valid-to` MUST answer the empty sequence for it, as they did before.
+
 ### CONF-113 — Settings name formats, not code or places
 
 - **Level:** MUST
@@ -241,8 +273,8 @@ unnamed handler or serializer is not created.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [TextFileChecksum.java](../bundles/sirix-core/src/main/java/io/sirix/io/TextFileChecksum.java); [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java):`serialize`, `readVerifiedText`, `replaceSettings`; [DatabaseConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/DatabaseConfiguration.java):`serialize`, `parseConfigFile`; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`serializeIndexDefinitions`; [AbstractResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractResourceSession.java):`parsedIndexCatalogue`
-- **Verified by:** [TextFileChecksumConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/TextFileChecksumConformanceTest.java) (hand-made files, every bit and every shortened length of each file)
+- **Code:** [TextFileChecksum.java](../bundles/sirix-core/src/main/java/io/sirix/io/TextFileChecksum.java); [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java):`serialize`, `deserialize`, `replaceSettings`; [DatabaseConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/DatabaseConfiguration.java):`serialize`, `parseConfigFile`; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`serializeIndexDefinitions`; [AbstractResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractResourceSession.java):`parsedIndexCatalogue`
+- **Verified by:** [TextFileChecksumConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/TextFileChecksumConformanceTest.java) (hand-made files, every bit and every shortened length of each file); [ResourceSettingsReadAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/ResourceSettingsReadAllocationBudgetTest.java) (the check costs no second parse)
 - **Evidence class:** code+test (local execution)
 - **Gap/note:** These files had no checksum. One flipped bit could change the restore window, a valid-time path, an identity or an index definition without an error, and two such bits gave wrong query answers ([audit, S2](../docs/FORMAT_FREEZE_AUDIT.md#2-should-be-changed-before-the-freeze)). A consequence for the maintainer to confirm: a settings file that was edited by hand is refused. The update-diff sidecars and the publish record of a replacement are not covered; the first is a cache that can be built again, the second is checked by its content.
 
@@ -407,6 +439,7 @@ is a later CONF extension, not an implicitly frozen API.
 | CONF-109 | [RequirePreconditionsSettingConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/RequirePreconditionsSettingConformanceTest.java); [RequiredPreconditionHttpTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RequiredPreconditionHttpTest.kt) **Planned:** RequirePreconditionsSettingConformance remainder, see the requirement. | partial |
 | CONF-110 | See [CONF-110 verification](#conf-110--descendant-count-setting). | partial |
 | CONF-111 | See [CONF-111 verification](#conf-111--supported-hash-kinds). | [See requirement](#conf-111--supported-hash-kinds) |
+| CONF-112 | See [CONF-112 verification](#conf-112--valid-time-paths-of-an-xml-resource). | partial |
 | CONF-113 | See [CONF-113 verification](#conf-113--settings-name-formats-not-code-or-places). | partial |
 | CONF-114 | See [CONF-114 verification](#conf-114--checksums-of-settings-files-and-index-catalogues). | partial |
 | CONF-115 | See [CONF-115 verification](#conf-115--the-names-of-an-index-catalogue). | partial |

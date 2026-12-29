@@ -9,8 +9,9 @@ own document. Everything here is counted, except the processor time in
 
 ## Parts
 
-`Main` is the merge base `ac48cdf65`. Main `0f01d501e` was merged after the seven parts (`2aa440070`); it changes no
-format, and the counts below are against the merge base. Each part is one merge commit, in this order. "Later commits"
+`Main` is the merge base `ac48cdf65`. Main `0f01d501e` was merged after the seven parts (`2aa440070`), and main
+`1162284379` after the repairs of the format audit, then `31d7b0d9e`; [what main's versions decided](#decisions-of-the-merge-of-main) is listed
+below. Each part is one merge commit, in this order. "Later commits"
 are those that change the same files under `src/main`.
 
 | # | Part | Requirements | Head | Merge | Later commits that touch the same code |
@@ -19,7 +20,7 @@ are those that change the same files under `src/main`.
 | 2 | Change log as columns and flag blocks | FMT-237 to FMT-239 | `85a0a181e` | `e00cd8c2c` | `9cf1ab90d` (`BitUnpackSimd`, `ChangeLogFlagBlock`, `ChangeLogSlabDecoder`, `ChangeLogSlabEncoder`), parts 5 and 6 (`BitUnpackSimd`, `NodeStorageEngineReader`) |
 | 3 | Integer forms of projection columns | FMT-240 | `8e501d3dc` | `237ff0ff3` | none |
 | 4 | Temporal aggregates in narrow columns | FMT-601 to FMT-605 | `61163601b` | `081d9df35` | part 6 (`HeapBits`) |
-| 5 | Node history | FMT-241 to FMT-243, with TXN-406, VER-104, VER-207, VER-208 | `0f4b2ce47`, then `532d6cce3` | `1441901fc`, then `7d24c9ce7` | part 6 (`BitUnpackSimd`, `NodeStorageEngineReader`, `PageKind`), part 7 (`PageKind`), `606ade684` (`VersioningType`) |
+| 5 | Node history | FMT-241 to FMT-243, with TXN-406, VER-104, VER-207, VER-208 | `0f4b2ce47`, then `532d6cce3` | `1441901fc`, then `7d24c9ce7` | part 6 (`BitUnpackSimd`, `NodeStorageEngineReader`, `PageKind`), part 7 (`PageKind`), main's 1682 (`VersioningType`) |
 | 6 | Index leaves in sections | FMT-233 to FMT-236 | `7b19d5e93` | `f90ae8c14` | part 7 (`PageKind`), `fb6c6a9e3` |
 | 7 | Compact parent pages | FMT-228 to FMT-232, VER-305, VER-306, TXN-617 | `8d5714350` | `32794fac3` | `b481b64d1` (`SerializationType`) |
 
@@ -27,25 +28,51 @@ Part 7 waits for its timing, so it came last. It is the easiest to take out.
 
 ### Taking a part out
 
-`git revert -m 1 <merge>` conflicts in these files. Every removal changes the bytes of a page, so both fixture
-archives must be written again afterwards ([VERIFICATION.md](VERIFICATION.md) names the tool). The two
+`git revert -m 1 <merge>` conflicts in these files, counted again on 2026-12-29 with the last code. Every removal
+changes the bytes of a page, so both fixture archives must be written again afterwards ([VERIFICATION.md](VERIFICATION.md) names the tool). The two
 registries under `.github/` and the format chapter conflict nearly always; there the entries of the part go
 and all others stay.
 
 | Part | Conflicts besides the registries and the format chapter |
 |---:|---|
-| 7 | `SerializationType` (keep the strict checks of `b481b64d1` for the older form), `FragmentChainRulesTest`, the chapter VER |
-| 6 | `HOTLeafSectionsPropertyTest`. FMT-239 depends on this part and then lacks its key form |
-| 5 | `BitUnpackSimd`, `HeapBitsTest`, the two history conformance tests, `node-history-timing.sh`, its study |
-| 4 | `HeapBitsTest`. Slab format number 5 and the shared group keys (`ChangeLogGroupKey`) are also those of part 2 |
-| 3 | none |
-| 2 | `ChangeLogFlagBlock`, `ChangeLogSlabDecoder`, `ChangeLogSlabEncoder`, `BitUnpackSimd`, four change-log tests |
-| 1 | `AbstractHOTIndexWriter`, `PageKind`, two tests. Part 2 then needs its stopgap back: without either, a small commit stores leaves it only passed |
+| 7, after M1 | `SerializationType`, `IndirectPageReadBenchmark`, two files of `readers-base-pages`, the budget README, the chapter VER; the changed files of the part itself go. In `SerializationType` take the older side and keep three strict checks: `refuseRetiredReferenceSlot`, more than 4 references, a slot beyond the body |
+| 6 | `HOTLeafPage`, `HotLeafStoreWork`, `ValidTimeScanWorkTest`, three tests of its leaves, its study, `docs/README.md`, the chapter CONV. FMT-239 depends on this part and then lacks its key form |
+| 5, after its joined lists | its own classes, most of which go; `NodeStorageEngineReader`, `NodeKind`, `PageKind`, `KeyValueLeafPage`, `VersioningType`, `BitUnpackSimd`, five temporal axes, `HeapBitsTest`, its tests, `node-history-timing.sh`, its study. Many repairs came after the merge, so this is work by hand |
+| 4 | `HeapBitsTest`, `temporal-aggregate-timing.sh`, its study. Slab format number 5 and the shared group keys (`ChangeLogGroupKey`) are also those of part 2 |
+| 3 | the build file of the core, `projection-forms-timing.sh`, the chapter CONV |
+| 2 | `ChangeLogFlagBlock`, `ChangeLogSlabDecoder`, `ChangeLogSlabEncoder`, `AbstractHOTIndexWriter`, `BitUnpackSimd`, `ChangeLogCensusMain`, five change-log tests, its study |
+| 1 | none to take: main has the part itself since #1692 |
 
-**The joined lists of node history** (FMT-244) came after the seven parts, as one commit of its own: "Let nodes that
-change together share their revisions". No later commit touches its code. `git revert` of it needs no other change
-and leaves part 5 as it was; [the maintainer decides](#nodes-that-change-together) whether it stays. To take out
-part 5, revert it first.
+**Checksums and parent pages together.** The checksum of an older fragment and of an index child (M1, FMT-249) is stored in
+the reference block of part 7. So M1 goes first ([how](FORMAT_FREEZE_AUDIT.md)), then part 7. This order was tried on
+2026-12-29: the rest compiles, and the 44 tests of the strict parent pages and of the random histories pass. To take out part
+7 and keep M1, the older form of a reference would need a checksum field, which is a change of the format of its own.
+
+**The joined lists of node history** (FMT-244) came after the seven parts, as three commits of their own: "Let nodes that
+change together share their revisions", the repair of its lookup, "Decode a common list once per loaded page", and "Count the
+repaired lookup of joined lists". They are [accepted](#nodes-that-change-together) under a condition. Later repairs of part 5
+touch the same files, so a `git revert` of the three, the newest first, conflicts in `NodeStorageEngineReader`, `NodeKind`,
+`RevisionListCodec`, `NodeHistoryEncoder`, two tests and the documents; the joiner and its tests go. The short way is one
+line: without the call of `joiner.join` in `NodeHistoryEncoder.write` no page gets a joined list. This was tried on
+2026-12-29, and the 101 tests of the node history pages and of the random histories pass. What then is never written can be
+removed later. To take out part 5, revert the three first.
+
+## Decisions of the maintainer
+
+| Decided | On | Where |
+|---|---|---|
+| Choices 2 to 9 of the index leaves, as built | 2026-12-26 | [HOT_LEAF_SECTIONS](HOT_LEAF_SECTIONS.md#choices) |
+| Choice 1 of the index leaves, the key form with at most two runs | 2026-12-27 | the same |
+| Node histories of more than ten revisions in the packed form | 2026-12-26 | [NODE_HISTORY_LAYOUT_STUDY](NODE_HISTORY_LAYOUT_STUDY.md#choices-a-maintainer-could-take-differently) |
+| Joined lists (FMT-244), if a lookup is no slower than on main | 2026-12-26 | [below](#nodes-that-change-together) |
+| A page that cannot be read is reported as an error (FMT-248) | 2026-12-26 | [FMT-248](../spec/FMT-disk-format.md#fmt-248--a-page-that-cannot-be-read) |
+
+All of them hold on one condition: nothing gets measurably slower, for reads and for commits.
+
+**Still open**, both decided after the timing, both removable until then:
+
+* **M1**, the checksum in every reference (FMT-249). [How to take it out](FORMAT_FREEZE_AUDIT.md#0-state-of-the-repairs).
+* **The compact parent pages** (part 7, FMT-228 to FMT-232). [How to take them out](#taking-a-part-out).
 
 ## Decisions where the parts met
 
@@ -64,19 +91,50 @@ part 5, revert it first.
   is main's decision for cold queries. The shared functions would be two to three times as fast when warm.
   Changing that is a decision about cold queries, not about the format.
 * **Leaves without a change.** Part 6 encodes a leaf when it is written, and part 1 forbids one that did not
-  change. The check of TXN-313 refuses such a leaf. Its own branch is about to turn the check into an
-  assertion and to store such a page as a complete image; `HOTLeafSectionsPropertyTest`, which expects the
-  refusal, must follow in the merge that brings it.
+  change. The check of TXN-313 is an assertion, as on main; a process without assertions stores a complete image.
 * **Two readers were lenient and are now strict.** A slot bitmap with zero bytes at its end and a negative
   count of references are refused as damage (`b481b64d1`).
+
+### Decisions of the merge of main
+
+Main `1162284379` holds later, validated versions of several repairs. Its version replaced the older copy here, tests included;
+what a part adds on top was carried over by hand.
+
+* **Unchanged index pages (1692, part 1).** Main's position-taking `storeEntry` and its rule for a changed page
+  ([HOT_INDEX_SPECIFICATION](HOT_INDEX_SPECIFICATION.md)) hold. The leaf limit of part 2 is one check in front of it, and no
+  work for an index without a limit.
+* **Restore windows (1682).** Main's `olderFragmentKeys` lists the fragments. The key of the newest one is made by
+  `PageFragmentKeyImpl.ofNewest`, because it has to carry the checksum of FMT-249; main's own line would have dropped it.
+* **At most 255 older fragments.** The reference blocks of part 7 use main's `SerializationType.MAX_OLDER_FRAGMENTS`
+  instead of a number of their own.
+* **Routing index of a leaf (1730).** Main builds it only when a leaf of 16 to 32 entries is decoded, and FMT-236 says so. Part 6
+  adds one condition: a leaf whose packed keys have no suffix bytes gets none, since its keys are compared as words.
+* **Extraction positions (1691 and FMT-305).** The stored position stays the distance from the leading bit; main's width test
+  decides which vector routine reads the key.
+* **Copied keys (1732).** `copyKey` of main and `copyKeyPrefix` of part 6 both stay: one copies a whole key, the other a
+  bounded prefix. `copyKey` reads the tail from the packed sections.
+* **Vectors of later commits (1704).** Main's `VectorPage` as it is, with its two forms and the highest index number.
+* **A projection behind a truncate.** Main has no repair yet, so the one of this branch stays (`truncateTo`).
+* **A packed leaf takes a key in place.** Main asks a leaf whether a key fits without a split. A packed leaf (part 6) answers
+  with the bytes its entries have in the ordinary form, which it never exceeds. It is no longer split just because it is packed.
+* **Searches and other comparisons are counted apart.** Main counts the key bytes a search reads. Comparing two keys of a
+  packed leaf outside a search counted there too; it now has a counter of its own (`HOTLeafPage.packedComparisonReads`), and
+  the budget of the valid-time scan bounds the sum of both.
+* **Writes that leave a full page (#1727).** Merged on 2026-12-29, after the counts, without a conflict and without a decision.
+  It stores no byte differently: the commits of 1, 200 and 5,000 records, counted again with it on both sides, are the same to
+  the byte.
+* **Two inputs of main's restore window test.** It changed the settings file without its checksum (CONF-114) and stored node
+  histories that go down (`2004, 1008`), which VER-207 excludes and FMT-241 refuses to write. The test now writes a settings
+  file with its checksum and ascending histories. What it asserts is unchanged.
 
 ### Errors the joined tests found
 
 | Error | On main too | Where |
 |---|---|---|
-| A restore window of one listed an older fragment nobody reads | yes | `606ade684`; in main pull request 1682 |
-| Vectors added by a later commit were lost | yes | `3d66dd2cc`; in main pull request 1704 |
+| A restore window of one listed an older fragment nobody reads | no longer | main's version (1682) |
+| Vectors added by a later commit were lost | no longer | main's version (1704) |
 | A projection kept in memory outlived a truncate | yes | `3d66dd2cc` (`NodeStorageEngineWriter.truncateTo`); main gets a repair of all caches from another branch |
+| The cursor of an XML resource never returned a value node (`getValueNode()`; no stored value was wrong) | yes | [write-up](postmortems/xml-value-node-of-the-cursor.md); no part touches it, the mutation lane found it |
 | Node history was wrong after some reverts | yes | part 5; in main pull request 1673 |
 | An allocation test failed beside tests with mocks | no, the test is new | `5ca22dc1d`, [write-up](postmortems/allocation-test-beside-mocks.md) |
 
@@ -90,46 +148,50 @@ Counted with [PageKindCensus.java](../bundles/sirix-query/bench/format-bytes/Pag
 the frames of `sirix.data`. SH1 is the repository's bitemporal generator. *Orders* is a JSON store of 100,000
 orders with times of day to the second, written in 20 commits behind the load.
 
+Counted on 2026-12-29 against main `1162284379`, which already leaves out unchanged index pages (#1692).
+
 | Store | Main | Joined | Share |
 |---|---:|---:|---:|
-| SH1 100k, all pages | 458,674,615 | 240,544,189 | 52.4 % |
-| SH1 100k, files | 473,686,016 | 255,582,208 | 54.0 % |
-| SH1 25k, all pages | 120,211,887 | 61,226,058 | 50.9 % |
+| SH1 100k, all pages | 453,230,889 | 242,641,263 | 53.5 % |
+| SH1 100k, files | 465,297,408 | 255,582,208 | 54.9 % |
+| SH1 25k, all pages | 116,712,216 | 61,898,237 | 53.0 % |
 | SH1 25k, files | 132,653,056 | 71,188,480 | 53.7 % |
-| Orders, all pages | 103,899,085 | 54,266,093 | 52.2 % |
+| Orders, all pages | 103,934,707 | 55,485,973 | 53.4 % |
 | Orders, files | 109,445,120 | 59,113,472 | 54.0 % |
 
-By page kind, SH1 100k (155,401 pages on main, 148,465 joined) and orders:
+By page kind, SH1 100k (155,065 pages on main, 148,459 joined) and orders:
 
 | Pages | SH1 100k main | Joined | Orders main | Joined |
 |---|---:|---:|---:|---:|
-| Leaves: value index | 58,599,158 | 15,200,331 | 72,938,608 | 31,784,489 |
-| Leaves: change log | 54,621,118 | 14,327,234 | | |
-| Leaves: temporal aggregates | 111,649,092 | 22,488,908 | | |
-| Leaves: valid time | 23,548,375 | 6,440,740 | 8,713,990 | 2,084,190 |
-| Leaves: projection | 14,741,303 | 9,688,121 | 2,112,158 | 1,293,229 |
-| Overflow (projection segments) | 51,163,001 | 41,174,374 | | |
+| Leaves: value index | 58,599,152 | 15,200,325 | 72,536,158 | 31,784,489 |
+| Leaves: change log | 53,664,026 | 14,327,234 | | |
+| Leaves: temporal aggregates | 107,242,465 | 22,488,908 | | |
+| Leaves: valid time | 23,547,739 | 6,440,740 | 8,639,472 | 2,084,190 |
+| Leaves: projection | 14,705,677 | 9,688,121 | 2,041,935 | 1,293,229 |
+| Overflow (projection segments) | 51,163,001 | 41,174,374 | 3,341,890 | 3,341,890 |
 | Node history | 14,284,009 | 3,889,814 | 270,762 | 27,554 |
-| Parents of index leaves | 1,470,603 | 525,124 | | |
-| Parents of record pages | 3,624,728 | 1,858,180 | | |
-| Document records | 124,832,312 | 124,832,312 | | |
+| Parents of index leaves | 1,429,912 | 1,304,132 | 956,464 | **1,050,341** |
+| Parents of record pages | 3,624,728 | 3,175,256 | 709,146 | 474,893 |
+| Document records | 124,832,312 | 124,832,312 | 7,687,224 | 7,687,224 |
 
-Document records are now half of the store. No part touches them.
+Document records are now half of the store. No part touches them. The parents hold the checksum of every reference (M1),
+about 2.1 MB of SH1 100k and 1.2 MB of the orders: 0.9 % and 2.2 % of all pages.
 
-Bytes of one commit to the store of orders, mean of four:
+Bytes of one commit to a store of 100,000 orders, mean of four:
 
 | Records changed | Main | Joined | Share |
 |---:|---:|---:|---:|
-| 1 | 398,919 | 376,870 | 94.5 % |
-| 200 | 1,630,080 | 940,884 | 57.7 % |
-| 5,000 | 5,682,339 | 2,996,064 | 52.7 % |
+| 1 | 398,804 | 381,137 | 95.6 % |
+| 200 | 1,617,359 | 963,014 | 59.5 % |
+| 5,000 | 5,381,847 | 2,912,409 | 54.1 % |
 
 ### The sum of the parts
 
 Alone, the parts save in the files of SH1 100k: 1 and 2 together 50.3 MB, 3 about 10 MB, 4 85.5 MB, 5 10.4 MB,
-6 83.9 MB, 7 about 2.7 MB. That is about 243 MB; together they save 218.1 MB. The missing 25 MB were promised
-twice: the sections of part 6 and the columns of parts 2 and 4 both remove the slot directories, lengths and
-repeated key bytes of the same leaves. No part stores more in the joined format than alone.
+6 83.9 MB, 7 about 2.7 MB. That is about 243 MB; together they save 218.1 MB. These numbers are against main before #1692;
+against main of today, which holds part 1, it is 209.7 MB. The missing 25 MB were promised twice: the sections of part 6 and
+the columns of parts 2 and 4 both remove the slot directories, lengths and repeated key bytes of the same leaves. No part
+stores more in the joined format than alone.
 
 | Lane | Its part alone | Joined |
 |---|---:|---:|
@@ -138,26 +200,64 @@ repeated key bytes of the same leaves. No part stores more in the joined format 
 
 ## Work of reads
 
-Orders with 100,000 records and 20 commits, main → joined, per call. Instructions come from callgrind (the container
-has no processor counters), without the JIT compiler's threads. Bytes are allocated by the calling thread at the last
-revision. The last column is read calls and bytes of a read with empty caches at the last revision; it contains the
-classes the JVM loads for it, a few calls more or less.
+Orders with 100,000 records and 20 commits, main `1162284379` → joined, per call, counted on 2026-12-29. Instructions come
+from callgrind (the container has no processor counters), without the JIT compiler's threads. Bytes are allocated by the
+calling thread at the last revision. The last column is the read calls and bytes of a read with empty caches at the last
+revision.
 
 | Read | Instructions, first revision | Instructions, last revision | Allocated | Empty cache: calls / bytes |
 |---|---:|---:|---:|---:|
-| Point read of a number | 15,244 → 15,314 (+0.5 %) | 15,319 → 15,513 (+1.3 %) | 4,419 → 4,419 | 15.6 / 21,624 → 15.6 / 11,565 |
-| Point read of a text | 19,093 → 20,179 (+5.7 %) | 19,598 → 20,006 (+2.1 %) | 4,789 → 4,796 | 17.7 / 25,410 → 17.7 / 17,537 |
-| Range of 1,000 records | 3.630 → 3.562 million (−1.9 %) | 3.604 → 3.694 million (+2.5 %) | 405,054 → 405,054 | 20.0 / 47,346 → 19.8 / 16,450 |
-| Scan of a value index | 277.593 → 261.715 million (−5.7 %) | 298.337 → 259.619 million (−13.0 %) | 34,323,560 → 34,323,560 | 964 / 3,649,653 → 964 / 1,866,780 |
-| Range over valid times | 74.285 → 48.148 million (−35.2 %) | 74.235 → 48.885 million (−34.1 %) | 712,886 → 711,284 | 263 / 894,516 → 265 / 268,235 |
-| Grouping over a projection | 15.073 → 15.129 million (+0.4 %) | 16.510 → 16.509 million (0.0 %) | 88,877 → 88,954 | 165 / 472,366 → 155 / 449,571 |
-| All revisions of one record (query) | not counted | 19.70 → 19.85 million (+0.7 %) | 134,734 → 134,527 | 161 / 557,308 → 155 / 425,928 |
-| Commit of 1 record | | 35.12 → 34.71 million (−1.2 %) | 3,913,966 → 3,807,711 | |
-| Commit of 200 records | | 844.2 → 841.5 million (−0.3 %) | 78,594,747 → 75,787,118 | |
+| Point read of a number | 14,597 → 14,824 (+1.6 %) | 14,851 → 15,022 (+1.2 %) | 4,256 → 4,255 | 13 / 23,598 → 13 / 13,701 |
+| Point read of a text | 18,615 → 19,800 (+6.4 %) | 18,966 → 19,493 (+2.8 %) | 4,626 → 4,628 | 14 / 25,795 → 14 / 18,038 |
+| Point read of an absent number | 10,481 → 10,510 (+0.3 %) | 10,761 → 10,641 (−1.1 %) | 3,636 → 3,642 | 41 / 164,008 → 41 / 44,488 |
+| Range of 1,000 records | 3.625 → 3.545 million (−2.2 %) | 3.620 → 3.685 million (+1.8 %) | 404,910 → 404,910 | 17 / 48,266 → 17 / 18,767 |
+| Scan of a value index | 277.5 → 260.0 million (−6.3 %) | 298.4 → 260.4 million (−12.7 %) | 34,323,416 → 34,323,416 | 989 / 3,678,234 → 987 / 1,895,138 |
+| Path index, name index | 62.2 → 60.0 million each (−3.5 %) | 69.9 → 69.9 million each (0.0 %) | 12,072,672 → 12,072,672 | 23 / 176,818 → 21 / 176,803 |
+| Range over valid times | 69.6 → 48.0 million (−31.0 %) | 69.6 → 49.3 million (−29.2 %) | 711,704 → 711,584 | 320 / 929,615 → 278 / 260,063 |
+| Grouping over a projection | 15.09 → 15.17 million (+0.5 %) | 16.49 → 16.41 million (−0.4 %) | 92,724 → 92,529 | 9 / 7,178 → 9 / 7,178 |
+| Range sum over a projection | 2.362 → 2.059 million (−12.8 %) | 2.353 → 2.072 million (−11.9 %) | 99,360 → 99,168 | as above |
 
-Alone, part 6 made a commit 1.3 to 1.6 % more expensive. In the joined format that is gone, probably because part 1
-leaves part 6 fewer leaves to encode; the shares were not counted apart. One process per figure: a point read has compiled forms
-that differ by some percent, in both arms.
+One process per figure: a point read has compiled forms that differ by some percent, in both arms.
+
+| Commit to the same store | Instructions | Allocated |
+|---|---:|---:|
+| 1 record | 34.93 → 35.94 million (+2.9 %) | 4,067,557 → 3,509,292 (−13.7 %) |
+| 1 record, after 700 commits in the process | 31.43 → 33.11 million (+5.3 %) | 4,113,721 → 3,560,149 (−13.5 %) |
+| 200 records | 770.1 → 753.8 million (−2.1 %) | 76,858,821 → 65,942,378 (−14.2 %) |
+| 5,000 records | 8,545 → 8,589 million (+0.5 %) | 2,036,052,941 → 1,971,595,870 (−3.2 %) |
+
+The checksum of every reference (M1) is what a small commit costs more: it reads about 300 older pages with 1.86 MB, and
+hashing them takes two million instructions. Less these, the commit of one record is cheaper than on main
+([numbers](FORMAT_FREEZE_AUDIT.md#0-state-of-the-repairs)). In the first count of the joined branch a commit of 200 records
+took 9.0 % more. Three causes are removed: the hash of the library, which called a method for each 8 bytes; a search of the
+whole leaf for each entry that a commit carries forward; and a key array and a search for each entry when a leaf is rebuilt
+from its fragments.
+
+### Allocated bytes per operation
+
+Bytes that the calling thread allocates for one operation, counted on 2026-12-29 by the kits of the parts, and the test
+that holds each. Leaves are those of the kit `hot-leaf`, `NUMBERS`; histories are `ALTERNATING` of the kit `node-history`;
+the change log has blocks of 1,024 records.
+
+| Operation | Main | Joined | Held by |
+|---|---:|---:|---|
+| Lookup of a key in a loaded index leaf, there or absent; first of the next changes | 0 | 0 | `HOTLeafLookupAllocationTest`, `HOTLeafCodecAllocationTest` |
+| Loading an index leaf from its bytes: numbers, random texts | 2,320, 2,320 | 1,400, 1,560 | `HOTLeafCodecAllocationTest` |
+| Writing an index leaf, all entries or one changed | 0 | 0 | `HOTLeafCodecAllocationTest` |
+| Rebuilding an index leaf from three fragments | 21,648 | 6,624 | `HOTCarryForwardAllocationBudgetTest`: nothing for each entry |
+| Finding the entries that a commit carries forward | one array for each entry | one array for a leaf | `HOTCarryForwardAllocationBudgetTest` |
+| Point read of a value index, last revision | 4,256 | 4,255 | the lane `topTierAllocationBudgetTest` |
+| Decoding a parent page of 1,024 references with two older fragments each | 217,560 | 217,560 | `ReferenceBlockWriteAllocationBudgetTest`: 40 bytes for each entry |
+| Writing the references of a parent page | 0 | 0 | `ReferenceBlockWriteAllocationBudgetTest` |
+| Lookup of a node history | 176 | 136 | `NodeHistoryLookupAllocationBudgetTest`, `NodeHistoryReadAllocationBudgetTest`: the record and its array |
+| Loading and writing a page of node histories | 913, 1,182 | 729, 966 | the kit `node-history` counts it |
+| Lookup of the flags of a record, there or absent, in the change log | 232, 32 | 32, 0 | `ChangeLogLookupAllocationBudgetTest` |
+| Writing and reading a slab of 200 records | 46,672, 87,480 | 15,064, 66,808 | the kit `change-log` counts it |
+| Sum over a segment of 1,024 numbers of a projection | 72 | 24 | `ProjectionIntegerFormsAllocationTest`: 0 for a lane and a column |
+| Aggregate at one point of SH1: extrema, sums, last revision | 5,345, 9,466 | 1,208, 3,145 | `TemporalAggregatePointWorkBudgetTest` |
+| Reading the settings of a resource | 16,411 | 11,272 | `ResourceSettingsReadAllocationBudgetTest` |
+
+Whole commits are in the table above; `HOTCommitAllocationBudgetTest` holds their fixed parts.
 
 ## What costs more than on main
 
@@ -171,23 +271,43 @@ operations:
 
 | Operation | Main | Joined | Remark |
 |---|---:|---:|---|
-| Point read of a text, first revision, instructions | 19,093 | 20,179 | Part 6: keys lie in packed sections. With part 6 alone +4.5 % |
-| The same, last revision | 19,598 | 20,006 | as above |
-| Range of 1,000 records, last revision, instructions | 3.604 million | 3.694 million | Part 6. The first revision needs 1.9 % fewer |
-| Point read of a number, last revision, instructions | 15,319 | 15,513 | Part 6 |
-| Extrema of all groups, empty cache, last revision, bytes read | 13,866,275 | 14,892,242 | Part 4: fuller leaves. 18 % fewer read calls, 61 % fewer bytes allocated |
-| Publication of one record, 1,500 rows, commits 201 to 400, bytes | 16,653 | 22,713 | [below](#small-aggregate-trees) |
-| The same in the change-log kit's store of 2,000 records, bytes | 4,784 | 16,953 | [below](#small-aggregate-trees) |
-| Read of the history of a node with common irregular changes, instructions | 4,373 | 7,340 to 7,521 | [below](#nodes-that-change-together) |
+| Point read of a text, first revision, instructions | 18,615 | 19,800 (+6.4 %) | Part 6: keys lie in packed sections |
+| The same, last revision | 18,966 | 19,493 (+2.8 %) | as above |
+| Point read of a number, first and last revision, instructions | 14,597, 14,851 | 14,824, 15,022 (+1.6 %, +1.2 %) | Part 6 |
+| Range of 1,000 records, last revision, instructions | 3.620 million | 3.685 million (+1.8 %) | Part 6. The first revision needs 2.2 % fewer |
+| Grouping over a projection, first revision, instructions | 15.09 million | 15.17 million (+0.5 %) | The last revision needs 0.4 % fewer |
+| Commit of one record, instructions; the same after 700 commits | 34.93, 31.43 million | 35.94, 33.11 million (+2.9 %, +5.3 %) | M1: about two million for the hash of 300 older pages. [Table](#work-of-reads) |
+| Commit of 5,000 records, instructions | 8,545 million | 8,589 million (+0.5 %) | Part 6 writes the sections of about 1,000 leaves; M1 hashes the pages it reads |
+| Extrema of all groups, empty cache, last revision, bytes read | 13,437,719 | 15,065,260 (+12.1 %) | Part 4: fuller leaves. 18 % fewer read calls, 62 % fewer bytes allocated |
+| Parents of index leaves, all of the orders, bytes | 956,464 | 1,050,341 (+9.8 %) | M1: 8 bytes for each reference. Without it they take less than on main |
+| Publication of one record, 1,500 rows, commits 201 to 400, bytes | 15,402 | 23,053 | [below](#small-aggregate-trees). The commit before it stores 97,017 → 74,975 with its publication |
+| The same in the change-log kit's store of 2,000 records, bytes stored | 1,877 | 16,945 | [below](#small-aggregate-trees) |
+| The same, bytes read | 29,468 | 62,519 | The leaf that is stored again is read whole |
 | Leaves of the path and name index, commit of one record, bytes | 148,916 | 148,940 | 3 bytes for each leaf |
-| Pages written by a commit of 5,000 records to 10,000 orders | 669 | 674 | 11 more valid-time leaves, in fewer bytes |
+
+The operations of the change log alone, instructions counted again against the new main with its own kit: the flags of a
+record looked up and found +3.7 % (5,034 → 5,219), not found +13.1 % (2,046 → 2,315), changed +7.7 % (16,319 → 17,574), inserted
+and removed +40 % (27,786 → 39,027), and one row changed that lies outside part 0 of its block 16,454 → 80,949. No block of the
+four stores has such rows. Reading a slab of 200 records needs 61 to 74 % fewer, writing one with an outlier 68 % fewer.
+
+Nothing on this list allocates more than on main. Two rare operations of the change log do, counted again with the same
+result: a slab of 200 inserts with one value far from all others (24,000 → 41,936 bytes) and the insert and removal of a flag row
+outside part 0 (6,863 → 8,822 bytes); the [list of the part](CHANGE_LOG_ENCODING.md#what-remains) has both. Three other things
+did, and are repaired:
+
+| Operation | Main | Before | Now | Cause |
+|---|---:|---:|---:|---|
+| Reading the settings of a resource, bytes allocated | 16,411 | 23,936 | 11,272 | The file was parsed twice, once to look for another format version |
+| Point read behind an empty cache (node-history kit, `ALTERNATING`), bytes allocated | 147,102 | 164,726 | 128,686 | the same |
+| Decoding a parent page of 1,024 references with two older fragments each, bytes allocated | 217,560 | 250,328 | 217,560 | The checksum in each entry (M1); the entries now share the identifiers of their resource |
 
 ### Small aggregate trees
 
 A leaf of an index is stored again as a whole when its last whole image leaves the versioning window. In a small
 aggregate tree the leaf that every publication touches also holds data that did not change. Narrow parts let such a
 leaf hold more of it, so alone part 4 stored 13,050 → 22,212 bytes per publication at 1,500 rows and
-373 → 444 kB for 24 commits at 20,000 rows.
+373 → 444 kB for 24 commits at 20,000 rows. The numbers of this section are counted against main before #1692. Since then
+main stores less for a small publication, so the difference is larger: 1,877 → 16,945 bytes in the change-log kit's store.
 
 Parts 1 and 6 settle the second case: those 24 commits now store 46 kB. They do not fully settle the first. Mean
 bytes per publication of one record, by hundreds of commits:
@@ -246,6 +366,8 @@ and whose prices change in the same, irregular commits has the shape too. No mea
 A list can therefore join a common list of its page now and say only what differs
 ([FMT-244](../spec/FMT-disk-format.md#fmt-244--joined-lists-of-a-node-history-page)):
 
+Counted before M1, against main before #1692:
+
 | Bytes | Main | Joined format without it | With it |
 |---|---:|---:|---:|
 | `SHARED`, commit of one change | 5,214 | 7,091 | 3,066 |
@@ -256,13 +378,17 @@ A list can therefore join a common list of its page now and say only what differ
 | the same, all pages | 11,814,732 | 15,988,098 | 8,406,631 |
 | SH1 25k, all pages | 120,211,887 | 61,226,058 | 61,226,058 |
 
-It adds no byte to a store without such nodes. A lookup of a long list there takes 1,563 → 1,629 instructions. The
-writer looks at five lists of a page that has four or more long ones, 4 to 5 % of the instructions that write that
+It adds no byte to a store without such nodes. A lookup of a long list there takes 1,563
+instructions without it and 1,567 to 1,631 with it, against 1,737 to 1,770 on main. The writer looks at five lists of a page that has four or more long ones, 4 to 5 % of the instructions that write that
 page; in whole commits the difference is smaller than that between two counts of the same code. Where nodes do change together,
-a commit of 200 changes takes 5.46 ms of processor time as on main, against 5.04 without the form, and **a lookup of
-such a node takes more**: 7,340 to 7,521 instructions against 4,373 on main and 5,671 without the form, about 0.2 µs.
+a commit of 200 changes takes the processor time of main.
 
-**The maintainer decides** before the freeze whether it stays. Without it the numbers of the middle column hold.
+A lookup of such a node took 7,340 to 7,521 instructions at first, against 4,373 on main. It is
+[repaired](NODE_HISTORY_LAYOUT_STUDY.md#the-lookup-was-repaired) without a change of the stored bytes: a loaded page
+keeps its common lists decoded, within its size in the cache. Now it takes 2,106 to 2,245 instructions, against 4,463 to 4,509 on main in
+the same count.
+
+**Accepted** by the maintainer on 2026-12-26, if a lookup is no slower than on main. Without it the numbers of the middle column hold.
 What it brings and costs is in [the study](NODE_HISTORY_LAYOUT_STUDY.md#joined-lists).
 
 ## Counting and timing it
@@ -283,16 +409,68 @@ they stay, and does not run unless it is named:
 bundles/sirix-benchmarks/scripts/format-integration-timing.sh <directory> checksums
 ```
 
+## Proof that nothing is lost
+
+`io.sirix.durability` writes random histories and compares them with a model that lives outside the store. A step inserts,
+updates (values up to 70,000 characters), deletes, moves, commits nothing, rolls back, reverts or truncates. After every commit
+the store is opened with empty caches and *every* revision is read back whole: by the cursor, by key, and through each declared
+index (name, path, three value indexes, valid time, projection, change log, aggregates, vectors), with the node histories and
+the path summary. The first difference stops the run and prints its seed. `StoredHistoryPowerLossTest` cuts the power at every
+write and sync of a commit, with the write in flight lost, applied and torn, for the resource and its derived resource; after
+recovery it checks every revision, does one more step and checks again.
+
+| Run | Seeds | Histories | Revisions checked last | Time |
+|---|---|---:|---:|---:|
+| JSON, default suite | 1 | 16 | 10 each | 17 s |
+| JSON, long | 100 to 102, 200 to 202, 300 to 302 | 144 | up to 13 each | 105 s, 3 processes |
+| JSON, 500 records | 1000 | 16 | 6 each | 79 s |
+| XML, default suite | 1 | 16 | 10 each | 10 s |
+| XML, long | 100 to 103, 200 to 203, 300 to 303 | 192 | about 10 each | 68 s, 3 processes |
+| Power loss, default suite | 1 | 4 | 136 stores after a crash | 18 s |
+| Power loss, long | 11, 21, 31 | 12 | 2,006 stores after a crash | 120 s, 3 processes |
+
+Every run covers the four versioning types; the first five also cover the restore windows 1, 2, 3 and 8. All pass.
+
+After the last change of what a commit writes (the ordered search of the entries that are carried forward), all of it ran again
+on 2026-12-29 and passed: the default suites, JSON seeds 100, 200, 300 and 1000, seed 2000 with 300 records and 15 revisions,
+XML seeds 1798525748, 1798525892 and 1798526030, power loss seeds 11, 21 and 31. That is 400 histories with every revision read
+back after every commit, 16 more with 2,434 stores after a crash, 25 minutes beside other work.
+
+The way a leaf is rebuilt from its fragments changed after that, so a third run followed on the same day, with the same JSON and
+power loss seeds and the XML seeds 1798533145, 1798533250 and 1798533359: 368 histories and 12 with 2,299 stores after a crash,
+17 minutes, all pass.
+
+A fourth run followed the merge of main's #1727, with new seeds: JSON 4000 (300 records, 15 revisions), 5000 (500 records), 600,
+700 and 800, XML 1798537439, 1798537552 and 1798537684, power loss 41, 51 and 61. Again 368 histories, and 12 with 2,368 stores
+after a crash, 17 minutes, all pass.
+
+A fifth run followed the last change of the code that puts node histories into a page under modification, with new seeds again:
+JSON 6000 (300 records, 15 revisions), 7000 (500 records), 900, 910 and 920, XML 1798547073, 1798547176 and 1798547285, power
+loss 71, 81 and 91. 368 histories, and 12 with 2,372 stores after a crash, 13 minutes, all pass.
+
+`ExactOrRefusedTest` adds 51 values that only look like a time or are odd doubles: each is stored exactly or not in the narrow
+form. `FormatDamageFuzz` damaged 1,700 places (seeds 11, 99, and 77 on a store with `FULL`): 1,053 were refused or declined, 647
+changed no answer, none gave a wrong one. The commands are in [VERIFICATION.md](VERIFICATION.md).
+
+## Found on main as well
+
+The random histories of `io.sirix.durability` found four faults that main `1162284379` has in the same way. No part of this
+branch touches their code, and none is repaired here: each repair is a change of its own, and the first two need a decision.
+Tried again after the merge of #1727, which repairs other lost writes: all four are still there.
+
+| Fault | Smallest example | What happens | Cause |
+|---|---|---|---|
+| **Half a surrogate pair is stored as `?`** (JSON) | `setStringValue("\uD800")`, commit, read | The commit succeeds and the text reads back as `?`. The same holds for inserted strings, for record names and for names in loaded JSON, so two different names can become one. XML refuses such a text. | The text is encoded with `getBytes(UTF_8)`, which replaces what it cannot encode. |
+| **Two siblings get the same Dewey ID** (JSON and XML, `useDeweyIDs(true)`) | An array with one number; insert at positions 0, 0, 1, 2; remove the item at 1; insert at 1 | The commit succeeds. Items 0 and 1 both have the ID `1.17.5`, so an order by Dewey ID is wrong. A later insert between them fails. | `SirixDeweyID.newBetween("1.17.5", "1.17.8.17")` returns `1.17.5`: the middle of 5 and 8 is 6, and making it odd subtracts 1. It has to add 1 when the left number is odd and the right one is 3 higher. |
+| **A compressed XML text of about 1,550 bytes or more cannot be read** (`useTextCompression(true)`, off by default) | Insert a text of 1,600 random letters, commit, read with empty caches | The commit succeeds. Every read fails with `incorrect header check`; the plain text is still in the file. The same holds for comments and processing instructions. | `NodeKind.serialize` writes the mark "compressed" and then calls `getRawValue()`, which returns the plain bytes. |
+| **An XML move fails after a commit** (`useDeweyIDs(true)`) | Two elements, the second with an attribute or a text; commit; move the second to the front with the same writer | `NullPointerException`; nothing is stored. A new writer can do it. | `XmlDeweyIDManager` keeps the storage writer of the first transaction. |
+
+The histories therefore draw no half surrogate pairs, and the XML ones use neither Dewey IDs nor text compression.
+
 ## Left for a pull request
 
-* Main has these repairs in pull requests of their own, and their version replaces the one here when they are merged:
-  1682 (it replaces `606ade684`), 1704 (it replaces the vector half of `3d66dd2cc`) and 1673 (part 5 needs its last
-  state). Pull request 1692 has later commits of part 1 than this branch.
-* The mutation report of the joined lists has 156 survivors among 1,868 mutants of the five classes they touch. The 50
-  in `NodeHistoryJoiner` are nearly all limits that decide how much the writer tries. Survivors in two other places
-  showed behaviour without a test, which has one now. None has a disposition yet, and the dispositions of part 5 for
-  `NodeHistoryEncoder` need new positions, which only the report of the pull request can confirm
-  ([CONV-202](../spec/CONV-conventions.md#conv-202--pr-mutation-verdict-with-dispositions)).
+* Main has one more repair in a pull request of its own, 1673 (history after a revert). Part 5 needs its last state, and
+  its version replaces the one here when it is merged.
 * `jn:load` tests of the query module fail when `io.sirix.query.function.jn.diff.DiffTest` runs before them in the
   same process, on main too.
 * The fail-before evidence of parts 1 and 5 (4 entries in `.github/evidence/hot-unchanged-pages.json`, 7 in
@@ -321,13 +499,7 @@ bundles/sirix-benchmarks/scripts/format-integration-timing.sh <directory> checks
 
   A pull request of the whole branch needs a decision about the two manifests; parts that go to main one by one can
   prove their entries with the script.
-* Pull request 1704 has got a second repair that this branch lacks: vector indexes whose numbers have gaps lose their
-  highest key at a commit, and the next vector replaces the description of the index. It comes with the merge of main
-  after 1704. The copy constructor of `VectorPage` conflicts there: only this branch copies a third form of the page.
-* Part 1 will get later commits. They replace the refusal of TXN-313, see [above](#decisions-where-the-parts-met).
 * The traceability tool reports the unknown status `implemented` of FMT-307 and FMT-308. That is on main too.
-* One new line has no test: the copy of a vector page in its largest form (`VectorPage`), which a resource reaches with
-  more than 1,023 vector indexes.
 * Two test classes fail in a worker with 512 MB, the default of Gradle, on a machine that grants a JVM no more:
   `GroupTableSpillPassPlanTest`, which stops the whole worker (on main too), and `ProjectionBulkVsPerEntryBench`,
   which then finds nothing to measure. Both pass with 2 GB.

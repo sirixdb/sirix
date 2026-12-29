@@ -671,9 +671,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
 
   /** The record of an overflow page; the joined form of a history is one of memory only (FMT-244). */
   private static MemorySegment requireStoredForm(final MemorySegment record, final long nodeKey) {
-    if (record.byteSize() > 1 && record.get(ValueLayout.JAVA_BYTE, 0) == NodeKind.REVISION_REFERENCES_NODE.getId()
-        && record.get(ValueLayout.JAVA_BYTE, 1) == RevisionReferencesNode.JOINED_FORM) {
-      throw new IllegalStateException("The overflow page of node " + nodeKey + " holds a joined history");
+    if (record.get(ValueLayout.JAVA_BYTE, 0) == NodeKind.REVISION_REFERENCES_NODE.getId() && (record.byteSize() == 1
+        || record.get(ValueLayout.JAVA_BYTE, 1) == RevisionReferencesNode.JOINED_FORM)) {
+      throw new IllegalStateException("The overflow page of node " + nodeKey + " holds a history in no stored form");
     }
     return record;
   }
@@ -706,11 +706,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       } else {
         if (KeyValueLeafPage.DEBUG_MEMORY_LEAKS && page instanceof KeyValueLeafPage kvl) {
           LOGGER.error(
-              "getValue miss: nodeKey={} offset={} on page {} (type={}, pageRev={}, trxRev={}, closed={}, orphaned={}, guards={}, slotPopulated={}, slottedPageNull={})",
+              "getValue miss: nodeKey={} offset={} on page {} (type={}, pageRev={}, trxRev={}, closed={}, orphaned={}, guards={}, slotPopulated={}, slottedPage={})",
               nodeKey, offset, kvl.getPageKey(), kvl.getIndexType(), kvl.getRevision(), revisionNumber, kvl.isClosed(),
-              kvl.isOrphaned(), kvl.getGuardCount(),
-              kvl.getSlottedPage() != null && PageLayout.isSlotPopulated(kvl.getSlottedPage(), offset),
-              kvl.getSlottedPage() == null);
+              kvl.isOrphaned(), kvl.getGuardCount(), kvl.hasSlottedPageSlot(nodeKey), kvl.getSlottedPage());
         }
         return null;
       }
@@ -2634,11 +2632,12 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     // Newest first, and the chain read WHOLE — exactly what getPageFragments hands to
     // combineRecordPages. Capping it here would be a silent undercount: a slot living only in a
     // fragment past the cap would vanish from the merge, where the record path would still find
-    // it. The bound below is a corruption guard, not a policy.
-    if (1 + fragmentKeys.size() > MAX_FRAGMENT_CHAIN) {
+    // it. The bounds below are corruption guards, not a policy: a chain longer than the restore
+    // window goes to the record path, which refuses it (VER-307).
+    final int count = 1 + fragmentKeys.size();
+    if (count > MAX_FRAGMENT_CHAIN || count > resourceConfig.maxNumberOfRevisionsToRestore) {
       return null;
     }
-    final int count = 1 + fragmentKeys.size();
     final RegionsOnlyPage[] fragments = new RegionsOnlyPage[count];
     // Every fragment offset is known here; hint them together so their (partial) reads below find
     // the bytes in the page cache instead of each waiting its own device round trip.
@@ -3451,12 +3450,10 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     }
 
     // Other versioning types: load fragments from RecordPageFragmentCache
-    final int revsToRestore = config.maxNumberOfRevisionsToRestore;
-    final int[] revisionsToRead = config.versioningType.getRevisionRoots(rootPage.getRevision(), revsToRestore);
-    final List<KeyValuePage<DataRecord>> pages = new ArrayList<>(revisionsToRead.length);
-
     // Save original fragment keys before any mutations
     final var originalPageFragments = new ArrayList<>(pageReference.getPageFragments());
+    // Sized by the chain, never by the window: a window may be far larger than any chain (VER-307).
+    final List<KeyValuePage<DataRecord>> pages = new ArrayList<>(1 + originalPageFragments.size());
     final long originalStorageKey = pageReference.getKey();
     final var pageReferenceWithKey =
         new PageReference().setKey(originalStorageKey).setDatabaseId(databaseId).setResourceId(resourceId);

@@ -16,6 +16,7 @@ well they catch the characteristic failure mode of AI-generated (and, frankly, h
 | Fixed-corpus sweeps | Adversarial shapes (control chars, astral pairs, 2^128 numbers, …) round-trip and serialize valid metadata | `JsonCorrectnessSweepTest`, `JsonUnicodeTest`, `JsonNumberEdgeCaseTest` |
 | Concurrency invariant harnesses | Eviction watermark safety, slot-allocation exclusivity, guard/close protocol, cache weight accounting and page-to-key cache ownership under contention | `RevisionEpochTrackerWatermarkSafetyTest`, `ShardedPageCacheInvariantStressTest` |
 | Damaged stores | What each read answers after one bit of one place of a store is flipped, by region of the file: refused, declined, a wrong answer, an endless loop, a large allocation. A tool that reports and asserts nothing; results in the [format freeze audit](FORMAT_FREEZE_AUDIT.md) | `sirix-core/src/test/java/io/sirix/fuzz/FormatDamageFuzz.java` |
+| Nothing is lost | Every revision of a random JSON or XML history equals a model outside the store after every commit, by the cursor and by each declared index, for four versioning types and restore windows 1, 2, 3 and 8; and again after a power loss at every write and sync | `StoredHistoryDifferentialTest`, `StoredXmlHistoryTest`, `ExactOrRefusedTest`, `StoredHistoryPowerLossTest` in the default lane. Longer: `./gradlew :sirix-core:test --tests 'io.sirix.durability.*' -Dsirix.history.seed=100 -Dsirix.history.count=3 -Dsirix.history.steps=12`, `-Dsirix.history.records=500`, and `--tests '*StoredHistoryPowerLossTest' -Dsirix.history.crashes=100000 -Dsirix.history.seed=11`. A failure names its seed. [Results](FORMAT_INTEGRATION.md#proof-that-nothing-is-lost) |
 | Crash recovery | Acknowledged revisions survive, visible revisions are complete, and derived indexes recover | `PowerLossSimulationTest`, `CrashRecoveryInjectionTest`, `DerivedIndexCrashRecoveryTest` in [durability.yml](../.github/workflows/durability.yml) |
 | Bitemporal soak | Long-running bitemporal workloads stay within the heap growth bound | `BitemporalSoakStressTest` in [stress.yml](../.github/workflows/stress.yml) |
 | Work-budget tests | A load or query does **no materially more work** than it should (leaves read, route taken, pages left pinned), where its answer would be identical either way | `sirix-query/src/test/java/io/sirix/query/budget/`, `sirix-core/.../index/projection/*WorkBudgetTest.java`; rules in `sirix-core/src/test/java/io/sirix/budget/README.md` |
@@ -48,6 +49,65 @@ The [report checker](../.github/scripts/durability.py) defines the required harn
 minimum case counts. These tests remain opt-in in the normal test task and exercise specific
 recovery scenarios. The remaining coverage gaps are listed
 under [TXN-302 and TXN-303](../spec/TXN-transactions-durability.md#txn-302--revision-record-commit-point-and-acknowledgement).
+
+### Release artifacts checklist
+
+[release.yml](../.github/workflows/release.yml) builds every artifact, stages it where the public is
+not pointed at it, runs [`tests/release/smoke.sh`](../tests/release/smoke.sh) against what it
+downloads from there, and only then publishes
+([OPS-101 to OPS-106](../spec/OPS-operations.md)).
+
+- [ ] The build depends on no snapshot. Consumers resolve the jars from Maven Central alone, so
+      [`release-dependencies.gradle`](../gradle/release-dependencies.gradle) refuses to publish a
+      release with a snapshot dependency, and the jar smoke test would block it too.
+- [ ] Rehearse on the release commit: **Actions > Release > Run workflow**, `tag_name`
+      `sirix-<version>` as in `gradle.properties`, and `rehearse`:
+  - [ ] `pass`: the run is green, and **Publish what was tested** ran and published nothing.
+  - [ ] one of `break-cli`, `break-rest`, `break-image`, `break-jars`: that **Smoke test** is red
+        and the other three are green, **Publish what was tested** is skipped, and
+        **Rehearsal verdict** is green. The run as a whole is red; that is the proof.
+        Rehearse all four after a change to the workflow or to the smoke test.
+- [ ] Release: push the tag, or run the workflow with `rehearse` = `no`.
+
+A rehearsal publishes nothing and reads no publishing credential. `rehearse` defaults to `no`, so
+check the field before you start one.
+
+When a real release is blocked, the Maven Central deployment is dropped. The draft GitHub release
+and the untagged image stay for inspection and are not public; delete the draft, or let the next
+run for the same tag replace its files. When **Publish what was tested** itself fails half-way, use
+**Re-run failed jobs** on the same run: it completes the promotion of the same artifacts. Do not
+start a new run, because Maven Central has the version already and cannot be undone.
+
+The smoke test takes any artifact, local or published:
+
+```bash
+tests/release/smoke.sh sirix-cli-1.0.0-linux-x64.tar.gz
+tests/release/smoke.sh bundles/sirix-rest-api/build/libs/sirix-rest-api-*-fat.jar
+tests/release/smoke.sh image:sirixdb/sirix:1.0.0
+tests/release/smoke.sh maven:1.0.0
+```
+
+For jars that are not on Maven Central yet, publish them into a directory
+(`./gradlew publishToMavenLocal -Dmaven.repo.local=/tmp/jars`) and set
+`SMOKE_REPOSITORY=file:///tmp/jars`; while the build depends on a snapshot, also set
+`SMOKE_EXTRA_REPOSITORY=https://central.sonatype.com/repository/maven-snapshots/`.
+
+The scripts have their own tests, with stand-in artifacts that each misbehave in one way, and the
+workflow's own steps are run against stand-in tools that record what they are asked to do.
+`maven_central.py` is mutation-tested with mutmut, and each check of `smoke.sh`,
+`package-native.sh`, `train-profile.sh` and `break-artifact.sh` is neutralised in turn, under the
+rules of
+[CONV-201](../spec/CONV-conventions.md#conv-201--mutation-disposition-record);
+the per-mutant record is
+[`MUTATION_DISPOSITIONS_RELEASE.md`](../.github/scripts/tests/MUTATION_DISPOSITIONS_RELEASE.md). Locally:
+
+```bash
+python3 -B -m unittest discover -s .github/scripts/tests -p 'test_release_*.py'
+python3 -B -m unittest discover -s .github/scripts/tests -p 'test_maven_central.py'
+shellcheck -x tests/release/*.sh && actionlint .github/workflows/release.yml
+# Needs a JDK and Gradle; the `Build` job of gradle.yml runs it on every change.
+python3 -B .github/scripts/tests/release_build_contract.py
+```
 
 ### Diff-annotated resource read
 
@@ -233,8 +293,9 @@ import location, and requires it alongside the engine reports before analysis.
 
 The independent `Python mutation tooling` job discovers all `test_*.py` suites under
 `.github/scripts/tests/` and `spec/tools/tests/`, covering mutation tooling, changelog/lesson
-fragments and specification traceability, with branch coverage (85% minimum) and uploads
-`coverage-python`. Sonar requires this lane, downloads its XML to
+fragments, specification traceability and the release tooling of the
+[artifacts checklist](#release-artifacts-checklist) above, with branch coverage (85% minimum) and
+uploads `coverage-python`. Sonar requires this lane, downloads its XML to
 `build/reports/python/python-coverage.xml`, verifies the report exists, and imports it
 through `sonar.python.coverage.reportPaths`. The root Python test directories
 `.github/scripts/tests`, `tests/release` and `spec/tools/tests` are explicitly classified with
@@ -282,7 +343,7 @@ a short reason explaining the performance cost; do not weaken allocation or work
 ## PR mutation testing
 
 `PIT changed-source mutation testing` in [gradle.yml](../.github/workflows/gradle.yml) runs
-independently of the test lanes after `Build` and the short `Python mutation tooling` job,
+independently of the test lanes after `Build` and the `Python mutation tooling` job,
 and reuses that run's compiled output. It adds no dependency to the test, Sonar or deploy lanes.
 It analyses every module except `sirix-rest-api` (`run --skip sirix-rest-api`). REST has a job of
 its own, `PIT changed-source mutation testing (REST with Keycloak)` (`run --only sirix-rest-api`):
@@ -941,9 +1002,12 @@ The normal core task also runs the allocation suites selected by
 [`dictionaryReadViewAllocationTest`](../bundles/sirix-core/build.gradle) in a separate JVM so
 inline Mockito mocks in other suites cannot affect their allocation measurements. Run that fork
 alone with `./gradlew :sirix-core:dictionaryReadViewAllocationTest`. It carries the bounded
-allocation budgets: the dictionary read view, HOT sibling reads, the name-index recheck and the page
-envelope, with blocking compilation (`-Xbatch`) so warmup completes before their bounds are measured
-on slower ARM runners.
+allocation budgets: the dictionary read view, the HOT bound seek, the name-index
+recheck and the page envelope, with blocking compilation (`-Xbatch`) so warmup completes before
+their bounds are measured on slower ARM runners.
+
+The paired HOT sibling-read and unchanged-put budgets run in `zeroAllocationBudgetTest` instead:
+their exact arm equality must exclude one-off top-tier compile-request allocations as well as mocks.
 
 The exact-zero allocation budgets of [CONV-306](../spec/CONV-conventions.md#conv-306--exact-zero-allocation-budgets)
 run in two further forks, both also started by the normal core task:
@@ -968,8 +1032,25 @@ options before disabling JVMCI; verify this fork on the CI Temurin JDK as well a
 the workstation JDK, since invalid ordering prevents any test from running.
 It holds leaf writing, loading and selection to
 the bytes the former slot form allocated, and checks both cached lookup overloads against unsigned key ordering
-and zero allocation for byte, short and int partial keys. The normal-width clean fork
-also runs those lookup cases, so narrower-vector coverage does not replace wider-vector coverage.
+and zero allocation for byte, short and int partial keys. It holds the routing through an indirect
+page to the same zero (`HOTNodeLookupAllocationTest`) and runs the commit budgets of
+`HOTCommitAllocationBudgetTest`, whose folded graph is 64 bytes smaller at this width because the
+page owns no gather shuffle; its arguments therefore pin the object layout as both forks above do.
+The normal-width clean fork also runs those lookup cases, so narrower-vector coverage does not
+replace wider-vector coverage.
+
+A processor without 256-bit vectors runs another form of the HOT kernels
+([CONV-310](../spec/CONV-conventions.md#conv-310--kernels-with-a-pinned-vector-width)).
+`:sirix-core:hotNarrowVectorEquivalenceTest`, also started by the normal core task, runs the suites
+that define the kernels' answers with 16-byte vectors; `test` runs them at the machine's width.
+`python3 .github/scripts/pinned_vectors.py` checks the sources: a file that pins a vector species uses
+the shared decision, and no guard compares the size of a pinned species with a constant. Its unit
+tests run it over the repository in the Python tooling job, and
+[`MUTATION_DISPOSITIONS_PINNED_VECTORS.md`](../.github/scripts/tests/MUTATION_DISPOSITIONS_PINNED_VECTORS.md)
+records its surviving mutants.
+`HotPartialKeyKernelBenchmark` holds the forms of these kernels side by side, and the workflow
+`hot-kernel-bench.yml`, started by hand, prints their ratios to the plain loop on hosted AArch64 and
+x86-64 machines.
 
 The normal core task also runs `StorageEpochStoreIdentityTest`,
 `StorageEpochDifferentialTest` and `StorageEpochFsstInlineDecisionTest` in a separate JVM

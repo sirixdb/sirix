@@ -25,7 +25,7 @@ examples had to be written again, and can be taken out alone. "Work" compares th
 | M2 | done | FMT-502 | 0 to −3 per path and name | the same number of fields; a varint instead of four bytes | the count stops with an error at 2^63−1 |
 | M3 | done | CONF-113 | settings file 775 → 774 bytes with the checksum of S2 | none in a read or commit | |
 | M4 | settled by the merge | none needed | 0 | none | checked: `ChangeLogSlab.FORMAT` is 5 and `TemporalAggregateIndexes.FORMAT` is 6 |
-| S1 | done, although it was not on the list of repairs: without it a page refused because of M1 would again be answered as "no record" | FMT-248 | 0 | none on a page that can be read | |
+| S1 | done, although it was not on the list of repairs: without it a page refused because of M1 would again be answered as "no record". The maintainer accepted the error on 2026-12-26 | FMT-248 | 0 | none on a page that can be read | |
 | S2 | done | CONF-114 | 30 per file | one hash when a file is opened or written | the sidecar files of update operations and the publish record; a settings file changed by hand is refused |
 | S3 | done | CONF-115 | 12 per catalogue | none in a read or commit | |
 | S4 | done | FMT-245 | 0 | two int comparisons per page read from the file | the page key of HOT pages and older fragments (pull request 1672 adds that requirement) |
@@ -70,11 +70,34 @@ with empty caches and opens the database, because only a page that comes from th
 
 The point read cannot cost less with a hash more, so differences below about 1 % are not resolved by this
 count. An estimate from the cost per byte: one HOT leaf and up to three older
-fragments of about 3,000 bytes per page of the document are about 25,000 instructions, 0.1 to 0.2 %. A read of cached pages and a commit do no more hashing: the writer had the hash already.
+fragments of about 3,000 bytes per page of the document are about 25,000 instructions, 0.1 to 0.2 %. A read of cached pages does no more hashing.
 
-Decoding a parent page allocates 16 bytes more for each older fragment it names, because the entry holds the
-hash: 217,560 → 250,328 bytes for a full page with two fragments per reference, and nothing more without
-fragments. The kit `parent-page` of the driver names this as a regression.
+**A commit does.** It reads older fragments of index leaves from the file, and each of them is hashed. A commit of one
+record in the store of orders hashes about 300 pages with 1.86 MB. That took 21 % more instructions than on main at first,
+most of it because the library reads a memory segment through a virtual call for each 8 bytes. `SegmentXxh3` computes the
+same XXH3-64 in a loop over the segment itself, for every page longer than 240 bytes and with or without M1:
+
+| Commit to the store of orders | Main | With M1, hash of the library | With M1, own loop | Own loop, ordered search | And one key array for a rebuilt leaf |
+|---|---:|---:|---:|---:|---:|
+| 1 record, instructions | 34.93 million | 42.26 million (+21 %) | 36.48 million (+4.4 %) | 35.91 million (+2.8 %) | 35.94 million (+2.9 %) |
+| 1 record after 700 commits | 31.43 million | 39.39 million (+25 %) | 33.47 million (+6.5 %) | 32.93 million (+4.8 %) | 33.11 million (+5.3 %) |
+| 200 records, instructions | 770.1 million | 839.3 million (+9.0 %) | 819.7 million (+6.4 %) | 772.6 million (+0.3 %) | 753.8 million (−2.1 %) |
+| 5,000 records, instructions | 8,545 million | not counted | 9,036 million (+5.7 %) | 8,756 million (+2.5 %) | 8,589 million (+0.5 %) |
+
+The last two columns have another cause and are no repair of M1: a commit looked up each key of a leaf that leaves the versioning
+window in the newer leaves, one search per key, and a search in packed keys (part 6) costs more than in main's leaves. The keys
+ascend, so `HOTLeafPage.findEntryFrom` goes on behind the key before. A commit also rebuilds the leaves it changes from
+their fragments, and made a key array and a search for each entry. It now allocates less than on main: one record
+4,067,557 → 3,509,292 bytes, 200 records 76.9 → 65.9 MB, 5,000 records 2,036 → 1,972 MB.
+
+The rest is the price of M1. After 700 commits one record takes 31.46 million instructions with the own loop when the hash is
+not verified, and two million more when it is; with 200 records it is 7 of 820 million. The
+table above was counted with the hash of the library, so the reads cost less now than it says.
+
+Decoding a parent page allocated 16 bytes more for each older fragment it names, because the entry holds the
+hash: 217,560 → 250,328 bytes for a full page with two fragments per reference. That is repaired on 2026-12-29:
+each entry also held the identifiers of its resource, 16 bytes that are the same in all of them, and now they share
+one object. A decode allocates what it does on main again.
 
 *Can the hash be taken over bytes that are read anyway?* Yes. It covers the stored frame, which the reader loads
 whole when it verifies; the one path that loads parts of a frame is used only with verification off.
@@ -90,16 +113,20 @@ before M1:
 bundles/sirix-benchmarks/scripts/format-integration-timing.sh <directory> checksums
 ```
 
-The stage ends as FAILED even when every timing passes: the kit for parent pages also counts the bytes a decode
-allocates, after its timings, and takes the 16 bytes for each older fragment above as a regression. The timings are in
-the ledger all the same. A small trial of the stage with that kit alone ran to its end on a shared cloud machine.
+A small trial of the stage with the kit for parent pages alone ran to its end on a shared cloud machine.
 
-*To take it out:* revert five commits, newest first: "test(format): an overflow page of the background flush keeps its
+*To take it out:* revert six commits, newest first: "perf: a fragment entry with its checksum takes no more memory",
+"test(format): an overflow page of the background flush keeps its
 checksum", "test(format): checksums of fragments read past the caches
 and of projection fragments", "Expect the checksum form in the stored bytes of the kill-switch page", "Write both
 fixture archives again for FMT-249" and "Store a checksum in every reference to a page", and take
-`OwnedRecordPageChecksumConformanceTest` out of `.github/mutation-test-associations.toml`. This was tried: it
-applies without a conflict, and what is left of M1 in the main sources is nothing.
+`OwnedRecordPageChecksumConformanceTest` out of `.github/mutation-test-associations.toml`. Since the merge of
+main one place conflicts: `VersioningType.olderFragmentKeys`. Keep the method and take main's
+`new PageFragmentKeyImpl(newestFragment.getRevision(), reference.getKey(), ...)` for the newest fragment. This was tried
+again on 2026-12-29: nothing of M1 is left in the main sources, they compile, and the 77 tests of the reference block, the
+fragment chains and the [random histories](FORMAT_INTEGRATION.md#proof-that-nothing-is-lost) pass. With the first of the six
+reverts, which came later, main and test sources compile too, and the reference block, the fragments and the histories pass.
+The fixture archives conflict, as they must: write them again.
 
 **The damage runs again,** same tool, seeds and trials as in [section 6](#6-the-damage-runs), over a store
 that each build wrote itself:

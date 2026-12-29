@@ -6,10 +6,14 @@ package io.sirix.page;
 import com.sun.management.ThreadMXBean;
 import io.sirix.budget.ZeroAllocationBudget;
 import io.sirix.budget.ZeroAllocationBudget.Lane;
+import io.sirix.node.RevisionListCodec;
 import io.sirix.node.RevisionReferencesNode;
+import io.sirix.page.pax.BitUnpackSimd;
 import io.sirix.spec.Verifies;
+import io.sirix.utils.NativeVectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
+import java.lang.foreign.MemorySegment;
 import java.util.Arrays;
 import java.util.TreeMap;
 import java.util.stream.IntStream;
@@ -87,6 +91,37 @@ final class NodeHistoryLookupAllocationBudgetTest {
       assertLookupsAllocateTheirRecords(entries, page, PAGE_KEY * SLOTS);
     } finally {
       page.close();
+    }
+  }
+
+  /**
+   * Vector code that is not compiled is slower than the loops it replaces and makes objects, so a
+   * process reads its first long lists without it. Afterwards it uses the vectors of the machine,
+   * which without the top tier shows in their objects.
+   */
+  @Test
+  @Verifies("FMT-241")
+  void longListsAreReadWithVectorsOnlyOnceAProcessIsWarm() {
+    ZeroAllocationBudget.checkLane(Lane.NO_TOP_TIER);
+    final int[] list = NodeHistoryJoinedListsConformanceTest.irregular(40, 500);
+    final byte[] packed = NodeHistoryImage.packed(list);
+    final MemorySegment source = MemorySegment.ofArray(Arrays.copyOf(packed, packed.length + RevisionListCodec.SLACK));
+    try {
+      // One slot in 64, for 1,600 lists.
+      final long expected = allocated(slot -> slot % 64 == 0
+          ? new int[list.length]
+          : null);
+      final Lookup decode = slot -> slot % 64 == 0
+          ? RevisionListCodec.decode(source, 0, packed.length)
+          : null;
+      BitUnpackSimd.setWarmupRemainingForTesting(Integer.MAX_VALUE);
+      assertEquals(expected, allocated(decode));
+      BitUnpackSimd.setWarmupRemainingForTesting(0);
+      final long warm = allocated(decode);
+      assertEquals(NativeVectors.WIDTH_256, warm > expected, "a warm process allocated " + warm + " bytes, the lists "
+          + expected);
+    } finally {
+      BitUnpackSimd.resetWarmupForTesting();
     }
   }
 

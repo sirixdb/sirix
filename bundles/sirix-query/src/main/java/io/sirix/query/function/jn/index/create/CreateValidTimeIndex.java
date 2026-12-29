@@ -22,6 +22,7 @@ import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexType;
 import io.sirix.query.MutationAuthorization;
+import io.sirix.query.function.ValidTimeSupport;
 import io.sirix.query.json.JsonDBItem;
 import io.sirix.query.json.ValidTimeIndexes;
 
@@ -78,11 +79,7 @@ public final class CreateValidTimeIndex extends AbstractFunction {
     final JsonResourceSession resourceSession = rtx.getResourceSession();
     MutationAuthorization.requireWritable(ctx, document);
 
-    final ValidTimeConfig validTimeConfig = resourceSession.getResourceConfig().getValidTimeConfig();
-    if (validTimeConfig == null) {
-      throw new QueryException(new QNm("Resource does not have valid time configuration. "
-          + "Configure valid time paths when creating the resource."));
-    }
+    final ValidTimeConfig validTimeConfig = ValidTimeSupport.requireConfig(resourceSession.getResourceConfig());
 
     // Idempotent: the interval index always indexes the resource's two configured valid-time
     // fields (regardless of $paths), so a second definition would be a full duplicate — a second

@@ -26,6 +26,7 @@ import io.brackit.query.atomic.Str;
 import io.brackit.query.update.UpdateList;
 import io.sirix.access.trx.node.AbstractNodeHashing;
 import io.sirix.access.trx.node.AbstractNodeTrxImpl;
+import io.sirix.access.trx.node.HashType;
 import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.access.trx.node.IndexController;
 import io.sirix.access.trx.node.InternalResourceSession;
@@ -47,6 +48,7 @@ import io.sirix.index.path.summary.PathSummaryWriter;
 import io.sirix.node.NodeKind;
 import io.sirix.node.SirixDeweyID;
 import io.sirix.node.interfaces.DataRecord;
+import io.sirix.node.interfaces.FlyweightNode;
 import io.sirix.node.interfaces.NameNode;
 import io.sirix.node.interfaces.Node;
 import io.sirix.node.interfaces.StructNode;
@@ -60,6 +62,7 @@ import io.sirix.node.xml.ElementNode;
 import io.sirix.node.xml.NamespaceNode;
 import io.sirix.node.xml.PINode;
 import io.sirix.node.xml.TextNode;
+import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.NamePage;
 import io.sirix.service.InsertPosition;
 import io.sirix.service.xml.shredder.XmlShredder;
@@ -196,21 +199,21 @@ final class XmlNodeTrxImpl extends
         throw new IllegalStateException("Node to move must exist!");
       }
 
-      if (node instanceof StructNode && getKind() == NodeKind.ELEMENT) {
-        // Safe to cast (because StructNode is a subtype of Node).
-        checkAncestors((Node) node);
+      if (node instanceof StructNode toMove && getKind() == NodeKind.ELEMENT) {
+        checkAncestors(toMove);
+        // Read the links now: the check may commit or flush, which releases the page the record was
+        // read from, and the first link the move changes may make that page grow and give its frame
+        // back (TXN-912). Later only the node key and the kind are read, which are no part of it.
+        final long originalParentKey = toMove.getParentKey();
+        final long formerLeftSiblingKey = toMove.getLeftSiblingKey();
+        final long formerRightSiblingKey = toMove.getRightSiblingKey();
         checkAccessAndCommit();
 
-        // Read the moved record after the check: an auto-commit or a storage epoch there releases
-        // the pages a record read before it is bound to.
-        final DataRecord nodeToMove = storageEngineWriter.getRecord(fromKey, IndexType.DOCUMENT, -1);
         final ElementNode nodeAnchor = (ElementNode) nodeReadOnlyTrx.getStructuralNode();
 
         // Check that it's not already the first child.
-        if (nodeAnchor.getFirstChildKey() != nodeToMove.getNodeKey()) {
-          final StructNode toMove = (StructNode) nodeToMove;
+        if (nodeAnchor.getFirstChildKey() != toMove.getNodeKey()) {
           final long movedNodeKey = toMove.getNodeKey();
-          final long originalParentKey = toMove.getParentKey();
           pendingStructuralChange = movedNodeKey;
           indexController.notifyBeforeStructuralChange(movedNodeKey);
           structuralSurgeryStarted = true;
@@ -224,16 +227,17 @@ final class XmlNodeTrxImpl extends
             adaptSubtreeForMove(toMove, IndexController.ChangeType.DELETE);
 
             // Adapt hashes.
-            final int hashMaintenance = beginMoveHashes(toMove, nodeAnchor, InsertPos.ASFIRSTCHILD);
+            final int hashMaintenance = beginMoveHashes(toMove, originalParentKey, formerLeftSiblingKey,
+                formerRightSiblingKey, nodeAnchor, InsertPos.ASFIRSTCHILD);
 
             // Adapt pointers and merge sibling text nodes.
-            adaptForMove(toMove, nodeAnchor, InsertPos.ASFIRSTCHILD);
+            adaptForMove(toMove, originalParentKey, formerLeftSiblingKey, formerRightSiblingKey, nodeAnchor,
+                InsertPos.ASFIRSTCHILD);
             finishMoveHashes(movedNodeKey, hashMaintenance);
 
             // Adapt path summary.
-            if (buildPathSummary && originalParentKey != nodeAnchor.getNodeKey() && toMove instanceof NameNode moved) {
-              pathSummaryWriter.adaptPathForChangedNode(moved, getName(), moved.getURIKey(), moved.getPrefixKey(),
-                  moved.getLocalNameKey(), PathSummaryWriter.OPType.MOVED);
+            if (buildPathSummary && originalParentKey != nodeAnchor.getNodeKey() && toMove instanceof NameNode) {
+              pathSummaryWriter.adaptPathForMovedSubtree(movedNodeKey);
             }
 
             // Adapt index-structures (after move).
@@ -414,19 +418,22 @@ final class XmlNodeTrxImpl extends
       }
 
       // Save: Every node in the "usual" node page is of type Node.
-      final var node = storageEngineWriter.getRecord(fromKey, IndexType.DOCUMENT, -1);
+      final DataRecord node = storageEngineWriter.getRecord(fromKey, IndexType.DOCUMENT, -1);
       if (node == null) {
         throw new IllegalStateException("Node to move must exist: " + fromKey);
       }
 
       final NodeKind anchorKind = getKind();
-      if (node instanceof StructNode checked && anchorKind != NodeKind.ATTRIBUTE && anchorKind != NodeKind.NAMESPACE) {
-        checkAncestors(checked);
+      if (node instanceof StructNode toMove && anchorKind != NodeKind.ATTRIBUTE && anchorKind != NodeKind.NAMESPACE) {
+        checkAncestors(toMove);
+        // Read the links now: the check may commit or flush, which releases the page the record was
+        // read from, and the first link the move changes may make that page grow and give its frame
+        // back (TXN-912). Later only the node key and the kind are read, which are no part of it.
+        final long originalParentKey = toMove.getParentKey();
+        final long formerLeftSiblingKey = toMove.getLeftSiblingKey();
+        final long formerRightSiblingKey = toMove.getRightSiblingKey();
         checkAccessAndCommit();
 
-        // Read both records after the check: an auto-commit or a storage epoch there releases the
-        // pages a record read before it is bound to.
-        final StructNode toMove = (StructNode) storageEngineWriter.getRecord(fromKey, IndexType.DOCUMENT, -1);
         final StructNode nodeAnchor = nodeReadOnlyTrx.getStructuralNode();
 
         if (nodeAnchor.getRightSiblingKey() != toMove.getNodeKey()) {
@@ -435,7 +442,6 @@ final class XmlNodeTrxImpl extends
           indexController.notifyBeforeStructuralChange(movedNodeKey);
           structuralSurgeryStarted = true;
           final long parentKey = nodeAnchor.getParentKey();
-          final long originalParentKey = toMove.getParentKey();
 
           // Compound operation: adaptForMove internally calls remove()/setValue(), whose
           // checkAccessAndCommit() must not fire an auto-commit while the moved subtree is
@@ -448,22 +454,17 @@ final class XmlNodeTrxImpl extends
             adaptSubtreeForMove(toMove, IndexController.ChangeType.DELETE);
 
             // Adapt hashes.
-            final int hashMaintenance = beginMoveHashes(toMove, nodeAnchor, InsertPos.ASRIGHTSIBLING);
+            final int hashMaintenance = beginMoveHashes(toMove, originalParentKey, formerLeftSiblingKey,
+                formerRightSiblingKey, nodeAnchor, InsertPos.ASRIGHTSIBLING);
 
             // Adapt pointers and merge sibling text nodes.
-            adaptForMove(toMove, nodeAnchor, InsertPos.ASRIGHTSIBLING);
+            adaptForMove(toMove, originalParentKey, formerLeftSiblingKey, formerRightSiblingKey, nodeAnchor,
+                InsertPos.ASRIGHTSIBLING);
             finishMoveHashes(movedNodeKey, hashMaintenance);
 
             // Adapt path summary.
-            if (buildPathSummary && toMove instanceof NameNode moved) {
-              final PathSummaryWriter.OPType type = originalParentKey == parentKey
-                  ? PathSummaryWriter.OPType.MOVED_ON_SAME_LEVEL
-                  : PathSummaryWriter.OPType.MOVED;
-
-              if (type != PathSummaryWriter.OPType.MOVED_ON_SAME_LEVEL) {
-                pathSummaryWriter.adaptPathForChangedNode(moved, getName(), moved.getURIKey(), moved.getPrefixKey(),
-                    moved.getLocalNameKey(), type);
-              }
+            if (buildPathSummary && originalParentKey != parentKey && toMove instanceof NameNode) {
+              pathSummaryWriter.adaptPathForMovedSubtree(movedNodeKey);
             }
 
             // Re-attribute the complete subtree under its NEW ancestry after path-summary
@@ -532,21 +533,22 @@ final class XmlNodeTrxImpl extends
    * their ancestors, and the record to the right of each new neighbour as well, since the merge
    * removes the right one of the two texts.
    *
-   * @param toMove the root of the subtree to move
+   * @param toMove the root of the subtree to move; read for its node key and its kind only
+   * @param formerParentKey its parent before the move
+   * @param formerLeftKey its left sibling before the move
+   * @param formerRightKey its right sibling before the move
    * @param anchor the node the subtree is moved to
    * @param insertPos first child or right sibling of the anchor
    * @return how {@link #finishMoveHashes} has to close the maintenance
    */
-  private int beginMoveHashes(final StructNode toMove, final StructNode anchor, final InsertPos insertPos) {
+  private int beginMoveHashes(final StructNode toMove, final long formerParentKey, final long formerLeftKey,
+      final long formerRightKey, final StructNode anchor, final InsertPos insertPos) {
     if (!nodeHashing.beginOwnHashRefresh()) {
       adaptHashesForMove(toMove);
       return MOVE_HASHES_BY_DETACH_AND_ATTACH;
     }
     // Read every field first: capturing reads other records.
     final long movedKey = toMove.getNodeKey();
-    final long formerParentKey = toMove.getParentKey();
-    final long formerLeftKey = toMove.getLeftSiblingKey();
-    final long formerRightKey = toMove.getRightSiblingKey();
     final boolean movesText = toMove.getKind() == NodeKind.TEXT;
     final long anchorKey = anchor.getNodeKey();
     final boolean asFirstChild = insertPos == InsertPos.ASFIRSTCHILD;
@@ -566,7 +568,7 @@ final class XmlNodeTrxImpl extends
       adaptHashesForMove(toMove);
       return MOVE_HASHES_WITH_OWN_HASH_REFRESH;
     }
-    nodeHashing.beginMoveBelowCommonAncestor(toMove, formerParentKey, newParentKey, formerRightKey, newRightKey);
+    nodeHashing.beginMoveBelowCommonAncestor(movedKey, formerParentKey, newParentKey, formerRightKey, newRightKey);
     return MOVE_HASHES_BELOW_COMMON_ANCESTOR;
   }
 
@@ -622,12 +624,17 @@ final class XmlNodeTrxImpl extends
   /**
    * Adapting everything for move operations.
    *
-   * @param fromNode root {@link StructNode} of the subtree to be moved
+   * @param fromNode root {@link StructNode} of the subtree to be moved; read for its node key and its
+   *        kind only
+   * @param formerParentKey its parent before the move
+   * @param formerLeftKey its left sibling before the move
+   * @param formerRightKey its right sibling before the move
    * @param toNode the {@link StructNode} which is the anchor of the new subtree
    * @param insertPos determines if it has to be inserted as a first child or a right sibling
    * @throws SirixException if removing a node fails after merging text nodes
    */
-  private void adaptForMove(final StructNode fromNode, final StructNode toNode, final InsertPos insertPos) {
+  private void adaptForMove(final StructNode fromNode, final long formerParentKey, final long formerLeftKey,
+      final long formerRightKey, final StructNode toNode, final InsertPos insertPos) {
     assert fromNode != null;
     assert toNode != null;
     assert insertPos != null;
@@ -635,16 +642,15 @@ final class XmlNodeTrxImpl extends
 
     // Modify nodes where the subtree has been moved from.
     // ==============================================================================
-    final StructNode parent =
-        storageEngineWriter.prepareRecordForModification(fromNode.getParentKey(), IndexType.DOCUMENT, -1);
+    final StructNode parent = storageEngineWriter.prepareRecordForModification(formerParentKey, IndexType.DOCUMENT, -1);
     switch (insertPos) {
       case ASRIGHTSIBLING:
-        if (fromNode.getParentKey() != toNode.getParentKey() && storeChildCount) {
+        if (formerParentKey != toNode.getParentKey() && storeChildCount) {
           parent.decrementChildCount();
         }
         break;
       case ASFIRSTCHILD:
-        if (fromNode.getParentKey() != toNode.getNodeKey() && storeChildCount) {
+        if (formerParentKey != toNode.getNodeKey() && storeChildCount) {
           parent.decrementChildCount();
         }
         break;
@@ -656,30 +662,31 @@ final class XmlNodeTrxImpl extends
     }
     // Adapt first child key of former parent.
     if (parent.getFirstChildKey() == fromNode.getNodeKey()) {
-      parent.setFirstChildKey(fromNode.getRightSiblingKey());
+      parent.setFirstChildKey(formerRightKey);
     }
     persistUpdatedRecord(parent);
 
     // Adapt left sibling key of former right sibling.
-    if (fromNode.hasRightSibling()) {
+    if (formerRightKey != Fixed.NULL_NODE_KEY.getStandardProperty()) {
       final StructNode rightSibling =
-          storageEngineWriter.prepareRecordForModification(fromNode.getRightSiblingKey(), IndexType.DOCUMENT, -1);
-      rightSibling.setLeftSiblingKey(fromNode.getLeftSiblingKey());
+          storageEngineWriter.prepareRecordForModification(formerRightKey, IndexType.DOCUMENT, -1);
+      rightSibling.setLeftSiblingKey(formerLeftKey);
       persistUpdatedRecord(rightSibling);
     }
 
     // Adapt right sibling key of former left sibling.
-    if (fromNode.hasLeftSibling()) {
+    if (formerLeftKey != Fixed.NULL_NODE_KEY.getStandardProperty()) {
       final StructNode leftSibling =
-          storageEngineWriter.prepareRecordForModification(fromNode.getLeftSiblingKey(), IndexType.DOCUMENT, -1);
-      leftSibling.setRightSiblingKey(fromNode.getRightSiblingKey());
+          storageEngineWriter.prepareRecordForModification(formerLeftKey, IndexType.DOCUMENT, -1);
+      leftSibling.setRightSiblingKey(formerRightKey);
       persistUpdatedRecord(leftSibling);
     }
 
     // Merge text nodes.
-    if (fromNode.hasLeftSibling() && fromNode.hasRightSibling()) {
-      final long leftSiblingNodeKey = fromNode.getLeftSiblingKey();
-      final long rightSiblingNodeKey = fromNode.getRightSiblingKey();
+    if (formerLeftKey != Fixed.NULL_NODE_KEY.getStandardProperty()
+        && formerRightKey != Fixed.NULL_NODE_KEY.getStandardProperty()) {
+      final long leftSiblingNodeKey = formerLeftKey;
+      final long rightSiblingNodeKey = formerRightKey;
       moveTo(leftSiblingNodeKey);
       if (getKind() == NodeKind.TEXT) {
         final StringBuilder builder = new StringBuilder(getValue());
@@ -736,7 +743,7 @@ final class XmlNodeTrxImpl extends
 
     // Modify nodes where the subtree has been moved to.
     // ==============================================================================
-    insertPos.processMove(fromNode, toNode, this);
+    insertPos.processMove(fromNode, formerParentKey, toNode, this);
   }
 
   /**
@@ -1941,7 +1948,10 @@ final class XmlNodeTrxImpl extends
           // Get a TIL-owned copy via prepareRecordForModification (proper COW).
           final NameNode node =
               (NameNode) storageEngineWriter.prepareRecordForModification(getNodeKey(), IndexType.DOCUMENT, -1);
-          final long oldHash = node.computeHash(bytes);
+          // Disabled hashing has no own-hash state to preserve before the rename.
+          final long oldHash = resourceSession.getResourceConfig().hashType == HashType.NONE
+              ? 0
+              : node.computeHash(bytes);
 
           // The rollback-only latch arms at the first statement a failed rename would need to
           // unwind — the DELETE de-index below. The CoW registration and hash read above leave
@@ -1977,9 +1987,23 @@ final class XmlNodeTrxImpl extends
 
           // Set new keys for current node.
           final long savedNodeKey = node.getNodeKey();
+          final KeyValueLeafPage ownerPage = ((FlyweightNode) node).getOwnerPage();
+          final long frame = ownerPage == null
+              ? 0
+              : ownerPage.getSlottedPage().address();
           node.setLocalNameKey(localNameKey);
           node.setURIKey(uriKey);
           node.setPrefixKey(prefixKey);
+          if (ownerPage != null) {
+            // A key that took the record out of its page left the ones set after it on a detached
+            // object. A record that was outside its page before is the stored one itself.
+            installRecord(node);
+            if (buildPathSummary && ownerPage.getSlottedPage().address() != frame) {
+              // The path summary reads the record at the cursor, which still points into the former
+              // frame when the longer name keys made the page grow.
+              nodeReadOnlyTrx.moveTo(savedNodeKey);
+            }
+          }
 
           // Adapt path summary.
           if (buildPathSummary) {

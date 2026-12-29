@@ -1499,14 +1499,18 @@ public enum NodeKind implements DeweyIdSerializer {
       // Use int for length to support nodes with many revision references (> 255)
       final int length = source.readInt();
       return new RevisionReferencesNode(recordID, switch (form) {
-        case 0 -> readPlain(source, length);
+        case 0 -> readPlain(source, recordID, length);
         case 1 -> readPacked(source, recordID, length);
         case RevisionReferencesNode.JOINED_FORM -> readJoined(source, recordID, length);
         default -> throw new IllegalStateException("The history of node " + recordID + " has form " + form);
       });
     }
 
-    private static int[] readPlain(final BytesIn<?> source, final int length) {
+    private static int[] readPlain(final BytesIn<?> source, final long nodeKey, final int length) {
+      if (length <= 0 || length > source.remaining() >>> 2) {
+        throw new IllegalStateException(
+            "The history of node " + nodeKey + " declares " + length + " revisions, " + source.remaining() + " bytes remain");
+      }
       final int[] revisions = new int[length];
       for (int i = 0; i < length; i++) {
         revisions[i] = source.readInt();
@@ -1527,7 +1531,7 @@ public enum NodeKind implements DeweyIdSerializer {
     /** A joined list as a slot of a page under modification holds it (FMT-244). */
     private static int[] readJoined(final BytesIn<?> source, final long nodeKey, final int length) {
       final int ownBytes = source.readShort();
-      final byte[] both = new byte[length - Short.BYTES + RevisionListCodec.SLACK];
+      final byte[] both = new byte[length + RevisionListCodec.SLACK];
       source.read(both, 0, length - Short.BYTES);
       return requireDecoded(
           RevisionListCodec.decodeJoined(MemorySegment.ofArray(both), 0, ownBytes, ownBytes, length - Short.BYTES),

@@ -83,6 +83,8 @@ final class NodeHistoryEncoder {
   private final int[] table = new int[TABLE_SIZE];
   /** The lists that are in {@link #table}: 1 to this one. */
   private int hashed;
+  /** How often a list of a page under modification was looked for in {@link #table}. */
+  private int searches;
 
   private final NodeHistoryLanes lanes = new NodeHistoryLanes();
   private final NodeHistoryJoiner joiner = new NodeHistoryJoiner();
@@ -117,13 +119,14 @@ final class NodeHistoryEncoder {
     Arrays.fill(encoder.inline, 0L);
     encoder.overflows = 0;
     Arrays.fill(encoder.table, 0);
-    if (encoder.commons > 0) {
+    if (encoder.commons != 0) {
       Arrays.fill(encoder.commonOf, 0, encoder.lists + 1, 0);
       encoder.commons = 0;
     }
     encoder.lists = 0;
     encoder.packedEnd = 0;
     encoder.hashed = 0;
+    encoder.searches = 0;
     return encoder;
   }
 
@@ -262,6 +265,7 @@ final class NodeHistoryEncoder {
       return other;
     }
     // The list is compared where it is and copied only when it is new to the page.
+    searches++;
     int place = placeOf(frame, from, bytes);
     while (table[place] != 0) {
       if (equalsList(table[place], frame, from, bytes, form)) {
@@ -273,6 +277,11 @@ final class NodeHistoryEncoder {
         ? copyShort(frame, from, bytes / Integer.BYTES)
         : copyLong(frame, from, bytes, form);
     return lists;
+  }
+
+  /** The work of a commit beside the comparison of neighbours: a budget test counts it. */
+  int searches() {
+    return searches;
   }
 
   private int copyShort(final MemorySegment frame, final long from, final int count) {
@@ -466,6 +475,11 @@ final class NodeHistoryEncoder {
     return lanes.longBytes;
   }
 
+  /** How many lists the last write decoded to join lists: a budget test counts them. */
+  int decodedToJoin() {
+    return joiner.decoded();
+  }
+
   /** The long list with this number, from 0 on, in the order of first use. */
   int longList(final int number) {
     return inOrder[lanes.shortLists + 1 + number];
@@ -623,15 +637,14 @@ final class NodeHistoryEncoder {
     return says[slot] == OVERFLOW;
   }
 
-  /** Lay the entries out and return the lanes; {@link #setLanes} encodes them. */
+  /** Lay the entries out and return the lanes, for {@link #encodeLanes} and then {@link #fill}. */
   NodeHistoryLanes shape() {
     encodeShape();
     return lanes;
   }
 
-  /** Encode what {@link #shape} laid out into its frame, with the maps in front of the lanes. */
+  /** Copy the encoded lanes into their frame, and derive the maps in front of them. */
   void fill(final MemorySegment frame) {
-    encodeLanes();
     NodeHistoryFrame.setLanes(frame, encoded, lanes.length);
     NodeHistoryFrame.setMaps(frame, starts, lanes.runs, inline);
   }
@@ -754,7 +767,8 @@ final class NodeHistoryEncoder {
     lanes.deltaWidth = NodeHistoryLanes.bits(largestDelta);
   }
 
-  private void encodeLanes() {
+  /** Encode what {@link #shape} laid out. */
+  void encodeLanes() {
     encoded = ByteArrays.ensureCapacity(encoded, lanes.length, 0);
     HeapBits.pack(encoded, 0, codes, 0, lanes.runs, 0, lanes.codeWidth);
     HeapBits.pack(encoded, lanes.firstsAt, firsts, 0, lanes.shortLists, lanes.base, lanes.firstWidth);
@@ -784,7 +798,7 @@ final class NodeHistoryEncoder {
       ends[slotLists + 1 + i] = end;
     }
     HeapBits.pack(encoded, lanes.longEndsAt, ends, 0, lanes.packedLists() + 1, 0, lanes.longEndWidth);
-    if (lanes.commonNumberWidth > 0) {
+    if (lanes.commonNumberWidth != 0) {
       encodeCommonNumbers();
     }
   }

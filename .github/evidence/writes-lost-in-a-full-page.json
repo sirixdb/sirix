@@ -1,0 +1,69 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "id": "fail-before-sirix-core-test-io.sirix.access.trx.node.fullpagewritetest",
+      "kind": "fail-before",
+      "commit": "6233cfc703071b34a4b00c2fc08f4fc14824704e",
+      "base": "1162284379c89056e00d4c25a3bfe0bc795c0ca8",
+      "task": ":sirix-core:test",
+      "filter": "io.sirix.access.trx.node.FullPageWriteTest",
+      "verdict": "proven",
+      "head_exit": 0,
+      "base_exit": 1,
+      "head_tests": 19,
+      "head_failed": 0,
+      "head_skipped": 0,
+      "base_tests": 19,
+      "base_failed": 12
+    },
+    {
+      "id": "fail-before-sirix-core-test-io.sirix.access.trx.node.json.jsonautocommitmovetest",
+      "kind": "fail-before",
+      "commit": "6233cfc703071b34a4b00c2fc08f4fc14824704e",
+      "base": "1162284379c89056e00d4c25a3bfe0bc795c0ca8",
+      "task": ":sirix-core:test",
+      "filter": "io.sirix.access.trx.node.json.JsonAutoCommitMoveTest",
+      "verdict": "proven",
+      "head_exit": 0,
+      "base_exit": 1,
+      "head_tests": 8,
+      "head_failed": 0,
+      "head_skipped": 0,
+      "base_tests": 8,
+      "base_failed": 2
+    },
+    {
+      "id": "fail-before-sirix-core-test-io.sirix.index.path.summary.pathclasslookupaftercommittest",
+      "kind": "fail-before",
+      "commit": "6233cfc703071b34a4b00c2fc08f4fc14824704e",
+      "base": "1162284379c89056e00d4c25a3bfe0bc795c0ca8",
+      "task": ":sirix-core:test",
+      "filter": "io.sirix.index.path.summary.PathClassLookupAfterCommitTest",
+      "verdict": "proven",
+      "head_exit": 0,
+      "base_exit": 1,
+      "head_tests": 3,
+      "head_failed": 0,
+      "head_skipped": 0,
+      "base_tests": 3,
+      "base_failed": 1
+    },
+    {
+      "id": "fail-before-sirix-core-test-io.sirix.access.trx.node.growingpagewritetest",
+      "kind": "fail-before",
+      "commit": "6233cfc703071b34a4b00c2fc08f4fc14824704e",
+      "base": "1162284379c89056e00d4c25a3bfe0bc795c0ca8",
+      "task": ":sirix-core:test",
+      "filter": "io.sirix.access.trx.node.GrowingPageWriteTest",
+      "verdict": "proven",
+      "head_exit": 0,
+      "base_exit": 1,
+      "head_tests": 10,
+      "head_failed": 0,
+      "head_skipped": 0,
+      "base_tests": 10,
+      "base_failed": 10
+    }
+  ]
+}

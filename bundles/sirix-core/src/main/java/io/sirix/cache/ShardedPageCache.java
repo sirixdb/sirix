@@ -735,9 +735,10 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
 
   /**
    * The part of a cached page's memory size that is no allocator frame (MEM-202): of a record page
-   * the chunks it still holds encoded and the region payloads its table took from an arena of its
-   * own, otherwise none. It is inside {@link CacheablePage#getActualMemorySize()} and so inside the
-   * weight already; only the frame bytes have it subtracted.
+   * the chunks it still holds encoded, its decoded common lists of node histories and the region
+   * payloads its table took from an arena of its own, otherwise none. It is inside
+   * {@link CacheablePage#getActualMemorySize()} and so inside the weight already; only the frame
+   * bytes have it subtracted.
    */
   private static long nonFrameInsideMemorySize(CacheablePage page) {
     return page instanceof KeyValueLeafPage recordPage

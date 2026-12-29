@@ -205,12 +205,33 @@ Cost. In a resource whose store features announce no last-revert entry (FMT-205,
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [VersioningType.java](../bundles/sirix-core/src/main/java/io/sirix/settings/VersioningType.java):`combineRecordPages`; [VersioningType.java](../bundles/sirix-core/src/main/java/io/sirix/settings/VersioningType.java):`combineRecordPagesForModification`; [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`setObjectKeyName`
-- **Verified by:** [VersioningTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/VersioningTest.java); [ProjectionSideReferenceVersioningMatrixTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionSideReferenceVersioningMatrixTest.java); [JsonDiffOverflowVersioningTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffOverflowVersioningTest.java); [VersioningTypeFsstMetadataCopyTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/VersioningTypeFsstMetadataCopyTest.java); [FusedMemberRenameTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/FusedMemberRenameTest.java) and [FusedArrayRenameQueryTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/FusedArrayRenameQueryTest.java) cover retained member renames, including successive edits in one transaction. **Planned:** VersioningDifferentialConformance: independent tree model, identical seeded stream under all four strategies and both persistent backends; compare every revision after reopen, not only current head.
+- **Code:** [VersioningType.java](../bundles/sirix-core/src/main/java/io/sirix/settings/VersioningType.java):`combineRecordPages`; [VersioningType.java](../bundles/sirix-core/src/main/java/io/sirix/settings/VersioningType.java):`combineRecordPagesForModification`; [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`setObjectKeyName`; [KeyValueLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/KeyValueLeafPage.java):`copySlotFromPage`; [KeyValueLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/KeyValueLeafPage.java):`compressStringValues`; [KeyValueLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/KeyValueLeafPage.java):`setRecord`; [JsonDiffSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/diff/JsonDiffSerializer.java):`positionOf`; [JsonDiffSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/diff/JsonDiffSerializer.java):`resolveArrayPositions`
+- **Verified by:** [VersioningTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/VersioningTest.java); [ProjectionSideReferenceVersioningMatrixTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionSideReferenceVersioningMatrixTest.java); [JsonDiffOverflowVersioningTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffOverflowVersioningTest.java); [VersioningTypeFsstMetadataCopyTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/VersioningTypeFsstMetadataCopyTest.java); [FusedMemberRenameTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/FusedMemberRenameTest.java) and [FusedArrayRenameQueryTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/FusedArrayRenameQueryTest.java) cover retained member renames, including successive edits in one transaction; `recordsThatOutgrowTheirPageTogetherAreKept` and `stringsThatFitOnlyWhileCompressedAreKept` in [RestoreWindowConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/RestoreWindowConformanceTest.java) cover records that leave a combined page, and [SlotCopyRefusalTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/SlotCopyRefusalTest.java) a record that is missing; [StringCompressionKeepsRecordsTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/StringCompressionKeepsRecordsTest.java) covers pages whose strings are compressed when they are written, and `aMissingElementLeavesThePositionsBehindItOpen` and `aMissingElementBetweenTwoArraysLeavesThePositionsAboveItOpen` in [JsonDiffSerializerArrayPositionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerArrayPositionTest.java) a resource that lacks a record, as a sibling and as an ancestor, whose cost `elementsBehindAMissingOneCostOneWalkTogether` and `elementsBehindAMissingOneCostOneWalkTogetherWithIngestHints` in [JsonDiffArrayPositionWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/JsonDiffArrayPositionWorkBudgetTest.java) bound without and with the ordinals an ingesting commit hands over. **Planned:** VersioningDifferentialConformance: independent tree model, identical seeded stream under all four strategies and both persistent backends; compare every revision after reopen, not only current head.
 - **Evidence class:** code+test (source inspection and local rename regression runs)
 - **Gap/note:** The rename regressions exercise all four strategies. General seeded differential conformance remains planned.
 
 FULL, INCREMENTAL, DIFFERENTIAL and SLIDING_SNAPSHOT MUST produce the same logical retained revisions for the same operation stream and settings. Fragment reconstruction MUST include overflow values, deletions, side references, dictionaries and compression metadata; a page boundary or fragment-window transition MUST NOT change content.
+
+Combining the fragments of a record page can leave less room than each fragment had: strings are
+decompressed, and records that each fitted no longer fit together. A record that then has to leave the
+page MUST be stored outside it, and every page written from the combined one MUST name it there,
+whether the commit or an earlier flush writes the page, and whether or not the transaction changed
+that record. Writing a page MUST fail if a record it has to keep is in neither place.
+
+Writing a page compresses its strings when the resource uses string compression. That MUST NOT change
+what the page holds: every record keeps its value and its DeweyID. A string for whose compressed copy
+the page has no room MUST stay in it uncompressed, and so MUST a string whose record is too long for a
+page even then. A record that moves to a page with another symbol
+table, or with none, as a rename does, MUST NOT take along bytes that only its former table can read.
+
+A resource written before these rules were kept can lack records that their siblings or their
+descendants still name. Its other nodes MUST stay readable and writable. The update log of such a
+commit MUST leave the position of an array element open, as `[]`, when the elements before it cannot
+be counted. It MUST leave it open in the same way on the level of an ancestor that the revision names
+but does not hold, and on every level above that one. A position MUST NOT be taken from a level other
+than the one it names.
+An element appended to such an array carries the position that the child count of the array gives. That
+count still includes the elements the revision does not hold.
 
 A DIFFERENTIAL record page between full dumps MUST retain the same full base and publish a
 cumulative delta. A sparse edit MUST NOT add a store feature requirement.
@@ -273,9 +294,9 @@ on close without closing the caller's pin. No change list or stable field assump
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java):`maxNumberOfRevisionsToRestore`; [VersioningType.java](../bundles/sirix-core/src/main/java/io/sirix/settings/VersioningType.java)
-- **Verified by:** [VersioningTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/VersioningTest.java); [HOTMultiRevisionFragmentChainTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTMultiRevisionFragmentChainTest.java) **Planned:** RestoreWindowConformance: windows 1, 3 and larger; compare revisions before/at/after multiple window boundaries and reject zero/negative window.
-- **Evidence class:** code+test (source inspection)
-- **Gap/note:** Source and mapped assertions inspected; no fresh runtime conformance claim.
+- **Verified by:** [VersioningTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/VersioningTest.java); [HOTMultiRevisionFragmentChainTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTMultiRevisionFragmentChainTest.java); [RestoreWindowConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/RestoreWindowConformanceTest.java); [RestoreWindowPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/RestoreWindowPropertyTest.java).
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** What a window of n promises for the stored form is [VER-307](#ver-307--what-a-restore-window-promises).
 
 maxNumberOfRevisionsToRestore MUST be strictly positive and MUST control fragment reconstruction/checkpointing, not the count of historical revisions retained. Revisions older than the window MUST remain readable unless explicitly pruned or truncated. Default strategy/window MUST be SLIDING_SNAPSHOT/3 until CONF changes the persisted contract.
 
@@ -342,6 +363,37 @@ started from, never a page the same transaction wrote. Truncation, revert and re
 every link of every remaining revision resolvable. A tool that enumerates the references of a
 store enumerates owner links.
 
+### VER-307 — What a restore window promises
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [VersioningType.java](../bundles/sirix-core/src/main/java/io/sirix/settings/VersioningType.java):`olderFragmentKeys`; [VersioningType.java](../bundles/sirix-core/src/main/java/io/sirix/settings/VersioningType.java):`requireWithinRestoreWindow`; [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`getRecordPageFragmentRegions`; [SerializationType.java](../bundles/sirix-core/src/main/java/io/sirix/page/SerializationType.java):`MAX_OLDER_FRAGMENTS`; [VersioningType.java](../bundles/sirix-core/src/main/java/io/sirix/settings/VersioningType.java):`getRevisionRoots`
+- **Verified by:** [RestoreWindowConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/RestoreWindowConformanceTest.java); [RestoreWindowPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/RestoreWindowPropertyTest.java); [AsyncFlushOwnedFragmentChainTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushOwnedFragmentChainTest.java)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** The tests write through the core API. Creating a resource is the only way to set the window. The REST server and the MCP server open resources with the window they were created with, and have no test of their own for it.
+
+A restore window of n bounds how many stored pages one page is restored from: the newest one and at
+most n - 1 older fragments. Every n from 1 on is a valid window for every versioning type. The window
+changes how pages are stored and how many of them a read needs. It MUST NOT change what a revision
+holds: each revision reads the same for every n and every versioning type, in the session that wrote
+it and after reopening. This includes revisions that an import commits by itself while it runs, and
+pages that a transaction writes ahead of its commit.
+
+A page reference stores the number of older fragments in one byte, so a page names at most 255 of
+them. A window above 256 MUST store pages as a window of 256 does. It MUST NOT make a commit or a read
+fail, and the memory a read needs MUST NOT grow with the value of the window. The memory needed to list
+the revisions that a window spans MUST be bounded by the number of revisions that exist.
+
+For n = 1 one stored page restores a page. Every changed page MUST then be stored in full and name no
+older fragment, under every versioning type.
+
+A record page that names more older fragments than its window admits cannot be trusted to be
+complete. Under INCREMENTAL and SLIDING_SNAPSHOT, reading it and writing to it MUST fail with an error
+that names the page and the window. The fragments MUST NOT be combined. The one exception is a page
+whose newest fragment holds a record in every one of its 1,024 slots: that fragment alone is the page,
+older ones are not needed, and it is read and written as usual.
+
 ### VER-401 — Transaction time and valid time are distinct
 
 - **Level:** MUST
@@ -400,6 +452,67 @@ verification flags.
 
 - **Verified by:** [ValidTimeSortedRunTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/temporal/ValidTimeSortedRunTest.java).
 
+### VER-402 — XML valid-time records
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [XmlValidTimePaths.java](../bundles/sirix-core/src/main/java/io/sirix/access/XmlValidTimePaths.java); [XmlValidTimeBounds.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/temporal/XmlValidTimeBounds.java); [XmlValidTimeScan.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/temporal/XmlValidTimeScan.java); [ValidTimeSupport.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/ValidTimeSupport.java)
+- **Verified by:** [XmlValidTimeRecordTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/temporal/XmlValidTimeRecordTest.java); [XmlValidTimeOracleProperty.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/temporal/XmlValidTimeOracleProperty.java); [XmlAbsentValidTimeBoundAllocationBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/XmlAbsentValidTimeBoundAllocationBudgetTest.java)
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Implemented by the exact scan. The index that has to agree with it is VER-403, which is not implemented. Bounds follow the JSON rules on purpose, including the permissive reading of malformed values.
+
+The records of an XML resource MUST be the element children of its document element. The document
+element itself, text, comments and processing instructions are not records.
+
+A record's two bounds are found by the configured paths (CONF-112), relative to the record element: the
+value of an attribute, or the string value of a direct child element. If several direct children
+have the configured name, the first in document order MUST be the bound. Names MUST be compared by
+namespace URI and local name, never by prefix.
+
+The reading of a bound MUST equal the JSON reading. The rules below are part of this requirement:
+
+| Bounds of the record | Validity |
+|---|---|
+| both present and parseable | from the first to the second instant |
+| one missing or not parseable | unbounded on that side |
+| both missing or not parseable | none; the record matches no point |
+| start after end | matches no point |
+
+A bound MUST be parsed by the same parser as a JSON bound, with no trimming of white space. Instants
+keep their full precision in comparisons, whatever the index stores.
+
+### VER-403 — XML valid-time index
+
+- **Level:** MUST
+- **Status:** proposed
+- **Since:** 1.0
+- **Code:** [JsonValidTimeIndexListener.java](../bundles/sirix-core/src/main/java/io/sirix/index/interval/json/JsonValidTimeIndexListener.java); [ValidTimeIntervalIndexFactory.java](../bundles/sirix-core/src/main/java/io/sirix/index/interval/ValidTimeIntervalIndexFactory.java); [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java):`notifyPrimitiveIndexChange`; [AbstractIndexController.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractIndexController.java):`validateSupportedIndexLifecycles`
+- **Verified by:** No existing test mapped. **Planned:** XmlValidTimeIndexMaintenanceTest; XmlValidTimeIndexDifferentialProperty; XmlValidTimeIndexFormatTest; XmlValidTimeWorkBudgetTest.
+- **Evidence class:** doc-only (unverified)
+- **Gap/note:** Not implemented: creating the index on an XML resource is refused, and the temporal functions use the scan. The storage part was exercised by a probe on an XML resource, which is not a conformance test. An index over child-element bounds is deferred: it needs events two levels below the record, and merging of adjacent texts, for a layout that is not the default.
+
+An XML resource whose two bounds are attributes MUST be able to carry the VALIDTIME index of JSON
+resources, with the same index type, pages, keys, posting values and catalogue format. No format
+version, feature bit or page-extension entry is involved.
+
+The index MUST register every element that carries at least one parseable bound attribute, at any
+depth, under the node key of its parent, so that a lookup under the document element excludes nested
+elements. At every revision, an answer from the index MUST contain the same records as the scan of
+VER-402. The index MUST stay correct through these changes, whatever other indexes exist: import,
+subtree copy, attribute insert, value change, attribute rename, attribute removal, element rename,
+record removal, move of a record or of an ancestor, replacement, rollback, revert and truncate. A
+failure while the index is maintained MUST leave the transaction rollback-only.
+
+When automatic index creation is supported, it MUST be in the revision that stores the document.
+For child-element bounds nothing is created automatically, and that is not an error.
+
+Creating the index on a resource whose bounds are child elements MUST fail before any change, and
+the error MUST name the layout. Temporal functions then use the scan.
+
+The behaviour, work budgets and allocation bounds of JSON resources MUST NOT change. An XML resource
+without a VALIDTIME index MUST NOT do more work per node than before.
+
 ## Deferred work
 
 - VER-201/204: remaining timestamp evidence and implementation gaps are recorded under each requirement above; historical import follows FMT-402.
@@ -426,9 +539,12 @@ verification flags.
 | VER-207 | See [VER-207 verification](#ver-207--node-history-across-reverts). | proposed |
 | VER-208 | See [VER-208 verification](#ver-208--temporal-axes-across-reverts). | partial |
 | VER-301 | See [VER-301 verification and gaps](#ver-301--versioning-strategy-equivalence) above. | partial |
-| VER-302 | [VersioningTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/VersioningTest.java); [HOTMultiRevisionFragmentChainTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTMultiRevisionFragmentChainTest.java) **Planned:** RestoreWindowConformance: windows 1, 3 and larger; compare revisions before/at/after multiple window boundaries and reject zero/negative window. | partial |
+| VER-302 | See [VER-302 verification](#ver-302--restore-window-is-not-retention) above. | partial |
 | VER-303 | [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java); [RevisionRecordDurabilityFrontierTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionRecordDurabilityFrontierTest.java) | partial |
 | VER-304 | [XmlRevertTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlRevertTest.java); [RevertHandlerTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RevertHandlerTest.kt); [NodeStorageEngineWriterTruncateToRevisionIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/NodeStorageEngineWriterTruncateToRevisionIntegrationTest.java) **Planned:** RevertTruncateDifferentialConformance: identical JSON/XML fixtures, intervening history preserved by revert; protected reader prevents truncate without changing state; closing it permits truncate while older readers remain usable. | partial |
 | VER-305 | [FragmentChainRulesTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/FragmentChainRulesTest.java) | partial |
 | VER-306 | **Planned:** OwnerLinkLifecyclePropertyTest. | open |
+| VER-307 | See [VER-307 verification and gaps](#ver-307--what-a-restore-window-promises) above. | partial |
 | VER-401 | [DerivedRevisionMappingTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/DerivedRevisionMappingTest.java); [ValidTimeIndexScanDifferentialTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/temporal/ValidTimeIndexScanDifferentialTest.java) | partial |
+| VER-402 | See [VER-402 verification](#ver-402--xml-valid-time-records). | partial |
+| VER-403 | See [VER-403 verification](#ver-403--xml-valid-time-index). | proposed |

@@ -1,6 +1,7 @@
 package io.sirix.query.function.jn.temporal;
 
 import io.brackit.query.atomic.IntNumeric;
+import io.brackit.query.atomic.DateTime;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.atomic.Str;
 import io.brackit.query.jdm.Sequence;
@@ -15,19 +16,20 @@ import org.junit.jupiter.api.Test;
 import java.time.Instant;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Unit tests for {@link ValidTimeIndexScan#isValidAtTime} — the single validity predicate shared
- * by the linear-scan fallback, the CAS-index verification, and the interval-index re-verification.
+ * Unit tests for {@link ValidTimeIndexScan#isValidAtTime} — the single validity predicate shared by
+ * the linear-scan fallback, the CAS-index verification, and the interval-index re-verification.
  *
  * <p>
  * Data-shape problems (absent fields, non-string values, unparseable dates) must degrade to
- * "unbounded on that side" / "no interval", but genuine failures while reading the fields (e.g.
- * I/O errors) must propagate: a former catch-all mapped them to {@code false}, silently dropping
- * every record from query results instead of surfacing the error.
+ * "unbounded on that side" / "no interval", but genuine failures while reading the fields (e.g. I/O
+ * errors) must propagate: a former catch-all mapped them to {@code false}, silently dropping every
+ * record from query results instead of surfacing the error.
  * </p>
  */
 @DisplayName("ValidTimeIndexScan.isValidAtTime predicate")
@@ -72,6 +74,33 @@ final class ValidTimeIsValidAtTimePredicateTest {
     // Unparseable dates degrade to "absent", not to an error and not to a hard mismatch.
     assertTrue(ValidTimeIndexScan.isValidAtTime(obj("not-a-date", "2020-06-02T00:00:00Z"), T, FROM, TO));
     assertFalse(ValidTimeIndexScan.isValidAtTime(obj("not-a-date", "junk"), T, FROM, TO));
+  }
+
+  @Test
+  @DisplayName("a strict endpoint excludes exactly that endpoint")
+  void strictEndpoints() {
+    final Instant start = Instant.parse("2020-06-01T00:00:00Z");
+    final Instant end = Instant.parse("2020-06-02T00:00:00Z");
+    final Object o = obj(start.toString(), end.toString());
+    for (final boolean strictStart : new boolean[] {false, true}) {
+      for (final boolean strictEnd : new boolean[] {false, true}) {
+        assertEquals(!strictStart, ValidTimeIndexScan.isValidAtTime(o, start, FROM, TO, strictStart, strictEnd));
+        assertEquals(!strictEnd, ValidTimeIndexScan.isValidAtTime(o, end, FROM, TO, strictStart, strictEnd));
+        assertTrue(ValidTimeIndexScan.isValidAtTime(o, T, FROM, TO, strictStart, strictEnd));
+        assertFalse(ValidTimeIndexScan.isValidAtTime(o, start.minusNanos(1), FROM, TO, strictStart, strictEnd));
+        assertFalse(ValidTimeIndexScan.isValidAtTime(o, end.plusNanos(1), FROM, TO, strictStart, strictEnd));
+      }
+    }
+  }
+
+  @Test
+  @DisplayName("an xs:dateTime bound is compared as the instant it denotes")
+  void dateTimeBounds() {
+    final Object o = new ArrayObject(new QNm[] {new QNm(FROM), new QNm(TO)},
+        new Sequence[] {new DateTime("2020-06-01T14:00:00+02:00"), new DateTime("2020-06-01T12:00:00Z")});
+    assertTrue(ValidTimeIndexScan.isValidAtTime(o, T, FROM, TO));
+    assertFalse(ValidTimeIndexScan.isValidAtTime(o, T.minusNanos(1), FROM, TO));
+    assertFalse(ValidTimeIndexScan.isValidAtTime(o, T.plusNanos(1), FROM, TO));
   }
 
   @Test

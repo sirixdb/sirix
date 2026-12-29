@@ -154,18 +154,23 @@ final class PostingGroupBoundTest {
           final Iterator<Map.Entry<CASValue, NodeReferences>> groups =
               HOTIndexReader.create(trx.getStorageEngineReader(), CASKeySerializer.INSTANCE, IndexType.CAS, 0)
                             .iterator();
-          final long before = HOTLeafPage.suffixProbeReads();
+          final long before = wordsRead();
           int found = 0;
           for (; groups.hasNext(); found++) {
             groups.next();
           }
           assertEquals(count, found);
           // The first word decides almost every comparison of such texts.
-          final long probes = HOTLeafPage.suffixProbeReads() - before;
+          final long probes = wordsRead() - before;
           assertTrue(probes > count / 2 && probes <= count + count / 10, probes + " words for " + count + " keys");
         }
       }
     }
+  }
+
+  /** Key words read by searches and by comparisons of two stored keys, which are counted apart. */
+  private static long wordsRead() {
+    return HOTLeafPage.suffixProbeReads() + HOTLeafPage.packedComparisonReads();
   }
 
   private <K extends Comparable<? super K>> void assertBoundsOfEveryRevision(final VersioningType versioning,

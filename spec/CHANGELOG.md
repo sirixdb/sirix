@@ -15,6 +15,10 @@
 - Amend [FMT-265](FMT-disk-format.md#fmt-265--choice-of-the-form-and-limits), FMT-267 and FMT-271: when a page is asked for
   its form, for every way that writes pages; what is compared; and what becomes of a row page that changes. A
   text that was compressed with FSST no longer keeps a page in the slotted form by itself.
+- Amend [FMT-241](FMT-disk-format.md#fmt-241--node-history-page): a reader refuses a history in an overflow page that ends
+  behind its kind, has an unknown flag, or a number that is not positive or that its bytes do not hold.
+- Amend [FMT-243](FMT-disk-format.md#fmt-243--node-history-is-read-in-place): a page under modification takes a larger
+  frame only for an entry that does not fit, and an entry an overflow page only without room in the largest one.
 - Add [FMT-249](FMT-disk-format.md#fmt-249--which-references-carry-a-checksum) and amend FMT-228 to FMT-230: the
   children of HOT nodes, older fragments and overflow pages have a checksum in the reference that names them.
 - Add [FMT-248](FMT-disk-format.md#fmt-248--a-page-that-cannot-be-read): a read that needs an unreadable page fails.
@@ -58,6 +62,16 @@
 - Amend [FMT-239](FMT-disk-format.md#fmt-239--change-log-leaves-as-integer-lanes). The leaf sections of
   FMT-233 to FMT-235 meet it. Suffixes count in bit positions, not in differences, and only a leaf
   that one stored image describes stays encoded in a cache (FMT-236).
+- Add [TXN-912](TXN-transactions-durability.md#txn-912--a-write-takes-effect-or-is-refused). A call that
+  returns normally has taken effect, however large the value and however full the page, and a commit
+  stores what the transaction read. A change that cannot be stored is refused with an exception that
+  names the limit. Where a record is stored is not observable. No stored byte changes its form.
+- Add [FMT-309](FMT-disk-format.md#fmt-309--a-hot-index-takes-every-value-a-leaf-page-can-hold).
+  A HOT index takes every value of at most 65,532 bytes, under a new key and in place of a smaller
+  or larger one, whatever else it holds, and stays valid. The requirement states four rules which
+  leaves with many keys need and the published trie does not: where the split of a leaf may go, which
+  children a new branch may stand beside, that a one-bit of a partial key names a branch, and that a
+  half of several pages counts in the heights above. No stored byte changes its form.
 - Add [TXN-313](TXN-transactions-durability.md#txn-313--a-commit-stores-no-hot-page-that-did-not-change).
   A commit stores no leaf page and no indirect page of a HOT index that the transaction did not
   change; the new revision keeps the reference, with its key and its fragment chain. The
@@ -75,7 +89,40 @@
 - Add [FMT-244](FMT-disk-format.md#fmt-244--joined-lists-of-a-node-history-page). Long lists of nodes that
   change together can share one common list on a node-history page (FMT-241); each keeps only its first
   revision and what differs. Flag `0x08` of the page announces them. A page without such lists has the bytes
-  it had. Added for the maintainer's decision before the freeze.
+  it had. A loaded page decodes a common list once and keeps it, within a limit that its cache size contains.
+  Added for the maintainer's decision before the freeze.
+- Add [JAPI-306](JAPI-java-api.md#japi-306--a-flat-json-diff-applied-to-the-first-revision-yields-the-second):
+  the flat JSON diff of any two revisions, applied to the first, yields the second, node keys
+  included, and holds no operation without effect. A diff served from the file a commit wrote serves
+  the net effect of that log.
+  [REST-208](REST-api.md#rest-208--json-only-diff) and
+  [FMT-218](FMT-disk-format.md#fmt-218--update-diff-sidecar-identity) refer to it. The file is unchanged.
+- Add [JAPI-307](JAPI-java-api.md#japi-307--equal-json-numbers): two JSON numbers are equal when
+  their texts denote the same decimal number, whatever Java class, scale or notation they are stored
+  in. [JAPI-301](JAPI-java-api.md#japi-301--json-type-changing-value-replacement) and
+  [REST-302](REST-api.md#rest-302--change-entries-are-a-function-of-the-two-revisions) use the rule.
+- Amend [REST-308](REST-api.md#rest-308--change-sources-and-identical-results) and
+  [REST-309](REST-api.md#rest-309--work-response-size-and-allocation-budgets-of-the-diff-read): a pair
+  of revisions across which the document's page trie changed its height keeps the bounds that depend
+  on the change and not on the document.
+
+- Add [VER-307](VER-versioning-bitemporal.md#ver-307--what-a-restore-window-promises). A restore window
+  of n bounds how many stored pages one page is restored from, for every n from 1 on. With a window of
+  1 every changed page is stored in full. A window above 256 stores pages as a window of 256 does. The
+  window never changes what a revision holds, and a record page that names more fragments than its
+  window admits is refused.
+- Amend [VER-301](VER-versioning-bitemporal.md#ver-301--versioning-strategy-equivalence). A record that
+  no longer fits its page once the fragments are combined is stored outside it, and every page written
+  from the combined one names it there. Writing a page fails if a record it has to keep is missing.
+  Compressing the strings of a page while it is written changes neither a value nor a DeweyID, and a
+  record that moves to another page takes along no bytes that only its former page can read. A resource
+  that already lacks records stays readable and writable, and its update log leaves open the array
+  positions it cannot count.
+- Amend [TXN-202](TXN-transactions-durability.md#txn-202--private-uncommitted-changes). A write
+  transaction reads every node of its revision as it is, in whichever form the page stores the record.
+- Add [CONV-310](CONV-conventions.md#conv-310--kernels-with-a-pinned-vector-width). A kernel written
+  for a fixed vector width runs it only where the processor has that width. Elsewhere it takes a form
+  that allocates nothing and returns the same result.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every
@@ -148,7 +195,7 @@
 - Change FMT-210, FMT-211 and FMT-217: a HOT leaf has one layout, without a slot directory, length
   prefixes or body modes. Flags `0x04` and `0x08` are unassigned. Retire FMT-212 and FMT-214. Stores
   written before are refused. The choices a maintainer can decide differently are in
-  [HOT leaf sections](../docs/HOT_LEAF_SECTIONS.md#open-choices).
+  [HOT leaf sections](../docs/HOT_LEAF_SECTIONS.md#choices).
 - Add [FMT-228](FMT-disk-format.md#fmt-228--compact-reference-block),
   [FMT-229](FMT-disk-format.md#fmt-229--strict-decoding-of-the-reference-block) and
   [FMT-230](FMT-disk-format.md#fmt-230--size-of-a-stored-reference-block): one compact block for
@@ -202,6 +249,12 @@
   summary, and any doubt counts as changed code. Its dispositions entries are judged as before and
   are never told to remap or delete a mutant the lane did not measure. The scheduled full-scope
   report (CONV-206) is unchanged and still mutates every source its window changed.
+- Add the [VTP](VTP-valid-time-split.md) chapter: update and delete of a JSON or XML record for a part of
+  its valid time. An update keeps the record's node key on the changed piece; a delete ends the record
+  and every remaining piece is a new one. The response maps originals to pieces; nothing about the
+  origin is stored, and no stored byte changes. The interface is stable from 1.0. The interval planner,
+  the range type, the strict reading and canonical writing of bounds and the error codes are
+  implemented; no surface performs a split yet.
 - Add [QRY-901](QRY-query-execution.md#qry-901--an-xndiff-script-applied-to-the-first-revision-yields-the-second)
   and [QRY-902](QRY-query-execution.md#qry-902--a-diff-borrows-the-session-of-the-resource): the update
   script of `xn:diff`, run on the first revision, yields the second, and a diff leaves the session of
@@ -209,6 +262,16 @@
 - Add [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact): a copy of an XML subtree
   equals its source node by node, white space, empty comments and attribute order included. Imports
   keep trimming character data; the requirement names the calls that do.
+- Add XML valid time: [VER-402](VER-versioning-bitemporal.md#ver-402--xml-valid-time-records) and
+  [VER-403](VER-versioning-bitemporal.md#ver-403--xml-valid-time-index) (records and index),
+  [CONF-112](CONF-configuration.md#conf-112--valid-time-paths-of-an-xml-resource) (paths of an XML
+  resource), [QRY-910](QRY-query-execution.md#qry-910--xml-temporal-functions) (`xn:` functions) and
+  [REST-225](REST-api.md#rest-225--valid-time-parameters-when-creating-an-xml-resource) (creation
+  parameters). The records, the paths and the read functions are implemented on the exact scan; the
+  index, its functions and the REST parameters are not. The disk format does not change.
+- Change the XML bound paths of the
+  [native library](NATIVE-embedded-c-api.md) from paths of several steps to the one step defined by
+  [CONF-112](CONF-configuration.md#conf-112--valid-time-paths-of-an-xml-resource).
 - Change [CONF-111](CONF-configuration.md#conf-111--supported-hash-kinds) and
   [JAPI-113](JAPI-java-api.md#japi-113--hash-kind-api-domain): every creation surface names the
   hash choice `hashType`. `ResourceConfiguration.Builder.hashKind` becomes `hashType` without an
@@ -300,6 +363,10 @@
 - Clarify [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope): the L1 exclusion's
   stated reason. Requirements such as TXN-904 and NATIVE-508 do specify log output; each is verified
   by its own check rather than by the mutation lane. The shape, the filter and the census are unchanged.
+
+- Add the [OPS](OPS-operations.md) chapter with its distribution scope, OPS-101 to OPS-106: supported platforms per
+  artifact, native archives, one profile per release, a smoke test of every staged artifact with exact expected output,
+  promotion of exactly what was tested, and a rehearsal that proves a broken artifact blocks the release.
 
 - Clarify [FMT-202](FMT-disk-format.md#fmt-202--page-framing-and-checksum-scope).
   A reader may verify nonempty, direct, non-mapped FileChannel buffers with the system's

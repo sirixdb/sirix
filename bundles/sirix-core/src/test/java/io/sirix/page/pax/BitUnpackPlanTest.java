@@ -4,6 +4,7 @@
 package io.sirix.page.pax;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.lang.foreign.MemorySegment;
 import java.util.Arrays;
@@ -30,6 +31,28 @@ final class BitUnpackPlanTest {
         assertArrayEquals(Arrays.copyOfRange(residuals, from, from + lanes), group, width + " bits from " + from);
       }
     }
+  }
+
+  /**
+   * The last group whose two loads end inside the buffer: found here by trying every group. One
+   * more would read behind the page, one less would leave values to the slow tail.
+   */
+  @Test
+  void theLastGroupIsTheLastOneWhoseLoadsStayInTheBuffer() {
+    final int loaded = Long.BYTES * BitUnpackSimd.lanes() + Long.BYTES;
+    for (int width = 1; width <= BitUnpackSimd.MAX_BIT_WIDTH; width++) {
+      for (final int offset : new int[] {0, 3, 8, 21}) {
+        for (int length = 0; length <= offset + loaded + 40; length++) {
+          int expected = -1;
+          while (offset + ((expected + 1) * width >>> 6) * Long.BYTES + loaded <= length) {
+            expected++;
+          }
+          assertEquals(expected, BitUnpackSimd.lastVectorGroupStart(length, offset, width),
+              width + " bits at " + offset + " of " + length + " bytes");
+        }
+      }
+    }
+    assertEquals(-1, BitUnpackSimd.lastVectorGroupStart(1L << 20, 0, BitUnpackSimd.MAX_BIT_WIDTH + 1));
   }
 
   private static long[] residuals(final SplittableRandom random, final int width, final int count) {

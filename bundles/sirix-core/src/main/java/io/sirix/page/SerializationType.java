@@ -152,6 +152,12 @@ public enum SerializationType {
   /** The most references that a four-slot body holds. */
   private static final int FOUR_REFERENCES = 4;
 
+  /**
+   * The most older fragments a page reference can name: their number is stored in one byte. Writers
+   * bound the chain by it (VER-307).
+   */
+  public static final int MAX_OLDER_FRAGMENTS = 255;
+
   /** Hash form of a page reference that carries no hash (FMT-207). */
   public static final int HASH_FORM_NONE = 0;
 

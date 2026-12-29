@@ -14,8 +14,10 @@ import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -73,29 +75,85 @@ final class ChangeLogPassedLeafTest {
   }
 
   /**
-   * A value that replaces one as long adds nothing to a leaf, so a leaf near its limit is not split
-   * for it; only the replaced slot is stored.
+   * A replaced value counts for its leaf with what it adds: a leaf that the change fills to the last
+   * byte of its limit is not split, wherever the slot lies and whatever it held, and only the replaced
+   * slot is stored. One byte more splits the leaf.
    */
   @ParameterizedTest
-  @EnumSource(value = VersioningType.class, names = "FULL", mode = EnumSource.Mode.EXCLUDE)
-  void aReplacedValueOfTheSameLengthSplitsNoLeaf(final VersioningType versioning, @TempDir final Path directory)
-      throws IOException {
-    final int slots = 16;
+  @MethodSource("replacedValues")
+  void aReplacedValueCountsWithWhatItAdds(final VersioningType versioning, final int replaced, final int before,
+      final int added, @TempDir final Path directory) throws IOException {
     final Path path = create(versioning, directory);
+    // Two lengths of two bytes, and the five last bytes of the key, go with each value.
+    final int length = ChangeLogStorage.LEAF_BYTES / 16 - 9;
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
         JsonResourceSession session = database.beginResourceSession("data");
         JsonNodeTrx writer = session.beginNodeTrx()) {
       writer.insertObjectAsFirstChild();
       commit(writer, log -> {
-        // Lengths, and at most the five last bytes of the key, go with each value.
-        for (int revision = 16; revision < 16 + slots; revision++) {
-          put(log, ChangeLogStorage.slabKey(revision, 0), bytes(ChangeLogStorage.LEAF_BYTES / slots - 9));
+        for (int revision = 16; revision < 32; revision++) {
+          put(log, ChangeLogStorage.slabKey(revision, 0), bytes(revision == replaced
+              ? before
+              : length));
         }
       });
-      commit(writer, log -> put(log, ChangeLogStorage.slabKey(20, 0), bytes(ChangeLogStorage.LEAF_BYTES / slots - 9)));
+      commit(writer, log -> put(log, ChangeLogStorage.slabKey(replaced, 0), bytes(length + added)));
     }
-    assertEquals(List.of(key(20, 0)), stored(path).get(2));
+    final List<String> stored = stored(path).get(2);
+    if (added > 0) {
+      assertTrue(stored.size() > 1, "the leaf was not split: " + stored);
+    } else {
+      assertEquals(List.of(key(replaced, 0)), stored);
+    }
     check(path);
+  }
+
+  private static List<Arguments> replacedValues() {
+    final int length = ChangeLogStorage.LEAF_BYTES / 16 - 9;
+    final List<Arguments> cases = new ArrayList<>();
+    for (final VersioningType versioning : List.of(VersioningType.INCREMENTAL, VersioningType.DIFFERENTIAL,
+        VersioningType.SLIDING_SNAPSHOT)) {
+      for (final int replaced : new int[] {16, 20, 31}) {
+        for (final int before : new int[] {0, 1, length / 2, length - 1, length}) {
+          cases.add(Arguments.of(versioning, replaced, before, 0));
+        }
+        cases.add(Arguments.of(versioning, replaced, length, 1));
+      }
+    }
+    return cases;
+  }
+
+  /**
+   * The half that a new slot joins may be larger than the limit by that slot. A value that replaces one
+   * of its values with one as long, or shorter, does not split it.
+   */
+  @ParameterizedTest
+  @CsvSource({"0", "1", "2000"})
+  void aLeafLargerThanItsLimitIsNotSplitForAValueNoLonger(final int less, @TempDir final Path directory)
+      throws IOException {
+    final Path path = create(VersioningType.INCREMENTAL, directory);
+    final int length = ChangeLogStorage.CHUNK_BYTES;
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
+        JsonResourceSession session = database.beginResourceSession("data");
+        JsonNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertObjectAsFirstChild();
+      commit(writer, log -> {
+        for (int revision = 32; revision < 40; revision++) {
+          put(log, ChangeLogStorage.slabKey(revision, 0), bytes(length));
+        }
+        // Revision 48 differs from the others in a higher bit than they do from each other.
+        put(log, ChangeLogStorage.slabKey(48, 0), bytes(1));
+        put(log, ChangeLogStorage.slabKey(40, 0), bytes(length));
+      });
+      assertTrue(largestLeaf(path) > ChangeLogStorage.LEAF_BYTES, "no leaf is larger than its limit");
+      commit(writer, log -> put(log, ChangeLogStorage.slabKey(36, 0), bytes(length - less)));
+    }
+    assertEquals(List.of(key(36, 0)), stored(path).get(2));
+    check(path);
+  }
+
+  private static int largestLeaf(final Path path) throws IOException {
+    return ChangeLogCensusMain.largestLeaf(path.resolve("resources/data/data/sirix.data"));
   }
 
   /** A slot that was removed from a leaf stays removed while later keys pass the leaf. */

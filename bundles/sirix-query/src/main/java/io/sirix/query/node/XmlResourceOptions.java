@@ -3,6 +3,7 @@ package io.sirix.query.node;
 import io.brackit.query.QueryException;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.ReplacementNames;
+import io.sirix.access.ValidTimeConfig;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.access.trx.node.HashType;
@@ -20,7 +21,7 @@ import static java.util.Objects.requireNonNull;
  */
 record XmlResourceOptions(StorageType storageType, boolean buildPathSummary, boolean buildPathStatistics,
     boolean storeDeweyIds, HashType hashType, boolean descendantCounts, VersioningType versioningType,
-    boolean storeNodeHistory, int numberOfNodesBeforeAutoCommit) {
+    boolean storeNodeHistory, int numberOfNodesBeforeAutoCommit, @Nullable ValidTimeConfig validTimeConfig) {
 
   XmlResourceOptions {
     requireNonNull(storageType);
@@ -48,12 +49,15 @@ record XmlResourceOptions(StorageType storageType, boolean buildPathSummary, boo
     final boolean chosenCounts = call.descendantCounts() == null
         ? descendantCounts
         : call.descendantCounts();
-    if (chosenHashType == hashType && chosenCounts == descendantCounts) {
+    final ValidTimeConfig chosenValidTime = call.validTimeConfig() == null
+        ? validTimeConfig
+        : call.validTimeConfig();
+    if (chosenHashType == hashType && chosenCounts == descendantCounts && chosenValidTime == validTimeConfig) {
       return this;
     }
     XmlStoreOptions.requireCountsWithHashes(chosenHashType, chosenCounts);
     return new XmlResourceOptions(storageType, buildPathSummary, buildPathStatistics, storeDeweyIds, chosenHashType,
-        chosenCounts, versioningType, storeNodeHistory, numberOfNodesBeforeAutoCommit);
+        chosenCounts, versioningType, storeNodeHistory, numberOfNodesBeforeAutoCommit, chosenValidTime);
   }
 
   ResourceConfiguration create(final String resourceName, final @Nullable Instant commitTimestamp) {
@@ -68,6 +72,7 @@ record XmlResourceOptions(StorageType storageType, boolean buildPathSummary, boo
                                 .descendantCounts(descendantCounts)
                                 .versioningApproach(versioningType)
                                 .storeNodeHistory(storeNodeHistory)
+                                .validTimeConfig(validTimeConfig)
                                 .build();
   }
 }

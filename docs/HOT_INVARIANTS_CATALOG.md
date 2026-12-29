@@ -257,6 +257,9 @@ if (partials != null && partials.length > 0 && partials[0] != 0) {
 **Preservation operations**:
 - `addEntryWithPDep` — when adding β to parent's mask, β must be > all parent's existing disc bits (or, more precisely, β's absolute position ≥ parent.mostSigBitIndex's absolute position).
 - `splitParentAndRecurse` — recursion preserves trie condition by construction.
+- A leaf split — one page holds many keys, so its split bit can be more significant than the parent's
+  MSB. The writer asks first whether the parent admits it
+  ([HOT specification §4.5.3](HOT_INDEX_SPECIFICATION.md#453-integrate-propagating-a-binode), "Trie condition of a leaf split").
 
 **Current coverage**:
 - Validator: ❌ **NOT CHECKED**. ★ GAP — Stage C must add.
@@ -357,8 +360,8 @@ for (int depth = 0; depth < pathDepth; depth++) {
 - Tests: ❌ none. `MultiMaskSubLayoutTest` (12 tests) was removed in `09a20540c` together with the
   `HOTTrieWriter` helpers it exercised (`extractMultiMaskSubset`, `computePartialKeyMultiMaskDirect`,
   `MultiMaskSubLayout`) — no symbol of that sub-layout repositioning path survives, so the identity has
-  no consumer left to break. `PartialKeyMappingTest` and `HOTInvariantValidator` still use
-  `Long.compress` for partial-key extraction, but neither asserts the compress→expand round trip.
+  no consumer left to break. `HOTInvariantValidator` still uses
+  `Long.compress` for partial-key extraction, but does not assert the compress→expand round trip.
 - Writer: relies on JDK 21+'s correct `Long.compress` / `Long.expand` implementations.
 
 ---

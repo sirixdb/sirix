@@ -143,8 +143,8 @@ Persisted page images MUST use the registered page-kind byte followed by binary 
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [FileChannelReader.java](../bundles/sirix-core/src/main/java/io/sirix/io/filechannel/FileChannelReader.java):`readPageImage`; [FileChannelWriter.java](../bundles/sirix-core/src/main/java/io/sirix/io/filechannel/FileChannelWriter.java):`write`; [PageHasher.java](../bundles/sirix-core/src/main/java/io/sirix/io/PageHasher.java):`computeLong`; [NativePageChecksum.java](../bundles/sirix-core/src/main/java/io/sirix/io/NativePageChecksum.java):`load`, `verified`, `ChecksumCall`; [HashAlgorithm.java](../bundles/sirix-core/src/main/java/io/sirix/io/HashAlgorithm.java)
-- **Verified by:** [NativePageChecksumTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/NativePageChecksumTest.java); [NativePageChecksumCompatibilityTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/NativePageChecksumCompatibilityTest.java); [RevisionRootPageHashValidationTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionRootPageHashValidationTest.java); [GoldenCompositePageTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenCompositePageTest.java) **Planned:** FrameCorruptionConformance: negative/oversized/truncated lengths, bit flips, compressed and uncompressed images; compare FILE_CHANNEL and MEMORY_MAPPED failures.
+- **Code:** [FileChannelReader.java](../bundles/sirix-core/src/main/java/io/sirix/io/filechannel/FileChannelReader.java):`readPageImage`; [FileChannelWriter.java](../bundles/sirix-core/src/main/java/io/sirix/io/filechannel/FileChannelWriter.java):`write`; [PageHasher.java](../bundles/sirix-core/src/main/java/io/sirix/io/PageHasher.java):`computeLong`; [NativePageChecksum.java](../bundles/sirix-core/src/main/java/io/sirix/io/NativePageChecksum.java):`load`, `verified`, `ChecksumCall`; [HashAlgorithm.java](../bundles/sirix-core/src/main/java/io/sirix/io/HashAlgorithm.java); [SegmentXxh3.java](../bundles/sirix-core/src/main/java/io/sirix/io/SegmentXxh3.java):`hash`
+- **Verified by:** [NativePageChecksumTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/NativePageChecksumTest.java); [NativePageChecksumCompatibilityTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/NativePageChecksumCompatibilityTest.java); [SegmentXxh3PropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SegmentXxh3PropertyTest.java); [RevisionRootPageHashValidationTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionRootPageHashValidationTest.java); [GoldenCompositePageTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenCompositePageTest.java) **Planned:** FrameCorruptionConformance: negative/oversized/truncated lengths, bit flips, compressed and uncompressed images; compare FILE_CHANNEL and MEMORY_MAPPED failures.
 - **Evidence class:** code+test (focused execution of the mapped checksum suites; mapped tests not yet passed in a default CI lane for this baseline)
 - **Gap/note:** The admission, selection, lifetime and corruption assertions run without a native library. The installed-library assertions, and with them the foreign call itself, are conditional: they are skipped unless a supported host provides libxxhash, so no default lane has executed them for this baseline. Frame-corruption conformance remains planned.
 
@@ -535,7 +535,7 @@ before the change is merged.
 - **Evidence class:** code+test (focused execution of the mapped suites)
 - **Gap/note:** Added for the stale-sidecar defect found on 26 November 2026: truncate left the sidecars above the new frontier in place, their file name identified only `(resource, old revision, new revision)`, and a reissued revision whose commit published no sidecar of its own was therefore served the destroyed timeline's diff. The identity checks, both cache forms, removals and retained-pair restamps are implemented; focused core and offline REST regressions pass; the full conformance matrices remain planned. A sidecar of a restored resource is removed by the restore rather than refused per read, so core reads recompute diffs for copied history; REST repopulates its enriched cache on the first miss. Repopulating core sidecars for copied history is not specified. XML resources store no sidecars today (`storeDiffs` drives the JSON writer only), and the query diff route is covered only through the core reader it shares. Decided by the maintainer on 2026-12-06: a sidecar fragment that carries `data` is refused like a foreign one, rather than accepted with its data stripped; the refusal is not yet implemented.
 
-The update-diff sidecar `update-operations/diffFromRev<old>toRev<new>.json` is a rebuildable cache of one revision pair's update operations and not authoritative history (TXN-616). Its name identifies a revision pair of a resource, and truncate reissues revision numbers over different content (TXN-404, VER-101), so the name cannot establish which content the sidecar describes.
+The update-diff sidecar `update-operations/diffFromRev<old>toRev<new>.json` is a rebuildable cache of one revision pair's update operations and not authoritative history (TXN-616). It logs what the transaction did; a flat diff served from it serves the net effect of that log ([JAPI-306](JAPI-java-api.md#japi-306--a-flat-json-diff-applied-to-the-first-revision-yields-the-second)). Its name identifies a revision pair of a resource, and truncate reissues revision numbers over different content (TXN-404, VER-101), so the name cannot establish which content the sidecar describes.
 
 The REST-owned `diffFromRev<old>toRev<new>-enriched.json` cache is subject to the same incarnation identity and lifecycle rules. It persists `incarnation-id` without the three integrity members defined in the [sidecar envelope](../docs/DISK_FORMAT.md#json-revision-diff-sidecars). Both REST response representations MUST omit `incarnation-id` and the three internal integrity members; enriched cache reads MUST continue to reject the three integrity members.
 
@@ -1182,7 +1182,7 @@ behind the frame, and a span column whose total or last end is wrong.
 - **Code:** [HOTLeafBody.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafBody.java); [HOTLeafBodyWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafBodyWriter.java)
 - **Verified by:** [HOTLeafEnvelopeTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafEnvelopeTest.java); [HOTLeafSectionsPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafSectionsPropertyTest.java); [HOTLeafLayoutConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafLayoutConformanceTest.java); [HOTLeafPageRoutingIndexWorkTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/page/HOTLeafPageRoutingIndexWorkTest.java); [HOTLeafKeyContractTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafKeyContractTest.java); [HOTLeafPagePackedKeyBitsTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/page/HOTLeafPagePackedKeyBitsTest.java)
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** The bit columns keep little more than what differs between the keys of one leaf. A word stores at most two runs of bits, so that a probe is packed and a key is unpacked by two shifts and two masks per word. A free choice of bits would be smaller but needs a bit gather and a bit scatter per word (`Long.compress`, `Long.expand`), which OpenJDK 21 and 25 ran as loops of about 40 operations on a machine with BMI2 (see [HOT leaf sections](../docs/HOT_LEAF_SECTIONS.md#open-choices)).
+- **Gap/note:** The bit columns keep little more than what differs between the keys of one leaf. A word stores at most two runs of bits, so that a probe is packed and a key is unpacked by two shifts and two masks per word. A free choice of bits would be smaller but needs a bit gather and a bit scatter per word (`Long.compress`, `Long.expand`), which OpenJDK 21 and 25 ran as loops of about 40 operations on a machine with BMI2 (see [HOT leaf sections](../docs/HOT_LEAF_SECTIONS.md#choices)).
 
 The *suffix* of a key is what follows the common prefix. Suffixes are strictly ascending in
 unsigned byte order; a suffix that is a prefix of another comes first.
@@ -1317,7 +1317,7 @@ values only. Refuse each damaged field listed above through every reader.
 A leaf that one stored image describes completely MUST stay in the stored form in memory, in the
 leaf cache and in every reader. Loading it MUST NOT expand it into ordinary slots and MUST NOT do
 work or allocate memory that grows with the number of its entries, except to copy the image as one
-block. Two bounded exceptions exist. A leaf in suffix bytes (FMT-234 form 0) with at most 32 entries
+block. Two bounded exceptions exist. A leaf in suffix bytes (FMT-234 form 0) with 16 to 32 entries
 MAY build the same routing index a leaf in ordinary slots has; bit columns need none. The immutable
 image of a projection leaf that the metadata cache retains MAY hold one word for each key of at most
 eight bytes and one for the place of its value, charged to that cache; an image that is not retained
@@ -1755,7 +1755,9 @@ keeps that entry in an overflow page as well. Every entry costs fewer bytes here
 slotted form, so whatever that form holds fits a node-history page and its largest page frame. A
 writer MUST refuse to write, before any byte of the page is emitted, an entry that is neither a
 removed marker nor a revision list, and a list that is empty, not strictly ascending or holds a
-negative revision.
+negative revision. A reader MUST refuse the record of a history in an overflow page, with the key of
+its node, if it ends behind its kind, if its compression flag is neither 0 nor 1, or if its number is
+not positive or counts more than the bytes behind it hold, before it allocates anything for the list.
 
 *Room left.* Flag bits `0x10` to `0x40` are unassigned, and a 1.0 reader refuses them. A lane of
 values beside the lists, or an encoding of the whole page, would take one of them under FMT-403.
@@ -1820,7 +1822,7 @@ refuses; no other error and no allocation beyond the bounds above.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [NodeHistoryFrame.java](../bundles/sirix-core/src/main/java/io/sirix/page/NodeHistoryFrame.java):`lookup`; [KeyValueLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/KeyValueLeafPage.java):`readNodeHistory`, `mergeNodeHistory`, `copyNodeHistoryRuns`; [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`getEncodedNodeHistory`
-- **Verified by:** [NodeHistoryPagePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryPagePropertyTest.java); [NodeHistoryLookupAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryLookupAllocationBudgetTest.java); [NodeHistoryReadWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/NodeHistoryReadWorkBudgetTest.java); [NodeHistoryReadAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/NodeHistoryReadAllocationBudgetTest.java); [NodeHistoryRunsStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/NodeHistoryRunsStoreConformanceTest.java)
+- **Verified by:** [NodeHistoryPagePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryPagePropertyTest.java); [NodeHistoryIntoSlotsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryIntoSlotsConformanceTest.java); [NodeHistoryLookupAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryLookupAllocationBudgetTest.java); [NodeHistoryReadWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/NodeHistoryReadWorkBudgetTest.java); [NodeHistoryReadAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/NodeHistoryReadAllocationBudgetTest.java); [NodeHistoryRunsStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/NodeHistoryRunsStoreConformanceTest.java)
 - **Evidence class:** code+test
 - **Gap/note:** Written on 2026-12-24 with FMT-241. Instruction and cache-line counts are in [NODE_HISTORY_LAYOUT_STUDY.md](../docs/NODE_HISTORY_LAYOUT_STUDY.md#work-per-lookup); they are counts of named pages on one machine. The maintainer accepted the form on 2026-12-25 on the condition that neither reads nor commits are measurably slower than on main; the paired timing that shows it has to follow, and the requirement is partial until then.
 
@@ -1846,23 +1848,26 @@ A fragment that is read for modification gives its entries to the slotted page r
 of a run MUST be decoded at most once, whatever the number of its nodes. The slotted page MUST then
 hold what it would hold if each node had been copied by itself: the slots that a newer fragment has
 filled keep their entries, the heap counts no byte of a replaced entry as used, and the marks of the
-slots to preserve stand for the same nodes.
+slots to preserve stand for the same nodes. The slotted page MUST take a larger frame only when the images
+that it holds and the next one do not fit into the frame it has. An entry goes to an overflow page only when its
+image, with the bytes for a Dewey ID, is longer than 1,023 bytes or the largest frame has no room for it.
 
 **Acceptance criteria.** Budgets for page reads and for allocated bytes of a lookup, cold and warm.
 For arbitrary fragments, in which a newer one adds, replaces, removes and moves entries to overflow
 pages, compare the merged page with a plain map, and its frame with the frame of the same entries
 read from one page. Copy arbitrary choices of slots from an arbitrary page into an arbitrary slotted
-page and compare entries, heap counters, marks and the written image with a plain model.
+page and compare entries, heap counters, marks and the written image with a plain model. Fill a frame
+to its last byte and one byte beyond, for each frame size, and compare the frame and the overflow pages.
 
 ### FMT-244 — Joined lists of a node-history page
 
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [NodeHistoryJoiner.java](../bundles/sirix-core/src/main/java/io/sirix/page/NodeHistoryJoiner.java):`join`; [NodeHistoryEncoder.java](../bundles/sirix-core/src/main/java/io/sirix/page/NodeHistoryEncoder.java):`write`; [NodeHistoryFrame.java](../bundles/sirix-core/src/main/java/io/sirix/page/NodeHistoryFrame.java):`joinedList`, `checkJoinedLists`; [RevisionListCodec.java](../bundles/sirix-core/src/main/java/io/sirix/node/RevisionListCodec.java):`join`
-- **Verified by:** [NodeHistoryJoinedListsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryJoinedListsConformanceTest.java); [NodeHistoryJoinedListsPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryJoinedListsPropertyTest.java)
+- **Code:** [NodeHistoryJoiner.java](../bundles/sirix-core/src/main/java/io/sirix/page/NodeHistoryJoiner.java):`join`; [NodeHistoryEncoder.java](../bundles/sirix-core/src/main/java/io/sirix/page/NodeHistoryEncoder.java):`write`; [NodeHistoryFrame.java](../bundles/sirix-core/src/main/java/io/sirix/page/NodeHistoryFrame.java):`joinedList`, `checkJoinedLists`; [NodeHistoryCommonLists.java](../bundles/sirix-core/src/main/java/io/sirix/page/NodeHistoryCommonLists.java):`of`, `get`; [SlottedCommonLists.java](../bundles/sirix-core/src/main/java/io/sirix/page/SlottedCommonLists.java):`get`, `with`; [RevisionListCodec.java](../bundles/sirix-core/src/main/java/io/sirix/node/RevisionListCodec.java):`join`
+- **Verified by:** [NodeHistoryJoinedListsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryJoinedListsConformanceTest.java); [NodeHistoryJoinedListsPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryJoinedListsPropertyTest.java); [NodeHistoryCommonListsTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryCommonListsTest.java)
 - **Evidence class:** code+test
-- **Gap/note:** Written on 2026-12-25 on the maintainer's request, after a count of the joined 1.0 format: nodes that were added at different times and then change in the same commits stored up to 2.4 times the bytes of main. Whether it stays is the maintainer's decision, with the counts in [NODE_HISTORY_LAYOUT_STUDY.md](../docs/NODE_HISTORY_LAYOUT_STUDY.md#joined-lists).
+- **Gap/note:** Written on 2026-12-25 on the maintainer's request, after a count of the joined 1.0 format: nodes that were added at different times and then change in the same commits stored up to 2.4 times the bytes of main. The maintainer accepted it on 2026-12-26, if a lookup is no slower than on main; the counts are in [NODE_HISTORY_LAYOUT_STUDY.md](../docs/NODE_HISTORY_LAYOUT_STUDY.md#joined-lists).
 
 A page MAY hold long lists (FMT-241) of nodes that change together as *joined lists*. A *common
 list* of the page says the revisions they share, and each joined list has an *own part*, which is a
@@ -1898,7 +1903,19 @@ already had joined lists. Without joined lists, a page on which no two of five s
 eight revisions MUST be written without looking at any other list. A writer MUST NOT compare a list of a page with
 more than a fixed number of common lists, however many the page has.
 
-*Reader.* A lookup of a joined list decodes its own part and its common list and no other list. A merge
+*Reader.* A lookup of a joined list decodes its own part and its common list and no other list. However many
+lookups a loaded page serves, one after the other, it MUST decode a common list for the first of them that needs it
+only: the page keeps the decoded list as long as it lives, and a later lookup copies it and applies the own part.
+Lookups that need the list at the same time for the first time MAY each decode it, and each of them MUST return the
+right revisions. A page keeps at most 65,536 bytes of decoded common lists, counted as 4 bytes for each revision and
+24 for each list: the longest run of its common lists from number 0 on that stays within it. A lookup decodes any
+other common list each time. The size by which a cache charges the page MUST contain the whole of these bytes from
+the time the page is loaded, whether the lists are decoded yet or not, and MUST NOT count them as an allocator frame
+(MEM-202). A page without joined lists keeps nothing and has the size it had. A list that is no packed history is
+refused by every lookup that needs it, and not kept. A lookup of the transaction in a page under modification
+MUST NOT decode the common list of a slot either when the page still keeps the one with the same bytes: such a page
+keeps at most eight lists and 65,536 bytes, their stored bytes included, and starts anew with the next list that finds
+no room. A merge
 of fragments MUST keep joined lists as the fragments hold them, without decoding one. A page under
 modification MUST take the entry of a joined list without decoding it as well: its slot holds the bytes of
 the own part and of the common list side by side. That form exists in memory only; the record of kind 35 in
@@ -1919,7 +1936,11 @@ For arbitrary groups of lists with missed and extra changes compare the written 
 its fragments and a copy into slots with a plain map, and require that the image is never longer than
 that without joined lists. For each damage rule write an image that breaks only this rule. Require
 that a page without such groups has the image of FMT-241, and that a page read for modification and
-written again without a change of its joined lists keeps them.
+written again without a change of its joined lists keeps them. Look every joined list of a page up
+once, overwrite the bytes of its common lists, and count the later lookups that need them: none. Require
+the same revisions from threads that look up a page together, a size of the page that no lookup changes, and
+the limit of the kept lists at its edge. For a page under modification count the lists that lookups of all
+its joined slots decode.
 
 ### FMT-245 — The head of a record page
 
@@ -2014,7 +2035,7 @@ backend; with 2^31 - 3 require that the number is no reason to refuse.
 - **Code:** [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`getSlottedValue`, `lookupSlotOrCached`, `lookupSlotWithGuard`, `loadHOTPage`; [PathSummaryReader.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/PathSummaryReader.java):`moveTo`; [AbstractNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeReadOnlyTrx.java):`moveToLegacy`
 - **Verified by:** [UnreadablePageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/UnreadablePageConformanceTest.java)
 - **Evidence class:** code+test
-- **Gap/note:** Written on 2026-12-25 for finding S1 of the [format audit](../docs/FORMAT_FREEZE_AUDIT.md#2-should-be-changed-before-the-freeze). It changes no byte. An index that declines and makes the query read the document is not covered: that is an answer, and a correct one. An advisory read-ahead may ignore an error, because the read that follows reports it.
+- **Gap/note:** Written on 2026-12-25 for finding S1 of the [format audit](../docs/FORMAT_FREEZE_AUDIT.md#2-should-be-changed-before-the-freeze). The maintainer accepted on 2026-12-26 that such a page is reported as an error. It changes no byte. An index that declines and makes the query read the document is not covered: that is an answer, and a correct one. An advisory read-ahead may ignore an error, because the read that follows reports it.
 
 A read that needs a page which cannot be read, or whose bytes a check refuses, MUST fail with that error.
 It MUST NOT answer that the record, the path or the index entry does not exist, and it MUST end. The
@@ -2023,7 +2044,8 @@ transaction stays usable for pages it can read.
 **Acceptance criteria.** In a stored resource make the length word of the overflow pages, and of the leaves
 of an index, one that no reader accepts. Require the error from a move to the node, from the read of its
 record, from both slot lookups, from a walk of the index and from the opening of a path summary whose record
-is in such a page, and that the reader still reads another node.
+is in such a page, and that the reader still reads another node. A node that does not exist, in a page that has
+other nodes, stays absent without an error.
 
 ### FMT-249 — Which references carry a checksum
 
@@ -2031,7 +2053,7 @@ is in such a page, and that the reader still reads another node.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [ReferenceBlock.java](../bundles/sirix-core/src/main/java/io/sirix/page/ReferenceBlock.java):`writeFragments`, `readFragments`; [OverflowReferences.java](../bundles/sirix-core/src/main/java/io/sirix/page/OverflowReferences.java); [PageReference.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageReference.java):`setToFragment`; [VersioningType.java](../bundles/sirix-core/src/main/java/io/sirix/settings/VersioningType.java)
-- **Verified by:** [PageChecksumConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/PageChecksumConformanceTest.java); [CompactReferenceBlockTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/CompactReferenceBlockTest.java); [CompactReferenceBlockStrictTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/CompactReferenceBlockStrictTest.java); [NodeHistoryPageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryPageConformanceTest.java); [OverflowSlotSidecarWireTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/OverflowSlotSidecarWireTest.java); [OwnedRecordPageChecksumConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/OwnedRecordPageChecksumConformanceTest.java); [HOTProjectionEntryReadTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/reader/HOTProjectionEntryReadTest.java)
+- **Verified by:** [PageChecksumConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/PageChecksumConformanceTest.java); [CompactReferenceBlockTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/CompactReferenceBlockTest.java); [CompactReferenceBlockStrictTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/CompactReferenceBlockStrictTest.java); [NodeHistoryPageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryPageConformanceTest.java); [OverflowSlotSidecarWireTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/OverflowSlotSidecarWireTest.java); [OwnedRecordPageChecksumConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/OwnedRecordPageChecksumConformanceTest.java); [ReferenceBlockWriteAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ReferenceBlockWriteAllocationBudgetTest.java) (an entry takes no more memory); [HOTProjectionEntryReadTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/reader/HOTProjectionEntryReadTest.java)
 - **Evidence class:** code+test
 - **Gap/note:** Written on 2026-12-25 for finding M1 of the [format audit](../docs/FORMAT_FREEZE_AUDIT.md#1-must-be-changed-before-the-freeze). The maintainer decides after a paired timing whether it stays; the commits of this requirement can be removed alone. Not covered: the segment references of a projection, whose descriptors hold a checksum of their own, and a resource that is opened with `verifyChecksumsOnRead` off.
 
@@ -3128,6 +3150,53 @@ Let a transaction add `n` values to a dictionary.
    discard them, and what they leave behind MUST satisfy FMT-307. A failed pass MUST make the
    transaction rollback-only.
 
+### FMT-309 — A HOT index takes every value a leaf page can hold
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`splitLeafAndDischargeOverflow`; [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`leafSplitKeepsTrieCondition`; [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`subInsertKeepsTrieCondition`; [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`affectedKeysPartFromKeyAt`; [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`refreshHeightsAboveTouched`; [HOTIncrementalInsert.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/HOTIncrementalInsert.java):`upperHalfPartial`; [HOTIncrementalInsert.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/HOTIncrementalInsert.java):`dropCutAwayBranches`; [HOTLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafPage.java):`updateValue`
+- **Verified by:** [HOTLargeValueInsertTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTLargeValueInsertTest.java); [HOTLargeValuePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTLargeValuePropertyTest.java); [HOTStraddlingLastChildTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStraddlingLastChildTest.java); [HOTUpperHalfTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTUpperHalfTest.java); [HOTNodeCutPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTNodeCutPropertyTest.java); [HOTSmallValueInsertTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTSmallValueInsertTest.java); [HOTSubInsertAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTSubInsertAllocationTest.java); [HOTStoredNodeSpliceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStoredNodeSpliceTest.java); [HOTKeyInFrontOfUpperHalfTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTKeyInFrontOfUpperHalfTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** Partial until a passing default-lane result is attributed to the tests (CONV-102). No stored byte changes its form. The bounded property test runs in the default lane; the search over 20 million operations which accompanied the change is recorded in its write-up and is not repeated in CI.
+
+A leaf page has 65,536 bytes and stores two length fields of two bytes with each entry. A value of
+at most 65,532 bytes therefore fits a page of its own, and is called *storable* here.
+
+1. Inserting a storable value under a new key, and replacing the value of a stored key by a storable
+   one, MUST succeed whatever else the index holds: whatever the sizes of the other values, and
+   whatever the size of the value it replaces. The old and the new value of one key need not fit one
+   page together.
+2. A value which is not storable MUST be refused, and the index MUST then be as it was before.
+3. After every such operation the index MUST satisfy FMT-301 to FMT-306 and hold exactly the keys and
+   values of a sorted map to which the same operations were applied.
+4. Neither a refusal of clause 1 nor a shape which breaks clause 3 may be answered by rebuilding the
+   index or by skipping a check. A split which has no place in its parent MUST be discharged by
+   splitting the smallest part of the path which has one.
+
+Four rules follow for the writer. A published HOT keeps one key in a leaf, so it needs none of them;
+a leaf page with many keys does.
+
+- **Where a leaf split may go.** The keys of one leaf page can differ at a bit which is *more*
+  significant than the most significant bit of the leaf's parent node. The bit of a node MUST be less
+  significant than the bit of its parent (I11), so the split of such a leaf MUST NOT become a node
+  below that parent. Nor may its bit become the parent's own most significant bit unless it is still
+  less significant than the bit of the node above.
+  This holds as well for an insert which starts below a node and does not
+  see it: the node MUST be asked before anything is published.
+- **What a new branch may stand beside.** A new key gets a leaf of its own on one side of a new bit,
+  and the children it parts from go on the other side. When one of them holds a key on the side of the
+  new key, a lookup of that key would go to the new leaf and miss it. The branch MUST NOT be
+  published then, whether or not the node has to be split for it.
+- **A one-bit names a branch.** A child's partial key MUST have a one at a bit only if a child in front
+  of it, equal to it at all more significant bits of the node, has a zero there. Two operations have to
+  see to it. A node which is cut between two children loses the branches whose zero-side lies in front
+  of the cut; the rear part MUST NOT carry their bits, and its first partial key is zero (I4). A leaf
+  which is split at a bit above the branches that lead to it leaves them to its lower half; the upper
+  half MUST NOT carry their bits.
+- **A half of several pages.** A half of a split leaf can be too large for one page and is then a
+  subtree. The heights of all nodes above MUST count it (FMT-306).
+
 ### FMT-401 — 1.0 format baseline
 
 - **Level:** MUST
@@ -3749,6 +3818,7 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-304 | See [HOT mutation leaf lifetime](#fmt-304--hot-mutation-leaf-lifetime) for verification and remaining gaps. | partial |
 | FMT-305 | [Current evidence and planned conformance](#fmt-305--hot-routable-key-bound) | partial |
 | FMT-306 | [HOTSubInsertSpineTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTSubInsertSpineTest.java); [HOTOuterHeightMaintenanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTOuterHeightMaintenanceTest.java); [HOTConstructedShapeIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTConstructedShapeIntegrationTest.java); [HOTStoredHeightSpineTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStoredHeightSpineTest.java); [HOTLookupShapeWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/HOTLookupShapeWorkBudgetTest.java); injected off-by-one height rejected by the invariant validator in `aWrongStoredHeightMisroutesNothingAndIsStillRejected`. **Planned:** HOTStoredHeightConformance: exact stored heights and ancestor continuity after every subtree-replacing mutation shape, growing and shrinking, on every versioning strategy, live and after cold reopen. | partial |
+| FMT-309 | [HOTLargeValueInsertTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTLargeValueInsertTest.java); [HOTLargeValuePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTLargeValuePropertyTest.java); [HOTStraddlingLastChildTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStraddlingLastChildTest.java); [HOTUpperHalfTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTUpperHalfTest.java); [HOTNodeCutPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTNodeCutPropertyTest.java); [HOTSmallValueInsertTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTSmallValueInsertTest.java); [HOTSubInsertAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTSubInsertAllocationTest.java); [HOTStoredNodeSpliceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStoredNodeSpliceTest.java); [HOTKeyInFrontOfUpperHalfTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTKeyInFrontOfUpperHalfTest.java) | partial |
 | FMT-401 | [FormatVersionBaselineTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/FormatVersionBaselineTest.java); [FormatRepairBoundaryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/FormatRepairBoundaryTest.java); [StorageTypeTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/StorageTypeTest.java); [InterruptedFirstCommitProofTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/InterruptedFirstCommitProofTest.java); [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java); [GoldenCompositePageTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenCompositePageTest.java) **Planned:** FormatBaselineConformance: mandatory later-reader compatibility with the frozen 1.0 corpus. | partial |
 | FMT-402 | Evidence and planned conformance: [FMT-402](#fmt-402--history-preserving-export-and-import). | partial |
 | FMT-403 | See [FMT-403 evidence and remaining gaps](#fmt-403--compatibility-after-10). | partial |
