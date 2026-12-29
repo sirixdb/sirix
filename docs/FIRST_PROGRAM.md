@@ -63,16 +63,21 @@ Often another program hands you the new version, and you want to know what is di
 1.0.0-beta7 this is one call, without a query:
 
 ```java
-try (var database = Databases.openJsonDatabase(Path.of("shop"));
-    var session = database.beginResourceSession("orders")) {
-  String changes = JsonNewVersion.store(session, "[{\"id\": 1, \"price\": 90, \"status\": \"shipped\"}]");
-}
+// session: a JSON resource that holds {"id":1,"price":100,"status":"paid"}
+String changes = JsonNewVersion.store(session, "{\"id\":1,\"price\":95,\"status\":\"shipped\"}");
 ```
 
-It commits the text as the next revision and returns the difference in the format of step 3. A field that
-keeps its name and its type keeps its history. Elements of an array have no name; they are matched by
-similarity, so an element that changed a lot appears as removed and added. If you know what to change,
-an update as in step 2 is cheaper: this call reads both documents completely.
+It commits the text as the next revision and returns the difference in the format of step 3:
+
+```text
+{"database":"shop","resource":"orders","old-revision":1,"new-revision":2,"diffs":[{"update":{"nodeKey":3,"path":"/price","type":"number","value":95}},{"update":{"nodeKey":4,"path":"/status","type":"string","value":"shipped"}}]}
+```
+
+A field that keeps its name and its type keeps its history. Elements of an array have no name. They are
+matched by similarity: an object in an array is recognised as long as at least half of it stayed the same.
+Below that it comes back as one `replace`, and its history starts again. A field that moved to another
+place in its object is reported as `delete` and `insert`. If you know what to change, an update as in
+step 2 is cheaper: this call reads both documents completely.
 
 ## XML
 

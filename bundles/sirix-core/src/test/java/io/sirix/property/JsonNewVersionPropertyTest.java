@@ -11,6 +11,7 @@ import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.node.NodeKind;
 import io.sirix.service.json.JsonNewVersion;
 import io.sirix.service.json.serialize.JsonSerializer;
 import io.sirix.settings.VersioningType;
@@ -33,6 +34,7 @@ import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -44,8 +46,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * included.</li>
  * <li>Every earlier version stays readable, also after the database was closed and opened.</li>
  * <li>The difference is empty exactly when the two documents are the same text.</li>
- * <li>The nodes JAPI-308 calls kept have the same key; a kept value that differs is one
- * update.</li>
+ * <li>The nodes JAPI-308 calls kept have the same key; a kept value that differs is one update, if
+ * the member did not move among its siblings.</li>
  * </ul>
  */
 class JsonNewVersionPropertyTest {
@@ -148,8 +150,10 @@ class JsonNewVersionPropertyTest {
       switch (entry.getKey()) {
         case "update" -> updates.merge(details.get("nodeKey").getAsLong(), 1, Integer::sum);
         case "replace" -> ended.add(details.get("oldNodeKey").getAsLong());
-        default -> {
+        case "delete" -> ended.add(details.get("nodeKey").getAsLong());
+        case "insert" -> {
         }
+        default -> throw new AssertionError("unknown operation " + operation);
       }
     }
     try (final var old = session.beginNodeReadOnlyTrx(index); final var now = session.beginNodeReadOnlyTrx(index + 1)) {
@@ -158,14 +162,43 @@ class JsonNewVersionPropertyTest {
         assertEquals(old.getNodeKey(), now.getNodeKey(), "the root is kept");
       }
       if (before.isJsonObject() && after.isJsonObject()) {
-        checkKeptMembers(old, now, before.getAsJsonObject(), after.getAsJsonObject(), updates, ended);
+        checkKeptMembers(old, now, before.getAsJsonObject(), after.getAsJsonObject(), updates, ended, false);
+      }
+      checkMembersOfEveryKeptObject(old, now);
+    }
+  }
+
+  /**
+   * The same rule for objects the model cannot name, those in arrays: what is kept, keeps its
+   * members.
+   */
+  private static void checkMembersOfEveryKeptObject(final JsonNodeReadOnlyTrx old, final JsonNodeReadOnlyTrx now) {
+    for (long key = 1; key <= old.getMaxNodeKey(); key++) {
+      if (!old.moveTo(key) || !now.moveTo(key) || !isObject(old) || !isObject(now)) {
+        continue;
+      }
+      final Map<String, Long> oldKeys = members(old);
+      final Map<String, Long> newKeys = members(now);
+      for (final Map.Entry<String, Long> member : oldKeys.entrySet()) {
+        final Long newKey = newKeys.get(member.getKey());
+        if (newKey != null && old.moveTo(member.getValue()) && now.moveTo(newKey) && old.getKind() == now.getKind()) {
+          assertEquals(member.getValue(), newKey, "member " + member.getKey() + " of the object " + key);
+        }
       }
     }
   }
 
-  /** Both transactions stand on the objects {@code before} and {@code after}. */
+  private static boolean isObject(final JsonNodeReadOnlyTrx reader) {
+    return reader.getKind() == NodeKind.OBJECT || reader.getKind() == NodeKind.OBJECT_NAMED_OBJECT;
+  }
+
+  /**
+   * Both transactions stand on the objects {@code before} and {@code after}. {@code moved} says that
+   * one of the objects around them moved among its siblings.
+   */
   private static void checkKeptMembers(final JsonNodeReadOnlyTrx old, final JsonNodeReadOnlyTrx now,
-      final JsonObject before, final JsonObject after, final Map<Long, Integer> updates, final Set<Long> ended) {
+      final JsonObject before, final JsonObject after, final Map<Long, Integer> updates, final Set<Long> ended,
+      final boolean moved) {
     final Map<String, Long> oldKeys = members(old);
     final Map<String, Long> newKeys = members(now);
     for (final Map.Entry<String, JsonElement> member : before.entrySet()) {
@@ -177,14 +210,19 @@ class JsonNewVersionPropertyTest {
       final long key = oldKeys.get(member.getKey());
       assertEquals(key, newKeys.get(member.getKey()), () -> member.getKey() + " in " + before + " -> " + after);
       if (oldValue.isJsonPrimitive()) {
-        assertEquals(oldValue.equals(newValue)
+        // JAPI-306: a node that also moved among its siblings is a delete and an insert, content included.
+        final int expected = oldValue.equals(newValue) || moved || ended.contains(key)
             ? 0
-            : 1, updates.getOrDefault(key, 0), () -> member.getKey() + " in " + before + " -> " + after);
-        assertTrue(!ended.contains(key));
+            : 1;
+        assertEquals(expected, updates.getOrDefault(key, 0), () -> member.getKey() + " in " + before + " -> " + after);
+        if (List.copyOf(before.keySet()).equals(List.copyOf(after.keySet()))) {
+          assertFalse(ended.contains(key), () -> member.getKey() + " did not move in " + before + " -> " + after);
+        }
       } else if (oldValue.isJsonObject()) {
         old.moveTo(key);
         now.moveTo(key);
-        checkKeptMembers(old, now, oldValue.getAsJsonObject(), newValue.getAsJsonObject(), updates, ended);
+        checkKeptMembers(old, now, oldValue.getAsJsonObject(), newValue.getAsJsonObject(), updates, ended,
+            moved || ended.contains(key));
       }
     }
   }

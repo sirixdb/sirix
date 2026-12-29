@@ -187,7 +187,7 @@ public final class JsonFMSE implements JsonImportDiff, AutoCloseable {
       matching.add(wtx.getNodeKey(), rtx.getNodeKey());
       if (wtx.getKind() == NodeKind.OBJECT) {
         // Before the match by similarity: a name says more about identity than an equal value elsewhere.
-        matchFieldsByName(wtx.getNodeKey(), rtx.getNodeKey(), wtx, rtx, matching);
+        matchFieldsByName(LongArrayList.of(wtx.getNodeKey(), rtx.getNodeKey()), wtx, rtx, matching);
       }
       removeMatched(labelOldRevVisitor, matching::partner);
       removeMatched(labelNewRevVisitor, matching::reversePartner);
@@ -203,26 +203,38 @@ public final class JsonFMSE implements JsonImportDiff, AutoCloseable {
     final NodeComparator<Long> innerComparator = new JsonInnerNodeComparator(matching, this.wtx, this.rtx,
         comparisonUtils, descendantsOldRev, descendantsNewRev);
 
-    FMSEAlgorithm.match(oldLabels, newLabels, matching::add, innerComparator);
+    // The objects matched here, old key before new key. Their fields follow them.
+    final LongArrayList matchedObjects = new LongArrayList();
+    FMSEAlgorithm.match(oldLabels, newLabels, (oldKey, newKey) -> {
+      matching.add(oldKey, newKey);
+      wtx.moveTo(oldKey);
+      if (isObject(wtx.getKind())) {
+        matchedObjects.add(oldKey);
+        matchedObjects.add(newKey);
+      }
+    }, innerComparator);
+    matchFieldsByName(matchedObjects, wtx, rtx, matching);
 
     return matching;
   }
 
   /**
-   * Matches the members of two matched objects that have the same name and the same kind, and goes on
-   * below members that are objects themselves (JAPI-308). A name that occurs more than once stands
-   * for its first occurrence. Visits each member of a matched object once.
+   * Matches the members of matched objects that have the same name and the same kind, and goes on
+   * below members that are objects themselves (JAPI-308). A member leaves a partner it has in another
+   * object: it belongs to its own object first. A name that occurs more than once stands for its
+   * first occurrence.
+   *
+   * @param pending pairs of matched objects, old key before new key; empty afterwards
    */
-  private static void matchFieldsByName(final long oldRoot, final long newRoot, final JsonNodeReadOnlyTrx oldRtx,
+  private static void matchFieldsByName(final LongArrayList pending, final JsonNodeReadOnlyTrx oldRtx,
       final JsonNodeReadOnlyTrx newRtx, final JsonMatching matching) {
-    // Pairs of matched objects whose members are still to be compared.
-    final LongArrayList pending = new LongArrayList();
-    pending.add(oldRoot);
-    pending.add(newRoot);
     while (!pending.isEmpty()) {
-      newRtx.moveTo(pending.popLong());
-      oldRtx.moveTo(pending.popLong());
-      if (!oldRtx.moveToFirstChild() || !newRtx.moveToFirstChild()) {
+      final long newObject = pending.popLong();
+      final long oldObject = pending.popLong();
+      oldRtx.moveTo(oldObject);
+      newRtx.moveTo(newObject);
+      // A pair is out of date if a member of an object around it took one of the two.
+      if (!matching.contains(oldObject, newObject) || !oldRtx.moveToFirstChild() || !newRtx.moveToFirstChild()) {
         continue;
       }
       // One map per object: clearing a shared one would cost the size of the largest object each time.
@@ -234,8 +246,11 @@ public final class JsonFMSE implements JsonImportDiff, AutoCloseable {
         // Removed whether it matches or not, so that a second occurrence finds nothing. Nothing is 0, the
         // key of the document root, which is no field.
         final long oldKey = oldFields.removeLong(newRtx.getName().getLocalName());
-        if (oldKey != 0 && oldRtx.moveTo(oldKey) && oldRtx.getKind() == newRtx.getKind()) {
-          final long newKey = newRtx.getNodeKey();
+        final long newKey = newRtx.getNodeKey();
+        if (oldKey != 0 && !matching.contains(oldKey, newKey) && oldRtx.moveTo(oldKey)
+            && oldRtx.getKind() == newRtx.getKind()) {
+          matching.remove(oldKey);
+          matching.remove(matching.reversePartner(newKey));
           matching.add(oldKey, newKey);
           if (newRtx.getKind() == NodeKind.OBJECT_NAMED_OBJECT) {
             pending.add(oldKey);
@@ -244,6 +259,10 @@ public final class JsonFMSE implements JsonImportDiff, AutoCloseable {
         }
       } while (newRtx.moveToRightSibling());
     }
+  }
+
+  private static boolean isObject(final NodeKind kind) {
+    return kind == NodeKind.OBJECT || kind == NodeKind.OBJECT_NAMED_OBJECT;
   }
 
   /** Takes the nodes that have a partner out of the lists the match by similarity works on. */

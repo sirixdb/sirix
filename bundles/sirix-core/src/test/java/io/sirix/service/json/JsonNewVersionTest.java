@@ -154,6 +154,37 @@ final class JsonNewVersionTest {
     }
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"\"id\":1,\"price\":100", "\"id\":1,\"price\":100,\"status\":\"paid\"",
+      "\"id\":1,\"price\":100,\"to\":{\"city\":\"Bern\"},\"items\":[1,2]"})
+  @Verifies("JAPI-308")
+  void aChangedFieldOfAnObjectInAnArrayIsOneUpdate(final String order) {
+    final String others = "{\"id\":7,\"price\":70},{\"id\":8,\"price\":80}";
+    final String before = "[" + others + ",{" + order + "}]";
+    JsonNewVersion.store(session, before);
+    final long price = keyInElement(2, 2, "price");
+    final String after = before.replace("\"price\":100", "\"price\":95");
+    final String answer = JsonNewVersion.store(session, after);
+    assertEquals(price, keyInElement(3, 2, "price"));
+    assertTrue(answer.endsWith("\"diffs\":[{\"update\":{\"nodeKey\":" + price
+        + ",\"path\":\"/[2]/price\",\"type\":\"number\",\"value\":95}}]}"), answer);
+    assertEquals(after, text(3));
+  }
+
+  /** Two orders exchange their prices. Each price stays with its order. */
+  @Test
+  @Verifies("JAPI-308")
+  void fieldsDoNotWanderBetweenTheObjectsOfAnArray() {
+    JsonNewVersion.store(session, "[{\"id\":1,\"name\":\"pen\",\"price\":5},{\"id\":2,\"name\":\"ink\",\"price\":7}]");
+    final long first = keyInElement(2, 0, "price");
+    final long second = keyInElement(2, 1, "price");
+    final String after = "[{\"id\":1,\"name\":\"pen\",\"price\":7},{\"id\":2,\"name\":\"ink\",\"price\":5}]";
+    JsonNewVersion.store(session, after);
+    assertEquals(first, keyInElement(3, 0, "price"));
+    assertEquals(second, keyInElement(3, 1, "price"));
+    assertEquals(after, text(3));
+  }
+
   @Test
   @Verifies("JAPI-308")
   void aNestedFieldKeepsItsNodeWhenEverythingAroundItChanges() {
@@ -302,6 +333,22 @@ final class JsonNewVersionTest {
         while (!name.equals(reader.getName().getLocalName())) {
           assertTrue(reader.moveToRightSibling(), name);
         }
+      }
+      return reader.getNodeKey();
+    }
+  }
+
+  /** The key of a field of the object at {@code index} of the array that is the document. */
+  private long keyInElement(final int revision, final int index, final String name) {
+    try (final var reader = session.beginNodeReadOnlyTrx(revision)) {
+      assertTrue(reader.moveToFirstChild(), "the array");
+      assertTrue(reader.moveToFirstChild(), "its first element");
+      for (int i = 0; i < index; i++) {
+        assertTrue(reader.moveToRightSibling());
+      }
+      assertTrue(reader.moveToFirstChild());
+      while (!name.equals(reader.getName().getLocalName())) {
+        assertTrue(reader.moveToRightSibling(), name);
       }
       return reader.getNodeKey();
     }

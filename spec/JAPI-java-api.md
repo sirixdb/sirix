@@ -438,18 +438,16 @@ Every comparison of two JSON revisions MUST use this rule: the flat diff in all 
 - **Code:** [JsonFMSE.java](../bundles/sirix-core/src/main/java/io/sirix/diff/algorithm/fmse/json/JsonFMSE.java):`matchFieldsByName`
 - **Verified by:** [JsonNewVersionPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/JsonNewVersionPropertyTest.java); [JsonNewVersionTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/JsonNewVersionTest.java)
 - **Evidence class:** code+test (local execution)
-- **Gap/note:** Array elements have no name. They are matched by similarity, as before, and this requirement promises nothing for them: an element of which half or more changed becomes a new node. A key of its own for array elements, such as an `id` member, is open for the maintainer ([decision](../docs/FIRST_HOUR.md#decisions-for-the-maintainer)). That each member is visited once is checked by reading the code, not by a test.
+- **Gap/note:** Array elements have no name. They are matched by similarity, and this requirement does not promise which element is matched with which. An object in an array is a candidate if at least half of its descendants are unchanged; below that it becomes a new node. A key of its own for array elements, such as an `id` member, is open for the maintainer ([decision](../docs/FIRST_HOUR.md#decisions-for-the-maintainer)).
 
-When a complete new JSON document is imported over an old one (`jn:import`, [JAPI-118](#japi-118--a-new-version-in-one-call)), the history of a field MUST NOT end because its value changed. A node is **kept** if
+When a complete new JSON document is imported over an old one (`jn:import`, [JAPI-118](#japi-118--a-new-version-in-one-call)), the history of a field MUST NOT end because its value changed. A node is **kept** if it has the same node key in both revisions.
 
-1. it is the root value, and the root is an object in both versions or an array in both versions; or
-2. it is a member of a kept object, a member with the same name exists in the partner of that object, and both values have the same JSON type: object, array, string, number, boolean or null.
+1. The root value MUST be kept if it is an object in both versions or an array in both versions.
+2. If an object is kept, wherever it is, each of its members MUST be kept if the object has a member with the same name in both versions and both values have the same JSON type: object, array, string, number, boolean or null. This MUST hold also if an equal member exists in another object.
+3. A kept member whose string, number or boolean differs MUST appear in the flat diff as one `update`, not as a deletion and an insertion, unless it or an object around it also moved among its siblings: a moved node is a `delete` and an `insert` with the same node key, content included ([JAPI-306](#japi-306--a-flat-json-diff-applied-to-the-first-revision-yields-the-second)). A member whose value changed its JSON type is a replacement under [JAPI-301](#japi-301--json-type-changing-value-replacement).
+4. An object in an array of which one member changed, while its other members and all other elements are unchanged and at least half of its descendants stay, MUST be kept.
 
-A kept node MUST have the same node key in both revisions. A kept member whose string, number or boolean differs MUST appear in the flat diff as one `update`, not as a deletion and an insertion. A member whose value changed its JSON type is a replacement under [JAPI-301](#japi-301--json-type-changing-value-replacement).
-
-If an object holds a name more than once, the rule applies to the first occurrence in each version.
-
-Finding the kept nodes MUST visit each member of a kept object once.
+If an object holds a name more than once, rule 2 applies to the first occurrence in each version.
 
 ## Replacement rationale (informative)
 
