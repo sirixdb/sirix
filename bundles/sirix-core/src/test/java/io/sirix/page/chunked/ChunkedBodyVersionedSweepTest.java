@@ -19,6 +19,7 @@ import io.sirix.node.NodeKind;
 import io.sirix.page.ChunkedBodyConfig;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageKind;
+import io.sirix.page.SlottedPages;
 import io.sirix.settings.VersioningType;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -65,6 +66,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * a chunk holding nothing but tombstones has to materialize like any other, and combine's shadowing
  * decisions have to keep reading it correctly.
  */
+@SlottedPages("the framed body of a slotted page")
 final class ChunkedBodyVersionedSweepTest {
 
   /**

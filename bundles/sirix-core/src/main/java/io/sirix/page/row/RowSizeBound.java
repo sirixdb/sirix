@@ -5,6 +5,7 @@ package io.sirix.page.row;
 
 import static io.sirix.page.row.RowPageLayout.bits;
 
+import java.lang.foreign.MemorySegment;
 import java.util.Arrays;
 
 /**
@@ -33,9 +34,18 @@ public final class RowSizeBound {
   private final long[] divisors = new long[NUMBER_COLUMNS];
   private int[] columnOf = new int[0];
 
+  // The times of the path that is being taken, those of the class that came first.
+  private int timeClass;
+  private int times;
+  private long anyTime;
+  private long leastTime;
+  private long mostTime;
+  private long timeDivisor;
+
   /** Start with a page of one row. */
   public void clear() {
     bits = 0;
+    times = 0;
   }
 
   /** The bytes that the body of the row page has at least. */
@@ -70,6 +80,55 @@ public final class RowSizeBound {
     if (different > 0) {
       bits += bytes * Byte.SIZE
           + Math.min(ownBits(different, longest), dictionaryBits(different, different, bytes));
+    }
+  }
+
+  /**
+   * Take a text of a path if it is a time, which is a number on a row page, in a column of its own.
+   *
+   * @return {@code false} if it stays a text
+   */
+  public boolean takesTime(final MemorySegment texts, final int offset, final int length) {
+    final int found = TimestampText.classOf(texts, offset, length);
+    if (found == ValueClass.TEXT) {
+      return false;
+    }
+    final long time = TimestampText.parse(texts, offset, found);
+    if (time == TimestampText.NOT_A_TIME) {
+      return false;
+    }
+    if (times == 0) {
+      timeClass = found;
+      anyTime = time;
+      leastTime = time;
+      mostTime = time;
+      timeDivisor = found == ValueClass.TIME_MILLIS // whose columns never have a divisor
+          ? 1
+          : 0;
+    } else if (found != timeClass) {
+      return true;
+    }
+    times++;
+    leastTime = Math.min(leastTime, time);
+    mostTime = Math.max(mostTime, time);
+    if (timeDivisor != 1) {
+      timeDivisor = Math.abs(RowColumnEncoder.commonDivisor(timeDivisor, time - anyTime));
+    }
+    return true;
+  }
+
+  /**
+   * End a path whose different texts were asked for times.
+   *
+   * @param values how many texts the path has
+   * @param different how many different ones
+   */
+  public void addTimes(final int values, final int different) {
+    if (times > 0) {
+      addColumn(leastTime, mostTime, timeDivisor, times == different
+          ? values
+          : times);
+      times = 0;
     }
   }
 
@@ -129,8 +188,15 @@ public final class RowSizeBound {
       }
     }
     for (int column = 0; column < columns; column++) {
-      bits += 3L * Byte.SIZE
-          + RowColumnEncoder.leastNumberBits(most[column] - least[column], divisors[column], counts[column]);
+      addColumn(least[column], most[column], divisors[column], counts[column]);
     }
+  }
+
+  /**
+   * A column of numbers has a descriptor of two bytes and its smallest number in at least one more. The column can have
+   * numbers that were not told, so nothing is said of the size of the smallest.
+   */
+  private void addColumn(final long smallest, final long largest, final long divisor, final int count) {
+    bits += 3L * Byte.SIZE + RowColumnEncoder.leastNumberBits(largest - smallest, divisor, count);
   }
 }
