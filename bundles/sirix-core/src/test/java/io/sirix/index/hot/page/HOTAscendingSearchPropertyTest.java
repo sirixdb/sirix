@@ -165,7 +165,10 @@ final class HOTAscendingSearchPropertyTest {
     }
   }
 
-  /** What is carried forward: each live entry of the oldest leaf whose key no newer leaf holds. */
+  /**
+   * What is carried forward: each live entry of the oldest leaf whose key no newer leaf holds. A split
+   * may have given some of the keys to another leaf since; those are passed over, and no others.
+   */
   @Property(tries = 200)
   void theEntriesOnlyTheOldestLeafHoldsAreCarriedForward(@ForAll final long seed,
       @ForAll @IntRange(min = 1, max = 4) final int fragments, @ForAll @IntRange(max = 2) final int shape,
@@ -180,6 +183,8 @@ final class HOTAscendingSearchPropertyTest {
       newestFirst.add(fragment);
       fragment.forEach(complete::putIfAbsent);
     }
+    final int movedOf8 = random.nextInt(8);
+    complete.keySet().removeIf(key -> random.nextInt(8) < movedOf8);
     final List<HOTLeafPage> pages = new ArrayList<>();
     try (HOTLeafPage current = leaf(complete, false)) {
       for (final NavigableMap<byte[], byte[]> fragment : newestFirst) {

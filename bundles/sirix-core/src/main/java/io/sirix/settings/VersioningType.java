@@ -2009,11 +2009,12 @@ public enum VersioningType {
     // of the aging fragment on the DEFAULT COMMIT PATH — over a thousand iterations in an ordinary
     // commit — so it must not touch a shared counter per iteration.
     long reemitted = 0;
-    final HOTLeafPage oldest = fragmentsNewestFirst.get(fragmentCount - 1);
+    final int newerFragments = fragmentCount - 1;
+    final HOTLeafPage oldest = fragmentsNewestFirst.get(newerFragments);
     final boolean projectionValues = oldest.getIndexType().hasOpaqueValues();
     final int oldestEntryCount = oldest.getEntryCount();
     // The keys ascend, so the search in each leaf goes on behind the key before.
-    final int[] places = new int[fragmentCount - 1];
+    final int[] places = new int[newerFragments];
     int place = 0;
     byte[] key = {};
     for (int j = 0; j < oldestEntryCount; j++) {
@@ -2029,7 +2030,7 @@ public enum VersioningType {
       }
       key = oldest.getKey(j, key);
       boolean shadowedByNewerFragment = false;
-      for (int f = 0; f < fragmentCount - 1; f++) {
+      for (int f = 0; f < newerFragments; f++) {
         final int found = fragmentsNewestFirst.get(f).findEntryFrom(key, places[f]);
         if (found >= 0) {
           places[f] = found + 1;
