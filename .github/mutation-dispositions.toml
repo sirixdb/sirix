@@ -2503,28 +2503,26 @@ for every shift from 0 to 7 because 57 <= 64 - 7, so the same single load gives 
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafBody"
 method = "compareKeyTail"
-descriptor = "(I[BII)I"
+descriptor = "(I[BIIZ)I"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [35]
+indexes = [36]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "d17c7f6026ff01ac208a253d649c283bd3cfa4ac"
-justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The
-single input is length == 0. The mutant compares the first word of the key, unmasked, with zero.
-packedCompareSuffixWithKey is the only caller that passes 0: with an empty probe any non-zero word
-means that the stored key is longer, which is also what the length decides after a zero; with an
-empty stored key the word is zero. The sign of the result, which is all that is defined, is the
-same."""
+checked_at = "9c0fa331a9de867d550ba2a6b029aa5d89d6f46d"
+justification = """No input reaches the line with length == 0, the only one for which the mutant differs, so results and work are
+the same. The line belongs to keys stored as bit columns. compareKeyBytes, their only caller here, returns before it
+when no byte behind the common prefix is compared. The other caller, packedCompareSuffixWithKey, checks candidates of
+the routing index, which is built over suffixes stored as bytes only (HOTLeafPage, hasSuffixBytes)."""
 
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafBody"
 method = "compareKeyTail"
-descriptor = "(I[BII)I"
+descriptor = "(I[BIIZ)I"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [57]
+indexes = [59]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "d17c7f6026ff01ac208a253d649c283bd3cfa4ac"
+checked_at = "9c0fa331a9de867d550ba2a6b029aa5d89d6f46d"
 justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The
 single input is length == 8 with equal words: the mutant calls the loop for the following words,
 whose first condition (8 < length) fails at once, and returns the same zero."""
@@ -2532,12 +2530,12 @@ whose first condition (8 < length) fails at once, and returns the same zero."""
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafBody"
 method = "compareRange"
-descriptor = "(I[BII)I"
+descriptor = "(I[BIIZ)I"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [55]
+indexes = [56]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "d17c7f6026ff01ac208a253d649c283bd3cfa4ac"
+checked_at = "9c0fa331a9de867d550ba2a6b029aa5d89d6f46d"
 justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The
 single input is i == length, a compared length that is a multiple of eight: the mutant compares an
 empty rest, for which both reads return zero without touching memory, and returns zero as the
@@ -2546,12 +2544,12 @@ original does."""
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafBody"
 method = "compareWord"
-descriptor = "(II[BII)I"
+descriptor = "(II[BIIZ)I"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [35]
+indexes = [36]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "d17c7f6026ff01ac208a253d649c283bd3cfa4ac"
+checked_at = "9c0fa331a9de867d550ba2a6b029aa5d89d6f46d"
 justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The
 single input is from == key.length - 8: the mutant calls probeWord, which makes the same load and
 clears bytes behind the key that both words lose in the shift that follows."""
@@ -2559,12 +2557,12 @@ clears bytes behind the key that both words lose in the shift that follows."""
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafBody"
 method = "compareWord"
-descriptor = "(II[BII)I"
+descriptor = "(II[BIIZ)I"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
-indexes = [50]
+indexes = [51]
 description = "Replaced integer subtraction with addition"
 kind = "equivalent"
-checked_at = "d17c7f6026ff01ac208a253d649c283bd3cfa4ac"
+checked_at = "9c0fa331a9de867d550ba2a6b029aa5d89d6f46d"
 justification = """The replaced difference is the number of key bytes that are left, by which probeWord clears bytes
 behind the key. compareWord shifts exactly those bytes out of both words afterwards, so clearing
 fewer of them changes nothing. probeWord is called here only when less than eight bytes of the array
