@@ -1140,6 +1140,9 @@ their numbers are reused. Work bounds are specified by
 │  │                                                                      │
 │  ├──► NamePage ─────────► IndirectPages ──► KeyValueLeafPage (names)    │
 │  │                                                                      │
+│  ├──► ValuePage ────────► IndirectPages ──► KeyValueLeafPage            │
+│  │    (if used)           (symbol tables, whole texts of projections)   │
+│  │                                                                      │
 │  │   Secondary Indexes (canonical HOT storage):                         │
 │  │   ──────────────────────────────────────────                         │
 │  ├──► PathPage ─────────► HOTIndirectPage ──► HOTLeafPage               │
@@ -1224,7 +1227,8 @@ CAS/VALIDTIME base slots, deltas and referenced payloads are specified in
 | **RevisionRootPage** | Root of a revision's page tree | Commit timestamp, max node key |
 | **IndirectPage** | Trie node for 64-bit keys | Up to 1024 child references |
 | **KeyValueLeafPage** | Stores actual node records | Off-heap MemorySegment storage |
-| **NamePage** | String table for names | Element/attribute/key names |
+| **NamePage** | String table for names | Element/attribute/key names, and the roots of secondary name indexes |
+| **ValuePage** | Dictionaries of values | FSST symbol tables and whole text values of projections; a resource that uses neither has none ([value page](VALUE_PAGE.md)) |
 | **PathPage** | Path index roots | References to path index trees |
 | **CASPage** | Content-and-Structure index | Combined value+path indexing |
 

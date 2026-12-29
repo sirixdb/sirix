@@ -369,9 +369,11 @@ a retired or reserved id.
 
 **Where a later release puts a new structure**
 ([FMT-227](../spec/FMT-disk-format.md#fmt-227--where-a-later-release-puts-a-new-structure)). The dictionaries
-of the name page are closed: 0 to 2 for JSON, 0 to 5 for XML, and every number behind them belongs to a
-NAME index of a user. A new structure of the engine gets a reference slot of its own in the revision root
-page (15 or higher), an index type or page kind of its own and an `incompat` bit. A 1.0 reader, writer,
+of the name page are closed: 0 for JSON, 0 to 3 for XML, and every number behind them belongs to a
+NAME index of a user. Another dictionary of values gets a number below the
+[value page](../spec/FMT-disk-format.md#fmt-274--value-page), where a 1.0 engine refuses it by name. Any other
+new structure of the engine gets a reference slot of its own in the revision root page (16 or higher), an
+index type or page kind of its own and an `incompat` bit. A 1.0 reader, writer,
 recovery or page tool refuses a slot that it does not know and changes no byte.
 
 **Reserved header fields**
@@ -383,7 +385,7 @@ makes the entry invalid when nonzero. Bits 24 to 31 of each store feature word b
 outside the open-source core (`StoreFeatures.EXTENSION_FEATURE_BITS`).
 `GoldenFormatTest.reservedHeaderFieldsArePinned` pins the positions.
 
-Metadata readers require whole-image consumption after the body: Name, Uber, Indirect,
+Metadata readers require whole-image consumption after the body: Name, Value, Uber, Indirect,
 RevisionRoot, PathSummary, CAS, Path, DeweyID, Vector, ProjectionIndex, ValidTimeIndex,
 TemporalAggregateIndex, ChangeLogIndex and HOTIndirect pages refuse trailing bytes. This is
 not a blanket rule for opaque overflow payloads or bounded record reads. HOT leaves also
@@ -543,6 +545,11 @@ fail-fast lookups, never ordinals.
   region cannot hold, each tag encoded PLAIN, ALP, ALP-RD or exact-decimal — see
   `page/pax/DoubleRegion` for that region's wire format and what each encoding means for a
   comparison), overflow pointers with one hash-form byte and their checksums, optional FSST symbol table.
+- **Value page** (page kind 24, reference slot 15 of the revision root, `IndexType` 15;
+  [FMT-274](../spec/FMT-disk-format.md#fmt-274--value-page)): the roots of the dictionaries of values, by
+  the same numbers in JSON and XML: 0 the FSST symbol tables, 1 the whole text values of projections. A
+  resource that uses neither has no such page and no reference. [Value page](VALUE_PAGE.md) has the reasons
+  and the counts.
 - **Node-history page** (page kind 21;
   [FMT-241](../spec/FMT-disk-format.md#fmt-241--node-history-page)): the leaf page of the
   record-to-revisions index (index type 3). It stores runs of neighbouring nodes with the same

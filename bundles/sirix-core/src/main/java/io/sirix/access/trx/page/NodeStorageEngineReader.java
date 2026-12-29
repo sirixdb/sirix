@@ -3166,7 +3166,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     // Lazily whenever this resource's pages may carry dictionary ids. A converted page expanded
     // eagerly is refused outright — no reader is reachable from deserialization, so its values cannot
     // be produced — and this route is one of the three a document page arrives through. The gate is
-    // one name-page reference check; see documentPagesUseTheTrieLane.
+    // one check of the value page reference; see documentPagesUseTheTrieLane.
     final Page page = documentPagesUseTheTrieLane()
         ? pageReader.readRecordPageLazily(directReference, resourceConfig)
         : pageReader.read(directReference, resourceConfig);

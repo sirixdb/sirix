@@ -93,6 +93,8 @@ All of them hold on one condition: nothing gets measurably slower, for reads and
 * **A later structure of the engine gets a slot of its own** in the revision root page, and the dictionaries of the
   name page are closed (FMT-227). The other way, to reserve numbers of the name page now, would take them from the
   NAME indexes of users; this one costs a reference of about 18 bytes in each revision of a resource that uses it.
+  The symbol tables and the whole values of projections, which stood below the name page then, have a
+  [value page](VALUE_PAGE.md) of their own since; the closed dictionaries are 0 in JSON and 0 to 3 in XML.
   The rule changes no byte. Its tests found that a recovery cut a store before it refused it, which is repaired.
 * **Leaves without a change.** Part 6 encodes a leaf when it is written, and part 1 forbids one that did not
   change. The check of TXN-313 is an assertion, as on main; a process without assertions stores a complete image.
