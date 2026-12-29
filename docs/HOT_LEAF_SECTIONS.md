@@ -110,7 +110,7 @@ is a value index of numbers, "worst" the kind with the largest factor.
 | Find an absent key | 816 → 864 | texts of 1 to 48 bytes: 807 → 1,688 | these leaves hold suffix bytes: each step reads the place of a key from a packed column | as above |
 | Load a leaf and read one key | 6,569 → 5,172 | random texts: 6,548 → 8,222 | a header for each word of the keys, and the dearer lookup | cold reads |
 | Read all entries | 304,164 → 326,614 | change-log entries: 60,359 → 129,081; projection rows: 73,965 → 142,012 | a span from a packed column instead of an offset and a length beside the bytes | scans; projection and change-log leaves are read entry by entry |
-| Read a leaf from two fragments | 571,449 → 512,376 | 64 references per key: 187,225 → 463,026 | each posting of the older fragment is decoded from the column | cold reads of a leaf that changed since its last full image |
+| Read a leaf from three fragments (counted on 2026-12-29 against main after #1692) | 500,227 → 514,683 | 64 references per key: 178,078 → 380,064 | each posting of the older fragment is decoded from the column | cold reads of a leaf that changed since its last full image |
 | First change of a stored leaf | 4,292 → 66,187 | random texts: 4,549 → 98,676; 64 references per key: 8,375 → 146,533 | the whole leaf is decoded to ordinary slots; main copied its bytes | once per leaf that a transaction changes and finds stored in the cache |
 | Encode one changed entry | 1,806 → 3,224 | random texts: 1,831 → 4,669 | columns are planned even for one entry | once per leaf of a commit that writes a fragment |
 | Encode a whole leaf | 12,671 → 102,388 | 64 references per key: 10,183 → 203,048 | main wrote the slots as they were | full images, splits, bulk load |
@@ -136,7 +136,9 @@ allocates more than on main, and loading one allocates about 900 bytes less.
   sections are decoded column by column on heap arrays.
 - **Encoding a sparse leaf**: 9,300 at first, now about 3,200. Only the changed slots are read.
 - **Merging fragments**: each entry of an older fragment was searched. It is now compared with its two
-  neighbours behind the entry before it, which makes the merge cheaper than main's for ordinary keys.
+  neighbours behind the entry before it, and its key goes through one array for the whole merge: 21,648 bytes
+  allocated on main, 6,624 now. Its references are copied several per load, which took 805,000 instructions for
+  leaves of many references before.
 - **Lookup of a text**: +5.5 % at first in the first revision. A key is compared with a prefix without
   reading its length where the shortest key of the leaf is long enough, and the probe is masked once.
 - **Lookup among long keys**: 2,515 instructions at first for random texts, now 2,098. The probe was
@@ -168,19 +170,19 @@ allocates more than on main, and loading one allocates about 900 bytes less.
 - **Sequential reads of projection rows and change-log entries.** Main had the offset, the length and
   the bytes side by side; now a span comes from a packed column, about 230 instructions more per entry.
   A projection entry holds a column segment, so an aggregate over 100,000 records changes by 0.1 %.
-- **Merging leaves of many references.** 2.5 times main's, because the postings of the older fragments
-  are decoded one by one. It is a cold read of a leaf in several fragments, about 280,000 instructions
+- **Merging leaves of many references.** 2.1 times main's, because the postings of the older fragments
+  are decoded one by one. It is a cold read of a leaf in several fragments, about 200,000 instructions
   more for a leaf of 100 keys with 64 references each.
 
-## Open choices
+## Choices
 
-Each row can be decided differently before the freeze; the decisions so far are below the table. The sizes are counted on the stores of the
+All nine choices are accepted as built; the decisions and their condition are below the table. The sizes are counted on the stores of the
 [leaf census](../bundles/sirix-query/bench/hot-leaf-bytes/README.md): "SH1" is the contracts
 resource of tier t100k, "JSON" the order log with times of day. They hold for these data only.
 
 | # | Choice taken | Alternative | What the alternative costs or brings |
 |---|---|---|---|
-| 1 (open) | At most two runs of kept bits per eight key bytes | Exactly the differing bits, or whole bytes | Exactly the differing bits take 5.0 instead of 5.6 MB of value-index keys (SH1) and 19.0 instead of 23.6 MB (JSON), but every key needs a bit scatter and every probe a bit gather. OpenJDK 21 and 25 ran `Long.expand` and `Long.compress` as loops on a machine with BMI2, and lookups and scans were up to several times slower than with ordinary slots. Whole bytes take 7.0 and 26.1 MB; they were not timed |
+| 1 | At most two runs of kept bits per eight key bytes | Exactly the differing bits, or whole bytes | Exactly the differing bits take 5.0 instead of 5.6 MB of value-index keys (SH1) and 19.0 instead of 23.6 MB (JSON), but every key needs a bit scatter and every probe a bit gather. OpenJDK 21 and 25 ran `Long.expand` and `Long.compress` as loops on a machine with BMI2, and lookups and scans were up to several times slower than with ordinary slots. Whole bytes take 7.0 and 26.1 MB; they were not timed |
 | 2 | Bit widths | Whole-byte widths for ordinals | Plain loads instead of shift and mask. Value-index postings grow from 8.34 to 8.43 MB (SH1) and from 7.55 to 7.70 MB (JSON) |
 | 3 | Ends, so that any entry is found in constant time | Lengths only | Saves 1.1 MB of posting ends in the value index (SH1) and 0.6 MB (JSON), and at most 0.2 and 1.3 MB of key ends in leaves with suffix bytes, but an entry needs the sum of all lengths before it |
 | 4 | Spans and ordinals are checked when they are read | Check the whole leaf on load | Refuses a damaged leaf at once instead of at the damaged entry, but costs work per entry on every cold leaf. That work was the largest part of the cold-read loss in November |
@@ -190,9 +192,6 @@ resource of tier t100k, "JSON" the order log with times of day. They hold for th
 | 8 | A leaf merged from several fragments stays in ordinary slots in the cache | Encode it after merging | Less memory per cached leaf, but encoding work on a cold read |
 | 9 | Bit columns end at 64 suffix bytes | A higher limit | More words per probe; the suffixes in the three stores are shorter |
 
-**Decision.** On 2026-12-26 the maintainer accepted choices 2 to 9 as they are built. They can be changed until the
-format is frozen, and they carry the condition of the whole 1.0 format: no measurable slowdown, for reads and for
-commits. If the paired timing shows that byte widths read faster, choices 2 and 6 go back to the maintainer.
-
-**Choice 1 is open.** It is tested first on a machine on which `Long.compress` and `Long.expand` may be single
-instructions. The layout stays as it is until then.
+**Decision.** The maintainer accepted the choices as they are built: 2 to 9 on 2026-12-26, and choice 1, the form with
+at most two runs of kept bits, on 2026-12-27. They can be changed until the format is frozen, and they carry the
+condition of the whole 1.0 format: no measurable slowdown, for reads and for commits. If the paired timing shows that byte widths read faster, choices 2 and 6 go back to the maintainer.

@@ -972,7 +972,10 @@ class LaneTest(LaneTestCase):
                 ('{os: [a], include: [{module: demo}]}', 'default-lane'),
                 ('{include: [{module: demo}, {module: other}]}', 'default-lane'),
                 ('{include: [{module: other}, {module: demo}]}', 'default-lane'),
-                ('"${{ fromJSON(needs.x.outputs.y) }}"', 'not-run')):
+                ('"${{ fromJSON(needs.x.outputs.y) }}"', 'not-run'),
+                ('{include: "${{ fromJSON(needs.x.outputs.y) }}"}', 'not-run'),
+                ('{module: [demo], include: "${{ fromJSON(needs.x.outputs.y) }}"}', 'default-lane'),
+                ('{module: [demo], exclude: "${{ fromJSON(needs.x.outputs.y) }}"}', 'default-lane')):
             with self.subTest(matrix=matrix):
                 self.assertEqual(expected, self.lane(self.workflow(
                     run=run, job=f'    strategy:\n      matrix: {matrix}\n')))

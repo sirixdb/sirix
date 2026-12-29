@@ -109,16 +109,6 @@ final class ModelHistory {
       Float.MIN_VALUE, new BigDecimal("1.50"), new BigDecimal("1.5"), new BigDecimal("1E+400"), new BigDecimal("-1E-400"),
       new BigInteger("9223372036854775808"), BigInteger.TWO.pow(700).negate(), BigInteger.TEN.pow(3_000)};
 
-  /**
-   * Texts of these lengths can have a record just above the inline limit, which is stored whole in an
-   * overflow page. A writer misreads such a record on the branch this was written for if a page that it
-   * goes on with holds it: under FULL versioning, and under every other after a flush within the transaction. Main has
-   * the repair (#1682, TXN-202); with it this exception has to go.
-   */
-  private static final int FIRST_MISREAD_LENGTH = 990;
-  private static final int LAST_MISREAD_LENGTH = 1_030;
-
-  private final boolean avoidMisreadTexts;
   private final Random random;
   private final Epochs epochs;
   /** On its own, so that a history has the same changes wherever its pages go. */
@@ -132,7 +122,6 @@ final class ModelHistory {
 
   ModelHistory(final long seed, final VersioningType versioning, final int window, final Epochs epochs) {
     random = new Random(seed * 1_000 + versioning.ordinal() * 100L + window);
-    avoidMisreadTexts = versioning == VersioningType.FULL || epochs != Epochs.NONE;
     this.epochs = epochs;
     spills = new Random(seed);
     revisions.add(null);
@@ -473,16 +462,10 @@ final class ModelHistory {
   private String text() {
     return switch (random.nextInt(8)) {
       case 0, 1 -> ODD_TEXTS[random.nextInt(ODD_TEXTS.length)];
-      case 2 -> "x".repeat(length(random.nextInt(20_000)));
-      case 3 -> "z".repeat(length(1_000 + random.nextInt(50)));
+      case 2 -> "x".repeat(random.nextInt(20_000));
+      case 3 -> "z".repeat(1_000 + random.nextInt(50));
       default -> key();
     };
-  }
-
-  private int length(final int length) {
-    return avoidMisreadTexts && length >= FIRST_MISREAD_LENGTH && length <= LAST_MISREAD_LENGTH
-        ? LAST_MISREAD_LENGTH + 1
-        : length;
   }
 
   /** One of few texts, so that an index has several nodes for it. */

@@ -29,6 +29,17 @@ There are three ways to run the server, fastest first:
 The fat jar is compiled with `--enable-preview`, which pins it to the exact JDK
 major version it was built with — **use a Java 25 JVM** (`java -version`).
 
+Releases after 1.0.0-beta7 also attach a native Linux x64 server binary that needs no JDK;
+the [README](../README.md#using-the-cli-native-binaries) has the download and
+the checksum. It reads the same configuration file and keeps its data in the
+same place, so option A holds for it once the `java … -jar …` command is
+replaced by:
+
+```bash
+sirix-rest-api-<version>-linux-x64/sirix-rest-api \
+  io.sirix.rest.SirixVerticle -conf sirix-dev-conf.json
+```
+
 ---
 
 ## Option A — Dev mode, no Keycloak (fastest)

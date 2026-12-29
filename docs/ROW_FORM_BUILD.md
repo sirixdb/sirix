@@ -602,11 +602,8 @@ page. The encoder declines such a page, as it has to, and the check of the test 
 case is now a test of its own (`aFragmentThatOnlyNamesAnOverflowPage`), and the numbers are those of the run after that.
 
 The histories clear the caches after a truncation: what a process keeps in memory about revisions that a truncation
-touched has a task of its own. They also leave out one length of text: a writer misreads a text of 1,009 to 1,014 bytes on this base when the page
-it goes on with holds it, always under `FULL` and under the others once it stored the page within its transaction. Main has the
-repair (#1682), and main's own test for it fails on `2e59ba5c`: under `FULL`, `DIFFERENTIAL` and `INCREMENTAL` with two revisions to restore
-as here, with `NegativeArraySizeException: -8`. The histories leave these lengths out under `FULL` and where they flush; the rest has them. Example: store `["x",["y",<text of 1,009 bytes>]]`, commit, reopen, remove the inner array:
-`NegativeArraySizeException`.
+touched has a task of its own. The runs of this part left out one length of text, because a writer misread a text of 1,009 to 1,014 bytes on
+the base they ran on. Main repaired that (#1682). Since the merge of the joined format branch the histories have texts of every length.
 
 The same with row pages in the store, which the reader reads. Each setting runs twice: once in the slotted form, and once with
 every page as rows that can be (1 and 3 revisions to restore) or with a random choice for each page (2 and 8).
@@ -636,7 +633,7 @@ same pages again. In another third it spills them. Without that the histories di
 <!-- @HIST@ -->
 
 These histories found an error that is older than the row form: after a flush the writer could lose the name of a path, and the next insert at the
-path of a removed field failed ([post-mortem](postmortems/path-name-lost-after-flush.md)). It is repaired here; main has the same repair since #1727.
+path of a removed field failed ([post-mortem](postmortems/path-name-lost-after-flush.md)). Main had repaired it too (#1727), and its repair is the one in the code since the merge.
 They also found that a record out of the slots beside the rows referred to a page that the writer had released
 ([post-mortem](postmortems/row-page-record-bound-to-released-page.md)). That one needs row pages in a store, so no release has it.
 
@@ -665,10 +662,6 @@ and the lane will ask for a decision:
 
 - The page that a commit leaves in the cache is slotted. The next reader gets the row page only from the
   store. A writer that handed over the rows would save memory and pay for it at the next change of the page.
-- Take the exception for texts of about 1,000 bytes out of `ModelHistory` once the base has main's repair (#1682).
-- On this base a move reads the moved record after the point where the transaction may flush, and the page of the record may be gone by then
-  (`JsonNodeTrxImpl.moveSubtreeToFirstChild`, `moveSubtreeToRightSibling`). It is older than the row form and happens on `2e59ba5c`. Main has the repair (#1727), so it
-  is not made a second time here. When main is merged, take its `PathSummaryReader.putMapping` too: it does what `keepName` does here.
 - The regions of the slotted form serve today's scans. Until scans can read rows, a store in
   the row form loses them.
 - `RowPageEncoder.encodeAgain` throws when a decoded record cannot be read back from its own image. No page reaches

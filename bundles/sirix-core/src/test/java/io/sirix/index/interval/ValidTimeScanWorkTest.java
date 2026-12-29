@@ -71,12 +71,12 @@ final class ValidTimeScanWorkTest {
         final HotOrderedStore store = new HotOrderedStore(ValidTimeKey.STORE_LOWER, null,
             HOTIndexReader.create(engine, ValidTimeKeySerializer.INSTANCE, IndexType.VALIDTIME, 0));
         final long[] seen = new long[2];
-        final long before = HOTLeafPage.suffixProbeReads();
+        final long before = HOTLeafPage.suffixProbeReads() + HOTLeafPage.packedComparisonReads();
         store.forEachRef(key -> {
           seen[0]++;
           seen[1] += key;
         });
-        final long words = HOTLeafPage.suffixProbeReads() - before;
+        final long words = HOTLeafPage.suffixProbeReads() + HOTLeafPage.packedComparisonReads() - before;
         assertEquals(count, seen[0]);
         assertEquals(count * (count - 1L) / 2, seen[1]);
         assertTrue(words > count / 2 && words <= count + count / 10, words + " words for " + count + " keys");

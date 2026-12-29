@@ -1321,7 +1321,7 @@ partitions children at each bit based on the bit's value; if the bit isn't
 strictly increasing across lex-sorted firstKeys (single 0→1 transition), the
 recursive partition produces wrong partials and breaks the
 sort-order = partial-order invariant. The prior bailout comment at
-`HOTTrieWriter.java:12600` ("Non-adjacent-pair augment was investigated…")
+`HOTTrieWriter.isDiscBitAlreadyCaptured` ("Non-adjacent-pair augment was investigated…")
 predates this work; the earlier failure mode was likely from non-monotone
 augmentation, which 7r-2 prevents via the guard.
 

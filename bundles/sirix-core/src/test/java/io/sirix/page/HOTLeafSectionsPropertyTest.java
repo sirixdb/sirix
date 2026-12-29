@@ -297,7 +297,7 @@ final class HOTLeafSectionsPropertyTest {
         }
       }
       if (changed.isEmpty()) {
-        assertThrows(IllegalStateException.class, () -> HOTLeafFrames.write(sparse, leaf));
+        assertThrows(AssertionError.class, () -> HOTLeafFrames.write(sparse, leaf));
         return;
       }
       final byte[] image = HOTLeafFrames.write(sparse, leaf);
@@ -443,6 +443,20 @@ final class HOTLeafSectionsPropertyTest {
         assertThrows(IllegalStateException.class, () -> leaf.refLongBEAt(leaf.valueRef(0), 10));
         assertThrows(IllegalStateException.class, () -> leaf.copyStoredValue(0));
         assertThrows(IllegalStateException.class, () -> new ChunkAccumulator().addChunk(leaf, leaf.valueRef(0), 0));
+        try (HOTLeafPage newer = new HOTLeafPage(7, 4, IndexType.CAS)) {
+          assertThrows(IllegalStateException.class, () -> newer.fillPostingEntry(leaf, 0), "a posting of two");
+        }
+      }
+      // The same with the second of the two alone.
+      final byte[] one = HOTLeafReferenceCodec.encode(IndexType.CAS, 7, 3, 0,
+          List.of(new Entry(bytes(1), posting(0xfffe)), new Entry(bytes(2), posting(0xffff))), true, new long[0],
+          KeyForm.CHOSEN);
+      assertEquals((byte) 0xfe, one[one.length - 6]);
+      one[one.length - 6] = (byte) 0xff;
+      try (HOTLeafPage leaf = reader.read(one); HOTLeafPage newer = new HOTLeafPage(7, 4, IndexType.CAS)) {
+        assertTrue(newer.fillPostingEntry(leaf, 0));
+        assertArrayEquals(posting(0xffff), newer.copyStoredValue(0));
+        assertThrows(IllegalStateException.class, () -> newer.fillPostingEntry(leaf, 1), "a posting of one");
       }
       try (HOTLeafPage leaf = reader.read(many)) {
         assertThrows(IllegalStateException.class, () -> leaf.valueRef(0));
@@ -671,6 +685,49 @@ final class HOTLeafSectionsPropertyTest {
             final byte[] buffer = Arrays.copyOf(probe, probe.length + 11);
             Arrays.fill(buffer, probe.length, buffer.length, (byte) 0x77);
             assertEquals(leaf.findEntry(probe), leaf.findEntry(buffer, probe.length), "the key ends inside its buffer");
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * A key in a larger buffer ends at its length, also when it is no longer than what all keys of the
+   * leaf begin with, and whatever an earlier key left behind it. A leaf of 16 to 32 keys as bytes is
+   * searched with a routing index.
+   */
+  @Example
+  @Verifies("FMT-234")
+  void nothingBehindAShortKeyIsRead() throws Exception {
+    final int prefix = 3;
+    for (final int length : new int[] {1, 7, 8, 9, 16}) {
+      final TreeMap<byte[], byte[]> sorted = new TreeMap<>(Arrays::compareUnsigned);
+      final List<byte[]> probes = new ArrayList<>();
+      final byte[] shortest = {1, 2, 3};
+      sorted.put(shortest, bytes(3));
+      probes.add(shortest);
+      for (int last = 1; last < 20; last++) {
+        final byte[] key = Arrays.copyOf(shortest, prefix + length);
+        key[key.length - 1] = (byte) (last * 11);
+        sorted.put(key, bytes(last));
+        probes.add(key);
+        probes.add(Arrays.copyOf(key, key.length - 1));
+      }
+      final List<Entry> entries = toEntries(sorted);
+      for (final KeyForm form : List.of(KeyForm.BIT_COLUMNS, KeyForm.SUFFIX_BYTES)) {
+        final byte[] image =
+            HOTLeafReferenceCodec.encode(IndexType.PROJECTION, 7, 3, prefix, entries, true, new long[0], form);
+        for (final Reader reader : List.of(Reader.HEAP, Reader.FRAGMENT)) {
+          try (HOTLeafPage leaf = reader.read(image)) {
+            HOTLeafFrames.assertProbes(leaf, entries, probes, form + " " + reader + " length " + length);
+            for (final byte[] probe : probes) {
+              for (final int behind : new int[] {0, 1, 0x77, 0xff}) {
+                final byte[] buffer = Arrays.copyOf(probe, probe.length + 11);
+                Arrays.fill(buffer, probe.length, buffer.length, (byte) behind);
+                assertEquals(leaf.findEntry(probe), leaf.findEntry(buffer, probe.length),
+                    form + " " + reader + " length " + length + ", behind the key " + behind);
+              }
+            }
           }
         }
       }

@@ -94,4 +94,40 @@ final class ReferenceBlockWriteAllocationBudgetTest {
       assertEquals(6, windows.bytes().length);
     }
   }
+
+  /**
+   * A page in memory holds an entry for each older fragment, and the checksum in it takes no more
+   * room.
+   */
+  @Test
+  @Verifies("FMT-249")
+  void theEntryOfAFragmentTakesNoMoreMemoryForItsChecksum() {
+    ZeroAllocationBudget.checkLane(Lane.NO_TOP_TIER);
+    // Its header, a revision, a key and the identifiers of its resource took 40 bytes without a
+    // checksum.
+    assertEquals(40L * 2 * WRITES, bytesOfEntries(2 * WRITES) - bytesOfEntries(WRITES));
+  }
+
+  /** The least of some windows that make {@code pairs} entries of both kinds. */
+  private static long bytesOfEntries(final int pairs) {
+    final PageReference newest = new PageReference();
+    newest.setKey(4_096L);
+    newest.setHash(7L);
+    final PageFragmentKeyImpl[] entries = new PageFragmentKeyImpl[2 * pairs];
+    final long thread = Thread.currentThread().threadId();
+    long least = Long.MAX_VALUE;
+    for (int window = 0; window < 4; window++) {
+      final long before = ZeroAllocationBudget.counter().getThreadAllocatedBytes(thread);
+      for (int i = 0; i < pairs; i++) {
+        entries[2 * i] = new PageFragmentKeyImpl(3, 8L * i, 0, 0, true, i);
+        entries[2 * i + 1] = PageFragmentKeyImpl.ofNewest(4, newest, 5, 6);
+      }
+      least = Math.min(least, ZeroAllocationBudget.counter().getThreadAllocatedBytes(thread) - before);
+    }
+    final PageFragmentKeyImpl entry = entries[1];
+    assertEquals(new PageFragmentKeyImpl(4, 4_096L, 5, 6, true, 7L), entry);
+    assertEquals(5, entry.databaseId());
+    assertEquals(6, entry.resourceId());
+    return least;
+  }
 }

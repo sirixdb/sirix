@@ -37,6 +37,7 @@ public final class ByteLaneSearch {
     // Each low-seven-bit lane adds at most 127 + 127: no carry crosses a byte boundary.
     // Unlike the usual subtract-one zero-byte test, this yields an exact mask even for 00,01.
     final long zeroHighBits = ~(((mismatches & LOW_BITS) + LOW_BITS) | mismatches) & HIGH_BITS;
-    return (int) Long.compress(zeroHighBits, HIGH_BITS);
+    // Multiply by the sum of 2^(7*j), j=0..7. Only j=7-i puts lane i in the high byte, at bit 56+i.
+    return (int) ((zeroHighBits * 0x0002040810204081L) >>> 56);
   }
 }

@@ -347,21 +347,17 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
           ? (int) pathNodeKey * 2
           : nodeCountTimes2);
     }
-    if (node instanceof final PathNode next && pathNodeMapping[(int) pathNodeKey] instanceof final PathNode known) {
-      keepName(known, next);
+    final StructNode mapped = pathNodeMapping[(int) pathNodeKey];
+    if (mapped == node) {
+      return; // The usual case: the record's modified instance is the mapped one.
+    }
+    // An instance read again from its page has no name yet. Hand it over: a removal or a rename needs
+    // the old name to find the child lookup's entry, after the dictionary has dropped it. Whoever
+    // changes the keys of a name sets the name as well.
+    if (node instanceof PathNode fresh && fresh.getName() == null && mapped instanceof PathNode named) {
+      fresh.setName(named.getName());
     }
     pathNodeMapping[(int) pathNodeKey] = node;
-  }
-
-  /**
-   * A record that was read back from its page has only the keys of its name. The name itself stays with the path node,
-   * since the dictionary may have lost it when the last record of the path leaves, and the path node after that.
-   */
-  private static void keepName(final PathNode known, final PathNode next) {
-    if (next.getName() == null && next.getLocalNameKey() == known.getLocalNameKey()
-        && next.getPrefixKey() == known.getPrefixKey() && next.getURIKey() == known.getURIKey()) {
-      next.setName(known.getName());
-    }
   }
 
   // package private, only used in writer to keep the mapping always up-to-date

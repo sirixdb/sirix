@@ -34,6 +34,7 @@ import io.sirix.index.hot.SparsePartialKeys;
 import io.sirix.node.BytesOut;
 import io.sirix.page.interfaces.Page;
 import io.sirix.settings.Constants;
+import io.sirix.utils.NativeVectors;
 import jdk.incubator.vector.ByteVector;
 import jdk.incubator.vector.VectorShuffle;
 import jdk.incubator.vector.VectorSpecies;
@@ -90,9 +91,8 @@ import java.util.concurrent.atomic.AtomicReferenceArray;
  * <b>SIMD Optimization (Reference: thesis section 4.3.3):</b>
  * </p>
  * <p>
- * SpanNode uses Long.compress() which maps to PEXT (Parallel Bit Extract) instruction on x86-64
- * with BMI2. Linear search of 2-16 partial keys is typically faster than binary search due to
- * better branch prediction and cache locality.
+ * One or two runs of mask bits use shifts. Only more fragmented masks need {@code Long.compress()},
+ * which may map to a PEXT instruction when the JVM enables the intrinsic.
  * </p>
  * 
  * @author Johannes Lichtenberger
@@ -279,9 +279,8 @@ public final class HOTIndirectPage implements Page {
 
   // MULTI_MASK layout (C++ reference: MultiMaskPartialKeyMapping)
   // extractionPositions[i] = key byte to gather for extraction byte i, as the distance from the byte
-  // of
-  // the leading discriminative bit (extractionBase()), so long common prefixes cost no range
-  // extractionMasks = PEXT masks packed as 8 bytes per long (LE order)
+  // of the leading discriminative bit (extractionBase()), so long common prefixes cost no range
+  // extractionMasks = PEXT masks packed as 8 bytes per long (BE order)
   private byte[] extractionPositions;
   private long[] extractionMasks;
   private int numExtractionBytes;
@@ -309,6 +308,8 @@ public final class HOTIndirectPage implements Page {
    */
   private static final VarHandle BYTE_ARRAY_LONG_BE =
       MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.BIG_ENDIAN);
+  private static final VarHandle BYTE_ARRAY_INT_BE =
+      MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.BIG_ENDIAN);
 
   /**
    * Per-thread scratch byte[] sized to {@link #BYTE_SPECIES}.length() for the SIMD partial-key load
@@ -325,11 +326,12 @@ public final class HOTIndirectPage implements Page {
    * constructor returns and shared by every copy-on-write copy of an unchanged layout. Final fields:
    * complete routing state exists before a page reference can expose the page, and it never changes,
    * so a lookup reads no flag and no separate holder. {@code gatherShuffle} is null on the scalar
-   * path (no extraction bytes, or a span wider than the vector).
+   * path (no extraction bytes, a span wider than the vector, or a processor whose vectors are
+   * narrower, where the shuffle would run in allocating Java code, CONV-310).
    */
   private final @Nullable VectorShuffle<Byte> gatherShuffle;
   private final int gatherLoadOffset; // the byte of the leading bit (start of load window)
-  private final boolean gatherFitsInVector; // true if span ≤ 32 bytes
+  private final boolean gatherFitsInVector; // true if span ≤ 32 bytes and such a vector is native
 
   /** Work counter: shuffles built; a copy of an unchanged layout builds none. */
   private static final LongAdder GATHER_CONSTRUCTIONS = new LongAdder();
@@ -347,6 +349,12 @@ public final class HOTIndirectPage implements Page {
   private static final boolean ROUTING_WORK_DIAG = Boolean.getBoolean("sirix.hot.mergeDiag");
 
   private static final LongAdder INDIRECT_ROUTING_STEPS = new LongAdder();
+  private static final LongAdder GENERAL_COMPRESSIONS = new LongAdder();
+
+  /** General compressions of fragmented routing masks under the HOT work diagnostic. */
+  static long generalCompressions() {
+    return GENERAL_COMPRESSIONS.sum();
+  }
 
   /**
    * Routing steps taken through indirect nodes by {@link #findChildIndex(byte[], int)}, including a
@@ -546,8 +554,8 @@ public final class HOTIndirectPage implements Page {
     // The positions ascend from 0, the byte of the leading bit (FMT-305): the last one ends the load
     // window.
     final int vectorLen = BYTE_SPECIES.length();
-    if ((extractionPositions[numExtractionBytes - 1] & 0xFF) >= vectorLen) {
-      // Span exceeds vector width (>32 bytes for AVX2) — use scalar fallback
+    if (!NativeVectors.WIDTH_256 || (extractionPositions[numExtractionBytes - 1] & 0xFF) >= vectorLen) {
+      // No such vector, or the span exceeds it (>32 bytes for AVX2) — use the scalar gather
       gatherShuffle = null;
       gatherLoadOffset = 0;
       gatherFitsInVector = false;
@@ -672,9 +680,9 @@ public final class HOTIndirectPage implements Page {
    * sparse-path subset check {@code (storedPartial & ~densePartialKey) == 0} (invariant I5).
    *
    * <p>
-   * For a {@code SINGLE_MASK} node it is {@code Long.compress(keyWord, bitMask)} (the PEXT intrinsic
-   * on the 8-byte big-endian window at {@code initialBytePos}); for {@code MULTI_MASK} it is the
-   * chunked gather + compress. Out-of-range key bytes are treated as {@code 0x00}.
+   * For a {@code SINGLE_MASK} node, selected bits of the 8-byte big-endian window at
+   * {@code initialBytePos} retain their order; {@code MULTI_MASK} gathers and extracts chunk words.
+   * Both use {@link #extract(long, long)}. Out-of-range key bytes are treated as {@code 0x00}.
    *
    * @param key the key to extract the discriminative bits from
    * @return the dense partial key (the disc bits of {@code key} packed into an int)
@@ -687,10 +695,39 @@ public final class HOTIndirectPage implements Page {
   public int computeDensePartialKey(final byte[] key, final int keyLen) {
     Objects.requireNonNull(key, "key");
     Objects.checkFromIndexSize(0, keyLen, key.length);
+    return densePartialKey(key, keyLen);
+  }
+
+  private int densePartialKey(final byte[] key, final int keyLen) {
     if (layoutType == LayoutType.MULTI_MASK) {
       return computeMultiMaskPartialKey(key, keyLen);
     }
-    return (int) Long.compress(getKeyWordAt(key, initialBytePos, keyLen), bitMask);
+    return extract(getKeyWordAt(key, initialBytePos, keyLen), bitMask);
+  }
+
+  /**
+   * Adding the lowest set bit carries through the first run. AND clears that entire run. Keep the
+   * common case small enough to inline in the routing loop.
+   */
+  static int extract(final long word, final long mask) {
+    final long rest = mask & (mask + Long.lowestOneBit(mask));
+    if (rest == 0) {
+      return (int) ((word & mask) >>> Long.numberOfTrailingZeros(mask));
+    }
+    return extractSeparated(word, mask, rest);
+  }
+
+  private static int extractSeparated(final long word, final long mask, final long rest) {
+    if ((rest & (rest + Long.lowestOneBit(rest))) == 0) {
+      final long first = mask ^ rest;
+      return (int) (((word & first) >>> Long.numberOfTrailingZeros(first))
+          | ((word & rest) >>> (Long.numberOfTrailingZeros(rest) - Long.bitCount(first))));
+    }
+    // More than two runs: bound the work even on alternating bits with the JDK's fixed stages.
+    if (ROUTING_WORK_DIAG) {
+      GENERAL_COMPRESSIONS.increment();
+    }
+    return (int) Long.compress(word, mask);
   }
 
   /**
@@ -707,9 +744,9 @@ public final class HOTIndirectPage implements Page {
    * </p>
    * 
    * <p>
-   * This finds ALL entries that could match the search key based on the discriminative bits. The
-   * HIGHEST (most-specific) match is selected — the entry with the most bits set in its sparse
-   * partial key is the most specific match for this key's bit pattern.
+   * This finds all entries that could match the search key based on the discriminative bits. Select
+   * the first exact match, otherwise the highest matching index. If no subset matches, return
+   * {@link #NOT_FOUND}.
    * </p>
    */
   private int findChildByPartialKey(final byte[] key, final int keyLen) {
@@ -718,7 +755,7 @@ public final class HOTIndirectPage implements Page {
     if (layoutType != LayoutType.MULTI_MASK && initialBytePos >= keyLen) {
       return 0;
     }
-    final int densePartialKey = computeDensePartialKey(key, keyLen);
+    final int densePartialKey = densePartialKey(key, keyLen);
 
     // Equality-preferred with subset fallback. HOT paper uses subset-
     // match for SIMD speed, but subset matching can deliver a key to a
@@ -728,27 +765,33 @@ public final class HOTIndirectPage implements Page {
     // legitimately lack an exact match (e.g., lookup of a non-existent
     // key — should land on the closest leaf so the leaf-level findEntry
     // returns "not found" cleanly).
+    // With two children the scalar comparisons need only the existing partials array.
+    if (numChildren == 2) {
+      final int left = partialKeys[0];
+      if (left == densePartialKey) {
+        return 0;
+      }
+      final int right = partialKeys[1];
+      if ((densePartialKey & right) == right) {
+        return 1;
+      }
+      return (densePartialKey & left) == left
+          ? 0
+          : NOT_FOUND;
+    }
     if (sparsePartialKeys != null) {
       int matchMask = sparsePartialKeys.search(densePartialKey);
       if (matchMask == 0)
         return NOT_FOUND;
-      final int subsetPick = 31 - Integer.numberOfLeadingZeros(matchMask);
-      // HFT: the exact-match probe walks the SET BITS of matchMask, not all numChildren slots.
-      // Equality implies subset — a child whose partial key EQUALS densePartialKey trivially
-      // satisfies (densePartialKey & partial) == partial — so every candidate the old linear scan
-      // could return is already a match bit, and clearing the lowest set bit each round visits them
-      // in ascending index order, returning the same child the scan did. On a full node that is a
-      // handful of candidates instead of 32 branches, once per descent level per lookup.
-      //
-      // Measured NEUTRAL on the profiled CAS index: an interleaved A/B against the linear scan put
-      // descendToLeaf at 72.6 -> 70.9 ns, inside the per-fork spread. Kept because it is equivalent
-      // and strictly less work, not because it was measured to help here.
-      for (int remaining = matchMask; remaining != 0; remaining &= remaining - 1) {
-        final int i = Integer.numberOfTrailingZeros(remaining);
-        if (partialKeys[i] == densePartialKey)
-          return i;
+      // Equality implies subset. Visit candidates from the lowest index up. The last is
+      // the highest subset and wins whether or not it is an exact match.
+      while (true) {
+        final int index = Integer.numberOfTrailingZeros(matchMask);
+        matchMask &= matchMask - 1;
+        if (matchMask == 0 || partialKeys[index] == densePartialKey) {
+          return index;
+        }
       }
-      return subsetPick;
     }
     int exact = NOT_FOUND;
     int best = NOT_FOUND;
@@ -770,9 +813,10 @@ public final class HOTIndirectPage implements Page {
    * Compute partial key using MultiMask layout.
    *
    * <p>
-   * Dispatches to SIMD path (vpshufb gather) when extraction positions span ≤32 key bytes, otherwise
-   * falls back to scalar. The SIMD path uses {@code ByteVector.rearrange()} which compiles to vpshufb
-   * on x86 AVX2 — a single-cycle byte shuffle instruction.
+   * Dispatches to SIMD path (vpshufb gather) when extraction positions span ≤32 key bytes and the
+   * processor has 256-bit vectors, otherwise falls back to scalar. The SIMD path uses
+   * {@code ByteVector.rearrange()} which compiles to vpshufb on x86 AVX2 — a single-cycle byte
+   * shuffle instruction.
    * </p>
    *
    * <p>
@@ -797,7 +841,7 @@ public final class HOTIndirectPage implements Page {
    * <li>Rearrange using pre-computed gatherShuffle (vpshufb) — gathered bytes now in lanes
    * 0..N-1</li>
    * <li>Assemble each 8-lane chunk into a big-endian long (lane extraction, no reinterpret) and apply
-   * Long.compress() (PEXT) with the extraction mask</li>
+   * the bounded bit extraction in {@link #extract(long, long)} with the extraction mask</li>
    * <li>Concatenate PEXT results by bit-shifting</li>
    * </ol>
    * </p>
@@ -849,7 +893,7 @@ public final class HOTIndirectPage implements Page {
     int shift = totalBits;
     for (int w = 0; w < numChunks; w++) {
       final long gatheredWord = chunkWordBigEndian(gathered, w << 3);
-      final int extracted = (int) Long.compress(gatheredWord, extractionMasks[w]);
+      final int extracted = extract(gatheredWord, extractionMasks[w]);
       shift -= Long.bitCount(extractionMasks[w]);
       result |= extracted << shift;
     }
@@ -904,7 +948,7 @@ public final class HOTIndirectPage implements Page {
         chunkWord |= ((long) keyByte) << ((7 - byteOffsetInChunk) * 8);
       }
       final long maskW = extractionMasks[chunkIdx];
-      final int extracted = (int) Long.compress(chunkWord, maskW);
+      final int extracted = extract(chunkWord, maskW);
       shift -= Long.bitCount(maskW);
       result |= extracted << shift;
     }
@@ -929,7 +973,7 @@ public final class HOTIndirectPage implements Page {
    * across siblings (Binna §4.2).
    * </p>
    */
-  private static long getKeyWordAt(final byte[] key, final int pos, final int keyLen) {
+  static long getKeyWordAt(final byte[] key, final int pos, final int keyLen) {
     // HFT: the whole-window case — every descent level of a key long enough to reach it — is one
     // unaligned load plus a byte swap. The per-byte assembly below is only for the tail, where the
     // window runs past the end of the key and the missing bytes must read as 0x00. Measured
@@ -937,6 +981,9 @@ public final class HOTIndirectPage implements Page {
     // descent's cost is not in assembling this word.
     if (pos >= 0 && pos + Long.BYTES <= keyLen) {
       return (long) BYTE_ARRAY_LONG_BE.get(key, pos);
+    }
+    if (keyLen - pos == Integer.BYTES) {
+      return (long) (int) BYTE_ARRAY_INT_BE.get(key, pos) << Integer.SIZE;
     }
     long result = 0;
     int end = Math.min(pos + 8, keyLen);
@@ -970,7 +1017,7 @@ public final class HOTIndirectPage implements Page {
     // UNCONDITIONAL volatile store, deliberately not guarded by a `!= null` pre-check. The guard
     // would be a check-then-act on a field a concurrent reader publishes: a reader inside
     // cacheChildFirstKey can observe null, this writer can then observe null and skip the clear,
-    // and the reader's subsequent store installs a memo holding the PRE-rewrite first key that
+    // and the reader's subsequent store installs a memo holding the PRE-rewrite extremum that
     // nothing will ever invalidate — after which a lower-bound sibling probe can use stale range
     // metadata and skip a subtree that holds in-range keys. The store also supplies the release edge
     // that publishes
@@ -979,14 +1026,15 @@ public final class HOTIndirectPage implements Page {
   }
 
   /**
-   * Lazily memoized subtree first-key per child, for lower-bound sibling probes in read-only
-   * sessions. PURELY an in-memory memo of derivable data — never serialized, never consulted by
-   * writers (a write transaction can re-point a child {@link PageReference}'s page without touching
-   * this node, which no parent-local invalidation can observe; the trie reader therefore only
-   * reads/fills this when its storage engine is a read-only snapshot, where everything below a
-   * committed reference is immutable — swizzling and eviction reload the same revision's content).
-   * {@code volatile} + {@link AtomicReferenceArray} so concurrent readers sharing this committed page
-   * object publish cached keys safely; racing initializers are idempotent. The in-place mutators
+   * Lazily memoized subtree extrema for bound probes. The first numChildren slots store minima, the
+   * remaining numChildren slots store maxima. The keys are immutable in read-only sessions. PURELY an
+   * in-memory memo of derivable data — never serialized, never consulted by writers (a write
+   * transaction can re-point a child {@link PageReference}'s page without touching this node, which
+   * no parent-local invalidation can observe; the trie reader therefore only reads/fills this when
+   * its storage engine is a read-only snapshot, where everything below a committed reference is
+   * immutable — swizzling and eviction reload the same revision's content). {@code volatile} +
+   * {@link AtomicReferenceArray} so concurrent readers sharing this committed page object publish
+   * cached keys safely; racing initializers are idempotent. The in-place mutators
    * ({@link #setChildReference}, {@link #sortChildrenByFirstKey}) clear it defensively.
    */
   private volatile @Nullable AtomicReferenceArray<byte[]> childFirstKeyCache;
@@ -1007,12 +1055,29 @@ public final class HOTIndirectPage implements Page {
    * {@link #childFirstKeyCache}.
    */
   public void cacheChildFirstKey(final int index, final byte[] firstKey) {
+    cacheChildKey(index, firstKey);
+  }
+
+  /** Validated maximum of a read-only subtree, if a floor descent has seen its right edge. */
+  public byte @Nullable [] cachedChildLastKey(final int index) {
+    final AtomicReferenceArray<byte[]> cache = childFirstKeyCache;
+    return cache == null
+        ? null
+        : cache.get(numChildren + index);
+  }
+
+  /** The maximum shares the minimum's lifetime, publication rules and invalidation. */
+  public void cacheChildLastKey(final int index, final byte[] lastKey) {
+    cacheChildKey(numChildren + index, lastKey);
+  }
+
+  private void cacheChildKey(final int slot, final byte[] key) {
     AtomicReferenceArray<byte[]> cache = childFirstKeyCache;
     if (cache == null) {
-      cache = new AtomicReferenceArray<>(MAX_NODE_ENTRIES);
+      cache = new AtomicReferenceArray<>(2 * numChildren);
       childFirstKeyCache = cache;
     }
-    cache.set(index, firstKey);
+    cache.set(slot, key);
   }
 
   /**
@@ -1025,7 +1090,7 @@ public final class HOTIndirectPage implements Page {
   public void sortChildrenByFirstKey(final byte[][] firstKeys) {
     if (partialKeys == null || numChildren < 2)
       return;
-    childFirstKeyCache = null; // slot order changes — drop memoized first keys
+    childFirstKeyCache = null; // slot order changes — drop memoized extrema
     for (int i = 1; i < numChildren; i++) {
       final byte[] keyI = firstKeys[i];
       final int partI = partialKeys[i];
@@ -1610,7 +1675,7 @@ public final class HOTIndirectPage implements Page {
    * @param revision the revision
    * @param extractionPositions key bytes to gather, one per extraction byte, each as its distance
    *        from the byte of {@code mostSignificantBitIndex}
-   * @param extractionMasks PEXT masks per 8-byte chunk (packed LE)
+   * @param extractionMasks PEXT masks per 8-byte chunk (packed BE)
    * @param numExtractionBytes number of extraction bytes used
    * @param partialKeys array of partial keys
    * @param children array of child references
@@ -1646,7 +1711,7 @@ public final class HOTIndirectPage implements Page {
    * @param revision the revision
    * @param extractionPositions key bytes to gather, one per extraction byte, each as its distance
    *        from the byte of {@code mostSignificantBitIndex}
-   * @param extractionMasks PEXT masks per 8-byte chunk (packed LE)
+   * @param extractionMasks PEXT masks per 8-byte chunk (packed BE)
    * @param numExtractionBytes number of extraction bytes used
    * @param partialKeys array of partial keys
    * @param children array of child references
@@ -1709,7 +1774,7 @@ public final class HOTIndirectPage implements Page {
     }
     if (childReferences[offset] == null) {
       childReferences[offset] = new PageReference();
-      childFirstKeyCache = null; // a slot gained a subtree — drop memoized first keys
+      childFirstKeyCache = null; // a slot gained a subtree — drop memoized extrema
     }
     return childReferences[offset];
   }
@@ -1723,7 +1788,7 @@ public final class HOTIndirectPage implements Page {
     // UNCONDITIONAL volatile store, deliberately not guarded by a `!= null` pre-check. The guard
     // would be a check-then-act on a field a concurrent reader publishes: a reader inside
     // cacheChildFirstKey can observe null, this writer can then observe null and skip the clear,
-    // and the reader's subsequent store installs a memo holding the PRE-rewrite first key that
+    // and the reader's subsequent store installs a memo holding the PRE-rewrite extremum that
     // nothing will ever invalidate — after which a lower-bound sibling probe can use stale range
     // metadata and skip a subtree that holds in-range keys. The store also supplies the release edge
     // that publishes

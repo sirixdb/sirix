@@ -1,5 +1,6 @@
 import java.io.File
 import org.gradle.api.GradleException
+import org.gradle.api.tasks.util.PatternSet
 import org.gradle.testing.jacoco.tasks.JacocoReport
 
 dependencies {
@@ -125,45 +126,75 @@ artifacts {
     testArtifacts tasks.named('testJar')
 }
 
+// CONV-504. The same Gradle patterns drive test and the compiled-class check below.
+// Keep the storage package list in one place. New packages fall into non-index.
+// See docs/CI_CORE_HEADROOM.md for the workload behind this cut.
+def hotPropertyClasses = 'io/sirix/index/hot/HOTStructuralPropertyTest*.class'
+def indexClasses = 'io/sirix/index/**/*.class'
+def storageClasses = ['axis', 'cache', 'format', 'io', 'node', 'page', 'service', 'settings'].collect {
+    "io/sirix/${it}/**/*.class".toString()
+}
+def linuxCoreLanes = [
+        'hot-property': new PatternSet().include(hotPropertyClasses),
+        'remaining-index': new PatternSet().include(indexClasses).exclude(hotPropertyClasses),
+        'storage': new PatternSet().include(storageClasses),
+        'non-index': new PatternSet().exclude(indexClasses).exclude(storageClasses)
+]
+def platformCoreLanes = [
+        'index': new PatternSet().include(indexClasses),
+        'non-index': new PatternSet().exclude(indexClasses)
+]
+
+tasks.register('verifyCoreTestLanes') {
+    group = 'verification'
+    description = 'Check that each compiled core test class has exactly one lane on each platform'
+    dependsOn testClasses
+    def classes = sourceSets.test.output.classesDirs.asFileTree.matching { include '**/*.class' }
+    doLast {
+        [linux: linuxCoreLanes, platforms: platformCoreLanes].each { platform, lanes ->
+            def owners = [:].withDefault { [] }
+            lanes.each { lane, patterns ->
+                def selected = classes.matching(patterns).files
+                if (selected.empty) {
+                    throw new GradleException("Empty core test lane: ${platform}/${lane}")
+                }
+                selected.each { owners[it].add(lane) }
+                logger.lifecycle("${platform}/${lane}: ${selected.size()} compiled classes")
+            }
+            classes.files.each { file ->
+                if (owners[file].size() != 1) {
+                    throw new GradleException("${platform}: expected one lane for ${file}, found ${owners[file]}")
+                }
+            }
+        }
+    }
+}
+
 test {
     // Inline fault injection redefines shared hot classes; run those isolated suites last.
     systemProperty 'junit.jupiter.testclass.order.default', 'org.junit.jupiter.api.ClassOrderer$OrderAnnotation'
     systemProperty 'sirix.changelog.workDiag', System.getProperty('sirix.changelog.workDiag', 'true')
     systemProperty 'sirix.projection.segmentDiag', System.getProperty('sirix.projection.segmentDiag', 'true')
-    // Partition the existing test task rather than copying its JVM flags, engine configuration,
-    // or diagnostic properties into new tasks. Without this property existing test selection
-    // is unchanged. Complementary class-file filters cover every current and future test class
-    // exactly once within each platform's partition, keeping nested property classes together.
     def coreTestLane = providers.gradleProperty('coreTestLane').orNull
-    def hotPropertyClasses = 'io/sirix/index/hot/HOTStructuralPropertyTest*.class'
-    // The macOS, Windows and Linux ARM lanes run with -PexcludeHeavyTests, which removes most of
-    // the HOT property work, so the hot-property cut above is lopsided there. They cut on the
-    // io.sirix.index package tree instead; the Linux x86 "remaining" set is cut the same way, with
-    // the HOT property classes (which live in that tree) taken out of its index side.
-    // docs/CI_CORE_HEADROOM.md owns the measurements. Only this task is partitioned; its isolated
-    // prerequisite test tasks still run in every lane.
-    def indexPackageClasses = 'io/sirix/index/**/*.class'
-    if (coreTestLane == 'hot-property') {
-        include hotPropertyClasses
-    } else if (coreTestLane == 'remaining') {
+    // Cross-platform jobs omit heavy tests and keep all non-index packages together.
+    def excludeHeavy = project.hasProperty('excludeHeavyTests')
+    if (coreTestLane == 'remaining') {
         exclude hotPropertyClasses
-    } else if (coreTestLane == 'remaining-index') {
-        include indexPackageClasses
-        exclude hotPropertyClasses
-    } else if (coreTestLane == 'index') {
-        include indexPackageClasses
-    } else if (coreTestLane == 'non-index') {
-        // Also the Linux non-index shard: the HOT property classes sit in the index tree.
-        exclude indexPackageClasses
     } else if (coreTestLane != null) {
-        throw new GradleException("Unknown coreTestLane '${coreTestLane}'; expected hot-property, remaining, " +
-            "remaining-index, index or non-index")
+        def platformLane = coreTestLane == 'index' || (coreTestLane == 'non-index' && excludeHeavy)
+        def patterns = (platformLane ? platformCoreLanes : linuxCoreLanes)[coreTestLane]
+        if (patterns == null) {
+            throw new GradleException("Unknown coreTestLane '${coreTestLane}'; expected hot-property, remaining, " +
+                    "remaining-index, storage, index or non-index")
+        }
+        include patterns.includes
+        exclude patterns.excludes
     }
 
     useJUnitPlatform {
         // The cross-platform CI lanes exclude soak-style suites that cannot fit the
         // runner budget there; Linux x86 CI runs everything.
-        if (project.hasProperty('excludeHeavyTests')) {
+        if (excludeHeavy) {
             excludeTags 'heavy'
         }
     }
@@ -351,11 +382,11 @@ def validTimeDisabledLookupCacheTest = tasks.register('validTimeDisabledLookupCa
 }
 
 // Inline Mockito mocks in sibling suites retransform real storage classes and allocate in their
-// interception prologues. Measure production dictionary, HOT sibling-read, name-index recheck and
+// interception prologues. Measure production dictionary, HOT bound-seek, name-index recheck and
 // page-envelope allocation bounds in a clean JVM.
 def dictionaryReadViewAllocationTest = tasks.register('dictionaryReadViewAllocationTest', Test) {
     group = 'verification'
-    description = 'Checks dictionary read-view, HOT sibling-read, name-index and page-envelope allocation bounds in a separate JVM.'
+    description = 'Checks dictionary read-view, HOT bound-seek, name-index and page-envelope allocation bounds in a separate JVM.'
     testClassesDirs = sourceSets.test.output.classesDirs
     classpath = sourceSets.test.runtimeClasspath
     useJUnitPlatform()
@@ -365,7 +396,7 @@ def dictionaryReadViewAllocationTest = tasks.register('dictionaryReadViewAllocat
     }
     filter {
         includeTestsMatching 'io.sirix.index.projection.GlobalValueDictionaryReadViewMissPathTest'
-        includeTestsMatching 'io.sirix.budget.HotWriterLeafRetentionAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.budget.HOTBoundSeekAllocationBudgetTest'
         includeTestsMatching 'io.sirix.page.HOTLeafRefusalAllocationTest'
         includeTestsMatching 'io.sirix.index.name.NameIndexRecheckAllocationBudgetTest'
         includeTestsMatching 'io.sirix.page.PageEnvelopeAllocationTest'
@@ -377,7 +408,7 @@ def dictionaryReadViewAllocationTest = tasks.register('dictionaryReadViewAllocat
 // writes it and no compile request resolves string constants on the measuring thread.
 def zeroAllocationBudgetTest = tasks.register('zeroAllocationBudgetTest', Test) {
     group = 'verification'
-    description = 'Checks exact-zero allocation budgets in a clean JVM without a top-tier compiler.'
+    description = 'Checks exact-zero and paired HOT allocation budgets in a clean JVM without a top-tier compiler.'
     testClassesDirs = sourceSets.test.output.classesDirs
     classpath = sourceSets.test.runtimeClasspath
     useJUnitPlatform()
@@ -386,6 +417,8 @@ def zeroAllocationBudgetTest = tasks.register('zeroAllocationBudgetTest', Test) 
         exceptionFormat = 'full'
     }
     filter {
+        // Paired HOT puts must not count one-off top-tier compile-request allocations.
+        includeTestsMatching 'io.sirix.budget.HotWriterLeafRetentionAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.ZeroAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.DiffReadWorkObservationAllocationTest'
         includeTestsMatching 'io.sirix.service.json.serialize.DiffReadWireAllocationBudgetTest'
@@ -404,6 +437,7 @@ def zeroAllocationBudgetTest = tasks.register('zeroAllocationBudgetTest', Test) 
         includeTestsMatching 'io.sirix.page.RowPageAllocationBudgetTest'
         includeTestsMatching 'io.sirix.page.RowFormChoiceAllocationBudgetTest'
         includeTestsMatching 'io.sirix.page.RowReadAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.service.validtime.ValidTimeSplitAllocationBudgetTest'
         includeTestsMatching 'io.sirix.cache.CompactImageAllocationBudgetTest'
         includeTestsMatching 'io.sirix.cache.PressureReliefAllocationBudgetTest'
         includeTestsMatching 'io.sirix.page.pax.RegionTableInstallAllocationTest'
@@ -412,6 +446,10 @@ def zeroAllocationBudgetTest = tasks.register('zeroAllocationBudgetTest', Test) 
         includeTestsMatching 'io.sirix.io.bytepipe.JavaLz4BlockDecoderAllocationTest'
         includeTestsMatching 'io.sirix.index.projection.ProjectionIntegerFormsAllocationTest'
         includeTestsMatching 'io.sirix.index.changelog.ChangeLogLookupAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.index.hot.page.HOTCarryForwardAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.access.ResourceSettingsReadAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.index.hot.NarrowSubsetSearchAllocationTest'
+        includeTestsMatching 'io.sirix.index.hot.HOTSubInsertAllocationTest'
     }
 }
 
@@ -433,15 +471,16 @@ def topTierAllocationBudgetTest = tasks.register('topTierAllocationBudgetTest', 
         includeTestsMatching 'io.sirix.cache.FrameReuseAllocationBudgetTest'
         includeTestsMatching 'io.sirix.index.hot.HOTCommitAllocationBudgetTest'
         includeTestsMatching 'io.sirix.index.hot.page.HOTLeafLookupAllocationTest'
+        includeTestsMatching 'io.sirix.index.hot.page.HOTNodeLookupAllocationTest'
         includeTestsMatching 'io.sirix.page.HOTLeafCodecAllocationTest'
     }
 }
 
-// The same two classes as the drained lane above, with narrow vectors; CONV-306's drained lane
+// The HOT classes of the drained lane above, with narrow vectors; CONV-306's drained lane
 // needs blocking compilation here too, which this fork already has.
 def hotLeafNarrowVectorAllocationTest = tasks.register('hotLeafNarrowVectorAllocationTest', Test) {
     group = 'verification'
-    description = 'Checks HOT lookup and codec allocations with 128-bit HotSpot vectors in a clean JVM.'
+    description = 'Checks HOT lookup, codec and commit allocations with 128-bit HotSpot vectors in a clean JVM.'
     testClassesDirs = sourceSets.test.output.classesDirs
     classpath = sourceSets.test.runtimeClasspath
     useJUnitPlatform()
@@ -450,8 +489,31 @@ def hotLeafNarrowVectorAllocationTest = tasks.register('hotLeafNarrowVectorAlloc
         exceptionFormat = 'full'
     }
     filter {
+        includeTestsMatching 'io.sirix.index.hot.HOTCommitAllocationBudgetTest'
         includeTestsMatching 'io.sirix.page.HOTLeafCodecAllocationTest'
         includeTestsMatching 'io.sirix.index.hot.page.HOTLeafLookupAllocationTest'
+        includeTestsMatching 'io.sirix.index.hot.page.HOTNodeLookupAllocationTest'
+    }
+}
+
+// CONV-310: a processor with 128-bit vectors runs another form of the HOT kernels, so the suites that
+// define their answers run at that width too. A JVM of its own: the allocation forks stay clean.
+def hotNarrowVectorEquivalenceTest = tasks.register('hotNarrowVectorEquivalenceTest', Test) {
+    group = 'verification'
+    description = 'Checks the answers of the HOT index kernels with 128-bit vectors.'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform()
+    filter {
+        includeTestsMatching 'io.sirix.utils.NativeVectorsTest'
+        includeTestsMatching 'io.sirix.index.hot.SubsetSearchPropertyTest'
+        includeTestsMatching 'io.sirix.index.hot.SparsePartialKeysTest'
+        includeTestsMatching 'io.sirix.index.hot.ByteLaneSearchTest'
+        includeTestsMatching 'io.sirix.index.hot.HOTLeafPageTest'
+        includeTestsMatching 'io.sirix.index.hot.page.HOTIndirectPageTest'
+        includeTestsMatching 'io.sirix.index.hot.page.HOTGatherPublicationTest'
+        includeTestsMatching 'io.sirix.index.hot.page.HOTNodeRoutingPropertyTest'
+        includeTestsMatching 'io.sirix.index.hot.page.HOTNavigationPropertyTest'
     }
 }
 
@@ -577,16 +639,40 @@ tasks.register('confinedWriterArenaLeakCheck', JavaExec) {
     systemProperty 'sirix.diagnostics.allowUnsafeLifetime', 'false'
 }
 
+// FMT-406 and FMT-408: both write the frozen corpus with the same generator the tests use.
+['formatCorpusDigest': ['CorpusDigest', 'corpusDigests', 'Writes the digests of the generated format corpus to -PcorpusDigests=<file>.'],
+ 'freezeFormatCorpus': ['CorpusFreeze', 'release', 'Writes the frozen format corpus of -Prelease=<major.minor>, once.']].each { name, corpus ->
+    tasks.register(name, JavaExec) {
+        group = 'verification'
+        description = corpus[2]
+        classpath = sourceSets.test.runtimeClasspath
+        mainClass = "io.sirix.format.corpus.${corpus[0]}"
+        javaLauncher = javaToolchains.launcherFor(java.toolchain)
+        maxHeapSize = '1g'
+        jvmArgs '--enable-preview', '--enable-native-access=ALL-UNNAMED', '--add-modules=jdk.incubator.vector'
+        systemProperty 'sirix.allocator.maxSize', '256M'
+        if (project.hasProperty(corpus[1])) {
+            args project.property(corpus[1])
+        }
+    }
+}
+
 // Copy the complete fork options after all test conventions are configured, before Gradle
 // finalizes task inputs. This also preserves immutable JVM properties such as java.io.tmpdir.
 gradle.projectsEvaluated {
     def standardTest = tasks.named('test', Test).get()
-    ([durabilityTest, validTimeDisabledLookupCacheTest, dictionaryReadViewAllocationTest, zeroAllocationBudgetTest, topTierAllocationBudgetTest, hotLeafNarrowVectorAllocationTest, descendantCountAllocationTest, storageEpochStoreIdentityTest, configurationStartupTest, allocatorColdStartupTest, cleanerStartupTest, projectionDirectLoadTest] + sharedArenaPolicyTests + lz4OwnershipTests).each { testTask ->
+    ([durabilityTest, validTimeDisabledLookupCacheTest, dictionaryReadViewAllocationTest, zeroAllocationBudgetTest, topTierAllocationBudgetTest, hotLeafNarrowVectorAllocationTest, hotNarrowVectorEquivalenceTest, descendantCountAllocationTest, storageEpochStoreIdentityTest, configurationStartupTest, allocatorColdStartupTest, cleanerStartupTest, projectionDirectLoadTest] + sharedArenaPolicyTests + lz4OwnershipTests).each { testTask ->
         testTask.configure { isolatedTest ->
             standardTest.copyTo(isolatedTest)
             // copyTo flattens argument providers (including JaCoCo) into jvmArgs. Keep only
             // explicit arguments here: this fork already has its own task-specific agent provider.
             isolatedTest.jvmArgs = standardTest.jvmArgs
+            // CONV-504: these tasks are not partitioned, so one lane of each platform runs them.
+            // The durability gate is no prerequisite of `test` and never depends on a lane.
+            if (isolatedTest.name != 'durabilityTest') {
+                isolatedTest.enabled = !(providers.gradleProperty('coreTestLane').orNull in
+                        ['hot-property', 'remaining-index', 'storage', 'index'])
+            }
         }
     }
     configurationStartupTest.configure {
@@ -652,8 +738,14 @@ gradle.projectsEvaluated {
     }
     hotLeafNarrowVectorAllocationTest.configure {
         // C2 must exercise its software-vector fallback even on wider-vector/GraalVM workstations.
-        // Temurin requires the experimental unlock before even disabling JVMCI.
-        jvmArgs '-Xbatch', '-XX:+UnlockExperimentalVMOptions', '-XX:-UseJVMCICompiler', '-XX:MaxVectorSize=16'
+        // Temurin requires the experimental unlock before even disabling JVMCI. The exact graph
+        // budgets of this fork read object sizes, so its layout is pinned as the other forks' is.
+        jvmArgs '-Xbatch', '-XX:+UnlockExperimentalVMOptions', '-XX:-UseJVMCICompiler', '-XX:MaxVectorSize=16',
+                '-XX:+UseCompressedOops', '-XX:+UseCompressedClassPointers',
+                '-XX:-UseCompactObjectHeaders', '-XX:ObjectAlignmentInBytes=8'
+    }
+    hotNarrowVectorEquivalenceTest.configure {
+        jvmArgs '-XX:MaxVectorSize=16'
     }
     storageEpochStoreIdentityTest.configure {
         systemProperty 'sirix.codecBakeoff.probeInterval', '1'
@@ -667,6 +759,7 @@ gradle.projectsEvaluated {
 tasks.named('jacocoTestReport') {
     executionData validTimeDisabledLookupCacheTest.get(), dictionaryReadViewAllocationTest.get(),
             zeroAllocationBudgetTest.get(), topTierAllocationBudgetTest.get(), hotLeafNarrowVectorAllocationTest.get(),
+            hotNarrowVectorEquivalenceTest.get(),
             descendantCountAllocationTest.get(), storageEpochStoreIdentityTest.get(), configurationStartupTest.get(),
             allocatorColdStartupTest.get(), cleanerStartupTest.get(), projectionDirectLoadTest.get()
     executionData sharedArenaPolicyTests.collect { it.get() }
@@ -692,10 +785,14 @@ tasks.register('jacocoMergedReport', JacocoReport) {
         html.required = false
     }
     doFirst {
-        for (final String lane : ['hot-property', 'remaining-index', 'non-index']) {
-            for (final String suite : ['test', 'validTimeDisabledLookupCacheTest',
-                                       'dictionaryReadViewAllocationTest', 'zeroAllocationBudgetTest',
-                                       'topTierAllocationBudgetTest', 'storageEpochStoreIdentityTest']) {
+        // The isolated suites run in the non-index lane only (CONV-504).
+        final Map<String, List<String>> suites = [
+                'hot-property': ['test'], 'remaining-index': ['test'], 'storage': ['test'],
+                'non-index': ['test', 'validTimeDisabledLookupCacheTest', 'dictionaryReadViewAllocationTest',
+                              'zeroAllocationBudgetTest', 'topTierAllocationBudgetTest',
+                              'storageEpochStoreIdentityTest']]
+        suites.each { final String lane, final List<String> names ->
+            for (final String suite : names) {
                 final File data = rootProject.layout.buildDirectory
                         .file("sonar-coverage/coverage-core-${lane}/jacoco/${suite}.exec").get().asFile
                 if (!data.isFile() || data.length() == 0) {
@@ -723,14 +820,20 @@ tasks.named('test', Test).configure {
     exclude 'io/sirix/page/HOTLeafCodecAllocationTest*.class'
     exclude 'io/sirix/index/projection/ProjectionIntegerFormsAllocationTest*.class'
     exclude 'io/sirix/index/changelog/ChangeLogLookupAllocationBudgetTest*.class'
+    exclude 'io/sirix/index/hot/page/HOTCarryForwardAllocationBudgetTest*.class'
+    exclude 'io/sirix/access/ResourceSettingsReadAllocationBudgetTest*.class'
     exclude 'io/sirix/page/HOTLeafRefusalAllocationTest*.class'
     exclude 'io/sirix/index/hot/page/HOTLeafLookupAllocationTest*.class'
+    exclude 'io/sirix/index/hot/page/HOTNodeLookupAllocationTest*.class'
+    exclude 'io/sirix/index/hot/NarrowSubsetSearchAllocationTest*.class'
+    exclude 'io/sirix/index/hot/HOTSubInsertAllocationTest*.class'
     exclude 'io/sirix/io/bytepipe/JavaLz4BlockDecoderAllocationTest*.class'
     exclude 'io/sirix/budget/LifecycleLockAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/NodeHistoryReadAllocationBudgetTest*.class'
     exclude 'io/sirix/page/NodeHistoryLookupAllocationBudgetTest*.class'
     exclude 'io/sirix/index/hot/HOTCommitAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/HotWriterLeafRetentionAllocationBudgetTest*.class'
+    exclude 'io/sirix/budget/HOTBoundSeekAllocationBudgetTest*.class'
     exclude 'io/sirix/index/name/NameIndexRecheckAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/CommitTimestampProbeAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/OwnHashAllocationBudgetTest*.class'
@@ -751,6 +854,7 @@ tasks.named('test', Test).configure {
     exclude 'io/sirix/page/RowPageAllocationBudgetTest*.class'
     exclude 'io/sirix/page/RowFormChoiceAllocationBudgetTest*.class'
     exclude 'io/sirix/page/RowReadAllocationBudgetTest*.class'
+    exclude 'io/sirix/service/validtime/ValidTimeSplitAllocationBudgetTest*.class'
     exclude 'io/sirix/cache/ScratchLeaseTest*.class'
     exclude 'io/sirix/diff/JsonDiffSidecarIdentityAllocationBudgetTest*.class'
     exclude 'io/sirix/access/trx/page/StorageEpochStoreIdentityTest*.class'
@@ -762,6 +866,7 @@ tasks.named('test', Test).configure {
     dependsOn zeroAllocationBudgetTest
     dependsOn topTierAllocationBudgetTest
     dependsOn hotLeafNarrowVectorAllocationTest
+    dependsOn hotNarrowVectorEquivalenceTest
     dependsOn descendantCountAllocationTest
     dependsOn storageEpochStoreIdentityTest
 }

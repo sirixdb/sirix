@@ -313,6 +313,12 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   /** The frame holds the runs and lists of FMT-241 instead of a slot directory and a heap. */
   private boolean nodeHistoryRuns;
 
+  /** The decoded common lists of an encoded page, or {@code null} when it has no joined lists. */
+  private @Nullable NodeHistoryCommonLists commonLists;
+
+  /** The common lists that lookups in the slots of this page under modification have decoded. */
+  private SlottedCommonLists slottedCommonLists = SlottedCommonLists.NONE;
+
   /**
    * Hard ceiling for the slotted-page backing memory: the largest {@link FrameSlotAllocator} size
    * class (256 KiB). {@link #growSlottedPage()} doubles the capacity, so any growth past this ceiling
@@ -841,6 +847,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       MemorySegment.copy(slottedPage, 0, freshSegment, 0, slottedPageCapacity);
       copy.setSlottedPage(freshSegment);
       copy.nodeHistoryRuns = nodeHistoryRuns;
+      if (nodeHistoryRuns) {
+        copy.commonLists = NodeHistoryCommonLists.of(freshSegment);
+      }
     }
 
     try {
@@ -918,11 +927,6 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
         continue;
       }
 
-      final MemorySegment completeSlottedPage = completePage.getSlottedPage();
-      if ((completeSlottedPage == null || !PageLayout.isSlotPopulated(completeSlottedPage, slot))
-          && !completePage.hasSideSlot(slot)) {
-        throw new IllegalStateException("Page " + recordPageKey + " cannot preserve missing slot " + slot);
-      }
       copy.copySlotFromPage(completePage, slot);
     }
 
@@ -1121,6 +1125,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       if (fn.isBound()) {
         fn.unbind();
       }
+      decompressStringOfAnotherTable(record);
     }
 
     ensureRecords();
@@ -1791,6 +1796,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    *
    * @param sourcePage the source page to copy from
    * @param slotIndex the slot index to copy
+   * @throws IllegalStateException if the source holds no record in that slot, in any stored form
    */
   public void copySlotFromPage(final KeyValueLeafPage sourcePage, final int slotIndex) {
     if (sourcePage == null) {
@@ -1828,6 +1834,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       return;
     }
     if (srcPage == null || !PageLayout.isSlotPopulated(srcPage, slotIndex)) {
+      copyReferenceOnlyRecordFrom(sourcePage, slotIndex);
       return;
     }
     // The bytes come from the SOURCE page's heap, so it is the source that has to have them.
@@ -1923,6 +1930,23 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     if (sourceCompanion == null) {
       removeOverflowReference(recordKey);
     }
+  }
+
+  /**
+   * Take over a record that the source holds in an overflow page only, with neither a slot nor a side
+   * image. A fragment merge moves a record there when its decompressed string or the merged frame
+   * grows past its limit. A page that preserves such a record has to name the same overflow page, or
+   * the record is lost with the fragment that held its slot. A source that does not hold the record
+   * at all is refused for the same reason (VER-301).
+   */
+  private void copyReferenceOnlyRecordFrom(final KeyValueLeafPage sourcePage, final int slotIndex) {
+    final long recordKey = (recordPageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slotIndex;
+    final PageReference overflow = sourcePage.getPageReference(recordKey);
+    if (overflow == null) {
+      throw new IllegalStateException("Page " + recordPageKey + " does not hold a record in slot " + slotIndex);
+    }
+    setPageReference(recordKey, overflow);
+    clearSlotPreservation(slotIndex);
   }
 
   private void removeOverflowReference(final long recordKey) {
@@ -4773,7 +4797,59 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    */
   public @Nullable DataRecord readNodeHistory(final long nodeKey) {
     assert nodeHistoryRuns : "a slotted page has no runs";
-    return NodeHistoryFrame.lookup(slottedPage, nodeKey, StorageEngineReader.recordPageOffset(nodeKey), resourceConfig);
+    return NodeHistoryFrame.lookup(this, slottedPage, nodeKey, StorageEngineReader.recordPageOffset(nodeKey));
+  }
+
+  /**
+   * A packed or joined list of node history out of a slot of this page, for the transaction that
+   * modifies the page. The page keeps the common lists that it decodes for this (FMT-244).
+   *
+   * @return {@code null} when the slot has none that can be read this way; the general way reads
+   *         every slot
+   */
+  public @Nullable DataRecord readLongNodeHistory(final long nodeKey) {
+    final MemorySegment page = slottedPage;
+    final int slot = StorageEngineReader.recordPageOffset(nodeKey);
+    if (nodeHistoryRuns || page == null || !PageLayout.isSlotPopulated(page, slot)) {
+      return null;
+    }
+    final int length = PageLayout.getRecordOnlyLength(page, slot);
+    if (length <= NodeHistoryFrame.REVISIONS_IMAGE_HEADER) {
+      return null;
+    }
+    final long at = PageLayout.heapAbsoluteOffset(PageLayout.getDirHeapOffset(page, slot));
+    return NodeHistoryFrame.longListInSlot(this, page, at, at + length, nodeKey);
+  }
+
+  /** The revisions of the common list with these bytes in a slot, {@code null} when they are none. */
+  int @Nullable [] commonListOfSlots(final long from, final int length) {
+    final SlottedCommonLists kept = slottedCommonLists;
+    final int[] revisions = kept.get(slottedPage, from, length);
+    if (revisions != null) {
+      return revisions;
+    }
+    final SlottedCommonLists more = kept.with(slottedPage, from, length);
+    if (more == null) {
+      return null;
+    }
+    if (more.bytes() <= NodeHistoryCommonLists.MOST_BYTES) {
+      slottedCommonLists = more;
+    }
+    return more.newest();
+  }
+
+  /**
+   * The common lists that this encoded page keeps, {@code null} when it has no joined lists
+   * (FMT-244).
+   */
+  @Nullable
+  NodeHistoryCommonLists commonLists() {
+    return commonLists;
+  }
+
+  /** The configuration of the resource that this page belongs to. */
+  ResourceConfiguration resourceConfig() {
+    return resourceConfig;
   }
 
   /** Make a page of rows, which owns {@code rowLeaf} and what it holds from here on. */
@@ -4789,10 +4865,6 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   public static KeyValueLeafPage mergeRows(final List<? extends KeyValuePage<?>> fragments, final int revision,
       final ShapeTable shapes) {
     return RowLeaf.merge(fragments, revision, shapes);
-  }
-
-  @Nullable ResourceConfiguration resourceConfig() {
-    return resourceConfig;
   }
 
   /** Whether the page was stored as rows, or merged from a fragment that was (FMT-272). */
@@ -4891,9 +4963,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       }
     }
     cachedPopulatedCount += RowLeaf.copyTaken(slottedPage, cachedHeapEnd);
-    cachedHeapEnd += bytes;
-    cachedHeapUsed += bytes;
-    writeHeapCounters();
+    updateHeapEnd(cachedHeapEnd + bytes);
+    updateHeapUsed(cachedHeapUsed + bytes);
+    updatePopulatedCount(cachedPopulatedCount);
     invalidateNumberRegion();
     invalidateStringRegion();
     invalidateBooleanRegion();
@@ -4988,6 +5060,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
         resourceConfig, resourceConfig.areDeweyIDsStored, resourceConfig.recordPersister, references, null, null, -1);
     page.setSlottedPage(frame);
     page.nodeHistoryRuns = true;
+    page.commonLists = NodeHistoryCommonLists.of(frame);
     return page;
   }
 
@@ -5026,16 +5099,13 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     if (lanes.length > NodeHistoryFrame.MAX_LANE_BYTES) {
       return mergeIntoSlots(fragments, revision, references);
     }
-    final MemorySegmentAllocator allocator = Allocators.getInstance();
-    final MemorySegment frame =
-        NodeHistoryFrame.allocate(allocator, lanes, newest.recordPageKey, revision, newest.areDeweyIDsStored, 0L);
-    try {
-      encoder.fill(frame);
-      return ofNodeHistory(newest.recordPageKey, revision, newest.resourceConfig, references, frame);
-    } catch (final RuntimeException | Error failure) {
-      allocator.release(frame);
-      throw failure;
-    }
+    // Everything that reads the fragments comes first, so nothing can fail while no page owns the
+    // frame.
+    encoder.encodeLanes();
+    final MemorySegment frame = NodeHistoryFrame.allocate(Allocators.getInstance(), lanes, newest.recordPageKey,
+        revision, newest.areDeweyIDsStored, 0L);
+    encoder.fill(frame);
+    return ofNodeHistory(newest.recordPageKey, revision, newest.resourceConfig, references, frame);
   }
 
   private static KeyValueLeafPage mergeIntoSlots(final List<? extends KeyValuePage<?>> fragments, final int revision,
@@ -5080,7 +5150,6 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       throw new IllegalArgumentException(
           "Source and target page keys differ: " + source.recordPageKey + " != " + recordPageKey);
     }
-    ensureSlottedPage();
     final MemorySegment from = source.slottedPage;
     final long shape = NodeHistoryFrame.shape(from);
     int run = 0;
@@ -5099,16 +5168,12 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     if (code != 0) {
       copyNodeHistoryRun(source, shape, code, start, Constants.NDP_NODE_COUNT, wanted);
     }
-    writeHeapCounters();
-    clearSerializedCache();
-    addedReferences = false;
-  }
-
-  /** The counters of the page header from the cached ones, which a bulk copy advances alone. */
-  private void writeHeapCounters() {
+    // The header gets its counters once: the runs advance the cached ones alone.
     updateHeapEnd(cachedHeapEnd);
     updateHeapUsed(cachedHeapUsed);
     updatePopulatedCount(cachedPopulatedCount);
+    clearSerializedCache();
+    addedReferences = false;
   }
 
   /** Give the wanted slots from {@code start} to {@code end} the entry with this code. */
@@ -5154,18 +5219,20 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     int written = NodeHistoryFrame.writeRecordImage(from, shape, code, slottedPage, at);
     if (written < 0) {
       // The image does not fit into the page as it is.
-      if (!ensureHeapCapacity(-written)) {
+      if (!canHold(-written)) {
         return 0;
       }
+      growFor(-written);
       written = NodeHistoryFrame.writeRecordImage(from, shape, code, slottedPage, at);
     }
     final int length = written + (areDeweyIDsStored
         ? PageLayout.DEWEY_ID_TRAILER_SIZE
         : 0);
     final int bytes = copies * length;
-    if (length > PageConstants.MAX_RECORD_SIZE || !ensureHeapCapacity(bytes)) {
+    if (length > PageConstants.MAX_RECORD_SIZE || !canHold(bytes)) {
       return 0;
     }
+    growFor(bytes);
     final MemorySegment page = slottedPage;
     if (written < length) {
       page.set(LE.SHORT, at + written, (short) 0); // no DeweyID
@@ -5177,27 +5244,28 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   }
 
   /** Whether the page has, or could grow to have, room for {@code bytes} more in its heap. */
-  private boolean ensureHeapCapacity(final int bytes) {
-    final int needed = PageLayout.HEAP_START + cachedHeapEnd + bytes;
-    if (needed <= slottedPageCapacity) {
-      return true;
-    }
-    if (needed > MAX_SLOTTED_PAGE_CAPACITY) {
-      return false;
-    }
-    writeHeapCounters();
-    while (slottedPageCapacity < needed) {
+  private boolean canHold(final int bytes) {
+    return PageLayout.HEAP_START + cachedHeapEnd + bytes <= MAX_SLOTTED_PAGE_CAPACITY;
+  }
+
+  /**
+   * Give the page room for {@code bytes} more in its heap, which it {@linkplain #canHold can hold}.
+   */
+  private void growFor(final int bytes) {
+    while (slottedPageCapacity < PageLayout.HEAP_START + cachedHeapEnd + bytes) {
       growSlottedPage();
     }
-    return true;
   }
 
   /** Point the {@code slots} of one bitmap word at the next images behind the end of the heap. */
   private void publishNodeHistorySlots(final int word, final long slots, final int length) {
     final MemorySegment page = slottedPage;
     final long populated = PageLayout.getBitmapWord(page, word);
-    if ((slots & populated) != 0 || overflowSlotSidecar != null || !references.isEmpty()) {
-      retireReplacedEntries(word, slots, populated);
+    for (long replaced = slots & populated; replaced != 0; replaced &= replaced - 1) {
+      cachedHeapUsed -= PageLayout.getDirDataLength(page, (word << 6) + Long.numberOfTrailingZeros(replaced));
+    }
+    if (!references.isEmpty()) {
+      releaseOverflowEntries(word, slots);
     }
     int heapEnd = cachedHeapEnd;
     for (long left = slots; left != 0; left &= left - 1) {
@@ -5213,21 +5281,15 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       lastSlotIndex = (word << 6) + Long.SIZE - 1 - Long.numberOfLeadingZeros(added);
     }
     final long preservedAt = PageLayout.PRESERVATION_BITMAP_OFF + ((long) word << 3);
-    final long preserved = page.get(LE.LONG, preservedAt);
-    if ((preserved & slots) != 0) {
-      page.set(LE.LONG, preservedAt, preserved & ~slots);
-    }
+    page.set(LE.LONG, preservedAt, page.get(LE.LONG, preservedAt) & ~slots);
   }
 
-  /** Release what the {@code slots} of one bitmap word held before they take new entries. */
-  private void retireReplacedEntries(final int word, final long slots, final long populated) {
+  /** Drop what the {@code slots} of one bitmap word have outside the heap: they take new entries. */
+  private void releaseOverflowEntries(final int word, final long slots) {
     for (long left = slots; left != 0; left &= left - 1) {
       final int slot = (word << 6) + Long.numberOfTrailingZeros(left);
-      if ((populated >>> slot & 1) != 0) {
-        cachedHeapUsed -= PageLayout.getDirDataLength(slottedPage, slot);
-      }
       removeSideSlot(slot);
-      removeOverflowReference((recordPageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slot);
+      references.remove((recordPageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slot);
     }
   }
 
@@ -5244,7 +5306,6 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       if (length > 0) {
         publishNodeHistorySlots(slot >>> 6, 1L << slot, length);
       } else {
-        writeHeapCounters();
         final DataRecord entry = source.readNodeHistory((recordPageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slot);
         installCanonicalOverflowCarrier(entry, serializeOverflowRecord(entry), slot, null);
       }
@@ -5917,6 +5978,20 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     }
   }
 
+  /**
+   * Compressed strings are readable only with the symbol table their page is bound to. A record that
+   * a cursor read elsewhere, such as the member a rename starts from, can be compressed while this
+   * page has no table or another one: a page merged from several fragments has none. It is kept raw
+   * then, and compressed again when the page is written with a table (VER-301).
+   */
+  private void decompressStringOfAnotherTable(final DataRecord record) {
+    if (isCompressedStringRecord(record) && !Arrays.equals(record instanceof StringNode string
+        ? string.getFsstSymbolTable()
+        : ((ObjectNamedStringNode) record).getFsstSymbolTable(), fsstSymbolTable)) {
+      canonicalizeOverflowString(record);
+    }
+  }
+
   private void requireFsstTableForOverflow(final byte @Nullable [] symbolTable, final long nodeKey) {
     if (symbolTable == null || symbolTable.length == 0) {
       throw new IllegalStateException(
@@ -6501,7 +6576,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     // chunk table's lengths, never by decoding: sizing is an accounting question, and asking a page
     // how big it is must not be what expands it.
     long pageBytes = slottedPage != null
-        ? slottedPageCapacity + pendingChunkBytes()
+        ? slottedPageCapacity + pendingChunkBytes() + commonListBytes()
         : 0L;
     if (rowLeaf != null) {
       pageBytes += rowLeaf.retainedBytes();
@@ -6517,15 +6592,28 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   }
 
   /**
+   * What the common lists of this page take on the heap (FMT-244). A cache charges a page once, so
+   * those of an encoded page count before a lookup has decoded them. No cache holds a page whose
+   * slots are still modified, and only its transaction adds lists to it.
+   */
+  private long commonListBytes() {
+    final NodeHistoryCommonLists lists = commonLists;
+    return lists == null
+        ? slottedCommonLists.bytes()
+        : lists.bytes();
+  }
+
+  /**
    * The part of {@link #getActualMemorySize()} that is no allocator frame (MEM-202): the chunks this
-   * page still holds encoded on the heap, and the region payloads its table took from an arena of its
-   * own. The sidecar's chunks and the table's allocator payloads are frames and are not here.
+   * page still holds encoded on the heap, its common lists of node histories, and the region payloads
+   * its table took from an arena of its own. The sidecar's chunks and the table's allocator payloads
+   * are frames and are not here.
    *
    * @return bytes of this page's memory size that are no allocator frame
    */
   public long nonFrameRetainedBytes() {
     final long pending = slottedPage != null
-        ? pendingChunkBytes()
+        ? pendingChunkBytes() + commonListBytes()
         : 0L;
     final RegionTable regions = regionTable;
     return regions == null
@@ -8911,7 +8999,12 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
             if (originalValue != null && originalValue.length > 0 && !fsstStringFlyweight().isCompressed()) {
               byte[] compressed = FSSTCompressor.encodeOrNull(originalValue, 0, originalValue.length, parsedSymbols);
               if (compressed != null) {
-                fsstStringFlyweight().setRawValue(compressed, true, fsstSymbolTable);
+                // The rewrite replaces the slot, its DeweyID trailer included. Read here, so that a
+                // string left as it is costs no copy of its DeweyID.
+                fsstStringFlyweight().setDeweyIDBytes(getDeweyIdAsByteArray(i));
+                if (hasRoomForCompressedCopy(fsstStringFlyweight(), originalValue.length, compressed.length)) {
+                  fsstStringFlyweight().setRawValue(compressed, true, fsstSymbolTable);
+                }
               }
             }
           } finally {
@@ -8939,7 +9032,10 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
               final byte[] compressed =
                   FSSTCompressor.encodeOrNull(originalValue, 0, originalValue.length, parsedSymbols);
               if (compressed != null) {
-                fused.setRawValue(compressed, true, fsstSymbolTable);
+                fused.setDeweyIDBytes(getDeweyIdAsByteArray(i));
+                if (hasRoomForCompressedCopy(fused, originalValue.length, compressed.length)) {
+                  fused.setRawValue(compressed, true, fsstSymbolTable);
+                }
               }
             }
           } finally {
@@ -9014,6 +9110,23 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    */
   private boolean compressedRecordFitsInline(final FlyweightNode node, final int rawLength,
       final int compressedLength) {
+    return compressedRecordSize(node, rawLength, compressedLength) <= PageConstants.MAX_RECORD_SIZE;
+  }
+
+  /**
+   * Whether the heap can still take the compressed copy of a string it holds raw. The copy is
+   * appended and the raw bytes stay behind as garbage, so a page can run out of room before it is
+   * shorter. Without this room the string stays raw where it is (VER-301): the append would hand the
+   * record to {@code records[]}, and what it would hand over is the one flyweight the compression
+   * pass binds to every slot in turn.
+   */
+  private boolean hasRoomForCompressedCopy(final FlyweightNode node, final int rawLength, final int compressedLength) {
+    return compressedRecordSize(node, rawLength, compressedLength) <= MAX_SLOTTED_PAGE_CAPACITY - PageLayout.HEAP_START
+        - cachedHeapEnd;
+  }
+
+  /** The most bytes a slot needs for {@code node} once its string is compressed, DeweyID included. */
+  private long compressedRecordSize(final FlyweightNode node, final int rawLength, final int compressedLength) {
     final byte[] deweyId = areDeweyIDsStored
         ? node.getDeweyIDAsBytes()
         : null;
@@ -9022,8 +9135,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
             ? 0
             : deweyId.length) + PageLayout.DEWEY_ID_TRAILER_SIZE
         : 0;
-    final long compressedEstimate = (long) node.estimateSerializedSize() - rawLength + compressedLength + deweyOverhead;
-    return compressedEstimate <= PageConstants.MAX_RECORD_SIZE;
+    return (long) node.estimateSerializedSize() - rawLength + compressedLength + deweyOverhead;
   }
 
   /**

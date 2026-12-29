@@ -48,7 +48,7 @@ final class ReferenceBlock {
   private static final long FLAG_MASK = 7;
 
   /** A reference lists at most this many older fragments. */
-  private static final int MAX_FRAGMENTS = 255;
+  private static final int MAX_FRAGMENTS = SerializationType.MAX_OLDER_FRAGMENTS;
 
   /** The largest key that is a frame offset, in frames. */
   private static final long MAX_FRAMES = Long.MAX_VALUE >>> 3;
@@ -304,12 +304,11 @@ final class ReferenceBlock {
     long revision = 0;
     for (int index = 0; index < count; index++) {
       if (index == 0) {
-        revision = readUnsigned(in);
-        if (revision < 0 || revision > 0xFFFF_FFFFL) {
+        final long stored = readUnsigned(in);
+        if (stored < 0 || stored > 0xFFFF_FFFFL) {
           throw refusal("a fragment revision beyond 32 bits");
         }
-        final int signed = (int) revision;
-        revision = signed;
+        revision = (int) stored;
       } else {
         final long step = readSigned(in);
         final long next = revision - step;

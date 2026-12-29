@@ -28,7 +28,7 @@ final class HOTLeafLookupAllocationTest {
     final byte[][] keys = new byte[count][];
     final byte[] value = {1};
     try (Arena arena = Arena.ofConfined();
-        HOTLeafPage page = new HOTLeafPage(1, 1, IndexType.PROJECTION, arena.allocate(HOTLeafPage.DEFAULT_SIZE), null,
+        HOTLeafPage writer = new HOTLeafPage(1, 1, IndexType.PROJECTION, arena.allocate(HOTLeafPage.DEFAULT_SIZE), null,
             new char[HOTLeafPage.MAX_ENTRIES], 0, 0)) {
       for (int i = 0; i < count; i++) {
         // Zero plus single-bit words require a distinct discriminative bit per adjacent pair.
@@ -37,53 +37,66 @@ final class HOTLeafLookupAllocationTest {
             : i == 0
                 ? 0
                 : 1 << (i - 1));
-        assertTrue(page.put(keys[i], value));
+        assertTrue(writer.put(keys[i], value));
       }
-      final byte[][] probes = new byte[count * 2 + 2][];
-      final byte[][] padded = new byte[probes.length][];
-      final int[] expected = new int[probes.length];
+      final char[] offsets = new char[HOTLeafPage.MAX_ENTRIES];
       for (int i = 0; i < count; i++) {
-        probes[i * 2] = keys[i];
-        probes[i * 2 + 1] = keys[i].clone();
-        probes[i * 2 + 1][3] |= 1;
+        offsets[i] = (char) writer.getSlotOffset(i);
       }
-      probes[probes.length - 2] = new byte[0];
-      probes[probes.length - 1] = key(-1);
-      for (int i = 0; i < probes.length; i++) {
-        // JDK unsigned lexicographic ordering is the independent match/insertion-point oracle.
-        expected[i] = Arrays.binarySearch(keys, probes[i], Arrays::compareUnsigned);
-        padded[i] = Arrays.copyOf(probes[i], probes[i].length + 5);
-        Arrays.fill(padded[i], probes[i].length, padded[i].length, (byte) 0xA5);
-        assertEquals(expected[i], page.findEntry(probes[i]));
-        assertEquals(expected[i], page.findEntry(padded[i], probes[i].length));
+      // Exercise the decoded image. The writer deliberately does not rebuild routing after put.
+      try (HOTLeafPage page = new HOTLeafPage(1, 1, IndexType.PROJECTION, writer.slots(), null, offsets, count,
+          writer.getUsedSlotsSize(), writer.getCommonPrefix(), writer.getCommonPrefixLen())) {
+        verifyLookups(page, keys);
       }
-      ZeroAllocationBudget.assertAllocatesNothing(Lane.DRAINED_TOP_TIER,
-          "prepared cached lookups over " + count + " entries", ITERATIONS, 3, new ZeroAllocationBudget.Workload() {
-            @Override
-            public long run(final int operations, final int plantedObjects) {
-              long matched = 0;
-              for (int i = 0; i < operations; i++) {
-                final int probe = i % probes.length;
-                if (page.findEntry(probes[probe]) == expected[probe]) {
-                  matched++;
-                }
-                if (page.findEntry(padded[probe], probes[probe].length) == expected[probe]) {
-                  matched++;
-                }
-                if (i < plantedObjects) {
-                  ZeroAllocationBudget.plant();
-                }
-              }
-              checksum = (int) matched;
-              return matched;
-            }
-
-            @Override
-            public void verify(final int operations, final long result) {
-              assertEquals(2L * operations, result, "both lookup overloads must match unsigned key order");
-            }
-          });
     }
+  }
+
+  private static void verifyLookups(final HOTLeafPage page, final byte[][] keys) throws Exception {
+    final int count = keys.length;
+    final byte[][] probes = new byte[count * 2 + 2][];
+    final byte[][] padded = new byte[probes.length][];
+    final int[] expected = new int[probes.length];
+    for (int i = 0; i < count; i++) {
+      probes[i * 2] = keys[i];
+      probes[i * 2 + 1] = keys[i].clone();
+      probes[i * 2 + 1][3] |= 1;
+    }
+    probes[probes.length - 2] = new byte[0];
+    probes[probes.length - 1] = key(-1);
+    for (int i = 0; i < probes.length; i++) {
+      // JDK unsigned lexicographic ordering is the independent match/insertion-point oracle.
+      expected[i] = Arrays.binarySearch(keys, probes[i], Arrays::compareUnsigned);
+      padded[i] = Arrays.copyOf(probes[i], probes[i].length + 5);
+      Arrays.fill(padded[i], probes[i].length, padded[i].length, (byte) 0xA5);
+      assertEquals(expected[i], page.findEntry(probes[i]));
+      assertEquals(expected[i], page.findEntry(padded[i], probes[i].length));
+    }
+    ZeroAllocationBudget.assertAllocatesNothing(Lane.DRAINED_TOP_TIER,
+        "prepared cached lookups over " + count + " entries", ITERATIONS, 3, new ZeroAllocationBudget.Workload() {
+          @Override
+          public long run(final int operations, final int plantedObjects) {
+            long matched = 0;
+            for (int i = 0; i < operations; i++) {
+              final int probe = i % probes.length;
+              if (page.findEntry(probes[probe]) == expected[probe]) {
+                matched++;
+              }
+              if (page.findEntry(padded[probe], probes[probe].length) == expected[probe]) {
+                matched++;
+              }
+              if (i < plantedObjects) {
+                ZeroAllocationBudget.plant();
+              }
+            }
+            checksum = (int) matched;
+            return matched;
+          }
+
+          @Override
+          public void verify(final int operations, final long result) {
+            assertEquals(2L * operations, result, "both lookup overloads must match unsigned key order");
+          }
+        });
   }
 
   private static byte[] key(final int word) {
