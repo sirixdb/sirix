@@ -1239,7 +1239,6 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     if (existingContainer != null) {
       final Page modified = existingContainer.getModified();
       requireSecondaryIndexPageType(indexType, modified, "transaction-intent-log modified page");
-      rememberPrivatePage(indexType, modified);
       return (P) modified;
     }
 
@@ -1248,9 +1247,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     // impossible. The complete detached copy is constructed before the reference or TIL changes.
     final Page historicalPage = loadSecondaryIndexPage(indexType);
     requireSecondaryIndexPageType(indexType, historicalPage, "persisted page");
-    final Page privateCopy = indexType == IndexType.NAME && unchangedNamePage != null
-        ? unchangedNamePage
-        : copySecondaryIndexPage(indexType, historicalPage);
+    final Page privateCopy = copySecondaryIndexPage(indexType, historicalPage);
     if (privateCopy == historicalPage) {
       final IllegalStateException failure =
           new IllegalStateException("Secondary-index CoW returned the historical " + indexType + " page instance");
@@ -1273,17 +1270,16 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       throw failure;
     }
 
-    rememberPrivatePage(indexType, privateCopy);
     return (P) privateCopy;
   }
 
-  private void rememberPrivatePage(final IndexType indexType, final Page page) {
-    if (indexType == IndexType.NAME) {
-      currentNamePage = (NamePage) page;
-      unchangedNamePage = null;
-    } else if (indexType == IndexType.VALUE) {
-      currentValuePage = (ValuePage) page;
-    }
+  /** A private name page for the intent log: the copy that the lookups have built, if there is one. */
+  private NamePage takeNamePageCopy(final NamePage historicalPage) {
+    final NamePage copy = unchangedNamePage == null
+        ? NamePage.copyForWrite(historicalPage)
+        : unchangedNamePage;
+    unchangedNamePage = null; // From now on every lookup finds the page in the log.
+    return copy;
   }
 
   private PageReference secondaryIndexPageReference(final IndexType indexType) {
@@ -1318,11 +1314,11 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     };
   }
 
-  private static Page copySecondaryIndexPage(final IndexType indexType, final Page historicalPage) {
+  private Page copySecondaryIndexPage(final IndexType indexType, final Page historicalPage) {
     return switch (indexType) {
       case PATH -> new PathPage((PathPage) historicalPage);
       case CAS -> new CASPage((CASPage) historicalPage);
-      case NAME -> NamePage.copyForWrite((NamePage) historicalPage);
+      case NAME -> takeNamePageCopy((NamePage) historicalPage);
       case PROJECTION -> new ProjectionIndexPage((ProjectionIndexPage) historicalPage);
       case VALIDTIME -> new ValidTimeIndexPage((ValidTimeIndexPage) historicalPage);
       case TEMPORAL_AGGREGATE -> new TemporalAggregateIndexPage((TemporalAggregateIndexPage) historicalPage);
@@ -2099,10 +2095,12 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   @Override
   public ValuePage prepareValuePage() {
     assertTransactionWritable();
-    final ValuePage page = currentValuePage;
-    return page == null
-        ? prepareSecondaryIndexPage(IndexType.VALUE)
-        : page;
+    ValuePage page = currentValuePage;
+    if (page == null) {
+      page = prepareSecondaryIndexPage(IndexType.VALUE);
+      currentValuePage = page;
+    }
+    return page;
   }
 
   @Override

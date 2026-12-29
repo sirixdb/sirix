@@ -75,6 +75,7 @@ import java.util.stream.Stream;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -726,6 +727,28 @@ final class ValuePageStoreConformanceTest {
       assertEquals(3, latestTable(writer, writer.getActualRevisionRootPage()));
       assertEquals(1, latestTable(writer, writer.loadRevRoot(1)));
       assertEquals(2, latestTable(writer, writer.loadRevRoot(2)));
+    }
+  }
+
+  /** What a transaction changes in its value page is there for its own next read, be it its first page or a copy. */
+  @ParameterizedTest
+  @EnumSource(DatabaseType.class)
+  void aTransactionReadsThePageThatItPreparedLast(final DatabaseType type) {
+    create(type, VersioningType.FULL);
+    for (int commit = 0; commit < 2; commit++) {
+      try (final var database = open(type, store());
+          final var session = database.beginResourceSession(RESOURCE);
+          final NodeTrx transaction = session.beginNodeTrx()) {
+        final StorageEngineWriter writer = transaction.getStorageEngineWriter();
+        final ValuePage before = writer.getValuePage(writer.getActualRevisionRootPage());
+        assertEquals(commit == 0, before == null);
+        final ValuePage prepared = writer.prepareValuePage();
+        assertNotSame(before, prepared);
+        assertSame(prepared, writer.getValuePage(writer.getActualRevisionRootPage()));
+        assertSame(prepared, writer.prepareValuePage());
+        addTable(transaction, "table");
+        transaction.commit();
+      }
     }
   }
 
