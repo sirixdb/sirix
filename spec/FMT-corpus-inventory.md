@@ -233,7 +233,7 @@ A `setting` is a member of `ressetting.obj` (CONF-102); a boolean has a row for 
 | `ReferenceBlock.FLAG_FRAGMENTS` | part of `reference:fragments`: the bit of such a reference in its block |
 | `ReferenceBlock.FLAG_HASH` | part of `SerializationType.HASH_FORM_XXH3_64_OF_HEAD`: the bit of a reference with a checksum in its block |
 | `ReferenceBlock.FLAG_SPECIAL` | `json-temporal-aggregate`, `xml-incremental` |
-| `SerializationType.HASH_FORM_XXH3_64` | `json-temporal-aggregate`, `xml-incremental` |
+| `SerializationType.HASH_FORM_XXH3_64` | `json-values`, `xml-incremental` |
 | `SerializationType.HASH_FORM_XXH3_64_OF_HEAD` | `json-temporal-aggregate`, `xml-incremental` |
 | `StoreFeatures.CONDITIONAL_WRITE_METADATA` | `json-reverted`, `xml-reverted` |
 | `Superblock.LAYOUT_VERSION` | part of `PageKind.UBERPAGE`: every file starts with it |

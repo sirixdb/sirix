@@ -204,6 +204,8 @@ final class DurableBatchReadFailureReleaseTest {
     chain.addPageFragment(new PageFragmentKeyImpl(3, 200L));
     chain.addPageFragment(new PageFragmentKeyImpl(2, 300L));
     chain.addPageFragment(new PageFragmentKeyImpl(1, 400L));
+    // A head carries one checksum for each older fragment, or the chain is refused before its read (FMT-249).
+    head.setOlderFragmentChecksums(new long[chain.getPageFragments().size()]);
     when(disk.read(any(PageReference[].class), any(ResourceConfiguration.class))).thenReturn(null);
     when(disk.read(any(PageReference.class), any(ResourceConfiguration.class))).thenAnswer(invocation -> {
       final long key = invocation.<PageReference>getArgument(0).getKey();
