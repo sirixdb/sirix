@@ -26,10 +26,12 @@ import java.lang.foreign.MemorySegment;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.Callable;
 import java.util.concurrent.FutureTask;
@@ -853,6 +855,7 @@ final class NodeHistoryJoinedListsConformanceTest {
     }
     entries[200] = irregular(3, 90);
     entries[201] = entries[200];
+    entries[300] = ascending(300, 4);
     final KeyValueLeafPage page = working(image());
     try {
       for (int slot = 100; slot < SLOTS; slot++) {
@@ -862,16 +865,19 @@ final class NodeHistoryJoinedListsConformanceTest {
       }
       write(UNSALTED, page); // which puts the records into their slots
       int expected = 0;
+      final Set<List<Integer>> lists = new HashSet<>();
       for (int slot = 0; slot < SLOTS; slot++) {
-        if (entries[slot] instanceof int[]) {
+        if (entries[slot] instanceof int[] revisions) {
           expected += (int) page.getSlot(slot).byteSize();
+          lists.add(IntStream.of(revisions).boxed().toList());
         }
       }
       final NodeHistoryEncoder encoder = NodeHistoryEncoder.begin();
       encoder.add(page);
       final int[] slotsOf = new int[SLOTS + 2];
+      Arrays.fill(slotsOf, 7); // the counts of the page before
       assertEquals(expected, encoder.countSlots(slotsOf));
-      assertEquals(46, Arrays.stream(slotsOf).sum());
+      assertEquals(47, Arrays.stream(slotsOf, 0, lists.size() + 1).sum());
     } finally {
       page.close();
     }
