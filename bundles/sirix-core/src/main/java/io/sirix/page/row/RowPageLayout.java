@@ -73,6 +73,11 @@ final class RowPageLayout {
   static final int TEXT_ZERO_BITS = 0xF8 | 1 << 15;
   static final int MAX_DIVISOR = (1 << 27) - 1;
 
+  /** The number of shapes that a page with this header has. */
+  static int shapesOf(final long header) {
+    return ((int) (header >>> SHAPES_SHIFT) & TEN_BITS) + 1;
+  }
+
   /** How many bits hold the numbers up to {@code largest}, which is read as unsigned. */
   static int bits(final long largest) {
     return Long.SIZE - Long.numberOfLeadingZeros(largest);

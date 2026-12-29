@@ -69,6 +69,15 @@ public final class ShapeAppender {
         : base;
   }
 
+  /** The number of a shape that another appender has, or -1 if this one does not have it. */
+  int numberOf(final ShapeAppender other, final int shape) {
+    final int known = visible;
+    final ShapeStore theirs = other.store;
+    final long found = theirs.directory[shape];
+    return store.find(theirs.entries, ShapeStore.firstLongOf(found), ShapeStore.recordsOf(found), theirs.hashes[shape],
+        known);
+  }
+
   /** Look up the shapes of a page. Those that the table does not have get {@link ShapeBatch#NEW}. */
   void find(final ShapeBatch batch) {
     final int known = visible;

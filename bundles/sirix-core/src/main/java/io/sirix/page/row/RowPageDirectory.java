@@ -123,7 +123,7 @@ final class RowPageDirectory {
     require((header & RowPageLayout.ZERO_HEADER_BITS) == 0 && (flags & ~RowPageLayout.KNOWN_FLAGS) == 0,
         "its header has a bit that is not assigned");
     rows = ((int) (header >>> RowPageLayout.ROWS_SHIFT) & RowPageLayout.TEN_BITS) + 1;
-    shapes = ((int) (header >>> RowPageLayout.SHAPES_SHIFT) & RowPageLayout.TEN_BITS) + 1;
+    shapes = RowPageLayout.shapesOf(header);
     readShapes(table);
     readCodes();
     readGaps((int) (header >>> RowPageLayout.FIRST_SLOT_SHIFT) & RowPageLayout.TEN_BITS);

@@ -6,6 +6,7 @@ import io.brackit.query.compiler.AST;
 import io.brackit.query.compiler.optimizer.VectorizedScanAnnotation;
 import io.brackit.query.compiler.translator.SequentialPipelineStrategy;
 import io.sirix.access.Databases;
+import io.sirix.page.SlottedPages;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.json.BasicJsonDBStore;
@@ -326,6 +327,7 @@ public final class RegionOnlyPredicateCountTest {
    * the pruning worked, and saved nothing.
    */
   @Test
+  @SlottedPages("predicates that are answered from the columns of a page")
   void boundsAloneAnswerPagesWithoutDecompressingTheColumn() throws Exception {
     // The corpus stores year in [1900, 2023]; both predicates are disjoint from every page's range.
     for (final String predicate : new String[] {"$u.year lt 1800", "$u.year gt 3000"}) {
@@ -418,6 +420,7 @@ public final class RegionOnlyPredicateCountTest {
    * skips.
    */
   @Test
+  @SlottedPages("predicates that are answered from the columns of a page")
   void bareNegationsAreServedByComplement() throws Exception {
     Assumptions.assumeTrue(predicateTreeClaimed("not($u.active)"),
         "requires a Brackit build that annotates decomposable counts");
@@ -544,6 +547,7 @@ public final class RegionOnlyPredicateCountTest {
    * own.
    */
   @Test
+  @SlottedPages("predicates that are answered from the columns of a page")
   void numericAndBooleanFuseIntoOnePass() throws Exception {
     final String[] predicates =
         {"$u.year gt 1990 and $u.active", "$u.active and $u.year gt 1990", "$u.year ge 1900 and $u.active", // zone map
@@ -569,6 +573,7 @@ public final class RegionOnlyPredicateCountTest {
 
   /** The negated-flag fusions, split out because they need the patched Brackit to reach a plan. */
   @Test
+  @SlottedPages("predicates that are answered from the columns of a page")
   void negatedFlagFusesWhenBrackitEmitsNot() throws Exception {
     Assumptions.assumeTrue(brackitEmitsNotAndParens(), "requires a Brackit build with fn:not PredicateNode support");
     for (final String predicate : new String[] {"$u.year gt 1990 and not($u.active)",
@@ -612,6 +617,7 @@ public final class RegionOnlyPredicateCountTest {
    * accumulator two columns already narrowed.
    */
   @Test
+  @SlottedPages("predicates that are answered from the columns of a page")
   void multiFieldConjunctionsAreAnsweredFromColumns() throws Exception {
     final String[] predicates = {
         // Two numeric fields, two tags of one number region.
@@ -689,6 +695,7 @@ public final class RegionOnlyPredicateCountTest {
    * oracle either way.
    */
   @Test
+  @SlottedPages("predicates that are answered from the columns of a page")
   void fractionalFusedConjunctionServesDoubleFreePages() throws Exception {
     final String predicate = "$u.year gt 1990.5 and $u.active";
     final long expected = groundTruth(predicate);
@@ -713,6 +720,7 @@ public final class RegionOnlyPredicateCountTest {
    * still be right, since double-counting the overlap is the natural bug.
    */
   @Test
+  @SlottedPages("predicates that are answered from the columns of a page")
   void numericDisjunctionsAreAnsweredAsDisjointIntervals() throws Exception {
     final String[] predicates =
         {"$u.year lt 1950 or $u.year gt 1990", "$u.year eq 1950 or $u.year eq 1990 or $u.year eq 2010",

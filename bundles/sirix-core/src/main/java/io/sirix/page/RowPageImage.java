@@ -8,6 +8,7 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.cache.Allocators;
 import io.sirix.cache.MemorySegmentAllocator;
 import io.sirix.exception.SirixIOException;
+import io.sirix.node.Bytes;
 import io.sirix.node.BytesIn;
 import io.sirix.node.BytesOut;
 import io.sirix.node.Utils;
@@ -15,7 +16,9 @@ import io.sirix.page.pax.VarInt;
 import io.sirix.page.row.RowPageDecoder;
 import io.sirix.page.row.RowPageEncoder;
 import io.sirix.page.row.RowPageOpener;
+import io.sirix.page.row.ShapeAppender;
 import io.sirix.page.row.ShapeTable;
+import io.sirix.page.row.SpilledShapes;
 import io.sirix.settings.Constants;
 
 import java.lang.foreign.MemorySegment;
@@ -192,6 +195,21 @@ final class RowPageImage {
       throw damage(pageKey, "its body has " + bytes + " bytes, the limit is " + RowPageOpener.MAX_BODY_BYTES);
     }
     return (int) bytes;
+  }
+
+  /**
+   * Put the numbers of the shape table into the image of a page that a transaction spilled.
+   *
+   * @param image the whole image, from its page kind on
+   * @return {@code false} if the table does not have all shapes; the image is unchanged then
+   */
+  static boolean renumber(final MemorySegment image, final SpilledShapes shapes, final ShapeAppender table) {
+    final BytesIn<?> source = Bytes.wrapForRead(image);
+    if (source.readByte() != PageKind.ROW_PAGE.getID()) {
+      throw new IllegalArgumentException("Not the image of a row page");
+    }
+    readFront(source);
+    return shapes.renumber(image, source.position(), table);
   }
 
   private static RowPageImage readFront(final BytesIn<?> source) {

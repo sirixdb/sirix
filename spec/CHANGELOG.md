@@ -13,7 +13,8 @@
   The place of the dictionary number inside the body is free again. Value class 16 and bit 1 of a text
   descriptor are reserved. No image changes.
 - Amend [FMT-265](FMT-disk-format.md#fmt-265--choice-of-the-form-and-limits), FMT-267 and FMT-271: when a page is asked for
-  its form, for every way that writes pages; what is compared; and what becomes of a row page that changes. A
+  its form, for every way that writes pages; what is compared; what becomes of a row page that changes; and that a page
+  in the spill file of a transaction adds no shape before it is stored. A
   text that was compressed with FSST no longer keeps a page in the slotted form by itself.
 - Add [FMT-249](FMT-disk-format.md#fmt-249--which-references-carry-a-checksum) and amend FMT-228 to FMT-230: the
   children of HOT nodes, older fragments and overflow pages have a checksum in the reference that names them.
