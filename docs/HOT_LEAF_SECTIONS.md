@@ -172,15 +172,15 @@ allocates more than on main, and loading one allocates about 900 bytes less.
   are decoded one by one. It is a cold read of a leaf in several fragments, about 280,000 instructions
   more for a leaf of 100 keys with 64 references each.
 
-## Open choices
+## Choices
 
-Each row can be decided differently before the freeze; the decisions so far are below the table. The sizes are counted on the stores of the
+All nine choices are accepted as built; the decisions and their condition are below the table. The sizes are counted on the stores of the
 [leaf census](../bundles/sirix-query/bench/hot-leaf-bytes/README.md): "SH1" is the contracts
 resource of tier t100k, "JSON" the order log with times of day. They hold for these data only.
 
 | # | Choice taken | Alternative | What the alternative costs or brings |
 |---|---|---|---|
-| 1 (open) | At most two runs of kept bits per eight key bytes | Exactly the differing bits, or whole bytes | Exactly the differing bits take 5.0 instead of 5.6 MB of value-index keys (SH1) and 19.0 instead of 23.6 MB (JSON), but every key needs a bit scatter and every probe a bit gather. OpenJDK 21 and 25 ran `Long.expand` and `Long.compress` as loops on a machine with BMI2, and lookups and scans were up to several times slower than with ordinary slots. Whole bytes take 7.0 and 26.1 MB; they were not timed |
+| 1 | At most two runs of kept bits per eight key bytes | Exactly the differing bits, or whole bytes | Exactly the differing bits take 5.0 instead of 5.6 MB of value-index keys (SH1) and 19.0 instead of 23.6 MB (JSON), but every key needs a bit scatter and every probe a bit gather. OpenJDK 21 and 25 ran `Long.expand` and `Long.compress` as loops on a machine with BMI2, and lookups and scans were up to several times slower than with ordinary slots. Whole bytes take 7.0 and 26.1 MB; they were not timed |
 | 2 | Bit widths | Whole-byte widths for ordinals | Plain loads instead of shift and mask. Value-index postings grow from 8.34 to 8.43 MB (SH1) and from 7.55 to 7.70 MB (JSON) |
 | 3 | Ends, so that any entry is found in constant time | Lengths only | Saves 1.1 MB of posting ends in the value index (SH1) and 0.6 MB (JSON), and at most 0.2 and 1.3 MB of key ends in leaves with suffix bytes, but an entry needs the sum of all lengths before it |
 | 4 | Spans and ordinals are checked when they are read | Check the whole leaf on load | Refuses a damaged leaf at once instead of at the damaged entry, but costs work per entry on every cold leaf. That work was the largest part of the cold-read loss in November |
@@ -190,9 +190,6 @@ resource of tier t100k, "JSON" the order log with times of day. They hold for th
 | 8 | A leaf merged from several fragments stays in ordinary slots in the cache | Encode it after merging | Less memory per cached leaf, but encoding work on a cold read |
 | 9 | Bit columns end at 64 suffix bytes | A higher limit | More words per probe; the suffixes in the three stores are shorter |
 
-**Decision.** On 2026-12-26 the maintainer accepted choices 2 to 9 as they are built. They can be changed until the
-format is frozen, and they carry the condition of the whole 1.0 format: no measurable slowdown, for reads and for
-commits. If the paired timing shows that byte widths read faster, choices 2 and 6 go back to the maintainer.
-
-**Choice 1 is open.** It is tested first on a machine on which `Long.compress` and `Long.expand` may be single
-instructions. The layout stays as it is until then.
+**Decision.** The maintainer accepted the choices as they are built: 2 to 9 on 2026-12-26, and choice 1, the form with
+at most two runs of kept bits, on 2026-12-27. They can be changed until the format is frozen, and they carry the
+condition of the whole 1.0 format: no measurable slowdown, for reads and for commits. If the paired timing shows that byte widths read faster, choices 2 and 6 go back to the maintainer.

@@ -343,8 +343,8 @@ the format were counted together. Nodes that were added at different times and h
 have different lists with the same end. They can share a *common list* now. Each of them stores its first revision and
 only what differs: a common change it missed, or a change of its own.
 
-**The maintainer decides whether it stays.** It changes the format, so the decision has to be made before the freeze.
-It is three commits: the form, the [repair of its lookup](#the-lookup-was-repaired) and the counts of the repair.
+**Decision.** The maintainer accepted the joined lists on 2026-12-26, if a lookup is no slower than on main. The
+[counts](#the-lookup-was-repaired) meet that; the timing on a quiet machine has to confirm it. It is three commits: the form, the [repair of its lookup](#the-lookup-was-repaired) and the counts of the repair.
 Reverting them, the newest first, takes it out again without another change.
 
 ### What it brings
@@ -489,7 +489,7 @@ go in as it is, and a smaller size does not excuse it.
 
 One row differs from what was accepted: the encoding of lists of more than 10 revisions. The accepted
 one did not hold the condition for the bytes of a commit, so it was replaced on the same day. The
-maintainer confirmed its own widths and repetitions on 2026-12-26.
+maintainer accepted its own widths and repetitions on 2026-12-26, under the same condition.
 
 | Choice | Recommendation | What the other choice costs |
 | --- | --- | --- |

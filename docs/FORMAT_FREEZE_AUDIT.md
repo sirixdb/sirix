@@ -25,7 +25,7 @@ examples had to be written again, and can be taken out alone. "Work" compares th
 | M2 | done | FMT-502 | 0 to −3 per path and name | the same number of fields; a varint instead of four bytes | the count stops with an error at 2^63−1 |
 | M3 | done | CONF-113 | settings file 775 → 774 bytes with the checksum of S2 | none in a read or commit | |
 | M4 | settled by the merge | none needed | 0 | none | checked: `ChangeLogSlab.FORMAT` is 5 and `TemporalAggregateIndexes.FORMAT` is 6 |
-| S1 | done, although it was not on the list of repairs: without it a page refused because of M1 would again be answered as "no record" | FMT-248 | 0 | none on a page that can be read | |
+| S1 | done, although it was not on the list of repairs: without it a page refused because of M1 would again be answered as "no record". The maintainer accepted the error on 2026-12-26 | FMT-248 | 0 | none on a page that can be read | |
 | S2 | done | CONF-114 | 30 per file | one hash when a file is opened or written | the sidecar files of update operations and the publish record; a settings file changed by hand is refused |
 | S3 | done | CONF-115 | 12 per catalogue | none in a read or commit | |
 | S4 | done | FMT-245 | 0 | two int comparisons per page read from the file | the page key of HOT pages and older fragments (pull request 1672 adds that requirement) |

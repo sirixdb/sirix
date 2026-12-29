@@ -174,7 +174,7 @@
 - Change FMT-210, FMT-211 and FMT-217: a HOT leaf has one layout, without a slot directory, length
   prefixes or body modes. Flags `0x04` and `0x08` are unassigned. Retire FMT-212 and FMT-214. Stores
   written before are refused. The choices a maintainer can decide differently are in
-  [HOT leaf sections](../docs/HOT_LEAF_SECTIONS.md#open-choices).
+  [HOT leaf sections](../docs/HOT_LEAF_SECTIONS.md#choices).
 - Add [FMT-228](FMT-disk-format.md#fmt-228--compact-reference-block),
   [FMT-229](FMT-disk-format.md#fmt-229--strict-decoding-of-the-reference-block) and
   [FMT-230](FMT-disk-format.md#fmt-230--size-of-a-stored-reference-block): one compact block for
