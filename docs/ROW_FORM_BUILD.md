@@ -83,15 +83,15 @@ the class of the page is the only way to its memory, and `RowLeafConformanceTest
 | Code | Lines | With a row page |
 |---|---|---|
 | **Reader and cursor** (`sirix-core`) | | |
-| `NodeStorageEngineReader`: record by key | 682, 732, 3297 | in place; a value in an overflow page is read from there |
-| the same: slot for a cursor on another page | 1607, 1711 | in place; `SlotLocation.data()` is `null` for rows and the cursor binds the row |
-| the same: open a page, all fragments of a chain | 1859, 3118 | opens the rows with the shape table of the revision, merges them in place |
-| the same: is the cached page alive | 2209, 2237, 2243, 3361 | asks for a form of any kind |
-| the same: columns without the page | 2440, 2607 | refused: `null` when a page or a fragment is of rows, so the caller reads the page (FMT-272, rule 12) |
-| the same: columns of a page in memory | 2470, 2505 | slotted: made from all records of the page |
-| the same: symbol tables, texts that are numbers in a dictionary | 1127, 1255, 2151, 3255 | a row page has neither, and says so |
+| `NodeStorageEngineReader`: record by key | 682, 732, 3299 | in place; a value in an overflow page is read from there |
+| the same: slot for a cursor on another page | 1608, 1712 | in place; `SlotLocation.data()` is `null` for rows and the cursor binds the row |
+| the same: open a page, all fragments of a chain | 1860, 3118, 3704 | opens the rows with the shape table of the revision, merges them in place |
+| the same: is the cached page alive | 2210, 2238, 2244, 3362 | asks for a form of any kind |
+| the same: columns without the page | 2441, 2608 | refused: `null` when a page or a fragment is of rows, so the caller reads the page (FMT-272, rule 12) |
+| the same: columns of a page in memory | 2480, 2509 | slotted: made from all records of the page |
+| the same: symbol tables, texts that are numbers in a dictionary | 1124, 1238, 2153, 3267 | a row page has neither, and says so |
 | `AbstractNodeReadOnlyTrx`: move | 800, 949, 1081 | in place |
-| the same: move of a writer | 1348 | slotted, for its pages are changed |
+| the same: move of a writer | 1354 | slotted, for its pages are changed |
 | node views of `node/json` | `bindRow` | in place |
 | `XmlNodeFactoryImpl`, XML node views | all | an XML store has no row page |
 | **Writer** (`sirix-core`) | | |
@@ -191,8 +191,8 @@ table takes room for 512 records, 18 kB, and the table doubles from there.
 - **No strings with a symbol table and no positional form.** Bit 0 of a text descriptor is reserved.
 - **The writer takes the shortest form of each lane, and the rules say which among equals.** A set of
   records has one body for given shape numbers, so a check can compare whole images.
-- **The checks are complete.** The prototype trusted its input. Opening a page costs more for it, and this has to
-  be counted when the reader exists.
+- **The checks are complete.** The prototype trusted its input. What opening a page costs with them is counted
+  under [Counts](#counts).
 
 What I would do differently from the start: give the shapes no name keys but only path node keys. A path
 node already stands for its name. The shape would be shorter, and renaming a path would change the path
@@ -228,6 +228,51 @@ These were open or came up on the way:
 | The eight bytes behind the body are not stored | Storing them costs 0.3 MB for SH1 100k and saves a copy when a page is read into memory of its exact size |
 | A record that is not exactly what the writer gives keeps its page slotted | Bringing it into the usual form would change stored bytes without an order to do so |
 | Working memory for the largest body is taken at once | Growing in steps needs a check in front of each field. The price is about 180 kB for each thread that encodes |
+
+### Choices of the reader
+
+| Choice | Other choice and its price |
+|---|---|
+| One page class with two forms inside; a row page is asked for only where the slotted frame is absent | A second class: every call on a page gets a second receiver, so today's reads would pay for a form that they do not use |
+| The view of the cursor has its links when the cursor arrives, and reads names, counts, revisions and values when asked | *Everything at the move*, as first built: a move inside 64 keys took 746 instructions and not 508. *Links on demand as well*: about 100 less for a move that asks for no link, up to 350 for an object, but each getter of a link would test once more on nodes that are not on a page, which writers use, and a damaged link would fail where it is asked for and not at the move |
+| One `RowRecord` for each cursor, which the views share; a view that is asked after the cursor went on finds its record again, or fails if the page was left | One for each view: no such case, but the place of the row would be read again for each kind |
+| `getRecord` gives a copy that is free of the page | A view would save the copy and would have to hold the page |
+| A merge keeps the bodies of older fragments and only cuts their rows | Building one body: one copy of all rows for each merged page, and new shapes for cut rows |
+| Whoever needs slots gets them of the whole page, once | Single records on demand: less work for one record, but a second state for each slot, and each method on slots would have to know it |
+| Columns of a row page are refused where the page need not be read, and made from the slotted form where it is in memory | Making them always: a scan would then expand pages that it never asked for |
+| Structure is checked when a page is opened, values when they are read | All values at opening: each opened page would cost what reading it costs |
+| The month table is built into a native image | Filling 960 kB at the first time that a process reads or stores as text |
+
+### After a restart
+
+What declined pages would have saved is kept in memory only. After a restart, and for each new
+opening of a resource, these accounts are empty. Then the first pages with new shapes are declined again until the shapes
+have paid, so some pages are stored in the slotted form that would have been rows in one
+long session. Shapes that are in the table stay known, and pages that use only those are rows at once.
+**The choice of a form never changes an answer:** both forms give back the same records, and any mixture
+of them in a tree and in a chain of fragments reads the same (FMT-272, rules 1 and 6). The histories run
+with a random choice for each page (`MIXED`) for this reason. A store written twice can therefore differ in
+bytes but not in content.
+
+### Where the lean page lookup meets this
+
+The branch `claude/lean-page-lookup-cursors-4qmunu` (JAPI-114, read at `1b088b90`, not merged) replaces the page
+lookup of a cursor. Both fit together. These places will conflict, all in the cursor and the reader:
+
+- **`AbstractNodeReadOnlyTrx.bindRecord`** takes the place of `moveToSingleton`, `moveToSingletonFromPage` and
+  `bindWritePageSlot`. It begins with `page.getSlottedPage()`. On a row page that call answers correctly but
+  **expands the page**. It has to become `slottedPageIfPresent()`, and its branch for `null` has to call
+  `bindRow` first. The outcomes are the same three: `ROW_BOUND`, `ROW_REMOVED` and `ROW_ELSEWHERE` are its
+  `RECORD_BOUND`, `RECORD_ABSENT` and `RECORD_NOT_INLINE`. A write cursor keeps `getSlottedPage()`.
+- **`NodeStorageEngineReader.acquireDocumentPage`** gives the page and not a slot. The row branch in
+  `lookupSlotWithGuard`, where `SlotLocation.data()` is `null`, is then not needed.
+- **`moveToOtherPage`** holds the new page before it gives the old one back. `bindRow` takes a guard as an
+  argument for the same reason; there it needs none.
+- **After a failed move** the branch binds the old record again. `stayAfterDamage` does it with a copy, because the view
+  and the row record have moved on. Binding again works for rows, too, and is shorter.
+- **The bind by a switch over the kind** saves the call through `FlyweightNode`. `bindRow` has that call today and
+  can take the same switch.
+- `RowCursorConformanceTest` counts expanded pages. It fails if the first point is forgotten.
 
 ## Proof that nothing is lost
 
@@ -277,9 +322,15 @@ therefore not equivalent, and no test counts it. The lane will ask for a decisio
 
 ## What the next session must know
 
-- FMT-272 is the list of rules for the reader. It has no code and no test yet.
-- Run the histories of FMT-273 against the row form as soon as a page is stored in it. They are the test that finds
-  a lost record.
+- The reader is ready for whatever mixture of forms the writer makes (FMT-272). The first change of a row page in a
+  transaction makes its slotted form in memory, once; the writer decides again when it writes the page.
+- Make the row form from the records **before** texts are compressed or replaced by numbers of the global
+  dictionary: a page with either stays slotted. The switch of the tests replaces finished images and therefore
+  cannot make rows of such pages, nor of encrypted resources.
+- When the writer chooses the form itself, take `STORAGE_OF_TESTS` and `RowPagesInStores` out and run the histories of FMT-273
+  with the writer's choice.
+- The page that a commit leaves in the cache is slotted. The next reader gets the row page only from the
+  store. Whether a writer should hand over the row form is open; it would save memory.
 - Take the exception for `FULL` out of `ModelHistory` once the base has main's repair.
 - The regions of the slotted form serve today's scans. Until scans can read rows, a store in
   the row form loses them.

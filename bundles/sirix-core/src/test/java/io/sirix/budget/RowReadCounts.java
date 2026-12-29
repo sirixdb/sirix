@@ -79,19 +79,19 @@ public final class RowReadCounts {
     return document.append(']').toString();
   }
 
-  private static void write(final Path file, final VersioningType versioning, final int records) {
+  static void write(final Path file, final VersioningType versioning, final int records) {
     Databases.createJsonDatabase(new DatabaseConfiguration(file));
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(file)) {
-      database.createResource(ResourceConfiguration.newBuilder("r")
+      database.createResource(ResourceConfiguration.newBuilder("resource")
                                                    .versioningApproach(versioning)
                                                    .maxNumberOfRevisionsToRestore(3)
                                                    .build());
-      try (final JsonResourceSession session = database.beginResourceSession("r");
+      try (final JsonResourceSession session = database.beginResourceSession("resource");
           final JsonNodeTrx writer = session.beginNodeTrx()) {
         writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(document(records)));
         // Two more revisions with a change on every page, so that the pages have fragments.
         for (int revision = 0; revision < 2; revision++) {
-          for (long key = 100 + revision; key < writer.getMaxNodeKey(); key += PAGE) {
+          for (long key = 100L + revision; key < writer.getMaxNodeKey(); key += PAGE) {
             long text = key;
             while (!writer.moveTo(text) || writer.getKind() != NodeKind.OBJECT_NAMED_STRING) {
               text++;
@@ -263,7 +263,7 @@ public final class RowReadCounts {
     }
     long sum = 0;
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(file);
-        final JsonResourceSession session = database.beginResourceSession("r");
+        final JsonResourceSession session = database.beginResourceSession("resource");
         final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx()) {
       final int pages = (int) (cursor.getMaxNodeKey() / PAGE);
       final Map<String, Work> works = arguments[3].equals("OPEN")
