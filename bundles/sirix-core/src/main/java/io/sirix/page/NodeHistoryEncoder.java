@@ -475,6 +475,11 @@ final class NodeHistoryEncoder {
     return lanes.longBytes;
   }
 
+  /** How many lists the last write decoded to join lists: a budget test counts them. */
+  int decodedToJoin() {
+    return joiner.decoded();
+  }
+
   /** The long list with this number, from 0 on, in the order of first use. */
   int longList(final int number) {
     return inOrder[lanes.shortLists + 1 + number];

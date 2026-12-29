@@ -1,0 +1,220 @@
+/*
+ * Copyright (c) 2026, SirixDB. All rights reserved.
+ */
+package io.sirix.page;
+
+import io.sirix.node.Bytes;
+import io.sirix.node.BytesOut;
+import io.sirix.spec.Verifies;
+import org.junit.jupiter.api.Test;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Random;
+import java.util.stream.IntStream;
+import static io.sirix.page.NodeHistoryPageFixture.SLOTS;
+import static io.sirix.page.NodeHistoryPageFixture.UNSALTED;
+import static io.sirix.page.NodeHistoryPageFixture.assertSays;
+import static io.sirix.page.NodeHistoryPageFixture.read;
+import static io.sirix.page.NodeHistoryPageFixture.record;
+import static io.sirix.page.NodeHistoryPageFixture.workingPage;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+/**
+ * FMT-244: how many lists the writer of a node-history page decodes to find those that it can join.
+ * Every commit pays this for each page that it writes, so the counts are exact.
+ */
+@Verifies("FMT-244")
+final class NodeHistoryJoinWorkBudgetTest {
+
+  private static final long PAGE_KEY = 3;
+
+  /** What a write looks at first: five lists that are spread over the page. */
+  private static final int FIRST_SAMPLES = 5;
+  private static final int SAMPLES = 9;
+
+  /** The image of a page, and the lists that its writer decoded. */
+  private record Written(byte[] image, int decoded) {
+  }
+
+  private static Written write(final KeyValueLeafPage page) {
+    NodeHistoryPageFixture.write(UNSALTED, page); // which puts the records into their slots
+    final NodeHistoryEncoder encoder = NodeHistoryEncoder.begin();
+    encoder.add(page);
+    try (final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer()) {
+      encoder.write(sink, page.getPageKey(), page.getRevision(), 0, Map.of());
+      return new Written(sink.toByteArray(), encoder.decodedToJoin());
+    } finally {
+      page.close();
+    }
+  }
+
+  private static Written written(final Object[] entries) {
+    return write(workingPage(UNSALTED, PAGE_KEY, 900, entries, false));
+  }
+
+  /** Read the page, give some nodes other lists, and write it again. */
+  private static Written changed(final Object[] entries, final Map<Integer, int[]> changes) {
+    final KeyValueLeafPage page = read(UNSALTED, written(entries).image);
+    final KeyValueLeafPage working = workingPage(UNSALTED, PAGE_KEY, 901);
+    working.copyNodeHistoryRuns(page, page.getSlotBitmap());
+    page.close();
+    changes.forEach((slot, list) -> {
+      entries[slot] = list;
+      working.setRecord(record(PAGE_KEY * SLOTS + slot, list));
+    });
+    return write(working);
+  }
+
+  private static void assertJoined(final int commons, final int alone, final Object[] entries, final Written written) {
+    final KeyValueLeafPage page = read(UNSALTED, written.image);
+    try {
+      assertSays(entries, page);
+      assertEquals(commons, NodeHistoryFrame.commonLists(page.getSlottedPage()), "common lists");
+      assertEquals(alone, NodeHistoryFrame.longLists(page.getSlottedPage()), "lists that stay alone");
+    } finally {
+      page.close();
+    }
+  }
+
+  /** A list like no other: only chance lets two of them share a revision. */
+  private static int[] unlike(final int seed, final int count) {
+    final Random random = new Random(seed);
+    final int[] list = new int[count];
+    int revision = 1_000 * seed;
+    for (int i = 0; i < count; i++) {
+      revision += 1 + random.nextInt(100);
+      list[i] = revision;
+    }
+    return list;
+  }
+
+  /** Such a list whose packed form has this many bytes. */
+  private static int[] unlikeOf(final int seed, final int bytes) {
+    int count = 11;
+    while (NodeHistoryImage.packed(unlike(seed, count)).length < bytes) {
+      count++;
+    }
+    final int[] list = unlike(seed, count);
+    assertEquals(bytes, NodeHistoryImage.packed(list).length, "fixture");
+    return list;
+  }
+
+  /** Common changes of a group; the revisions of two groups never lie close to each other. */
+  private static int[] common(final int group) {
+    return unlike(1_000 + 50 * group, 200);
+  }
+
+  private static int[] member(final int first, final int[] common) {
+    return IntStream.concat(IntStream.of(first), Arrays.stream(common)).toArray();
+  }
+
+  private static Object[] groups(final int... sizes) {
+    final Object[] entries = new Object[SLOTS];
+    int slot = 0;
+    for (int group = 0; group < sizes.length; group++) {
+      final int[] common = common(group);
+      for (int i = 0; i < sizes[group]; i++) {
+        entries[slot] = member(1 + slot, common);
+        slot++;
+      }
+    }
+    return entries;
+  }
+
+  @Test
+  void fewListsAndShortOnesAreNotLookedAt() {
+    final Object[] three = groups(3);
+    final Written few = written(three);
+    assertEquals(0, few.decoded);
+    assertJoined(0, 3, three, few);
+    for (final int shortest : new int[] {15, 16}) {
+      final Object[] entries = new Object[SLOTS];
+      for (int i = 0; i < 4; i++) {
+        entries[i] = unlikeOf(1 + i, i == 2
+            ? shortest
+            : 16);
+      }
+      // Two of the four are compared when they have 16 bytes on average.
+      assertEquals(shortest == 15
+          ? 0
+          : 2, written(entries).decoded, shortest + " bytes");
+    }
+  }
+
+  /** The most common case: nothing on the page is alike. */
+  @Test
+  void onAPageOfUnlikeListsFiveAreLookedAt() {
+    for (final int count : new int[] {9, 10, 100, SLOTS}) {
+      final Object[] entries = new Object[SLOTS];
+      for (int i = 0; i < count; i++) {
+        entries[i] = unlike(1 + i, 20);
+      }
+      final Written written = written(entries);
+      assertEquals(FIRST_SAMPLES, written.decoded, count + " lists");
+      assertJoined(0, count, entries, written);
+    }
+  }
+
+  @Test
+  void aPageOfAlikeListsDecodesEachOfThemOnceMore() {
+    for (final int count : new int[] {4, 5, 9, 200}) {
+      final Object[] entries = groups(count);
+      final Written written = written(entries);
+      assertEquals(Math.min(SAMPLES, count) + count, written.decoded, count + " lists");
+      assertJoined(1, 0, entries, written);
+    }
+  }
+
+  /** What a commit does to a page of joined lists: it decodes what changed and the common list. */
+  @Test
+  void aCommitDecodesTheChangedListsOnly() {
+    assertEquals(0, changed(groups(60), Map.of()).decoded);
+    final Object[] one = groups(60);
+    final int[] longer = Arrays.copyOf((int[]) one[7], 202);
+    longer[201] = longer[200] + 5;
+    final Written near = changed(one, Map.of(7, longer));
+    assertEquals(2, near.decoded, "the common list and the changed one");
+    assertJoined(1, 0, one, near);
+  }
+
+  /**
+   * A list that joins neither of the two largest common lists is compared with each of them twice,
+   * for the near and for the far limit, however many common lists the page has.
+   */
+  @Test
+  void aChangedListIsComparedWithTwoCommonListsAtMost() {
+    for (int groups = 2; groups <= 4; groups++) {
+      for (int changes = 3; changes <= 4; changes++) {
+        final Object[] entries = groups(Arrays.copyOf(new int[] {60, 50, 40, 30}, groups));
+        final Written written = changed(entries, unlikeChanges(changes, 16));
+        // Four are enough to look for a group among them, which compares two.
+        assertEquals(2 * 2 * (1 + changes) + (changes == 4
+            ? 2
+            : 0), written.decoded, groups + " groups, " + changes + " changes");
+        assertJoined(groups, changes, entries, written);
+      }
+    }
+    assertEquals(2 * 2 * (1 + 4), changed(groups(60, 50), unlikeChanges(4, 15)).decoded,
+        "short lists are not looked at");
+  }
+
+  /** @param bytes the packed bytes of one of the lists; the others have 16 */
+  private static Map<Integer, int[]> unlikeChanges(final int count, final int bytes) {
+    final Map<Integer, int[]> changes = new HashMap<>();
+    for (int i = 0; i < count; i++) {
+      changes.put(10 * i, unlikeOf(1 + i, i == 0
+          ? bytes
+          : 16));
+    }
+    return changes;
+  }
+
+  /** One write looks for four groups and leaves the others to the next one. */
+  @Test
+  void oneWriteFindsFourGroupsAtMost() {
+    final Object[] entries = groups(80, 40, 20, 10, 10, 10);
+    final Written written = written(entries);
+    assertJoined(4, 20, entries, written);
+  }
+}

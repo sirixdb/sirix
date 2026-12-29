@@ -60,7 +60,7 @@ final class NodeHistoryJoiner {
   private static final int NOT_COUNTED = Integer.MIN_VALUE;
 
   /** A decoded list, in memory that is used again. */
-  private static final class Revisions {
+  private final class Revisions {
     private int[] of = {};
     /** How many there are, or -1 when the bytes of the list are damaged. */
     private int count;
@@ -70,6 +70,7 @@ final class NodeHistoryJoiner {
      * a commit of other nodes.
      */
     private void decode(final MemorySegment source, final int from, final int bytes) {
+      decoded++;
       count = RevisionListCodec.count(source, from, from + bytes);
       if (count > 0) {
         of = IntArrays.ensureCapacity(of, count, 0);
@@ -118,8 +119,15 @@ final class NodeHistoryJoiner {
   /** {@link #room} when the lists are joined for which an own part was found. */
   private int roomAfter;
 
+  /** The lists that the last {@link #join} decoded. */
+  private int decoded;
+
   NodeHistoryJoiner() {
     Arrays.setAll(samples, i -> new Revisions());
+  }
+
+  int decoded() {
+    return decoded;
   }
 
   /**
@@ -128,6 +136,7 @@ final class NodeHistoryJoiner {
    * @return whether it joined any
    */
   boolean join(final NodeHistoryEncoder page) {
+    decoded = 0;
     final int longLists = page.longLists();
     final int commonsBefore = page.commons();
     if (commonsBefore == 0
