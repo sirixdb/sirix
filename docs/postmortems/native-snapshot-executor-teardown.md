@@ -32,7 +32,7 @@ Diagnostic evidence from GraalVM's `-R:TearDownWarningSeconds=5` names only
 `interruptedStatus: false`. The file-channel reaper, common pool, cleaner and
 clock sweepers appeared in the pre-teardown thread census but were not laggards;
 changing those services would not fix this defect. The installed GraalVM
-`lib/svm/builder/svm.src.zip`, `PlatformThreads.java:581–615`, supplies the exact
+`lib/svm/builder/svm.src.zip`, `PlatformThreads.java`, supplies the exact
 recognition rules. See also the [Graal C API shutdown guidance](https://www.graalvm.org/jdk25/reference-manual/native-image/native-code-interoperability/C-API/).
 
 `StorageEngineWriterFactory.shutdownSharedExecutors()` is an explicit terminal

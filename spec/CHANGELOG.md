@@ -51,9 +51,42 @@
   positions it cannot count.
 - Amend [TXN-202](TXN-transactions-durability.md#txn-202--private-uncommitted-changes). A write
   transaction reads every node of its revision as it is, in whichever form the page stores the record.
+- Add [CONV-501](CONV-conventions.md#conv-501--the-jobs-a-pull-request-runs) to
+  [CONV-504](CONV-conventions.md#conv-504--what-each-platform-runs): one rule decides which CI jobs a
+  pull request runs, a job that was left out is told apart from one that passed or was not judged, a
+  new push ends the older runs of its pull request and of nothing else, and each platform's tests are
+  named. Linux x86 divides the core tests over four lanes. The build checks that each compiled
+  class belongs to exactly one lane in each platform partition.
+- Add [CONV-207](CONV-conventions.md#conv-207--a-mutation-analysis-divided-over-jobs): a mutation
+  analysis of more than 400 changed lines is divided over jobs and judged once.
+  [CONV-204](CONV-conventions.md#conv-204--lane-test-associations) and
+  [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope) count coverage once per part.
+- Amend [CONV-301](CONV-conventions.md#conv-301--official-work-budgets): the
+  *Work budgets* block names the work-bound classes outside the budget packages, two more than the
+  chapter listed, and a test keeps it complete.
+- Amend [CONV-403](CONV-conventions.md#conv-403--lane-classification-of-a-mapped-test): a matrix list
+  computed at run time adds no lane.
+- Add [FMT-405](FMT-disk-format.md#fmt-405--inventory-of-the-frozen-corpus) to
+  [FMT-408](FMT-disk-format.md#fmt-408--the-freeze-and-the-frozen-files) and amend
+  [FMT-208](FMT-disk-format.md#fmt-208--composite-formats-and-codecs): the
+  [inventory](FMT-corpus-inventory.md) of what the frozen corpus has to contain, a generator whose
+  output is the same on every platform apart from a closed list of differences, the answers a reader
+  has to give, and the command that freezes the corpus and the job that keeps it unchanged. No stored
+  byte changes its form.
+
 - Add [CONV-310](CONV-conventions.md#conv-310--kernels-with-a-pinned-vector-width). A kernel written
   for a fixed vector width runs it only where the processor has that width. Elsewhere it takes a form
   that allocates nothing and returns the same result.
+- Add [CONV-106](CONV-conventions.md#conv-106--documents-cite-code-by-symbol),
+  [CONV-107](CONV-conventions.md#conv-107--links-between-documents-lead-somewhere) and
+  [CONV-108](CONV-conventions.md#conv-108--the-documented-optimizer-pipeline-is-the-one-that-is-built):
+  a document cites code by a symbol that exists and never by line, its links lead somewhere, and the
+  optimizer document lists exactly the stages that are built. All three are checked on every pull
+  request and block.
+- Correct the status of [FMT-307](FMT-disk-format.md#fmt-307--contents-of-the-global-value-dictionary)
+  and [FMT-308](FMT-disk-format.md#fmt-308--write-cost-of-the-global-value-dictionary) from
+  `implemented`, which is no status, to `partial`. The requirements are unchanged.
+
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every

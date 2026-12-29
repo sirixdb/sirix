@@ -4,7 +4,7 @@
   [CI run 44163474869](https://github.com/sirixdb/sirix/actions/runs/44163474869),
   core remaining and changed-source PIT.
 - Symptom: Linux core completed 16,398 tests with one failure at
-  `SharedCallbackLifetimeTest.java:276`; three PIT partitions rejected the baseline.
+  `SharedCallbackLifetimeTest.java`; three PIT partitions rejected the baseline.
   A fourth reported the changed `WorkerTermination.shutdownAndAwait` termination-loop
   mutant as `TIMED_OUT`, which does not meet the assertion-kill criterion.
 - Trigger: interrupt notification retirement while a pre-hook or pinned post-hook is
