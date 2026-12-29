@@ -51,8 +51,11 @@ public final class FaultInjectingStorage implements IOStorage {
 
   private final IOStorage delegate;
 
-  private FaultInjectingStorage(final IOStorage delegate) {
+  private final Path resource;
+
+  private FaultInjectingStorage(final IOStorage delegate, final Path resource) {
     this.delegate = Objects.requireNonNull(delegate, "delegate");
+    this.resource = Objects.requireNonNull(resource, "resource");
   }
 
   @Override
@@ -67,6 +70,11 @@ public final class FaultInjectingStorage implements IOStorage {
     }
     final FaultInjectingWriter writer = new FaultInjectingWriter(delegate.createWriter());
     LAST_WRITER.set(writer);
+    final Fault fault = FAULT_OF_NEXT_WRITER.get();
+    if (fault != null && resource.endsWith(fault.resourceName) && FAULT_OF_NEXT_WRITER.compareAndSet(fault, null)) {
+      writer.injectAt(fault.point, fault.afterNCalls);
+      FAULTY_WRITER.set(writer);
+    }
     return writer;
   }
 
@@ -95,6 +103,40 @@ public final class FaultInjectingStorage implements IOStorage {
   private static final String PROVIDER_NAME = "FILE_CHANNEL";
 
   private static final AtomicBoolean FAIL_NEXT_WRITER = new AtomicBoolean();
+
+  /** The fault for the next writer of one resource. */
+  private record Fault(String resourceName, FaultInjectingWriter.Point point, int afterNCalls) {
+  }
+
+  private static final AtomicReference<Fault> FAULT_OF_NEXT_WRITER = new AtomicReference<>();
+
+  private static final AtomicReference<FaultInjectingWriter> FAULTY_WRITER = new AtomicReference<>();
+
+  /**
+   * Arms the next writer of a resource that somebody else begins, such as a query function. Writers
+   * of other resources are left alone.
+   *
+   * @param resourceName the resource
+   * @param point the operation that fails
+   * @param afterNCalls which call of it fails, from 1
+   */
+  public static void failInNextWriterOf(final String resourceName, final FaultInjectingWriter.Point point,
+      final int afterNCalls) {
+    FAULTY_WRITER.set(null);
+    FAULT_OF_NEXT_WRITER.set(new Fault(resourceName, point, afterNCalls));
+  }
+
+  /**
+   * @return whether the fault of {@link #failInNextWriterOf} happened
+   * @throws IllegalStateException if the resource had no new writer since
+   */
+  public static boolean hasFailedInWriter() {
+    final FaultInjectingWriter writer = FAULTY_WRITER.get();
+    if (writer == null) {
+      throw new IllegalStateException("The resource had no new writer");
+    }
+    return !writer.isArmed();
+  }
 
   public static void failNextWriterCreation() {
     FAIL_NEXT_WRITER.set(true);
@@ -139,7 +181,7 @@ public final class FaultInjectingStorage implements IOStorage {
         final Path root = INJECTING_ROOT.get();
         final IOStorage builtIn = StorageType.FILE_CHANNEL.getInstance(resourceConfig);
         if (root != null && resolveReal(resourceConfig.resourcePath).startsWith(root)) {
-          return new FaultInjectingStorage(builtIn);
+          return new FaultInjectingStorage(builtIn, resourceConfig.resourcePath);
         }
         return builtIn;
       }
@@ -161,6 +203,8 @@ public final class FaultInjectingStorage implements IOStorage {
       providersMap().remove(PROVIDER_NAME, installed);
     }
     FAIL_NEXT_WRITER.set(false);
+    FAULT_OF_NEXT_WRITER.set(null);
+    FAULTY_WRITER.set(null);
     INJECTING_ROOT.set(null);
     LAST_WRITER.set(null);
   }

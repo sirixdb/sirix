@@ -27,10 +27,10 @@
   their texts denote the same decimal number, whatever Java class, scale or notation they are stored
   in. [JAPI-301](JAPI-java-api.md#japi-301--json-type-changing-value-replacement) and
   [REST-302](REST-api.md#rest-302--change-entries-are-a-function-of-the-two-revisions) use the rule.
-- Add [JAPI-308](JAPI-java-api.md#japi-308--an-import-ends-and-holds-exactly-the-imported-document):
+- Add [JAPI-310](JAPI-java-api.md#japi-310--an-import-ends-and-holds-exactly-the-imported-document):
   an import (`xn:import`, `jn:import` and the importers of the Java API) ends, its revision holds
-  exactly the new document, every older revision stays as it was, and a failed import says so.
-  `XmlNodeTrx.setName` stores a changed prefix.
+  exactly the new document, every older revision stays as it was, and a failed import says so and
+  leaves no write transaction open. `XmlNodeTrx.setName` stores a changed prefix.
 - Add [JAPI-309](JAPI-java-api.md#japi-309--an-import-keeps-the-identity-of-what-did-not-change): an
   import gives a subtree that occurs once in both documents the keys it had, matches by content
   before position, and holds one operation for one change. States what is not promised.

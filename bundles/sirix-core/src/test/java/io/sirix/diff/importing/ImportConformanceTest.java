@@ -29,8 +29,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
-/** JAPI-308 by example, through the importers of the Java API. */
-@Verifies("JAPI-308")
+/** JAPI-310 by example, through the importers of the Java API. */
+@Verifies("JAPI-310")
 final class ImportConformanceTest {
 
   /** Far above what these imports take; only an endless one gets here. */

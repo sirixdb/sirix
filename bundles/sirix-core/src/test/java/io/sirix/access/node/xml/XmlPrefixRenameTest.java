@@ -22,8 +22,8 @@ import static io.sirix.access.trx.node.RollingHashOracle.assertStoredHashesEqual
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** JAPI-308: a name that differs in its prefix alone is another name, and a rename stores it. */
-@Verifies("JAPI-308")
+/** JAPI-310: a name that differs in its prefix alone is another name, and a rename stores it. */
+@Verifies("JAPI-310")
 final class XmlPrefixRenameTest {
 
   private static final String RESOURCE = "resource";

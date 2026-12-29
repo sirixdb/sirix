@@ -351,25 +351,6 @@ Two stored JSON numbers are equal exactly when their JSON texts denote the same 
 
 Every comparison of two JSON revisions MUST use this rule: the flat diff in all its sources ([JAPI-306](#japi-306--a-flat-json-diff-applied-to-the-first-revision-yields-the-second)) and the change entries of a diff-annotated read ([REST-302](REST-api.md#rest-302--change-entries-are-a-function-of-the-two-revisions)). A revision that only spells a number differently therefore holds no change of it. The number itself is stored and served as it was written, and the node hash, which covers the stored encoding ([TXN-909](TXN-transactions-durability.md#txn-909--what-a-nodes-hash-covers)), changes with it. Comparing two integral numbers of at most 64 bits MUST allocate nothing.
 
-### JAPI-308 — An import ends and holds exactly the imported document
-
-- **Level:** MUST
-- **Status:** partial
-- **Since:** 1.0
-- **Code:** [EditScript.java](../bundles/sirix-core/src/main/java/io/sirix/diff/algorithm/fmse/EditScript.java):`apply`, `placeChildren`; [XmlEditScript.java](../bundles/sirix-core/src/main/java/io/sirix/diff/algorithm/fmse/XmlEditScript.java); [JsonEditScript.java](../bundles/sirix-core/src/main/java/io/sirix/diff/algorithm/fmse/json/JsonEditScript.java); [TreeSnapshot.java](../bundles/sirix-core/src/main/java/io/sirix/diff/algorithm/fmse/TreeSnapshot.java); [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java):`setName`; [FMSEImport.java](../bundles/sirix-core/src/main/java/io/sirix/diff/service/FMSEImport.java); [JsonFMSEImport.java](../bundles/sirix-core/src/main/java/io/sirix/diff/service/JsonFMSEImport.java)
-- **Verified by:** [ImportExactnessPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/importing/ImportExactnessPropertyTest.java); [ImportConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/importing/ImportConformanceTest.java); [XmlPrefixRenameTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlPrefixRenameTest.java)
-- **Evidence class:** code+test (CI verification pending)
-- **Gap/note:** Partial only until the tests have passed in a default CI lane. Until 2026-12-29 an XML import that matched by an id attribute never ended, and an XML import lost or misplaced comments, processing instructions, namespace declarations and prefixes, or failed ([write-up](../docs/postmortems/import-with-id-never-ends.md)).
-
-An import takes the head revision of a resource to a new document as one revision: `xn:import`, `jn:import`, `FMSEImport` and `JsonFMSEImport`, by whatever way the query functions are called (Java API, REST, shell, MCP). For any stored document, any new document and any id attribute, present or not, unique or not:
-
-1. The import MUST end. Its work is bounded by the sizes of the two documents.
-2. The new revision MUST hold exactly the new document as the import read it: the same nodes in the same order with the same kinds, names with their prefixes, namespace declarations, attributes and values, and nothing else. The new document is compared as the resource holds it that an import of the same source into an empty resource creates. The order of the attributes and of the namespace declarations of one element is not part of a document (XML 1.0, section 3.1) and may differ. The order of the members of a JSON object MUST be that of the new document.
-3. Every older revision MUST stay as it was.
-4. An import that fails MUST say so to its caller, MUST commit nothing, and MUST leave no temporary database behind.
-
-`XmlNodeTrx.setName` MUST store the whole name it is given. A name that differs from the present one in its prefix alone is another name.
-
 ### JAPI-309 — An import keeps the identity of what did not change
 
 - **Level:** MUST
@@ -389,6 +370,26 @@ The identity of a node is its node key; the history of a node is what its key he
 5. The values read, the memory and the allocated bytes MUST grow with the number of nodes and not with the product of the two documents: a value is read at most four times in each document for a list of entries, and in nested parts once more for each level above it that equality does not decide, and the import of such a list over an equal one allocates at most 1,024 bytes for each node of the two documents.
 
 What is not promised: which one of several equal small texts is which when their context changed too, and the identity of a text of which most words changed. A reader of the history MUST NOT take a kept key as proof that a person changed this very node.
+
+### JAPI-310 — An import ends and holds exactly the imported document
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [EditScript.java](../bundles/sirix-core/src/main/java/io/sirix/diff/algorithm/fmse/EditScript.java):`apply`, `placeChildren`; [XmlEditScript.java](../bundles/sirix-core/src/main/java/io/sirix/diff/algorithm/fmse/XmlEditScript.java); [JsonEditScript.java](../bundles/sirix-core/src/main/java/io/sirix/diff/algorithm/fmse/json/JsonEditScript.java); [TreeSnapshot.java](../bundles/sirix-core/src/main/java/io/sirix/diff/algorithm/fmse/TreeSnapshot.java); [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java):`setName`; [FMSEImport.java](../bundles/sirix-core/src/main/java/io/sirix/diff/service/FMSEImport.java); [JsonFMSEImport.java](../bundles/sirix-core/src/main/java/io/sirix/diff/service/JsonFMSEImport.java)
+- **Verified by:** [ImportExactnessPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/importing/ImportExactnessPropertyTest.java); [ImportConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/importing/ImportConformanceTest.java); [ImportCommitFailureTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/io/ImportCommitFailureTest.java) and [its counterpart for the Java API](../bundles/sirix-core/src/test/java/io/sirix/diff/importing/ImportCommitFailureTest.java) (XML); [XmlPrefixRenameTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlPrefixRenameTest.java)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** Partial only until the tests have passed in a default CI lane. Until 2026-12-29 an XML import that matched by an id attribute never ended, and an XML import lost or misplaced comments, processing instructions, namespace declarations and prefixes, or failed ([write-up](../docs/postmortems/import-with-id-never-ends.md)). A failed commit of `xn:import` left its writer open ([write-up](../docs/postmortems/import-failure-keeps-writer-open.md)); for `jn:import` rule 5 is not verified here.
+
+An import takes the head revision of a resource to a new document as one revision: `xn:import`, `jn:import`, `FMSEImport` and `JsonFMSEImport`, by whatever way the query functions are called (Java API, REST, shell, MCP). For any stored document, any new document and any id attribute, present or not, unique or not:
+
+1. The import MUST end. Its work is bounded by the sizes of the two documents.
+2. The new revision MUST hold exactly the new document as the import read it: the same nodes in the same order with the same kinds, names with their prefixes, namespace declarations, attributes and values, and nothing else. The new document is compared as the resource holds it that an import of the same source into an empty resource creates. The order of the attributes and of the namespace declarations of one element is not part of a document (XML 1.0, section 3.1) and may differ. The order of the members of a JSON object MUST be that of the new document.
+3. Every older revision MUST stay as it was.
+4. An import that fails MUST say so to its caller, MUST commit nothing, and MUST leave no temporary database behind.
+5. An import that fails, in its commit too, MUST leave no write transaction open: the next writer of the resource, an import or any other, works without a restart and starts from the last committed revision. If the outcome of the commit is unknown, [TXN-705](TXN-transactions-durability.md#txn-705--unknown-durability-outcome-and-no-fsync-retry) decides about both rules: the new revision exists completely or not at all, and no write transaction stays open either.
+
+`XmlNodeTrx.setName` MUST store the whole name it is given. A name that differs from the present one in its prefix alone is another name.
 
 ## Replacement rationale (informative)
 
@@ -429,5 +430,5 @@ JSON type changes; it is a Sirix node-key/diff contract, not a claim that XDM de
 | JAPI-303 | [XmlSubtreeCopyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlSubtreeCopyTest.java); [XmlSubtreeCopyPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/XmlSubtreeCopyPropertyTest.java); [XmlSubtreeCopyFidelityTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/xml/shredder/XmlSubtreeCopyFidelityTest.java); [XmlNodeReplacementCopyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/XmlNodeReplacementCopyTest.java) | partial |
 | JAPI-306 | See [JAPI-306 verification](#japi-306--a-flat-json-diff-applied-to-the-first-revision-yields-the-second). | partial |
 | JAPI-307 | See [JAPI-307 verification](#japi-307--equal-json-numbers). | partial |
-| JAPI-308 | See [JAPI-308 verification](#japi-308--an-import-ends-and-holds-exactly-the-imported-document). | partial |
 | JAPI-309 | See [JAPI-309 verification](#japi-309--an-import-keeps-the-identity-of-what-did-not-change). | partial |
+| JAPI-310 | See [JAPI-310 verification](#japi-310--an-import-ends-and-holds-exactly-the-imported-document). | partial |

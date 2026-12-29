@@ -8,9 +8,7 @@ import io.brackit.query.function.AbstractFunction;
 import io.brackit.query.jdm.Sequence;
 import io.brackit.query.jdm.Signature;
 import io.brackit.query.module.StaticContext;
-import io.sirix.access.Databases;
 import io.sirix.access.MutationGate;
-import io.sirix.diff.algorithm.fmse.FMSE;
 import io.sirix.diff.service.FMSEImport;
 import io.sirix.query.ContentOnlyStore;
 import io.sirix.query.MutationAuthorization;
@@ -73,13 +71,7 @@ public final class Import extends AbstractFunction {
             input.close();
           }
         }
-        try (final var database = Databases.openXmlDatabase(stagedDatabase);
-            final var session = database.beginResourceSession("shredded");
-            final var reader = session.beginNodeReadOnlyTrx();
-            final var writer = targetSession.beginNodeTrx();
-            final var diff = FMSE.createInstance()) {
-          diff.diff(writer, reader);
-        }
+        FMSEImport.importStaged(targetSession, stagedDatabase, null);
       } finally {
         SirixFiles.recursiveRemove(temporary);
       }

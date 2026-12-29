@@ -111,6 +111,11 @@ public final class FaultInjectingWriter implements Writer {
     return this.activePoint == point;
   }
 
+  /** Whether an injection is pending. */
+  public boolean isArmed() {
+    return activePoint != null;
+  }
+
   /** Run a one-shot fixture action before spill cleanup (post-beacon in the commit path). */
   public void beforeDiscardSpilledWrites(final Runnable action) {
     beforeDiscardSpilledWrites = Objects.requireNonNull(action, "action");

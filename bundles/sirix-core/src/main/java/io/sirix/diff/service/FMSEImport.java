@@ -32,6 +32,9 @@ import java.nio.file.Paths;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.InternalNodeTrx;
+import io.sirix.api.xml.XmlNodeTrx;
+import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.diff.algorithm.fmse.FMSE;
 import io.sirix.exception.SirixIOException;
 import io.sirix.service.InsertPosition;
@@ -116,18 +119,54 @@ public final class FMSEImport {
       final Path newRevTarget = temporary.resolve("database");
       shredder(resNewRev, newRevTarget);
       try (final var databaseOld = Databases.openXmlDatabase(resOldRev);
-          final var resMgrOld = databaseOld.beginResourceSession("shredded");
-          final var wtx = resMgrOld.beginNodeTrx();
-          final var databaseNew = Databases.openXmlDatabase(newRevTarget);
-          final var resourceNew = databaseNew.beginResourceSession("shredded");
-          final var rtx = resourceNew.beginNodeReadOnlyTrx();
-          final var fmse = idName == null
-              ? FMSE.createInstance()
-              : FMSE.createWithIdentifier(idName)) {
-        fmse.diff(wtx, rtx);
+          final var resMgrOld = databaseOld.beginResourceSession("shredded")) {
+        importStaged(resMgrOld, newRevTarget, idName);
       }
     } finally {
       SirixFiles.recursiveRemove(temporary);
+    }
+  }
+
+  /**
+   * Takes the head revision of a resource to a document as one revision. If that fails, nothing is
+   * committed and no write transaction stays open.
+   *
+   * @param target the session of the resource; stays open
+   * @param staged the database into which {@link #shredder(XMLEventReader, Path)} wrote the document
+   * @param idName the name of the id attribute by which elements are matched, or {@code null}
+   */
+  public static void importStaged(final XmlResourceSession target, final Path staged, final @Nullable QNm idName) {
+    requireNonNull(target, "target");
+    requireNonNull(staged, "staged");
+    try (final var database = Databases.openXmlDatabase(staged);
+        final var session = database.beginResourceSession("shredded");
+        final var reader = session.beginNodeReadOnlyTrx()) {
+      final XmlNodeTrx writer = target.beginNodeTrx();
+      try {
+        try (final var fmse = idName == null
+            ? FMSE.createInstance()
+            : FMSE.createWithIdentifier(idName)) {
+          fmse.diff(writer, reader); // committed when fmse is closed
+        }
+        writer.close();
+      } catch (final RuntimeException | Error failure) {
+        abort(writer, failure);
+        throw failure;
+      }
+    }
+  }
+
+  /**
+   * Closes a writer whose commit may have failed. A plain close refuses that while edits are pending.
+   */
+  @SuppressWarnings("java:S1181")
+  private static void abort(final XmlNodeTrx writer, final Throwable primary) {
+    try {
+      ((InternalNodeTrx<?>) writer).abort();
+    } catch (final RuntimeException | Error failure) {
+      if (failure != primary) {
+        primary.addSuppressed(failure);
+      }
     }
   }
 

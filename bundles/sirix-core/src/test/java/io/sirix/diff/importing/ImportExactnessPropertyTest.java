@@ -37,10 +37,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 /**
- * JAPI-308: every import ends, its revision holds exactly the imported document, and every older
+ * JAPI-310: every import ends, its revision holds exactly the imported document, and every older
  * revision is unchanged. Random histories against a plain model.
  */
-@Verifies("JAPI-308")
+@Verifies("JAPI-310")
 final class ImportExactnessPropertyTest {
 
   /** Far above what an import of these documents takes; only an endless one gets here. */

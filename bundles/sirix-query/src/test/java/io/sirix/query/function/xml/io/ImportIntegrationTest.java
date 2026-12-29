@@ -68,19 +68,21 @@ class ImportIntegrationTest {
         final var context = SirixQueryContext.createWithNodeStore(store);
         final var chain = SirixCompileChain.createWithNodeStore(store)) {
       store.create("versions", "doc", new DocumentParser("<l><p>alpha</p><p>beta</p></l>"));
-      final long alpha = node(new Query(chain, "xn:doc('versions','doc')/l/p[1]").evaluate(context)).getNodeKey();
-      final long beta = node(new Query(chain, "xn:doc('versions','doc')/l/p[2]").evaluate(context)).getNodeKey();
+      final long alpha = keyOf("alpha", chain, context);
+      final long beta = keyOf("beta", chain, context);
 
       new Query(chain, "xn:import('versions','doc','<l><p>gamma</p><p>alpha</p><p>beta</p></l>')").evaluate(context);
 
-      assertEquals(alpha,
-          node(new Query(chain, "xn:doc('versions','doc')/l/p[. = 'alpha']").evaluate(context)).getNodeKey());
-      assertEquals(beta,
-          node(new Query(chain, "xn:doc('versions','doc')/l/p[. = 'beta']").evaluate(context)).getNodeKey());
-      final long gamma =
-          node(new Query(chain, "xn:doc('versions','doc')/l/p[. = 'gamma']").evaluate(context)).getNodeKey();
-      assertTrue(gamma > beta, "a new node has a new key");
+      assertEquals(alpha, keyOf("alpha", chain, context));
+      assertEquals(beta, keyOf("beta", chain, context));
+      assertTrue(keyOf("gamma", chain, context) > beta, "a new node has a new key");
     }
+  }
+
+  private static long keyOf(final String text, final SirixCompileChain chain, final SirixQueryContext context) {
+    return node(
+        new Query(chain, "for $p in xn:doc('versions','doc')/l/p where string($p) = '" + text + "' return $p").evaluate(
+            context)).getNodeKey();
   }
 
   @Test

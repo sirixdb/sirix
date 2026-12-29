@@ -55,7 +55,7 @@
     It trims the white space at both ends of each text, so `<p>see <b>section 5</b> of</p>` is stored as
     `<p>see<b>section 5</b>of</p>`, and it stops at the end of the root element, so comments and
     processing instructions after it are not stored. An import therefore holds the document as a load
-    holds it (JAPI-308, clause 2), not byte for byte. For texts with mixed content, such as laws, this
+    holds it (JAPI-310, clause 2), not byte for byte. For texts with mixed content, such as laws, this
     is a loss. To keep the white space changes what every load stores, and existing tests and stored
     data rest on the trimmed form; it needs a decision of its own.
   - `FMSEImport.xmlDataImport` and `JsonFMSEImport.jsonDataImport` throw in the two cases in which

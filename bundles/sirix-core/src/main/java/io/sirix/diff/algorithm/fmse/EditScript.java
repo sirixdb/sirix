@@ -12,7 +12,7 @@ import java.util.BitSet;
 import static java.util.Objects.requireNonNull;
 
 /**
- * Turns the stored tree into the new one, for any matching of their nodes (JAPI-308). A matched
+ * Turns the stored tree into the new one, for any matching of their nodes (JAPI-310). A matched
  * node keeps its key: it is updated in place and moved if its parent or its order changed. What the
  * new tree has alone is inserted, what the stored tree has alone is removed at the end.
  *
