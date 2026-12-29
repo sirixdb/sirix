@@ -10,9 +10,10 @@ import java.util.Arrays;
 
 /**
  * What a page of rows says of one slot, for a scan that goes from slot to slot and stands on none
- * (FMT-274, rule 1). A caller asks for the run of a slot once and then for as much of the record as it
- * needs; nothing is allocated but a text that is handed out. The answers are those of the slotted form,
- * also where a record has not what is asked for: a slot with a removed marker is there and has kind 0.
+ * (FMT-274, rule 1). A caller asks for the run of a slot once and then for as much of the record as
+ * it needs; nothing is allocated but a text that is handed out. The answers are those of the
+ * slotted form, also where a record has not what is asked for: a slot with a removed marker is
+ * there and has kind 0.
  */
 public final class RowSlots {
 
@@ -23,7 +24,10 @@ public final class RowSlots {
   private static final int NOWHERE = -1;
   private static final int[] NO_NAMES = new int[0];
 
-  /** For each shape of the page how many of its records were looked at, and the first that has the name. */
+  /**
+   * For each shape of the page how many of its records were looked at, and the first that has the
+   * name.
+   */
   private static final class Names {
     private static final ThreadLocal<Names> SCRATCH = ThreadLocal.withInitial(Names::new);
 
@@ -132,7 +136,9 @@ public final class RowSlots {
     return ValueClass.isOverflow(valueClass(page, run, slot));
   }
 
-  /** Where the page has the value of a record that has one there, for the methods of {@link RowPage}. */
+  /**
+   * Where the page has the value of a record that has one there, for the methods of {@link RowPage}.
+   */
   public static long valueReference(final RowPage page, final long run, final int slot) {
     final long shape = page.shapeAt(RowPage.shape(run));
     final long entryAndValues = page.word(shape);
@@ -166,8 +172,8 @@ public final class RowSlots {
   }
 
   /**
-   * Where the bytes of a value start in {@link #memory}: of a text, or of a number that is stored as its tag
-   * and what stands behind it. In the high 32 bits their number.
+   * Where the bytes of a value start in {@link #memory}: of a text, or of a number that is stored as
+   * its tag and what stands behind it. In the high 32 bits their number.
    */
   public static long placeOfBytes(final RowPage page, final long run, final int slot) {
     return page.findText(valueReference(page, run, slot));
@@ -224,7 +230,8 @@ public final class RowSlots {
       final int rowSlot = RowPage.rowSlot(run);
       final int from = slot - rowSlot;
       final int end = RowPage.last(run) - rowSlot + 1;
-      // What a run has of its row can be less than the shape, so a shape is looked at as far as one needs it.
+      // What a run has of its row can be less than the shape, so a shape is looked at as far as one needs
+      // it.
       for (int record = names.looked[shape]; record < end; record++) {
         if (names.found[shape] == NOWHERE && isNamed(entries, entry + record * ShapeEntry.LONGS, nameKey)) {
           names.found[shape] = record;

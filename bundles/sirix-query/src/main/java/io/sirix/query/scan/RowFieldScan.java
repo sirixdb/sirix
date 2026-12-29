@@ -12,9 +12,10 @@ import io.sirix.settings.Constants;
 import java.util.Arrays;
 
 /**
- * What a scan needs from pages of rows (FMT-274), for one worker: the lanes of its fields, and the slots of all records
- * that no lane gives. The scan takes from the lanes what it can and goes on with {@link #slots} as it does on a page
- * of slots. So each record of the first field is seen once, whatever the page is made of.
+ * What a scan needs from pages of rows (FMT-274), for one worker: the lanes of its fields, and the
+ * slots of all records that no lane gives. The scan takes from the lanes what it can and goes on
+ * with {@link #slots} as it does on a page of slots. So each record of the first field is seen
+ * once, whatever the page is made of.
  */
 final class RowFieldScan {
 
@@ -26,7 +27,10 @@ final class RowFieldScan {
   private final int[] slots = new int[Constants.NDP_NODE_COUNT];
   private final int[] slotsOfRows = new int[Constants.NDP_NODE_COUNT];
 
-  /** For each row of the group that {@link #decode} was called for: a number, or a place in the dictionary. */
+  /**
+   * For each row of the group that {@link #decode} was called for: a number, or a place in the
+   * dictionary.
+   */
   final long[] values = new long[Constants.NDP_NODE_COUNT];
   private final long[] rowsTaken = new long[Constants.NDP_NODE_COUNT >>> 6];
   private final long[] counted = new long[Constants.NDP_NODE_COUNT >>> 6];
@@ -92,8 +96,8 @@ final class RowFieldScan {
   }
 
   /**
-   * The records to read one by one: those that no lane gives, and those that were {@link #leave left} to it. Records of
-   * slotted fragments can be on another path than the one that is wanted.
+   * The records to read one by one: those that no lane gives, and those that were {@link #leave left}
+   * to it. Records of slotted fragments can be on another path than the one that is wanted.
    */
   int[] slots() {
     return slots;
@@ -116,15 +120,18 @@ final class RowFieldScan {
     }
   }
 
-  /** Put the numbers of the live rows of a group, which must be of a class of whole numbers, to the front of {@link #values}. */
+  /**
+   * Put the numbers of the live rows of a group, which must be of a class of whole numbers, to the
+   * front of {@link #values}.
+   */
   int decode(final int group) {
     lanes.numbers(group, values);
     return keepLive(group);
   }
 
   /**
-   * As {@link #decode} for a lane whose rows have texts of their own: the places of the texts in the memory of the lanes,
-   * and in the high 32 bits their lengths.
+   * As {@link #decode} for a lane whose rows have texts of their own: the places of the texts in the
+   * memory of the lanes, and in the high 32 bits their lengths.
    */
   int ownTexts(final int group) {
     lanes.ownTexts(group, values);
@@ -168,7 +175,8 @@ final class RowFieldScan {
   /**
    * Fold the first numbers of {@link #values}.
    *
-   * @return whether {@link #sum} is right; it can have left a {@code long} when a number is very large
+   * @return whether {@link #sum} is right; it can have left a {@code long} when a number is very
+   *         large
    */
   boolean aggregate(final int count) {
     long total = 0;
@@ -188,9 +196,10 @@ final class RowFieldScan {
   }
 
   /**
-   * Count the live rows for each text of a dictionary, into {@link #counts}: those of a group with a dictionary, and
-   * those of all groups behind it that have the same one, for which {@link #isCounted} is true from here on. So a text
-   * is looked at once in a page, however many shapes its rows have. The lanes stay at the group.
+   * Count the live rows for each text of a dictionary, into {@link #counts}: those of a group with a
+   * dictionary, and those of all groups behind it that have the same one, for which
+   * {@link #isCounted} is true from here on. So a text is looked at once in a page, however many
+   * shapes its rows have. The lanes stay at the group.
    *
    * @return how many texts the dictionary has
    */

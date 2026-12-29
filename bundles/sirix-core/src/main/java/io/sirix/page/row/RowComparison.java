@@ -6,8 +6,9 @@ package io.sirix.page.row;
 import java.lang.foreign.MemorySegment;
 
 /**
- * Whether two row pages have the same record at a slot (FMT-274, rule 1): two revisions of one page, most of whose
- * records did not change. Keeps its place in both pages, so slots are best asked for in their order. For one thread.
+ * Whether two row pages have the same record at a slot (FMT-274, rule 1): two revisions of one
+ * page, most of whose records did not change. Keeps its place in both pages, so slots are best
+ * asked for in their order. For one thread.
  */
 public final class RowComparison {
 
@@ -17,8 +18,8 @@ public final class RowComparison {
   /**
    * Compare all that the pages say of a record: what the bytes of a slotted record say of it.
    *
-   * @return false also when one of the pages has no row for the slot, or has the value in an overflow page: then
-   *         the caller has to read the records
+   * @return false also when one of the pages has no row for the slot, or has the value in an overflow
+   *         page: then the caller has to read the records
    */
   public boolean isSame(final RowPage before, final RowPage after, final int slot) {
     final int kind = left.moveTo(before, slot);

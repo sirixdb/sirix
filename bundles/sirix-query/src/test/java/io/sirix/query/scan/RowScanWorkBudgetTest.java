@@ -27,8 +27,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * FMT-274, <em>Work</em>: a scan of a store with row pages reads no more pages than one of a store without, but for the
- * shape table that opening it reads, and makes the slotted form of none.
+ * FMT-274, <em>Work</em>: a scan of a store with row pages reads no more pages than one of a store
+ * without, but for the shape table that opening it reads, and makes the slotted form of none.
  */
 @Verifies("FMT-274")
 @Isolated
@@ -71,7 +71,8 @@ final class RowScanWorkBudgetTest {
       for (int run = 0; run < 2; run++) {
         final StringWriter text = new StringWriter();
         final long before = EngineWorkCounters.SCRATCH_READ_BORROWS.read();
-        // The executor of a chain keeps the results of its queries, so the second run needs one of its own to scan.
+        // The executor of a chain keeps the results of its queries, so the second run needs one of its own
+        // to scan.
         try (var chain = SirixCompileChain.createWithJsonStore(store); PrintWriter out = new PrintWriter(text)) {
           new StringSerializer(out).serialize(new Query(chain, query).execute(context));
         }

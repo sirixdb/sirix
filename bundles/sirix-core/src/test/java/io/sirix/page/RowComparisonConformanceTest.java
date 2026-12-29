@@ -23,7 +23,10 @@ import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-/** FMT-274, rule 1: two row pages have the same record at a slot when the slotted records would have the same bytes. */
+/**
+ * FMT-274, rule 1: two row pages have the same record at a slot when the slotted records would have
+ * the same bytes.
+ */
 @Verifies("FMT-274")
 final class RowComparisonConformanceTest {
 

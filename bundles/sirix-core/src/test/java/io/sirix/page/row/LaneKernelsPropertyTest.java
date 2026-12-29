@@ -10,6 +10,7 @@ import net.jqwik.api.ForAll;
 import net.jqwik.api.Property;
 import net.jqwik.api.constraints.IntRange;
 
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 
 import java.lang.foreign.Arena;
@@ -20,8 +21,12 @@ import java.util.Arrays;
 import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 
-/** FMT-274, rules 2 to 4: a loop over a lane gives what a plain loop over bits gives, for every width and stride. */
+/**
+ * FMT-274, rules 2 to 4: a loop over a lane gives what a plain loop over bits gives, for every
+ * width and stride.
+ */
 @Verifies("FMT-274")
 final class LaneKernelsPropertyTest {
 
@@ -97,7 +102,10 @@ final class LaneKernelsPropertyTest {
     }
   }
 
-  /** Every width with every stride that can hold it, from every bit, for rows around each bound of the loops. */
+  /**
+   * Every width with every stride that can hold it, from every bit, for rows around each bound of the
+   * loops.
+   */
   @Test
   void everyWidthAndStride() {
     final Random random = new Random(20_261_229);
@@ -128,5 +136,47 @@ final class LaneKernelsPropertyTest {
     check(new Random(seed), width == 64
         ? 0
         : offset, stride, width, rows, spare);
+  }
+
+  /**
+   * Four codes of a stride start at any bit of a byte; a plan says for each which bytes it needs and
+   * how far to shift.
+   */
+  @Test
+  void aPlanBringsEveryCodeToTheFrontOfItsLane() {
+    for (int stride = 0; stride <= 64; stride++) {
+      for (int firstBit = 0; firstBit < 8; firstBit++) {
+        final LaneKernels.Plan plan = LaneKernels.makePlan(firstBit, stride);
+        final String what = "first bit " + firstBit + ", stride " + stride;
+        for (int lane = 0; lane < 4; lane++) {
+          final int bit = firstBit + lane * stride;
+          assertEquals(bit % 8, plan.shifts().lane(lane), what);
+          for (int i = 0; i < 8; i++) {
+            assertEquals(Math.min(bit / 8 + i, 31), plan.bytes().laneSource(8 * lane + i), what);
+          }
+        }
+        assertSame(LaneKernels.plan(firstBit, stride), LaneKernels.plan(firstBit, stride), what + " is made again");
+      }
+    }
+  }
+
+  /**
+   * The rows of whole vectors go to the vector loop whenever 32 bytes from its last load on belong to
+   * the memory.
+   */
+  @Test
+  void theVectorLoopTakesAllThatItMay() {
+    Assumptions.assumeTrue(LaneKernels.HAS_VECTORS);
+    try (final Arena arena = Arena.ofConfined()) {
+      for (final int stride : new int[] {0, 3, 8, 17, 56, 64}) {
+        for (final int rows : new int[] {LaneKernels.FEWEST_ROWS, 23, 24, 64, 1_024}) {
+          final int whole = rows / 8 * 8;
+          final long enough = (5 + (whole - 4L) * stride) / 8 + 32;
+          assertEquals(whole, LaneKernels.vectorRows(arena.allocate(enough), 5, stride, rows));
+          assertEquals(0, LaneKernels.vectorRows(arena.allocate(enough - 1), 5, stride, rows));
+        }
+        assertEquals(0, LaneKernels.vectorRows(arena.allocate(4_096), 5, stride, LaneKernels.FEWEST_ROWS - 1));
+      }
+    }
   }
 }

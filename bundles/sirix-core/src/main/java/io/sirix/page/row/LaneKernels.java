@@ -17,18 +17,18 @@ import java.util.concurrent.atomic.AtomicReferenceArray;
 
 /**
  * The loops over one lane of a row page (FMT-274, rule 2): the code of row <em>r</em> starts at bit
- * <em>b + r · s</em> and has <em>w</em> bits. Four codes that follow each other always lie in 32 bytes, because
- * a word of FMT-264 has at most 56 bits, or 64 and then starts at a whole byte. So one load, one permutation of
- * bytes, one shift and one mask give four codes. Which bytes they are repeats every eight rows, for eight
- * strides are whole bytes.
+ * <em>b + r · s</em> and has <em>w</em> bits. Four codes that follow each other always lie in 32
+ * bytes, because a word of FMT-264 has at most 56 bits, or 64 and then starts at a whole byte. So
+ * one load, one permutation of bytes, one shift and one mask give four codes. Which bytes they are
+ * repeats every eight rows, for eight strides are whole bytes.
  *
  * <p>
- * Codes are unsigned. Every loop has a scalar form with the same answer, which also takes the rows whose 32
- * bytes would leave the memory.
+ * Codes are unsigned. Every loop has a scalar form with the same answer, which also takes the rows
+ * whose 32 bytes would leave the memory.
  *
  * <p>
- * The vectors of a loop are written out in it: a method that gives one back makes an object of it wherever the compiler
- * does not take the method into its caller.
+ * The vectors of a loop are written out in it: a method that gives one back makes an object of it
+ * wherever the compiler does not take the method into its caller.
  */
 final class LaneKernels {
 
@@ -37,25 +37,33 @@ final class LaneKernels {
   private static final int LANES = 4;
   private static final int VECTOR_BYTES = 32;
   /** Below this the setup costs more than the loop. */
-  private static final int FEWEST_ROWS = 16;
-  private static final boolean HAS_VECTORS = LongVector.SPECIES_PREFERRED.vectorByteSize() >= VECTOR_BYTES;
+  static final int FEWEST_ROWS = 16;
+  static final boolean HAS_VECTORS = LongVector.SPECIES_PREFERRED.vectorByteSize() >= VECTOR_BYTES;
 
-  /** For a first bit of 0 to 7 and a stride of 0 to 64, which bytes four codes start at and how far to shift. */
-  private record Plan(VectorShuffle<Byte> bytes, LongVector shifts) {}
+  /**
+   * For a first bit of 0 to 7 and a stride of 0 to 64, which bytes four codes start at and how far to
+   * shift.
+   */
+  record Plan(VectorShuffle<Byte> bytes, LongVector shifts) {
+  }
 
   private static final AtomicReferenceArray<Plan> PLANS = new AtomicReferenceArray<>(8 * (Long.SIZE + 1));
 
   private LaneKernels() {}
 
-  private static Plan plan(final int firstBit, final int stride) {
+  /** The plan for a first bit and a stride, which is made once. */
+  static Plan plan(final int firstBit, final int stride) {
     final int at = stride << 3 | firstBit;
     final Plan known = PLANS.getAcquire(at);
-    return known != null
-        ? known
-        : makePlan(at, firstBit, stride);
+    if (known != null) {
+      return known;
+    }
+    final Plan made = makePlan(firstBit, stride);
+    PLANS.setRelease(at, made);
+    return made;
   }
 
-  private static Plan makePlan(final int at, final int firstBit, final int stride) {
+  static Plan makePlan(final int firstBit, final int stride) {
     final int[] bytes = new int[VECTOR_BYTES];
     final long[] shifts = new long[LANES];
     for (int lane = 0; lane < LANES; lane++) {
@@ -66,9 +74,7 @@ final class LaneKernels {
         bytes[lane * Long.BYTES + i] = Math.min((bit >>> 3) + i, VECTOR_BYTES - 1);
       }
     }
-    final Plan plan = new Plan(VectorShuffle.fromArray(BYTES, bytes, 0), LongVector.fromArray(LONGS, shifts, 0));
-    PLANS.setRelease(at, plan);
-    return plan;
+    return new Plan(VectorShuffle.fromArray(BYTES, bytes, 0), LongVector.fromArray(LONGS, shifts, 0));
   }
 
   static long mask(final int width) {
@@ -82,7 +88,7 @@ final class LaneKernels {
   }
 
   /** How many of the first rows, a multiple of eight, may be read 32 bytes at a time. */
-  private static int vectorRows(final MemorySegment memory, final long firstBit, final int stride, final int rows) {
+  static int vectorRows(final MemorySegment memory, final long firstBit, final int stride, final int rows) {
     if (!HAS_VECTORS || rows < FEWEST_ROWS) {
       return 0;
     }
@@ -98,8 +104,8 @@ final class LaneKernels {
    * @param firstBit of the memory
    * @param target gets a code for each row
    */
-  static void decode(final MemorySegment memory, final long firstBit, final int stride, final int width,
-      final int rows, final long[] target) {
+  static void decode(final MemorySegment memory, final long firstBit, final int stride, final int width, final int rows,
+      final long[] target) {
     final long mask = mask(width);
     int row = vectorRows(memory, firstBit, stride, rows);
     if (row != 0) {
@@ -135,19 +141,18 @@ final class LaneKernels {
    * @param high the largest, unsigned and not below {@code low}
    * @param target gets a bit for each row, in ⌈rows / 64⌉ words
    */
-  static void select(final MemorySegment memory, final long firstBit, final int stride, final int width,
-      final int rows, final long low, final long high, final long[] target) {
+  static void select(final MemorySegment memory, final long firstBit, final int stride, final int width, final int rows,
+      final long low, final long high, final long[] target) {
     final long mask = mask(width);
     final long span = high - low;
-    final int vectorRows = vectorRows(memory, firstBit, stride, rows);
-    int row = 0;
-    if (vectorRows != 0) {
+    int row = vectorRows(memory, firstBit, stride, rows);
+    if (row != 0) {
       final Plan even = plan((int) firstBit & 7, stride);
       final Plan odd = plan((int) (firstBit + LANES * stride) & 7, stride);
       final LongVector masks = LongVector.broadcast(LONGS, mask);
       long word = 0;
-      for (; row < vectorRows; row += 2 * LANES) {
-        final long bit = firstBit + (long) row * stride;
+      for (int at = 0; at < row; at += 2 * LANES) {
+        final long bit = firstBit + (long) at * stride;
         final long next = bit + LANES * stride;
         // low <= code <= high is code - low <= high - low without signs.
         final long four = ByteVector.fromMemorySegment(BYTES, memory, bit >>> 3, ByteOrder.LITTLE_ENDIAN)
@@ -166,9 +171,9 @@ final class LaneKernels {
                                     .sub(low)
                                     .compare(VectorOperators.ULE, span)
                                     .toLong();
-        word |= (four | more << LANES) << row;
-        if ((row & 56) == 56) {
-          target[row >>> 6] = word;
+        word |= (four | more << LANES) << at;
+        if ((at & 56) == 56) {
+          target[at >>> 6] = word;
           word = 0;
         }
       }

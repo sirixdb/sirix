@@ -6,9 +6,10 @@ package io.sirix.page.row;
 import java.util.Arrays;
 
 /**
- * Turns a text into a bound for the numbers of a class of times (FMT-274, rule 5). The numbers of a class have the order
- * of their texts, and all texts of a class have one length, so every text, also one that is no time at all, has a place among
- * them. It is found by halving the range of the class, once for each text and class of a scan.
+ * Turns a text into a bound for the numbers of a class of times (FMT-274, rule 5). The numbers of a
+ * class have the order of their texts, and all texts of a class have one length, so every text,
+ * also one that is no time at all, has a place among them. It is found by halving the range of the
+ * class, once for each text and class of a scan.
  */
 public final class TimeBounds {
 
@@ -17,7 +18,8 @@ public final class TimeBounds {
   /**
    * The smallest number of the class whose text is not below a text.
    *
-   * @param text its bytes; texts are ordered by bytes without sign, which is the order of the code points in UTF-8
+   * @param text its bytes; texts are ordered by bytes without sign, which is the order of the code
+   *        points in UTF-8
    * @param orAbove false to leave out the number whose text is this one
    * @return the number, or one more than the largest number of the class
    */

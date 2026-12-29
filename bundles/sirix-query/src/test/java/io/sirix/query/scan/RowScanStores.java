@@ -25,15 +25,28 @@ final class RowScanStores {
 
   private RowScanStores() {}
 
-  /** Records of three shapes, as every third has no date and every fifth a list, with a value of each class. */
+  /**
+   * Records of three shapes, as every third has no date and every fifth a list, with a value of each
+   * class.
+   */
   private static String document(final int records) {
     final StringBuilder json = new StringBuilder(records * 160).append('[');
     for (int i = 0; i < records; i++) {
       json.append(i == 0
           ? "{"
-          : ",{").append("\"id\":").append(i).append(",\"name\":\"name ").append(i % NAMES).append("\",\"own\":\"text ")
-          .append(i * 7_919L % 100_003).append("\",\"price\":").append(i % 97).append('.').append(10 + i % 89)
-          .append(",\"on\":").append(i % 2 == 0);
+          : ",{")
+          .append("\"id\":")
+          .append(i)
+          .append(",\"name\":\"name ")
+          .append(i % NAMES)
+          .append("\",\"own\":\"text ")
+          .append(i * 7_919L % 100_003)
+          .append("\",\"price\":")
+          .append(i % 97)
+          .append('.')
+          .append(10 + i % 89)
+          .append(",\"on\":")
+          .append(i % 2 == 0);
       if (i % 3 != 0) {
         json.append(",\"at\":\"2024-03-").append(10 + i % 20).append('"');
       }
@@ -47,8 +60,8 @@ final class RowScanStores {
 
   private static void write(final Path location, final int records) {
     try (var store = BasicJsonDBStore.newBuilder().location(location).storageType(StorageType.FILE_CHANNEL).build();
-        var context = SirixQueryContext.createWithJsonStoreAndCommitStrategy(store,
-            SirixQueryContext.CommitStrategy.AUTO);
+        var context =
+            SirixQueryContext.createWithJsonStoreAndCommitStrategy(store, SirixQueryContext.CommitStrategy.AUTO);
         var chain = SirixCompileChain.createWithJsonStore(store)) {
       new Query(chain, "jn:store('db','r','" + document(records) + "')").evaluate(context);
     }
@@ -64,7 +77,8 @@ final class RowScanStores {
     try (final RowPagesSwitch _ = RowPagesSwitch.on()) {
       write(location, records);
     }
-    assertTrue(RowPagesInStores.rowPages() - rowPages > records / 200, "too few row pages: " + RowPagesInStores.declined());
+    assertTrue(RowPagesInStores.rowPages() - rowPages > records / 200,
+        "too few row pages: " + RowPagesInStores.declined());
   }
 
   static void clearCaches() {

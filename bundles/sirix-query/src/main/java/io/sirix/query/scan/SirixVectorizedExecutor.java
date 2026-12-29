@@ -4313,8 +4313,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
             continue;
           if (recordBuf != null)
             recordBuf.add((int) pk);
-          if (fromRows == null && regionEligible && tryRegionGroupByPage(kv, matches.length, anchorPathNodeKey, anchorNameKey, local,
-              regionScratch, regionFilter, evidence)) {
+          if (fromRows == null && regionEligible && tryRegionGroupByPage(kv, matches.length, anchorPathNodeKey,
+              anchorNameKey, local, regionScratch, regionFilter, evidence)) {
             continue;
           }
           for (int match = 0; match < matchCount; match++) {
@@ -4385,8 +4385,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   }
 
   /**
-   * The records of a page of rows that a scan with a predicate has to read: those that match, and those that no lane
-   * has. The scan may test them once more, so this only takes records away that do not match.
+   * The records of a page of rows that a scan with a predicate has to read: those that match, and
+   * those that no lane has. The scan may test them once more, so this only takes records away that do
+   * not match.
    *
    * @return null if the page has no rows
    */
@@ -4400,8 +4401,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   }
 
   /**
-   * Count the values of the lanes of a page into the groups of {@link #encodeTypedGroupKey}: whole numbers, booleans and
-   * the texts of dictionaries. Every other record is left to be read by itself.
+   * Count the values of the lanes of a page into the groups of {@link #encodeTypedGroupKey}: whole
+   * numbers, booleans and the texts of dictionaries. Every other record is left to be read by itself.
    *
    * @param filter a range that the numbers have to be in, or null
    */
@@ -4418,7 +4419,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
             ? rowScan.decode(group)
             : filter.isEmpty()
                 ? 0
-                : rowScan.decodeRange(group, filter.lo(), filter.hi()), evidence);
+                : rowScan.decodeRange(group, filter.lo(), filter.hi()),
+            evidence);
       } else if (filter == null && valueClass == ValueClass.BOOLEAN) {
         final int count = rowScan.decode(group);
         rowScan.aggregate(count);
@@ -5905,8 +5907,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   }
 
   /**
-   * Whether the resource has had row pages: only they add shapes. Looks for the reference to the shapes and does not
-   * read them.
+   * Whether the resource has had row pages: only they add shapes. Looks for the reference to the
+   * shapes and does not read them.
    */
   private static boolean hasRowPages(final StorageEngineReader reader) {
     return reader.getActualRevisionRootPage().getShapeTableReference() != null;
@@ -6822,6 +6824,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     static final byte DEC_ARM_LE = 3;
     /** Long-row arm: {@code L == decLongLit}. */
     static final byte DEC_ARM_EQ = 4;
+    /** Long-row arm: {@code L != decLongLit}. */
+    static final byte DEC_ARM_NE = 5;
 
     /** Per-node opcode. Index 0 is the root. */
     byte[] ops;
@@ -6855,9 +6859,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     /**
      * Per-node precomputed long-row evaluation of a DecCmp: the exact decimal comparison
      * {@code L <op> c} collapses to a pure long-space predicate
-     * ({@link #DEC_ARM_GE}/{@link #DEC_ARM_LE}/{@link #DEC_ARM_EQ} against {@link #decLongLit}, or a
-     * constant) — computed once at compile time so the per-row hot path never touches BigDecimal for
-     * integer rows.
+     * ({@link #DEC_ARM_GE}/{@link #DEC_ARM_LE}/{@link #DEC_ARM_EQ}/{@link #DEC_ARM_NE} against
+     * {@link #decLongLit}, or a constant) — computed once at compile time so the per-row hot path never
+     * touches BigDecimal for integer rows.
      */
     byte[] decLongArm;
     long[] decLongLit;
@@ -7070,7 +7074,15 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           cp.decLongArm[nodeIdx] = CompiledPredicate.DEC_ARM_FALSE;
         }
       }
-      default -> cp.decLongArm[nodeIdx] = CompiledPredicate.DEC_ARM_FALSE;
+      case OP_NE -> {
+        if (floor.compareTo(ceil) == 0 && inLongRange(floor)) {
+          cp.decLongArm[nodeIdx] = CompiledPredicate.DEC_ARM_NE;
+          cp.decLongLit[nodeIdx] = floor.longValueExact();
+        } else {
+          cp.decLongArm[nodeIdx] = CompiledPredicate.DEC_ARM_TRUE;
+        }
+      }
+      default -> throw new IllegalStateException("unsupported comparison op: " + cp.cmpOp[nodeIdx]);
     }
   }
 
@@ -7112,6 +7124,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       case CompiledPredicate.DEC_ARM_GE -> v >= cp.decLongLit[nodeIdx];
       case CompiledPredicate.DEC_ARM_LE -> v <= cp.decLongLit[nodeIdx];
       case CompiledPredicate.DEC_ARM_EQ -> v == cp.decLongLit[nodeIdx];
+      case CompiledPredicate.DEC_ARM_NE -> v != cp.decLongLit[nodeIdx];
       default -> false;
     };
   }
@@ -8876,6 +8889,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
                 ProjectionIndexScan.ColumnPredicate.numeric(column, ProjectionIndexScan.Op.LE, cp.decLongLit[n]);
               case CompiledPredicate.DEC_ARM_EQ ->
                 ProjectionIndexScan.ColumnPredicate.numeric(column, ProjectionIndexScan.Op.EQ, cp.decLongLit[n]);
+              case CompiledPredicate.DEC_ARM_NE ->
+                ProjectionIndexScan.ColumnPredicate.numeric(column, ProjectionIndexScan.Op.NE, cp.decLongLit[n]);
               // Constant false: no long is greater than Long.MAX_VALUE.
               case CompiledPredicate.DEC_ARM_FALSE ->
                 ProjectionIndexScan.ColumnPredicate.numeric(column, ProjectionIndexScan.Op.GT, Long.MAX_VALUE);
@@ -10293,7 +10308,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       final JsonNodeReadOnlyTrx rtx = workerTrx();
       final var reader = rtx.getStorageEngineReader();
       final RoaringBitmap recordBuf = schedule.recordBufferOrNull(idx);
-      // The page in front had rows, or the resource has shapes of some. The next page will have them too, and to ask it
+      // The page in front had rows, or the resource has shapes of some. The next page will have them too,
+      // and to ask it
       // for columns is a read for nothing.
       boolean expectsRows = hasRowPages(reader);
       // With no plan every page materializes records, so warm from the start. With a plan most
@@ -11287,7 +11303,10 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         : 0L;
   }
 
-  /** Whether a number of any type satisfies the comparison of one leaf, for a type that {@link RowPredicate} has no range for. */
+  /**
+   * Whether a number of any type satisfies the comparison of one leaf, for a type that
+   * {@link RowPredicate} has no range for.
+   */
   static boolean isNumberIn(final CompiledPredicate cp, final int nodeIdx, final Number number) {
     final EvalScratch scratch = new EvalScratch(cp.fieldNames.length, cp.ops.length);
     loadNumberIntoScratch(scratch, cp, cp.fieldIdx[nodeIdx], number);
@@ -13661,8 +13680,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   }
 
   /**
-   * Put the texts of the lanes of a page into a set of hashes, each text of a dictionary once. What is no text is left
-   * to be read record by record.
+   * Put the texts of the lanes of a page into a set of hashes, each text of a dictionary once. What
+   * is no text is left to be read record by record.
    *
    * @param scratch room for a time
    * @return how many records that was
@@ -13694,7 +13713,10 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     return taken;
   }
 
-  /** The rows have texts of their own, or times, of which only those that differ from the one in front are written. */
+  /**
+   * The rows have texts of their own, or times, of which only those that differ from the one in front
+   * are written.
+   */
   private static int addDistinctTextsOfRows(final RowFieldScan rowScan, final int group, final int valueClass,
       final LongOpenHashSet hashes, final byte[] scratch) {
     final RowLanes lanes = rowScan.lanes();
@@ -24759,7 +24781,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       final RowFieldScan rowScan = structuralSourceMatcher == null
           ? RowFieldScan.ofField(fieldKey, targetPathNodeKey)
           : null;
-      // The page in front had rows, or the resource has shapes of some. The next page will have them too, and to ask it
+      // The page in front had rows, or the resource has shapes of some. The next page will have them too,
+      // and to ask it
       // for columns is a read for nothing.
       boolean expectsRows = hasRowPages(reader);
       long visited = 0L;
@@ -25238,7 +25261,10 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     return new long[] {count, sum, min, max, visited};
   }
 
-  /** Fold the whole numbers of the lanes of a page; every other record that has the field is left to be read by itself. */
+  /**
+   * Fold the whole numbers of the lanes of a page; every other record that has the field is left to
+   * be read by itself.
+   */
   private static void aggregateIntegralLanes(final RowFieldScan rowScan, final long[] acc, final boolean[] flagsOut) {
     final RowLanes lanes = rowScan.lanes();
     for (int group = 0; group < rowScan.groups(); group++) {
@@ -25598,8 +25624,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   }
 
   /**
-   * Count the texts of the lanes of a page, each text of a dictionary once. What is no text is left to be read record by
-   * record.
+   * Count the texts of the lanes of a page, each text of a dictionary once. What is no text is left
+   * to be read record by record.
    *
    * @param scratch room for a time
    * @return how many records that was

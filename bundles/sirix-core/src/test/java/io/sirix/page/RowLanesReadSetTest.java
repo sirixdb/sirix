@@ -27,8 +27,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * FMT-274, rule 6 and <em>Work</em>: which bytes of a loaded page a scan depends on. Each byte is changed in turn; those
- * that change the answer lie in the few lines that the table allows.
+ * FMT-274, rule 6 and <em>Work</em>: which bytes of a loaded page a scan depends on. Each byte is
+ * changed in turn; those that change the answer lie in the few lines that the table allows.
  */
 @Verifies("FMT-274")
 final class RowLanesReadSetTest {
@@ -46,7 +46,10 @@ final class RowLanesReadSetTest {
   private MemorySegment memory;
   private long rowsOfNumber;
 
-  /** Rows of three shapes: an object with a number and two texts, one without the number, one with the number alone. */
+  /**
+   * Rows of three shapes: an object with a number and two texts, one without the number, one with the
+   * number alone.
+   */
   @BeforeEach
   void openPage() {
     final List<RowRecordFixture> records = new ArrayList<>();
@@ -57,7 +60,8 @@ final class RowLanesReadSetTest {
       final boolean texts = row % 3 != 2;
       final int last = root + (number
           ? 1
-          : 0) + (texts
+          : 0)
+          + (texts
               ? 2
               : 0);
       records.add(new RowRecordFixture(slot++, 24, new long[] {5_000, last + 1, -1, root + 1, last}, last - root,
@@ -76,8 +80,8 @@ final class RowLanesReadSetTest {
     }
     final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
     final KeyValueLeafPage slotted = RowPageFixture.page(0, 3, records);
-    page = RowPageReaderPropertyTest.open(RowPageRoundTrip.encode(RowPageFixture.CONFIG, slotted, shapes),
-        shapes.table());
+    page =
+        RowPageReaderPropertyTest.open(RowPageRoundTrip.encode(RowPageFixture.CONFIG, slotted, shapes), shapes.table());
     slotted.close();
     rows = page.rows();
     assertNotNull(rows);
@@ -91,9 +95,11 @@ final class RowLanesReadSetTest {
       final byte[] value) {
     return new RowRecordFixture(slot, kind, new long[] {root, slot == last
         ? -1
-        : slot + 1, slot == root + 1
+        : slot + 1,
+        slot == root + 1
             ? -1
-            : slot - 1, -1, -1}, 0, 0, name, name, -1, 3, value);
+            : slot - 1,
+        -1, -1}, 0, 0, name, name, -1, 3, value);
   }
 
   @AfterEach
@@ -140,6 +146,21 @@ final class RowLanesReadSetTest {
   }
 
   @Test
+  void theRowsOfAWholePageAreCountedFromItsShapes() {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    try (KeyValueLeafPage ofOneShape = RowPageReaderPropertyTest.open(
+        RowPageReaderConformanceTest.image(0, RowPageReaderConformanceTest.objects(170, 5), shapes), shapes.table())) {
+      final RowLanes lanes = RowLanes.ofField(1, -1);
+      assertEquals(1, lanes.open(ofOneShape.rows()));
+      assertEquals(170, lanes.rows(0));
+      memory = lanes.memory();
+      final BitSet read =
+          bytesOf(() -> 1_000_000L * lanes.open(ofOneShape.rows()) + 1_000L * lanes.rows(0) + lanes.liveCount(0));
+      assertTrue(!read.isEmpty() && lines(read) <= 2, "the number of rows depends on the bytes " + read);
+    }
+  }
+
+  @Test
   void aSumDependsOnTheShapesAndOnTheLanesOfItsNumberOnly() {
     final RowLanes lanes = RowLanes.ofField(NUMBER, -1);
     final long[] numbers = new long[1_024];
@@ -164,8 +185,10 @@ final class RowLanesReadSetTest {
     for (long largest = 7 * (rowsOfNumber * 3 / 2); largest != 0; largest >>>= 1) {
       width++;
     }
-    // The word of a row with texts holds the lengths and the place of its own text, and the code of the other: at most
-    // 40 bits more. Two lanes, each on one more line than its bits fill; the codes of the shapes have two bits a row.
+    // The word of a row with texts holds the lengths and the place of its own text, and the code of the
+    // other: at most
+    // 40 bits more. Two lanes, each on one more line than its bits fill; the codes of the shapes have
+    // two bits a row.
     final int bound = LINES_OF_SHAPES + 2 + 2 * (1 + 1) + (int) (rowsOfNumber * (width + 40) / 512) + 1;
     assertTrue(read.cardinality() > rowsOfNumber, "the sum depends on " + read.cardinality() + " bytes only");
     assertTrue(lines(read) <= bound, "a sum depends on " + lines(read) + " lines, and may read " + bound);

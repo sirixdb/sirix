@@ -16,8 +16,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * FMT-274, rule 1: the difference of two revisions finds the records that did not change by comparing the rows of two
- * pages, so it reads no more records than on a store in the slotted form, and makes the slotted form of no page.
+ * FMT-274, rule 1: the difference of two revisions finds the records that did not change by
+ * comparing the rows of two pages, so it reads no more records than on a store in the slotted form,
+ * and makes the slotted form of no page.
  */
 @Verifies("FMT-274")
 @Isolated
@@ -31,8 +32,18 @@ final class DiffReadOfRowPagesConformanceTest extends CoreDiffReadFixture {
     for (int i = 0; i < RECORDS; i++) {
       json.append(i == 0
           ? "{"
-          : ",{").append("\"id\":").append(i).append(",\"name\":\"name ").append(i % 7).append("\",\"at\":\"2024-03-0")
-          .append(1 + i % 9).append("\",\"price\":").append(i).append(".25,\"on\":").append(i % 2 == 0).append('}');
+          : ",{")
+          .append("\"id\":")
+          .append(i)
+          .append(",\"name\":\"name ")
+          .append(i % 7)
+          .append("\",\"at\":\"2024-03-0")
+          .append(1 + i % 9)
+          .append("\",\"price\":")
+          .append(i)
+          .append(".25,\"on\":")
+          .append(i % 2 == 0)
+          .append('}');
     }
     return json.append(']').toString();
   }

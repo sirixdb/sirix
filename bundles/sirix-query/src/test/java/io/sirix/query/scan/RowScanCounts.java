@@ -42,8 +42,8 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Counts what a query costs over a store of today's pages and over one of row pages (FMT-274, <em>Work</em>): the
- * tables of docs/ROW_FORM_BUILD.md.
+ * Counts what a query costs over a store of today's pages and over one of row pages (FMT-274,
+ * <em>Work</em>): the tables of docs/ROW_FORM_BUILD.md.
  *
  * <pre>
  *   RowScanCounts load SLOTTED|ROWS SH1|CLICKBENCH|JSONBENCH STORE SOURCE
@@ -51,12 +51,13 @@ import java.util.concurrent.TimeUnit;
  *   RowScanCounts allocation|callgrind WORKLOAD STORE QUERIES|all WARMUP [cold|warm]
  * </pre>
  *
- * {@code forms} says how many pages of the last revision of a store have which form, so that no table compares a
- * store with itself. {@code allocation} prints for each query, once with empty caches and once with what WARMUP runs left, the bytes
- * that the process allocates, the reads from the store and the pages that made their slotted form.
- * {@code callgrind} has to run under {@code valgrind --tool=callgrind --instr-atstart=no} and writes dumps
- * of runs like these. Start it with one processor ({@code -XX:ActiveProcessorCount=1}): the work must not depend on
- * how threads share it.
+ * {@code forms} says how many pages of the last revision of a store have which form, so that no
+ * table compares a store with itself. {@code allocation} prints for each query, once with empty
+ * caches and once with what WARMUP runs left, the bytes that the process allocates, the reads from
+ * the store and the pages that made their slotted form. {@code callgrind} has to run under
+ * {@code valgrind --tool=callgrind --instr-atstart=no} and writes dumps of runs like these. Start
+ * it with one processor ({@code -XX:ActiveProcessorCount=1}): the work must not depend on how
+ * threads share it.
  */
 public final class RowScanCounts {
 
@@ -78,8 +79,9 @@ public final class RowScanCounts {
   private static void load(final String[] arguments) throws Exception {
     final Path store = Path.of(arguments[3]);
     // Two of the loaders end the process.
-    Runtime.getRuntime().addShutdownHook(new Thread(() -> System.out.println(
-        "row pages " + RowPagesInStores.rowPages() + ", others " + RowPagesInStores.declined())));
+    Runtime.getRuntime()
+           .addShutdownHook(new Thread(() -> System.out.println(
+               "row pages " + RowPagesInStores.rowPages() + ", others " + RowPagesInStores.declined())));
     if (arguments[1].equals("ROWS")) {
       try (final RowPagesSwitch _ = RowPagesSwitch.on()) {
         load(arguments[2], store, arguments[4]);
@@ -102,14 +104,15 @@ public final class RowScanCounts {
   private static void forms(final String[] arguments) {
     int rows = 0;
     int slotted = 0;
-    try (final Database<JsonResourceSession> database =
-        Databases.openJsonDatabase(Path.of(arguments[1]).resolve(arguments[2]));
+    try (
+        final Database<JsonResourceSession> database =
+            Databases.openJsonDatabase(Path.of(arguments[1]).resolve(arguments[2]));
         final JsonResourceSession session = database.beginResourceSession(arguments[3]);
         final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx()) {
       final long pages = (cursor.getMaxNodeKey() >>> Constants.NDP_NODE_COUNT_EXPONENT) + 1;
       for (long key = 0; key < pages; key++) {
-        final var found = cursor.getStorageEngineReader().getRecordPage(
-            new IndexLogKey(IndexType.DOCUMENT, key, 0, cursor.getRevisionNumber()));
+        final var found = cursor.getStorageEngineReader()
+                                .getRecordPage(new IndexLogKey(IndexType.DOCUMENT, key, 0, cursor.getRevisionNumber()));
         if (found != null && found.page() instanceof KeyValueLeafPage page) {
           if (page.holdsRows()) {
             rows++;
@@ -126,20 +129,23 @@ public final class RowScanCounts {
     final Map<Integer, String> queries = new LinkedHashMap<>();
     switch (workload) {
       case "SH1", "SH1SMALL" -> BitemporalQueries.all().forEach(query -> queries.put(query.index(), query.text()));
-      case "CLICKBENCH" -> ClickBenchQueries.all()
-                                            .forEach(query -> queries.put(query.index(), ClickBenchQueries.wrap(
-                                                ClickBenchSchema.DATABASE, ClickBenchSchema.RESOURCE, query.jsoniq())));
-      case "JSONBENCH" -> JsonBenchQueries.all()
-                                          .forEach(query -> queries.put(query.index(), JsonBenchQueries.wrap(
-                                              JsonBenchSchema.DATABASE, JsonBenchSchema.RESOURCE, query.jsoniq())));
+      case "CLICKBENCH" ->
+        ClickBenchQueries.all()
+                         .forEach(query -> queries.put(query.index(), ClickBenchQueries.wrap(ClickBenchSchema.DATABASE,
+                             ClickBenchSchema.RESOURCE, query.jsoniq())));
+      case "JSONBENCH" ->
+        JsonBenchQueries.all()
+                        .forEach(query -> queries.put(query.index(),
+                            JsonBenchQueries.wrap(JsonBenchSchema.DATABASE, JsonBenchSchema.RESOURCE, query.jsoniq())));
       default -> throw new IllegalArgumentException("unknown workload " + workload);
     }
     return queries;
   }
 
   /**
-   * A dump named {@code run} for each of some runs. The compiler of the JVM works beside the first ones, so the smallest of
-   * them is what the query costs; what is between two runs has dumps of its own.
+   * A dump named {@code run} for each of some runs. The compiler of the JVM works beside the first
+   * ones, so the smallest of them is what the query costs; what is between two runs has dumps of its
+   * own.
    */
   private static void dump(final BasicJsonDBStore store, final SirixQueryContext context, final String query,
       final boolean cold) throws IOException, InterruptedException {
@@ -205,19 +211,21 @@ public final class RowScanCounts {
           if (callgrind) {
             dump(store, context, query.getValue(), cold);
           }
-          System.out.printf("count %s %d %s bytes %d reads %d expanded %d micros %d best %d answer %08x %d%n", arguments[1],
-              query.getKey(), cold
+          System.out.printf("count %s %d %s bytes %d reads %d expanded %d micros %d best %d answer %08x %d%n",
+              arguments[1], query.getKey(), cold
                   ? "cold"
                   : "warm",
-              bytesAfter - bytes, readsAfter - reads,
-              expandedAfter - expanded, nanos / 1_000, best / 1_000,
+              bytesAfter - bytes, readsAfter - reads, expandedAfter - expanded, nanos / 1_000, best / 1_000,
               answer.hashCode(), answer.length());
         }
       }
     }
   }
 
-  /** With a chain of its own, because the executor of a chain keeps the results of the queries it has answered. */
+  /**
+   * With a chain of its own, because the executor of a chain keeps the results of the queries it has
+   * answered.
+   */
   private static String answer(final BasicJsonDBStore store, final SirixQueryContext context, final String query)
       throws IOException {
     final StringWriter text = new StringWriter();

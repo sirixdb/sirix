@@ -19,13 +19,15 @@ import java.math.BigDecimal;
 import java.util.Arrays;
 
 /**
- * Evaluates a predicate over the rows of a page (FMT-274, rules 4 to 6), for one worker. A leaf becomes a bitmap with a
- * bit for each row of a group: a comparison of numbers and times is a range of codes, a text is compared once for each
- * entry of the dictionary, a field that the group does not have or that is of another type matches no row. AND, OR
- * and NOT work on the bitmaps, which is what the evaluator does for one record.
+ * Evaluates a predicate over the rows of a page (FMT-274, rules 4 to 6), for one worker. A leaf
+ * becomes a bitmap with a bit for each row of a group: a comparison of numbers and times is a range
+ * of codes, a text is compared once for each entry of the dictionary, a field that the group does
+ * not have or that is of another type matches no row. AND, OR and NOT work on the bitmaps, which is
+ * what the evaluator does for one record.
  *
  * <p>
- * A page answers with {@link #count} for the rows of its lanes and with {@link #scan} for the records that are left.
+ * A page answers with {@link #count} for the rows of its lanes and with {@link #scan} for the
+ * records that are left.
  */
 final class RowPredicate {
 
@@ -46,7 +48,8 @@ final class RowPredicate {
   private final RowLanes lanes;
   private final RowFieldScan scan;
   private final long[][] bitmaps;
-  // For each leaf the texts of a dictionary that satisfy it, and which dictionary that is, 0 for none on this page yet.
+  // For each leaf the texts of a dictionary that satisfy it, and which dictionary that is, 0 for none
+  // on this page yet.
   private final long[][] satisfying;
   private final long[] dictionaries;
   private long testedTexts;
@@ -54,19 +57,25 @@ final class RowPredicate {
   private final byte[] text = new byte[TimestampText.MAX_LENGTH];
   private final int[] scale = new int[1];
 
-  // For each leaf that compares with a number: the range of whole numbers, and of doubles in their total order.
+  // For each leaf that compares with a number: the range of whole numbers, and of doubles in their
+  // total order.
   private final long[] low;
   private final long[] high;
   private final long[] lowDouble;
   private final long[] highDouble;
-  // The same for decimals of each scale, and the bounds of a text for each class of times; made when they are needed.
+  // The same for decimals of each scale, and the bounds of a text for each class of times; made when
+  // they are needed.
   private final long[][] decimalBounds;
   private final long[] texts = new long[Constants.NDP_NODE_COUNT];
   private final long[][] timeBounds;
 
   private RowPredicate(final CompiledPredicate predicate, final long pathNodeKey) {
     this.predicate = predicate;
-    this.lanes = RowLanes.ofObject(predicate.fieldNameKeys, pathNodeKey);
+    // One field needs no object, which can be in another row: a field that changed later has a row of
+    // its own.
+    this.lanes = predicate.fieldNameKeys.length == 1
+        ? RowLanes.ofField(predicate.fieldNameKeys[0], pathNodeKey)
+        : RowLanes.ofObject(predicate.fieldNameKeys, pathNodeKey);
     this.scan = new RowFieldScan(lanes, predicate.fieldNameKeys[0]);
     final int nodes = predicate.ops.length;
     this.bitmaps = new long[nodes][WORDS];
@@ -107,12 +116,12 @@ final class RowPredicate {
       case CompiledPredicate.OP_DEC_CMP -> {
         final long literal = predicate.decLongLit[node];
         low[node] = switch (predicate.decLongArm[node]) {
-          case CompiledPredicate.DEC_ARM_GE, CompiledPredicate.DEC_ARM_EQ -> literal;
+          case CompiledPredicate.DEC_ARM_GE, CompiledPredicate.DEC_ARM_EQ, CompiledPredicate.DEC_ARM_NE -> literal;
           case CompiledPredicate.DEC_ARM_TRUE, CompiledPredicate.DEC_ARM_LE -> Long.MIN_VALUE;
           default -> 1;
         };
         high[node] = switch (predicate.decLongArm[node]) {
-          case CompiledPredicate.DEC_ARM_LE, CompiledPredicate.DEC_ARM_EQ -> literal;
+          case CompiledPredicate.DEC_ARM_LE, CompiledPredicate.DEC_ARM_EQ, CompiledPredicate.DEC_ARM_NE -> literal;
           case CompiledPredicate.DEC_ARM_TRUE, CompiledPredicate.DEC_ARM_GE -> Long.MAX_VALUE;
           default -> 0;
         };
@@ -144,7 +153,8 @@ final class RowPredicate {
   /** The numbers that an operator lets through, for {@code !=} those that it does not. */
   private void range(final int node, final Order order, final long[] lows, final long[] highs, final int at) {
     final int operator = predicate.cmpOp[node];
-    // Among the numbers that are not below the literal, and among those that are above, the first; if there is one.
+    // Among the numbers that are not below the literal, and among those that are above, the first; if
+    // there is one.
     final boolean anyFrom = order.compare(Long.MAX_VALUE) >= 0;
     final boolean anyAbove = order.compare(Long.MAX_VALUE) > 0;
     final long from = first(order, 0);
@@ -192,7 +202,10 @@ final class RowPredicate {
         : highest;
   }
 
-  /** The smallest number whose comparison gives at least {@code least}, or the largest number if none does. */
+  /**
+   * The smallest number whose comparison gives at least {@code least}, or the largest number if none
+   * does.
+   */
   private static long first(final Order order, final int least) {
     long from = Long.MIN_VALUE;
     long to = Long.MAX_VALUE;
@@ -243,7 +256,10 @@ final class RowPredicate {
     return matches;
   }
 
-  /** Have the matching rows read one by one, for a scan that needs more of them than the predicate does. */
+  /**
+   * Have the matching rows read one by one, for a scan that needs more of them than the predicate
+   * does.
+   */
   void leaveMatches() {
     for (int group = 0; group < scan.groups(); group++) {
       if (lanes.liveCount(group) != 0) {
@@ -272,7 +288,9 @@ final class RowPredicate {
     final long[] target = bitmaps[node];
     switch (predicate.ops[node]) {
       case CompiledPredicate.OP_ALWAYS_T -> lanes.fill(group, target);
-      case CompiledPredicate.OP_ALWAYS_F -> clear(group, target);
+      case CompiledPredicate.OP_ALWAYS_F -> {
+        // No other node writes to its bitmap, so that it never has a bit.
+      }
       case CompiledPredicate.OP_NOT -> {
         final int child = predicate.children[predicate.childStart[node]];
         evaluate(group, child);
@@ -311,7 +329,8 @@ final class RowPredicate {
       case CompiledPredicate.OP_NUM_CMP, CompiledPredicate.OP_FP_CMP, CompiledPredicate.OP_DEC_CMP ->
         compareNumbers(group, node, target);
       case CompiledPredicate.OP_STR_EQ, CompiledPredicate.OP_STR_NE, CompiledPredicate.OP_STR_CMP,
-          CompiledPredicate.OP_STR_CONTAINS -> compareTexts(group, node, target);
+          CompiledPredicate.OP_STR_CONTAINS ->
+        compareTexts(group, node, target);
       default -> throw new IllegalStateException("bad opcode " + predicate.ops[node]);
     }
   }
@@ -330,8 +349,9 @@ final class RowPredicate {
     switch (lanes.lane(group, predicate.fieldIdx[node])) {
       case ValueClass.INTEGER, ValueClass.LONG -> {
         lanes.selectRange(group, low[node], high[node], target);
-        // For a decimal literal the range of whole numbers is made for the operator itself.
-        if (isInverse(node) && predicate.ops[node] != CompiledPredicate.OP_DEC_CMP) {
+        // For a decimal literal that is no whole number the range is that of the operator itself.
+        if (isInverse(node) && (predicate.ops[node] != CompiledPredicate.OP_DEC_CMP
+            || predicate.decLongArm[node] == CompiledPredicate.DEC_ARM_NE)) {
           lanes.invert(group, target);
         }
       }
@@ -390,7 +410,10 @@ final class RowPredicate {
         : isDecimalIn(node, unscaled, scale[0]);
   }
 
-  /** The literal is brought to the scale of the decimals once, so that decimals are compared as whole numbers. */
+  /**
+   * The literal is brought to the scale of the decimals once, so that decimals are compared as whole
+   * numbers.
+   */
   private boolean isDecimalIn(final int node, final long unscaled, final int digits) {
     long[] bounds = decimalBounds[node];
     if (bounds == null) {
@@ -405,8 +428,7 @@ final class RowPredicate {
       bounds[at + 1] = other[0];
       bounds[at + 2] = 1;
     }
-    return (unscaled >= bounds[at] && unscaled <= bounds[at + 1])
-        != isInverse(node);
+    return (unscaled >= bounds[at] && unscaled <= bounds[at + 1]) != isInverse(node);
   }
 
   private int compareDecimal(final int node, final BigDecimal number) {
@@ -459,8 +481,8 @@ final class RowPredicate {
   /**
    * Go to the texts of the dictionary of the lane that satisfy a leaf.
    *
-   * @return whether they have to be found; not when a group in front has the same dictionary, as the groups of a page
-   *         mostly do
+   * @return whether they have to be found; not when a group in front has the same dictionary, as the
+   *         groups of a page mostly do
    */
   private boolean isNewDictionary(final int node, final int different) {
     final long found = lanes.dictionary();
@@ -525,7 +547,8 @@ final class RowPredicate {
     return length - literal.length;
   }
 
-  private static boolean contains(final MemorySegment memory, final int offset, final int length, final byte[] literal) {
+  private static boolean contains(final MemorySegment memory, final int offset, final int length,
+      final byte[] literal) {
     if (literal.length == 0) {
       return true;
     }

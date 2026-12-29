@@ -33,9 +33,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * FMT-274, rules 3 to 5, 7 and 8: a scan answers the same from rows as from the slotted form for values of every class,
- * for fields that have several, that some objects do not have, and on pages of which later revisions changed and removed
- * records. The store without row pages says what is right.
+ * FMT-274, rules 3 to 5, 7 and 8: a scan answers the same from rows as from the slotted form for
+ * values of every class, for fields that have several, that some objects do not have, and on pages
+ * of which later revisions changed and removed records. The store without row pages says what is
+ * right.
  */
 @Verifies("FMT-274")
 @Isolated
@@ -50,8 +51,8 @@ final class RowScanValuesConformanceTest {
   private static final String[] WHOLE = {"0", "1", "2", "3", "-1", "-7", "40", "1000"};
   private static final String[] LARGE = {"5", "2147483647", "2147483648", "-2147483648", "-2147483649",
       "9007199254740993", "9223372036854775807", "-9223372036854775808"};
-  private static final String[] DECIMALS = {"1.5", "1.50", "-0.01", "0.0", "2.0", "2.25", "99999999999999999999.5",
-      "40.125", "-7.75"};
+  private static final String[] DECIMALS =
+      {"1.5", "1.50", "-0.01", "0.0", "2.0", "2.25", "99999999999999999999.5", "40.125", "-7.75"};
   private static final String[] DOUBLES = {"1.5e0", "-0.0e0", "0.0e0", "2.0e0", "1.0e300", "-1.0e-300", "4.0e1"};
   private static final String[] TIMES = {"\"2024-02-28\"", "\"2024-02-29\"", "\"2024-03-01T10:15:30\"",
       "\"2024-03-01 10:15:30\"", "\"2024-03-01T10:15:30Z\"", "\"2024-03-01T10:15:30.125Z\"", "\"1969-12-31\"",
@@ -61,12 +62,12 @@ final class RowScanValuesConformanceTest {
   private static final String[] OTHERS = {"true", "false", "null", "{\"n\":1}", "[1,\"a\"]", "{}", "[]"};
 
   /** The fields, and from which values each of them takes its own. */
-  private static final List<String> FIELDS = List.of("whole", "large", "decimal", "double", "time", "text", "own", "flag",
-      "number", "any");
+  private static final List<String> FIELDS =
+      List.of("whole", "large", "decimal", "double", "time", "text", "own", "flag", "number", "any");
 
-  private static final List<String> LITERALS = List.of("2", "-1", "2147483648", "9223372036854775807", "2.0", "2.25",
-      "-0.01", "1.5e0", "0.0e0", "1.0e300", "\"2024-02-29\"", "\"2024-03-01T10:15:30Z\"", "\"2024-03-01\"", "\"ab\"",
-      "\"\"", "\"\uFFFD\"", "\"nobody\"");
+  private static final List<String> LITERALS =
+      List.of("2", "-1", "2147483648", "9223372036854775807", "2.0", "2.25", "-0.01", "1.5e0", "0.0e0", "1.0e300",
+          "\"2024-02-29\"", "\"2024-03-01T10:15:30Z\"", "\"2024-03-01\"", "\"ab\"", "\"\"", "\"\uFFFD\"", "\"nobody\"");
 
   @TempDir
   Path directory;
@@ -120,7 +121,10 @@ final class RowScanValuesConformanceTest {
     return values[random.nextInt(count)];
   }
 
-  /** Runs of records with one shape, and others with a shape of their own, so that lanes are long and short. */
+  /**
+   * Runs of records with one shape, and others with a shape of their own, so that lanes are long and
+   * short.
+   */
   private static String document(final Random random) {
     final StringBuilder json = new StringBuilder(RECORDS * 200).append('[');
     int missing = 0;
@@ -154,10 +158,12 @@ final class RowScanValuesConformanceTest {
         final String field = FIELDS.get(random.nextInt(FIELDS.size()));
         changes.add(switch (random.nextInt(3)) {
           case 0 -> "let $d := " + DOCUMENT + " return delete json $d[" + record + "]";
-          case 1 -> "let $d := " + DOCUMENT + " return if (exists($d[" + record + "].id)) then replace json value of $d["
-              + record + "].id with " + random.nextInt(2_000) + " else ()";
+          case 1 -> "let $d := " + DOCUMENT + " return if (exists($d[" + record
+              + "].id)) then replace json value of $d[" + record + "].id with " + random.nextInt(2_000) + " else ()";
           default -> "let $d := " + DOCUMENT + " return append json {\"id\":" + (5_000 + i) + ",\"" + field + "\":"
-              + value(field, i, random).replace("null", "jn:null()").replace("true", "true()").replace("false", "false()")
+              + value(field, i, random).replace("null", "jn:null()")
+                                       .replace("true", "true()")
+                                       .replace("false", "false()")
               + "} into $d";
         });
       }
@@ -194,12 +200,14 @@ final class RowScanValuesConformanceTest {
       }
       queries.add("count(for $u in " + RECORD + " return $u." + field + ')');
       queries.add("count(for $v in distinct-values(for $u in " + RECORD + " return $u." + field + ") return $v)");
-      queries.add("for $u in " + RECORD + " let $k := $u." + field + " group by $k order by count($u), $k return {\"k\":$k,\"c\":count($u)}");
+      queries.add("for $u in " + RECORD + " let $k := $u." + field
+          + " group by $k order by count($u), $k return {\"k\":$k,\"c\":count($u)}");
       queries.add("for $u in " + RECORD + " where $u.id lt 500 let $k := $u." + field
           + " group by $k order by count($u), $k return {\"k\":$k,\"c\":count($u)}");
       queries.add("for $u in " + RECORD + " where $u." + field + " ge 1 let $k := $u." + field
           + " group by $k order by count($u), $k return {\"k\":$k,\"c\":count($u)}");
-      queries.add("for $u in " + RECORD + " let $k := $u." + field + ", $w := $u.whole group by $k, $w order by count($u), $k, $w "
+      queries.add("for $u in " + RECORD + " let $k := $u." + field
+          + ", $w := $u.whole group by $k, $w order by count($u), $k, $w "
           + "return {\"k\":$k,\"w\":$w,\"c\":count($u)}");
       queries.add("for $u in " + RECORD + " order by $u." + field + ", $u.id return $u.id");
     }
@@ -213,8 +221,8 @@ final class RowScanValuesConformanceTest {
   private static void write(final Path location, final VersioningType versioning, final List<List<String>> history) {
     for (final List<String> revision : history) {
       try (var store = BasicJsonDBStore.newBuilder().location(location).versioningType(versioning).build();
-          var context = SirixQueryContext.createWithJsonStoreAndCommitStrategy(store,
-              SirixQueryContext.CommitStrategy.AUTO);
+          var context =
+              SirixQueryContext.createWithJsonStoreAndCommitStrategy(store, SirixQueryContext.CommitStrategy.AUTO);
           var chain = SirixCompileChain.createWithJsonStore(store)) {
         revision.forEach(query -> new Query(chain, query).evaluate(context));
       }
@@ -256,7 +264,10 @@ final class RowScanValuesConformanceTest {
     assertEquals(expanded, RowPagesInStores.expandedPages(), "a query of " + form + " made the slots of a row page");
   }
 
-  /** A store with rows wherever a page can have them, and one that takes either form for each page at random. */
+  /**
+   * A store with rows wherever a page can have them, and one that takes either form for each page at
+   * random.
+   */
   @ParameterizedTest
   @EnumSource(VersioningType.class)
   void valuesOfEveryClassGiveTheSameAnswersFromRows(final VersioningType versioning) {

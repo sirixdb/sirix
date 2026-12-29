@@ -275,6 +275,13 @@ final class RowPageFixture {
     };
   }
 
+  /** A number of any type as a record stores it. */
+  static byte[] stored(final Number number) {
+    final BytesOut<?> out = Bytes.elasticOffHeapByteBuffer();
+    NodeKind.serializeNumber(number, out);
+    return out.toByteArray();
+  }
+
   private static byte[] number(final Random random, final int kind) {
     final int choice = random.nextInt(12);
     if (choice == 0 && kind == 49) {
@@ -287,16 +294,14 @@ final class RowPageFixture {
       return raw;
     }
     if (choice == 2) {
-      final BytesOut<?> out = Bytes.elasticOffHeapByteBuffer();
       final BigInteger digits = new BigInteger(random.nextInt(12) == 0
           ? 1_200
           : 1 + random.nextInt(90), random).subtract(BigInteger.valueOf(random.nextInt(9)));
-      NodeKind.serializeNumber(switch (random.nextInt(3)) {
+      return stored(switch (random.nextInt(3)) {
         case 0 -> random.nextFloat();
         case 1 -> digits;
         default -> new BigDecimal(digits, random.nextInt(3) * 70 - 20);
-      }, out);
-      return out.toByteArray();
+      });
     }
     if (choice < 6) {
       return RowRecordFixture.number(3, switch (random.nextInt(4)) {
