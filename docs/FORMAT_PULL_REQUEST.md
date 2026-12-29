@@ -96,7 +96,7 @@ removable. [What each repairs](FORMAT_FREEZE_AUDIT.md).
 | The specification decides behaviour | aligns | Each part has its requirements in `spec/FMT-disk-format.md`, listed above |
 | One format, one route | aligns | No reader of the older form, no version branch. `FormatVersionBaselineTest` refuses other versions |
 | A library first | aligns | No new process or file. The REST, CLI and MCP modules change only where they name a setting |
-| Scope | aligns | Nothing outside the storage engine and its queries |
+| Scope | aligns | Nothing outside the storage engine and its queries. Two faults of main are repaired that belong to no part: a projection in memory answered after a truncate, and `getValueNode()` of an XML cursor always threw ([list](FORMAT_INTEGRATION.md#errors-the-joined-tests-found)) |
 
 Contract class: **new-default**.
 
