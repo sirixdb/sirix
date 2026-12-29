@@ -1550,8 +1550,8 @@ MUST NOT cancel its runs because a newer one exists.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [gradle.yml](../.github/workflows/gradle.yml) (`TestPlatformsCore`, `TestPlatformsQuery`, `TestPlatformsMacOS`); [build.gradle](../bundles/sirix-core/build.gradle) (`coreTestLane`)
-- **Verified by:** [test_ci_scope.py](../.github/scripts/tests/test_ci_scope.py) `PlatformTest`; the `--dry-run` task lists recorded in [CI_CORE_HEADROOM.md](../docs/CI_CORE_HEADROOM.md)
+- **Code:** [gradle.yml](../.github/workflows/gradle.yml) (`TestCore`, `TestPlatformsCore`, `TestPlatformsQuery`, `TestPlatformsMacOS`); [build.gradle](../bundles/sirix-core/build.gradle) (`coreTestLane`)
+- **Verified by:** [test_ci_scope.py](../.github/scripts/tests/test_ci_scope.py) `PlatformTest`; `:sirix-core:verifyCoreTestLanes` and the task lists recorded in [CI_CORE_HEADROOM.md](../docs/CI_CORE_HEADROOM.md)
 - **Evidence class:** code+test (local execution; the CI jobs arrive with the same change)
 - **Gap/note:** In 300 measured runs every failure macOS found was in a test of its `core-non-index` job, where the storage, file and crash tests are; `core-index` and `query` found none, waited 47 and 55 minutes at the median, and found no runner at all in about half of the last 100 runs. Linux ARM found no failure of its own either, but a download failure hid its results in 28 of the last 100 runs, so it keeps its jobs.
 
@@ -1559,6 +1559,17 @@ Linux x86 runs every test of every module. Windows and Linux ARM run every modul
 suites tagged heavy, on every pull request the rule of CONV-501 lets them start for. macOS runs, on a
 pull request, the `sirix-core` tests outside `io.sirix.index` and the isolated test tasks; its index
 and query tests run for every push to `main`, for release branches and nightly.
+
+Before running the tests, the build MUST check the compiled `sirix-core` test classes against both
+partitions. A missing class, a class selected twice or an empty lane MUST fail the check. The
+partition applies before the exclusions common to all lanes, including classes run in isolated tasks.
+
+On Linux x86 the four lanes are `hot-property`, `remaining-index`, `storage` and `non-index`. The
+first two divide the index tree. Outside it, `storage` includes the package trees on one list and
+`non-index` takes everything else. Each job keeps its 35-minute limit. When coverage is requested,
+all four MUST supply test results and execution data. The other platforms keep the two complementary
+filters `index` and `non-index`, with the heavy tests excluded. The macOS pull request exception above
+still applies.
 
 The isolated test tasks of `sirix-core`, which the partition by `coreTestLane` does not cover, MUST
 run in exactly one `sirix-core` job of each platform, the `non-index` one, and MUST run when no

@@ -46,7 +46,8 @@
   [CONV-504](CONV-conventions.md#conv-504--what-each-platform-runs): one rule decides which CI jobs a
   pull request runs, a job that was left out is told apart from one that passed or was not judged, a
   new push ends the older runs of its pull request and of nothing else, and each platform's tests are
-  named.
+  named. Linux x86 divides the core tests over four lanes. The build checks that each compiled
+  class belongs to exactly one lane in each platform partition.
 - Add [CONV-207](CONV-conventions.md#conv-207--a-mutation-analysis-divided-over-jobs): a mutation
   analysis of more than 400 changed lines is divided over jobs and judged once.
   [CONV-204](CONV-conventions.md#conv-204--lane-test-associations) and

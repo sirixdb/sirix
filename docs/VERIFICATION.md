@@ -318,6 +318,12 @@ with:
 python3 -B -m unittest discover -s tests/release -p 'test_*.py'
 ```
 
+Linux x86 collects `coverage-core-<lane>` for `hot-property`, `remaining-index`, `storage`
+and `non-index`. Only `non-index` runs the isolated prerequisites. With `-PexcludeHeavyTests=true`,
+the other platforms keep `index` and `non-index`, including storage in the latter. Pull requests
+run only the latter on macOS. Run `./gradlew :sirix-core:verifyCoreTestLanes` to check compiled
+classes against both [partitions](CI_CORE_HEADROOM.md#linux-storage-lane-2026-12-29).
+
 The core XML report merges all core lanes' raw execution data, including the isolated test forks,
 using `:sirix-core:jacocoMergedReport`. Merging probes before generating XML preserves the union of
 branch coverage when multiple lanes visit the same method. Missing lane/fork data or module reports fails

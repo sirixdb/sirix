@@ -762,7 +762,7 @@ class ArtifactRetryTest(unittest.TestCase):
 class RetryEvidenceTest(unittest.TestCase):
     RUN = 42
     CORE = ('Test sirix-core (hot-property)', 'Test sirix-core (remaining-index)',
-            'Test sirix-core (non-index)')
+            'Test sirix-core (storage)', 'Test sirix-core (non-index)')
 
     def record(self, name, attempt, conclusion='success', status='completed'):
         return {'name': name, 'run_id': self.RUN, 'run_attempt': attempt,
@@ -784,11 +784,11 @@ class RetryEvidenceTest(unittest.TestCase):
 
     def test_partial_retry_retains_successful_siblings_across_pages(self):
         pages = [{'jobs': [self.record(self.CORE[0], 2)]}, {'jobs': [
-            self.record(self.CORE[0], 1, 'failure'), self.record(self.CORE[1], 1), self.record(self.CORE[2], 1)]}]
+            self.record(self.CORE[0], 1, 'failure'), *(self.record(name, 1) for name in self.CORE[1:])]}]
         code, result = self.verdict(pages)
         self.assertEqual(code, 0)
         self.assertTrue(result['passed'])
-        self.assertEqual([result['checks'][name]['state'] for name in self.CORE], ['passed'] * 3)
+        self.assertEqual([result['checks'][name]['state'] for name in self.CORE], ['passed'] * len(self.CORE))
 
     def test_newer_bad_or_incomplete_evidence_never_falls_back_to_success(self):
         for conclusion, status, expected in (('failure', 'completed', 'failed'),
@@ -801,12 +801,15 @@ class RetryEvidenceTest(unittest.TestCase):
                 code, result = self.verdict([{'jobs': jobs}])
                 self.assertEqual(code, 1)
                 self.assertEqual([result['checks'][name]['state'] for name in self.CORE],
-                                 [expected, 'passed', 'passed'])
+                                 [expected] + ['passed'] * (len(self.CORE) - 1))
 
     def test_missing_check_cannot_make_a_clean_result(self):
-        code, result = self.verdict([{'jobs': [self.record(name, 2) for name in self.CORE[:2]]}])
-        self.assertEqual(code, 1)
-        self.assertEqual(result['checks'][self.CORE[2]]['state'], 'not judged')
+        for missing in self.CORE:
+            with self.subTest(missing=missing):
+                jobs = [self.record(name, 2) for name in self.CORE if name != missing]
+                code, result = self.verdict([{'jobs': jobs}])
+                self.assertEqual(code, 1)
+                self.assertEqual(result['checks'][missing]['state'], 'not judged')
 
     def test_unexpanded_matrix_records_do_not_abort_the_verdict(self):
         # CONV-502: these are skipped job placeholders, not individual check evidence.
@@ -817,12 +820,12 @@ class RetryEvidenceTest(unittest.TestCase):
             'PIT analysis of a divided change (${{ matrix.lane }} ${{ matrix.part }})')]
         for missing in (False, True):
             with self.subTest(missing=missing):
-                core = self.CORE[:2] if missing else self.CORE
+                core = self.CORE[:-1] if missing else self.CORE
                 pages = [{'jobs': [self.record(name, 1) for name in core] + placeholders},
                          {'jobs': placeholders}]
                 code, result = self.verdict(pages)
                 self.assertEqual(code, int(missing))
-                self.assertEqual(result['checks'][self.CORE[2]]['state'],
+                self.assertEqual(result['checks'][self.CORE[-1]]['state'],
                                  'not judged' if missing else 'passed')
 
     def test_ambiguous_duplicate_foreign_and_future_records_are_rejected(self):
@@ -865,11 +868,11 @@ class IndividualOutcomeTest(unittest.TestCase):
         aggregate['TestCore'] = 'failure'
         names = ci_scope.JOBS['TestCore'].checks
         checks, _ = ci_scope.judge(plan, aggregate)
-        self.assertEqual([checks[name]['state'] for name in names], ['not judged'] * 3)
+        self.assertEqual([checks[name]['state'] for name in names], ['not judged'] * len(names))
         checks, _ = ci_scope.judge(plan, aggregate, individual={names[0]: 'failure', names[1]: 'success'})
-        self.assertEqual([checks[name]['state'] for name in names], ['failed', 'passed', 'not judged'])
+        self.assertEqual([checks[name]['state'] for name in names], ['failed', 'passed', 'not judged', 'not judged'])
         checks, _ = ci_scope.judge(plan, aggregate, individual={names[0]: 'cancelled', names[1]: 'success'})
-        self.assertEqual([checks[name]['state'] for name in names], ['not judged', 'passed', 'not judged'])
+        self.assertEqual([checks[name]['state'] for name in names], ['not judged', 'passed', 'not judged', 'not judged'])
 
     def test_dynamic_parts_keep_their_own_advisory_outcomes(self):
         plan = {name: {'run': True, 'reason': 'fixture'} for name in ci_scope.JOBS}
@@ -916,6 +919,33 @@ class SupersededRunTest(unittest.TestCase):
 # @Verifies("CONV-504")
 class PlatformTest(unittest.TestCase):
     """CONV-504."""
+
+    def test_core_lanes_are_checked_run_and_merged(self):
+        jobs = load(WORKFLOWS / 'gradle.yml')['jobs']
+        core = jobs['TestCore']
+        lanes = ['hot-property', 'remaining-index', 'storage', 'non-index']
+        self.assertCountEqual(core['strategy']['matrix']['lane'], lanes)
+        self.assertEqual(core['timeout-minutes'], '35')
+        invocation = next(step['run'] for step in core['steps'] if ':sirix-core:test' in step.get('run', ''))
+        self.assertIn('-PcoreTestLane=${{ matrix.lane }}', invocation)
+        self.assertNotIn('-PexcludeHeavyTests', invocation)
+        self.assertTrue(any(':sirix-core:verifyCoreTestLanes' in step.get('run', '').split()
+                            for step in jobs['Build']['steps']))
+        merge = next(step['run'] for step in jobs['Sonar']['steps']
+                     if ':sirix-core:jacocoMergedReport' in step.get('run', ''))
+        self.assertCountEqual(re.search(r'for lane in ([^;]+);', merge)[1].split(), lanes)
+
+    def test_cross_platform_core_jobs_use_the_complete_two_lane_partition(self):
+        jobs = load(WORKFLOWS / 'gradle.yml')['jobs']
+        for name in ('TestPlatformsCore', 'TestPlatformsMacOS'):
+            job = jobs[name]
+            for row in combinations(job):
+                lane = row['lane']
+                if lane['name'].startswith('core-'):
+                    tasks = lane['tasks'].split()
+                    self.assertIn('-PcoreTestLane=' + lane['name'].removeprefix('core-'), tasks)
+                    self.assertTrue(any('${{ matrix.lane.tasks }} -PexcludeHeavyTests=true'
+                                        in step.get('run', '') for step in job['steps']))
 
     def test_the_lanes_of_each_platform_on_a_pull_request_and_on_main(self):
         def lanes(event):

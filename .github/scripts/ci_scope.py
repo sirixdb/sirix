@@ -47,7 +47,7 @@ QUERY_MODULES = ('sirix-query', 'sirix-kotlin-api', 'sirix-kotlin-cli')
 JOBS = {
     'Build': Job(('Compile and package',)),
     'TestCore': Job(tuple(f'Test sirix-core ({lane})'
-                          for lane in ('hot-property', 'remaining-index', 'non-index')),
+                          for lane in ('hot-property', 'remaining-index', 'storage', 'non-index')),
                     modules=('sirix-core',)),
     'TestQuery': Job(('Test query, Kotlin, and PIT tooling',),
                      modules=QUERY_MODULES + ('sirix-mcp', 'sirix-rest-api', 'sirix-benchmarks',
