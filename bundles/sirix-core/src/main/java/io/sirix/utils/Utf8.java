@@ -171,9 +171,10 @@ public final class Utf8 {
     return Math.multiplyExact(chars, MAX_BYTES_PER_CHAR);
   }
 
-  private static boolean hasQuestionMark(final byte[] encoded) {
+  /** Whether one of the bytes is a question mark. */
+  static boolean hasQuestionMark(final byte[] encoded) {
     final int length = encoded.length;
-    if (length < Long.BYTES) {
+    if (length / Long.BYTES == 0) {
       for (int at = 0; at < length; at++) {
         if (encoded[at] == '?') {
           return true;
@@ -182,15 +183,15 @@ public final class Utf8 {
       return false;
     }
     // HFT: one plain word a round, which the compiler turns into vectors: 2,400 bytes take some 550
-    // instructions. Four
-    // words a round by hand take 2,400, and the vector API allocates until the top tier has reached
-    // every caller.
+    // instructions. Four words a round by hand take 2,400, and the vector API allocates until the top
+    // tier has reached every caller.
     long found = 0;
-    final int lastWord = length - Long.BYTES;
-    for (int at = 0; at < lastWord; at += Long.BYTES) {
+    // The words up to the last one, which ends with the bytes and may overlap the one before.
+    final int end = length - 1 & -Long.BYTES;
+    for (int at = 0; at < end; at += Long.BYTES) {
       found |= zeroBytes((long) WORDS.get(encoded, at) ^ QUESTION_MARKS);
     }
-    found |= zeroBytes((long) WORDS.get(encoded, lastWord) ^ QUESTION_MARKS);
+    found |= zeroBytes((long) WORDS.get(encoded, length - Long.BYTES) ^ QUESTION_MARKS);
     return (found & HIGH_BITS) != 0;
   }
 
@@ -205,8 +206,9 @@ public final class Utf8 {
   private static int questionMarks(final byte[] encoded) {
     final int length = encoded.length;
     int count = 0;
+    final int end = length & -Long.BYTES;
     int at = 0;
-    for (; at <= length - Long.BYTES; at += Long.BYTES) {
+    for (; at < end; at += Long.BYTES) {
       final long word = (long) WORDS.get(encoded, at) ^ QUESTION_MARKS;
       // The high bit of a byte is set exactly where the byte is zero, with no carry between bytes.
       count += Long.bitCount(~((word & LOW_BITS) + LOW_BITS | word | LOW_BITS));
@@ -227,9 +229,10 @@ public final class Utf8 {
     return count;
   }
 
+  /** The refusal of a text that holds half a surrogate pair. */
   private static UnstorableTextException halfPair(final char[] chars, final int from, final int length) {
     int index = 0;
-    while (index < length) {
+    while (true) {
       final int codePoint = Character.codePointAt(chars, from + index, from + length);
       if (codePoint >= Character.MIN_SURROGATE && codePoint <= Character.MAX_SURROGATE) {
         return new UnstorableTextException(
@@ -238,6 +241,5 @@ public final class Utf8 {
       }
       index += Character.charCount(codePoint);
     }
-    throw new AssertionError("No half surrogate pair in " + length + " chars");
   }
 }

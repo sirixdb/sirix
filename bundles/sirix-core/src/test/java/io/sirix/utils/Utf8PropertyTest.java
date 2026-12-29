@@ -12,8 +12,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.sirix.exception.SirixUsageException;
 import io.sirix.spec.Verifies;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.Locale;
 import net.jqwik.api.Arbitraries;
 import net.jqwik.api.Arbitrary;
@@ -90,6 +92,50 @@ final class Utf8PropertyTest {
     for (final char half : new char[] {'\uD800', '\uDBFF', '\uDC00', '\uDFFF'}) {
       final String other = text.replace(half, '?');
       assertEquals(other.equals(text), Arrays.equals(form, Utf8.encodeAny(other)));
+    }
+  }
+
+  /** The form of a half is the three bytes of its number: 2,048 forms, and none of them is UTF-8. */
+  @Example
+  @Verifies("TXN-921")
+  void everyHalfHasTheFormOfItsNumber() {
+    for (int half = Character.MIN_SURROGATE; half <= Character.MAX_SURROGATE; half++) {
+      final byte[] form = Utf8.encodeAny("a" + (char) half + "\u00E9?");
+      assertEquals("61" + Integer.toHexString(0xE08080 | (half & 0xF000) << 4 | (half & 0xFC0) << 2 | half & 0x3F)
+          + "c3a93f", HexFormat.of().formatHex(form));
+      assertThrows(CharacterCodingException.class, () -> Utf8.decode(form));
+    }
+  }
+
+  @Example
+  @Verifies("TXN-921")
+  void everyCharIsEncodedAsTheJdkDoesAndReadsBack() throws CharacterCodingException {
+    final byte[] target = new byte[Utf8.maxLength(1)];
+    for (int c = 0; c <= Character.MAX_VALUE; c++) {
+      if (!Character.isSurrogate((char) c)) {
+        final String text = String.valueOf((char) c);
+        final byte[] expected = text.getBytes(StandardCharsets.UTF_8);
+        assertArrayEquals(expected, Arrays.copyOf(target, Utf8.encode(new char[] {(char) c}, 0, 1, target, 0)));
+        assertEquals(text, Utf8.decode(expected));
+      }
+    }
+  }
+
+  /** The search answers for each length and each place, and takes no neighbour of the mark for it. */
+  @Example
+  @Verifies("TXN-921")
+  void aQuestionMarkIsFoundWhereOneIsAndNowhereElse() {
+    for (int length = 0; length <= 40; length++) {
+      for (final byte filler : new byte[] {'a', '>', '@', 0, (byte) 0x7F, (byte) 0xBF, (byte) 0xC0, (byte) 0xFF}) {
+        final byte[] bytes = new byte[length];
+        Arrays.fill(bytes, filler);
+        assertFalse(Utf8.hasQuestionMark(bytes));
+        for (int at = 0; at < length; at++) {
+          bytes[at] = '?';
+          assertTrue(Utf8.hasQuestionMark(bytes));
+          bytes[at] = filler;
+        }
+      }
     }
   }
 

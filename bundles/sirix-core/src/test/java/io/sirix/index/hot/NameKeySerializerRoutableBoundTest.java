@@ -4,7 +4,10 @@
 package io.sirix.index.hot;
 
 import io.brackit.query.atomic.QNm;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
@@ -86,6 +89,48 @@ final class NameKeySerializerRoutableBoundTest {
     final QNm higher = new QNm("b".repeat(BOUND / 2) + "😀".repeat(BOUND));
     assertTrue(Arrays.compareUnsigned(serialize(lower), serialize(higher)) < 0,
         "key order must follow name order across the bound");
+  }
+
+  /** A name past the bound keeps the longest run of whole characters, whatever stands at the cut. */
+  @ParameterizedTest
+  @ValueSource(strings = {"\0", "a", "\u0080", "\u07FF", "\u0800", "\uFFFF", "\uD800\uDC00", "\uDBFF\uDFFF",
+      "\0\u0080", "\u0800\0", "\0\uD83D\uDE00\0a"})
+  @Verifies("FMT-305")
+  void theCutKeepsAsManyWholeCharactersAsFit(final String unit) {
+    for (int head = 0; head < 8; head++) {
+      final String local = "a".repeat(head) + unit.repeat(BOUND + 1);
+      int kept = 0;
+      int bytes = 0;
+      while (true) {
+        final int codePoint = local.codePointAt(kept);
+        // U+0000 has one byte in a key as in UTF-8.
+        bytes += Character.toString(codePoint).getBytes(StandardCharsets.UTF_8).length;
+        if (bytes > BOUND - 1) {
+          break;
+        }
+        kept += Character.charCount(codePoint);
+      }
+      final byte[] stored = serialize(new QNm(local));
+      assertTrue(NameKeySerializer.isTruncated(stored, 0, stored.length));
+      assertEquals(local.substring(0, kept), SERIALIZER.deserialize(stored, 0, stored.length).getLocalName());
+
+      final byte[] behindUri = serialize(new QNm("u".repeat(BOUND), "p", local));
+      assertEquals(local.substring(0, Character.charCount(local.codePointAt(0))),
+          SERIALIZER.deserialize(behindUri, 0, behindUri.length).getLocalName(),
+          "the first character stays whole behind a namespace that fills the bound");
+    }
+  }
+
+  /** The names whose chars are their own key bytes are written without an array of their bytes. */
+  @Test
+  @Verifies("FMT-305")
+  void onlyNamesOfAsciiCharsWithoutNulAreTheirOwnKeyBytes() {
+    for (final String plain : new String[] {"a", "\u0001", "\u007F", "field name", "?"}) {
+      assertTrue(NameKeySerializer.isPlain(plain), plain);
+    }
+    for (final String other : new String[] {"", "\0", "a\0", "\0a", "\u0080", "a\u00E9", "\u65E5a", "\uD800"}) {
+      assertFalse(NameKeySerializer.isPlain(other), other);
+    }
   }
 
   @Test

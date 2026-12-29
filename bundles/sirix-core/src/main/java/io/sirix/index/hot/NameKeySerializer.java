@@ -190,16 +190,12 @@ public final class NameKeySerializer implements HOTKeySerializer<QNm> {
     return prefix;
   }
 
+  /** The bytes of a character by its first one: ASCII, {@link #NUL} and {@link #EMPTY_NAME} are one. */
   private static int utf8Width(final int leadingByte) {
-    if (leadingByte < 0x80 || leadingByte >= (NUL & 0xFF)) {
-      return 1;
-    }
-    if (leadingByte < 0xE0) {
-      return 2;
-    }
-    return leadingByte < 0xF0
-        ? 3
-        : 4;
+    final int leadingOnes = Integer.numberOfLeadingZeros(~(leadingByte << Integer.SIZE - Byte.SIZE));
+    return leadingOnes >= 2 && leadingOnes <= 4
+        ? leadingOnes
+        : 1;
   }
 
   private static String checkedLocalName(final QNm key) {
@@ -217,7 +213,7 @@ public final class NameKeySerializer implements HOTKeySerializer<QNm> {
    * HFT: {@code c - 1} is negative only for U+0000, so the one reduction of
    * {@link AsciiKeyBytes#isAsciiPrefix} answers both questions.
    */
-  private static boolean isPlain(final String localName) {
+  static boolean isPlain(final String localName) {
     final int length = localName.length();
     int accumulator = 0;
     for (int i = 0; i < length; i++) {
