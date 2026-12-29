@@ -42,4 +42,6 @@ option that a program with the library has to set, so the search stays.
 
 A load of 20,000 JSON objects, its commit and a commit of 100 inserts allocate the same bytes as on `main` when the
 compiler's escape analysis is off (2,763,064 and 2,763,280 bytes for the commit), and the data files have the same
-length. With it, the loads allocate the same (JSON) and 3 to 7 % less (XML).
+length. With it, a load of JSON allocates the same, a load of XML 3 to 7 % less, and the first commit after the load of
+JSON 1 to 2 % more (30 to 60 KB of 2.7 MB): the compiler removes fewer short-lived objects of the code that writes the
+pages, which did not change.
