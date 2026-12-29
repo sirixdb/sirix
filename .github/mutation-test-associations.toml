@@ -1272,7 +1272,7 @@ tests = ["io.sirix.access.trx.node.json.FusedMemberRenameTest", "io.sirix.counts
 
 [[association]]
 class = "io.sirix.access.trx.node.AbstractResourceSession"
-tests = ["io.sirix.budget.ResourceReplacementRetirementWorkBudgetTest", "io.sirix.access.ReadTransactionScopeTest", "io.sirix.access.trx.node.ReadTransactionReleaseFailureTest", "io.sirix.access.ResourceAccessScopeWriteBoundaryTest", "io.sirix.revert.NodeHistoryAcrossRevertsConformanceTest", "io.sirix.revert.NodeHistoryAfterRevertTest"]
+tests = ["io.sirix.format.UnknownReferenceSlotConformanceTest", "io.sirix.budget.ResourceReplacementRetirementWorkBudgetTest", "io.sirix.access.ReadTransactionScopeTest", "io.sirix.access.trx.node.ReadTransactionReleaseFailureTest", "io.sirix.access.ResourceAccessScopeWriteBoundaryTest", "io.sirix.revert.NodeHistoryAcrossRevertsConformanceTest", "io.sirix.revert.NodeHistoryAfterRevertTest"]
 
 [[association]]
 class = "io.sirix.page.PageKind"

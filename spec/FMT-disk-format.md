@@ -937,6 +937,62 @@ and for zero a superblock that validates; for every nonzero value of the tail-lo
 require an invalid entry and for zero, with an otherwise intact entry, a valid one. Require that no
 feature bit the core knows or reserves lies in bits 24 to 31. Pin the positions.
 
+### FMT-227 — Where a later release puts a new structure
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [SerializationType.java](../bundles/sirix-core/src/main/java/io/sirix/page/SerializationType.java):`deserializeBitmapReferencesPage`, `serializeBitSet`; [RevisionRootPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/RevisionRootPage.java):`REVISION_ROOT_PAGE_REFERENCE_COUNT`; [NamePage.java](../bundles/sirix-core/src/main/java/io/sirix/page/NamePage.java):`isNameDictionarySlot`; [PageConstants.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageConstants.java):`JSON_NAME_INDEX_OFFSET`, `XML_NAME_INDEX_OFFSET`; [IndexType.java](../bundles/sirix-core/src/main/java/io/sirix/index/IndexType.java):`getType`; [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`getKind`
+- **Verified by:** [UnknownReferenceSlotConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/UnknownReferenceSlotConformanceTest.java) (stores with a reference in slot 15, 16 and 262,135 on both persistent backends, every read route and tool); [ReservedIdentifiersConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ReservedIdentifiersConformanceTest.java) (the page alone, unknown index types and page kinds); [NamePageSecondaryIndexAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NamePageSecondaryIndexAllocationTest.java) (the first number of a NAME index)
+- **Evidence class:** code+test
+- **Gap/note:** This requirement states a rule for later releases. It reserves nothing and changes no byte. No feature of 1.0 uses it, and the first one that does has to bring its own test against a 1.0 reader (FMT-403). A repair tool that rewrites single pages does not exist in 1.0.
+
+**The dictionaries of the name page are closed.** The slots of a name page are the name dictionaries
+and, behind them, the NAME indexes that a user declares:
+
+| Resource | Dictionaries | First NAME index |
+|---|---|---|
+| JSON | 0 names, 1 symbol tables, 2 projection values | 3 |
+| XML | 0 to 3 names, 4 symbol tables, 5 projection values | 6 |
+
+No release may add a dictionary or another structure of the engine to a name page. The next number
+belongs to the NAME index of some user.
+
+**A new structure has a place of its own.** A special structure, a dictionary or an index that a later
+release adds to the engine MUST have
+
+- a reference slot of its own in the revision root page. Slots 0 to 12 are assigned or retired,
+  slot 13 is reserved for the erasure log (FMT-225), and slot 14 is taken by the shape table of a row
+  form that is in work. A new structure takes slot 15 or a higher one;
+- an index-type ID or a page kind of its own, neither retired nor reserved;
+- an `incompat` bit (FMT-403), published by the commit that first writes the slot.
+
+A resource that does not use the structure MUST NOT hold a reference for it, so its bytes stay the same
+as before. A resource that uses it pays one reference in every revision root, about 18 bytes with a
+checksum, and one more byte of the bitmap for each eight slots above slot 15.
+
+The number of slots has no limit but the two-byte length of the bitmap, which can name slots up to
+262,135. Index-type IDs and page kinds are single bytes, of which 0 to 127 can be assigned.
+
+**An unknown slot is refused and never dropped.** A reader MUST refuse a revision root page that names
+a slot it does not know, before it reads a reference, with an error that names the slot. This holds on
+every route that reads a revision root: a reader or writer that opens a revision, an export, a query
+over several revisions, the recovery after a crash, revert, truncate, and every page tool. The refusal
+MUST NOT change a byte of the store. A tool that copies, checks, compacts, prunes or rewrites pages MUST
+refuse the store. It MUST NOT skip the slot, because the pages behind it would then count as unused, and
+it MUST NOT write a root without the slot. The same holds for an index-type ID and a page kind that the
+tool does not know. A tool that copies whole files keeps the slot, and it refuses such a store as well,
+because it cannot check what it copied. Revisions whose root names no unknown slot stay readable when
+the store has no feature bit that refuses it.
+
+**Acceptance criteria.** Write stores of three revisions whose newest root holds a reference in slot 15,
+in slot 16 and in slot 262,135, with a valid checksum of the root, on both persistent backends. Require a
+refusal that names the slot when that revision is opened, exported or read by a storage reader, when a
+writer is opened, when a writer finds the marker of an interrupted commit, and when the database is
+backed up or a copy of it restored. Require that no byte of the store changed and that the revisions
+before it still read. For every index-type ID and page kind that 1.0 does not assign require a refusal at the lookup.
+Require that the dictionary slots of a name page are exactly those of the table.
+
 ### FMT-228 — Compact reference block
 
 - **Level:** MUST
@@ -2488,7 +2544,7 @@ MUST classify the change by what a 1.0 engine does with it:
 | data that a 1.0 reader skips and a 1.0 writer may drop on rewrite: an optional page-extension entry, a member of the settings `extensions` object | read correctly; lose nothing that matters | no bit |
 | data that readers and writers can ignore but a maintenance tool has to preserve or check | backup, restore and other tools would copy or drop it unaware | a `compat` bit |
 | data that a 1.0 reader reads past correctly but a 1.0 writer would drop, leave stale or contradict | later writes would damage it | a `readOnlyCompat` bit |
-| anything a 1.0 reader refuses or would misread: a new page kind, record kind, index type, hash form, codec ID, page flag, required page-extension entry, settings member outside `extensions`, or a new version or encoding of a persisted structure (FMT-404) | fail at whichever page holds it, or misread it | an `incompat` bit |
+| anything a 1.0 reader refuses or would misread: a new page kind, record kind, index type, reference slot of a revision root page (FMT-227), hash form, codec ID, page flag, required page-extension entry, settings member outside `extensions`, or a new version or encoding of a persisted structure (FMT-404) | fail at whichever page holds it, or misread it | an `incompat` bit |
 | the superblock, the beacon and tail-log geometry, the revision-record layout, the page frame prefix, a reserved header field (FMT-226) | refuse the file | a new layout version (FMT-102); a 1.0 reader refuses it as an unsupported format version (FMT-401) |
 
 A value whose use needs an `incompat` bit MUST NOT appear in a store whose `incompat` word lacks
@@ -2509,7 +2565,8 @@ extension (FMT-226).
 A refusal for a feature bit MUST name the word and the bits and MUST ask for an upgrade; for a
 reserved bit it MUST also say what the bit is reserved for (FMT-222, FMT-225). Besides unknown
 feature bits a 1.0 reader MUST refuse, where it reads them: a format version other than 1.0's
-(FMT-401); a page kind, record kind or index type it does not know (FMT-201); a page flag outside
+(FMT-401); a page kind, record kind or index type it does not know (FMT-201); a reference slot it does not
+know (FMT-227); a page flag outside
 the mask of its page kind and a required page-extension entry it does not know (FMT-203); a hash
 form other than 0 and 1 and a malformed reference (FMT-207); a codec ID it does not decode
 (FMT-220); a settings member it does not know outside `extensions` (CONF-102); bytes behind the

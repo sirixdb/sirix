@@ -69,11 +69,12 @@ FMT-228 to FMT-232, VER-305, VER-306, TXN-617. A parent page stores its referenc
 
 ### 8. Repairs of the format audit
 
-FMT-102, FMT-224, FMT-245 to FMT-248, FMT-305, FMT-502, FMT-503, CONF-113 to CONF-115: strict heads and lengths, 64-bit
+FMT-102, FMT-224, FMT-227, FMT-245 to FMT-248, FMT-305, FMT-502, FMT-503, CONF-113 to CONF-115: strict heads and lengths, 64-bit
 reference counts, checksums of the settings files and index catalogues, names instead of class names in the settings, and an
 error for a page that cannot be read. The page checksum has a loop of its own, because the library called a method for each
 8 bytes, and the settings file is parsed once for each read. FMT-249 (**M1**, a checksum in every reference) is **open until the timing**, and
-removable. [What each repairs](FORMAT_FREEZE_AUDIT.md).
+removable. [What each repairs](FORMAT_FREEZE_AUDIT.md). FMT-227 says where a later release puts a new structure: in a
+reference slot of its own in the revision root. Every reader and tool refuses a slot that it does not know.
 
 ## Spec
 
@@ -96,7 +97,7 @@ removable. [What each repairs](FORMAT_FREEZE_AUDIT.md).
 | The specification decides behaviour | aligns | Each part has its requirements in `spec/FMT-disk-format.md`, listed above |
 | One format, one route | aligns | No reader of the older form, no version branch. `FormatVersionBaselineTest` refuses other versions |
 | A library first | aligns | No new process or file. The REST, CLI and MCP modules change only where they name a setting |
-| Scope | aligns | Nothing outside the storage engine and its queries. Two faults of main are repaired that belong to no part: a projection in memory answered after a truncate, and `getValueNode()` of an XML cursor always threw ([list](FORMAT_INTEGRATION.md#errors-the-joined-tests-found)) |
+| Scope | aligns | Nothing outside the storage engine and its queries. Three faults of main are repaired that belong to no part: a projection in memory answered after a truncate, `getValueNode()` of an XML cursor always threw, and a recovery changed a store that it then refused ([list](FORMAT_INTEGRATION.md#errors-the-joined-tests-found)) |
 
 Contract class: **new-default**.
 

@@ -367,6 +367,13 @@ unassigned, and the engine fails at start-up if a page kind, record kind or inde
 a retired or reserved id.
 `GoldenFormatTest.noAssignedIdentifierUsesARetiredOrReservedValue` fails when one is reused.
 
+**Where a later release puts a new structure**
+([FMT-227](../spec/FMT-disk-format.md#fmt-227--where-a-later-release-puts-a-new-structure)). The dictionaries
+of the name page are closed: 0 to 2 for JSON, 0 to 5 for XML, and every number behind them belongs to a
+NAME index of a user. A new structure of the engine gets a reference slot of its own in the revision root
+page (15 or higher), an index type or page kind of its own and an `incompat` bit. A 1.0 reader, writer,
+recovery or page tool refuses a slot that it does not know and changes no byte.
+
 **Reserved header fields**
 ([FMT-226](../spec/FMT-disk-format.md#fmt-226--reserved-header-fields)). They hold zero and are
 not extension points: the three superblock spare bytes at offsets 13 to 15

@@ -90,6 +90,10 @@ All of them hold on one condition: nothing gets measurably slower, for reads and
 * **The projection codec keeps its own loops.** They read byte by byte on purpose: `sirix.projection.manualLE`
   is main's decision for cold queries. The shared functions would be two to three times as fast when warm.
   Changing that is a decision about cold queries, not about the format.
+* **A later structure of the engine gets a slot of its own** in the revision root page, and the dictionaries of the
+  name page are closed (FMT-227). The other way, to reserve numbers of the name page now, would take them from the
+  NAME indexes of users; this one costs a reference of about 18 bytes in each revision of a resource that uses it.
+  The rule changes no byte. Its tests found that a recovery cut a store before it refused it, which is repaired.
 * **Leaves without a change.** Part 6 encodes a leaf when it is written, and part 1 forbids one that did not
   change. The check of TXN-313 is an assertion, as on main; a process without assertions stores a complete image.
 * **Two readers were lenient and are now strict.** A slot bitmap with zero bytes at its end and a negative
@@ -457,6 +461,10 @@ changed no answer, none gave a wrong one. The commands are in [VERIFICATION.md](
 The random histories of `io.sirix.durability` found four faults that main `1162284379` has in the same way. No part of this
 branch touches their code, and none is repaired here: each repair is a change of its own, and the first two need a decision.
 Tried again after the merge of #1727, which repairs other lost writes: all four are still there.
+
+One more fault of main loses nothing and is repaired here: the recovery of an interrupted commit cut the uncommitted
+end of the data file before it read the newest revision root, so it changed a store that this version then refused
+([postmortem](postmortems/2026-12-29-recovery-cut-before-the-root-was-read.md)).
 
 | Fault | Smallest example | What happens | Cause |
 |---|---|---|---|

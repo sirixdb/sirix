@@ -2,6 +2,12 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [FMT-227](FMT-disk-format.md#fmt-227--where-a-later-release-puts-a-new-structure). The dictionaries of the name
+  page are closed. A structure that a later release adds has a reference slot of its own in the revision root,
+  an index type or page kind of its own and an `incompat` bit. An unknown slot is refused and never dropped.
+- Amend [TXN-604](TXN-transactions-durability.md#txn-604--recover-from-durable-disk-frontier). A recovery reads
+  the revision root that it keeps before it cuts the uncommitted tail, and refuses the store unchanged when it
+  cannot read it.
 - Amend [FMT-241](FMT-disk-format.md#fmt-241--node-history-page): a reader refuses a history in an overflow page that ends
   behind its kind, has an unknown flag, or a number that is not positive or that its bytes do not hold.
 - Amend [FMT-243](FMT-disk-format.md#fmt-243--node-history-is-read-in-place): a page under modification takes a larger
