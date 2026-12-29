@@ -118,7 +118,9 @@ final class XmlMovedSubtreeDeweyIDsTest {
     }
   }
 
-  /** Below 300 elements an ID takes some hundred bytes, so the IDs of the subtree outgrow their pages. */
+  /**
+   * Below 300 elements an ID takes some hundred bytes, so the IDs of the subtree outgrow their pages.
+   */
   @ParameterizedTest
   @EnumSource(VersioningType.class)
   @Verifies("TXN-921")
