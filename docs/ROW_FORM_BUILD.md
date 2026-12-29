@@ -315,6 +315,10 @@ The measurement that led to these forms, with the ones that were not built, is `
 - **`PackedLane`** is the view for scans, reused from column to column: `find` codes a constant once and says whether to compare codes or bytes, `selectText` does both,
   `textOfRow` gives place and length without decoding, `numbers` and `decimals` give numbers without a text in between.
 
+**For whoever puts the row form together.** Take the fix of `RowRecords.readNumber` with this branch, or alone if this branch comes later. The writer's branch up to `9a330075` stores a decimal, a float or a whole number of more than
+64 bits with foreign bytes when its page has a symbol table of FSST, and such a page cannot be read afterwards
+([post-mortem](postmortems/row-page-number-among-compressed-texts.md)).
+
 **What the scans have to change.** The head of `claude/row-form-scans-kdilzk` that this was compared with is `06e45dfa`. It holds no code of packed columns. Three places there misread a packed column, **and Git reports none of them**:
 
 - `RowLanes` reads both longs itself where it opens a column (`texts` and `where`). With `where < 0` the column is packed, and a `PackedLane` has to answer instead: text columns, and decimals of class 9 too.

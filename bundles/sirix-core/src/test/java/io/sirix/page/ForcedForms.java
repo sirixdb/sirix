@@ -45,6 +45,7 @@ public final class ForcedForms implements AutoCloseable {
   }
 
   private static final AtomicLong ROW_PAGES = new AtomicLong();
+  private static final AtomicLong ROW_PAGES_OF_COMPRESSED_TEXTS = new AtomicLong();
   private static final AtomicLong SLOTTED_PAGES = new AtomicLong();
   private static final AtomicLong BOTH_FORMS = new AtomicLong();
   private static final Map<String, Integer> DECLINED = new TreeMap<>();
@@ -146,6 +147,9 @@ public final class ForcedForms implements AutoCloseable {
       if (both) {
         BOTH_FORMS.incrementAndGet();
       }
+      if (rows && page.getFsstSymbolTable() != null) {
+        ROW_PAGES_OF_COMPRESSED_TEXTS.incrementAndGet();
+      }
       (rows
           ? ROW_PAGES
           : SLOTTED_PAGES).incrementAndGet();
@@ -159,6 +163,11 @@ public final class ForcedForms implements AutoCloseable {
 
   public static long rowPages() {
     return ROW_PAGES.get();
+  }
+
+  /** Row pages whose texts the writer had compressed with FSST, and that have them as they were. */
+  public static long rowPagesOfCompressedTexts() {
+    return ROW_PAGES_OF_COMPRESSED_TEXTS.get();
   }
 
   public static long slottedPages() {

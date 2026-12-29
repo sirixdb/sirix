@@ -83,7 +83,9 @@ final class ModelHistory {
     /** Of every kind, and few of them alike. */
     ANY,
     /** Such that most columns of a page can be packed (FMT-278), and some that take a column out of its form again. */
-    PACKED
+    PACKED,
+    /** Sentences of a few words, which a store compresses with FSST, beside decimals and numbers of every kind. */
+    WORDS
   }
 
   /** Before one of so many changes the pages are written into the spill file. */
@@ -120,6 +122,7 @@ final class ModelHistory {
   /** Of so many values one does not fit the others of its field. */
   private static final int VALUES_OF_AN_ODD_ONE = 12;
   private static final String[] FEW = {"0f3a9c5e", "77b1d204", "c0ffee00", "deadbeef"};
+  private static final String[] WORDS = {"revision", "commit", "the page of", "a record", "stored", "is read", "again", "after"};
   private static final String LOWER = "abcdefghijklmnopqrstuvwxyz234567";
 
   private final Values values;
@@ -422,8 +425,12 @@ final class ModelHistory {
 
   /** A record like many others: the form has rows of one shape only with these. */
   private void insertSubtree(final JsonNodeTrx writer, final Node array) {
-    if (values == Values.PACKED) {
-      for (int i = 1 + random.nextInt(12); i > 0; i--) {
+    if (values != Values.ANY) {
+      // A store has no symbol table before a transaction has 64 texts to make it from.
+      final int least = values == Values.WORDS
+          ? 17
+          : 1;
+      for (int i = least + random.nextInt(12); i > 0; i--) {
         insertPackedRecord(writer, array);
       }
       return;
@@ -464,7 +471,9 @@ final class ModelHistory {
     object.add(0, new Node(Kind.STRING, TEXT, key));
     object.add(1, new Node(Kind.NUMBER, NUMBER, number));
     for (final String name : new String[] {"a", "b", "c", "d"}) {
-      final String text = fitting(name);
+      final String text = values == Values.WORDS
+          ? sentence()
+          : fitting(name);
       json.append(",\"").append(name).append("\":\"").append(text).append('"');
       object.add(object.children.size(), new Node(Kind.STRING, name, text));
     }
@@ -551,9 +560,20 @@ final class ModelHistory {
   }
 
   private String text(final @Nullable String name) {
-    return values == Values.PACKED && random.nextInt(VALUES_OF_AN_ODD_ONE) != 0
-        ? fitting(name)
-        : anyText();
+    if (values == Values.ANY || random.nextInt(VALUES_OF_AN_ODD_ONE) == 0) {
+      return anyText();
+    }
+    return values == Values.WORDS
+        ? sentence()
+        : fitting(name);
+  }
+
+  private String sentence() {
+    final StringBuilder text = new StringBuilder();
+    while (text.length() < 40 || random.nextInt(4) != 0) {
+      text.append(WORDS[random.nextInt(WORDS.length)]).append(' ');
+    }
+    return text.toString();
   }
 
   private String anyText() {

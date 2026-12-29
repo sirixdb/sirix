@@ -16,6 +16,7 @@ import io.sirix.crash.ModelHistory.Values;
 import io.sirix.io.StorageType;
 import io.sirix.page.RowPageStoreCheck;
 import io.sirix.page.ForcedForms;
+import io.sirix.settings.StringCompressionType;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterAll;
@@ -91,7 +92,7 @@ final class ModelHistoryConformanceTest {
     System.out.println("MODEL_HISTORIES seeds=" + FIRST_SEED + ".." + (FIRST_SEED + HISTORIES - 1) + " histories="
         + COVERED.histories + " revisions=" + COVERED.revisions + " crashes=" + COVERED.crashes + " revisionsRead="
         + ModelHistory.REVISIONS_READ + " rowPages=" + ForcedForms.rowPages() + " slottedPages="
-        + ForcedForms.slottedPages() + " packedColumns=" + ForcedForms.packedColumns() + " declined=" + ForcedForms.declined());
+        + ForcedForms.slottedPages() + " rowPagesOfCompressedTexts=" + ForcedForms.rowPagesOfCompressedTexts() + " packedColumns=" + ForcedForms.packedColumns() + " declined=" + ForcedForms.declined());
   }
 
   static Stream<Arguments> settings() {
@@ -106,6 +107,9 @@ final class ModelHistoryConformanceTest {
         settings.add(Arguments.of(versioning, window, window % 2 == 0
             ? Form.WRITER
             : Form.MIXED, Values.PACKED));
+        settings.add(Arguments.of(versioning, window, window % 2 == 0
+            ? Form.WRITER
+            : Form.ROWS, Values.WORDS));
       }
     }
     return settings.stream();
@@ -122,13 +126,16 @@ final class ModelHistoryConformanceTest {
   }
 
   private static Database<JsonResourceSession> create(final Path path, final VersioningType versioning,
-      final int window) {
+      final int window, final Values values) {
     Databases.createJsonDatabase(new DatabaseConfiguration(path));
     final Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
     database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                                  .storageType(StorageType.FILE_CHANNEL)
                                                  .versioningApproach(versioning)
                                                  .maxNumberOfRevisionsToRestore(window)
+                                                 .stringCompressionType(values == Values.WORDS
+                                                     ? StringCompressionType.FSST
+                                                     : StringCompressionType.NONE)
                                                  .build());
     return database;
   }
@@ -157,7 +164,7 @@ final class ModelHistoryConformanceTest {
       final ModelHistory history = new ModelHistory(seed, versioning, window, Epochs.of(window, seed), values);
       final Path path = directory.resolve("reopened-" + seed);
       try (final ForcedForms _ = form.on(seed).countingPacked(values == Values.PACKED)) {
-        try (final Database<JsonResourceSession> database = create(path, versioning, window);
+        try (final Database<JsonResourceSession> database = create(path, versioning, window, values);
             final JsonResourceSession session = database.beginResourceSession(RESOURCE);
             final JsonNodeTrx writer = writer(session, seed)) {
           history.begin(session, writer);
@@ -183,7 +190,7 @@ final class ModelHistoryConformanceTest {
           }
           requireStore(path, history);
         }
-        RowPageStoreCheck.requireEveryPage(resource(path));
+        requireRowFormOfEveryPage(path, values);
       } catch (final AssertionError | RuntimeException e) {
         throw failure(versioning + ", window " + window + ", " + form + ", " + values + ", seed " + seed + ", reopened", history, e);
       }
@@ -202,7 +209,7 @@ final class ModelHistoryConformanceTest {
       final Path path = directory.resolve("kept-" + seed);
       final List<List<@Nullable Revision>> stored = new ArrayList<>();
       try (final ForcedForms _ = form.on(seed).countingPacked(values == Values.PACKED)) {
-        try (final Database<JsonResourceSession> database = create(path, versioning, window);
+        try (final Database<JsonResourceSession> database = create(path, versioning, window, values);
             final JsonResourceSession session = database.beginResourceSession(RESOURCE);
             final JsonNodeTrx writer = writer(session, seed)) {
           history.begin(session, writer);
@@ -219,7 +226,7 @@ final class ModelHistoryConformanceTest {
           Databases.clearGlobalCaches();
           Databases.removeDatabase(copy);
         }
-        RowPageStoreCheck.requireEveryPage(resource(path));
+        requireRowFormOfEveryPage(path, values);
       } catch (final AssertionError | RuntimeException e) {
         throw failure(versioning + ", window " + window + ", " + form + ", " + values + ", seed " + seed + ", one writer", history, e);
       }
@@ -239,9 +246,11 @@ final class ModelHistoryConformanceTest {
 
   static Stream<Arguments> crashSettings() {
     return Stream.of(VersioningType.values())
-                 .flatMap(versioning -> Stream.concat(
+                 .flatMap(versioning -> Stream.of(
                      Stream.of(Form.values()).map(form -> Arguments.of(versioning, form, Values.ANY)),
-                     Stream.of(Form.WRITER, Form.MIXED).map(form -> Arguments.of(versioning, form, Values.PACKED))));
+                     Stream.of(Form.WRITER, Form.MIXED).map(form -> Arguments.of(versioning, form, Values.PACKED)),
+                     Stream.of(Form.WRITER, Form.ROWS).map(form -> Arguments.of(versioning, form, Values.WORDS))))
+                 .flatMap(settings -> settings);
   }
 
   private void crash(final VersioningType versioning, final int window, final Form form, final Values values,
@@ -256,7 +265,7 @@ final class ModelHistoryConformanceTest {
     String where = "while recording";
     PowerLossRecordingStorage.install(path, recorder);
     try (final ForcedForms _ = form.on(seed).countingPacked(values == Values.PACKED)) {
-      try (final Database<JsonResourceSession> database = create(path, versioning, window);
+      try (final Database<JsonResourceSession> database = create(path, versioning, window, values);
           final JsonResourceSession session = database.beginResourceSession(RESOURCE);
           final JsonNodeTrx writer = writer(session, seed)) {
         history.begin(session, writer);
@@ -320,6 +329,13 @@ final class ModelHistoryConformanceTest {
         CrashStateMaterializer.materialize(ops, PowerLossRecorder.TargetFile.DATA, instant, inFlight, Map.of()));
     Files.write(data.resolve("sirix.revisions"),
         CrashStateMaterializer.materialize(ops, PowerLossRecorder.TargetFile.REVISIONS, instant, inFlight, Map.of()));
+  }
+
+  /** A stored page does not hold its symbol table, so one with compressed texts cannot be encoded again on its own. */
+  private static void requireRowFormOfEveryPage(final Path path, final Values values) {
+    if (values != Values.WORDS) {
+      RowPageStoreCheck.requireEveryPage(resource(path));
+    }
   }
 
   private static void requireStore(final Path path, final ModelHistory history) {
