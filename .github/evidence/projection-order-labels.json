@@ -4,24 +4,24 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.index.projection.projectionorderlabel-test",
       "kind": "fail-before",
-      "commit": "bb5862ecd1c082d621cf82cb7f85b883ea2895f1",
-      "base": "04dfa0b9b4c6c41f4fdf40a08f515381c5aeba3f",
+      "commit": "e3cc847714b4ae1253d23b28576a8aa95f309197",
+      "base": "1162284379c89056e00d4c25a3bfe0bc795c0ca8",
       "task": ":sirix-core:test",
       "filter": "io.sirix.index.projection.ProjectionOrderLabel*Test",
       "verdict": "proven",
       "head_exit": 0,
       "base_exit": 1,
-      "head_tests": 52,
+      "head_tests": 66,
       "head_failed": 0,
       "head_skipped": 0,
-      "base_tests": 52,
-      "base_failed": 34
+      "base_tests": 66,
+      "base_failed": 46
     },
     {
       "id": "fail-before-sirix-query-test-io.sirix.query.projectionorderhistorypropertytest",
       "kind": "fail-before",
-      "commit": "bb5862ecd1c082d621cf82cb7f85b883ea2895f1",
-      "base": "04dfa0b9b4c6c41f4fdf40a08f515381c5aeba3f",
+      "commit": "e3cc847714b4ae1253d23b28576a8aa95f309197",
+      "base": "1162284379c89056e00d4c25a3bfe0bc795c0ca8",
       "task": ":sirix-query:test",
       "filter": "io.sirix.query.ProjectionOrderHistoryPropertyTest",
       "verdict": "proven",
@@ -31,7 +31,7 @@
       "head_failed": 0,
       "head_skipped": 0,
       "base_tests": 2,
-      "base_failed": 1
+      "base_failed": 2
     }
   ]
 }
