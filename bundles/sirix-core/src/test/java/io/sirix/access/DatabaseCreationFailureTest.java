@@ -17,6 +17,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.function.BiPredicate;
 import java.util.function.Supplier;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
@@ -50,6 +51,12 @@ final class DatabaseCreationFailureTest {
 
   @TempDir
   Path directory;
+
+  /** Failures name resolved paths, and the temporary directory can be a link, as it is on macOS. */
+  @BeforeEach
+  void resolveTheDirectory() throws IOException {
+    directory = directory.toRealPath();
+  }
 
   @Test
   @Verifies("TXN-617")
@@ -269,10 +276,17 @@ final class DatabaseCreationFailureTest {
     creation.create(path);
   }
 
+  /** The lock file is created, not copied: Windows lets nobody read it while its owner is alive. */
   private static void copy(final Path source, final Path target) {
+    final Path lock = source.resolve(DatabaseConfiguration.DatabasePaths.LOCK.getFile());
     try (var paths = Files.walk(source)) {
       for (final Path path : paths.toList()) {
-        Files.copy(path, target.resolve(source.relativize(path)));
+        final Path copied = target.resolve(source.relativize(path));
+        if (path.equals(lock)) {
+          Files.createFile(copied);
+        } else {
+          Files.copy(path, copied);
+        }
       }
     } catch (final IOException e) {
       throw new UncheckedIOException(e);

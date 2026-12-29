@@ -53,6 +53,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -465,6 +466,12 @@ final class TakenDatabaseNameTest {
 
   @TempDir
   Path directory;
+
+  /** Failures name resolved paths, and the temporary directory can be a link, as it is on macOS. */
+  @BeforeEach
+  void resolveTheDirectory() throws IOException {
+    directory = directory.toRealPath();
+  }
 
   @ParameterizedTest
   @EnumSource
