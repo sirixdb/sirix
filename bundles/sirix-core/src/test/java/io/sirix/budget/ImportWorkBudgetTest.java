@@ -7,6 +7,7 @@ import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.diff.importing.ImportFixture;
 import io.sirix.settings.VersioningType;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -70,12 +71,16 @@ final class ImportWorkBudgetTest {
   }
 
   private Calls load(final boolean xml, final List<String> stored, final List<String> imported) {
+    return loadDocuments(xml, list(xml, stored), list(xml, imported));
+  }
+
+  private Calls loadDocuments(final boolean xml, final String stored, final String imported) {
     final Calls calls = new Calls();
     if (xml) {
-      ImportFixture.xml(directory, VersioningType.SLIDING_SNAPSHOT, list(true, stored), list(true, imported),
+      ImportFixture.xml(directory, VersioningType.SLIDING_SNAPSHOT, stored, imported,
           writer -> calls.count(XmlNodeTrx.class, writer), reader -> calls.count(XmlNodeReadOnlyTrx.class, reader));
     } else {
-      ImportFixture.json(directory, VersioningType.SLIDING_SNAPSHOT, list(false, stored), list(false, imported),
+      ImportFixture.json(directory, VersioningType.SLIDING_SNAPSHOT, stored, imported,
           writer -> calls.count(JsonNodeTrx.class, writer), reader -> calls.count(JsonNodeReadOnlyTrx.class, reader));
     }
     return calls;
@@ -122,6 +127,31 @@ final class ImportWorkBudgetTest {
     final List<String> removed = new ArrayList<>(stored);
     removed.remove(ENTRIES / 2);
     assertEquals(Map.of("remove", 1), load(xml, stored, removed).changes, "a removed entry");
+  }
+
+  /** Attributes and namespace declarations that did not change are left alone. */
+  @ParameterizedTest
+  @CsvSource(delimiter = ';', value = {
+      // the same, one other value, one other name, one more and one less
+      "xmlns:n='u' xmlns:m='v' a='1' b='2'; xmlns:n='u' xmlns:m='v' a='1' b='2'; ",
+      "a='1' b='2'; a='1' b='3'; setValue=1", "a='1' b='2'; a='1' c='2'; insert=1 remove=1",
+      "a='1'; a='1' b='2'; insert=1", "a='1' b='2'; b='2'; remove=1",
+      "xmlns:n='u' xmlns:m='v'; xmlns:n='u' xmlns:m='w'; insert=1 remove=1",
+      "xmlns:n='u' xmlns:m='v'; xmlns:n='u'; remove=1", "xmlns:n='u'; xmlns:n='u' xmlns:m='v'; insert=1"})
+  void theScriptChangesOnlyTheAttributesThatChanged(final String stored, final String imported,
+      final @Nullable String changes) {
+    final Map<String, Integer> expected = new TreeMap<>();
+    if (changes != null) {
+      for (final String change : changes.split(" ")) {
+        expected.put(change.split("=")[0], Integer.parseInt(change.split("=")[1]));
+      }
+    }
+    assertEquals(expected, attributeCalls(stored, imported));
+  }
+
+  private Map<String, Integer> attributeCalls(final String stored, final String imported) {
+    return loadDocuments(true, "<l " + stored.replace('\'', '"') + "><p>duty</p></l>",
+        "<l " + imported.replace('\'', '"') + "><p>duty</p></l>").changes;
   }
 
   /** Entries in another order: all stay that can stay, which is the longest part already in order. */

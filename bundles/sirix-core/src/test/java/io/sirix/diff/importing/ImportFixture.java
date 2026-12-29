@@ -44,8 +44,9 @@ public final class ImportFixture {
   private ImportFixture() {}
 
   /**
-   * The node of a text, the element, object or array around it, and the section: for XML what is
-   * around the element of the text, for JSON the same as the parent.
+   * The node of a text, or of a number or a truth value in JSON, the element, object or array around
+   * it, and the section: for XML what is around the element of the text, for JSON the same as the
+   * parent.
    */
   public record Place(long key, long parent, long section) {
   }
@@ -194,8 +195,14 @@ public final class ImportFixture {
     try (final JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(revision)) {
       for (final var axis = new DescendantAxis(reader); axis.hasNext();) {
         final long key = axis.nextLong();
-        if (reader.getKind() == NodeKind.STRING_VALUE || reader.getKind() == NodeKind.OBJECT_NAMED_STRING) {
-          put(places, reader.getValue(), new Place(key, reader.getParentKey(), reader.getParentKey()));
+        final String value = switch (reader.getKind()) {
+          case STRING_VALUE, OBJECT_NAMED_STRING -> reader.getValue();
+          case NUMBER_VALUE, OBJECT_NAMED_NUMBER -> reader.getNumberValue().toString();
+          case BOOLEAN_VALUE, OBJECT_NAMED_BOOLEAN -> Boolean.toString(reader.getBooleanValue());
+          default -> "";
+        };
+        if (!value.isEmpty()) {
+          put(places, value, new Place(key, reader.getParentKey(), reader.getParentKey()));
         }
       }
     }

@@ -243,6 +243,33 @@ final class ImportIdentityConformanceTest {
     }
   }
 
+  /** A value of each kind, in an object and in an array: only the value is another one. */
+  @Test
+  void aChangedJsonValueKeepsItsNode() {
+    final Identity identity = load(Format.JSON, VersioningType.SLIDING_SNAPSHOT,
+        "{\"fee\":10,\"due\":true,\"note\":\"low\",\"list\":[11,true,\"less\"]}",
+        "{\"fee\":12,\"due\":false,\"note\":\"high\",\"list\":[13,false,\"more\"]}");
+
+    assertEquals(List.copyOf(identity.before().values()), List.copyOf(identity.after().values()));
+
+    final Identity renamed =
+        load(Format.JSON, VersioningType.SLIDING_SNAPSHOT, "{\"fee\":10,\"due\":true,\"note\":\"low\",\"none\":null}",
+            "{\"charge\":10,\"open\":true,\"remark\":\"low\",\"nothing\":null}");
+    assertEquals(renamed.before(), renamed.after());
+  }
+
+  /** What stands before the root element belongs to the document, too. */
+  @Test
+  void commentsAndInstructionsBeforeTheRootElementAreImported() {
+    final String root = "<l><p>duty</p></l>";
+    for (final String imported : List.of(root, "<!--new-->" + root, "<?a x?><!--a-->" + root, "<!--a--><!--b-->" + root,
+        "<!--a--><?a x?><!--c--><m><p>duty</p></m>")) {
+      final Identity identity = load(Format.XML, VersioningType.FULL, "<!--a--><?a x?>" + root, imported);
+
+      assertSame(identity, "duty", "duty");
+    }
+  }
+
   /** The question is the same one, so its answer is. */
   @ParameterizedTest
   @EnumSource(Format.class)

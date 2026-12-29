@@ -442,7 +442,7 @@ public final class TreeMatcher {
     }
     matchEqualNeighbours();
     if (openChildrenLeft()) {
-      pairInOrder(TreeSnapshot::subtree, 0);
+      pairInOrder(TreeSnapshot::subtree);
     }
     if (openChildrenLeft() && (oldOpen.size() > 1 || newOpen.size() > 1)) {
       similarPairs.find(oldOpen, newOpen, weakEvidence
@@ -516,8 +516,8 @@ public final class TreeMatcher {
     long of(TreeSnapshot tree, int node);
   }
 
-  /** Matches the open children with the same hash, the first with the first. */
-  private void pairInOrder(final Hash hash, final int leastWeight) {
+  /** Matches the open children with the same hash other than zero, the first with the first. */
+  private void pairInOrder(final Hash hash) {
     heads.clear();
     if (next.length < oldOpen.size()) {
       next = new int[oldOpen.size() + (oldOpen.size() >> 1)];
@@ -529,7 +529,7 @@ public final class TreeMatcher {
       final int node = newOpen.getInt(i);
       final long key = hash.of(newTree, node);
       final int head = heads.get(key);
-      if (head >= 0 && newTree.weight(node) > leastWeight) {
+      if (head >= 0 && key != 0) {
         final int oldNode = oldOpen.getInt(head);
         if (oldTree.kind(oldNode) == newTree.kind(node) && !haveOtherIds(oldNode, node)) {
           heads.put(key, next[head]);
@@ -541,9 +541,11 @@ public final class TreeMatcher {
     }
   }
 
-  /** Matches children with the same content whose name changed. */
+  /** Matches children with the same content whose name changed. No content is no evidence. */
   private void matchRenamed() {
-    pairInOrder((tree, node) -> WordHashes.mix(tree.body(node)) ^ tree.kind(node), 1);
+    pairInOrder((tree, node) -> tree.body(node) == 0
+        ? 0
+        : WordHashes.mix(tree.body(node)) ^ tree.kind(node));
   }
 
   /** Matches the only open child of a name with the only one on the other side. */
@@ -593,7 +595,7 @@ public final class TreeMatcher {
         }
         newOpen.clear();
         newOpen.addElements(0, newChildren.elements(), i, end - i);
-        pairInOrder(TreeSnapshot::label, 0);
+        pairInOrder(TreeSnapshot::label);
       }
       i = end;
     }
