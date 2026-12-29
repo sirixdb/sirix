@@ -233,9 +233,10 @@ Each with a recommendation. None is decided.
    not know the offset of its page, so a damaged key that is still a legal offset is caught by the
    checksum of the page it names, not by the decoder. *Recommendation:* add the check where the page
    reader knows the offset, as a separate change after the timing; it is the same for both forms.
-3. **Checksums for the children of a HOT indirect page and for older fragments.** The branch stores them
-   ([FMT-249](../spec/FMT-disk-format.md#fmt-249--which-references-carry-a-checksum)): eight bytes for each and one
-   verification per page read. The counts on this page were made without them. *Recommendation:* decide by
+3. **Checksums for the children of a HOT indirect page and for older fragments.** Both are stored
+   ([FMT-249](../spec/FMT-disk-format.md#fmt-249--which-references-carry-a-checksum)), and each page read is verified
+   once: eight bytes in the block for a HOT child, and eight bytes in the newest fragment, not in the block, for
+   an older one ([design](FRAGMENT_CHECKSUMS.md)). The counts on this page were made without them. *Recommendation:* decide by
    the timing of that requirement.
 4. **Which pages use the block.** Every page with child references does, the revision root, the
    index and name pages and HOT indirect pages included, so one writer and one reader exist.

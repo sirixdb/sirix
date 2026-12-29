@@ -767,14 +767,15 @@ A page that holds child references stores them as one **reference block**
 and not decided, see [the comparison](COMPACT_REFERENCE_BLOCK.md)). The block is the base (the
 largest head key of the page, in frames of eight bytes), one hash-form byte, and one entry per
 child in slot order: the distance of its head key to the base, eight bytes of checksum if it
-carries one, and its older fragments as distances to the entry before them, each with the checksum
-of its own page if the child has one. It is the form of the
+carries one, and its older fragments as distances to the entry before them. The checksums of the older
+fragments stand in the newest one. It is the form of the
 four-reference, bitmap and full containers (`SerializationType.DATA`) and of the children of a HOT
 indirect page; [`ReferenceBlock`](../bundles/sirix-core/src/main/java/io/sirix/page/ReferenceBlock.java)
 is its only writer and reader.
 
-The hash form is stated once per block: 0 means that no child carries a hash, 1 means an
-eight-byte XXH3-64 hash in canonical big-endian order behind every child whose hash bit is set.
+The hash form is stated once per block: 0 means that no child carries a hash, 3 means an
+eight-byte XXH3-64 hash in canonical big-endian order behind every child whose hash bit is set, for
+its newest fragment alone. Form 1 also had the hash of every older fragment; it is gone.
 Every other value is refused before a child is read. Form 2 is reserved for a future 32-byte
 digest (`FormatReservations.RESERVED_HASH_FORM_DIGEST_256`) and is **not supported**; its refusal
 names the reservation. A reader accepts only the image a writer emits for the references it decodes
@@ -782,8 +783,11 @@ names the reservation. A reader accepts only the image a writer emits for the re
 `CompactReferenceBlockStrictTest` and `StrictReferenceFormatTest` check the refusals.
 
 - Ordinary parent `PageReference`s store the page's XXH3-64 of the compressed payload, verified on
-  read when `verifyChecksumsOnRead` (default true). So do the references to HOT children, to older
-  fragments and to the overflow pages of a record page ([FMT-249](../spec/FMT-disk-format.md#fmt-249--which-references-carry-a-checksum)). The side-map
+  read when `verifyChecksumsOnRead` (default true). So do the references to HOT children and to
+  the overflow pages of a record page ([FMT-249](../spec/FMT-disk-format.md#fmt-249--which-references-carry-a-checksum)).
+- A page that is stored as a fragment has the checksums of its older fragments behind its envelope: flag `0x40` of
+  page kinds 1, 12 and 21, one byte with their number, eight bytes for each, newest first
+  ([design](FRAGMENT_CHECKSUMS.md)). The side-map
   references of a HOT leaf persist offsets; what they name is covered by hashes beside them
   ([HOT index specification §3.6](HOT_INDEX_SPECIFICATION.md#36-hot-format-and-integrity)).
 - The roots are covered too: both files' superblocks carry an XXH3 checksum, both uber beacon

@@ -893,8 +893,9 @@ shared (`HOTLeafPage.copyInternal`).
 For a HOT leaf, `reference.getKey()` is the disk key of the newest physical image and
 `getPageFragments()` lists older images newest-first; reconstructing a leaf reads the window of
 `1 + fragments.size()` images (`trx/NodeStorageEngineReader.java#loadHOTPageFragments`, `#loadHOTLeafPageWithVersioning`). On disk a
-fragment is its revision, its key and its checksum, each in the form of
-[FMT-228](../spec/FMT-disk-format.md#fmt-228--compact-reference-block); database and resource ids are patched in after reading
+fragment is its revision and its key, each in the form of
+[FMT-228](../spec/FMT-disk-format.md#fmt-228--compact-reference-block); its checksum stands in the newest
+image ([FMT-249](../spec/FMT-disk-format.md#fmt-249--which-references-carry-a-checksum)); database and resource ids are patched in after reading
 (`page/ReferenceBlock.java#readFragments`). Each chain image's header
 revision must equal its fragment key's revision, otherwise `SirixIOException`
 (`trx/NodeStorageEngineReader.java#loadChainFragmentsGuarded` ("HOT fragment revision mismatch")).
@@ -978,8 +979,8 @@ Additional HOT details owned by this specification, beyond the scope of `docs/DI
 4. The logical page key in HOT headers vs. the disk key in references (§1.2).
 5. `NamePage` also serializes the HOT allocator map (`page/PageKind.java#NAMEPAGE` (`maxHotPageKeys` in `deserializePage` and `serializePage`)); the document
    lists the CAS, Path, Projection, ValidTime, TemporalAggregate and ChangeLog index pages but not `NamePage` (`docs/DISK_FORMAT.md#2-pages`).
-6. **Checksums.** The references to indirect children, leaves and older fragments carry the XXH3-64 of
-   the stored page ([FMT-249](../spec/FMT-disk-format.md#fmt-249--which-references-carry-a-checksum)), which a
+6. **Checksums.** The references to indirect children and leaves carry the XXH3-64 of the stored page, and
+   a leaf image carries those of its older images behind envelope flag `0x40` ([FMT-249](../spec/FMT-disk-format.md#fmt-249--which-references-carry-a-checksum)), which a
    reader verifies before it decodes the page. A side-map reference persists an offset only.
    Referenced posting payloads carry a content hash in their leaf marker, with verification owned by
    [On-disk format](DISK_FORMAT.md#cas-and-validtime-posting-chunks). Projection side-page descriptor
@@ -2525,7 +2526,7 @@ Read by no `src/main` code, though documents or tests still mention them: `hot.s
 | cached posting list | 256 node keys | `hot/cache/HOTLookupCache.java#MAX_CACHED_NODE_KEYS` |
 | bulk loader memory | ≈ n × (key bytes + 20), all in memory; bulk only into an empty tree | §4.7.2 |
 | deletes | never shrink the tree; tombstones stay until a split or complete dump drops their image from the window | §4.6, §3.5 |
-| stored HOT child references | 8 bytes of checksum per child and per older fragment | §3.6 |
+| stored HOT child references | 8 bytes of checksum per child; 1 byte and 8 per older image in the leaf image | §3.6 |
 
 ### 7.2 Open questions
 

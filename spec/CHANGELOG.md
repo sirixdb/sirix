@@ -2,6 +2,9 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [FMT-249](FMT-disk-format.md#fmt-249--which-references-carry-a-checksum) and FMT-228 to FMT-230. The
+  checksums of the older fragments of a page stand once, in the page that follows them, behind envelope flag
+  `0x40`, and no longer in every parent page. Hash form 3 of a reference block replaces form 1.
 - Add [FMT-227](FMT-disk-format.md#fmt-227--where-a-later-release-puts-a-new-structure). The dictionaries of the name
   page are closed. A structure that a later release adds has a reference slot of its own in the revision root,
   an index type or page kind of its own and an `incompat` bit. An unknown slot is refused and never dropped.
