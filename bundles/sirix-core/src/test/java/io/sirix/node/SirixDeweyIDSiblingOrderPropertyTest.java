@@ -22,12 +22,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The place of a new sibling among its neighbours, for every pair of bounds and over long histories.
+ * The place of a new sibling among its neighbours, for every pair of bounds and over long
+ * histories.
  *
  * <p>
- * The label of a sibling is the label of its parent, then any number of even divisions, then one odd
- * division above 1. The oracle for a pair is the order of the plain numbers; the oracle for a history
- * is a list that is edited like the document and knows nothing of labels.
+ * The label of a sibling is the label of its parent, then any number of even divisions, then one
+ * odd division above 1. The oracle for a pair is the order of the plain numbers; the oracle for a
+ * history is a list that is edited like the document and knows nothing of labels.
  * </p>
  */
 @Verifies("JAPI-118")
@@ -41,7 +42,9 @@ class SirixDeweyIDSiblingOrderPropertyTest {
     assertFits(new int[] {1, 2, 3}, new int[] {1, 2, 6, 3});
   }
 
-  /** Every pair of labels with up to three even divisions: equal lengths and neighbours by one too. */
+  /**
+   * Every pair of labels with up to three even divisions: equal lengths and neighbours by one too.
+   */
   @Example
   void everyPairOfShortLabelsHasRoomBetween() {
     final List<int[]> labels = new ArrayList<>();
@@ -96,20 +99,19 @@ class SirixDeweyIDSiblingOrderPropertyTest {
   @Provide
   Arbitrary<Tuple2<int[], int[]>> pairs() {
     final Arbitrary<Tuple2<int[], int[]>> independent = Combinators.combine(labels(), labels()).as(Tuple::of);
-    final Arbitrary<Tuple2<int[], int[]>> beside =
-        Combinators.combine(labels(), Arbitraries.integers().between(0, 6), Arbitraries.of(-1, 1, 2),
-            Arbitraries.integers().between(1, 40)).as((label, position, step, tail) -> {
-              final int changed = PARENT.length + position % (label.length - PARENT.length);
-              final int value = Math.max(2, label[changed] + step);
-              final int[] other = Arrays.copyOf(label, value % 2 == 0
-                  ? changed + 2
-                  : changed + 1);
-              other[changed] = value;
-              if (value % 2 == 0) {
-                other[changed + 1] = 2 * tail + 1;
-              }
-              return Tuple.of(label, other);
-            });
+    final Arbitrary<Tuple2<int[], int[]>> beside = Combinators.combine(labels(), Arbitraries.integers().between(0, 6),
+        Arbitraries.of(-1, 1, 2), Arbitraries.integers().between(1, 40)).as((label, position, step, tail) -> {
+          final int changed = PARENT.length + position % (label.length - PARENT.length);
+          final int value = Math.max(2, label[changed] + step);
+          final int[] other = Arrays.copyOf(label, value % 2 == 0
+              ? changed + 2
+              : changed + 1);
+          other[changed] = value;
+          if (value % 2 == 0) {
+            other[changed + 1] = 2 * tail + 1;
+          }
+          return Tuple.of(label, other);
+        });
     return Arbitraries.oneOf(independent, beside);
   }
 
