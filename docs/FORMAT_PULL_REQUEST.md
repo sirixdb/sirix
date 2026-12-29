@@ -138,7 +138,7 @@ Run on 2026-12-28 and 2026-12-29 on JDK 25, one Gradle task at a time, Error Pro
 | MCP, Kotlin API, CLI, benchmarks, changed-lines plugin | 134, 12, 90, 6 tests and the plugin's pass |
 | Script tests, format of the changelog fragments, documentation index, pinned vectors, private text | pass |
 | `spotlessCheck` | passes |
-| Traceability | two defects, both on main: FMT-307 and FMT-308 have the unknown status `implemented` |
+| Traceability | 389 requirements, no defect |
 | Changed-source mutation, 16 parts over 117 changed source files | 11,594 runs, no mutant open. The branch adds 126 entries: 122 equivalent, each with its proof, and 4 that an allocation test outside the lane kills, with their evidence |
 
 Tests of main whose **input** had to change, with their assertions as they were: `RestoreWindowConformanceTest` and

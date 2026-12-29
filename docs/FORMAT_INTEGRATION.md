@@ -462,6 +462,10 @@ A fifth run followed the last change of the code that puts node histories into a
 JSON 6000 (300 records, 15 revisions), 7000 (500 records), 900, 910 and 920, XML 1798547073, 1798547176 and 1798547285, power
 loss 71, 81 and 91. 368 histories, and 12 with 2,372 stores after a crash, 13 minutes, all pass.
 
+A sixth run followed the last change of the code that reads a record (a branch that could never run went), with new seeds: JSON
+6100 (300 records, 15 revisions), 7100 (500 records), 1010, 1020 and 1030, XML 1798555478, 1798555567 and 1798555672, power loss
+101, 111 and 121. 368 histories, and 12 with 2,332 stores after a crash, 13 minutes beside the test suites, all pass.
+
 `ExactOrRefusedTest` adds 51 values that only look like a time or are odd doubles: each is stored exactly or not in the narrow
 form. `FormatDamageFuzz` damaged 1,700 places (seeds 11, 99, and 77 on a store with `FULL`): 1,053 were refused or declined, 647
 changed no answer, none gave a wrong one. The commands are in [VERIFICATION.md](VERIFICATION.md).
@@ -517,7 +521,6 @@ The histories therefore draw no half surrogate pairs, and the XML ones use neith
 
   A pull request of the whole branch needs a decision about the two manifests; parts that go to main one by one can
   prove their entries with the script.
-* The traceability tool reports the unknown status `implemented` of FMT-307 and FMT-308. That is on main too.
 * Two test classes fail in a worker with 512 MB, the default of Gradle, on a machine that grants a JVM no more:
   `GroupTableSpillPassPlanTest`, which stops the whole worker (on main too), and `ProjectionBulkVsPerEntryBench`,
   which then finds nothing to measure. Both pass with 2 GB.
