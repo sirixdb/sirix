@@ -349,8 +349,8 @@ lookup of a cursor. Both fit together. These places will conflict, all in the cu
   `lookupSlotWithGuard`, where `SlotLocation.data()` is `null`, is then not needed.
 - **`moveToOtherPage`** holds the new page before it gives the old one back. `bindRow` takes a guard as an
   argument for the same reason; there it needs none.
-- **After a failed move** the branch binds the old record again. `stayAfterDamage` does it with a copy, because the view
-  and the row record have moved on. Binding again works for rows, too, and is shorter.
+- **After a failed move** both bind the old record again: the branch in its own way, and `stayAfterDamage` through
+  `moveToSingleton`, which the branch replaces.
 - **The bind by a switch over the kind** saves the call through `FlyweightNode`. `bindRow` has that call today and
   can take the same switch.
 - `RowCursorConformanceTest` counts expanded pages. It fails if the first point is forgotten.

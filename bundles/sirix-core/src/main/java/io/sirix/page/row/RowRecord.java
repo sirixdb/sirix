@@ -113,9 +113,10 @@ public final class RowRecord {
   private RowRecord again(final long key) {
     final RowPage current = page();
     final RowRecord other = new RowRecord();
-    if ((key & -RowRecords.SLOTS) != current.firstKey()
-        || other.moveTo(current, (int) key & RowRecords.SLOTS - 1) <= NO_ROW
-        || other.page == null) { // a removed marker, on which no reader stands
+    if ((key & -RowRecords.SLOTS) == current.firstKey()) {
+      other.moveTo(current, (int) key & RowRecords.SLOTS - 1);
+    }
+    if (other.page == null) { // it stands only on a record
       throw new IllegalStateException("The cursor has left the page of node " + key);
     }
     return other;

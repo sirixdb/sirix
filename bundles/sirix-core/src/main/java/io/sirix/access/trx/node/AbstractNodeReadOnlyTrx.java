@@ -1079,15 +1079,14 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   private int bindRow(final long nodeKey, final KeyValueLeafPage page, final int slotOffset,
       final @Nullable PageGuard newGuard) {
     final RowPage rows = page.rows();
-    if (rows == null) {
-      return ROW_ELSEWHERE;
-    }
     RowRecord record = rowRecord;
     if (record == null) {
       record = new RowRecord();
       rowRecord = record;
     }
-    final int kindId = record.moveTo(rows, slotOffset);
+    final int kindId = rows == null
+        ? RowRecord.OVERFLOW // the page has nothing to read any more; the object path asks for it again
+        : record.moveTo(rows, slotOffset);
     switch (kindId) {
       case RowRecord.NO_ROW -> {
         return bindSlotBesideRows(nodeKey, page, slotOffset, newGuard);
@@ -1106,7 +1105,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     try {
       ((FlyweightNode) singleton).bindRow(record);
     } catch (final RuntimeException | Error failure) {
-      stayAfterDamage(failure);
+      stayAfterDamage();
       throw failure;
     }
     enterRow(nodeKey, singleton, kind, newGuard);
@@ -1152,29 +1151,14 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
 
   /**
    * A damaged link was found while the view was filled, and the reader of the row has gone on. The cursor
-   * gets an object of its old record, so that it still stands where it stood when the error reaches the
-   * caller.
+   * binds its old record again, so that it still stands where it stood when the error reaches the caller.
+   * That record was read without an error before, and its page is still held.
    */
-  private void stayAfterDamage(final Throwable failure) {
-    if (!singletonMode) {
-      return;
+  private void stayAfterDamage() {
+    if (singletonMode) {
+      singletonMode = false; // so that this happens once
+      moveToSingleton(currentNodeKey, cachedNodeReader);
     }
-    final long nodeKey = currentNodeKey;
-    try {
-      if (currentNode != null) {
-        setCurrentNode(currentNode);
-        return;
-      }
-      if (moveToLegacy(nodeKey)) {
-        return;
-      }
-    } catch (final RuntimeException | Error again) {
-      if (again != failure) {
-        failure.addSuppressed(again);
-      }
-    }
-    currentSingleton = null;
-    singletonMode = false;
   }
 
   /** {@link #moveToSingletonFromPage} for a page of rows. */

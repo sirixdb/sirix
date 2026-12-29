@@ -11,7 +11,10 @@ import io.sirix.node.Bytes;
 import io.sirix.node.BytesOut;
 import io.sirix.node.MemorySegmentBytesIn;
 import io.sirix.page.interfaces.Page;
+import io.sirix.page.row.RowRecord;
 import io.sirix.page.row.ShapeAppender;
+import io.sirix.page.row.ShapeTable;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 
 import org.jspecify.annotations.Nullable;
 
@@ -40,6 +43,11 @@ public final class RowPagesInStores {
     /** The shapes a page is encoded with; others than those of the store make a damaged page. */
     default ShapeAppender shapes(final long pageKey, final ShapeAppender ofTheStore) {
       return ofTheStore;
+    }
+
+    /** What is stored in place of the image of a row page, with a checksum that fits. */
+    default byte[] image(final long pageKey, final int revision, final byte[] image, final ShapeTable shapes) {
+      return image;
     }
   }
 
@@ -133,7 +141,8 @@ public final class RowPagesInStores {
       ROW_PAGES.incrementAndGet();
       final KeyValueLeafPage substitute =
           new KeyValueLeafPage(page.getPageKey(), IndexType.DOCUMENT, config, page.getRevision(), null, null);
-      substitute.setCompressedSegment(MemorySegment.ofArray(sink.toByteArray()));
+      substitute.setCompressedSegment(MemorySegment.ofArray(
+          choice.image(page.getPageKey(), page.getRevision(), sink.toByteArray(), appender.table())));
       return substitute;
     } finally {
       slotted.close();
@@ -144,6 +153,63 @@ public final class RowPagesInStores {
     SLOTTED_PAGES.incrementAndGet();
     DECLINED.merge(reason, 1, Integer::sum);
     return null;
+  }
+
+  /** A page that opens and has a record with a link that is none, and the slots of such a record and of others. */
+  public record DamagedLink(byte[] image, int slot, int[] whole) {}
+
+  /**
+   * Change one bit of a row page so that the links of a record cannot be read, while the page opens and at least
+   * {@code whole} of its other records can be read as before.
+   */
+  public static DamagedLink withDamagedLink(final byte[] image, final ShapeTable shapes, final int whole) {
+    final RowRecord reader = new RowRecord();
+    for (int bit = 3 * Byte.SIZE; bit < image.length * Byte.SIZE; bit++) { // behind the page kind and the envelope
+      final byte[] damaged = image.clone();
+      damaged[bit >>> 3] ^= (byte) (1 << (bit & 7));
+      final KeyValueLeafPage page;
+      try {
+        page = RowPageReaderPropertyTest.open(damaged, shapes);
+      } catch (final RuntimeException refused) {
+        continue;
+      }
+      final KeyValueLeafPage right = RowPageReaderPropertyTest.open(image, shapes);
+      try {
+        int slotWithDamage = -1;
+        final IntArrayList others = new IntArrayList();
+        for (int slot = 0; slot < PageLayout.SLOT_COUNT; slot++) {
+          if (reader.moveTo(right.rows(), slot) <= 0 || right.rows().kind(slot) == RowRecord.REMOVED) {
+            continue;
+          }
+          final long links = links(reader);
+          if (reader.moveTo(page.rows(), slot) <= 0) {
+            continue;
+          }
+          try {
+            if (links(reader) == links) {
+              others.add(slot);
+            }
+          } catch (final SirixIOException noLink) {
+            slotWithDamage = slot;
+          }
+        }
+        if (slotWithDamage >= 0 && others.size() >= whole) {
+          return new DamagedLink(damaged, slotWithDamage, others.toIntArray());
+        }
+      } finally {
+        page.close();
+        right.close();
+      }
+    }
+    throw new IllegalStateException("No bit of the page damages a link and nothing else");
+  }
+
+  private static long links(final RowRecord record) {
+    long hash = record.parentKey();
+    hash = hash * 31 + record.rightSiblingKey();
+    hash = hash * 31 + record.leftSiblingKey();
+    hash = hash * 31 + record.firstChildKey();
+    return hash * 31 + record.lastChildKey();
   }
 
   /** Whether a stored image is a row page, for tests that look into a file. */

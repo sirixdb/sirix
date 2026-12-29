@@ -35,6 +35,9 @@ import java.util.stream.Stream;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -224,6 +227,24 @@ final class RowLeafConformanceTest {
         }
       }
     });
+  }
+
+  /** The question that a cursor asks first: a slotted page gives its frame, a page of rows has none until one is made. */
+  @Test
+  void theFrameOfSlotsIsGivenWhenThereIsOne() {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final List<RowRecordFixture> records = RowPageReaderConformanceTest.objects(3, 2);
+    final KeyValueLeafPage slotted = RowPageFixture.page(0, 1, records);
+    assertNotNull(slotted.slottedPageIfPresent());
+    assertSame(slotted.getSlottedPage(), slotted.slottedPageIfPresent());
+    final KeyValueLeafPage rows =
+        RowPageReaderPropertyTest.open(RowPageReaderConformanceTest.image(0, records, shapes), shapes.table());
+    assertNull(rows.slottedPageIfPresent());
+    final MemorySegment made = rows.getSlottedPage();
+    assertNotNull(made);
+    assertSame(made, rows.slottedPageIfPresent());
+    slotted.close();
+    rows.close();
   }
 
   @Test

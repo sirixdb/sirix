@@ -7,6 +7,7 @@ import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.InternalNodeReadOnlyTrx;
+import io.sirix.access.trx.node.json.InternalJsonNodeReadOnlyTrx;
 import io.sirix.access.trx.node.json.objectvalue.ArrayValue;
 import io.sirix.access.trx.node.json.objectvalue.BooleanValue;
 import io.sirix.access.trx.node.json.objectvalue.NullValue;
@@ -19,11 +20,13 @@ import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.cache.BufferManager;
 import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexType;
 import io.sirix.node.NodeKind;
 import io.sirix.node.interfaces.DataRecord;
 import io.sirix.node.interfaces.Node;
+import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.RowPagesInStores;
 import io.sirix.page.row.ShapeAppender;
 import io.sirix.page.row.ShapeFixture;
@@ -49,13 +52,18 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.EnumSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.LongStream;
 import java.util.stream.Stream;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -297,6 +305,8 @@ final class RowCursorConformanceTest {
             final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx(revision)) {
           final long last = expected.getMaxNodeKey();
           assertEquals(last, cursor.getMaxNodeKey());
+          final Set<Object> expectedViews = Collections.newSetFromMap(new IdentityHashMap<>());
+          final Set<Object> views = Collections.newSetFromMap(new IdentityHashMap<>());
           final long[] keys = random.longs(last / 4, 0, last + 70).toArray();
           for (int i = 0; i < last + 70 + keys.length; i++) {
             // First in the order of the keys, then in any order, where most moves go to another page.
@@ -304,7 +314,13 @@ final class RowCursorConformanceTest {
                 ? i
                 : keys[i - (int) last - 70];
             final String where = "revision " + revision + ", node " + key;
-            assertEquals(expected.moveTo(key), cursor.moveTo(key), where);
+            final boolean found = expected.moveTo(key);
+            assertEquals(found, cursor.moveTo(key), where);
+            if (found) {
+              // The view of a kind is one object as long as the records are read in place.
+              assertEquals(expectedViews.add(view(expected)), views.add(view(cursor)), where + ": a view made for it");
+            }
+            assertTrue(guards() <= 4, where + ": pages stay held");
             assertEquals(answers(expected), answers(cursor), where);
             final DataRecord expectedNode = (DataRecord) expected.getNode();
             final DataRecord node = (DataRecord) cursor.getNode();
@@ -326,12 +342,38 @@ final class RowCursorConformanceTest {
         }
       }
     }
+    assertEquals(0, guards());
     assertEquals(KINDS, seen);
     assertEquals(expanded, RowPagesInStores.expandedPages(), "row pages that the cursor had to expand");
   }
 
+  /** The texts and numbers of fields that a caller reads into its own memory, with too little of it, too. */
+  private static void requireSameInBuffersOfTheCaller(final InternalJsonNodeReadOnlyTrx expected,
+      final InternalJsonNodeReadOnlyTrx cursor, final Runnable beforeEach) {
+    final String node = "node " + expected.getNodeKey();
+    final int length = expected.getKind() == NodeKind.OBJECT_NAMED_STRING
+        ? expected.getValueBytes().length
+        : 0;
+    beforeEach.run();
+    final long[] number = {7, 7, 7};
+    final long[] numberFound = number.clone();
+    assertEquals(expected.readFusedPrimitiveNumber(number, 1), cursor.readFusedPrimitiveNumber(numberFound, 1), node);
+    assertArrayEquals(number, numberFound, node);
+    for (final int room : new int[] {0, Math.max(0, length - 1), length, length + 3}) {
+      beforeEach.run();
+      final byte[] bytes = new byte[room];
+      Arrays.fill(bytes, (byte) 7);
+      final byte[] found = bytes.clone();
+      assertEquals(expected.readFusedStringUtf8(bytes), cursor.readFusedStringUtf8(found), node + " into " + room);
+      assertArrayEquals(bytes, found, node + " into " + room);
+    }
+  }
+
   private static void requireSameValue(final JsonNodeReadOnlyTrx expected, final JsonNodeReadOnlyTrx cursor,
       final String where) {
+    requireSameInBuffersOfTheCaller((InternalJsonNodeReadOnlyTrx) expected, (InternalJsonNodeReadOnlyTrx) cursor,
+        () -> {
+        });
     if (expected.isStringValue()) {
       final byte[] value = expected.getValue().getBytes(StandardCharsets.UTF_8);
       assertTrue(cursor.valueEquals(value), where);
@@ -341,6 +383,23 @@ final class RowCursorConformanceTest {
         assertFalse(cursor.valueEquals(value), where);
       }
     }
+  }
+
+  /** How often the document pages in the caches are held: by an open cursor and by its reader, once each. */
+  private static int guards() {
+    final BufferManager caches = Databases.getGlobalBufferManager();
+    int guards = 0;
+    for (final KeyValueLeafPage page : caches.getRecordPageCache().asMap().values()) {
+      guards += page.getIndexType() == IndexType.DOCUMENT
+          ? page.getGuardCount()
+          : 0;
+    }
+    for (final KeyValueLeafPage page : caches.getRecordPageFragmentCache().asMap().values()) {
+      guards += page.getIndexType() == IndexType.DOCUMENT
+          ? page.getGuardCount()
+          : 0;
+    }
+    return guards;
   }
 
   private static void requireSameRecord(final JsonNodeReadOnlyTrx expected, final JsonNodeReadOnlyTrx cursor,
@@ -378,6 +437,7 @@ final class RowCursorConformanceTest {
         seen.add(expected.getKind());
         final String where = expected.getKind() + " " + key + ": ";
         final int kind = expected.getKind().getId() & 0xFF;
+        final long asKey = key;
         final long other = sameKind[kind];
         sameKind[kind] = key;
         for (final Method accessor : ACCESSORS) {
@@ -387,6 +447,11 @@ final class RowCursorConformanceTest {
           assertEquals(call(accessor, expected), call(accessor, cursor), where + accessor.getName());
         }
         expected.moveTo(key);
+        requireSameInBuffersOfTheCaller((InternalJsonNodeReadOnlyTrx) expected, (InternalJsonNodeReadOnlyTrx) cursor,
+            () -> {
+              askEverything(cursor, other);
+              cursor.moveTo(asKey);
+            });
         final Object expectedView = view(expected);
         for (final Method accessor : accessorsOf(expectedView.getClass())) {
           if (!isValue(accessor)) {
@@ -519,5 +584,59 @@ final class RowCursorConformanceTest {
       assertTrue(cursor.moveTo(2_100));
       assertTrue(cursor.moveTo(6));
     }
+  }
+
+  /**
+   * Rule 8: a damaged link fails the move, whether it goes to another page or not, and the cursor stays where it
+   * was, on a record of the same kind, too. Nothing stays held.
+   */
+  @Test
+  void aDamagedLinkFailsTheMoveAndTheCursorStaysWhereItWas() {
+    final Path path = directory.resolve("link");
+    final AtomicReference<RowPagesInStores.DamagedLink> damage = new AtomicReference<>();
+    try (final RowPagesSwitch _ = RowPagesSwitch.on(new RowPagesInStores.Choice() {
+      @Override
+      public boolean takesRows(final long pageKey, final int revision) {
+        return true;
+      }
+
+      @Override
+      public byte[] image(final long pageKey, final int revision, final byte[] image, final ShapeTable shapes) {
+        if (pageKey != 1) {
+          return image;
+        }
+        damage.set(RowPagesInStores.withDamagedLink(image, shapes, 50));
+        return damage.get().image();
+      }
+    })) {
+      write(path, VersioningType.FULL, 3, 1);
+    }
+    final long damaged = 1_024 + damage.get().slot();
+    final Set<NodeKind> seen = EnumSet.noneOf(NodeKind.class);
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx(1)) {
+      final LongStream samePage = Arrays.stream(damage.get().whole()).mapToLong(slot -> 1_024 + slot);
+      for (final long key : LongStream.concat(samePage, LongStream.rangeClosed(0, 120)).toArray()) {
+        for (int asked = 0; asked < 3; asked++) {
+          assertTrue(cursor.moveTo(key));
+          seen.add(cursor.getKind());
+          final String before = answers(cursor);
+          assertTrue(cursor.moveTo(2_100) && cursor.moveTo(key));
+          if (asked == 1) {
+            assertEquals(key, cursor.getNode().getNodeKey());
+          } else if (asked == 2) {
+            assertEquals(key, ((InternalNodeReadOnlyTrx<?>) cursor).getCurrentNode().getNodeKey());
+          }
+          final SirixIOException refused = assertThrows(SirixIOException.class, () -> cursor.moveTo(damaged));
+          assertTrue(refused.getMessage().startsWith("Damaged row page 1: "), refused.getMessage());
+          assertEquals(key, cursor.getNodeKey());
+          assertEquals(before, answers(cursor), "node " + key);
+          assertTrue(guards() <= 2, "pages stay held");
+        }
+      }
+    }
+    assertEquals(0, guards());
+    assertTrue(seen.size() > 9, "only " + seen);
   }
 }

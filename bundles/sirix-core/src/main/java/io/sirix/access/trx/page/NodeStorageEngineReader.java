@@ -3119,20 +3119,15 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       if (newest.holdsNodeHistoryRuns()) {
         return KeyValueLeafPage.mergeNodeHistory(pages, revisionNumber);
       }
-      if (haveRows(pages)) {
+      boolean rows = false;
+      for (int i = 0; i < pages.size(); i++) {
+        rows |= ((KeyValueLeafPage) pages.get(i)).holdsRows();
+      }
+      if (rows) {
         return KeyValueLeafPage.mergeRows(pages, revisionNumber, shapesOfPages());
       }
     }
     return versioningApproach.combineRecordPages(pages, maxRevisionsToRestore, this);
-  }
-
-  private static boolean haveRows(final List<KeyValuePage<DataRecord>> pages) {
-    for (int i = 0; i < pages.size(); i++) {
-      if (((KeyValueLeafPage) pages.get(i)).holdsRows()) {
-        return true;
-      }
-    }
-    return false;
   }
 
   KeyValueLeafPage readRecordPageFromExactReference(final PageReference pageReference) {

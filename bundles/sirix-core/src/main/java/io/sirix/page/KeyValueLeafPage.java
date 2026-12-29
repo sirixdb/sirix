@@ -4862,16 +4862,15 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
   private synchronized @Nullable MemorySegment expandRows() {
     final RowLeaf leaf = rowLeaf;
-    if (slottedPage != null || leaf == null) {
-      return slottedPage;
+    if (slottedPage == null && leaf != null) {
+      final MemorySegment frame = leaf.expand(recordPageKey, revision, areDeweyIDsStored, segmentAllocator);
+      // The frame last: whoever sees it has to see its bytes and the numbers that belong to it.
+      slottedPageCapacity = (int) frame.byteSize();
+      cachedHeapEnd = PageLayout.getHeapEnd(frame);
+      cachedHeapUsed = PageLayout.getHeapUsed(frame);
+      cachedPopulatedCount = PageLayout.getPopulatedCount(frame);
+      publishSlottedPage(frame.reinterpret(slottedPageCapacity));
     }
-    final MemorySegment frame = leaf.expand(recordPageKey, revision, areDeweyIDsStored, segmentAllocator);
-    // The frame last: whoever sees it has to see its bytes and the numbers that belong to it.
-    slottedPageCapacity = (int) frame.byteSize();
-    cachedHeapEnd = PageLayout.getHeapEnd(frame);
-    cachedHeapUsed = PageLayout.getHeapUsed(frame);
-    cachedPopulatedCount = PageLayout.getPopulatedCount(frame);
-    publishSlottedPage(frame.reinterpret(slottedPageCapacity));
     return slottedPage;
   }
 
@@ -4883,16 +4882,12 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   /** Move a page that takes no more slots into the smallest frame that holds it. */
   void shrinkFrame() {
     final int used = PageLayout.HEAP_START + cachedHeapEnd;
-    if (slottedPage == null || used > slottedPageCapacity >>> 1) {
-      return;
+    if (slottedPage != null
+        && FrameSlotAllocator.indexForSize(used) != FrameSlotAllocator.indexForSize(slottedPageCapacity)) {
+      final MemorySegment smaller = segmentAllocator.allocate(used);
+      MemorySegment.copy(slottedPage, 0, smaller, 0, used);
+      setSlottedPage(smaller);
     }
-    final MemorySegment smaller = segmentAllocator.allocate(used);
-    if (smaller.byteSize() >= slottedPageCapacity) {
-      segmentAllocator.release(smaller);
-      return;
-    }
-    MemorySegment.copy(slottedPage, 0, smaller, 0, used);
-    setSlottedPage(smaller);
   }
 
   /** Wrap a filled node-history frame, which the page owns from here on. */

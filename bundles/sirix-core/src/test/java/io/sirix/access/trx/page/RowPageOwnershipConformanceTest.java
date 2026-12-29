@@ -1,0 +1,213 @@
+/*
+ * Copyright (c) 2026, SirixDB. All rights reserved.
+ */
+package io.sirix.access.trx.page;
+
+import io.sirix.access.DatabaseConfiguration;
+import io.sirix.access.Databases;
+import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.page.NodeStorageEngineReader.SlotOrCachedResult;
+import io.sirix.api.Database;
+import io.sirix.api.json.JsonNodeReadOnlyTrx;
+import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.api.json.JsonResourceSession;
+import io.sirix.cache.Allocators;
+import io.sirix.cache.BufferManager;
+import io.sirix.cache.FrameSlotAllocator;
+import io.sirix.exception.SirixIOException;
+import io.sirix.index.IndexType;
+import io.sirix.node.NodeKind;
+import io.sirix.node.interfaces.DataRecord;
+import io.sirix.page.KeyValueLeafPage;
+import io.sirix.page.row.ShapeTable;
+import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.settings.Constants;
+import io.sirix.settings.VersioningType;
+import io.sirix.spec.Verifies;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * FMT-272, rules 3 and 4: a read of row pages that is refused holds no page and no memory afterwards, and
+ * neither does a read that gave a record.
+ */
+@Isolated
+@Verifies("FMT-272")
+final class RowPageOwnershipConformanceTest {
+
+  private static final int PAGE = 1 << Constants.NDP_NODE_COUNT_EXPONENT;
+
+  @TempDir
+  private Path directory;
+
+  @AfterEach
+  void clearGlobalCaches() {
+    Databases.clearGlobalCaches();
+  }
+
+  /** Four pages, and a second revision in which each of them has a number that is another and an object less. */
+  private Path store(final VersioningType versioning) {
+    final Path file = directory.resolve(versioning.name());
+    Databases.createJsonDatabase(new DatabaseConfiguration(file));
+    try (final RowPagesSwitch _ = RowPagesSwitch.on();
+        final Database<JsonResourceSession> database = Databases.openJsonDatabase(file)) {
+      database.createResource(ResourceConfiguration.newBuilder("r").versioningApproach(versioning).build());
+      try (final JsonResourceSession session = database.beginResourceSession("r");
+          final JsonNodeTrx writer = session.beginNodeTrx()) {
+        final StringBuilder document = new StringBuilder("[");
+        for (int i = 0; i < 2 * PAGE; i++) {
+          document.append(i == 0
+              ? ""
+              : ",").append("{\"n\":").append(i).append('}');
+        }
+        writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(document.append(']').toString()));
+        for (long page = 0; page < 4; page++) {
+          moveToNext(writer, page * PAGE + 20, NodeKind.OBJECT_NAMED_NUMBER);
+          writer.setNumberValue(-7);
+          moveToNext(writer, page * PAGE + 40, NodeKind.OBJECT);
+          writer.remove();
+        }
+        writer.commit();
+      }
+    }
+    Databases.clearGlobalCaches();
+    return file;
+  }
+
+  private static void moveToNext(final JsonNodeTrx writer, final long from, final NodeKind kind) {
+    long key = from;
+    while (!writer.moveTo(key) || writer.getKind() != kind) {
+      key++;
+    }
+  }
+
+  private static int[] liveFrames() {
+    final FrameSlotAllocator allocator = assertInstanceOf(FrameSlotAllocator.class, Allocators.getInstance());
+    final int[] live = new int[FrameSlotAllocator.SIZE_CLASSES.length];
+    Arrays.setAll(live, allocator::liveSlotCount);
+    return live;
+  }
+
+  private static int guards() {
+    final BufferManager caches = Databases.getGlobalBufferManager();
+    int guards = 0;
+    for (final KeyValueLeafPage page : caches.getRecordPageCache().asMap().values()) {
+      guards += page.getGuardCount();
+    }
+    for (final KeyValueLeafPage page : caches.getRecordPageFragmentCache().asMap().values()) {
+      guards += page.getGuardCount();
+    }
+    return guards;
+  }
+
+  /** The older of two fragments does not open, after the newer one was read. */
+  @ParameterizedTest
+  @EnumSource(value = VersioningType.class, names = {"DIFFERENTIAL", "INCREMENTAL", "SLIDING_SNAPSHOT"})
+  void aFragmentThatIsRefusedLeavesNothingBehind(final VersioningType versioning) {
+    final Path file = store(versioning);
+    final int[] before = liveFrames();
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(file);
+        final JsonResourceSession session = database.beginResourceSession("r");
+        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx(2)) {
+      assertTrue(cursor.moveTo(PAGE - 1));
+      final NodeStorageEngineReader reader = assertInstanceOf(NodeStorageEngineReader.class,
+          cursor.getStorageEngineReader());
+      final ShapeTable shapes = reader.shapes();
+      final AtomicInteger opened = new AtomicInteger();
+      // The newest fragment is opened first; for the other one the table has no shape.
+      reader.readShapesFrom(() -> opened.getAndIncrement() == 0
+          ? shapes
+          : ShapeTable.EMPTY);
+      for (long page = 1; page < 4; page++) {
+        final long key = page * PAGE + 1;
+        opened.set(0);
+        final SirixIOException refused = assertThrows(SirixIOException.class, () -> cursor.moveTo(key));
+        final String message = String.valueOf(refused.getMessage());
+        assertTrue(message.startsWith("Damaged row page " + page + ": it names shape ")
+            && message.endsWith(", the shape table has 0"), message);
+        assertEquals(2, opened.get());
+        assertEquals(PAGE - 1, cursor.getNodeKey());
+      }
+    }
+    requireNothingLeft(before);
+  }
+
+  private static void requireNothingLeft(final int[] framesBefore) {
+    assertEquals(0, guards());
+    Databases.clearGlobalCaches();
+    assertArrayEquals(framesBefore, liveFrames(), "frames");
+  }
+
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void aShapeTableThatCannotBeReadLeavesNothingBehind(final VersioningType versioning) {
+    final Path file = store(versioning);
+    final int[] before = liveFrames();
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(file);
+        final JsonResourceSession session = database.beginResourceSession("r");
+        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx(2)) {
+      assertTrue(cursor.moveTo(1));
+      final NodeStorageEngineReader reader = assertInstanceOf(NodeStorageEngineReader.class,
+          cursor.getStorageEngineReader());
+      reader.readShapesFrom(() -> {
+        throw new IllegalStateException("no shapes");
+      });
+      for (long page = 1; page < 4; page++) {
+        final long key = page * PAGE + 1;
+        assertThrows(IllegalStateException.class, () -> cursor.moveTo(key));
+      }
+      reader.readShapesFrom(reader::shapes);
+      assertTrue(cursor.moveTo(PAGE + 1));
+    }
+    requireNothingLeft(before);
+  }
+
+  /** A row has no bytes of a record, so a lookup of a slot gives the record itself and holds nothing. */
+  @Test
+  void aLookupOfASlotGivesTheRecordAndHoldsNothing() {
+    final Path file = store(VersioningType.SLIDING_SNAPSHOT);
+    final int[] frames = liveFrames();
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(file);
+        final JsonResourceSession session = database.beginResourceSession("r");
+        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx(2)) {
+      final NodeStorageEngineReader reader = assertInstanceOf(NodeStorageEngineReader.class,
+          cursor.getStorageEngineReader());
+      final int[] found = new int[2];
+      for (long key = PAGE; key < 2 * PAGE; key++) {
+        final boolean there = cursor.moveTo(key);
+        final int before = guards();
+        final SlotOrCachedResult result = reader.lookupSlotOrCached(key, IndexType.DOCUMENT, -1);
+        assertEquals(before, guards(), "node " + key);
+        assertNull(result.slotLocation());
+        final DataRecord record = result.cachedRecord();
+        assertEquals(there, record != null, "node " + key);
+        if (there) {
+          assertNotNull(record);
+          assertEquals(key, record.getNodeKey());
+          assertEquals(cursor.getKind(), record.getKind());
+        }
+        found[there
+            ? 1
+            : 0]++;
+      }
+      assertArrayEquals(new int[] {2, PAGE - 2}, found);
+    }
+    requireNothingLeft(frames);
+  }
+}

@@ -18,6 +18,7 @@ import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -31,7 +32,10 @@ final class NumberOfBytesTest {
     final byte[] around = new byte[bytes.length + 4];
     Arrays.fill(around, (byte) 1);
     System.arraycopy(bytes, 0, around, 2, bytes.length);
-    return RowRecords.isNumberOfBytes(MemorySegment.ofArray(around), 2, bytes.length);
+    final boolean number = RowRecords.isNumberOfBytes(MemorySegment.ofArray(around), 2, bytes.length);
+    // It reads none of them: the same without them, when a read behind the end is an error.
+    assertEquals(number, RowRecords.isNumberOfBytes(MemorySegment.ofArray(bytes), 0, bytes.length));
+    return number;
   }
 
   @Test
