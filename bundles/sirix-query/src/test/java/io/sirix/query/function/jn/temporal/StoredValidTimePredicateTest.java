@@ -33,8 +33,8 @@ final class StoredValidTimePredicateTest {
       for (int index = 0; index < bounds.length; index++) {
         final String from = bounds[index];
         final String to = bounds[(index + 1) % bounds.length];
-        final var collection = store.create("dates", "r" + index, "{\"vf\":\"" + from + "\",\"vt\":\"" + to + "\"}");
-        final JsonDBObject stored = (JsonDBObject) collection.getDocument("r" + index);
+        final var collection = store.create("dates" + index, "r", "{\"vf\":\"" + from + "\",\"vt\":\"" + to + "\"}");
+        final JsonDBObject stored = (JsonDBObject) collection.getDocument("r");
         final var general =
             new ArrayObject(new QNm[] {new QNm("vf"), new QNm("vt")}, new Sequence[] {new Str(from), new Str(to)});
         for (final Instant probe : probes) {

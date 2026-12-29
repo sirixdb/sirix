@@ -41,10 +41,10 @@ final class StoredDateTimeTest {
         final var chain = SirixCompileChain.createWithJsonStore(store)) {
       for (int index = 0; index < forms.length; index++) {
         final String text = forms[index];
-        final String resource = "r" + index;
-        store.create("dates", resource, "{\"ts\":\"" + text + "\"}");
+        final String database = "dates" + index;
+        store.create(database, "r", "{\"ts\":\"" + text + "\"}");
         for (final String cast : new String[] {"xs:dateTime($d.ts)", "$d.ts cast as xs:dateTime"}) {
-          final Query query = new Query(chain, "let $d := jn:doc('dates','" + resource + "') return " + cast);
+          final Query query = new Query(chain, "let $d := jn:doc('" + database + "','r') return " + cast);
           final DateTime expected;
           try {
             expected = new DateTime(text);

@@ -23,6 +23,7 @@ package io.sirix.service.xml.shredder;
 
 import io.sirix.access.Databases;
 import io.sirix.exception.SirixException;
+import io.sirix.exception.SirixIOException;
 import io.sirix.service.xml.serialize.XmlSerializer;
 import org.junit.After;
 import org.junit.Before;
@@ -35,12 +36,15 @@ import javax.xml.XMLConstants;
 import javax.xml.namespace.QName;
 import javax.xml.stream.XMLEventFactory;
 import javax.xml.stream.events.StartElement;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.LinkedList;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertThrows;
 
 /**
  * Test WikipediaImport.
@@ -64,6 +68,26 @@ public class WikipediaImportTest {
   @After
   public void tearDown() throws SirixException {
     XmlTestHelper.closeEverything();
+  }
+
+  /** A document type could name any file of this machine; its content must not reach the database. */
+  @Test
+  public void testAnInputCannotPullInAnotherFile() throws Exception {
+    final Path directory = Files.createTempDirectory("wikipedia");
+    final Path other = Files.writeString(directory.resolve("other.txt"), "content of another file");
+    final Path input = Files.writeString(directory.resolve("input.xml"),
+        "<!DOCTYPE m [<!ENTITY other SYSTEM \"" + other.toUri() + "\">]><m><page>&other;</page></m>");
+    final Path target = directory.resolve("target");
+    try {
+      assertThrows(SirixIOException.class,
+          () -> WikipediaImport.main(new String[] {input.toString(), target.toString()}));
+      assertFalse(Files.exists(target));
+    } finally {
+      Databases.removeDatabase(target);
+      Files.delete(input);
+      Files.delete(other);
+      Files.delete(directory);
+    }
   }
 
   @Ignore

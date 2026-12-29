@@ -25,6 +25,7 @@ import io.brackit.query.atomic.QNm;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.api.Database;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.exception.SirixException;
@@ -32,6 +33,7 @@ import io.sirix.exception.SirixIOException;
 import io.sirix.node.xml.ElementNode;
 import io.sirix.service.InsertPosition;
 import io.sirix.service.ShredderCommit;
+import io.sirix.service.ShredderTarget;
 import io.sirix.settings.Constants;
 import io.sirix.utils.LogWrapper;
 import org.slf4j.LoggerFactory;
@@ -322,26 +324,28 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
     final long time = System.nanoTime();
     final Path target = Paths.get(args[1]);
     final DatabaseConfiguration config = new DatabaseConfiguration(target);
-    Databases.removeDatabase(target);
-    Databases.createXmlDatabase(config);
-
-    try (final var db = Databases.openXmlDatabase(target)) {
-      db.createResource(new ResourceConfiguration.Builder("shredded").build());
-      try (final XmlResourceSession resourceSession = db.beginResourceSession("shredded");
-          final XmlNodeTrx wtx = resourceSession.beginNodeTrx();
-          final FileInputStream fis = new FileInputStream(Paths.get(args[0]).toFile())) {
-        final XMLEventReader reader = createFileReader(fis);
-        final boolean includeCoPI = args.length == 3 && Boolean.parseBoolean(args[2]);
-        final XmlShredder shredder =
-            new XmlShredder.Builder(wtx, reader, InsertPosition.AS_FIRST_CHILD).commitAfterwards()
-                                                                               .includeComments(includeCoPI)
-                                                                               .includePIs(includeCoPI)
-                                                                               .build();
-        shredder.call();
-      }
-    }
+    final boolean includeCoPI = args.length == 3 && Boolean.parseBoolean(args[2]);
+    // spec: JAPI-311 -- a taken target is refused before the input is opened
+    ShredderTarget.<XmlResourceSession, IOException>fill(target, Databases.createAndOpenXmlDatabase(config),
+        database -> shredFile(Paths.get(args[0]), database, includeCoPI));
 
     LOGWRAPPER.info(" done [" + (System.nanoTime() - time) / 1000000 + " ms].");
+  }
+
+  private static void shredFile(final Path file, final Database<XmlResourceSession> db, final boolean includeCoPI)
+      throws IOException {
+    db.createResource(new ResourceConfiguration.Builder("shredded").build());
+    try (final XmlResourceSession resourceSession = db.beginResourceSession("shredded");
+        final XmlNodeTrx wtx = resourceSession.beginNodeTrx();
+        final FileInputStream fis = new FileInputStream(file.toFile())) {
+      final XMLEventReader reader = createFileReader(fis);
+      final XmlShredder shredder =
+          new XmlShredder.Builder(wtx, reader, InsertPosition.AS_FIRST_CHILD).commitAfterwards()
+                                                                             .includeComments(includeCoPI)
+                                                                             .includePIs(includeCoPI)
+                                                                             .build();
+      shredder.call();
+    }
   }
 
   /**
