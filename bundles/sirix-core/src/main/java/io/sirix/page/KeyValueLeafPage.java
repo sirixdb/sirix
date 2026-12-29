@@ -327,6 +327,16 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       (int) FrameSlotAllocator.SIZE_CLASSES[FrameSlotAllocator.SIZE_CLASSES.length - 1];
 
   /**
+   * The heap end behind which the largest frame counts as full: what is left may be too small for a
+   * record and for the second copy of it that is stored with its DeweyID.
+   */
+  private static final int FULL_HEAP_END =
+      MAX_SLOTTED_PAGE_CAPACITY - PageLayout.HEAP_START - 2 * PageConstants.MAX_RECORD_SIZE;
+
+  /** Bytes of garbage in a full heap from which on {@link #reclaimHeap()} moves its records. */
+  private static final int LEAST_GARBAGE = MAX_SLOTTED_PAGE_CAPACITY >>> 3;
+
+  /**
    * Per-thread handle for the cold-path workspace in which one bounded side-slot image is built. The
    * workspace is allocator scratch borrowed for one image and returned once the sidecar has taken its
    * copy; the handle is reused so a borrow allocates nothing, and holds no memory in between.
@@ -1375,6 +1385,62 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       growSlottedPage();
     }
     return PageLayout.heapAbsoluteOffset(heapEnd);
+  }
+
+  /** Called for every record a flush or the commit places: small, so that it is inlined there. */
+  private void reclaimFullHeap() {
+    if (cachedHeapEnd > FULL_HEAP_END) {
+      reclaimHeap();
+    }
+  }
+
+  /**
+   * Move the live records of a full heap to a new frame, without the bytes that replaced and resized
+   * records left behind (TXN-314). Less garbage than {@link #LEAST_GARBAGE} stays, so that a page
+   * full of live records is not copied for every record. A smaller frame grows.
+   *
+   * <p>
+   * Only {@link #addReferences} asks for it, when a flush or the commit places the records of the
+   * page. The records get other offsets, and a writer in the middle of an operation can hold a node
+   * that is bound to its old one: a write singleton is in no list from which it could be unbound. An
+   * update that finds no room leaves its record in {@link #records} for {@link #processEntries}.
+   */
+  private void reclaimHeap() {
+    if (slottedPageCapacity != MAX_SLOTTED_PAGE_CAPACITY || cachedHeapEnd - cachedHeapUsed < LEAST_GARBAGE
+        || needsGlobalStringResolution()) {
+      return;
+    }
+    // The writer changes a copy or an expanded page, so every record is in the heap.
+    assert isFullyMaterialized() : "a chunk that is expanded later would go to the former offsets";
+    final int capacity = slottedPageCapacity;
+    final MemorySegment allocated = segmentAllocator.allocate(capacity);
+    final MemorySegment compacted = allocated.reinterpret(capacity);
+    final MemorySegment previous = slottedPage;
+    int end = 0;
+    try {
+      MemorySegment.copy(previous, 0L, compacted, 0L, PageLayout.HEAP_START);
+      for (int word = 0; word < BITMAP_WORDS; word++) {
+        long populated = PageLayout.getBitmapWord(previous, word);
+        while (populated != 0L) {
+          final int slot = (word << 6) + Long.numberOfTrailingZeros(populated);
+          populated &= populated - 1L;
+          final int length = PageLayout.getDirDataLength(previous, slot);
+          MemorySegment.copy(previous, PageLayout.heapAbsoluteOffset(PageLayout.getDirHeapOffset(previous, slot)),
+              compacted, PageLayout.heapAbsoluteOffset(end), length);
+          PageLayout.setDirEntry(compacted, slot, end, length, PageLayout.getDirNodeKindId(previous, slot));
+          end += length;
+        }
+      }
+      unbindFlyweightsOwnedBy(previous);
+    } catch (final RuntimeException | Error failure) {
+      segmentAllocator.release(allocated);
+      throw failure;
+    }
+    // Published before the former frame goes back, for the reason growSlottedPage() gives.
+    publishSlottedPage(compacted);
+    updateHeapEnd(end);
+    assert end == cachedHeapUsed : "live records of " + end + " bytes, counted " + cachedHeapUsed;
+    segmentAllocator.release(previous.reinterpret(capacity));
   }
 
   /** Ensure append capacity without ever asking the allocator for a frame above its final class. */
@@ -8387,6 +8453,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
           final boolean needsPreservation = PageLayout.isSlotPreserved(slottedPage, i);
           if (needsPreservation && !hasLogicalCarrierShadowingPreservation(i, completePageRef)) {
             // Copies inline or sidecar carrier, preserving kind, Dewey metadata and companion ref.
+            reclaimFullHeap();
             copySlotFromPage(completePageRef, i);
           }
         }
@@ -8416,6 +8483,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
           // their data is already serialized to the slotted page heap via serializeToHeap() in setRecord().
           continue;
         }
+        reclaimFullHeap();
         if (record instanceof FlyweightNode fn) {
           if (fn.isBound()) {
             // Record data is already in the heap via serializeToHeap() — skip serialization.

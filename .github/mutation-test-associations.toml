@@ -385,6 +385,11 @@ tests = ["io.sirix.page.chunked.ChunkedPageFrameBytesTest", "io.sirix.cache.Shar
 class = "io.sirix.cache.CacheablePage"
 tests = ["io.sirix.cache.ShardedPageCacheFrameClassEvictionTest", "io.sirix.cache.FrameStarvationTest", "io.sirix.page.CompactImageOwnershipTest"]
 
+# TXN-314: the visit of the pages a flush writes.
+[[association]]
+class = "io.sirix.cache.TransactionIntentLog"
+tests = ["io.sirix.cache.TransactionIntentLogActiveRecordPageTest"]
+
 [[association]]
 class = "io.sirix.cache.VirtualMemory"
 tests = ["io.sirix.cache.PlatformReleaseSemanticsTest"]

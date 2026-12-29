@@ -161,6 +161,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.stream.IntStream;
 
 import static io.sirix.utils.Preconditions.checkArgument;
@@ -2446,12 +2447,17 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     if (spillingStorageEpochs && insertFsstEnabled) {
       captureEpochFsstSamples();
     }
+    if (!spillingStorageEpochs) {
+      // Spilled pages never reach the data file as they are, so only this mode has to choose.
+      log.holdChangingRecordPages(insertsContinueOnPage);
+    }
     if (STAGE_ADOPTED_OVERFLOW_CARRIERS && carrierStagingSupported()) {
       // Only this epoch's mutable pages are visited. Materializing on the foreground thread exposes
       // overflow carriers before the snapshot serializer would create them on a disposable copy and
       // pin the original until commit. Staging may rotate a full side-page batch, so it must happen
       // BEFORE startAsyncFlush acquires the append permit.
-      log.forEachActiveRecordPage(activeRecordCarrierStager);
+      // The pages the flush holds back keep their records as they are (TXN-314).
+      log.forEachRecordPageToWrite(activeRecordCarrierStager);
     }
     startAsyncFlush(true);
   }
@@ -5836,10 +5842,12 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     // deep-copy CoW — mutating a frozen page the background thread is concurrently serializing.
     // Frozen results are returned (their content is current until the CoW) but resolved fresh on
     // each call; the container is cached once the write path has CoW'd it into the current TIL.
-    if (resolved != null && !log.isFrozen(reference)) {
-      pageContainerCache.put(new IndexLogKey(indexType, recordPageKey, indexNumber, revision), resolved);
-    }
+    // A page the last flush held back stays out as well until its first change: the write that finds
+    // it here would not tell the log that the page changed (TXN-314).
     if (resolved != null) {
+      if (!log.isFrozen(reference) && !log.isHeldUnchanged(reference)) {
+        pageContainerCache.put(new IndexLogKey(indexType, recordPageKey, indexNumber, revision), resolved);
+      }
       readPageResolution.setPageContainer(resolved);
     } else if (isOwnedUncommittedPage(reference.getKey())) {
       readPageResolution.setDurableReference(reference);
@@ -5968,6 +5976,8 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
           // the synchronous CoW path never fires. Without this, every read for the rest of the
           // epoch returns the frozen (stale) page while writes go into the copy (#1077).
           storageEngineReader.invalidateMostRecentlyReadRecordPage(indexType, indexNumber);
+        } else {
+          log.noteRecordPageChanged(reference);
         }
         return attachDocumentStringResolver(pageContainer, recordPageKey, indexType);
       }
@@ -5979,7 +5989,11 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
         appendLogRecord(reference, pageContainer);
         return pageContainer;
       } else {
+        final boolean writtenBefore = isOwnedUncommittedPage(reference.getKey());
         pageContainer = dereferenceRecordPageForModification(reference);
+        if (writtenBefore) {
+          log.noteRecordPageWrittenBefore(reference);
+        }
         return attachDocumentStringResolver(pageContainer, recordPageKey, indexType);
       }
     };
@@ -6593,6 +6607,22 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
 
   /** Memo of {@link #carrierStagingSupported()}: 0 unknown, 1 supported, 2 unsupported. */
   private byte carrierStagingSupport;
+
+  private final Predicate<KeyValueLeafPage> insertsContinueOnPage = this::insertsContinueOn;
+
+  /**
+   * Whether the next inserts change {@code page} (TXN-314). The document and the record revisions
+   * grow at their end. The page before the last one of the document counts as well: a flush often
+   * starts with a new page, and the nodes the insert has open are on the one before.
+   */
+  private boolean insertsContinueOn(final KeyValueLeafPage page) {
+    final long lastPageKey = storageEngineReader.pageKeyDocument(newRevisionRootPage.getMaxNodeKeyInDocumentIndex());
+    return switch (page.getIndexType()) {
+      case DOCUMENT -> page.getPageKey() >= lastPageKey - 1;
+      case RECORD_TO_REVISIONS -> page.getPageKey() >= lastPageKey;
+      default -> false;
+    };
+  }
 
   private final Consumer<KeyValueLeafPage> activeRecordCarrierStager = page -> {
     if (!page.isAdoptedImmutableForFlush()) {

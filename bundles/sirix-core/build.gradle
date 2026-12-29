@@ -410,6 +410,7 @@ def zeroAllocationBudgetTest = tasks.register('zeroAllocationBudgetTest', Test) 
         // Paired HOT puts must not count one-off top-tier compile-request allocations.
         includeTestsMatching 'io.sirix.budget.HotWriterLeafRetentionAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.ZeroAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.budget.HeldRecordPagesAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.DiffReadWorkObservationAllocationTest'
         includeTestsMatching 'io.sirix.service.json.serialize.DiffReadWireAllocationBudgetTest'
         includeTestsMatching 'io.sirix.service.json.serialize.NodeRevisionAllocationBudgetTest'
@@ -800,6 +801,7 @@ tasks.named('test', Test).configure {
     exclude 'io/sirix/page/pax/ConfinedWriterArenaStrategyTest*.class'
     exclude 'io/sirix/cache/Lz4OwnershipFailureTest*.class'
     exclude 'io/sirix/access/ConfigurationStartupTest*.class'
+    exclude 'io/sirix/budget/HeldRecordPagesAllocationBudgetTest*.class'
     exclude 'io/sirix/index/interval/ValidTimeDisabledLookupCacheTest*.class'
     exclude 'io/sirix/index/projection/GlobalValueDictionaryReadViewMissPathTest*.class'
     exclude 'io/sirix/budget/InlineSlotCopyAllocationBudgetTest*.class'
