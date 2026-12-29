@@ -893,9 +893,7 @@ public final class NumberRegionSimd {
     int i = start;
     final int offered = liveBits == null
         ? n
-        : extremes && span == -1L
-            ? 0 // every long is inside, so extremesOfGroups has no value to put for a deleted one
-            : valuesWorthGrouping(liveCount(liveBits, n), n, bitWidth);
+        : valuesWorthGrouping(liveCount(liveBits, n), n, bitWidth);
     if (LANES > 2 && (bitWidth == Long.SIZE || BitUnpackSimd.supports(bitWidth))
         && BitUnpackSimd.vectorProfitable(offered)) {
       final BitUnpackSimd.Plan plan = bitWidth == Long.SIZE
@@ -907,7 +905,12 @@ public final class NumberRegionSimd {
           : Math.min(end - LANES, BitUnpackSimd.lastVectorGroupStart(payload.byteSize(), valueBytesOffset, bitWidth));
       final int groupsEnd = groupsEnd(start, lastGroup);
       i = extremes
-          ? extremesOfGroups(payload, valueBytesOffset, plan, base, start, groupsEnd, lo, span, liveBits, out)
+          ? extremesOfGroups(payload, valueBytesOffset, plan, base, start, groupsEnd, lo, span, liveBits,
+              span == -1L && liveBits != null
+                  ? BitUnpackSimd.decodeAt(payload, valueBytesOffset, bitWidth, BitUnpackSimd.maskFor(bitWidth),
+                      nextLive(liveBits, start, start, end))
+                  : lo - base - 1L,
+              out)
           : Math.unsignedMultiplyHigh(span, n) == 0L
               ? sumOfGroups(payload, valueBytesOffset, plan, lo - base, start, groupsEnd, span, liveBits, out)
               : wideSumOfGroups(payload, valueBytesOffset, plan, lo - base, start, groupsEnd, span, liveBits, out);
@@ -1094,24 +1097,25 @@ public final class NumberRegionSimd {
    * The loop keeps the smallest distance from {@code lo} and the smallest one to {@code hi}, each
    * with its top bit flipped, so that the signed order of the lanes is the unsigned order of the
    * distances. A value outside the interval is farther than {@code span} from both ends, behind every
-   * match, and needs no mask. A value that is not current is replaced by {@code lo - 1}, which is
-   * outside unless the interval holds every long; the caller keeps that one away.
+   * match, and needs no mask.
    *
    * <p>
    * Do not call a masked {@code lanewise} here: depending on what else the process has compiled,
    * HotSpot boxes the vectors of every group for it. {@code min}, {@code blend} and the masked
    * {@code add} of the sums stayed free of that in the same processes.
    *
+   * @param standIn the packed value that replaces each one that is not current: {@code lo - 1}, which
+   *        is outside, or a current value of the column where the interval holds every long
    * @return {@code groupsEnd}
    */
   private static int extremesOfGroups(final MemorySegment payload, final int valueBytesOffset,
       final BitUnpackSimd.Plan plan, final long base, final int start, final int groupsEnd, final long lo,
-      final long span, final long[] liveBits, final long[] out) {
+      final long span, final long[] liveBits, final long standIn, final long[] out) {
     final long packedLo = lo - base;
     final LongVector lowEndV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, packedLo ^ Long.MIN_VALUE);
     final LongVector highEndV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, packedLo + span ^ Long.MIN_VALUE);
     final LongVector spanV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, span ^ Long.MIN_VALUE);
-    final LongVector outsideV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, packedLo - 1L);
+    final LongVector standInV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, standIn);
     LongVector fromLowV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, Long.MAX_VALUE);
     LongVector toHighV = fromLowV;
     long count = 0L;
@@ -1120,12 +1124,15 @@ public final class NumberRegionSimd {
           ? ColumnLoad.loadWords(payload, valueBytesOffset + (long) i * Long.BYTES)
           : plan.unpack(payload, valueBytesOffset, i);
       if (liveBits != null) {
-        stored = outsideV.blend(stored, laneMask(liveBits, i - start));
+        stored = standInV.blend(stored, laneMask(liveBits, i - start));
       }
       final LongVector fromLow = stored.sub(lowEndV);
       count += fromLow.compare(VectorOperators.LE, spanV).trueCount();
       fromLowV = fromLowV.min(fromLow);
       toHighV = toHighV.min(highEndV.sub(stored));
+    }
+    if (span == -1L && liveBits != null) {
+      count = liveCount(liveBits, groupsEnd - start); // the stand-ins matched too
     }
     if (count != 0L) {
       out[AGG_COUNT] = count;
