@@ -39,6 +39,7 @@ import java.util.stream.Stream;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -336,6 +337,62 @@ final class RowFormChoiceConformanceTest {
     assertEquals(TOO_LARGE, choose(RowPageFixture.CONFIG, page, new ShapeAppender(ShapeTable.EMPTY), enoughForBoth - 1));
     assertEquals("row form", choose(RowPageFixture.CONFIG, page, new ShapeAppender(ShapeTable.EMPTY), enoughForBoth));
     page.close();
+  }
+
+  /** The bytes that a slotted form is known to have are enough from exactly ten ninths of the row page on. */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void theAnswerIsCertainAsSoonAsATenthIsSaved(final boolean spilled) {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    try (final KeyValueLeafPage page = pageOf(text(RowRecordFixture.text("a text")))) {
+      final long image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, page, shapes).length;
+      final DocumentPageForms forms = new DocumentPageForms(() -> shapes, new Guess());
+      page.setDocumentPageForms(spilled
+          ? forms.ofSpilledPages(shapes.table())
+          : forms);
+      final long slotted = Math.ceilDiv(image * 10, 9L);
+      final RowFormChoice choice = RowFormChoice.begin(page, RowPageFixture.CONFIG, false);
+      assertNotNull(choice);
+      try {
+        assertFalse(choice.isCertain(slotted - 1));
+        assertTrue(choice.isCertain(slotted));
+      } finally {
+        choice.release();
+      }
+    }
+  }
+
+  /** The histories and the tests of damaged pages need a store with pages of the form that they ask for. */
+  @Test
+  void aTestCanGiveAPageEitherForm() {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    try (final KeyValueLeafPage page = longRows(1, 200, 0);
+        final KeyValueLeafPage small = pageOf(text(RowRecordFixture.text("a")))) {
+      final long slotted = ForcedForms.slottedPages();
+      try (final ForcedForms _ = ForcedForms.slotted()) {
+        assertEquals(PageKind.KEYVALUELEAFPAGE.getID(), written(page, shapes, true)[0]);
+      }
+      assertEquals(slotted + 1, ForcedForms.slottedPages());
+      final long rows = ForcedForms.rowPages();
+      try (final ForcedForms _ = ForcedForms.rows()) {
+        assertEquals(PageKind.ROW_PAGE.getID(), written(small, shapes, false)[0]);
+      }
+      assertEquals(rows + 1, ForcedForms.rowPages());
+      final byte[] damaged = {PageKind.ROW_PAGE.getID(), 7};
+      try (final ForcedForms _ = ForcedForms.on(new ForcedForms.Choice() {
+        @Override
+        public boolean takesRows(final long pageKey, final int revision) {
+          return true;
+        }
+
+        @Override
+        public byte[] image(final long pageKey, final int revision, final byte[] image, final ShapeTable table) {
+          return damaged;
+        }
+      })) {
+        assertArrayEquals(damaged, written(small, shapes, false));
+      }
+    }
   }
 
   /** Declined pages put what they would have saved on the accounts of their shapes (FMT-265). */
