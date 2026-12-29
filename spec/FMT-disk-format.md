@@ -1133,7 +1133,7 @@ wrote it. A parent with all 1,024 children is counted by a program, not by a tes
 - **Code:** [FormatReservations.java](../bundles/sirix-core/src/main/java/io/sirix/page/FormatReservations.java):`RESERVED_INDIRECT_PAGE_FLAG_REFERENCE_FORM`
 - **Verified by:** No existing test mapped. **Planned:** a pin of the form; OwnerLinkPropertyTest (I7); the refusal of the flag by a 1.0 reader exists (FMT-221).
 - **Evidence class:** doc-only (open question; no behavior is chosen)
-- **Gap/note:** Not decided and not implemented. Written down so that the flag FMT-221 reserves has a stated candidate, and so that FMT-228 can be judged as its base form. The bytes are a sketch; the release that sets the flag fixes them.
+- **Gap/note:** Not decided and not implemented. Written down so that the flag FMT-221 reserves has a stated candidate, and so that FMT-228 can be judged as its base form. The bytes are a sketch; the release that sets the flag fixes them. Counted on 2026-12-29 in [PARENT_DELTAS.md](../docs/PARENT_DELTAS.md): a page with all changes since one complete older version, which the fragment list of FMT-228 names and the checksum list of FMT-249 covers, saves as much as the owner links below, needs no key of the owner in the page and no step after another.
 
 If adopted: an indirect page with flag `0x01` stores only the references that changed since an
 older image of the same page (its *owner*) and names that owner by key and checksum; every other
@@ -1151,7 +1151,7 @@ that first writes such a page (FMT-403).
 - **Code:** [KeyedTrieReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/KeyedTrieReader.java)
 - **Verified by:** No existing test mapped. **Planned:** OwnerLinkReadWorkBudgetTest with the engine work counters.
 - **Evidence class:** doc-only (open question; no behavior is chosen)
-- **Gap/note:** Not decided and not implemented; the budget FMT-231 would have to meet.
+- **Gap/note:** Not decided and not implemented; the budget FMT-231 would have to meet. Counts of each form are in [PARENT_DELTAS.md](../docs/PARENT_DELTAS.md).
 
 If FMT-231 is adopted: a cold lookup reads at most one page more per trie level than without
 links. A second lookup of the same slot reads no page and does not search the page cache again:
