@@ -59,9 +59,9 @@ public interface NodeTrx extends NodeReadOnlyTrx {
    * {@link SirixUsageException}. {@code spec: TXN-307}</li>
    * <li><b>Known pre-commit-point failure</b> — an exception for a failure known to precede the
    * commit point means nothing was committed. No revision number is consumed and uncommitted work is
-   * retained. Recoverable pre-hook failures permit retry; late storage failures can leave the writer
-   * unsafe to reuse even after rollback, so close and reopen the resource session before retrying.
-   * See the current implementation gaps under TXN-305 in the transaction specification.</li>
+   * retained. Recoverable pre-hook failures permit retry; after a late pre-point storage-write
+   * failure, roll back before retrying, once storage is writable again (TXN-706). See the remaining
+   * immediate-reuse gap under TXN-305 in the transaction specification.</li>
    * <li><b>Unknown outcome</b> — a {@link CommitOutcomeUnknownException} means that revision N may or
    * may not be durable: a force of the resource's files failed, or the commit failed after hardening
    * had started and before the commit point was known to be crossed. It is not a commit failure, and
