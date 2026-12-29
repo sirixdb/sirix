@@ -50,14 +50,14 @@ Times are of a shared machine and only tell the order of magnitude. n = 400 entr
   | XML, the example above | 0 of 2 | 2 of 2 | 5 | 1 | 6.4 ms | 2.2 ms | 0.1 MB | below 0.1 MB |
   | XML, equal | 400 of 400 | 400 of 400 | 0 | 0 | 22.5 ms | 4.5 ms | 10.9 MB | 1.2 MB |
   | XML, one entry in front | 0 of 400 | 400 of 400 | 401 | 1 | 23.6 ms | 6.2 ms | 12.5 MB | 1.3 MB |
-  | XML, renumbered | 0 of 400 | 400 of 400 | 401 | 401 | 57.1 ms | 12.5 ms | 31.0 MB | 2.7 MB |
-  | XML, a moved subtree | 234 of 600 | 600 of 600 | 37 | 1 | 66.1 ms | 6.4 ms | 37.6 MB | 2.0 MB |
+  | XML, renumbered | 0 of 400 | 400 of 400 | 401 | 401 | 57.1 ms | 12.5 ms | 31.0 MB | 3.3 MB |
+  | XML, a moved subtree | 234 of 600 | 600 of 600 | 37 | 1 | 66.1 ms | 6.4 ms | 37.6 MB | 1.9 MB |
   | XML, one changed word | 399 of 399 | 399 of 399 | 1 | 1 | 16.2 ms | 3.4 ms | 10.4 MB | 1.3 MB |
   | JSON, the example above | 2 of 2 | 2 of 2 | 1 | 1 | 3.4 ms | 1.7 ms | below 0.1 MB | below 0.1 MB |
   | JSON, equal | 400 of 400 | 400 of 400 | 0 | 0 | 9.4 ms | 2.8 ms | 4.8 MB | 0.7 MB |
   | JSON, one entry in front | 0 of 400 | 400 of 400 | 401 | 1 | 10.0 ms | 3.1 ms | 5.4 MB | 0.7 MB |
-  | JSON, renumbered | 0 of 400 | 400 of 400 | 403 | 403 | 35.2 ms | 18.0 ms | 13.9 MB | 1.8 MB |
-  | JSON, a moved subtree | 231 of 600 | 600 of 600 | 774 | 1 | 340.7 ms | 8.6 ms | 223.2 MB | 1.4 MB |
+  | JSON, renumbered | 0 of 400 | 400 of 400 | 403 | 403 | 35.2 ms | 18.0 ms | 13.9 MB | 2.3 MB |
+  | JSON, a moved subtree | 231 of 600 | 600 of 600 | 774 | 1 | 340.7 ms | 8.6 ms | 223.2 MB | 1.5 MB |
   | JSON, one changed word | 399 of 399 | 399 of 399 | 1 | 1 | 6.1 ms | 2.9 ms | 4.5 MB | 0.8 MB |
   | Law, Title 16 | none, it failed | 7,039 of 7,039 texts, 682 of 682 sections | none | 12 | 53.9 s | 0.8 s | 49,190 MB | 101 MB |
   | Law, a bill and its act | 57 of 3,808 texts, 18 of 481 sections | 3,803 of 3,808 texts, 481 of 481 sections | 258 | 3,086 | 579 s | 1.6 s | 471,694 MB | 110 MB |
@@ -73,7 +73,7 @@ are in the public domain in the United States as edicts of government; to be saf
 stored here.
 
 On 1,800 random pairs of documents, 1,200 in XML and 600 in JSON, no document keeps fewer texts than
-before: together 13,153 of 13,213 are kept, and 10,936 were. The steps of the matching were chosen with
+before: together 13,149 of 13,213 are kept, and 10,936 were. The steps of the matching were chosen with
 1,100 of these pairs; the other 700 were looked at afterwards and show the same. One XML document keeps
 47 elements and texts where it kept 48: a long text moved to another branch, and the element around it
 follows it.
@@ -131,7 +131,7 @@ commit `79817ce` was made and not pushed. Its tests `JsonNewVersionPropertyTest`
   | --- | --- |
   | `JsonFMSE.java` | this one. `matchFieldsByName` and `removeMatched` go; `TreeMatcher.matchMembers` does what they do, for every kept object |
   | `JsonFMSEVisitor.java`, changed there and deleted here | deleted. The corrected `countDescendants` served the old comparison of inner nodes, and nothing counts descendants now |
-  | `spec/JAPI-java-api.md` | both. JAPI-308 stays that branch's, with `TreeMatcher.matchMembers` in its field *Code*; this one adds JAPI-309 and JAPI-310. Rule 6 of JAPI-309 says the same as rule 2 of JAPI-308 and can then be a link to it |
+  | `spec/JAPI-java-api.md` | both. The requirement "A new version keeps the identity of its fields" keeps the number that branch gave it, with `TreeMatcher.matchMembers` in its field *Code*; this one adds JAPI-309 and JAPI-310. Rule 6 of JAPI-309 says the same as rule 2 of that requirement and can then be a link to it |
   | `sirix-core/build.gradle`, `budget/README.md` | both: each adds one allocation test to the same lists |
   | `JsonFMSEImport.java`, `jn:import` | no conflict; that branch's version. The repair of a writer that a failed commit leaves open is that branch's for JSON, and was not in the commit that was merged |
 
