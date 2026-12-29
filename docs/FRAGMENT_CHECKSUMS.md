@@ -215,7 +215,8 @@ read calls, as many as two single reads, so the merging gains nothing there. The
 commits that small. The rule is not changed here, because it was set for the segments of a projection
 ([choices](#choices)). The two
 warm rows differ by the capacity of one array list. Allocations are those without the optimising compiler; instructions are
-those of the optimising one with merging on.
+those of the optimising one with merging on. With the simple compiler and merging off, one scan and one
+history together take 1,262.1 → 1,261.5 million.
 
 A cached parent page of 1,024 references with two older fragments each takes 184,792 bytes in place of 217,560; the largest parent
 of that store 151,864 in place of 170,424.
@@ -301,3 +302,39 @@ A maintainer could decide each of these differently.
 | merging of reads over gaps up to 64 KB | unchanged | leave out runs of two small pages: up to 64 KB less copied from the page cache for a cold read, but a pair of large pages would take four read calls in place of two. To be timed, with `-Dsirix.filechannel.coalesceGapBytes=0` as the other arm |
 | the list a writer makes for a new page | a new array, 16 + 8 · c bytes | write it from the reference and the list of the older page without an array: the page that is written then has to keep both alive until it is stored. An entry of a fragment list is smaller by more than the array takes |
 | checksums of the older fragments behind an extension block | yes, block first | the other order saves nothing, and every reader of the shared envelope would have to know the flag |
+
+## What a branch that joins this must know
+
+State of 2026-12-29. Tried with `git merge-tree` against `claude/row-form-writer-3rk4ar` (`4b4aaee0`) and
+`claude/sirixdb-valuepage-refactor-ma8sq2` (`5894f723`). `claude/sirixdb-format-main-integration-eze5x5` is the base and has no conflict.
+
+**For every branch**
+
+- `PageFragmentKeyImpl` has two parts, revision and key. A call with four, or a test that puts the checksum of an older fragment into
+  an entry, does not compile. A fixture that makes a chain by hand has to call `setOlderFragmentChecksums` on the head, or the read is
+  refused.
+- Whoever reads the head of a chain compares its list with the reference (`OlderFragmentChecksums.requireOfHead`) *before* it gives the
+  checksums to the references of the older fragments. A new reader of fragments that omits this reads them unchecked.
+- Whoever makes the page that follows another sets its list with `OlderFragmentChecksums.ofSuccessor`, while the reference still has the key
+  and the checksum of the head. A copy that is written in place of the same page takes the list over; a page without older
+  fragments has none. `OlderFragmentChecksums.requireStorable` refuses a wrong count before the page is written.
+- Hash form 3 of a reference block replaces form 1. Overflow references still use form 1.
+- Stores written by the other branch cannot be read. Golden pins and archives with a chain have to be made again.
+
+**The row form (page kind 22)** conflicts in one place each of `NodeStorageEngineReader`, `NodeStorageEngineWriter`, `PageKind` and
+`VersioningType`. Page kind 22 is stored in fragments, so it needs the list too, and Git shows no conflict where that is missing:
+
+| Place on that branch | What it needs |
+|---|---|
+| `RowPageImage`: allowed flags, size, `write`, `readFront` | flag `0x40` and the list behind the extension block and in front of the page key, with `flag`, `write` and `read` of `OlderFragmentChecksums`; its bytes belong to the size of the image. Without it `readFront` refuses such a page as one with an unknown flag, or the writer loses the list and the next read is refused |
+| `RowPageImage.renumber`, used when a spilled page is copied | the list is stepped over and copied; it is final when the page is spilled |
+| the choice of the form in `PageKind` | the flag is set for the slotted form, as here, and for the row form in the image; the size that decides between them has the same list on both sides, so it cannot change the choice |
+| `opened` in `NodeStorageEngineReader` | both: `requireChecksumsOfHead` first, then the shapes. Damage is refused before the shape table is looked up |
+| `encodeSpilledPage` in `NodeStorageEngineWriter` | `OlderFragmentChecksums.requireStorable` in front of the write; the hunk of this branch only added that line |
+| `VersioningType` | keep both methods, they are independent |
+| `FragmentReplacementTest`, `OlderFragmentChecksumsReadTest` | page kind 22 as a fourth kind |
+
+**The storage base** conflicts in one import of `NodeStorageEngineWriter` and in the list of
+`.github/mutation-test-associations.toml` (keep both sides of each), and in the tests of `io.sirix.durability` and
+`StoredHistoryPowerLossTest`. Both branches made the XML history usable for power losses there; take the files of the storage base. Nothing
+in them knows the checksum lists.
