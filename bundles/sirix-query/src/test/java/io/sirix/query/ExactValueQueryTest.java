@@ -257,8 +257,9 @@ final class ExactValueQueryTest {
     run("jn:import('exact','target',{\"m\": (1,\"a\",1e10)})");
     check(JsonParser.parseString("{\"m\":[1,\"a\",1e10]}"), stored());
     final int before = revision();
-    assertThrows(RuntimeException.class,
+    final RuntimeException refusal = assertThrows(RuntimeException.class,
         () -> run("let $d := jn:doc('exact','target') return replace json value of $d.m with fn:data(())"));
+    assertTrue(refusal.getMessage().contains("empty sequence"), refusal.getMessage());
     assertEquals(before, revision());
     check(JsonParser.parseString("{\"m\":[1,\"a\",1e10]}"), stored());
   }

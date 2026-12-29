@@ -6,6 +6,7 @@ package io.sirix.access.node.xml;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.brackit.query.atomic.QNm;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
@@ -15,6 +16,7 @@ import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.node.SirixDeweyID;
 import io.sirix.service.xml.shredder.XmlShredder;
+import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -24,6 +26,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 /** A move gives the subtree DeweyIDs in document order, whatever the writer did before it. */
@@ -110,6 +113,48 @@ final class XmlMovedSubtreeDeweyIDsTest {
         final XmlNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
       final List<SirixDeweyID> stored = new ArrayList<>();
       reader.moveTo(rootKey);
+      collect(reader, stored);
+      assertEquals(ids, stored);
+    }
+  }
+
+  /** Below 300 elements an ID takes some hundred bytes, so the IDs of the subtree outgrow their pages. */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  @Verifies("TXN-921")
+  void idsThatOutgrowTheirPageAreStored(final VersioningType versioning) {
+    final int depth = 300;
+    final String document = "<r><from>" + "<a x='1'><b/>text</a>".repeat(1_500) + "</from></r>";
+    final Path path = directory.resolve("store");
+    final List<SirixDeweyID> ids = new ArrayList<>();
+    final long root;
+    Databases.createXmlDatabase(new DatabaseConfiguration(path));
+    try (final Database<XmlResourceSession> database = Databases.openXmlDatabase(path)) {
+      database.createResource(
+          ResourceConfiguration.newBuilder("data").useDeweyIDs(true).versioningApproach(versioning).build());
+      try (final XmlResourceSession session = database.beginResourceSession("data");
+          final XmlNodeTrx writer = session.beginNodeTrx()) {
+        writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader(document), XmlNodeTrx.Commit.No);
+        root = writer.getNodeKey();
+        writer.commit();
+        final long from = child(writer, root, "from");
+        writer.insertElementAsRightSibling(new QNm("d"));
+        for (int i = 1; i < depth; i++) {
+          writer.insertElementAsFirstChild(new QNm("d"));
+        }
+        writer.moveSubtreeToFirstChild(from);
+        check(writer, root);
+        writer.moveTo(root);
+        collect(writer, ids);
+        writer.commit();
+      }
+    }
+    try (final Database<XmlResourceSession> database = Databases.openXmlDatabase(path);
+        final XmlResourceSession session = database.beginResourceSession("data");
+        final XmlNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
+      check(reader, root);
+      final List<SirixDeweyID> stored = new ArrayList<>();
+      reader.moveTo(root);
       collect(reader, stored);
       assertEquals(ids, stored);
     }

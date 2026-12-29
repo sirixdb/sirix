@@ -29,28 +29,28 @@ final class NumberText {
       return "NaN";
     }
     if (value == 0) {
-      return 1 / value < 0
-          ? "-0"
-          : "0";
+      return Double.compare(value, 0.0) == 0
+          ? "0"
+          : "-0";
     }
     if (magnitude == Double.POSITIVE_INFINITY) {
-      return value < 0
+      return value == Double.NEGATIVE_INFINITY
           ? "-INF"
           : "INF";
     }
     if (magnitude >= 1e-6 && magnitude < 1e6) {
       return shortest.endsWith(".0")
           ? shortest.substring(0, shortest.length() - 2)
-          : shortest.indexOf('E') < 0
-              ? shortest
-              : new BigDecimal(shortest).stripTrailingZeros().toPlainString();
+          : shortest.contains("E")
+              ? new BigDecimal(shortest).stripTrailingZeros().toPlainString()
+              : shortest;
     }
-    if (shortest.indexOf('E') >= 0) {
+    if (shortest.contains("E")) {
       return shortest;
     }
     // Java writes 1.0E6 up to 1.0E7 without an exponent.
     final String digits = new BigDecimal(shortest).stripTrailingZeros().unscaledValue().abs().toString();
-    return (value < 0
+    return (shortest.charAt(0) == '-'
         ? "-"
         : "") + digits.charAt(0) + '.'
         + (digits.length() == 1

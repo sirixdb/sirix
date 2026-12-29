@@ -1,9 +1,11 @@
 package io.sirix.rest
 
 import io.sirix.spec.Verifies
+import io.vertx.core.Handler
 import io.vertx.core.buffer.Buffer
 import io.vertx.core.parsetools.JsonEventType
 import io.vertx.core.parsetools.JsonParser
+import io.vertx.core.streams.ReadStream
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -11,6 +13,7 @@ import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import java.io.IOException
 import java.math.BigDecimal
 import java.math.BigInteger
 
@@ -31,7 +34,7 @@ class JsonBodyParserTest {
         val seen = ArrayList<Any>()
         val parser = JsonBodyParser()
         parser.handler { event ->
-            seen.add(describe(event.type, event.fieldName, event.value))
+            seen.add(describe(event.type(), event.fieldName(), event.value()))
             if (seen.size % pauseAfter == 0) parser.pause()
         }
         parser.exceptionHandler { seen.add(it) }
@@ -70,7 +73,7 @@ class JsonBodyParserTest {
     fun everyNumberIsReadExactly() {
         val numbers = ArrayList<Any?>()
         val parser = JsonBodyParser()
-        parser.handler { if (it.type == JsonEventType.VALUE) numbers.add(it.value) }
+        parser.handler { if (it.type() == JsonEventType.VALUE) numbers.add(it.value()) }
         parser.handle(Buffer.buffer(NUMBERS))
         parser.end()
         assertEquals(
@@ -106,5 +109,55 @@ class JsonBodyParserTest {
             assertEquals(1, seen.count { it is Throwable })
             assertTrue(END !in seen)
         }
+    }
+
+    /** A long body is not held back until its end. */
+    @Test
+    @Verifies("TXN-921")
+    fun whatHasArrivedIsDelivered() {
+        val seen = ArrayList<Any?>()
+        val parser = JsonBodyParser()
+        parser.handler { if (it.type() == JsonEventType.VALUE) seen.add(it.value()) }
+        parser.handle(Buffer.buffer("[1,\"a\",2"))
+        assertEquals(listOf<Any?>(1, "a"), seen)
+        parser.handle(Buffer.buffer(",3]"))
+        assertEquals(listOf<Any?>(1, "a", 2, 3), seen)
+        parser.end()
+    }
+
+    /** A connection that breaks is a failure of the body, not its end. */
+    @Test
+    @Verifies("TXN-921")
+    fun aStreamThatFailsFailsTheBody() {
+        val stream = BrokenStream()
+        val seen = ArrayList<Any?>()
+        val parser = JsonBodyParser(stream)
+        parser.handler { if (it.type() == JsonEventType.VALUE) seen.add(it.value()) }
+        parser.exceptionHandler { seen.add(it) }
+        parser.endHandler { seen.add(END) }
+        stream.data!!.handle(Buffer.buffer("[1,"))
+        val failure = IOException("connection reset")
+        stream.failure!!.handle(failure)
+        stream.data!!.handle(Buffer.buffer("2]"))
+        stream.end!!.handle(null)
+        assertEquals(listOf<Any?>(1, failure), seen)
+    }
+
+    private class BrokenStream : ReadStream<Buffer> {
+        var data: Handler<Buffer>? = null
+        var failure: Handler<Throwable>? = null
+        var end: Handler<Void?>? = null
+
+        override fun handler(handler: Handler<Buffer>?) = apply { data = handler }
+
+        override fun exceptionHandler(handler: Handler<Throwable>?) = apply { failure = handler }
+
+        override fun endHandler(handler: Handler<Void?>?) = apply { end = handler }
+
+        override fun pause() = this
+
+        override fun resume() = this
+
+        override fun fetch(amount: Long) = this
     }
 }

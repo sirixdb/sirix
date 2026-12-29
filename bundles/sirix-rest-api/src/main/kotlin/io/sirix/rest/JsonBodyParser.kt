@@ -23,8 +23,14 @@ import java.io.IOException
  * @param stream the body, or `null` if the caller passes the bytes to [handle] and [end] itself
  */
 class JsonBodyParser(stream: ReadStream<Buffer>? = null) {
-    /** One token; [fieldName] is the name of the object member it belongs to. */
-    class Event(val type: JsonEventType, val fieldName: String?, val value: Any?)
+    /** One token, read as Vert.x' `JsonEvent`; the field name is that of the member it belongs to. */
+    class Event(private val type: JsonEventType, private val fieldName: String?, private val value: Any?) {
+        fun type() = type
+
+        fun fieldName() = fieldName
+
+        fun value() = value
+    }
 
     private companion object {
         val FACTORY = JsonFactory()
@@ -42,7 +48,7 @@ class JsonBodyParser(stream: ReadStream<Buffer>? = null) {
     private var done = false
 
     init {
-        stream?.exceptionHandler { fail(it) }
+        stream?.exceptionHandler(::fail)
         stream?.handler(::handle)
         stream?.endHandler { end() }
     }
@@ -114,7 +120,6 @@ class JsonBodyParser(stream: ReadStream<Buffer>? = null) {
     private fun fail(failure: Throwable) {
         if (done) return
         done = true
-        waiting.clear()
         failureHandler(failure)
     }
 
