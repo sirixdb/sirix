@@ -622,7 +622,7 @@ same pages again. In another third it spills them. Without that the histories di
 <!-- @HIST@ -->
 
 These histories found an error that is older than the row form: after a flush the writer could lose the name of a path, and the next insert at the
-path of a removed field failed ([post-mortem](postmortems/path-name-lost-after-flush.md)). It is repaired here.
+path of a removed field failed ([post-mortem](postmortems/path-name-lost-after-flush.md)). It is repaired here; main has the same repair since #1727.
 They also found that a record out of the slots beside the rows referred to a page that the writer had released
 ([post-mortem](postmortems/row-page-record-bound-to-released-page.md)). That one needs row pages in a store, so no release has it.
 
@@ -652,6 +652,9 @@ and the lane will ask for a decision:
 - The page that a commit leaves in the cache is slotted. The next reader gets the row page only from the
   store. A writer that handed over the rows would save memory and pay for it at the next change of the page.
 - Take the exception for texts of about 1,000 bytes out of `ModelHistory` once the base has main's repair (#1682).
+- On this base a move reads the moved record after the point where the transaction may flush, and the page of the record may be gone by then
+  (`JsonNodeTrxImpl.moveSubtreeToFirstChild`, `moveSubtreeToRightSibling`). It is older than the row form and happens on `2e59ba5c`. Main has the repair (#1727), so it
+  is not made a second time here. When main is merged, take its `PathSummaryReader.putMapping` too: it does what `keepName` does here.
 - The regions of the slotted form serve today's scans. Until scans can read rows, a store in
   the row form loses them.
 - `RowPageEncoder.encodeAgain` throws when a decoded record cannot be read back from its own image. No page reaches
