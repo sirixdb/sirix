@@ -85,6 +85,7 @@ reference slot of its own in the revision root. Every reader and tool refuses a 
 | A value that a narrow form cannot hold exactly is stored otherwise | `ExactOrRefusedTest`, the property tests of each form | passes |
 | A damaged or unknown byte is an error, not a shorter answer | `FormatDamageFuzz`, the strict tests of each page kind | 1,700 damaged places, no wrong answer |
 | The stored bytes are the specified ones | `GoldenFormatTest`, the two fixture archives | see [validation](#validation) |
+| Every form of the format has a row in the corpus inventory (FMT-405) and a stored example that is read back as recorded (FMT-407) | `FrozenStoreCorpusConformanceTest` over 66 stores, four of them new; three rows of main are still open | passes |
 
 ## Vision check
 

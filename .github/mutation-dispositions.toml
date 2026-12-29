@@ -2786,16 +2786,15 @@ slack that every caller keeps behind a list."""
 [[mutant]]
 class = "io.sirix.access.trx.page.NodeStorageEngineReader"
 method = "getSlottedValue"
-descriptor = "(Lio/sirix/page/interfaces/KeyValuePage;J)Lio/sirix/node/interfaces/DataRecord;"
+descriptor = "(Lio/sirix/page/KeyValueLeafPage;J)Lio/sirix/node/interfaces/DataRecord;"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
-indexes = [100]
+indexes = [74]
 description = "negated conditional"
 kind = "equivalent"
-checked_at = "b17362bacec32de657d0b4426bd79d91c48d0f50"
+checked_at = "7399e7f1263ebc64e0f982af21d3bf1c1e61e9e2"
 justification = """The condition is KeyValueLeafPage.DEBUG_MEMORY_LEAKS, a constant that a diagnostic
 property sets, and all it guards is one line in the log about a record that a page does not have. The method
-returns null behind it either way. The repair of FMT-248 only moved these lines to the left."""
-
+returns null behind it either way."""
 
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
