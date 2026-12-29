@@ -20,12 +20,15 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.SplittableRandom;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /**
@@ -86,9 +89,8 @@ final class ExactValueQueryTest {
     }
   }
 
-  @ParameterizedTest
-  @CsvSource(delimiter = '|', quoteCharacter = '`',
-      value = {"5|5", "0.10|0.1", "1.50E0|1.5", "1e10|1e10", "1e23|1e23", "-3.5E-50|-3.5e-50", "2147483648|2147483648",
+  /** A value of a query, and the JSON it is stored as. */
+  private static final List<String> VALUES = List.of("5|5", "0.10|0.1", "1.50E0|1.5", "1e10|1e10", "1e23|1e23", "-3.5E-50|-3.5e-50", "2147483648|2147483648",
           "9223372036854775807|9223372036854775807", "-9223372036854775809|-9223372036854775809",
           "xs:unsignedLong(\"18446744073709551615\")|18446744073709551615", "xs:byte(3)|3",
           "xs:float(0.41459957)|0.41459957", "xs:decimal(\"1.500\")|1.5", "\"text\"|\"text\"", "true()|true",
@@ -96,16 +98,27 @@ final class ExactValueQueryTest {
           "xs:anyURI('u')|\"u\"", "$s[0]|7", "$s[1]|0.1", "$s[2]|\"s\"", "$s[3]|null",
           "$s[4]|{\"n\":123456789012345678901234567890}", "$s[4].n|123456789012345678901234567890", "$s[5]|true",
           "$s[6]|3.5e50", "$s[7]|-9223372036854775808", "$s[8]|2.5E-40", "{\"d\":1e10}|{\"d\":1e10}",
-          "[1,xs:date(\"2020-01-02\"),1e10,$s[6]]|[1,\"2020-01-02\",1e10,3.5e50]"})
+          "[1,xs:date(\"2020-01-02\"),1e10,$s[6]]|[1,\"2020-01-02\",1e10,3.5e50]");
+
+  /** Each value, given to a place and to an item that was bound to a variable before. */
+  static Stream<Arguments> updates() {
+    return VALUES.stream()
+                 .map(value -> value.split("\\|"))
+                 .flatMap(value -> Stream.of(Arguments.of(value[0], value[1], "replace json value of %s with %s"),
+                     Arguments.of(value[0], value[1], "let $item := %s return replace json value of $item with %s")));
+  }
+
+  @ParameterizedTest
+  @MethodSource("updates")
   @Verifies("TXN-921")
-  void everyUpdateStoresTheValueGiven(final String value, final String json) {
+  void everyUpdateStoresTheValueGiven(final String value, final String json, final String replace) {
     final String source = "let $s := jn:doc('exact','source') let $d := jn:doc('exact','target') return ";
     final List<String> places = List.of("$d[0]", "$d[1].a", "$d[1].s", "$d[1].b", "$d[1].n", "$d[2]", "$d[3]", "$d[4]");
     final int before = revision();
     run(source + "append json " + value + " into $d");
     run(source + "insert json {\"m\": " + value + "} into $d[1]");
     for (final String place : places) {
-      run(source + "replace json value of " + place + " with " + value);
+      run(source + replace.formatted(place, value));
     }
     final JsonElement wanted = JsonParser.parseString(json);
     final JsonArray array = stored().getAsJsonArray();
@@ -203,5 +216,30 @@ final class ExactValueQueryTest {
     assertEquals(printed, run("jn:doc('exact','one')[0]"));
     assertEquals(printed, run("fn:string(jn:doc('exact','one')[0])"));
     assertEquals(printed + "!", run("concat(jn:doc('exact','one')[0], '!')"));
+  }
+
+  /** A cast is another way to the text than fn:string. */
+  @ParameterizedTest
+  @CsvSource({"1.5e0,1.5", "1e6,1.0E6", "1.25e7,1.25E7", "5e-7,5.0E-7"})
+  @Verifies("TXN-921")
+  void aCastOfAStoredDoubleGivesItsText(final String number, final String printed) {
+    run("jn:store('exact','one','[" + number + "]')");
+    for (final String type : List.of("xs:string", "xs:normalizedString", "xs:untypedAtomic")) {
+      assertEquals(printed, run("jn:doc('exact','one')[0] cast as " + type), type);
+      assertEquals(printed, run("let $n := jn:doc('exact','one')[0] return " + type + "($n)"), type);
+    }
+    assertEquals("true", run("(jn:doc('exact','one')[0] cast as xs:double) eq xs:double('" + number + "')"));
+  }
+
+  @Test
+  @Verifies("TXN-921")
+  void aSequenceIsAnArrayInAnImportAndNoValueOfAMember() {
+    run("jn:import('exact','target',{\"m\": (1,\"a\",1e10)})");
+    check(JsonParser.parseString("{\"m\":[1,\"a\",1e10]}"), stored());
+    final int before = revision();
+    assertThrows(RuntimeException.class,
+        () -> run("let $d := jn:doc('exact','target') return replace json value of $d.m with fn:data(())"));
+    assertEquals(before, revision());
+    check(JsonParser.parseString("{\"m\":[1,\"a\",1e10]}"), stored());
   }
 }
