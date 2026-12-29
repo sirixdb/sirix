@@ -4,12 +4,18 @@
 package io.sirix.page;
 
 import io.sirix.index.IndexType;
+import io.sirix.node.Bytes;
+import io.sirix.node.BytesIn;
+import io.sirix.node.BytesOut;
 import io.sirix.page.row.RowRecordFixture;
 import io.sirix.page.row.ShapeAppender;
 import io.sirix.page.row.ShapeTable;
 import io.sirix.spec.Verifies;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -18,6 +24,7 @@ import java.util.Random;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -91,6 +98,9 @@ final class RowCopyConformanceTest {
       final KeyValueLeafPage target = empty(pageKey, seed + 1);
       assertTrue(target.copyRows(rows, wanted));
       assertSlots(slotted, wanted, target);
+      for (final long key : target.getReferencesMap().keySet()) {
+        assertTrue(has(wanted, (int) (key & 1_023)), "the page names an overflow page for slot " + (key & 1_023));
+      }
       // The others behind them, in a page that has a heap already.
       assertTrue(target.copyRows(rows, others));
       final long[] all = new long[WORDS];
@@ -160,6 +170,110 @@ final class RowCopyConformanceTest {
         page.close();
       }
     }
+  }
+
+  /** A page may have been stored, and have columns, before it takes rows. What is stored next has these too. */
+  @Test
+  void aPageThatWasStoredIsStoredAgainWithWhatItTook() {
+    for (int seed = 1; seed <= 20; seed++) {
+      final KeyValueLeafPage first = RowPageFixture.page(3, 1, RowPageFixture.random(new Random(seed), 3));
+      final KeyValueLeafPage second = RowPageFixture.page(3, 2, RowPageFixture.random(new Random(100 + seed), 3));
+      final KeyValueLeafPage firstRows = rows(first);
+      final KeyValueLeafPage secondRows = rows(second);
+      final KeyValueLeafPage target = empty(3, 3);
+      final long[] slots = new long[WORDS];
+      firstRows.addRowSlotsTo(slots);
+      assertTrue(target.copyRows(firstRows, slots));
+      assertSameSlots(target, stored(target));
+      Arrays.fill(slots, 0);
+      secondRows.addRowSlotsTo(slots);
+      assertTrue(target.copyRows(secondRows, slots));
+      final KeyValueLeafPage fresh = empty(3, 3);
+      for (final int slot : target.populatedSlots()) {
+        fresh.copySlotFromPage(target, slot);
+      }
+      final KeyValueLeafPage again = stored(target);
+      assertSameSlots(target, again);
+      final KeyValueLeafPage expected = stored(fresh);
+      again.ensureRegionsFor(-1);
+      expected.ensureRegionsFor(-1);
+      assertArrayEquals(bytes(expected.getNumberRegionPayload()), bytes(again.getNumberRegionPayload()), "numbers");
+      assertArrayEquals(bytes(expected.getStringRegionPayload()), bytes(again.getStringRegionPayload()), "texts");
+      assertArrayEquals(bytes(expected.getBooleanRegionPayload()), bytes(again.getBooleanRegionPayload()), "booleans");
+      for (final KeyValueLeafPage page : List.of(expected, again, fresh, target, secondRows, firstRows, second, first)) {
+        page.close();
+      }
+    }
+  }
+
+  private static byte @Nullable [] bytes(final @Nullable MemorySegment region) {
+    return region == null
+        ? null
+        : region.toArray(ValueLayout.JAVA_BYTE);
+  }
+
+  private static void assertSameSlots(final KeyValueLeafPage expected, final KeyValueLeafPage actual) {
+    assertArrayEquals(expected.populatedSlots(), actual.populatedSlots());
+    for (final int slot : expected.populatedSlots()) {
+      assertArrayEquals(expected.getSlotAsByteArray(slot), actual.getSlotAsByteArray(slot), "slot " + slot);
+    }
+  }
+
+  /** Store a page in the slotted form and read it. */
+  private static KeyValueLeafPage stored(final KeyValueLeafPage page) {
+    final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer();
+    PageKind.KEYVALUELEAFPAGE.serializePage(RowPageFixture.CONFIG, sink, page, SerializationType.DATA);
+    final BytesIn<?> image = Bytes.wrapForRead(sink.toByteArray());
+    assertEquals(PageKind.KEYVALUELEAFPAGE.getID(), image.readByte());
+    return (KeyValueLeafPage) PageKind.KEYVALUELEAFPAGE.deserializePage(RowPageFixture.CONFIG, image,
+        SerializationType.DATA);
+  }
+
+  /**
+   * The record of a value with an overflow page is beside the frame if this is full. A row for its slot replaces it
+   * there too.
+   */
+  @Test
+  void aRecordBesideAFullFrameIsReplaced() {
+    final KeyValueLeafPage large = texts(0, 276);
+    final KeyValueLeafPage target = empty(0, 2);
+    for (final int slot : large.populatedSlots()) {
+      target.copySlotFromPage(large, slot);
+    }
+    final List<RowRecordFixture> records = new ArrayList<>();
+    for (int slot = 400; slot < PageLayout.SLOT_COUNT; slot++) {
+      records.add(field(slot, new byte[] {2}));
+    }
+    final KeyValueLeafPage descriptors = RowPageFixture.page(0, 1, records);
+    int beside = -1;
+    for (int slot = 400; slot < PageLayout.SLOT_COUNT && beside < 0; slot++) {
+      target.copySlotFromPage(descriptors, slot);
+      if (target.hasSideSlot(slot)) {
+        beside = slot;
+      }
+    }
+    assertTrue(beside >= 0, "every record fits into the frame");
+    // Room for the row: a shorter record for one of the long ones.
+    final KeyValueLeafPage shorter = RowPageFixture.page(0, 1, List.of(field(0, RowRecordFixture.text("y"))));
+    target.copySlotFromPage(shorter, 0);
+    target.compactForFinalEncoding();
+    assertTrue(target.hasSideSlot(beside));
+    final KeyValueLeafPage small =
+        RowPageFixture.page(0, 1, List.of(field(beside, RowRecordFixture.text("x"))));
+    final KeyValueLeafPage smallRows = rows(small);
+    final long[] slots = new long[WORDS];
+    smallRows.addRowSlotsTo(slots);
+    assertTrue(target.copyRows(smallRows, slots), "no room for one record");
+    assertFalse(target.hasSideSlot(beside));
+    assertArrayEquals(small.getSlotAsByteArray(beside), target.getSlotAsByteArray(beside));
+    assertNull(target.getPageReference(beside));
+    for (final KeyValueLeafPage page : List.of(smallRows, small, shorter, target, descriptors, large)) {
+      page.close();
+    }
+  }
+
+  private static RowRecordFixture field(final int slot, final byte[] value) {
+    return new RowRecordFixture(slot, 50, new long[] {5_000, -1, -1, -1, -1}, 0, 0, 1, 1, -1, 1, value);
   }
 
   /** Pages of texts of 1,000 letters fill a frame before they have 1,024 records. */
