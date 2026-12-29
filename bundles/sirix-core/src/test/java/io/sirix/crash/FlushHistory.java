@@ -405,19 +405,19 @@ final class FlushHistory implements AutoCloseable {
       final List<String> read, final List<String> expected, final int revision) {
     assertEquals(expected, read, () -> "revision " + revision);
     PathSummaryOracle.assertConsistent(trx, summary, true, "revision " + revision);
-    final Map<String, Integer> references = new TreeMap<>();
+    final Map<String, Long> references = new TreeMap<>();
     PathSummaryOracle.snapshot(summary).values().forEach(entry -> {
       final String name = entry.name() == null
           ? ""
           : entry.name().getLocalName();
       if (name.matches("[aew]r?\\d+")) {
-        references.merge(name, entry.references(), Integer::sum);
+        references.merge(name, (long) entry.references(), Long::sum);
       }
     });
-    final Map<String, Integer> names = new TreeMap<>();
+    final Map<String, Long> names = new TreeMap<>();
     for (final String line : expected) {
       if (!line.startsWith("row ")) {
-        names.merge(line.substring(line.indexOf(' ') + 1, line.indexOf('=')), 1, Integer::sum);
+        names.merge(line.substring(line.indexOf(' ') + 1, line.indexOf('=')), 1L, Long::sum);
       }
     }
     assertEquals(names, references, () -> "names of revision " + revision);
