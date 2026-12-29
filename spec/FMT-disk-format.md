@@ -674,6 +674,7 @@ the frame that follows it. The 1.0 format has these:
 | Chunked record-page body, the META frame and each chunk-table row | 1 | `0`, `2`, `3`, `4` stored |
 | Region payload of a record page's region table | 1 | `0` raw, `3` Sirix LZ77 |
 | Overflow payload (FMT-216) | 9 | `0`, `2`, `3` |
+| Compressed body of a row page, there only with envelope flag `0x04` (FMT-260) | 22 | none: the flag is refused before the field is read (FMT-269) |
 
 ID `5` MUST be reserved for Zstandard in every page-local codec ID field. A 1.0 writer MUST NOT
 emit it, under any configuration. A 1.0 reader that decodes a frame MUST refuse a frame whose
@@ -694,7 +695,8 @@ unassigned ID and require a refusal that does not. The region payload is checked
 read routes: a region that is materialised, one that is deferred and one that is stepped over
 because the reader does not want its kind. The chunked body is checked on the META frame and on a
 chunk-table row, and on a chunk that a lazy reader decodes only when a slot of it is first
-accessed. The overflow payload uses images written by hand from FMT-216. Pin the value 5.
+accessed. The overflow payload uses images written by hand from FMT-216. A row page is refused for its
+flag, whatever ID stands behind it. Pin the value 5.
 Every golden image stays byte-identical.
 
 ### FMT-221 — Reserved indirect-page reference-form flag
@@ -2085,12 +2087,21 @@ The image consists of these fields in this order and ends after the last one:
 
 | Field | Bytes | Meaning and limits |
 |---|---|---|
-| page kind, version, flags | 3 | FMT-201. Flag `0x01`: the page has a salt. `0x02`: it has overflow references. `0x80`: an extension block follows (FMT-203). Every other bit is zero |
+| page kind, version, flags | 3 | FMT-201. Flag `0x01`: the page has a salt. `0x02`: it has overflow references. `0x04`: its body is compressed, reserved (FMT-269). `0x80`: an extension block follows (FMT-203). Every other bit is zero |
 | page key | varint | 0 to 2^53 - 1 |
 | page revision | varint | 0 to 2^31 - 1 |
 | salt | 8 | only with flag `0x01`: the salt of FMT-206, not zero |
 | overflow count, hash form, slots, keys, hashes | varint, byte, 2 each, 8 each, 8 each | only with flag `0x02`: 1 to 1,024 references, in the form of FMT-241 and FMT-249 |
-| body | rest | FMT-262. It has at least one row and at most 262,080 bytes |
+| codec, body length, dictionary | byte, varint, varint | only with flag `0x04`: see *Compressed body* |
+| body | rest | FMT-262. It has at least one row and at most 262,080 bytes. With flag `0x04` its compressed form |
+
+*Compressed body.* With flag `0x04` the last field is not the body but its compressed form, and three
+fields stand in front of it: the ID of the codec (FMT-220: `5` is Zstandard), the number of bytes of the
+body before it was compressed, 1 to 262,080, and the number of the trained dictionary that the codec
+needs, 0 for none. The compressed form ends where the image ends, and gives exactly that many bytes, which are a body of
+FMT-262. Everything in front of the body stays readable without the codec. The checksum of the page
+(FMT-202) covers the image as it is stored. The three fields and the flag are reserved in 1.0: FMT-269 says
+what a writer and a reader do with them.
 
 The page has no index type: a row page is a page of the document index, and a page read for another
 index MUST be refused.
@@ -2172,7 +2183,7 @@ fields in this order:
 
 | Field | Bytes | Meaning and limits |
 |---|---|---|
-| header | 8 | one word. Bits 0–7: flags. Bits 8–15: free flags, zero. Bits 16–25: R - 1. Bits 26–35: T - 1. Bits 36–45: the first slot of the first row. Bits 46–47: zero. Bits 48–63: the number of a trained dictionary, reserved, zero (FMT-269) |
+| header | 8 | one word. Bits 0–7: flags. Bits 8–15: free flags, zero. Bits 16–25: R - 1. Bits 26–35: T - 1. Bits 36–45: the first slot of the first row. Bits 46–63: free, zero |
 | shapes | 3 each, T | the number of each shape in the shape table, in the order in which the rows first use them |
 | codes | lane, R values, width bits(T - 1) | which of the T shapes each row has |
 | gaps | see below | only with flag `0x01` or `0x02` |
@@ -2233,7 +2244,7 @@ is the greatest common divisor of all differences. The writer MUST use it when i
 the largest difference is below 2^63 and the narrower width saves more than 40 bits over all
 values of the column, and MUST NOT use one for the class *time with milliseconds*.
 A text column has a u16, bit 2 own texts, bits 8–14 the width, every other bit zero; bit 0 is reserved
-for coded texts (FMT-269). A column whose texts have a page dictionary has two more fields: the width of
+for coded texts and bit 1 for decimal numbers with a common scale (FMT-269). A column whose texts have a page dictionary has two more fields: the width of
 the offsets, one byte, and the number D of different texts, 1 to 1,023, as a u16. Its code is the place
 of the text in the dictionary, in the order of first use, and its width bits(D - 1). A column has a page
 dictionary when some text repeats and the different texts take at most 80 % of the bytes of all texts;
@@ -2282,7 +2293,8 @@ nothing about it.
 | 13 | overflow number | nothing, as 10 |
 
 Classes 3 and 9 are *text columns*, 10 and 13 have no column, all others are *number columns*. Class 14
-is reserved for times with microseconds and class 15 for times with a zone offset (FMT-269).
+is reserved for times with microseconds, class 15 for times with a zone offset, and class 16 for a
+field whose class is stated for each value (FMT-269).
 
 *Texts that become numbers.* A text MUST get one of the classes 4 to 7 and 12 exactly when it has the
 length and the separators of the form, an ASCII digit in every other place, a year from 0001 to 9999, a
@@ -2356,7 +2368,7 @@ A page that a transaction is changing has the slotted form in memory. The form o
 each time the page is written. It decides about bytes only: whichever form a page gets, every read gives the
 same answer (FMT-272). A writer MUST take the row form when none of the following holds and the
 image of the row page, together with the bytes that its new shapes count for, takes at
-most 90 % of the bytes of the slotted form, both before the codec of the page frame (FMT-220). It MUST take the slotted form otherwise. The choice of one
+most 90 % of the bytes of the slotted form, both before the byte pipeline of the resource. It MUST take the slotted form otherwise. The choice of one
 page never fails a commit.
 
 | Limit | At the limit |
@@ -2574,26 +2586,33 @@ exception, no access outside the image and no allocation beyond that of the unda
 - **Code:** [FormatReservations.java](../bundles/sirix-core/src/main/java/io/sirix/page/FormatReservations.java)
 - **Verified by:** [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`rowFormReservationsArePinned`; [RowPageDamageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageDamageConformanceTest.java); [FormatReservationsTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/FormatReservationsTest.java)
 - **Evidence class:** code+test
-- **Gap/note:** The class of the values and their purpose are fixed here; what they mean in detail is not.
+- **Gap/note:** Until 2026-12-29 bits 48–63 of the body header were reserved for the dictionary number. They are inside of what would be compressed, so a reader would have needed the dictionary to read its number. No writer had emitted a row page.
 
 A 1.0 writer MUST NOT emit any of these values, and a 1.0 reader MUST refuse each with an error that
 says what it is reserved for:
 
 | Value | Where | Reserved for |
 |---|---|---|
-| bits 48–63 of the header, not zero | body of a row page | the number of a trained dictionary that the second layer of the page was compressed with |
+| flag `0x04` | envelope of a row page | a compressed body: the codec, the length and the dictionary number of FMT-260 stand behind it |
 | bit 0 of a text descriptor | columns of a row page | texts coded with a symbol table |
+| bit 1 of a text descriptor | columns of a row page | decimal numbers with a common scale |
 | value class `14` | shapes | a time with microseconds, as two fields: day and microsecond of the day |
 | value class `15` | shapes | a time with a zone offset |
+| value class `16` | shapes | a field whose class is stated for each value |
 
-Free, and refused as unknown: flags `0x10` to `0x80` and bits 8–15 of the header, flags `0x04` to `0x40`
+A reader MUST refuse flag `0x04` before it reads any byte behind the flags, an extension block
+included: it knows neither the codec nor the dictionary. Of flag `0x04` the layout is fixed, so that a later release
+only has to change this requirement and the list of codecs of FMT-220. Of the other values only the
+purpose is fixed.
+
+Free, and refused as unknown: flags `0x10` to `0x80`, bits 8–15 and bits 46–63 of the header, flags `0x08` to `0x40`
 of the envelope of a row page, all flags of a shape-table page, bits of descriptors described as zero,
-value classes 0 and 16 to 255. A version other than 0 is refused by the common envelope (FMT-201). A
-later release takes them under FMT-403. A second layer around the page, such as Zstandard, is a codec of
-the page frame (FMT-220) and changes no byte of FMT-260 to FMT-264.
+value classes 0 and 17 to 255. A version other than 0 is refused by the common envelope (FMT-201). A
+later release takes them under FMT-403. A compressed body changes no byte of FMT-261 to FMT-264.
 
 **Acceptance criteria.** Pin each value. For each value require a refusal that names its purpose, and
-for a free neighbour one that does not.
+for a free neighbour one that does not. For flag `0x04` require the refusal of an image that ends behind the
+flags, of one whose three fields are damaged, and of one with an extension block.
 
 ### FMT-270 — Recovery, export and page tools with shapes
 

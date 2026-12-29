@@ -3,6 +3,7 @@
  */
 package io.sirix.page;
 
+import io.sirix.BinaryEncodingVersion;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.cache.Allocators;
 import io.sirix.cache.MemorySegmentAllocator;
@@ -195,7 +196,11 @@ final class RowPageImage {
 
   private static RowPageImage readFront(final BytesIn<?> source) {
     requireRemaining(source, -1, ENVELOPE_BYTES - 1);
-    final byte flags = PageKind.readVersionAndFlagsAllowing(source, ALLOWED_FLAGS);
+    BinaryEncodingVersion.fromByte(source.readByte());
+    byte flags = source.readByte();
+    if ((flags & ~ALLOWED_FLAGS) != 0) {
+      flags = readExtensionsOrRefuse(source, flags);
+    }
     final long pageKey = readVarint(source, -1, "page key", MAX_PAGE_KEY);
     final int revision = (int) readVarint(source, pageKey, "revision", Integer.MAX_VALUE);
     long salt = 0;
@@ -210,6 +215,14 @@ final class RowPageImage {
         ? Map.of()
         : readReferences(source, pageKey);
     return new RowPageImage(pageKey, revision, salt, references, NO_BODY);
+  }
+
+  /** The flags without the one of an extension block. A compressed body is refused in front of that block. */
+  private static byte readExtensionsOrRefuse(final BytesIn<?> source, final byte flags) {
+    if ((flags & FormatReservations.RESERVED_ROW_PAGE_FLAG_COMPRESSED_BODY) != 0) {
+      throw new IllegalStateException(FormatReservations.refusedCompressedRowPageMessage());
+    }
+    return PageExtensions.readOrRefuse(source, flags, ALLOWED_FLAGS);
   }
 
   private static Map<Long, PageReference> readReferences(final BytesIn<?> source, final long pageKey) {

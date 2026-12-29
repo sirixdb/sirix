@@ -7,6 +7,11 @@
   page says what its rows have in common once, by the number of a shape in a table of the resource, and packs the
   rest; times are numbers. Page kind 22 is such a page, page kind 23 and slot 14 of the revision root hold the
   shape table. A reader takes both; no writer emits either yet.
+- Amend FMT-220, FMT-260, FMT-262, FMT-263 and
+  [FMT-269](FMT-disk-format.md#fmt-269--room-left-in-the-row-form) before a writer emits page kind 22. Flag `0x04` of
+  its envelope is reserved for a compressed body, with the codec, the length and the dictionary number in front of it.
+  The place of the dictionary number inside the body is free again. Value class 16 and bit 1 of a text
+  descriptor are reserved. No image changes.
 - Add [FMT-249](FMT-disk-format.md#fmt-249--which-references-carry-a-checksum) and amend FMT-228 to FMT-230: the
   children of HOT nodes, older fragments and overflow pages have a checksum in the reference that names them.
 - Add [FMT-248](FMT-disk-format.md#fmt-248--a-page-that-cannot-be-read): a read that needs an unreadable page fails.

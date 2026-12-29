@@ -192,10 +192,10 @@ public final class FormatReservations {
   private static final String RETIRED = "permanently unassigned";
 
   /**
-   * The bits of the header word of a row page that are reserved for the number of a trained
-   * dictionary (FMT-269). They are zero in 1.0.
+   * Envelope flag of a row page that is reserved for a compressed body (FMT-269). Behind it stand the
+   * codec, the number of bytes of the body and the number of a trained dictionary (FMT-260).
    */
-  public static final long RESERVED_ROW_PAGE_DICTIONARY_BITS = 0xFFFF_0000_0000_0000L;
+  public static final byte RESERVED_ROW_PAGE_FLAG_COMPRESSED_BODY = 0x04;
 
   /**
    * The bit of a text-column descriptor of a row page that is reserved for texts coded with a symbol
@@ -203,11 +203,20 @@ public final class FormatReservations {
    */
   public static final int RESERVED_ROW_PAGE_TEXT_CODED_BIT = 0x0001;
 
+  /**
+   * The bit of a text-column descriptor of a row page that is reserved for decimal numbers with a
+   * common scale (FMT-269).
+   */
+  public static final int RESERVED_ROW_PAGE_TEXT_DECIMAL_BIT = 0x0002;
+
   /** Value class of a shape reserved for a time with microseconds (FMT-269). */
   public static final int RESERVED_VALUE_CLASS_TIME_MICROSECONDS = 14;
 
   /** Value class of a shape reserved for a time with a zone offset (FMT-269). */
   public static final int RESERVED_VALUE_CLASS_TIME_WITH_OFFSET = 15;
+
+  /** Value class of a shape reserved for a field whose class is stated for each value (FMT-269). */
+  public static final int RESERVED_VALUE_CLASS_PER_VALUE = 16;
 
   /** The reserved bits of the {@code incompat} word, in ascending order, and what each is for. */
   private static final int[] RESERVED_INCOMPAT_BITS = {RESERVED_INCOMPAT_FEATURE_ACCESS_GROUP_ENCRYPTION,
@@ -328,26 +337,30 @@ public final class FormatReservations {
   }
 
   /**
-   * The message of a refusal of a row page whose header names a trained dictionary (FMT-269). Only
-   * the refusal calls this.
+   * The message of a refusal of a row page whose body is compressed (FMT-269). Only the refusal calls
+   * this.
    *
-   * @param dictionary the number that the header names, not 0
    * @return the message
    */
-  public static String refusedRowPageDictionaryMessage(final int dictionary) {
-    return withReservation("The header names dictionary " + dictionary, "the dictionary number of a row page",
-        "reserved for trained dictionaries", "page");
+  public static String refusedCompressedRowPageMessage() {
+    return withReservation("The body of the row page is compressed", "flag 0x04 of the envelope of a row page",
+        "reserved for compressed bodies", "page");
   }
 
   /**
-   * The message of a refusal of a text column of a row page that is coded (FMT-269). Only the refusal
-   * calls this.
+   * The message of a refusal of a text column of a row page with a reserved bit (FMT-269). Only the
+   * refusal calls this.
    *
+   * @param descriptor the descriptor of the column, with {@link #RESERVED_ROW_PAGE_TEXT_CODED_BIT} or
+   *        {@link #RESERVED_ROW_PAGE_TEXT_DECIMAL_BIT}
    * @return the message
    */
-  public static String refusedCodedTextColumnMessage() {
-    return withReservation("A text column is coded", "bit 0 of a text descriptor of a row page",
-        "reserved for texts coded with a symbol table", "page");
+  public static String refusedTextColumnMessage(final int descriptor) {
+    return (descriptor & RESERVED_ROW_PAGE_TEXT_CODED_BIT) != 0
+        ? withReservation("A text column is coded", "bit 0 of a text descriptor of a row page",
+            "reserved for texts coded with a symbol table", "page")
+        : withReservation("A text column has decimal numbers", "bit 1 of a text descriptor of a row page",
+            "reserved for decimal numbers with a common scale", "page");
   }
 
   /**
@@ -361,6 +374,7 @@ public final class FormatReservations {
     return withReservation("Unknown value class " + valueClass, "value class " + valueClass, switch (valueClass) {
       case RESERVED_VALUE_CLASS_TIME_MICROSECONDS -> "reserved for times with microseconds";
       case RESERVED_VALUE_CLASS_TIME_WITH_OFFSET -> "reserved for times with a zone offset";
+      case RESERVED_VALUE_CLASS_PER_VALUE -> "reserved for fields whose class is stated for each value";
       default -> "";
     }, "page");
   }

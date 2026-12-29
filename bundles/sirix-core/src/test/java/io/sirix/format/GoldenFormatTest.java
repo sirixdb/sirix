@@ -380,21 +380,25 @@ public final class GoldenFormatTest {
   @Test
   @Verifies("FMT-269")
   public void rowFormReservationsArePinned() {
-    assertEquals(0xFFFF_0000_0000_0000L, FormatReservations.RESERVED_ROW_PAGE_DICTIONARY_BITS);
+    assertEquals(0x04, FormatReservations.RESERVED_ROW_PAGE_FLAG_COMPRESSED_BODY);
     assertEquals(1, FormatReservations.RESERVED_ROW_PAGE_TEXT_CODED_BIT);
+    assertEquals(2, FormatReservations.RESERVED_ROW_PAGE_TEXT_DECIMAL_BIT);
     assertEquals(14, FormatReservations.RESERVED_VALUE_CLASS_TIME_MICROSECONDS);
     assertEquals(15, FormatReservations.RESERVED_VALUE_CLASS_TIME_WITH_OFFSET);
+    assertEquals(16, FormatReservations.RESERVED_VALUE_CLASS_PER_VALUE);
 
     final String notYet = " and is not supported in this version; the page was written by a newer version";
     assertEquals(PageKind.ROW_PAGE, PageKind.getKind((byte) 22));
-    assertEquals("trained dictionaries",
-        purpose(FormatReservations.refusedRowPageDictionaryMessage(7), notYet));
-    assertTrue(FormatReservations.refusedRowPageDictionaryMessage(7).contains("7"));
+    assertEquals("compressed bodies", purpose(FormatReservations.refusedCompressedRowPageMessage(), notYet));
     assertEquals("texts coded with a symbol table",
-        purpose(FormatReservations.refusedCodedTextColumnMessage(), notYet));
+        purpose(FormatReservations.refusedTextColumnMessage(1), notYet));
+    assertEquals("decimal numbers with a common scale",
+        purpose(FormatReservations.refusedTextColumnMessage(2), notYet));
     assertEquals("times with microseconds", purpose(FormatReservations.refusedValueClassMessage(14), notYet));
     assertEquals("times with a zone offset", purpose(FormatReservations.refusedValueClassMessage(15), notYet));
-    for (final int free : new int[] {0, 16, 255}) {
+    assertEquals("fields whose class is stated for each value",
+        purpose(FormatReservations.refusedValueClassMessage(16), notYet));
+    for (final int free : new int[] {0, 17, 255}) {
       assertEquals("Unknown value class " + free, FormatReservations.refusedValueClassMessage(free));
     }
   }

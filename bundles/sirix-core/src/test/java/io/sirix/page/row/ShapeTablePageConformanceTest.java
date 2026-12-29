@@ -101,6 +101,9 @@ final class ShapeTablePageConformanceTest {
       01 1c 00                         | value class 0
       01 1c 0e                         | value class 14 is reserved for times with microseconds
       01 1c 0f                         | value class 15 is reserved for times with a zone offset
+      01 1c 10                         | value class 16 is reserved for fields whose class is stated for each value
+      01 1e 10                         | value class 16 is reserved for fields whose class is stated for each value
+      01 1c 11                         | Unknown value class 17
       01 1c ff                         | Unknown value class 255
       01 1c                            | the last shape is cut
       02 1d 18 00 00 00 00 00 01 01    | a record of kind 24 that does not start its row
