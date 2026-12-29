@@ -28,9 +28,11 @@
 package io.sirix.index.hot;
 
 import io.brackit.query.atomic.QNm;
+import io.sirix.utils.Utf8;
 import org.jspecify.annotations.Nullable;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 
 import static java.util.Objects.checkFromIndexSize;
 import static java.util.Objects.requireNonNull;
@@ -60,6 +62,15 @@ public final class NameKeySerializer implements HOTKeySerializer<QNm> {
 
   private static final byte TRUNCATION_MARKER = (byte) 0xFF;
 
+  /** The whole local name of a member with the empty name. No byte from 0xF5 on occurs in UTF-8. */
+  private static final byte EMPTY_NAME = (byte) 0xFE;
+
+  /**
+   * U+0000 in a local name. The four-byte chunk index that follows the name begins with zeros, so a
+   * name that ended in zeros could not be told from a shorter one.
+   */
+  private static final byte NUL = (byte) 0xFD;
+
   /**
    * The longest stored NAME key (FMT-305): the routable bound less the four-byte chunk index and the
    * four-byte posting-delta suffix a stored key may carry after it.
@@ -78,10 +89,9 @@ public final class NameKeySerializer implements HOTKeySerializer<QNm> {
     checkFromIndexSize(offset, 0, dest.length);
     final String localName = checkedLocalName(key);
     final String uri = key.getNamespaceURI();
-    final boolean localAscii = AsciiKeyBytes.isAsciiPrefix(localName, localName.length());
-    final byte[] localBytes = localAscii
+    final byte[] localBytes = isPlain(localName)
         ? null
-        : localName.getBytes(StandardCharsets.UTF_8);
+        : localNameBytes(localName);
     final int localLength = localBytes == null
         ? localName.length()
         : localBytes.length;
@@ -181,7 +191,7 @@ public final class NameKeySerializer implements HOTKeySerializer<QNm> {
   }
 
   private static int utf8Width(final int leadingByte) {
-    if (leadingByte < 0x80) {
+    if (leadingByte < 0x80 || leadingByte >= (NUL & 0xFF)) {
       return 1;
     }
     if (leadingByte < 0xE0) {
@@ -194,10 +204,61 @@ public final class NameKeySerializer implements HOTKeySerializer<QNm> {
 
   private static String checkedLocalName(final QNm key) {
     final String localName = key.getLocalName();
-    if (localName == null || localName.isEmpty()) {
-      throw new IllegalArgumentException("QNm local name cannot be null or empty");
+    if (localName == null) {
+      throw new IllegalArgumentException("QNm local name cannot be null");
     }
     return localName;
+  }
+
+  /**
+   * Whether each char of the local name is its own key byte: ASCII without U+0000, and at least one.
+   *
+   * <p>
+   * HFT: {@code c - 1} is negative only for U+0000, so the one reduction of
+   * {@link AsciiKeyBytes#isAsciiPrefix} answers both questions.
+   */
+  private static boolean isPlain(final String localName) {
+    final int length = localName.length();
+    int accumulator = 0;
+    for (int i = 0; i < length; i++) {
+      final int c = localName.charAt(i);
+      accumulator |= c | c - 1;
+    }
+    return length != 0 && (accumulator & ~0x7F) == 0;
+  }
+
+  private static byte[] localNameBytes(final String localName) {
+    if (localName.isEmpty()) {
+      return new byte[] {EMPTY_NAME};
+    }
+    final byte[] bytes = Utf8.encodeAny(localName);
+    for (int i = 0; i < bytes.length; i++) {
+      if (bytes[i] == 0) {
+        bytes[i] = NUL;
+      }
+    }
+    return bytes;
+  }
+
+  private static String localName(final byte[] bytes, final int offset, final int length) {
+    if (length == 1 && bytes[offset] == EMPTY_NAME) {
+      return "";
+    }
+    final String name = new String(bytes, offset, length, StandardCharsets.UTF_8);
+    // Only a name that is not UTF-8 decodes to U+FFFD, or a name that holds that char itself.
+    return name.indexOf('\uFFFD') < 0
+        ? name
+        : nameWithNuls(bytes, offset, length);
+  }
+
+  private static String nameWithNuls(final byte[] bytes, final int offset, final int length) {
+    final byte[] name = Arrays.copyOfRange(bytes, offset, offset + length);
+    for (int i = 0; i < length; i++) {
+      if (name[i] == NUL) {
+        name[i] = 0;
+      }
+    }
+    return new String(name, StandardCharsets.UTF_8);
   }
 
   private static void writeEncodedPrefix(final String value, final byte @Nullable [] encoded, final int length,
@@ -216,7 +277,7 @@ public final class NameKeySerializer implements HOTKeySerializer<QNm> {
     final String uri = key.getNamespaceURI();
     // Three bytes per UTF-16 char bounds UTF-8, including surrogate pairs. A NUL is two
     // escaped bytes, already covered by that bound. No prefix bytes are ever stored.
-    final long bound = 3L * localName.length() + (uri.isEmpty()
+    final long bound = Math.max(1L, 3L * localName.length()) + (uri.isEmpty()
         ? 0L
         : 3L + 3L * uri.length());
     // Serialization clamps to the routable bound (FMT-305), so that is the real ceiling whenever
@@ -239,7 +300,7 @@ public final class NameKeySerializer implements HOTKeySerializer<QNm> {
       throw new IllegalArgumentException("Invalid QNm serialization: missing name");
     }
     if (bytes[offset] != NAMESPACE_SENTINEL) {
-      return new QNm(new String(bytes, offset, contentLength, StandardCharsets.UTF_8));
+      return new QNm(localName(bytes, offset, contentLength));
     }
     final int end = offset + contentLength;
     final int start = offset + 1;
@@ -272,7 +333,7 @@ public final class NameKeySerializer implements HOTKeySerializer<QNm> {
         }
         uri = new String(unescaped, StandardCharsets.UTF_8);
       }
-      return new QNm(uri, "", new String(bytes, pos + 2, end - pos - 2, StandardCharsets.UTF_8));
+      return new QNm(uri, "", localName(bytes, pos + 2, end - pos - 2));
     }
     throw new IllegalArgumentException("Invalid namespaced QNm serialization: missing URI terminator");
   }

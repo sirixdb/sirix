@@ -288,8 +288,11 @@ Namespaced name (with either an empty or non-empty prefix):
 - Complete namespaced keys order by URI bytes then local-name bytes; the URI terminator sorts before
   extensions of the URI. Escaping makes component boundaries unambiguous.
 - Deserialization reconstructs the URI and local name with an empty prefix.
-- An empty local name is rejected. ASCII components write directly into the reusable destination;
-  namespace-free names still discriminate at byte 0.
+- The empty local name, which JSON allows, is the single byte `0xFE`, and U+0000 in a local name is
+  `0xFD` ([FMT-305](../spec/FMT-disk-format.md#fmt-305--hot-routable-key-bound)). Neither byte occurs in
+  UTF-8, so names with U+0000 sort behind all others with the same beginning.
+- ASCII components write directly into the reusable destination; namespace-free names still
+  discriminate at byte 0.
 - [FMT-305](../spec/FMT-disk-format.md#fmt-305--hot-routable-key-bound) bounds the stored key to
   4096 bytes including its four-byte chunk index and four-byte posting-delta suffix allowance.
   Complete expanded names of at most 4088 encoded bytes keep the encoding above unchanged. Longer
@@ -440,10 +443,11 @@ Variants for `MemorySegment` pairs and same-segment ranges have the same semanti
 `computeDiscriminativeMask` (`#computeDiscriminativeMask`), which ORs the XORs of adjacent sorted keys over an 8-byte
 window.
 
-**Prefix edge case (open for NAME, §7).** For `K` and `K ‖ 0x00…`, step 4 returns `len(K)*8`, but
-`isBitSet` reports that bit as 0 for both keys, so the returned bit does not separate them. NAME's
-unframed variable-length keys retain this question. CAS/VALIDTIME logical framing and delta suffixes
-exclude this zero-continuation pair; see the authoritative layout in
+**Prefix edge case.** For `K` and `K ‖ 0x00…`, step 4 returns `len(K)*8`, but
+`isBitSet` reports that bit as 0 for both keys, so the returned bit does not separate them and the split
+of a leaf fails. A NAME key holds no zero byte in its name (§2.3.2), so the first zero of the chunk
+index separates a name from every longer one (§7.2 names the bound). CAS/VALIDTIME logical framing and
+delta suffixes exclude this zero-continuation pair; see the authoritative layout in
 [On-disk format](DISK_FORMAT.md#cas-and-validtime-posting-chunks) and `CASKeyPrefixPropertyTest` /
 `PostingDeltaKeyCollisionTest`.
 
@@ -2527,9 +2531,9 @@ Read by no `src/main` code, though documents or tests still mention them: `hot.s
 
 ### 7.2 Open questions
 
-1. **NAME prefix discriminative bit** (§2.5): can a strict-prefix NAME key pair with a zero
-   continuation bit occur, and what does the MSDB leaf split then do? CAS/VALIDTIME framing excludes
-   this pair; their regression coverage is linked in §2.5.
+1. **NAME keys of node keys from 2^40 on** (§2.5): the first byte of the chunk index is zero below
+   that bound. Above it the name `a` in chunk 2^24 and the name `a` followed by U+0001 in chunk 0 have
+   keys that differ only in a zero at the end, and the split of a leaf that holds both fails.
 2. **Transaction state after a failed frontier splice**: `spliceCompleteFrontierIncrementally` throws
    after intent-log copies exist, and marks the transaction rollback-only itself only once its splice is published, while the insert arm of `doMutation` has no catch that marks the
    transaction rollback-only (`hot/AbstractHOTIndexWriter.java#doMutation`, `#spliceCompleteFrontierIncrementally`, `#trySpliceCompleteFrontier` ("if (published)")). Whether a
