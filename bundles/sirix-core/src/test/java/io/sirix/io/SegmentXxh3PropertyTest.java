@@ -6,6 +6,7 @@ package io.sirix.io;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import io.sirix.spec.Verifies;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
@@ -20,9 +21,10 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 /**
- * FMT-201, FMT-249: a page checksum is the unseeded XXH3-64 of the stored bytes, whatever memory
+ * FMT-202: a page checksum is the unseeded XXH3-64 of the stored bytes, whatever memory
  * holds them. The model is the hash library over an array.
  */
+@Verifies("FMT-202")
 final class SegmentXxh3PropertyTest {
 
   private static final LongHashFunction MODEL = LongHashFunction.xx3();

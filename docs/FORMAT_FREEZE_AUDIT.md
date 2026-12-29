@@ -70,7 +70,21 @@ with empty caches and opens the database, because only a page that comes from th
 
 The point read cannot cost less with a hash more, so differences below about 1 % are not resolved by this
 count. An estimate from the cost per byte: one HOT leaf and up to three older
-fragments of about 3,000 bytes per page of the document are about 25,000 instructions, 0.1 to 0.2 %. A read of cached pages and a commit do no more hashing: the writer had the hash already.
+fragments of about 3,000 bytes per page of the document are about 25,000 instructions, 0.1 to 0.2 %. A read of cached pages does no more hashing.
+
+**A commit does.** It reads older fragments of index leaves from the file, and each of them is hashed. A commit of one
+record in the store of orders hashes about 300 pages with 1.86 MB. That took 21 % more instructions than on main at first,
+most of it because the library reads a memory segment through a virtual call for each 8 bytes. `SegmentXxh3` computes the
+same XXH3-64 in a loop over the segment itself, for every page longer than 240 bytes and with or without M1:
+
+| Commit to the store of orders | Main | With M1, hash of the library | With M1, own loop |
+|---|---:|---:|---:|
+| 1 record, instructions | 34.93 million | 42.26 million (+21 %) | 36.48 million (+4.4 %) |
+| 200 records, instructions | 770.1 million | 839.3 million (+9.0 %) | 819.7 million (+6.4 %) |
+
+After 700 commits in the same process one record takes 31.43 million on main, 33.47 million with M1 (+6.5 %) and 31.46
+million when the hash is not verified. So the rest is the price of M1 for a commit, about two million instructions. The
+table above was counted with the hash of the library, so the reads cost less now than it says.
 
 Decoding a parent page allocates 16 bytes more for each older fragment it names, because the entry holds the
 hash: 217,560 → 250,328 bytes for a full page with two fragments per reference, and nothing more without

@@ -529,18 +529,16 @@ Whichever of the two is merged second has to regenerate the checked-in fixtures.
 
 ## What mutation testing left open
 
-The changed-source lane was run in parts, the last one on `0f4b2ce4`. In the codec of the packed histories,
-the vector code, the encoder, the lanes and the leaf page it made about 1,090 mutants of the changed
-lines. The survivors, which the lane reports on a pull request unless they have an entry:
+Nothing. The lane was run over all lines that the branch changes against main. A survivor has a test now, or an entry with
+its proof in `.github/mutation-dispositions.toml`:
 
-- **Equivalent**, with an entry in `.github/mutation-dispositions.toml`: 13 in the encoder and the codec.
-- **The same result for other work.** Most of the rest: which of two loops decodes or packs a block,
-  whether a list of exactly 64 revisions uses vectors, when a buffer grows, which periods are looked at
-  first. The rule for entries does not call a mutant equivalent when its cost differs, so these have
-  none. The time of a read or a commit is what the timing kit checks.
-- **No reader.** Four change `lastSlotIndex` of a leaf page, which only tests of other methods read.
-- **Memory after a failed merge.** Two remove its release. No input is known that makes a merge fail
-  there, so no test covers them.
+- **Equivalent**, among them mutants that differ at one boundary only, by one constant step: a block of exactly the widest
+  gaps that a loop takes, a repetition that covers exactly two groups.
+- **Limits of the writer that only cost time or bytes** have work budgets that count exactly, in
+  `NodeHistoryJoinWorkBudgetTest` (which lists a commit decodes to join some), `NodeHistoryPageConformanceTest` (how often it
+  looks for a list) and `RevisionListCodecTest` (which periods it tries, what a thread keeps).
+- **Vectors for a warm process only**: `NodeHistoryLookupAllocationBudgetTest` finds these in the lane without the top tier,
+  which the mutation lane does not run.
 
 Reading the reports found one defect, an outlier without high bits that was accepted
 ([write-up](postmortems/history-outlier-without-high-bits.md)), and four faults that no test would have

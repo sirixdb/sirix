@@ -381,11 +381,6 @@ The histories therefore draw no half surrogate pairs, and the XML ones use neith
 
 * Main has one more repair in a pull request of its own, 1673 (history after a revert). Part 5 needs its last state, and
   its version replaces the one here when it is merged.
-* The mutation report of the joined lists has 156 survivors among 1,868 mutants of the five classes they touch. The 50
-  in `NodeHistoryJoiner` are nearly all limits that decide how much the writer tries. Survivors in two other places
-  showed behaviour without a test, which has one now. None has a disposition yet, and the dispositions of part 5 for
-  `NodeHistoryEncoder` need new positions, which only the report of the pull request can confirm
-  ([CONV-202](../spec/CONV-conventions.md#conv-202--pr-mutation-verdict-with-dispositions)).
 * `jn:load` tests of the query module fail when `io.sirix.query.function.jn.diff.DiffTest` runs before them in the
   same process, on main too.
 * The fail-before evidence of parts 1 and 5 (4 entries in `.github/evidence/hot-unchanged-pages.json`, 7 in
