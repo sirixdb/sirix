@@ -224,9 +224,11 @@ final class ExactValueQueryTest {
   @Verifies("TXN-921")
   void aCastOfAStoredDoubleGivesItsText(final String number, final String printed) {
     run("jn:store('exact','one','[" + number + "]')");
+    run("append json xs:float('" + number + "') into jn:doc('exact','one')");
     for (final String type : List.of("xs:string", "xs:normalizedString", "xs:untypedAtomic")) {
       assertEquals(printed, run("jn:doc('exact','one')[0] cast as " + type), type);
       assertEquals(printed, run("let $n := jn:doc('exact','one')[0] return " + type + "($n)"), type);
+      assertEquals(printed, run("jn:doc('exact','one')[1] cast as " + type), type + " of a float");
     }
     assertEquals("true", run("(jn:doc('exact','one')[0] cast as xs:double) eq xs:double('" + number + "')"));
   }

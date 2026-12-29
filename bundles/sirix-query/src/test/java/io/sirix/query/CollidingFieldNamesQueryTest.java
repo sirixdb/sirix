@@ -6,7 +6,11 @@ package io.sirix.query;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import io.brackit.query.Query;
+import io.brackit.query.atomic.Atomic;
+import io.brackit.query.compiler.optimizer.PredicateNode;
 import io.brackit.query.compiler.translator.SequentialPipelineStrategy;
+import io.brackit.query.jdm.Sequence;
+import io.brackit.query.util.ExprUtil;
 import io.sirix.JsonTestHelper;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.index.projection.ProjectionIndexCatalog;
@@ -104,12 +108,28 @@ final class CollidingFieldNamesQueryTest {
         SequentialPipelineStrategy.setVectorizedExecutor(executor);
         try {
           check(chain, context, answers);
+          checkScans(executor, first, firstSum, firstAbove, 3, 7);
+          checkScans(executor, second, secondSum, secondAbove, 105, 11);
         } finally {
           SequentialPipelineStrategy.setVectorizedExecutor(null);
           executor.close();
         }
       }
     }
+  }
+
+  /** The scans a query is given to when its plan has the shape for one. */
+  private static void checkScans(final SirixVectorizedExecutor executor, final String field, final long sum,
+      final int above, final long bound, final int distinct) {
+    final String[] records = {"[]"};
+    assertEquals(Long.toString(sum), text(executor.executeAggregate(null, records, "sum", field)), field);
+    assertEquals(Integer.toString(above),
+        text(executor.executePredicateCount(null, records, new PredicateNode.NumCmp(field, "gt", bound))), field);
+    assertEquals(Integer.toString(distinct), text(executor.executeCountDistinct(null, records, field)), field);
+  }
+
+  private static String text(final Sequence value) {
+    return ((Atomic) ExprUtil.asItem(value)).stringValue();
   }
 
   private static void check(final SirixCompileChain chain, final SirixQueryContext context,
