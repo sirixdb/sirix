@@ -9,7 +9,7 @@ package io.sirix.page.row;
  *
  * <pre>
  *            63          48 47          32 31          16 15     8 7      0
- * HEAD       path node key (32)           | value index  | class  | kind
+ * HEAD       path node key (32)           | value index  | beside (1) | class (7) | kind
  * NAME       right sibling | parent       | name key (32)
  * LINKS      free          | last child   | first child  | left sibling
  * COUNTS     free (32)                    | descendants  | children
@@ -55,10 +55,16 @@ public final class ShapeEntry {
    */
   static final int NEAR = 64;
 
+  /** The bit of a head that says that the page has no complete record: a removed marker, or an overflow value. */
+  static final int BESIDE = 1 << 15;
+
   private ShapeEntry() {}
 
   static long head(final int kind, final int valueClass, final int valueIndex, final int pathNodeKey) {
-    return kind | (long) valueClass << 8 | (long) valueIndex << 16 | (long) pathNodeKey << 32;
+    final int beside = kind == RowRecordKinds.REMOVED || ValueClass.isOverflow(valueClass)
+        ? BESIDE
+        : 0;
+    return kind | beside | (long) valueClass << 8 | (long) valueIndex << 16 | (long) pathNodeKey << 32;
   }
 
   static long name(final int nameKey, final int parent, final int rightSibling) {
@@ -80,7 +86,7 @@ public final class ShapeEntry {
 
   /** The value class, {@link ValueClass#NONE} for a kind without a value. */
   public static int valueClass(final long head) {
-    return (int) head >>> 8 & 0xFF;
+    return (int) head >>> 8 & 0x7F;
   }
 
   /** How many values stand in front of this one in the shape, or {@link #NO_VALUE}. */

@@ -155,6 +155,7 @@ final class RowPageDirectory {
       throw damage((end - at) + " bytes follow its last field");
     }
     checkLinks();
+    checkLinksOfShapes();
   }
 
   private boolean has(final int flag) {
@@ -376,7 +377,11 @@ final class RowPageDirectory {
           final int key = slotOfRow[row] + record << RowPageLayout.LISTED_SLOT_SHIFT | what;
           require(next < listed && unsigned(listedAt + next * Short.BYTES, Short.BYTES) == key,
               "its list of values does not fit its shapes");
-          require(what < RowPageLayout.LISTED_CHILDREN || listedValue(next) >= 0, "a listed count is negative");
+          if (what < RowPageLayout.LISTED_CHILDREN) {
+            requireKey(firstKey + slotOfRow[row] + record + listedValue(next));
+          } else {
+            require(listedValue(next) >= 0, "a listed count is negative");
+          }
           next++;
         }
       }
@@ -567,6 +572,7 @@ final class RowPageDirectory {
   /** The kinds without links have none, and the outliers are the rows with the code of one. */
   private void checkLinks() {
     for (int lane = 0; lane < LINK_LANES; lane++) {
+      final boolean leadsToKeys = leadsToKeys(lane);
       int next = 0;
       for (int row = 0; row < rows; row++) {
         final long code = laneCode(lane, row);
@@ -575,7 +581,10 @@ final class RowPageDirectory {
             "a row has a link that its root cannot have");
         if (code == outlierCode[lane]) {
           require(next < outliers[lane] && outlierRow(lane, next) == row, "its list of outliers does not fit its rows");
+          requireKey(firstKey + slotOfRow[row] + outlierValue(lane, next));
           next++;
+        } else if (!leadsToKeys && code != nullCode[lane]) {
+          requireKey(target(lane, row, code));
         }
       }
       require(next == outliers[lane], "its list of outliers does not fit its rows");
@@ -588,6 +597,49 @@ final class RowPageDirectory {
         require(!removed || code == 0, "a removed marker has a revision");
         require(revisionsAt[lane] == 0 || code < revisions[lane], "a row names a revision that its lane does not have");
       }
+    }
+  }
+
+  /**
+   * Whether no code of a lane can lead to a number that is no node key, whatever the codes are. This is so in
+   * all lanes but some of page 0, so that nobody has to look at the target of each row.
+   */
+  private boolean leadsToKeys(final int lane) {
+    final long smallest = relative[lane]
+        ? firstKey + laneBase[lane]
+        : laneBase[lane];
+    // Neither the slot nor the code of a row goes beyond the largest long.
+    return smallest >= 0 && smallest <= Long.MAX_VALUE - RowRecords.SLOTS - (1L << laneWidth[lane]);
+  }
+
+  /**
+   * Check the links that are part of a shape. They lead to a record of the shape, to the slot behind it or at most
+   * {@link ShapeEntry#NEAR} node keys away, so only the first records of page 0 can lead in front of node 0.
+   */
+  private void checkLinksOfShapes() {
+    if (firstKey != 0) {
+      return;
+    }
+    for (int row = 0; row < rows && slotOfRow[row] < ShapeEntry.NEAR; row++) {
+      final int shape = shapeOfRow[row];
+      final int records = Math.min(recordsOfShape[shape], ShapeEntry.NEAR - slotOfRow[row]);
+      for (int record = 0; record < records; record++) {
+        final int entry = firstLongOfShape[shape] + record * ShapeEntry.LONGS;
+        final long name = entries[entry + ShapeEntry.NAME];
+        final long links = entries[entry + ShapeEntry.LINKS];
+        final int slot = slotOfRow[row] + record;
+        requireKeyInFront(slot, ShapeEntry.parent(name));
+        requireKeyInFront(slot, ShapeEntry.rightSibling(name));
+        requireKeyInFront(slot, ShapeEntry.leftSibling(links));
+        requireKeyInFront(slot, ShapeEntry.firstChild(links));
+        requireKeyInFront(slot, ShapeEntry.lastChild(links));
+      }
+    }
+  }
+
+  private void requireKeyInFront(final int slot, final int stored) {
+    if (stored > ShapeEntry.IN_LANE) {
+      requireKey(slot + (long) stored);
     }
   }
 
@@ -686,16 +738,19 @@ final class RowPageDirectory {
     if (code == nullCode[lane]) {
       return RowRecords.NO_LINK;
     }
-    final long root = firstKey + slotOfRow[row];
-    if (code == outlierCode[lane]) {
-      return requireKey(root + outlier(lane, row));
-    }
+    return code == outlierCode[lane]
+        ? firstKey + slotOfRow[row] + outlier(lane, row)
+        : target(lane, row, code);
+  }
+
+  /** Where a code leads that is no mark. */
+  private long target(final int lane, final int row, final long code) {
     // The codes in front of the first target: the larger mark, and there is none before 0.
     final int marks = Math.max(nullCode[lane], outlierCode[lane]) + 1;
     final long target = laneBase[lane] + code - marks;
-    return requireKey(relative[lane]
-        ? root + target
-        : target);
+    return relative[lane]
+        ? firstKey + slotOfRow[row] + target
+        : target;
   }
 
   private long outlier(final int lane, final int row) {
@@ -709,14 +764,18 @@ final class RowPageDirectory {
         high = middle;
       }
     }
-    return signed(outliersAt[lane] + outliers[lane] * Short.BYTES + low * outlierSize[lane], outlierSize[lane]);
+    return outlierValue(lane, low);
   }
 
-  long requireKey(final long target) {
+  private long outlierValue(final int lane, final int index) {
+    return signed(outliersAt[lane] + outliers[lane] * Short.BYTES + index * outlierSize[lane], outlierSize[lane]);
+  }
+
+  private void requireKey(final long target) {
+    RowFormDiagnostics.linkChecked();
     if (target < 0) {
       throw damage("a link leads to node key " + target);
     }
-    return target;
   }
 
   /** The previous (0) or the last-modified (1) revision of a row that is not one of removed markers. */

@@ -1330,21 +1330,19 @@ Theorem II(d)). When the writer later splits that descendant, `integrate`'s
 This case **is** incrementally resolvable. The structural opportunity: when β is
 already a disc bit of `N` at column `c`, `N`'s slots are *already partitioned* by
 β-value at `c`. The split BiNode's two halves fold into the β-aligned slots
-directly — the off-path-straddled slot's β=0 half keeps its partial, the β=1 half
-takes `oldPartial | β-bit` (= `addChildAtCombination`'s `comboPartial`, proven
-routing-correct). The primitive `mergeBiNodeAtExistingDiscBit` (not-full `N`) and
-`splitIndirectWithSlotReplaceAndInsertion` (full `N`) realize this; `integrate`
-dispatches on β-membership. No rebuild fires.
+directly. The original `oldPartial | β-bit` encoding described here was superseded
+by the upper-half encoding and admission guards in
+[HOT specification §4.5.3](HOT_INDEX_SPECIFICATION.md#453-integrate-propagating-a-binode).
+That section owns the current fold and complete-frontier discharge rules.
 
 **The distinction matters for the paper's honesty.** The "scoped rebuild is the
 canonical operation" claim (Theorem 4) applies *only* to Class 1. Class 2 was a
 transient implementation gap, not a structural cost — and it is closed. Conflating
 the two would overstate the impossibility.
 
-**Caveat to Class 2's routing-correctness claim.** The assertion above that
-`addChildAtCombination`'s `comboPartial` is "proven routing-correct" holds only
-when the sibling subtree that currently routes for `comboPartial` is *β-constant*.
-Under multi-value leaves it need not be — which is exactly Class 3.
+**Historical caveat to Class 2.** The original fold assumed the sibling subtree
+that routed for `comboPartial` was *β-constant*. Under multi-value leaves it need
+not be — which is exactly Class 3.
 
 ### §8.4a Class 3 — off-path-straddle stranding on combo-partial add (engineering, now guarded)
 

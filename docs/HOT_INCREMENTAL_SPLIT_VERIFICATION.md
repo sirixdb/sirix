@@ -2,9 +2,10 @@
 
 > **Archive note (2026-09-04).** `io/sirix/access/trx/page/HOTTrieWriter.java` was removed in
 > `09a20540c`; its role now sits in `HOTTrieReader` (descent and read paths) plus
-> `io/sirix/index/hot/AbstractHOTIndexWriter` (trie mutation). The `HOTTrieWriter` file and line
-> references below are historical and are deliberately left un-anchored — this document records the
-> reasoning as it stood at the time.
+> `io/sirix/index/hot/AbstractHOTIndexWriter` (trie mutation). The `HOTTrieWriter` members named
+> below are historical: they are written `HOTTrieWriter.member`, not as a citation of code that exists
+> ([CONV-106](../spec/CONV-conventions.md#conv-106--documents-cite-code-by-symbol)) — this document
+> records the reasoning as it stood at the time.
 
 **Status:** Second formal verification pass for the HOT structural-correctness work.
 The first pass — `HOT_FORMAL_FOUNDATION.md` — derived a *detect-and-rebuild* fix and
@@ -202,6 +203,13 @@ discriminative bit equals the split node's MSB, and the parent already satisfied
 needs is the pre-insert I11. No bit is ever "extended" or "repaired"; the trie
 condition is *carried upward unchanged*.
 
+**Where the initial integration does not follow.** The cited result is about a `BiNode` whose bit is
+the mismatch bit of `K` with a one-key leaf. The split of a full leaf page is another initial
+integration: its bit is the MSDB of all keys of the page, which the `d*` choice says nothing about, and
+it can be more significant than `P.MSB`. For it the writer checks that the initial integration preserves I11
+before publication ([specification §4.5.3](HOT_INDEX_SPECIFICATION.md#453-integrate-propagating-a-binode), "Trie condition
+of a leaf split"). The cascade above it is as proven here.
+
 ---
 
 ## 6. Theorem III — Split preserves I1/I5/I7/I8; Theorem IV — height
@@ -325,12 +333,12 @@ could have gone wrong.
      leaf pages → a `BiNode{MSDB, leftPage, rightPage}` → integrate.
    - *indirect-page overflow* (32 children, during integration) → Binna's
      compound-node split + capacity cascade.
-   The leaf-page split's `discBit` is the leaf page's keys' MSDB; integrating it
-   satisfies `index(parent.MSB) < index(MSDB)` **because the leaf page is a
-   complete `R(S)`-subtree** (Foundation §3.2) — its keys agree on every ancestor
-   bit, so their MSDB lies below the parent's mask. The port must therefore keep
-   the leaf-page-is-an-`R(S)`-subtree invariant, which is exactly what a clean
-   integration maintains inductively.
+   The leaf-page split's `discBit` is the leaf page's keys' MSDB. The original
+   argument that every leaf page is a complete `R(S)`-subtree does not hold for
+   Sirix's sparse routing: a leaf can straddle a bit above its parent's MSB.
+   The current admission checks and complete-frontier discharge are owned by
+   [HOT specification §4.5.3](HOT_INDEX_SPECIFICATION.md#453-integrate-propagating-a-binode),
+   "Trie condition of a leaf split"; the initial integration caveat in §5 applies.
 7. **Versioned leaf fragments.** A split/rebuilt leaf page is a new page; under
    DIFFERENTIAL/INCREMENTAL versioning it is emitted as a full first fragment, and
    tombstones must be carried through the split (see `hot-tombstone-preservation`).

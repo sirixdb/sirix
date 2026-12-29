@@ -17,7 +17,7 @@ for (int index = 0; index < normalEntrySize; index++) {
 }
 ```
 
-Each `setSlotDirect()` call invokes `MemorySegment.copy()` (see `KeyValueLeafPage.java` line 549).
+Each `setSlotDirect()` call invokes `MemorySegment.copy()` (see `KeyValueLeafPage.java#setSlotDirect`).
 
 ## Solution: Match On-Disk Format to In-Memory Layout
 

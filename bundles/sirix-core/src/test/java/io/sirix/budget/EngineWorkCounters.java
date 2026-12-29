@@ -26,6 +26,7 @@ import io.sirix.page.ChunkedBodyConfig;
 import io.sirix.page.PageKind;
 import io.sirix.index.hot.page.HOTIndirectPage;
 import io.sirix.index.hot.page.HOTLeafPage;
+import io.sirix.page.row.RowFormDiagnostics;
 import io.sirix.settings.VersioningType;
 import io.sirix.utils.ReplayWorkDiagnostics;
 
@@ -470,6 +471,27 @@ public final class EngineWorkCounters {
           REPLAY_ANCESTOR_STEPS, REPLAY_SIDECAR_READS, REPLAY_SIDECAR_IDENTITY_REFUSALS, REPLAY_FALLBACK_PAGES,
           DIFF_BOOKKEEPING, REPLAY_PROJECTION_ROWS, REPLAY_PROJECTION_LABEL_BYTES, REPLAY_VALID_TIME_BOUND_FIELDS,
           REPLAY_PROJECTION_ORDER_SLOTS, REPLAY_PROJECTION_RECORD_READS);
+
+  // ===== Row pages ==========================================================
+
+  public static final WorkCounter ROW_PAGE_LOOKUPS = rowForm("rowform.pageLookups",
+      "one document page asked for by a cursor or for a record, in whatever form it is", RowFormDiagnostics::pageLookups);
+  public static final WorkCounter ROW_LOOKUPS =
+      rowForm("rowform.rowLookups", "one search for the row of a slot", RowFormDiagnostics::rowLookups);
+  public static final WorkCounter ROW_LONG_WAYS = rowForm("rowform.longWays",
+      "one record of a row page looked for on the way of all forms", RowFormDiagnostics::longWays);
+  public static final WorkCounter ROW_SHAPE_LONGS =
+      rowForm("rowform.shapeLongs", "one long read from a shape in memory", RowFormDiagnostics::shapeLongs);
+  public static final WorkCounter ROW_PAGE_LONGS = rowForm("rowform.pageLongs",
+      "one load of up to eight bytes from the memory of an opened row page", RowFormDiagnostics::pageLongs);
+  public static final WorkCounter ROW_LANE_WIDTHS = rowForm("rowform.laneWidths",
+      "one width of a link lane compared with the best form so far", RowFormDiagnostics::laneWidths);
+  public static final List<WorkCounter> ROW_READS =
+      List.of(ROW_PAGE_LOOKUPS, ROW_LOOKUPS, ROW_LONG_WAYS, ROW_SHAPE_LONGS, ROW_PAGE_LONGS);
+
+  private static WorkCounter rowForm(final String name, final String unit, final LongSupplier read) {
+    return WorkCounter.gated(name, unit, read, "-Dsirix.rowform.workDiag=true", () -> RowFormDiagnostics.ENABLED);
+  }
 
   private static WorkCounter replay(final String name, final String unit, final LongSupplier read) {
     return WorkCounter.gated(name, unit, read, "-Dsirix.replay.workDiag=true", () -> ReplayWorkDiagnostics.ENABLED);

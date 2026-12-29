@@ -20,17 +20,15 @@ import io.sirix.access.Databases.openXmlDatabase
 import io.sirix.access.DatabasesInternals
 import io.sirix.access.ResourceConfiguration
 import io.sirix.api.Database
-import io.sirix.api.json.JsonNodeReadOnlyTrx
 import io.sirix.api.json.JsonResourceSession
 import io.sirix.diff.JsonDiffIntegrity
+import io.sirix.diff.JsonDiffSerializer
 import io.sirix.diff.JsonDiffSidecar
-import io.sirix.node.SirixDeweyID
 import io.sirix.rest.Auth
 import io.sirix.rest.AuthRole
 import io.sirix.service.json.BasicJsonDiff
 import io.sirix.service.json.serialize.DiffReadCancelledException
 import io.sirix.service.json.serialize.DiffReadWork
-import io.sirix.service.json.serialize.JsonSerializer
 import io.sirix.utils.LogWrapper
 import org.slf4j.LoggerFactory
 import java.nio.charset.StandardCharsets
@@ -38,7 +36,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.concurrent.withLock
 import java.io.IOException
-import java.io.StringWriter
 import io.sirix.access.trx.node.InternalResourceSession
 import io.vertx.kotlin.coroutines.coAwait
 import java.util.concurrent.Callable
@@ -266,10 +263,11 @@ class DiffHandler(private val location: Path, private val authz: AuthorizationPr
                 firstRevision, secondRevision, work)
             if (document != null) {
                 try {
-                    work.track(resourceSession.beginNodeReadOnlyTrx(secondRevision)).use { reader ->
-                        return useUpdateOperations(reader, resourceSession, startNode, databaseName, resourceName,
-                            firstRevision, secondRevision, maxDepth, includeData, document, work)
-                    }
+                    // JAPI-306: the file logs what the commit did; a flat diff is the net effect of it.
+                    val result = createMetaInfo(databaseName, resourceName, firstRevision, secondRevision)
+                    result.add("diffs", recordedDiff(databaseName, resourceSession, firstRevision, secondRevision, work)
+                        .netOperations(document.getAsJsonArray("diffs"), startNode, maxDepth, includeData))
+                    return result.toString()
                 } catch (e: DiffReadCancelledException) {
                     throw e
                 } catch (e: RuntimeException) {
@@ -347,12 +345,25 @@ class DiffHandler(private val location: Path, private val authz: AuthorizationPr
             work
         ) ?: return null
 
+        try {
+            document.add("diffs", recordedDiff(databaseName, resourceSession, firstRevisionNumber,
+                secondRevisionNumber, work).netOperations(document.getAsJsonArray("diffs")))
+        } catch (e: DiffReadCancelledException) {
+            throw e
+        } catch (e: RuntimeException) {
+            logger.warn("Could not use internal diff sidecar $diffFilePath — recomputing.", e)
+            return null
+        }
         document.remove(JsonDiffSidecar.INCARNATION_ID_FIELD)
         document.remove(JsonDiffIntegrity.FORMAT_VERSION_FIELD)
         document.remove(JsonDiffIntegrity.OPERATION_COUNT_FIELD)
         document.remove(JsonDiffIntegrity.OPERATIONS_DIGEST_FIELD)
         return document.toString()
     }
+
+    private fun recordedDiff(databaseName: String, resourceSession: JsonResourceSession, firstRevision: Int,
+        secondRevision: Int, work: DiffReadWork?): JsonDiffSerializer =
+        JsonDiffSerializer(databaseName, resourceSession, firstRevision, secondRevision, emptyList(), work)
 
     /**
      * Reads the REST-owned enriched cache: a public diff plus internal incarnation identity, without
@@ -438,80 +449,6 @@ class DiffHandler(private val location: Path, private val authz: AuthorizationPr
         } catch (e: IOException) {
             logger.warn("Could not persist diff file $target — serving the computed diff anyway.", e)
         }
-    }
-
-    private fun useUpdateOperations(
-        rtx: JsonNodeReadOnlyTrx,
-        resourceSession: JsonResourceSession,
-        startNodeKeyAsLong: Long,
-        databaseName: String,
-        resourceName: String,
-        firstRevisionNumber: Int,
-        secondRevisionNumber: Int,
-        maxDepthAsLong: Long,
-        includeData: Boolean,
-        document: JsonObject,
-        work: DiffReadWork
-    ): String {
-        val rootDeweyId = if (rtx.moveTo(startNodeKeyAsLong)) {
-            rtx.deweyID
-        } else {
-            // A requested subtree root can itself be deleted or replaced, so its key may be
-            // absent from the new revision used to hydrate inserts/replacements. Resolve the
-            // filtering anchor in the old revision instead of silently filtering from the
-            // document root left behind by a failed move.
-            work.track(resourceSession.beginNodeReadOnlyTrx(firstRevisionNumber)).use { oldRtx ->
-                if (!oldRtx.moveTo(startNodeKeyAsLong)) {
-                    throw IllegalStateException(
-                        "Diff start node $startNodeKeyAsLong exists in neither requested revision"
-                    )
-                }
-                oldRtx.deweyID
-            }
-        }
-        val metaInfo = createMetaInfo(
-            databaseName,
-            resourceName,
-            firstRevisionNumber,
-            secondRevisionNumber
-        )
-
-        val diffs = metaInfo.getAsJsonArray("diffs")
-        val selected = ArrayList<Pair<SirixDeweyID, JsonObject>>()
-        for (element in document.getAsJsonArray("diffs")) {
-            work.check()
-            val operation = element.asJsonObject
-            // The sidecar validator guarantees exactly one supported operation.
-            val payload = operation.entrySet().iterator().next().value.asJsonObject
-            val id = SirixDeweyID(payload.get("deweyID").asString)
-            if (payload.get("type")?.asString == "jsonFragment" &&
-                (operation.has("insert") || operation.has("replace"))) {
-                // A schema-valid cache can still reference a missing fragment. Validate every
-                // fragment even when excluded by the range, matching the flat API's fallback.
-                val nodeKey = (payload.get("newNodeKey") ?: payload.get("nodeKey")).asLong
-                if (!rtx.moveTo(nodeKey)) {
-                    throw IllegalStateException("Cached diff references missing node $nodeKey")
-                }
-                if (includeData && id.isDescendantOrSelfOf(rootDeweyId) &&
-                    id.level - rootDeweyId.level <= maxDepthAsLong) {
-                    // Closing a StringWriter has no effect, so it needs no scope.
-                    val writer = StringWriter()
-                    JsonSerializer.Builder(rtx, writer).startNodeKey(nodeKey).build().call()
-                    payload.addProperty("data", writer.toString())
-                } else if (!includeData) {
-                    payload.remove("data")
-                }
-            }
-            if (id.isDescendantOrSelfOf(rootDeweyId) && id.level - rootDeweyId.level <= maxDepthAsLong) {
-                selected.add(id to operation)
-            }
-        }
-        selected.sortBy { it.first }
-        for ((_, operation) in selected) {
-            work.check()
-            diffs.add(operation)
-        }
-        return metaInfo.toString()
     }
 
     private fun openDatabase(databaseName: String): Database<*> {

@@ -2060,7 +2060,11 @@ components:
           properties:
             update:
               type: object
-              required: [nodeKey, type]
+              required: [nodeKey]
+              description: Carries `name`, or `type` with `value`, or both, each only when it changed.
+              anyOf:
+                - required: [name]
+                - required: [type]
               properties:
                 nodeKey: { type: integer, format: int64 }
                 deweyID: { type: string }

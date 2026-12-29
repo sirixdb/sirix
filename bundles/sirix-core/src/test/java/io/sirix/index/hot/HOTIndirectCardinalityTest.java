@@ -137,6 +137,7 @@ final class HOTIndirectCardinalityTest {
     final long mask = count <= 2
         ? Long.MIN_VALUE
         : 0xF800_0000_0000_0000L;
+    // Extraction byte 0 is the top byte of its mask word; the seven lanes below it hold no key byte.
     return switch (factory) {
       case 0 -> HOTIndirectPage.createSpanNode(1, 1, 0, mask, partials, children);
       case 1 -> HOTIndirectPage.createSpanNode(1, 1, 0, mask, partials, children, 1);

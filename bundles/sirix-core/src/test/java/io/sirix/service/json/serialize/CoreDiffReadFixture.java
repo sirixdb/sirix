@@ -65,7 +65,15 @@ abstract class CoreDiffReadFixture {
    */
   void history(final String resource, final HashType hash, final boolean storeChildCount, final String initial,
       final Consumer<JsonNodeTrx> edits) {
-    history(resource, hash, true, storeChildCount, initial, edits);
+    history(resource, hash, true, storeChildCount, false, initial, edits);
+  }
+
+  /**
+   * As {@link #history(String, HashType, boolean, String, Consumer)}, with a DeweyID in each record.
+   */
+  void historyWithDeweyIds(final String resource, final HashType hash, final String initial,
+      final Consumer<JsonNodeTrx> edits) {
+    history(resource, hash, true, true, true, initial, edits);
   }
 
   /**
@@ -74,7 +82,7 @@ abstract class CoreDiffReadFixture {
    */
   void history(final String resource, final CountModel.Settings settings, final boolean storeChildCount,
       final String initial, final Consumer<JsonNodeTrx> edits) {
-    history(resource, settings.hashKind, settings.counts, storeChildCount, initial, edits);
+    history(resource, settings.hashKind, settings.counts, storeChildCount, false, initial, edits);
   }
 
   /** What a test sets for its resources beside what {@link #history} is given. */
@@ -83,7 +91,7 @@ abstract class CoreDiffReadFixture {
   }
 
   private void history(final String resource, final HashType hash, final boolean descendantCounts,
-      final boolean storeChildCount, final String initial, final Consumer<JsonNodeTrx> edits) {
+      final boolean storeChildCount, final boolean deweyIds, final String initial, final Consumer<JsonNodeTrx> edits) {
     if (!Files.exists(databasePath())) {
       Databases.createJsonDatabase(new DatabaseConfiguration(databasePath()));
     }
@@ -93,7 +101,8 @@ abstract class CoreDiffReadFixture {
                                                               .descendantCounts(descendantCounts)
                                                               .storeDiffs(true)
                                                               .storageType(StorageType.FILE_CHANNEL)
-                                                              .storeChildCount(storeChildCount)).build());
+                                                              .storeChildCount(storeChildCount)
+                                                              .useDeweyIDs(deweyIds)).build());
       try (var session = database.beginResourceSession(resource); var writer = session.beginNodeTrx()) {
         writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(initial), JsonNodeTrx.Commit.NO);
         writer.commit();

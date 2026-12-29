@@ -54,6 +54,36 @@ introducing shared test-database races. Preserve the HOT property workload
 parameters, seeds, versioning types and assertions; oracle checks and cadence are
 specified in [Verification](VERIFICATION.md#running-the-layers).
 
+## Linux storage lane (2026-12-29)
+
+The Linux x86 [non-index job](https://github.com/sirixdb/sirix/actions/runs/52483369820/job/162366730661)
+reached its 35-minute limit during `VersioningTest`. Split that lane in two. The two index lanes
+stay as they were. The single list in [build.gradle](../bundles/sirix-core/build.gradle) selects
+package trees for `storage`. The Linux `non-index` filter excludes exactly those trees and the
+index tree, so new packages land there. Only `non-index` runs the isolated prerequisites.
+
+The old job spent 87 s reaching the first test executor, 200 s on isolated tasks and 5 s
+starting discovery. From the first class header to cancellation, 1,821 s elapsed. Summing
+successive log windows once per package gives about 532 s in settings, 200 s in format,
+162 s in axis, 105 s in service, 65 s in cache, 44 s in page, 42 s in io and 8 s in node.
+These windows include setup and can charge silent tests to their neighbours. The format
+window includes writing the corpus. Counting the duration of a suite across two JUnit
+engines can count other classes twice.
+
+| Linux x86 lane | Observed main test task | Estimated unfinished work | Isolated tasks | Projected test workload |
+| --- | ---: | ---: | ---: | ---: |
+| `storage` | 1,158 s | 67 s | 0 s | 20 m 25 s |
+| `non-index` | 663 s | 90 s | 200 s | 15 m 53 s |
+
+The [completed main run](https://github.com/sirixdb/sirix/actions/runs/52389314690)
+took 68 s from the start of `testIncremental()` to the end of `VersioningTest` and 77 s
+afterwards. Scale those intervals by the observed median slowdown of 1.19, subtract the
+16 s already observed and assign about 2 s of the tail to storage. Allowing another six
+minutes for write-failure cases in the access tree brings `non-index` to 21 m 53 s.
+These estimates exclude runner setup, discovery and cleanup. Each job still has 35 minutes.
+No savings are assumed for shortening the four decoder diagnostic loops to 10 warmups and
+100 samples each. Dispatch and round-trip checks still run.
+
 ## Coverage and gating
 
 All Linux x86 lanes invoke the existing `:sirix-core:test` task, with all of its existing
@@ -62,11 +92,12 @@ JUnit engines, JVM flags, diagnostic properties and test resources:
 ```bash
 ./gradlew :sirix-core:test -PcoreTestLane=hot-property --info --stacktrace
 ./gradlew :sirix-core:test -PcoreTestLane=remaining-index --info --stacktrace
+./gradlew :sirix-core:test -PcoreTestLane=storage --info --stacktrace
 ./gradlew :sirix-core:test -PcoreTestLane=non-index --info --stacktrace
 ```
 
 The class-file pattern is `io/sirix/index/hot/HOTStructuralPropertyTest*.class`.
-The [current partition](#macos-and-linux-arm64-core-cut-linux-remaining-cut-2026-11-23)
+The [current partition](#linux-storage-lane-2026-12-29)
 covers every class selected by `:sirix-core:test` exactly once under the same test configuration.
 Future classes automatically enter exactly one lane; nested property classes stay with their
 enclosing class.
@@ -75,22 +106,26 @@ Without the property, `:sirix-core:test` retains its existing test selection:
 the default runs the complete suite, while `-PexcludeHeavyTests` still excludes
 heavy-tagged tests in the cross-platform jobs.
 
-The `TestCore` matrix has no conditions, `continue-on-error`, tag exclusions or
-reduced workloads. Workflow triggers and the `Build` prerequisite are unchanged,
-so all lanes run on every previously covered pull request, main push, release
-branch push and scheduled run. `fail-fast: false` lets all lanes finish after a failure.
+The `TestCore` matrix has no `continue-on-error` or tag exclusions. All
+lanes run on every main push, release branch push and scheduled run, and on every pull request
+except one whose files cannot affect them
+([CONV-501](../spec/CONV-conventions.md#conv-501--the-jobs-a-pull-request-runs)). `fail-fast: false` lets all lanes finish after a failure.
 `Deploy` still depends on `TestCore`, which requires all matrix jobs to
 succeed. The cross-platform jobs are cut separately, below.
 
 ## Verification
 
+Run `./gradlew :sirix-core:verifyCoreTestLanes` to check compiled class ownership before
+common exclusions. The build uses the same class filters as the test task and fails on an
+empty lane, a missing class or a class selected twice in either partition.
+
 Use Gradle's `--test-dry-run --info` on the unpartitioned task and on each lane,
-saving each invocation's log. Check Linux x86 with `hot-property`, `remaining-index` and
+saving each invocation's log. Check Linux x86 with `hot-property`, `remaining-index`, `storage` and
 `non-index`; check the cross-platform configuration with `index` and `non-index`, passing
 `-PexcludeHeavyTests` to both the partitioned and unpartitioned invocations.
 Count the test cases Gradle reports as `SKIPPED` within `:sirix-core:test` only,
 excluding output from its isolated prerequisite
-test tasks. Those tasks run in every lane and are outside the partition.
+test tasks. Those tasks are outside the partition and run in the `non-index` lane only.
 Each lane count must be nonzero and their sum must equal
 the unpartitioned count at the same commit with the same test configuration.
 Together with the complementary class filters documented here, this establishes an empty
@@ -123,8 +158,8 @@ is empty and their union is the unpartitioned set. Summing the
 interval between successive test classes' first output lines in run 45062256488 (the same
 imprecise measure as above) gives 714 s for `index` and 689 s for `non-index`.
 
-The same task-only partition guarantee applies here: isolated prerequisite test tasks run in
-every lane rather than being split by `coreTestLane`.
+The same task-only partition guarantee applies here: isolated prerequisite test tasks are not
+split by `coreTestLane`; the `non-index` lane runs all of them.
 
 ## macOS and Linux arm64 core cut, Linux remaining cut (2026-11-23)
 
@@ -138,6 +173,8 @@ three lanes as macOS and Windows (`core-index`, `core-non-index`, `query`) with 
 `-PexcludeHeavyTests`; Linux x86 keeps the heavy suites. The lanes install their own JDK and
 build, like the other cross-platform jobs, because the restored Linux x86 build output contains
 an x86 `libsirix_lz77.so`.
+
+The following Linux x86 partition predates the [storage lane](#linux-storage-lane-2026-12-29).
 
 **Linux x86 `remaining`** cannot use `index` and `non-index` unchanged, because the HOT property
 classes sit in the index tree. The new `remaining-index` value and the existing `non-index`
@@ -162,3 +199,29 @@ Cross-platform job names become `Cross-platform tests (macos-latest / core-index
 `(macos-latest / core-non-index)` and the `ubuntu-24.04-arm` equivalents; on failure the jobs upload
 `test-reports-<os>-<lane>`. Linux `TestCore` lanes upload `coverage-core-<lane>` with the new lane
 names.
+
+## Isolated tasks once per platform, fewer macOS lanes (2026-12-25)
+
+The isolated prerequisite test tasks of `sirix-core` used to run in every core lane: three times on
+Linux x86 and twice on each other platform, about 2.5 minutes a lane, always the same tests. They now
+run in the `non-index` lane alone, and in the unpartitioned task
+([CONV-504](../spec/CONV-conventions.md#conv-504--what-each-platform-runs)). `coreTestLane` disables
+the tasks in the other lanes, so the task graph is unchanged. With the storage lane added, enabled test tasks of
+`:sirix-core:test` per lane, read from the task graph with `--dry-run`:
+
+| `coreTestLane` | `test` | Isolated tasks enabled | Isolated tasks disabled |
+| --- | ---: | ---: | ---: |
+| none, `non-index`, `remaining` | 1 | 18 | 0 |
+| `hot-property`, `remaining-index`, `storage`, `index` | 1 | 0 | 18 |
+
+`jacocoMergedReport` accordingly requires the isolated suites' coverage from the `non-index` lane and
+the coverage of `test` from all four Linux x86 lanes.
+
+On a pull request macOS runs `core-non-index` only; `core-index` and `query` run on macOS for `main`,
+release branches and nightly. The measurement is the last 300 runs of the workflow up to 2026-12-25:
+
+| macOS lane | Median minutes | Median wait for a runner | Runs of the last 100 that found no runner | Failures only macOS found |
+| --- | ---: | ---: | ---: | --- |
+| `core-non-index` | 31.4 | 49 | 33 | all of macOS's |
+| `core-index` | 20.2 | 47 | 39 | none |
+| `query` | 18.9 | 55 | 40 | none |

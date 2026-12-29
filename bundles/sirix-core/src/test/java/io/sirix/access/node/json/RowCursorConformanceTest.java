@@ -25,6 +25,7 @@ import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexType;
 import io.sirix.node.NodeKind;
 import io.sirix.node.interfaces.DataRecord;
+import io.sirix.node.interfaces.FlyweightNode;
 import io.sirix.node.interfaces.Node;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.RowPagesInStores;
@@ -32,6 +33,7 @@ import io.sirix.page.row.ShapeAppender;
 import io.sirix.page.row.ShapeFixture;
 import io.sirix.page.row.ShapeTable;
 import io.sirix.spec.Verifies;
+import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.VersioningType;
 
 import org.junit.jupiter.api.AfterEach;
@@ -41,6 +43,7 @@ import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
@@ -59,8 +62,6 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Random;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicReference;
-import java.util.stream.LongStream;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -77,7 +78,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Isolated
 final class RowCursorConformanceTest {
 
-  private static final String RESOURCE = "resource";
+  static final String RESOURCE = "resource";
 
   private static final String[] TEXTS = {"", "x", "same", "same", "2024-02-29", "2024-02-29T23:59:59Z",
       "2024-02-29T23:59:59.123Z", "2023-02-29", "0001-01-01", "9999-12-31T23:59:59.999Z", "4711", "-0", "1e5",
@@ -88,7 +89,7 @@ final class RowCursorConformanceTest {
       BigInteger.TWO.pow(200).negate(), BigInteger.TEN.pow(5_000)};
 
   /** All kinds of FMT-261 but the document root, which every store has. */
-  private static final Set<NodeKind> KINDS = EnumSet.of(NodeKind.JSON_DOCUMENT, NodeKind.OBJECT, NodeKind.ARRAY,
+  static final Set<NodeKind> KINDS = EnumSet.of(NodeKind.JSON_DOCUMENT, NodeKind.OBJECT, NodeKind.ARRAY,
       NodeKind.STRING_VALUE, NodeKind.NUMBER_VALUE, NodeKind.BOOLEAN_VALUE, NodeKind.NULL_VALUE,
       NodeKind.OBJECT_NAMED_OBJECT, NodeKind.OBJECT_NAMED_ARRAY, NodeKind.OBJECT_NAMED_STRING,
       NodeKind.OBJECT_NAMED_NUMBER, NodeKind.OBJECT_NAMED_BOOLEAN, NodeKind.OBJECT_NAMED_NULL);
@@ -112,7 +113,7 @@ final class RowCursorConformanceTest {
     Databases.clearGlobalCaches();
   }
 
-  private static List<Method> accessorsOf(final Class<?> type) {
+  static List<Method> accessorsOf(final Class<?> type) {
     return Stream.of(type.getMethods())
                  .filter(method -> method.getParameterCount() == 0 && !method.isBridge()
                      && !Modifier.isStatic(method.getModifiers()) && method.getReturnType() != void.class
@@ -170,10 +171,10 @@ final class RowCursorConformanceTest {
     writer.insertObjectRecordAsFirstChild("deep", new NumberValue(number / 2.0));
   }
 
-  private static final int REVISIONS = 5;
+  static final int REVISIONS = 5;
 
   /** Revisions of a document over several pages, by operations that a seed decides. */
-  private static void write(final Path path, final VersioningType versioning, final long seed,
+  static void write(final Path path, final VersioningType versioning, final long seed,
       final int revisions) {
     final Random random = new Random(seed);
     try (final Database<JsonResourceSession> database = create(path, versioning);
@@ -233,7 +234,7 @@ final class RowCursorConformanceTest {
 
   // ------------------------------------------------------------------------------------- comparison
 
-  private static Object call(final Method method, final Object receiver) {
+  static Object call(final Method method, final Object receiver) {
     try {
       final Object result = method.invoke(receiver);
       return switch (result) {
@@ -259,7 +260,7 @@ final class RowCursorConformanceTest {
   }
 
   /** What the record itself says, by all accessors of its type whose answers are values. */
-  private static String answers(final DataRecord record) {
+  static String answers(final DataRecord record) {
     final StringBuilder answers = new StringBuilder(record.getClass().getSimpleName()).append('\n');
     for (final Method accessor : accessorsOf(record.getClass())) {
       if (isValue(accessor)) {
@@ -476,7 +477,7 @@ final class RowCursorConformanceTest {
     return ((InternalNodeReadOnlyTrx<?>) cursor).getStructuralNodeView();
   }
 
-  private static boolean isValue(final Method accessor) {
+  static boolean isValue(final Method accessor) {
     final Class<?> type = accessor.getReturnType();
     return (type.isPrimitive() || type == String.class || type == byte[].class || type == Number.class
         || type.isEnum())
@@ -530,6 +531,161 @@ final class RowCursorConformanceTest {
     }
   }
 
+  /** Wherever on another page the cursor goes, to a row or to a slot of an older fragment beside rows. */
+  @Test
+  void aViewSaysThatTheCursorHasLeftItsPage() {
+    final Path path = directory.resolve("left");
+    try (final RowPagesSwitch _ = rows(false)) {
+      write(path, VersioningType.INCREMENTAL, 5, REVISIONS);
+    }
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx(REVISIONS)) {
+      final InternalNodeReadOnlyTrx<?> internal = (InternalNodeReadOnlyTrx<?>) cursor;
+      final long last = cursor.getMaxNodeKey();
+      final long pages = (last >> 10) + 1;
+      assertTrue(pages > 2, "only " + pages + " pages");
+      int refused = 0;
+      for (long key = 2; key < last; key += 3) {
+        if (!cursor.moveTo(key) || cursor.getKind() == NodeKind.JSON_DOCUMENT) {
+          continue;
+        }
+        final NodeKind kind = cursor.getKind();
+        final String right = String.valueOf(cursor.getPreviousRevisionNumber());
+        final Node view = (Node) internal.getStructuralNodeView();
+        // There is one view for a kind. A record of an overflow page is an object each time, which needs no page, and
+        // a view of a slot is bound to the memory of its page.
+        assertTrue(cursor.moveTo(1) && cursor.moveTo(key));
+        final boolean ofRow = view == internal.getStructuralNodeView() && !((FlyweightNode) view).isBound();
+        final long other = (key + 1_024 * (1 + key % (pages - 1))) % (pages << 10);
+        if (!cursor.moveTo(other) || cursor.getKind() == kind) {
+          continue; // a view of the same kind may be the one of the new record
+        }
+        final String answer = String.valueOf(previousRevision(view));
+        if (answer.endsWith("IllegalStateException")) {
+          refused++;
+        } else {
+          assertEquals(right, answer, "node " + key + " after node " + other);
+          assertFalse(ofRow, "node " + key + " after node " + other);
+        }
+      }
+      assertTrue(refused > 100, "only " + refused);
+    }
+  }
+
+  private static Object previousRevision(final Node view) {
+    try {
+      return view.getPreviousRevisionNumber();
+    } catch (final IllegalStateException left) {
+      return left.getClass().getName();
+    }
+  }
+
+  /**
+   * The other tests compare two cursors, which one mistake can lead to the same wrong answer. Here the answers are
+   * those of a small document: <code>{"list":[1,"text",true],"empty":[],"name":"x"}</code>, of which the second
+   * revision has another text.
+   */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void theAnswersAreThoseOfTheDocument(final boolean rows) {
+    final Path path = directory.resolve("small");
+    try (final RowPagesSwitch _ = RowPagesSwitch.on((_, _) -> rows);
+        final Database<JsonResourceSession> database = create(path, VersioningType.FULL);
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        final JsonNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertSubtreeAsFirstChild(
+          JsonShredder.createStringReader("{\"list\":[1,\"text\",true],\"empty\":[],\"name\":\"x\"}"));
+      assertTrue(writer.moveTo(4));
+      writer.setStringValue("new");
+      writer.commit();
+    }
+    Databases.clearGlobalCaches();
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx(2)) {
+      requireChildren(cursor, 1, 3, 6, 2, 7);
+      requireChildren(cursor, 2, 3, 3, 3, 5);
+      requireChildren(cursor, 6, 0, 0, -1, -1);
+      assertTrue(cursor.moveTo(4));
+      assertEquals("new", cursor.getValue());
+      assertEquals(1, cursor.getPreviousRevisionNumber());
+      assertEquals(2, cursor.getLastModifiedRevisionNumber());
+      assertTrue(cursor.valueEquals("new".getBytes(StandardCharsets.UTF_8)));
+      assertFalse(cursor.valueEquals("text".getBytes(StandardCharsets.UTF_8)));
+      assertTrue(cursor.moveTo(7));
+      assertTrue(cursor.valueEquals("x".getBytes(StandardCharsets.UTF_8)));
+      assertFalse(cursor.valueEquals("y".getBytes(StandardCharsets.UTF_8)));
+      assertEquals(1, cursor.getLastModifiedRevisionNumber());
+      assertTrue(cursor.moveTo(3));
+      assertFalse(cursor.valueEquals("2".getBytes(StandardCharsets.UTF_8)));
+    }
+  }
+
+  private static void requireChildren(final JsonNodeReadOnlyTrx cursor, final long key, final long children,
+      final long descendants, final long first, final long last) {
+    assertTrue(cursor.moveTo(key));
+    assertEquals(children, cursor.getChildCount(), "node " + key);
+    assertEquals(descendants, cursor.getDescendantCount(), "node " + key);
+    assertEquals(children > 0, cursor.hasFirstChild(), "node " + key);
+    assertEquals(children > 0, cursor.hasLastChild(), "node " + key);
+    assertEquals(first, cursor.getFirstChildKey(), "node " + key);
+    assertEquals(last, cursor.getLastChildKey(), "node " + key);
+    assertEquals(children > 0, cursor.moveToLastChild(), "node " + key);
+    assertEquals(children > 0
+        ? last
+        : key, cursor.getNodeKey());
+  }
+
+  /** The page is not held on a record in an overflow page, so a view of another one answers right or not at all. */
+  @Test
+  void aViewDoesNotReadAPageThatTheCursorLeftForAnOverflowPage() {
+    final Path path = directory.resolve("overflow");
+    try (final RowPagesSwitch _ = RowPagesSwitch.on()) {
+      write(path, VersioningType.FULL, 5, 1);
+    }
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx(1);
+        final JsonNodeReadOnlyTrx expected = session.beginNodeReadOnlyTrx(1)) {
+      final InternalNodeReadOnlyTrx<?> internal = (InternalNodeReadOnlyTrx<?>) cursor;
+      int refused = 0;
+      int left = 0;
+      for (long other = 1; other < cursor.getMaxNodeKey(); other++) {
+        assertTrue(expected.moveTo(other));
+        if (!expected.isStringValue() || expected.getValue().length() < 1_000) {
+          continue;
+        }
+        left++;
+        final long page = other & -1_024;
+        for (long key = Math.max(1, page); key < page + 200 && key < cursor.getMaxNodeKey(); key++) {
+          assertTrue(expected.moveTo(key));
+          final Object right = ((InternalNodeReadOnlyTrx<?>) expected).getCurrentNode();
+          assertTrue(cursor.moveTo(key));
+          final DataRecord view = (DataRecord) internal.getStructuralNodeView();
+          assertTrue(cursor.moveTo(other));
+          for (final Method accessor : accessorsOf(view.getClass())) {
+            if (!isValue(accessor)) {
+              continue;
+            }
+            final String answer = String.valueOf(call(accessor, view));
+            if (answer.endsWith("IllegalStateException")) {
+              refused++;
+            } else {
+              assertEquals(String.valueOf(call(accessor, right)), answer,
+                  accessor.getName() + " of node " + key + " after node " + other);
+            }
+          }
+          assertTrue(cursor.moveTo(key));
+          assertEquals(key, internal.getStructuralNodeView().getNodeKey());
+        }
+      }
+      assertTrue(left > 0, "no record in an overflow page");
+      assertTrue(refused > 100, "only " + refused);
+    }
+  }
+
+  /** The next record of another kind that no overflow page has. */
   private static long keyOfAnotherKind(final JsonNodeReadOnlyTrx cursor, final long key) {
     final NodeKind kind = cursor.getKind();
     long other = key;
@@ -538,7 +694,7 @@ final class RowCursorConformanceTest {
           ? 2
           : other + 1;
       assertTrue(cursor.moveTo(other));
-    } while (cursor.getKind() == kind);
+    } while (cursor.getKind() == kind || cursor.isStringValue() || cursor.isNumberValue());
     return other;
   }
 
@@ -587,13 +743,12 @@ final class RowCursorConformanceTest {
   }
 
   /**
-   * Rule 8: a damaged link fails the move, whether it goes to another page or not, and the cursor stays where it
-   * was, on a record of the same kind, too. Nothing stays held.
+   * Rule 8: a page with a damaged link is refused whole. The move to each of its records fails, however often it is
+   * tried, the cursor stays where it was with every answer that it had, and nothing stays held.
    */
   @Test
   void aDamagedLinkFailsTheMoveAndTheCursorStaysWhereItWas() {
     final Path path = directory.resolve("link");
-    final AtomicReference<RowPagesInStores.DamagedLink> damage = new AtomicReference<>();
     try (final RowPagesSwitch _ = RowPagesSwitch.on(new RowPagesInStores.Choice() {
       @Override
       public boolean takesRows(final long pageKey, final int revision) {
@@ -602,22 +757,19 @@ final class RowCursorConformanceTest {
 
       @Override
       public byte[] image(final long pageKey, final int revision, final byte[] image, final ShapeTable shapes) {
-        if (pageKey != 1) {
-          return image;
-        }
-        damage.set(RowPagesInStores.withDamagedLink(image, shapes, 50));
-        return damage.get().image();
+        return pageKey == 1
+            ? RowPagesInStores.withDamagedLink(pageKey, image, shapes)
+            : image;
       }
     })) {
       write(path, VersioningType.FULL, 3, 1);
     }
-    final long damaged = 1_024 + damage.get().slot();
     final Set<NodeKind> seen = EnumSet.noneOf(NodeKind.class);
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
         final JsonResourceSession session = database.beginResourceSession(RESOURCE);
         final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx(1)) {
-      final LongStream samePage = Arrays.stream(damage.get().whole()).mapToLong(slot -> 1_024 + slot);
-      for (final long key : LongStream.concat(samePage, LongStream.rangeClosed(0, 120)).toArray()) {
+      for (long key = 0; key <= 120; key++) {
+        final long damaged = 1_024 + key * 7;
         for (int asked = 0; asked < 3; asked++) {
           assertTrue(cursor.moveTo(key));
           seen.add(cursor.getKind());
@@ -629,7 +781,8 @@ final class RowCursorConformanceTest {
             assertEquals(key, ((InternalNodeReadOnlyTrx<?>) cursor).getCurrentNode().getNodeKey());
           }
           final SirixIOException refused = assertThrows(SirixIOException.class, () -> cursor.moveTo(damaged));
-          assertTrue(refused.getMessage().startsWith("Damaged row page 1: "), refused.getMessage());
+          assertTrue(refused.getMessage().startsWith("Damaged row page 1: a link leads to node key -"),
+              refused.getMessage());
           assertEquals(key, cursor.getNodeKey());
           assertEquals(before, answers(cursor), "node " + key);
           assertTrue(guards() <= 2, "pages stay held");

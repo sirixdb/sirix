@@ -3,9 +3,12 @@
  */
 package io.sirix.access.trx.page;
 
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.StoreTextFiles;
 import io.sirix.access.trx.page.NodeStorageEngineReader.SlotOrCachedResult;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
@@ -18,6 +21,7 @@ import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexType;
 import io.sirix.node.NodeKind;
 import io.sirix.node.interfaces.DataRecord;
+import io.sirix.node.interfaces.FlyweightNode;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.row.ShapeTable;
 import io.sirix.service.json.shredder.JsonShredder;
@@ -31,12 +35,14 @@ import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -216,6 +222,8 @@ final class RowPageOwnershipConformanceTest {
           assertNotNull(record);
           assertEquals(key, record.getNodeKey());
           assertEquals(cursor.getKind(), record.getKind());
+          // Nobody holds the page for it, so it must not need the page.
+          assertFalse(record instanceof FlyweightNode copy && copy.isBound(), "node " + key);
         }
         found[there
             ? 1
@@ -224,5 +232,33 @@ final class RowPageOwnershipConformanceTest {
       assertArrayEquals(new int[] {2, PAGE - 2}, found);
     }
     requireNothingLeft(frames);
+  }
+
+  /** VER-307: a chain with more fragments than the window admits may lack records, in rows as in slots. */
+  @ParameterizedTest
+  @EnumSource(value = VersioningType.class, names = {"INCREMENTAL", "SLIDING_SNAPSHOT"})
+  @Verifies("VER-307")
+  void aChainOfRowsLongerThanTheRestoreWindowIsRefused(final VersioningType versioning) throws IOException {
+    final Path file = store(versioning);
+    final Path settingsFile = file.resolve(DatabaseConfiguration.DatabasePaths.DATA.getFile())
+                                  .resolve("r")
+                                  .resolve(ResourceConfiguration.ResourcePaths.CONFIG_BINARY.getPath());
+    final JsonObject settings = JsonParser.parseString(StoreTextFiles.readSettings(settingsFile)).getAsJsonObject();
+    settings.getAsJsonObject("revisioning").addProperty("numbersOfRevisiontoRestore", 2);
+    StoreTextFiles.writeSettings(settingsFile, settings.toString());
+    final int[] before = liveFrames();
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(file);
+        final JsonResourceSession session = database.beginResourceSession("r")) {
+      // The first page has a fragment more than the others: that of the revision without a node.
+      try (final JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(1)) {
+        assertTrue(reader.moveTo(20));
+      }
+      final String refusal =
+          String.valueOf(assertThrows(SirixIOException.class, () -> session.beginNodeReadOnlyTrx(2)).getMessage());
+      assertEquals("DOCUMENT page 0 of revision 2 is stored as 3 fragments, but the restore window is 2: "
+          + "records may be missing from the chain", refusal);
+      assertEquals(0, guards());
+    }
+    requireNothingLeft(before);
   }
 }

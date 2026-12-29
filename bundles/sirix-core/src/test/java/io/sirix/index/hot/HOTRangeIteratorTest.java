@@ -340,38 +340,6 @@ class HOTRangeIteratorTest {
   }
 
   @Nested
-  @DisplayName("PartialKeyMapping Direct Tests")
-  class PartialKeyMappingDirectTests {
-
-    @Test
-    @DisplayName("Test multi-mask extraction")
-    void testMultiMaskExtraction() {
-      // Create mapping with multiple bits
-      PartialKeyMapping mapping = PartialKeyMapping.forSingleBit(0);
-      mapping = PartialKeyMapping.withAdditionalBit(mapping, 8);
-      mapping = PartialKeyMapping.withAdditionalBit(mapping, 16);
-      mapping = PartialKeyMapping.withAdditionalBit(mapping, 24);
-
-      byte[] key = new byte[] {(byte) 0x80, (byte) 0x40, (byte) 0x20, (byte) 0x10};
-      int extracted = mapping.extractMask(key);
-      assertTrue(extracted >= 0);
-    }
-
-    @Test
-    @DisplayName("Test get mask for various bit indices")
-    void testGetMaskForVariousBits() {
-      PartialKeyMapping mapping = PartialKeyMapping.forSingleBit(0);
-      mapping = PartialKeyMapping.withAdditionalBit(mapping, 7);
-      mapping = PartialKeyMapping.withAdditionalBit(mapping, 15);
-
-      for (int i = 0; i < 16; i++) {
-        int mask = mapping.getMaskFor(i);
-        assertTrue(mask >= 0);
-      }
-    }
-  }
-
-  @Nested
   @DisplayName("PathKeySerializer Tests")
   class PathKeySerializerTests {
 

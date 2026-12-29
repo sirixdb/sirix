@@ -221,12 +221,17 @@ public final class TimestampText {
       throw new IllegalStateException("The number " + number + " is no time of value class " + timeClass);
     }
     Objects.checkFromIndexSize(offset, length, target.length);
+    return writeChecked(number, timeClass, target, offset);
+  }
+
+  /** {@link #write} of a number that {@link #isTime} into an array that has room for its text. */
+  static int writeChecked(final long number, final int timeClass, final byte[] target, final int offset) {
     switch (timeClass) {
       case ValueClass.DATE -> writeDate(number, target, offset);
       case ValueClass.TIME_MILLIS -> writeMillis(number, target, offset);
       default -> writeSeconds(number, timeClass, target, offset);
     }
-    return length;
+    return length(timeClass);
   }
 
   private static void writeDate(final long number, final byte[] target, final int offset) {

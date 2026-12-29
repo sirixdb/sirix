@@ -8,8 +8,10 @@ import io.sirix.exception.UnsupportedFormatVersionException;
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesIn;
 import io.sirix.page.row.RowPageDecoder;
+import io.sirix.page.row.RowRecord;
 import io.sirix.page.row.RowRecordFixture;
 import io.sirix.page.row.ShapeAppender;
+import io.sirix.page.row.ShapeFixture;
 import io.sirix.page.row.ShapeTable;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
@@ -25,6 +27,7 @@ import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -188,6 +191,7 @@ final class RowPageDamageConformanceTest {
       dictionaries | 20a66229>20a6622a         | its list of outliers does not fit its rows
       dictionaries | 20a66229>20a66219         | its list of outliers does not fit its rows
       dictionaries | a00f0100>a00f0d00         | an impossible number of outliers
+      dictionaries | a00f0100>a08f0100         | a link leads to node key -28768
       dictionaries | 0a500a24>0a530a24         | a value names text 3 of 3
       dictionaries | 04030020a6>04040020a6     | a dictionary of texts has an impossible size
       dictionaries | 000204030020a6>004004000020a6 | a dictionary of texts has an impossible size
@@ -218,6 +222,93 @@ final class RowPageDamageConformanceTest {
     }
     final String message = refusal(HexFormat.of().parseHex(damaged), shapes.table());
     assertTrue(message.startsWith("Damaged row page 0: ") && message.contains(reason), message);
+  }
+
+  /** Objects and fields: three rows of two records, whose links are those of page 1, all of them right there. */
+  private static List<RowRecordFixture> pairs(final int slot, final int record, final int link, final int distance) {
+    final List<RowRecordFixture> records = new ArrayList<>();
+    for (int row = 0; row < 3; row++) {
+      final int root = slot + row * 300;
+      final long key = 1_024 + root;
+      // A lane has distances only if they are shorter than the node keys, so no other parent stands beside these.
+      final long[] ofRoot = {record == 1 && link == 0
+          ? -1
+          : 9_000, -1, -1, key + 1, key + 1};
+      final long[] ofField = {key, -1, -1, -1, -1};
+      (record == 0
+          ? ofRoot
+          : ofField)[link] = key + record + distance;
+      records.add(new RowRecordFixture(root, 24, ofRoot, 1, 1, -1, -1, -1, 1, null));
+      records.add(new RowRecordFixture(root + 1, 53, ofField, 0, 0, 1, 1, -1, 1, null));
+    }
+    return records;
+  }
+
+  /**
+   * Links count from the record, so the same bytes with page key 0 in place of 1 lead 1,024 node keys lower. The
+   * page is refused if that is in front of node 0, which includes -1, the answer for no link at all. Otherwise it
+   * opens and has the link. The distances are those of a link in a shape, of a listed one and, for the first three
+   * links of the first record of a row, of a lane.
+   */
+  @ParameterizedTest
+  @CsvSource({"0, -1", "0, -64", "0, -65", "0, -900", "5, -5", "5, -6", "5, -7", "20, -300", "62, -62", "62, -63",
+      "62, -64", "63, -63", "63, -64", "64, -64", "64, -65", "64, -66", "200, -200", "200, -201", "200, -202", "290, 3"})
+  void aLinkInFrontOfTheFirstNodeIsFoundWhenThePageIsOpened(final int slot, final int distance) {
+    for (int record = 0; record < 2; record++) {
+      for (int link = 0; link < 5; link++) {
+        final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+        final byte[] image = image(1, pairs(slot, record, link, distance), shapes);
+        RowPageReaderPropertyTest.open(image, shapes.table()).close();
+        assertEquals(1, image[3], "the page key");
+        image[3] = 0;
+        final long target = slot + record + distance;
+        final String what = "link " + link + " of record " + record;
+        if (target < 0) {
+          final String refusal = String.valueOf(assertThrows(SirixIOException.class,
+              () -> RowPageReaderPropertyTest.open(image, shapes.table()), what).getMessage());
+          assertEquals("Damaged row page 0: a link leads to node key " + target, refusal, what);
+        } else {
+          final KeyValueLeafPage page = RowPageReaderPropertyTest.open(image, shapes.table());
+          final RowRecord reader = new RowRecord();
+          assertTrue(reader.moveTo(page.rows(), slot + record) > 0);
+          assertEquals(target, link(reader, link), what);
+          page.close();
+        }
+      }
+    }
+  }
+
+  private static long link(final RowRecord record, final int link) {
+    return switch (link) {
+      case 0 -> record.parentKey();
+      case 1 -> record.rightSiblingKey();
+      case 2 -> record.leftSiblingKey();
+      case 3 -> record.firstChildKey();
+      default -> record.lastChildKey();
+    };
+  }
+
+  /** One row of many leads elsewhere, and that is in front of node 0. */
+  @ParameterizedTest
+  @CsvSource({"3, 1023, -1", "3, 1024, 0", "7, 500, -524", "9, 1020, -4"})
+  void anOutlierInFrontOfTheFirstNodeIsFoundWhenThePageIsOpened(final int row, final long onPageOne,
+      final long target) {
+    final List<RowRecordFixture> records = new ArrayList<>();
+    for (int i = 0; i < 12; i++) {
+      final int slot = 40 + i * 50;
+      records.add(new RowRecordFixture(slot, 24, new long[] {9_000, -1, i == row
+          ? onPageOne
+          : 1_024 + slot - 2, -1, -1}, 0, 0, -1, -1, -1, 1, null));
+    }
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] image = image(1, records, shapes);
+    image[3] = 0;
+    if (target < 0) {
+      assertEquals("Damaged row page 0: a link leads to node key " + target, assertThrows(SirixIOException.class,
+          () -> RowPageReaderPropertyTest.open(image, shapes.table())).getMessage());
+    } else {
+      RowPageReaderPropertyTest.open(image, shapes.table()).close();
+    }
   }
 
   @Test
@@ -400,5 +491,63 @@ final class RowPageDamageConformanceTest {
         isRefused(Arrays.copyOf(damaged, random.nextInt(damaged.length)), shapes);
       }
     }
+  }
+
+  /** No writer stores a parent in front of the row in a shape, but a table can say so, and its reader lets it pass. */
+  @Test
+  void aParentInFrontOfTheFirstNodeInAShapeIsFoundWhenThePageIsOpened() {
+    final List<RowRecordFixture> records = List.of(
+        new RowRecordFixture(3, 24, new long[] {9_000, -1, -1, 4, 4}, 1, 1, -1, -1, -1, 1, null),
+        new RowRecordFixture(4, 53, new long[] {3, -1, -1, -1, -1}, 0, 0, 1, 1, -1, 1, null));
+    for (int distance = -1; distance >= -8; distance--) {
+      final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+      final byte[] image = image(0, records, shapes);
+      final ShapeTable table = shapes.table();
+      ShapeFixture.setParent(table, 0, 1, distance);
+      if (4 + distance >= 0) {
+        RowPageReaderPropertyTest.open(image, table).close();
+      } else {
+        assertEquals("Damaged row page 0: a link leads to node key " + (4 + distance),
+            assertThrows(SirixIOException.class, () -> RowPageReaderPropertyTest.open(image, table)).getMessage());
+      }
+    }
+  }
+
+  /** The working memory for opening a page is used again. A row of the page before must not count for this one. */
+  @Test
+  void aPageOpensWhateverWasOpenedBefore() {
+    final ShapeAppender shapesBefore = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] before = image(0, List.of(new RowRecordFixture(0, 25, ALONE, 0, 0, 0, 1, -1, 1, null),
+        new RowRecordFixture(2, 25, ALONE, 0, 0, 0, 1, -1, 1, null)), shapesBefore);
+    // Five node keys back is a node here, and would be none for the second row of the page before.
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] image =
+        image(0, List.of(new RowRecordFixture(10, 25, new long[] {-1, -1, -1, 5, 5}, 1, 1, 0, 1, -1, 1, null)), shapes);
+    RowPageReaderPropertyTest.open(before, shapesBefore.table()).close();
+    final KeyValueLeafPage page = RowPageReaderPropertyTest.open(image, shapes.table());
+    final RowRecord reader = new RowRecord();
+    assertEquals(25, reader.moveTo(page.rows(), 10));
+    assertEquals(5, reader.firstChildKey());
+    page.close();
+  }
+
+  /** The base of a lane and the code of a row together can be more than the largest node key. */
+  @Test
+  void aLinkBehindTheLargestNodeKeyIsFoundWhenThePageIsOpened() {
+    final List<RowRecordFixture> records = new ArrayList<>();
+    for (int row = 0; row < 8; row++) {
+      records.add(new RowRecordFixture(2 * row, 25, new long[] {Long.MAX_VALUE - 1 + (row & 1), -1, -1, -1, -1}, 0, 0, 0,
+          1, -1, 1, null));
+    }
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] image = image(1, records, shapes);
+    RowPageReaderPropertyTest.open(image, shapes.table()).close();
+    final String whole = HexFormat.of().formatHex(image);
+    final String base = "feffffffffffff7f";
+    assertEquals(whole.indexOf(base), whole.lastIndexOf(base));
+    final byte[] damaged = HexFormat.of().parseHex(whole.replace(base, "ff" + base.substring(2)));
+    assertFalse(Arrays.equals(image, damaged));
+    assertEquals("Damaged row page 1: a link leads to node key " + Long.MIN_VALUE, assertThrows(SirixIOException.class,
+        () -> RowPageReaderPropertyTest.open(damaged, shapes.table())).getMessage());
   }
 }

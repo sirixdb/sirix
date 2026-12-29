@@ -26,6 +26,7 @@ import java.util.Objects;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.node.NodeKind;
+import io.sirix.service.json.JsonNumber;
 
 /**
  * Json diff.
@@ -81,7 +82,8 @@ final class JsonDiff extends AbstractDiff<JsonNodeReadOnlyTrx, JsonNodeTrx> {
           found = true;
         break;
       case OBJECT_NAMED_NUMBER:
-        if (checkNamesForEquality(newRtx, oldRtx) && Objects.equals(newRtx.getNumberValue(), oldRtx.getNumberValue()))
+        if (checkNamesForEquality(newRtx, oldRtx)
+            && JsonNumber.sameValue(newRtx.getNumberValue(), oldRtx.getNumberValue()))
           found = true;
         break;
       case OBJECT_NAMED_STRING:
@@ -98,7 +100,7 @@ final class JsonDiff extends AbstractDiff<JsonNodeReadOnlyTrx, JsonNodeTrx> {
           found = true;
         break;
       case NUMBER_VALUE:
-        if (Objects.equals(newRtx.getNumberValue(), oldRtx.getNumberValue()))
+        if (JsonNumber.sameValue(newRtx.getNumberValue(), oldRtx.getNumberValue()))
           found = true;
         break;
       case STRING_VALUE:

@@ -34,10 +34,10 @@ the V0 freeze (`docs/DISK_FORMAT.md` §5).
 - **Page envelope**: the current framing, version, flag and extension-block contract is owned
   by [DISK_FORMAT.md §2](DISK_FORMAT.md#2-pages). The findings below retain the original audit state.
 - **Stable id registries**: page-kind ids are explicit constructor-assigned bytes with a
-  retired-id gap (7), never ordinals (`PageKind.java:93-4196`). Node-kind ids are likewise
+  retired-id gap (7), never ordinals (`PageKind.java#PageKind`). Node-kind ids are likewise
   explicit and sparse (`NodeKind.java`), `IndexType` has explicit id bytes, and the KVLP
   offset-table template pool self-describes `fieldCount` alongside `kindId` precisely so a
-  future kind-id reuse doesn't need a migration (`OffsetTableTemplatePool.java:29-35`).
+  future kind-id reuse doesn't need a migration (`OffsetTableTemplatePool.java#OffsetTableTemplatePool`).
 - **Body codec identification**: the KVLP body carries an explicit per-page codec id byte
   (0 = ZeroRun RLE, 1 = LZ4, 2 = ByteRun, 3 = SirixLZ77); the writer runs a smallest-wins
   bake-off and records the winner, the reader dispatches on the id. FSST presence is a header
@@ -69,10 +69,10 @@ the V0 freeze (`docs/DISK_FORMAT.md` §5).
    record kind no longer exist; the canonical HOT name-key serializer owns the persisted encoding.
 3. **Unknown node-kind id fails as NPE/AIOOBE, not a versioned error.**
    `NodeKind.getKind(byte)` indexes a 128-slot array with no null/range check
-   (`NodeKind.java:2085-2087`), so a record written by a newer version (or a corrupt kind
+   (`NodeKind.java#getKind`), so a record written by a newer version (or a corrupt kind
    byte) dies with an opaque `NullPointerException` in `NodeSerializerImpl` or
    `ArrayIndexOutOfBoundsException` for ids ≥ 128 — while the flyweight path already throws a
-   clean `IllegalArgumentException` (`FlyweightNodeFactory.java:90-91`). Fix: null/range-check
+   clean `IllegalArgumentException` (`FlyweightNodeFactory.java#createShell`). Fix: null/range-check
    with a "node kind N not supported by this version" error.
 4. **Node-record layouts are unversioned and unskippable.** Core node kinds' layouts are
    implied solely by `(binaryVersion, nodeKind)`; `NodeFieldLayout` field counts are exact
@@ -91,7 +91,7 @@ the V0 freeze (`docs/DISK_FORMAT.md` §5).
    is BE. Three conventions coexist; the superblock endian check makes foreign-endian opens
    fail fast (mismatch-safe) but files are not portable. Pin everything LE before freeze.
 6. **Native-LZ4 body pages hard-fail without `liblz4`.** Codec id 1 is only decodable when the
-   FFI LZ4 probe succeeds (`PageKind.java:338-341` throws otherwise), and an outer FFILz4
+   FFI LZ4 probe succeeds (`PageKind.java#deserializeSlottedPage` throws otherwise), and an outer FFILz4
    `ByteHandlerPipeline` has the same property. A resource written on an LZ4-capable host is
    unreadable on a host without the native library even though pure-Java codecs exist. Either
    ship a pure-Java LZ4-block decoder fallback (the wire format is documented and
@@ -99,12 +99,12 @@ the V0 freeze (`docs/DISK_FORMAT.md` §5).
    document the dependency as a format requirement.
 7. **`int`-narrowed child/descendant counts.** Structural serializers cast
    `getChildCount()`/`getDescendantCount()` from `long` to `int` and decode 32-bit
-   (`NodeKind.java:187,191` and peers), overflowing beyond ~2.1 B descendants — while another
-   path writes the same quantity as a full `long` (`:2191`). Varints make widening cheap:
+   (the `serialize` methods of `NodeKind.java`), overflowing beyond ~2.1 B descendants — while another
+   path writes the same quantity as a full `long` (`NodeKind.serializeJsonObjectOrArrayStructDelegate`). Varints make widening cheap:
    encode the `long` now, before freeze, since the delta encoding means small values cost the
    same bytes.
 8. **Hash-function identity is no longer validated.** The persisted `hashFunction` config
-   field is read and explicitly skipped (`ResourceConfiguration.java:730-733`); XXH3 is
+   field is read and explicitly skipped (`ResourceConfiguration.java#deserialize`); XXH3 is
    hard-coded. Changing the node-hash function later would be undetectable — old resources
    would re-verify against the wrong function with no mismatch error. Re-persist (or fold into
    the binary version) the hash identity before freeze.
@@ -119,7 +119,7 @@ the V0 freeze (`docs/DISK_FORMAT.md` §5).
     is the sole source of pipeline/compression identity; the superblock's 16 reserved UUID
     bytes are unused, so config and data file are not cross-linked (checklist item 5 covers the
     UUID; consider also checksumming the JSON). Field-order validation in
-    `ResourceConfiguration.deserialize` uses `assert` (`:695` ff.), a no-op in production.
+    `ResourceConfiguration.deserialize` uses `assert`, a no-op in production.
 11. **Page extension space.** See [DISK_FORMAT.md §2](DISK_FORMAT.md#2-pages) for the current
     page-envelope and record-page header rules, and [§1](DISK_FORMAT.md#1-files) for
     revision-record geometry.
@@ -129,9 +129,9 @@ the V0 freeze (`docs/DISK_FORMAT.md` §5).
     explicit versions. Index-definition files (`indexes/<revision>.xml`) have no
     magic/version/checksum.
 13. **Small unguarded limits.** Per-field offset-table entries are a single unchecked byte
-    (`PageLayout.java:589,602`) — an offset > 255 silently truncates, held off only by the
+    (`PageLayout.java#readFieldOffset`, `#writeFieldOffset`) — an offset > 255 silently truncates, held off only by the
     convention that the variable-length field is last; DeweyID delta framing caps at 255 bytes
-    (`NodeSerializerImpl.java:53-69`); HOT keys/values cap at 64 KiB (u16). Add write-side
+    (`NodeSerializerImpl.java#deserializeDeweyID`); HOT keys/values cap at 64 KiB (u16). Add write-side
     guards that throw, mirroring the existing `dataLength`/fragment-count guards.
 14. **Third-party format coupling.** NamePage and node-reference sets embed
     `Roaring64Bitmap.serialize` bytes — a documented stable format, but on-disk compatibility

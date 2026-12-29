@@ -70,7 +70,7 @@ public enum HashAlgorithm {
       if (segment.isNative()) {
         requireAccessibleNativeSegment(segment);
       }
-      return HASHER.hash(segment, HashAccesses.SEGMENT, 0, segment.byteSize());
+      return hashSegment(segment);
     }
 
     @Override
@@ -92,12 +92,20 @@ public enum HashAlgorithm {
         requireAccessibleNativeSegment(view);
       }
       try {
-        return HASHER.hash(view, HashAccesses.SEGMENT, 0L, length);
+        return hashSegment(view);
       } finally {
         // The kernel sees only an address. Keep the direct buffer (and therefore its Cleaner
         // attachment) strongly reachable until the final native load has completed.
         Reference.reachabilityFence(buffer);
       }
+    }
+
+    /** The library's loop reads a segment through a call for each word; pages take the own loop. */
+    private long hashSegment(final MemorySegment segment) {
+      final long length = segment.byteSize();
+      return length > SegmentXxh3.SHORT_INPUT
+          ? SegmentXxh3.hash(segment)
+          : HASHER.hash(segment, HashAccesses.SEGMENT, 0L, length);
     }
 
     @Override

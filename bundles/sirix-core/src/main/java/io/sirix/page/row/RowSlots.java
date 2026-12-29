@@ -83,45 +83,22 @@ public final class RowSlots {
     final int entry = entryAt(page, run, slot);
     return ShapeEntry.kind(page.entries()[entry]) == RowRecordKinds.REMOVED
         ? RowRecords.NO_LINK
-        : link(page, run, slot, ShapeEntry.parent(page.entries()[entry + ShapeEntry.NAME]), RowRecords.PARENT);
+        : page.parentKey(page.entries()[entry + ShapeEntry.NAME], run, page.firstKey() + slot);
   }
 
   /** The node key of the first child, or -1. */
   public static long firstChildKey(final RowPage page, final long run, final int slot) {
-    final long links = page.entries()[entryAt(page, run, slot) + ShapeEntry.LINKS];
-    return link(page, run, slot, ShapeEntry.firstChild(links), RowRecords.FIRST);
+    return page.firstChildKey(page.entries()[entryAt(page, run, slot) + ShapeEntry.LINKS], run, page.firstKey() + slot);
   }
 
   /** The node key of the last child, or -1. */
   public static long lastChildKey(final RowPage page, final long run, final int slot) {
-    final long links = page.entries()[entryAt(page, run, slot) + ShapeEntry.LINKS];
-    return link(page, run, slot, ShapeEntry.lastChild(links), RowRecords.LAST);
-  }
-
-  private static long link(final RowPage page, final long run, final int slot, final int stored, final int link) {
-    final long key = page.firstKey() + slot;
-    if (stored > ShapeEntry.IN_LANE) {
-      return page.requireKey(key + stored);
-    }
-    if (stored == ShapeEntry.NONE) {
-      return RowRecords.NO_LINK;
-    }
-    final long lanesAndBody = page.word(page.shapeAt(RowPage.shape(run)) + (long) Long.BYTES);
-    final int lanes = (int) lanesAndBody;
-    final long body = lanesAndBody >>> 32;
-    return stored == ShapeEntry.LISTED
-        ? page.requireKey(key + page.listed(lanes, body, slot, link))
-        : page.rootLink(lanes, body, link, RowPage.row(run), page.firstKey() + RowPage.rowSlot(run));
+    return page.lastChildKey(page.entries()[entryAt(page, run, slot) + ShapeEntry.LINKS], run, page.firstKey() + slot);
   }
 
   /** The number of children. */
   public static long childCount(final RowPage page, final long run, final int slot) {
-    final int stored = ShapeEntry.childCount(page.entries()[entryAt(page, run, slot) + ShapeEntry.COUNTS]);
-    if (stored != ShapeEntry.COUNT_LISTED) {
-      return stored;
-    }
-    final long lanesAndBody = page.word(page.shapeAt(RowPage.shape(run)) + (long) Long.BYTES);
-    return page.listed((int) lanesAndBody, lanesAndBody >>> 32, slot, RowPageLayout.LISTED_CHILDREN);
+    return page.childCount(page.entries()[entryAt(page, run, slot) + ShapeEntry.COUNTS], run, page.firstKey() + slot);
   }
 
   /** The value class of a record, {@link ValueClass#NONE} for one without a value. */

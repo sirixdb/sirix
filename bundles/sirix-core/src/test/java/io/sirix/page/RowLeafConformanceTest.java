@@ -3,6 +3,8 @@
  */
 package io.sirix.page;
 
+import io.sirix.cache.Allocators;
+import io.sirix.cache.MemorySegmentAllocator;
 import io.sirix.node.NodeKind;
 import io.sirix.page.pax.NumberRegion;
 import io.sirix.page.pax.StringRegion;
@@ -126,6 +128,7 @@ final class RowLeafConformanceTest {
     kinds.put("getFusedObjectNamedBooleanValueFromSlot", booleans);
     kinds.put("getFusedObjectNamedNumberValueLongFromSlot", numbers);
     kinds.put("getFusedObjectNamedNumberValueDoubleFromSlot", numbers);
+    kinds.put("isFusedObjectNamedNumberDecimalSlot", numbers);
     kinds.put("getFusedObjectNamedStructuralChildCountFromSlot", containers);
     kinds.put("getFusedObjectNamedStructuralFirstChildKeyFromSlot", containers);
     kinds.put("getFusedObjectNamedStructuralLastChildKeyFromSlot", containers);
@@ -139,7 +142,6 @@ final class RowLeafConformanceTest {
     kinds.put("getObjectKeyParentKeyFromSlot", named);
     kinds.put("getObjectKeyPathNodeKeyFromSlot", named);
     final Set<Integer> texts = Set.of(NodeKind.OBJECT_NAMED_STRING.getId() & 0xFF);
-    kinds.put("isFusedObjectNamedNumberDecimalSlot", numbers);
     kinds.put("isFusedObjectNamedStringValueCompressed", texts);
     kinds.put("readFusedObjectNamedStringBytes", texts);
     kinds.put("readFusedObjectNamedStringStoredBytes", texts);
@@ -159,9 +161,27 @@ final class RowLeafConformanceTest {
     void compare(KeyValueLeafPage slotted, Supplier<KeyValueLeafPage> rows, Random random);
   }
 
+  /** The memory of a page, in which only a part is written. */
+  private static final int FRAME = 64 * 1_024;
+
+  /**
+   * Leave a value in the memory that the next pages get, as other pages of a process do. A method that reads what no record
+   * of the page has then answers something else, and not the same by chance. Tags and flags are small numbers.
+   */
+  private static void useMemory(final int value) {
+    final MemorySegmentAllocator allocator = Allocators.getInstance();
+    final MemorySegment first = allocator.allocate(FRAME);
+    final MemorySegment second = allocator.allocate(FRAME);
+    first.fill((byte) (value & 0xF));
+    second.fill((byte) (value & 0xF));
+    allocator.release(first);
+    allocator.release(second);
+  }
+
   private static void forPages(final Pages comparison) {
     for (int seed = 1; seed <= 6; seed++) {
       final Random random = new Random(seed);
+      useMemory(0);
       forPage(List.of(RowPageFixture.random(random, seed - 1)), NONE, seed - 1, comparison, random);
     }
     forPage(List.of(objects(400, 1, 90), longRow(), withOverflowValues()), NONE, 6, comparison, new Random(7));
@@ -360,7 +380,9 @@ final class RowLeafConformanceTest {
           }
         }
       }
+      int used = 0;
       for (final int slot : slots) {
+        useMemory(++used);
         final KeyValueLeafPage page = open.get();
         try {
           final Object[] arguments = arguments(method, slotted.getPageKey(), slot);

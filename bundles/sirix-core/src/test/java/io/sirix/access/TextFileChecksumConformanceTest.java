@@ -19,6 +19,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.function.Executable;
 
 import java.io.IOException;
@@ -82,6 +84,19 @@ final class TextFileChecksumConformanceTest {
     final byte[] file = utf8("<indexes/><?checksum a5fd043047e4dfe1?>");
     assertArrayEquals(file, TextFileChecksum.sealXml(document));
     assertArrayEquals(document, TextFileChecksum.openXml(file, FILE));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"", "}", "{}", "{ }", "{   }", "[1]", "{\"a\":1} "})
+  @DisplayName("the checksum is a further member, so a text without a member is refused and not written")
+  void textWithoutAMember(final String text) {
+    assertThrows(IllegalArgumentException.class, () -> TextFileChecksum.sealJson(text));
+  }
+
+  @Test
+  @DisplayName("the shortest object with a member is sealed")
+  void shortestObject() {
+    assertEquals("{\"\":0}", TextFileChecksum.openJson(TextFileChecksum.sealJson("{\"\":0}"), FILE));
   }
 
   private static void assertJson(final String object, final String file) {
@@ -170,7 +185,10 @@ final class TextFileChecksumConformanceTest {
     final String settings = Files.readString(file);
     final String foreign = settings.replace("\"binaryEncoding\":\"V0\"", "\"binaryEncoding\":\"V7\"");
     assertNotEquals(settings, foreign);
-    for (final String content : new String[] {foreign, foreign.substring(0, foreign.indexOf(",\"checksum\"")) + '}'}) {
+    final String unsealed = foreign.substring(0, foreign.indexOf(",\"checksum\"")) + '}';
+    final String otherOrder =
+        new String(TextFileChecksum.sealJson("{\"later\":[{}]," + unsealed.substring(1)), StandardCharsets.UTF_8);
+    for (final String content : new String[] {foreign, unsealed, otherOrder}) {
       Files.writeString(file, content);
       final UnsupportedFormatVersionException refusal =
           assertThrows(UnsupportedFormatVersionException.class, () -> ResourceConfiguration.deserialize(resource()));

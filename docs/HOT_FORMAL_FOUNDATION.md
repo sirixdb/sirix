@@ -63,12 +63,12 @@ densePK(K, M) = PEXT(K, M) = Σ_{j=0}^{m-1} K[b_{m-1-j}] · 2^j
 ```
 
 i.e. the `m` key-bits at the mask positions, packed MSB-first into an integer.
-This is `Long.compress` on the masked word(s) — see
-`HOTIndirectPage.findChildByPartialKey`.
+For the implementation of this bit-order contract, see
+[HOT Index Specification §2.6](HOT_INDEX_SPECIFICATION.md#26-partial-keys-and-routing).
 
 ### 1.4 Routing and descent
 
-At an indirect `I`, `findChildIndex(I, K)` is (`HOTIndirectPage.java:485-509`):
+At an indirect `I`, `findChildIndex(I, K)` is (`HOTIndirectPage.java#findChildIndex`):
 
 ```
 d := densePK(K, M_I)

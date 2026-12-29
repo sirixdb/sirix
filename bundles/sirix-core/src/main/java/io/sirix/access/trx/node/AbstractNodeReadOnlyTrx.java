@@ -49,6 +49,7 @@ import io.sirix.node.xml.XmlDocumentRootNode;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageLayout;
 import io.sirix.page.row.RowPage;
+import io.sirix.page.row.RowFormDiagnostics;
 import io.sirix.page.row.RowRecord;
 import io.sirix.service.xml.xpath.AtomicValue;
 import io.sirix.settings.Constants;
@@ -163,9 +164,13 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
 
   /**
    * The page key of the currently held page guard. Used to detect same-page moves and avoid guard
-   * release/reacquire overhead.
+   * release/reacquire overhead. A page of rows has {@link #ROWS} here, which is the key of no page: a move on a
+   * slotted page then never asks for rows, and a move on a page of rows does not ask what only slots need.
    */
   private long currentPageKey = -1;
+
+  /** {@link #currentPageKey} while the cursor holds a page of rows. */
+  private static final long ROWS = -2;
 
   /**
    * The current page reference (same page as currentPageGuard). Cached to avoid re-lookup when moving
@@ -201,6 +206,8 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   private static final int RIGHT_SIBLING_CACHED = 1 << 1;
   private static final int LEFT_SIBLING_CACHED = 1 << 2;
   private static final int PARENT_CACHED = 1 << 3;
+  /** No key: the value of the current record of a row was read from the page. */
+  private static final int VALUE_READ = 1 << 4;
 
   /**
    * {@code Fixed.NULL_NODE_KEY}, hoisted so the hot comparisons are against a compile-time constant.
@@ -300,7 +307,10 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
 
     // When in singleton mode, create a snapshot (deep copy) of the singleton.
     // Snapshot semantics are required because singleton instances are reused across moveTo calls.
-    if (SINGLETON_ENABLED && singletonMode && currentSingleton != null) {
+    if (SINGLETON_ENABLED && singletonMode) {
+      if (currentSingleton == null) {
+        bindViewOfRow();
+      }
       currentNode = createSingletonSnapshot();
       return currentNode;
     }
@@ -423,7 +433,9 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     }
     final long leftSiblingKey = SINGLETON_ENABLED && singletonMode && currentSingleton instanceof StructNode sn
         ? sn.getLeftSiblingKey()
-        : getStructuralNodeView().getLeftSiblingKey();
+        : isOnRow()
+            ? rowRecord.leftSiblingKey()
+            : getStructuralNodeView().getLeftSiblingKey();
     if (structKeyCacheEnabled) {
       cachedLeftSiblingKey = leftSiblingKey;
       structKeysCached |= LEFT_SIBLING_CACHED;
@@ -482,6 +494,14 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
         return 0;
       }
       return -1;
+    }
+    if (isOnRow()) {
+      return switch (currentNodeKind) {
+        case ARRAY, OBJECT_NAMED_BOOLEAN, OBJECT_NAMED_NUMBER, OBJECT_NAMED_STRING, OBJECT_NAMED_NULL,
+            OBJECT_NAMED_OBJECT, OBJECT_NAMED_ARRAY -> rowRecord.pathNodeKey();
+        case JSON_DOCUMENT -> 0;
+        default -> -1;
+      };
     }
 
     final ImmutableNode node = getCurrentNode();
@@ -728,6 +748,9 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   /** Where the cursor stands in a page of rows; it keeps the row from move to move. Made for the first one. */
   private @Nullable RowRecord rowRecord;
 
+  /** The rows of the current page while {@link #currentPageKey} is {@link #ROWS}. */
+  private @Nullable RowPage currentRows;
+
   /**
    * Array-based singleton lookup indexed by NodeKind.getId(). Replaces the 19-case switch in
    * getSingletonForKind with O(1) array access. Lazily populated on first access per kind. Max
@@ -791,19 +814,19 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
         return true;
       }
     } else {
+      // A page of rows is held under no key of a page, so a move on slots does not ask for it.
+      if (currentPageKey == ROWS) {
+        return moveFromRows(nodeKey);
+      }
       // Different page - use the slow path with guard management
       return moveToSingletonSlowPath(nodeKey, reader);
     }
 
-    // Asked first and once: a page of rows has no slots, and the questions about slots below would
-    // make them. A page that has slots pays nothing, each of those questions starts with this test.
+    // A page of rows has no slots, and the questions about slots below would make them. It is not held under its
+    // own key, so this is null only if somebody has closed the page.
     final MemorySegment slottedPage = page.slottedPageIfPresent();
     if (slottedPage == null) {
-      return switch (bindRow(nodeKey, page, slotOffset, null)) {
-        case ROW_BOUND -> true;
-        case ROW_REMOVED -> false;
-        default -> moveToSingletonSlowPath(nodeKey, reader);
-      };
+      return moveToSingletonSlowPath(nodeKey, reader);
     }
 
     if (page.isFusedOverflowDescriptor(slotOffset)) {
@@ -898,6 +921,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
    * the reader's lookupSlotWithGuard with guard management.
    */
   private boolean moveToSingletonSlowPath(final long nodeKey, final NodeStorageEngineReader reader) {
+    RowFormDiagnostics.pageLookup();
     var slotLocation = reader.lookupSlotWithGuard(nodeKey, IndexType.DOCUMENT, -1);
     if (slotLocation == null) {
       return false;
@@ -1061,7 +1085,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     return true;
   }
 
-  /** {@link #bindRow} has put the cursor on the record. */
+  /** {@link #moveOnRows} has put the cursor on the record. */
   private static final int ROW_BOUND = 0;
   /** The newest thing that the page says of the slot is that its record was removed. */
   private static final int ROW_REMOVED = 1;
@@ -1069,52 +1093,94 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   private static final int ROW_ELSEWHERE = 2;
 
   /**
-   * Put the cursor on a record of a page of rows (FMT-272, rules 2 and 8). The view that the cursor hands
-   * out has the links in its fields; everything else is read from the page when somebody asks.
+   * Move from a page of rows, which the cursor holds: nobody can close it, and it keeps its rows when somebody
+   * else makes slots of them. So a move inside the row asks nothing about the page (FMT-272, rule 5).
+   */
+  private boolean moveFromRows(final long nodeKey) {
+    if (nodeKey == currentNodeKey) {
+      return true; // and the view stays, for a query comes back to its record for each field
+    }
+    final RowRecord record = rowRecord;
+    final int kindId = record.isInRow(nodeKey)
+        ? record.moveInRow(nodeKey)
+        : record.isInNextRow(nodeKey)
+            ? record.moveInNextRow(nodeKey)
+            : record.moveToRow(currentRows, nodeKey);
+    if (kindId > 0) {
+      standOnRow(nodeKey, kindId);
+      return true;
+    }
+    return moveBesideRows(nodeKey, kindId);
+  }
+
+  /** A move on a page of rows to a slot whose record no row has. */
+  private boolean moveBesideRows(final long nodeKey, final int kindId) {
+    return switch (kindId) {
+      case RowRecord.GONE -> false;
+      case RowRecord.NO_ROW -> bindSlotBesideRows(nodeKey, currentPage, currentRows,
+          StorageEngineReader.recordPageOffset(nodeKey), null) == ROW_BOUND || leaveRows(nodeKey);
+      default -> leaveRows(nodeKey);
+    };
+  }
+
+  /** Move to another page, or to a record in an overflow page of this one. */
+  private boolean leaveRows(final long nodeKey) {
+    final RowRecord record = rowRecord;
+    final RowPage left = currentRows;
+    final boolean moved = moveToSingletonSlowPath(nodeKey, cachedNodeReader);
+    if (moved && (currentPageKey != ROWS || currentRows != left) && record.isOn(left)) {
+      record.leave(); // a view of it must not read what is not held any more
+    }
+    return moved;
+  }
+
+  /**
+   * Put the cursor on a record of a page of rows (FMT-272, rules 2 and 8). There is no view of it before somebody
+   * needs one: the cursor answers from the row.
    *
-   * @param newGuard the guard of {@code page} if the cursor comes from another page; it takes the place of
-   *        the old one only when the record is bound. {@code null} for a move on the page
+   * @param newGuard the guard of {@code page}; it takes the place of the old one only when the record is bound
    * @return one of {@link #ROW_BOUND}, {@link #ROW_REMOVED} and {@link #ROW_ELSEWHERE}
    */
-  private int bindRow(final long nodeKey, final KeyValueLeafPage page, final int slotOffset,
-      final @Nullable PageGuard newGuard) {
-    final RowPage rows = page.rows();
-    RowRecord record = rowRecord;
-    if (record == null) {
-      record = new RowRecord();
-      rowRecord = record;
+  private int moveOnRows(final long nodeKey, final KeyValueLeafPage page, final RowPage rows, final int slotOffset,
+      final PageGuard newGuard) {
+    final int kindId = rowRecord.moveTo(rows, slotOffset);
+    if (kindId > 0 && kindId != RowRecord.REMOVED) {
+      holdRows(rows, newGuard);
+      standOnRow(nodeKey, kindId);
+      return ROW_BOUND;
     }
-    final int kindId = rows == null
-        ? RowRecord.OVERFLOW // the page has nothing to read any more; the object path asks for it again
-        : record.moveTo(rows, slotOffset);
-    switch (kindId) {
-      case RowRecord.NO_ROW -> {
-        return bindSlotBesideRows(nodeKey, page, slotOffset, newGuard);
-      }
-      case RowRecord.REMOVED -> {
-        return ROW_REMOVED;
-      }
-      case RowRecord.OVERFLOW -> {
-        return ROW_ELSEWHERE;
-      }
-      default -> {
-      }
+    return switch (kindId) {
+      case RowRecord.NO_ROW -> bindSlotBesideRows(nodeKey, page, rows, slotOffset, newGuard);
+      case RowRecord.REMOVED -> ROW_REMOVED;
+      default -> ROW_ELSEWHERE;
+    };
+  }
+
+  private void standOnRow(final long nodeKey, final int kindId) {
+    currentNodeKind = NodeKind.getKind((byte) kindId);
+    currentNodeKey = nodeKey;
+    // Most moves find these as they are, and to look is cheaper than to store a reference.
+    if (currentSingleton != null) {
+      currentSingleton = null;
     }
-    final NodeKind kind = NodeKind.getKind((byte) kindId);
-    final ImmutableNode singleton = getSingletonForKind(kind);
-    try {
-      ((FlyweightNode) singleton).bindRow(record);
-    } catch (final RuntimeException | Error failure) {
-      stayAfterDamage();
-      throw failure;
+    if (currentNode != null) {
+      currentNode = null;
     }
-    enterRow(nodeKey, singleton, kind, newGuard);
-    return ROW_BOUND;
+  }
+
+  /** From here on the cursor is in singleton mode until it leaves the page. */
+  private void holdRows(final RowPage rows, final PageGuard newGuard) {
+    releaseCurrentPageGuard();
+    currentPageGuard = newGuard;
+    currentPage = newGuard.page();
+    currentPageKey = ROWS;
+    currentRows = rows;
+    singletonMode = true;
   }
 
   /** A slot that a page of rows has from a fragment in the slotted form. The guard is that of the page. */
-  private int bindSlotBesideRows(final long nodeKey, final KeyValueLeafPage page, final int slotOffset,
-      final @Nullable PageGuard newGuard) {
+  private int bindSlotBesideRows(final long nodeKey, final KeyValueLeafPage page, final RowPage rows,
+      final int slotOffset, final @Nullable PageGuard newGuard) {
     final KeyValueLeafPage rest = page.slottedRest();
     if (rest == null || !rest.hasSlot(slotOffset) || rest.isFusedOverflowDescriptor(slotOffset)) {
       return ROW_ELSEWHERE;
@@ -1130,43 +1196,82 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     ((FlyweightNode) singleton).bind(slots,
         PageLayout.heapAbsoluteOffset(PageLayout.getDirHeapOffset(slots, slotOffset)), nodeKey, slotOffset);
     // The merge has decompressed the texts, so there is no symbol table to hand on.
-    enterRow(nodeKey, singleton, kind, newGuard);
-    return ROW_BOUND;
-  }
-
-  private void enterRow(final long nodeKey, final ImmutableNode singleton, final NodeKind kind,
-      final @Nullable PageGuard newGuard) {
     if (newGuard != null) {
-      releaseCurrentPageGuard();
-      currentPageGuard = newGuard;
-      currentPage = newGuard.page();
-      currentPageKey = nodeKey >> Constants.NDP_NODE_COUNT_EXPONENT;
+      holdRows(rows, newGuard); // and leaveRows forgets the row that the cursor comes from
     }
     currentSingleton = singleton;
     currentNodeKind = kind;
     currentNodeKey = nodeKey;
     currentNode = null;
     singletonMode = true;
+    return ROW_BOUND;
+  }
+
+  /** Whether the cursor stands on a record of a row of which nobody has asked for a view yet. */
+  private boolean isOnRow() {
+    return currentSingleton == null && singletonMode;
   }
 
   /**
-   * A damaged link was found while the view was filled, and the reader of the row has gone on. The cursor
-   * binds its old record again, so that it still stands where it stood when the error reaches the caller.
-   * That record was read without an error before, and its page is still held.
+   * The record of a row on which the cursor stands, for a subclass that reads its value. It is {@code null} when the
+   * cursor has a view or a node, which then has the answer.
    */
-  private void stayAfterDamage() {
-    if (singletonMode) {
-      singletonMode = false; // so that this happens once
-      moveToSingleton(currentNodeKey, cachedNodeReader);
+  protected final @Nullable RowRecord rowWithoutView() {
+    return isOnRow()
+        ? rowRecord
+        : null;
+  }
+
+  /**
+   * What answers a question about the current record, or {@code null} if {@link #rowRecord} does. One question tells
+   * both: to ask for the row first and for the view after it costs each read of a slot a second look.
+   */
+  protected final @Nullable ImmutableNode viewUnlessOnRow() {
+    if (currentNode != null) {
+      return currentNode;
     }
+    if (SINGLETON_ENABLED && singletonMode) {
+      return currentSingleton;
+    }
+    throw new IllegalStateException("An open cursor must have a current node");
+  }
+
+  /**
+   * {@link #rowWithoutView} for somebody who takes the value out of the page. Whoever asks for the value a second time
+   * gets the view, which keeps it, so that a value is read twice at most.
+   */
+  protected final @Nullable RowRecord rowForValue() {
+    if (!isOnRow()) {
+      return null;
+    }
+    if ((structKeysCached & VALUE_READ) != 0) {
+      bindViewOfRow();
+      return null;
+    }
+    structKeysCached |= VALUE_READ;
+    return rowRecord;
+  }
+
+  /** Make the view of the record of a row, for whoever needs a node. It stays that of the cursor until it moves. */
+  protected final ImmutableNode bindViewOfRow() {
+    final ImmutableNode singleton = getSingletonForKind(currentNodeKind);
+    ((FlyweightNode) singleton).bindRow(rowRecord);
+    currentSingleton = singleton;
+    return singleton;
   }
 
   /** {@link #moveToSingletonFromPage} for a page of rows. */
   private boolean moveToRowFromPage(final long nodeKey, final KeyValueLeafPage page, final int slotOffset,
       final @Nullable PageGuard newGuard) {
+    if (rowRecord == null) {
+      rowRecord = new RowRecord();
+    }
     final int bound;
     try {
-      bound = bindRow(nodeKey, page, slotOffset, newGuard);
+      final RowPage rows = page.rows();
+      bound = rows == null || newGuard == null
+          ? ROW_ELSEWHERE // the page has nothing to read any more; the object path asks for it again
+          : moveOnRows(nodeKey, page, rows, slotOffset, newGuard);
     } catch (final RuntimeException | Error failure) {
       if (newGuard != null) {
         newGuard.close();
@@ -1364,8 +1469,9 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
       return fallbackToLegacy && moveToLegacy(nodeKey);
     }
 
-    // Bind singleton to page data (zero allocation)
-    if (singleton instanceof FlyweightNode fn) {
+    // Bind singleton to page data (zero allocation). Kind 0 marks a record inline in its generic form,
+    // because its flyweight form is too long for a slot: those bytes have no offset table to bind to.
+    if (nodeKindId > 0 && singleton instanceof FlyweightNode fn) {
       final long recordBase = PageLayout.heapAbsoluteOffset(heapOffset);
       fn.bind(sp, recordBase, nodeKey, slotOffset);
       // Fresh strings may already be FSST-compressed in the page. The cursor singleton is distinct
@@ -1652,7 +1758,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     if (SINGLETON_ENABLED && singletonMode) {
       return currentSingleton != null
           ? currentSingleton.getHash()
-          : 0L;
+          : bindViewOfRow().getHash();
     }
     return currentNode != null
         ? currentNode.getHash()
@@ -1751,7 +1857,11 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
 
   @Override
   public final StructNode getStructuralNodeView() {
-    return getCurrentNodeView() instanceof StructNode structNode
+    return structural(getCurrentNodeView());
+  }
+
+  private StructNode structural(final ImmutableNode view) {
+    return view instanceof StructNode structNode
         ? structNode
         : getStructuralNode();
   }
@@ -1769,8 +1879,10 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     if (currentNode != null) {
       return currentNode;
     }
-    if (SINGLETON_ENABLED && singletonMode && currentSingleton != null) {
-      return currentSingleton;
+    if (SINGLETON_ENABLED && singletonMode) {
+      return currentSingleton != null
+          ? currentSingleton
+          : bindViewOfRow();
     }
     throw new IllegalStateException("An open cursor must have a current node");
   }
@@ -1855,7 +1967,9 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     }
     final long rightSiblingKey = SINGLETON_ENABLED && singletonMode && currentSingleton instanceof StructNode sn
         ? sn.getRightSiblingKey()
-        : getStructuralNodeView().getRightSiblingKey();
+        : isOnRow()
+            ? rowRecord.rightSiblingKey()
+            : getStructuralNodeView().getRightSiblingKey();
     if (structKeyCacheEnabled) {
       cachedRightSiblingKey = rightSiblingKey;
       structKeysCached |= RIGHT_SIBLING_CACHED;
@@ -1881,7 +1995,9 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     }
     final long firstChildKey = SINGLETON_ENABLED && singletonMode && currentSingleton instanceof StructNode sn
         ? sn.getFirstChildKey()
-        : getStructuralNodeView().getFirstChildKey();
+        : isOnRow()
+            ? rowRecord.firstChildKey()
+            : getStructuralNodeView().getFirstChildKey();
     if (structKeyCacheEnabled) {
       cachedFirstChildKey = firstChildKey;
       structKeysCached |= FIRST_CHILD_CACHED;
@@ -1911,7 +2027,9 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     }
     final long parentKey = SINGLETON_ENABLED && singletonMode && currentSingleton != null
         ? currentSingleton.getParentKey()
-        : getCurrentNode().getParentKey();
+        : isOnRow()
+            ? rowRecord.parentKey()
+            : getCurrentNode().getParentKey();
     if (structKeyCacheEnabled) {
       cachedParentKey = parentKey;
       structKeysCached |= PARENT_CACHED;
@@ -1997,7 +2115,10 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   @Override
   public long getChildCount() {
     assertNotClosed();
-    return getStructuralNodeView().getChildCount();
+    final ImmutableNode view = viewUnlessOnRow();
+    return view == null
+        ? rowRecord.childCount()
+        : structural(view).getChildCount();
   }
 
   @Override
@@ -2016,7 +2137,10 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
       // JAPI-112: no number, for any node kind, on a resource without counts.
       throw DescendantCountSupport.refusal(resourceConfig);
     }
-    return getStructuralNodeView().getDescendantCount();
+    final ImmutableNode view = viewUnlessOnRow();
+    return view == null
+        ? rowRecord.descendantCount()
+        : structural(view).getDescendantCount();
   }
 
   @Override
@@ -2057,7 +2181,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     if (SINGLETON_ENABLED && singletonMode) {
       return currentSingleton != null
           ? currentSingleton.getDeweyID()
-          : null;
+          : bindViewOfRow().getDeweyID();
     }
     return currentNode != null
         ? currentNode.getDeweyID()
@@ -2067,13 +2191,19 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   @Override
   public int getPreviousRevisionNumber() {
     assertNotClosed();
-    return getCurrentNodeView().getPreviousRevisionNumber();
+    final ImmutableNode view = viewUnlessOnRow();
+    return view == null
+        ? rowRecord.previousRevision()
+        : view.getPreviousRevisionNumber();
   }
 
   @Override
   public int getLastModifiedRevisionNumber() {
     assertNotClosed();
-    return getCurrentNodeView().getLastModifiedRevisionNumber();
+    final ImmutableNode view = viewUnlessOnRow();
+    return view == null
+        ? rowRecord.lastModifiedRevision()
+        : view.getLastModifiedRevisionNumber();
   }
 
   @Override

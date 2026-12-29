@@ -23,6 +23,7 @@ import io.sirix.access.ValidTimeConfig;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.query.function.DateTimeToInstant;
+import io.sirix.query.function.ValidTimeSupport;
 import io.sirix.query.json.JsonDBCollection;
 import io.sirix.query.json.JsonDBItem;
 import io.sirix.query.json.ThreadSafeJsonReadOnlyTrx;
@@ -133,12 +134,7 @@ public final class OpenBitemporal extends AbstractFunction {
   private static Sequence validObjects(final StaticContext sctx, final QueryContext ctx, final Sequence[] args,
       final DateTime validDateTime, final JsonDBItem document, final Instant validTime) {
     final JsonResourceSession resourceSession = document.getTrx().getResourceSession();
-    final ValidTimeConfig validTimeConfig = resourceSession.getResourceConfig().getValidTimeConfig();
-
-    if (validTimeConfig == null) {
-      throw new QueryException(new QNm("Resource does not have valid time configuration. "
-          + "Configure valid time paths when creating the resource."));
-    }
+    final ValidTimeConfig validTimeConfig = ValidTimeSupport.requireConfig(resourceSession.getResourceConfig());
 
     if (args.length == 4) {
       return halfOpenSequence(document, validTime, validTimeConfig);

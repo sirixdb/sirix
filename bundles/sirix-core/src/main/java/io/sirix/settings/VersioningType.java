@@ -24,6 +24,7 @@ package io.sirix.settings;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.cache.PageContainer;
 import io.sirix.cache.TransactionIntentLog;
+import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexType;
 import io.sirix.index.hot.NodeReferencesSerializer;
 import io.sirix.node.interfaces.DataRecord;
@@ -33,6 +34,7 @@ import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageLayout;
 import io.sirix.page.PageFragmentKeyImpl;
 import io.sirix.page.PageReference;
+import io.sirix.page.SerializationType;
 import io.sirix.page.interfaces.KeyValuePage;
 import io.sirix.page.interfaces.PageFragmentKey;
 import org.jspecify.annotations.Nullable;
@@ -385,7 +387,7 @@ public enum VersioningType {
     @Override
     public <V extends DataRecord, T extends KeyValuePage<V>> T combineRecordPages(final List<T> pages,
         final int revToRestore, final StorageEngineReader storageEngineReader) {
-      assert pages.size() <= revToRestore;
+      requireWithinRestoreWindow(pages, revToRestore);
       assert noFragmentIsLazy(pages);
       final T firstPage = pages.getFirst();
       final long recordPageKey = firstPage.getPageKey();
@@ -467,6 +469,7 @@ public enum VersioningType {
     public <V extends DataRecord, T extends KeyValuePage<V>> PageContainer combineRecordPagesForModification(
         final List<T> pages, final int revToRestore, final StorageEngineReader storageEngineReader,
         PageReference reference, final TransactionIntentLog log) {
+      requireWithinRestoreWindow(pages, revToRestore);
       assert noFragmentIsLazy(pages);
       final T firstPage = pages.getFirst();
       final long recordPageKey = firstPage.getPageKey();
@@ -481,11 +484,12 @@ public enum VersioningType {
       // Versioning/diff). The chain reset must be gated on the SAME predicate the serializer
       // uses to emit a full bitmap snapshot (shouldStoreBitmapFullSnapshot); aligning the two
       // is a storage-format-adjacent change to make deliberately, not a patch.
-      reference.setPageFragments(olderFragments(firstPage, reference, revToRestore, storageEngineReader));
+      final int olderFragments = maxOlderFragments(revToRestore);
+      reference.setPageFragments(olderFragmentKeys(firstPage, olderFragments, storageEngineReader, reference));
 
       final T completePage = firstPage.newInstance(recordPageKey, firstPage.getIndexType(), storageEngineReader);
       final T modifiedPage = firstPage.newInstance(recordPageKey, firstPage.getIndexType(), storageEngineReader);
-      final boolean isFullDump = pages.size() == revToRestore;
+      final boolean isFullDump = pages.size() == 1 + olderFragments;
 
       final KeyValueLeafPage completeKvp = (KeyValueLeafPage) completePage;
       final KeyValueLeafPage modifiedKvp = (KeyValueLeafPage) modifiedPage;
@@ -576,7 +580,9 @@ public enum VersioningType {
 
     @Override
     public int[] getRevisionRoots(final int previousRevision, final int revsToRestore) {
-      final List<Integer> retVal = new ArrayList<>(revsToRestore);
+      // VER-307: the window can be far larger than the number of revisions that exist, and a list
+      // sized from it exhausts memory. The limit of a page only bounds the initial size.
+      final List<Integer> retVal = new ArrayList<>(maxOlderFragments(revsToRestore) + 1);
       for (int i = previousRevision, until = previousRevision - revsToRestore; i > until && i >= 0; i--) {
         retVal.add(i);
       }
@@ -602,7 +608,7 @@ public enum VersioningType {
     @Override
     public <V extends DataRecord, T extends KeyValuePage<V>> T combineRecordPages(final List<T> pages,
         final int revToRestore, final StorageEngineReader storageEngineReader) {
-      assert pages.size() <= revToRestore;
+      requireWithinRestoreWindow(pages, revToRestore);
       assert noFragmentIsLazy(pages);
       final T firstPage = pages.getFirst();
       final long recordPageKey = firstPage.getPageKey();
@@ -728,12 +734,14 @@ public enum VersioningType {
     public <V extends DataRecord, T extends KeyValuePage<V>> PageContainer combineRecordPagesForModification(
         final List<T> pages, final int revToRestore, final StorageEngineReader storageEngineReader,
         final PageReference reference, final TransactionIntentLog log) {
+      requireWithinRestoreWindow(pages, revToRestore);
       assert noFragmentIsLazy(pages);
       final T firstPage = pages.getFirst();
       final long recordPageKey = firstPage.getPageKey();
 
       // Update pageFragments on original reference
-      reference.setPageFragments(olderFragments(firstPage, reference, revToRestore, storageEngineReader));
+      final int olderFragments = maxOlderFragments(revToRestore);
+      reference.setPageFragments(olderFragmentKeys(firstPage, olderFragments, storageEngineReader, reference));
 
       // Only create TWO pages instead of THREE - use bitmap instead of temp page
       // This saves 64KB allocation per combine operation
@@ -750,7 +758,7 @@ public enum VersioningType {
       modifyingKvp.ensureSlottedPage();
       final long[] filledBitmap = completeKvp.getSlotBitmap();
 
-      final boolean hasOutOfWindowPage = (pages.size() == revToRestore);
+      final boolean hasOutOfWindowPage = pages.size() == 1 + olderFragments;
       final int lastInWindowIndex = hasOutOfWindowPage
           ? pages.size() - 2
           : pages.size() - 1;
@@ -820,7 +828,9 @@ public enum VersioningType {
         assert outOfWindowPage.getPageKey() == recordPageKey;
 
         final KeyValueLeafPage outOfWindowKvp = (KeyValueLeafPage) outOfWindowPage;
-        final FsstAwareSlotCopier outCopier = new FsstAwareSlotCopier(outOfWindowKvp.getFsstSymbolTable());
+        final FsstAwareSlotCopier outCopier = singleFragment
+            ? null
+            : new FsstAwareSlotCopier(outOfWindowKvp.getFsstSymbolTable());
         final long[] runSlots = slotsToTakeAsRuns(outOfWindowKvp);
         final int[] populatedSlots = outOfWindowKvp.populatedSlots();
 
@@ -859,11 +869,11 @@ public enum VersioningType {
         modifyingKvp.setCompletePageRef(completeKvp);
       }
 
-      // Single-fragment only: completePage / modifyingPage are byte-identical
-      // to firstPage and can share its FSST table. Multi-fragment combines
-      // apply decompress-on-merge so completePage carries no compressed strings
+      // Single-fragment only (with a window of one that is the out-of-window fragment): completePage /
+      // modifyingPage are byte-identical to firstPage and can share its FSST table. Multi-fragment
+      // combines apply decompress-on-merge so completePage carries no compressed strings
       // and no FSST table; modifyingPage rebuilds its own table at commit.
-      if (singleFragment && !hasOutOfWindowPage) {
+      if (singleFragment) {
         propagateFsstSymbolTable(firstPage, completePage);
         propagateFsstSymbolTable(firstPage, modifyingPage);
       }
@@ -875,7 +885,9 @@ public enum VersioningType {
 
     @Override
     public int[] getRevisionRoots(final int previousRevision, final int revsToRestore) {
-      final List<Integer> retVal = new ArrayList<>(revsToRestore);
+      // VER-307: the window can be far larger than the number of revisions that exist, and a list
+      // sized from it exhausts memory. The limit of a page only bounds the initial size.
+      final List<Integer> retVal = new ArrayList<>(maxOlderFragments(revsToRestore) + 1);
       for (int i = previousRevision, until = previousRevision - revsToRestore; i > until && i >= 0; i--) {
         retVal.add(i);
       }
@@ -917,7 +929,10 @@ public enum VersioningType {
    * Counterpart of {@link #slotShadowedByNewerOverflowReference(KeyValuePage, long, int)}: an
    * overflow reference in an OLDER fragment is stale when a NEWER fragment stored the record inline
    * again (the value shrank below the overflow threshold). A populated DeweyID-only slot does not
-   * shadow its colocated overflow reference: its record-only length is zero.
+   * shadow its colocated overflow reference: its record-only length is zero. Neither does an empty
+   * slot. The bitmap claims it when a newer record had no room in the target and was moved out, and
+   * its directory entry holds whatever the frame held before. That newer record is a reference of the
+   * target by now, which the callers look for next.
    *
    * @param filledBitmap the bitmap of slot offsets claimed by newer fragments
    * @param recordKey the record key of the overflow reference
@@ -929,9 +944,17 @@ public enum VersioningType {
     if ((filledBitmap[offset >>> 6] & (1L << (offset & 63))) == 0) {
       return false;
     }
-    final MemorySegment slottedPage = target.getSlottedPage();
+    final MemorySegment slottedPage = slottedPageHolding(target, offset);
     return slottedPage != null && PageLayout.getRecordOnlyLength(slottedPage, offset) > 0
         && !target.isFusedOverflowDescriptor(offset);
+  }
+
+  /** The slotted page of {@code target}, or {@code null} if that slot of it is empty. */
+  private static @Nullable MemorySegment slottedPageHolding(final KeyValueLeafPage target, final int offset) {
+    final MemorySegment slottedPage = target.getSlottedPage();
+    return slottedPage != null && PageLayout.isSlotPopulated(slottedPage, offset)
+        ? slottedPage
+        : null;
   }
 
   public static VersioningType fromString(String versioningType) {
@@ -974,6 +997,56 @@ public enum VersioningType {
     SLOT_COPY_NANOS.reset();
     REGION_REBUILD_NANOS.reset();
     SLOTS_COPIED.reset();
+  }
+
+  /**
+   * How many older fragments a page may name under a restore window: one less than the window, and
+   * never more than a page reference can store. A window too large for a reference works like the
+   * largest one that fits (VER-307).
+   */
+  private static int maxOlderFragments(final int revToRestore) {
+    return Math.min(revToRestore - 1, SerializationType.MAX_OLDER_FRAGMENTS);
+  }
+
+  /**
+   * The older fragments a record page written by this transaction names, newest first: the fragment
+   * it was read from, then as many of that fragment's own predecessors as there is room for.
+   *
+   * <p>
+   * A window of one admits none. The combine then has a single fragment, which is as many as the
+   * window admits, so it carries every record into the page it hands out for writing, and what is
+   * stored is a full page (VER-307).
+   */
+  private static <V extends DataRecord, T extends KeyValuePage<V>> List<PageFragmentKey> olderFragmentKeys(
+      final T newestFragment, final int maxOlderFragments, final StorageEngineReader storageEngineReader,
+      final PageReference reference) {
+    if (maxOlderFragments == 0) {
+      return List.of();
+    }
+    final List<PageFragmentKey> predecessors = reference.getPageFragments();
+    final int predecessorCount = predecessors.size();
+    final var olderFragmentKeys = new ArrayList<PageFragmentKey>(predecessorCount + 1);
+    olderFragmentKeys.add(PageFragmentKeyImpl.ofNewest(newestFragment.getRevision(), reference,
+        (int) storageEngineReader.getDatabaseId(), (int) storageEngineReader.getResourceId()));
+    for (int i = 0; i < predecessorCount && olderFragmentKeys.size() < maxOlderFragments; i++) {
+      olderFragmentKeys.add(predecessors.get(i));
+    }
+    return olderFragmentKeys;
+  }
+
+  /**
+   * Refuse a chain of fragments longer than the restore window (VER-307). No writer produces one, but
+   * earlier versions did for a window of one, and dropped the fragments that did not fit: such a
+   * chain no longer says which records are missing, so combining it could return or store a page
+   * without them. An error rather than an assertion for that reason. One comparison per combine.
+   */
+  public static void requireWithinRestoreWindow(final List<? extends KeyValuePage<?>> pages, final int revToRestore) {
+    if (pages.size() > revToRestore) {
+      final KeyValuePage<?> newest = pages.getFirst();
+      throw new SirixIOException(newest.getIndexType() + " page " + newest.getPageKey() + " of revision "
+          + newest.getRevision() + " is stored as " + pages.size() + " fragments, but the restore window is "
+          + revToRestore + ": records may be missing from the chain");
+    }
   }
 
   /**
@@ -1586,6 +1659,7 @@ public enum VersioningType {
       boolean pastACompleteDump = false;
       int walked = 0;
       int walkedPastDump = 0;
+      byte[] key = {};
       for (int i = 1; i < pages.size(); i++) {
         final HOTLeafPage olderPage = pages.get(i);
         walked++;
@@ -1594,38 +1668,18 @@ public enum VersioningType {
         }
         final int olderCount = olderPage.getEntryCount();
         for (int j = 0; j < olderCount; j++) {
-          if (result.getIndexType() == IndexType.CAS || result.getIndexType() == IndexType.VALIDTIME) {
-            if (!result.fillPostingEntry(olderPage, j)) {
-              throw new IllegalStateException("HOT fragment merge cannot fit key from leaf " + olderPage.getPageKey()
-                  + " into leaf " + result.getPageKey());
-            }
-            continue;
-          }
-          if (result.getIndexType().hasOpaqueValues()) {
-            if (!result.fillProjectionEntry(olderPage, j)) {
-              throw new IllegalStateException("HOT fragment merge cannot fit key from leaf " + olderPage.getPageKey()
-                  + " into leaf " + result.getPageKey());
-            }
-            continue;
-          }
-          final byte[] key = olderPage.getKey(j);
+          key = olderPage.getKey(j, key);
           if (key == null) {
             throw new IllegalStateException(
                 "HOT fragment merge cannot read key " + j + " of leaf " + olderPage.getPageKey());
           }
-          final int existingIdx = result.findEntry(key);
-          if (existingIdx >= 0) {
-            // Newer fragment owns this key (possibly as a tombstone); skip older.
-            continue;
-          }
-          // Add the entry — including tombstones — to the result. A tombstone in the older
-          // fragment is the SHADOW that hides any non-tombstone value in still-older fragments;
-          // skipping it would let the older value resurrect on the next iteration. Exact-copying
-          // from the packed reference preserves the posting tombstone and fails closed on an
-          // unreadable extent instead of silently converting corruption into a deletion.
-          final byte[] value = olderPage.copyStoredValue(j);
-          final boolean inserted = result.mergeWithNodeRefs(key, key.length, value, value.length);
-          if (!inserted) {
+          // If a newer fragment owns this key (possibly as a tombstone), the older entry is skipped.
+          // Otherwise it is added, a tombstone too: a tombstone in the older fragment is the SHADOW
+          // that hides any non-tombstone value in still-older fragments; skipping it would let the
+          // older value resurrect on the next iteration. The exact copy preserves the posting
+          // tombstone and fails closed on an unreadable extent instead of silently converting
+          // corruption into a deletion.
+          if (!result.fillMissingEntry(olderPage, j, key)) {
             throw new IllegalStateException("HOT fragment merge cannot fit key from leaf " + olderPage.getPageKey()
                 + " into leaf " + result.getPageKey());
           }
@@ -1881,7 +1935,7 @@ public enum VersioningType {
       return false;
     }
 
-    final int chainCap = Math.max(0, revToRestore - 1);
+    final int chainCap = Math.max(0, maxOlderFragments(revToRestore));
 
     if (this == SLIDING_SNAPSHOT) {
       // True sliding snapshot: keep the newest `chainCap` fragments and let the OLDEST fall off the
@@ -1926,28 +1980,6 @@ public enum VersioningType {
   }
 
   /**
-   * The older fragments of the record page that this commit writes as a new fragment (VER-305): the
-   * fragment read last and those its reference lists, as many as the window leaves room for. A window
-   * of one leaves none; the caller then writes every slot into the new fragment.
-   */
-  private static List<PageFragmentKey> olderFragments(final KeyValuePage<?> newest, final PageReference reference,
-      final int revToRestore, final StorageEngineReader storageEngineReader) {
-    final int room = revToRestore - 1;
-    if (room <= 0) {
-      return List.of();
-    }
-    final List<PageFragmentKey> listed = reference.getPageFragments();
-    final int size = Math.min(room, listed.size() + 1);
-    final List<PageFragmentKey> fragments = new ArrayList<>(size);
-    fragments.add(PageFragmentKeyImpl.ofNewest(newest.getRevision(), reference,
-        (int) storageEngineReader.getDatabaseId(), (int) storageEngineReader.getResourceId()));
-    for (int i = 0; i < size - 1; i++) {
-      fragments.add(listed.get(i));
-    }
-    return fragments;
-  }
-
-  /**
    * Whether the next SLIDING_SNAPSHOT commit on {@code reference} will evict the oldest fragment from
    * the window — i.e. the fragment chain is already at its cap, so prepending the current on-disk
    * fragment pushes the oldest out. When {@code true} the writer must carry that oldest fragment's
@@ -1962,7 +1994,7 @@ public enum VersioningType {
     if (reference.getKey() < 0) {
       return false; // never persisted — no on-disk fragment to prepend, so nothing is evicted
     }
-    final int chainCap = Math.max(0, revToRestore - 1);
+    final int chainCap = Math.max(0, maxOlderFragments(revToRestore));
     return reference.getPageFragments().size() + 1 > chainCap;
   }
 
@@ -1998,9 +2030,14 @@ public enum VersioningType {
     // of the aging fragment on the DEFAULT COMMIT PATH — over a thousand iterations in an ordinary
     // commit — so it must not touch a shared counter per iteration.
     long reemitted = 0;
-    final HOTLeafPage oldest = fragmentsNewestFirst.get(fragmentCount - 1);
+    final int newerFragments = fragmentCount - 1;
+    final HOTLeafPage oldest = fragmentsNewestFirst.get(newerFragments);
     final boolean projectionValues = oldest.getIndexType().hasOpaqueValues();
     final int oldestEntryCount = oldest.getEntryCount();
+    // The keys ascend, so the search in each leaf goes on behind the key before.
+    final int[] places = new int[newerFragments];
+    int place = 0;
+    byte[] key = {};
     for (int j = 0; j < oldestEntryCount; j++) {
       // An aging entry only needs classification. The slot handle avoids unpacking a posting
       // or wrapping a projection value slice.
@@ -2012,18 +2049,24 @@ public enum VersioningType {
       if (tombstone) {
         continue;
       }
-      final byte[] key = oldest.getKey(j);
+      key = oldest.getKey(j, key);
       boolean shadowedByNewerFragment = false;
-      for (int f = 0; f < fragmentCount - 1; f++) {
-        if (fragmentsNewestFirst.get(f).findEntry(key) >= 0) {
+      for (int f = 0; f < newerFragments; f++) {
+        final int found = fragmentsNewestFirst.get(f).findEntryFrom(key, places[f]);
+        if (found >= 0) {
+          places[f] = found + 1;
           shadowedByNewerFragment = true; // a newer in-window fragment already carries this key
           break;
         }
+        places[f] = -found - 1;
       }
       if (shadowedByNewerFragment) {
         continue;
       }
-      final int idx = modifiedLeaf.findEntry(key);
+      final int idx = modifiedLeaf.findEntryFrom(key, place);
+      place = idx < 0
+          ? -idx - 1
+          : idx + 1;
       if (idx >= 0) {
         // NOTE WHAT IS RE-EMITTED: the entry of modifiedLeaf — the CURRENT combined state — and
         // never the aging fragment's bytes. That is why carry-forward cannot resurrect a deleted
@@ -2059,9 +2102,15 @@ public enum VersioningType {
    */
   public static void carryForwardDifferentialDelta(final HOTLeafPage priorDelta, final HOTLeafPage modifiedLeaf) {
     final int priorEntryCount = priorDelta.getEntryCount();
+    // The keys ascend, so the search goes on behind the key before.
+    int place = 0;
+    byte[] key = {};
     for (int j = 0; j < priorEntryCount; j++) {
-      final byte[] key = priorDelta.getKey(j);
-      final int idx = modifiedLeaf.findEntry(key);
+      key = priorDelta.getKey(j, key);
+      final int idx = modifiedLeaf.findEntryFrom(key, place);
+      place = idx < 0
+          ? -idx - 1
+          : idx + 1;
       if (idx >= 0) {
         modifiedLeaf.markEntryDirty(idx);
       }

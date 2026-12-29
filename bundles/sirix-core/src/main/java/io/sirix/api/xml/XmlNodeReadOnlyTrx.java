@@ -510,7 +510,8 @@ public interface XmlNodeReadOnlyTrx extends NodeCursor, NodeReadOnlyTrx {
   /**
    * Get the current node as a {@link ImmutableValueNode}.
    *
-   * @return the current node, casted to a {@link ImmutableValueNode}
+   * @return the current node as a {@link ImmutableValueNode}, valid after the cursor has moved
+   * @throws IllegalStateException if the current node has no value
    */
   ImmutableValueNode getValueNode();
 
