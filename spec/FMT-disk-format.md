@@ -2778,12 +2778,12 @@ one, so a table that is kept too long costs memory and is never the answer.
 ### FMT-274 — Scans read rows
 
 - **Level:** MUST
-- **Status:** designed
+- **Status:** partial
 - **Since:** 1.0
-- **Code:** None yet.
-- **Verified by:** **Planned:** RowLanesConformanceTest.java, LaneKernelsPropertyTest.java, RowScanWorkBudgetTest.java, RowPageQueryConformanceTest.java.
-- **Evidence class:** none
-- **Gap/note:** Written on 2026-12-29. Before it, every scan read a row page through its slotted form (rule 11 of FMT-272). The scans, their counts and the choices are listed in [ROW_FORM_BUILD.md](../docs/ROW_FORM_BUILD.md).
+- **Code:** [RowLanes.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowLanes.java); [LaneKernels.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/LaneKernels.java); [RowComparison.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowComparison.java); [RowFieldScan.java](../bundles/sirix-query/src/main/java/io/sirix/query/scan/RowFieldScan.java); [RowPredicate.java](../bundles/sirix-query/src/main/java/io/sirix/query/scan/RowPredicate.java); [SirixVectorizedExecutor.java](../bundles/sirix-query/src/main/java/io/sirix/query/scan/SirixVectorizedExecutor.java); [DiffReadPageCandidates.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/serialize/DiffReadPageCandidates.java)
+- **Verified by:** [RowLanesConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowLanesConformanceTest.java); [RowLanesReadSetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowLanesReadSetTest.java); [LaneKernelsPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/LaneKernelsPropertyTest.java); [RowComparisonConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowComparisonConformanceTest.java); [DiffReadOfRowPagesConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/serialize/DiffReadOfRowPagesConformanceTest.java); [RowPageQueryConformanceTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/RowPageQueryConformanceTest.java); [RowScanValuesConformanceTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/RowScanValuesConformanceTest.java); [RowScanWorkBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/RowScanWorkBudgetTest.java); [RowScanAllocationBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/RowScanAllocationBudgetTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** Written on 2026-12-29. Before it, every scan read a row page through its slotted form (rule 11 of FMT-272). It holds for the scans that a query reaches; two readers of whole pages that no query uses, and the elements of an array that a predicate asks for, are left. The scans, their counts and the choices are listed in [ROW_FORM_BUILD.md](../docs/ROW_FORM_BUILD.md).
 
 A *scan* is a reader that goes over the pages of a document and asks each page for the records of a
 name or a path, not for one node key.
@@ -2824,16 +2824,19 @@ name or a path, not for one node key.
    record, and nothing else of the page is.
 
 8. *Several fields of an object.* A scan may take fields of one object from lanes only if the
-   row has the object and all of its fields and all of them are live. Any other object is read record by record. It
+   row has the object and all of its fields and all of them are live. Any other object is read record by record, and
+   so is one with an array in a field that is compared, for then the elements decide. A scan
    MUST NOT take a field for missing because it is in another row, on another page or in another fragment.
 
-*Work.* A scan of a store with row pages reads the pages that it reads in a store without, and expands none.
-For a page and a path, with *S* shapes on the page and lanes of *R* rows, it reads at most
+*Work.* A scan of a store with row pages reads the pages that it reads in a store without, and expands none. The
+reference to the shape table and the table itself are read once when a resource is opened. A scan knows from the
+reference that the store has row pages, and does not ask such a page for columns first. For a page and a path,
+with *S* shapes on the page and lanes of *R* rows, it reads at most
 
 | Part | Cache lines of 64 bytes |
 |---|---|
 | shapes of the page | ⌈*S* / 4⌉ + 1 |
-| rows, once for all lanes, when the page has more than one shape or fragment | the blocks and runs of the table |
+| rows, once for all lanes, when the page has more than one shape or fragment | the codes of the shapes when the page is one body and all of its records are live, else the blocks and runs of the table |
 | each lane | 1 for its descriptor and ⌈*R* · *s* / 512⌉ + 1 for its values |
 | a dictionary that is tested | its offsets and its texts |
 
@@ -3755,7 +3758,7 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-271 | See [FMT-271 evidence and remaining gaps](#fmt-271--cost-of-the-row-form-where-it-is-not-used). | partial |
 | FMT-272 | See [FMT-272 evidence and remaining gaps](#fmt-272--row-pages-are-read-in-place). | partial |
 | FMT-273 | See [FMT-273 evidence and remaining gaps](#fmt-273--no-record-is-lost-by-the-row-form). | partial |
-| FMT-274 | See [FMT-274 evidence and remaining gaps](#fmt-274--scans-read-rows). | designed |
+| FMT-274 | See [FMT-274 evidence and remaining gaps](#fmt-274--scans-read-rows). | partial |
 | FMT-301 | [HOTInvariantValidator.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidator.java); [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java) **Planned:** HOTFanoutConformance: inject one-child nodes at every production constructor/decoder/publish boundary; delete down to one child, cold reopen, then scan and point lookup. | designed |
 | FMT-302 | [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java); [HOTStructuralPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralPropertyTest.java) **Planned:** HOTHeightBoundConformance: independent encoded-key discriminative-position oracle; empty/leaf-only/one-indirect conventions; ascending, descending, shuffled, long common-prefix and variable-length/prefix keys; valid boundaries and malformed repeated/decreasing/undefined/out-of-range leading positions; assert h <= D and D <= 8*L after mutation and cold reopen, across node types; compare lookup/scan with an ordered-map oracle. | designed |
 | FMT-303 | [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`indexTypeIdsArePinned` | partial |

@@ -302,6 +302,10 @@ final class RowLanesConformanceTest {
     final long[] codes = new long[1_024];
     if (different > 0) {
       lanes.codes(group, codes);
+    } else {
+      codes[rows == 1_024 ? 0 : rows] = 77;
+      lanes.ownTexts(group, codes);
+      assertTrue(rows == 1_024 || codes[rows] == 77);
     }
     for (int row = 0; row < rows; row++) {
       if (slots[row] < 0) {
@@ -324,9 +328,9 @@ final class RowLanesConformanceTest {
               && decimal.scale() >= 0 && decimal.scale() <= DoubleRegion.MAX_DECIMAL_SCALE);
         }
       }
-      if (different > 0) {
-        assertArrayEquals(expected, textAt(lanes, lanes.textOfCode((int) codes[row])));
-      }
+      assertArrayEquals(expected, textAt(lanes, different > 0
+          ? lanes.textOfCode((int) codes[row])
+          : codes[row]));
     }
     if (different == 0) {
       return;

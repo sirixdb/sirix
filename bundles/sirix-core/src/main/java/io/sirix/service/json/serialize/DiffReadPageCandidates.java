@@ -9,6 +9,8 @@ import io.sirix.page.IndirectPage;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageLayout;
 import io.sirix.page.PageReference;
+import io.sirix.page.row.RowComparison;
+import io.sirix.page.row.RowPage;
 import io.sirix.settings.Constants;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 
@@ -22,6 +24,7 @@ import java.lang.foreign.MemorySegment;
  * page images and position on changed or unresolved slots.
  */
 final class DiffReadPageCandidates {
+  private final RowComparison rows = new RowComparison();
   private final StorageEngineReader oldStorage;
   private final StorageEngineReader newStorage;
   private final DiffReadWork work;
@@ -169,7 +172,7 @@ final class DiffReadPageCandidates {
     return (KeyValueLeafPage) result.page();
   }
 
-  private static boolean identicalSlot(final KeyValueLeafPage before, final KeyValueLeafPage after, final int slot,
+  private boolean identicalSlot(final KeyValueLeafPage before, final KeyValueLeafPage after, final int slot,
       final boolean namesSame) {
     // Overflow and legacy shapes lack a complete inline image. Strings may
     // depend on a page's compression dictionary, so raw bytes alone do not
@@ -182,8 +185,16 @@ final class DiffReadPageCandidates {
       return false;
     }
     final NodeKind kind = NodeKind.getKind((byte) kindId);
-    if (kind == NodeKind.STRING_VALUE || kind == NodeKind.OBJECT_NAMED_STRING
-        || (!namesSame && kind.isFusedAnyNamed())) {
+    if (!namesSame && kind.isFusedAnyNamed()) {
+      return false;
+    }
+    final RowPage oldRows = before.rows();
+    final RowPage newRows = after.rows();
+    if (oldRows != null || newRows != null) {
+      // Rows have their texts as they are, so these prove a string too.
+      return oldRows != null && newRows != null && rows.isSame(oldRows, newRows, slot);
+    }
+    if (kind == NodeKind.STRING_VALUE || kind == NodeKind.OBJECT_NAMED_STRING) {
       return false;
     }
     before.ensureChunkFor(slot);

@@ -25,6 +25,10 @@ import java.util.concurrent.atomic.AtomicReferenceArray;
  * <p>
  * Codes are unsigned. Every loop has a scalar form with the same answer, which also takes the rows whose 32
  * bytes would leave the memory.
+ *
+ * <p>
+ * The vectors of a loop are written out in it: a method that gives one back makes an object of it wherever the compiler
+ * does not take the method into its caller.
  */
 final class LaneKernels {
 
@@ -67,14 +71,6 @@ final class LaneKernels {
     return plan;
   }
 
-  private static LongVector codes(final MemorySegment memory, final long bit, final Plan plan, final long mask) {
-    return ByteVector.fromMemorySegment(BYTES, memory, bit >>> 3, ByteOrder.LITTLE_ENDIAN)
-                     .rearrange(plan.bytes)
-                     .reinterpretAsLongs()
-                     .lanewise(VectorOperators.LSHR, plan.shifts)
-                     .and(mask);
-  }
-
   static long mask(final int width) {
     return width >= Long.SIZE
         ? -1L
@@ -109,10 +105,22 @@ final class LaneKernels {
     if (row != 0) {
       final Plan even = plan((int) firstBit & 7, stride);
       final Plan odd = plan((int) (firstBit + LANES * stride) & 7, stride);
+      final LongVector masks = LongVector.broadcast(LONGS, mask);
       for (int at = 0; at < row; at += 2 * LANES) {
         final long bit = firstBit + (long) at * stride;
-        codes(memory, bit, even, mask).intoArray(target, at);
-        codes(memory, bit + LANES * stride, odd, mask).intoArray(target, at + LANES);
+        final long next = bit + LANES * stride;
+        ByteVector.fromMemorySegment(BYTES, memory, bit >>> 3, ByteOrder.LITTLE_ENDIAN)
+                  .rearrange(even.bytes)
+                  .reinterpretAsLongs()
+                  .lanewise(VectorOperators.LSHR, even.shifts)
+                  .and(masks)
+                  .intoArray(target, at);
+        ByteVector.fromMemorySegment(BYTES, memory, next >>> 3, ByteOrder.LITTLE_ENDIAN)
+                  .rearrange(odd.bytes)
+                  .reinterpretAsLongs()
+                  .lanewise(VectorOperators.LSHR, odd.shifts)
+                  .and(masks)
+                  .intoArray(target, at + LANES);
       }
     }
     for (long bit = firstBit + (long) row * stride; row < rows; row++, bit += stride) {
@@ -136,13 +144,28 @@ final class LaneKernels {
     if (vectorRows != 0) {
       final Plan even = plan((int) firstBit & 7, stride);
       final Plan odd = plan((int) (firstBit + LANES * stride) & 7, stride);
+      final LongVector masks = LongVector.broadcast(LONGS, mask);
       long word = 0;
       for (; row < vectorRows; row += 2 * LANES) {
         final long bit = firstBit + (long) row * stride;
+        final long next = bit + LANES * stride;
         // low <= code <= high is code - low <= high - low without signs.
-        final long four = codes(memory, bit, even, mask).sub(low).compare(VectorOperators.ULE, span).toLong();
-        final long more =
-            codes(memory, bit + LANES * stride, odd, mask).sub(low).compare(VectorOperators.ULE, span).toLong();
+        final long four = ByteVector.fromMemorySegment(BYTES, memory, bit >>> 3, ByteOrder.LITTLE_ENDIAN)
+                                    .rearrange(even.bytes)
+                                    .reinterpretAsLongs()
+                                    .lanewise(VectorOperators.LSHR, even.shifts)
+                                    .and(masks)
+                                    .sub(low)
+                                    .compare(VectorOperators.ULE, span)
+                                    .toLong();
+        final long more = ByteVector.fromMemorySegment(BYTES, memory, next >>> 3, ByteOrder.LITTLE_ENDIAN)
+                                    .rearrange(odd.bytes)
+                                    .reinterpretAsLongs()
+                                    .lanewise(VectorOperators.LSHR, odd.shifts)
+                                    .and(masks)
+                                    .sub(low)
+                                    .compare(VectorOperators.ULE, span)
+                                    .toLong();
         word |= (four | more << LANES) << row;
         if ((row & 56) == 56) {
           target[row >>> 6] = word;

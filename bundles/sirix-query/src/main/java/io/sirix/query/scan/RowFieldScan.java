@@ -119,12 +119,24 @@ final class RowFieldScan {
   /** Put the numbers of the live rows of a group, which must be of a class of whole numbers, to the front of {@link #values}. */
   int decode(final int group) {
     lanes.numbers(group, values);
+    return keepLive(group);
+  }
+
+  /**
+   * As {@link #decode} for a lane whose rows have texts of their own: the places of the texts in the memory of the lanes,
+   * and in the high 32 bits their lengths.
+   */
+  int ownTexts(final int group) {
+    lanes.ownTexts(group, values);
+    return keepLive(group);
+  }
+
+  private int keepLive(final int group) {
     final int count = lanes.rows(group);
     if (lanes.liveCount(group) == count) {
       return count;
     }
-    lanes.fill(group, rowsTaken);
-    lanes.keepLive(group, rowsTaken);
+    takeLive(group);
     return compress(count);
   }
 

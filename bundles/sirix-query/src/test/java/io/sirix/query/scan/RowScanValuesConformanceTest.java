@@ -42,6 +42,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class RowScanValuesConformanceTest {
 
   private static final int RECORDS = 900;
+  /** How many histories each versioning type gets; a long run asks for more. */
+  private static final int HISTORIES = Integer.getInteger("sirix.rowform.scanHistories", 1);
   private static final String DOCUMENT = "jn:doc('db','r')";
   private static final String RECORD = DOCUMENT + "[]";
 
@@ -83,7 +85,10 @@ final class RowScanValuesConformanceTest {
       case "double" -> pick(DOUBLES, random);
       case "time" -> pick(TIMES, random);
       case "text" -> pick(TEXTS, random);
-      case "own" -> "\"own " + record * 31 % 1_000 + '"';
+      // Now and then one that is too large for its page and has an overflow page.
+      case "own" -> random.nextInt(150) == 0
+          ? '"' + "own large ".repeat(400) + record + '"'
+          : "\"own " + record * 31 % 1_000 + '"';
       case "flag" -> pick(OTHERS, random, 3);
       case "number" -> number(random);
       default -> switch (random.nextInt(4)) {
@@ -96,6 +101,9 @@ final class RowScanValuesConformanceTest {
   }
 
   private static String number(final Random random) {
+    if (random.nextInt(150) == 0) {
+      return "12345678".repeat(400) + "." + random.nextInt(9); // on an overflow page
+    }
     return switch (random.nextInt(4)) {
       case 0 -> pick(WHOLE, random);
       case 1 -> pick(LARGE, random);
@@ -175,6 +183,10 @@ final class RowScanValuesConformanceTest {
       queries.add(count("$u." + field + " ge 1 and $u." + field + " le 40"));
       queries.add(count("$u." + field + " eq \"ab\" or $u.whole lt 2"));
       queries.add(count("not($u." + field + " ne 2) and $u.id gt 100"));
+      queries.add(count("$u.id gt 100 and $u." + field + " lt 3"));
+      queries.add(count("$u.id gt 100 and not($u." + field + " eq 1)"));
+      queries.add(count("not($u." + field + " eq \"a\") and not($u.whole eq 1) and $u.id ge 0"));
+      queries.add(count("$u.whole ge 0 and ($u." + field + " ge 1 or $u." + field + " eq \"b\")"));
       queries.add("for $u in " + RECORD + " where $u." + field + " ge 1 and $u.id lt 700 order by $u.id return $u.id");
       for (final String aggregate : List.of("sum", "avg", "min", "max")) {
         queries.add(aggregate + "(for $u in " + RECORD + " return $u." + field + ')');
@@ -230,30 +242,45 @@ final class RowScanValuesConformanceTest {
     return answers;
   }
 
-  @ParameterizedTest
-  @EnumSource(VersioningType.class)
-  void valuesOfEveryClassGiveTheSameAnswersFromRows(final VersioningType versioning) {
-    final List<List<String>> history = history(versioning.ordinal() + 17);
-    final Path slotted = directory.resolve("slotted");
-    final Path rows = directory.resolve("rows");
-    write(slotted, versioning, history);
-    final long rowPages = RowPagesInStores.rowPages();
-    try (final RowPagesSwitch _ = RowPagesSwitch.on()) {
-      write(rows, versioning, history);
-    }
-    assertTrue(RowPagesInStores.rowPages() > rowPages + 5, "too few row pages: " + RowPagesInStores.declined());
-    final List<String> queries = queries();
-    final List<String> expected = answers(slotted, queries);
+  private static void requireSameAnswers(final String form, final Path location, final List<String> queries,
+      final List<String> expected) {
     final long expanded = RowPagesInStores.expandedPages();
-    final List<String> answers = answers(rows, queries);
+    final List<String> answers = answers(location, queries);
     final List<String> wrong = new ArrayList<>();
     for (int i = 0; i < expected.size(); i++) {
       if (!expected.get(i).equals(answers.get(i))) {
         wrong.add(shortened(expected.get(i)) + "\n  but " + shortened(answers.get(i)));
       }
     }
-    assertEquals(List.of(), wrong.subList(0, Math.min(wrong.size(), 25)), wrong.size() + " wrong answers");
-    assertEquals(expanded, RowPagesInStores.expandedPages(), "a query made the slots of a row page");
+    assertEquals(List.of(), wrong.subList(0, Math.min(wrong.size(), 25)), wrong.size() + " wrong answers of " + form);
+    assertEquals(expanded, RowPagesInStores.expandedPages(), "a query of " + form + " made the slots of a row page");
+  }
+
+  /** A store with rows wherever a page can have them, and one that takes either form for each page at random. */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void valuesOfEveryClassGiveTheSameAnswersFromRows(final VersioningType versioning) {
+    final List<String> queries = queries();
+    for (int history = 0; history < HISTORIES; history++) {
+      final long seed = versioning.ordinal() + 17 + 100L * history;
+      final Path home = directory.resolve("history" + history);
+      final List<List<String>> changes = history(seed);
+      write(home.resolve("slotted"), versioning, changes);
+      final List<String> expected = answers(home.resolve("slotted"), queries);
+      final long rowPages = RowPagesInStores.rowPages();
+      try (final RowPagesSwitch _ = RowPagesSwitch.on()) {
+        write(home.resolve("rows"), versioning, changes);
+      }
+      final long afterRows = RowPagesInStores.rowPages();
+      assertTrue(afterRows > rowPages + 5, "too few row pages: " + RowPagesInStores.declined());
+      requireSameAnswers("rows, seed " + seed, home.resolve("rows"), queries, expected);
+      final Random choice = new Random(seed);
+      try (final RowPagesSwitch _ = RowPagesSwitch.on((_, _) -> choice.nextBoolean())) {
+        write(home.resolve("mixed"), versioning, changes);
+      }
+      assertTrue(RowPagesInStores.rowPages() > afterRows + 2, "too few row pages: " + RowPagesInStores.declined());
+      requireSameAnswers("both forms, seed " + seed, home.resolve("mixed"), queries, expected);
+    }
   }
 
   private static String shortened(final String answer) {

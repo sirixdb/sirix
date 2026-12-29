@@ -361,6 +361,32 @@ tasks.named('test', Test).configure {
     dependsOn zeroAllocationBudgetTest
 }
 
+// CONV-306, the drained top-tier lane: the vectors of a scan of row pages are objects until the top
+// tier compiled their loops, so its exact zero holds only in top-tier code. Blocking compilation
+// completes every compile request of the measured path before the first window opens.
+def topTierAllocationBudgetTest = tasks.register('topTierAllocationBudgetTest', Test) {
+    group = 'verification'
+    description = 'Checks allocation budgets whose zero holds only in top-tier code, in a clean JVM.'
+    reports.html.outputLocation = layout.buildDirectory.dir('reports/tests/test/top-tier-allocation')
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform()
+    filter { includeTestsMatching 'io.sirix.query.scan.RowScanAllocationBudgetTest' }
+}
+gradle.projectsEvaluated {
+    def standardTest = tasks.named('test', Test).get()
+    topTierAllocationBudgetTest.configure { isolatedTest ->
+        standardTest.copyTo(isolatedTest)
+        isolatedTest.jvmArgs = standardTest.jvmArgs
+        isolatedTest.jvmArgs '-Xbatch', '-XX:+UseCompressedOops', '-XX:+UseCompressedClassPointers',
+                '-XX:-UseCompactObjectHeaders', '-XX:ObjectAlignmentInBytes=8'
+    }
+}
+tasks.named('test', Test).configure {
+    exclude 'io/sirix/query/scan/RowScanAllocationBudgetTest.class'
+    dependsOn topTierAllocationBudgetTest
+}
+
 // QRY-502: the route's allocation budget counts allocation as the code writes it, in a clean JVM
 // with escape analysis and the Graal JIT off as in CONV-302's allocation legs (the Unlock flag
 // makes -UseJVMCICompiler a no-op on a HotSpot build without JVMCI). Planned until QRY step 3

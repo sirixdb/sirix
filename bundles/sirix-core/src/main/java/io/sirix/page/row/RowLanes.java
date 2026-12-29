@@ -85,9 +85,11 @@ public final class RowLanes {
   private int width;
   private int valueClass;
   private long texts;
+  private long where;
   private long reference;
 
   private final long[] codes = new long[RowRecords.SLOTS];
+  private final long[] fronts = new long[RowRecords.SLOTS];
 
   /**
    * A view for one field, whose values are taken wherever the field itself is live.
@@ -101,7 +103,7 @@ public final class RowLanes {
 
   /**
    * A view for several fields of one object, which are taken from the lanes only when the row has the object and all of
-   * its fields and all of them are live.
+   * its fields, all of them are live, and no other field than the first is an array.
    *
    * @param nameKeys the name keys; the first field is the one whose records are counted, the others may be missing from an object
    * @param firstPathNodeKey the path node key of the first field, or -1 for any
@@ -321,7 +323,8 @@ public final class RowLanes {
 
   /**
    * Follow the children of the object that has the first field. It is one for the lanes when all of them are records of
-   * the shape, one behind the other, and no name of a field that is wanted comes twice.
+   * the shape, one behind the other, and no name of a field that is wanted comes twice. Nor may one be an array: what a
+   * comparison with an array says depends on its elements.
    */
   private boolean findObject(final int firstLong, final int records, final int first, final int at) {
     for (int field = 1; field < fields; field++) {
@@ -343,7 +346,8 @@ public final class RowLanes {
       last = child;
       for (int field = 1; field < fields; field++) {
         if (isField(firstLong, child, field)) {
-          if (templateRecords[at + 2 + field] != MISSING || ValueClass.isOverflow(valueClass(firstLong, child))) {
+          if (templateRecords[at + 2 + field] != MISSING || ValueClass.isOverflow(valueClass(firstLong, child))
+              || ShapeEntry.kind(entries[firstLong + child * ShapeEntry.LONGS]) == RowRecordKinds.NAMED_ARRAY) {
             return false;
           }
           templateRecords[at + 2 + field] = child;
@@ -544,7 +548,7 @@ public final class RowLanes {
     reference = RowPage.reference(valueClass, value, (int) body, 0);
     texts = page.word(value);
     base = texts;
-    final long where = page.word(value + (long) Long.BYTES);
+    where = page.word(value + (long) Long.BYTES);
     firstBit = (body << 3) + (where & RowPage.BIT_MASK);
     stride = (int) (where >>> RowPage.VALUE_STRIDE_SHIFT) & RowPage.SEVEN_BITS;
     width = (int) (where >>> RowPage.VALUE_WIDTH_SHIFT) & RowPage.SEVEN_BITS;
@@ -706,6 +710,11 @@ public final class RowLanes {
     return KeyValueLeafPage.decimalAt(page.frame(), (int) text, scale);
   }
 
+  /** The number that a text of a lane of class {@link ValueClass#NUMBER_BYTES} is, of any type; makes an object. */
+  public Number numberOf(final long text) {
+    return page().numberAt(text);
+  }
+
   /** The number of a row, of any class of numbers; makes an object. */
   public Number numberValue(final int row) {
     return page().numberValue(reference | row);
@@ -715,6 +724,36 @@ public final class RowLanes {
   public long textOfRow(final int row) {
     final RowPage page = page();
     return page.findText(reference | row);
+  }
+
+  /**
+   * The places of all texts of a lane whose rows have texts of their own, as {@link #textOfRow} gives each of them, also
+   * those of rows that are not live.
+   */
+  public void ownTexts(final int group, final long[] target) {
+    final RowPage page = page();
+    final int count = rows[group];
+    final int startBack = (int) (texts >>> RowPage.OWN_START_BACK_SHIFT) & RowPage.SIX_BITS;
+    final int startWidth = (int) (where >>> RowPage.OWN_START_WIDTH_SHIFT) & RowPage.FIVE_BITS;
+    final int frontBack = (int) (where >>> RowPage.OWN_FRONT_BACK_SHIFT) & RowPage.SIX_BITS;
+    final int frontWidth = (int) (where >>> RowPage.OWN_FRONT_WIDTH_SHIFT) & RowPage.FIVE_BITS;
+    LaneKernels.decode(page.frame(), firstBit - startBack, stride, startWidth, count, target);
+    LaneKernels.decode(page.frame(), firstBit, stride, width, count, codes);
+    if (frontWidth != 0) {
+      LaneKernels.decode(page.frame(), firstBit - frontBack, stride, frontWidth, count, fronts);
+    } else {
+      Arrays.fill(fronts, 0, count, 0);
+    }
+    final long place = body + (texts & RowPage.PLACE_MASK);
+    final long bytes = texts >>> RowPage.OWN_BYTES_SHIFT & RowPage.PLACE_MASK;
+    for (int row = 0; row < count; row++) {
+      final long end = target[row] + codes[row];
+      final long start = target[row] + fronts[row];
+      if (start > end || end > bytes) {
+        throw page.damage(RowPage.TEXT_LEAVES_ITS_ROW);
+      }
+      target[row] = place + start | end - start << 32;
+    }
   }
 
   /** Write the text of a row of any class of texts and times; as {@link RowPage#copyText}. */

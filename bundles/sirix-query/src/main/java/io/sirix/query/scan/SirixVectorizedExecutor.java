@@ -5904,6 +5904,14 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     }
   }
 
+  /**
+   * Whether the resource has had row pages: only they add shapes. Looks for the reference to the shapes and does not
+   * read them.
+   */
+  private static boolean hasRowPages(final StorageEngineReader reader) {
+    return reader.getActualRevisionRootPage().getShapeTableReference() != null;
+  }
+
   /** Per-worker prefetch window sized by the backend, or {@code null} when it cannot prefetch. */
   private static long @Nullable [] prefetchWindowOrNull(final StorageEngineReader reader) {
     final int batch = reader.recordPagePrefetchBatch();
@@ -6879,7 +6887,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * Compile a {@link PredicateNode} tree to the flat {@link CompiledPredicate} form. Called once per
    * query; the compiled form is then consumed by the hot loop below without any allocation.
    */
-  private CompiledPredicate compile(final PredicateNode root) {
+  CompiledPredicate compile(final PredicateNode root) {
     return compile(root, true);
   }
 
@@ -10285,12 +10293,15 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       final JsonNodeReadOnlyTrx rtx = workerTrx();
       final var reader = rtx.getStorageEngineReader();
       final RoaringBitmap recordBuf = schedule.recordBufferOrNull(idx);
+      // The page in front had rows, or the resource has shapes of some. The next page will have them too, and to ask it
+      // for columns is a read for nothing.
+      boolean expectsRows = hasRowPages(reader);
       // With no plan every page materializes records, so warm from the start. With a plan most
       // pages serve columnar (that path bypasses the record-page cache, so prefetching it would
       // re-read warm bytes) — but columnarPageCount declines per page, and those pages fall
       // through to the record path. Arm the window on the first decline rather than forfeiting
       // prefetch for the whole scan.
-      long[] prefetchWindow = regionPlan == null
+      long[] prefetchWindow = regionPlan == null || expectsRows
           ? prefetchWindowOrNull(reader)
           : null;
       final boolean prefetchArmable = regionPlan != null;
@@ -10310,8 +10321,6 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       final RowPredicate rowPredicate = structuralSourceMatcher == null
           ? RowPredicate.of(cp, anchorPathNodeKey)
           : null;
-      // The page in front had rows. The next one will have them too, and rows have no regions to ask for.
-      boolean expectsRows = false;
       if (useBatch) {
         final EvalBatch batch = new EvalBatch(cp.fieldNames.length, cp.ops.length, Constants.INP_REFERENCE_COUNT);
         final long[] rootOut = new long[batch.bitmapStride];
@@ -10351,7 +10360,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
             final RowFieldScan fromRows = rowPredicate != null && rowPredicate.open(kv)
                 ? rowPredicate.scan()
                 : null;
-            expectsRows = fromRows != null;
+            expectsRows = kv.holdsRows();
             if (fromRows != null) {
               localCount += rowPredicate.count();
             }
@@ -10436,7 +10445,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
             // unscoped anchor key (the slots carry the array layer's key, not the field's), so
             // requiring the matcher would retire this route by construction. The layer key proves
             // scope for column-decided values; seams go through the records WITH the matcher.
-            if (singleArrayContains && arrayElementPathKey > 0 && columnarWorthIt) {
+            if (singleArrayContains && arrayElementPathKey > 0 && columnarWorthIt && !expectsRows) {
               columnarAttempts++;
               // Try the COLUMNS before touching the record page. This is the one-shot cost of the
               // shape: getRecordPage below rebuilds the whole slotted page, which profiles at 78 %
@@ -10482,7 +10491,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
             final RowFieldScan fromRows = rowPredicate != null && rowPredicate.open(kv)
                 ? rowPredicate.scan()
                 : null;
-            expectsRows = fromRows != null;
+            expectsRows = kv.holdsRows();
             if (fromRows != null) {
               localCount += rowPredicate.count();
             }
@@ -12252,6 +12261,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         // MIN_VALUE==lit would be a collision
         // only for lit == MIN_VALUE — guarded)
         // LT, LE → Long.MAX_VALUE
+        // NE → the literal, which no other value can stand for
         // If the literal happens to coincide with the sentinel we fall back
         // to the presence-masked scalar loop — correctness over perf.
         final long sentinel;
@@ -12264,6 +12274,11 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           case OP_LT, OP_LE -> {
             sentinel = Long.MAX_VALUE;
             sentinelCollides = (lit == Long.MAX_VALUE);
+          }
+          case OP_NE -> {
+            // The one number that is not unequal to the literal.
+            sentinel = lit;
+            sentinelCollides = false;
           }
           default -> throw new IllegalStateException("bad cmpOp " + cmp);
         }
@@ -13683,10 +13698,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   private static int addDistinctTextsOfRows(final RowFieldScan rowScan, final int group, final int valueClass,
       final LongOpenHashSet hashes, final byte[] scratch) {
     final RowLanes lanes = rowScan.lanes();
-    final int rows = lanes.rows(group);
-    int taken = 0;
     if (valueClass != ValueClass.TEXT) {
-      taken = rowScan.decode(group);
+      final int taken = rowScan.decode(group);
       for (int i = 0; i < taken; i++) {
         final long time = rowScan.values[i];
         if (i == 0 || time != rowScan.values[i - 1]) {
@@ -13695,14 +13708,19 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       }
       return taken;
     }
-    rowScan.takeLive(group);
-    for (int row = 0; row < rows; row++) {
-      if (rowScan.isTaken(row)) {
-        final long text = lanes.textOfRow(row);
-        final int length = (int) (text >>> 32);
+    final int taken = rowScan.ownTexts(group);
+    boolean hasEmpty = false;
+    for (int i = 0; i < taken; i++) {
+      final long text = rowScan.values[i];
+      final int length = (int) (text >>> 32);
+      if (length == 0) {
+        hasEmpty = true; // often many, and one is enough
+      } else {
         hashes.add(fnv1a64(stageDictEntry(lanes.memory(), (int) text, length), 0, length));
-        taken++;
       }
+    }
+    if (hasEmpty) {
+      hashes.add(fnv1a64(scratch, 0, 0));
     }
     return taken;
   }
@@ -24741,8 +24759,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       final RowFieldScan rowScan = structuralSourceMatcher == null
           ? RowFieldScan.ofField(fieldKey, targetPathNodeKey)
           : null;
-      // The page in front had rows. The next one will have them too, and rows have no regions to ask for.
-      boolean expectsRows = false;
+      // The page in front had rows, or the resource has shapes of some. The next page will have them too, and to ask it
+      // for columns is a read for nothing.
+      boolean expectsRows = hasRowPages(reader);
       long visited = 0L;
       for (long pk = s; pk < e; pk++) {
         if (PAX_FAST_PATH_ENABLED && structuralSourceMatcher == null && !expectsRows) {
@@ -24767,7 +24786,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           continue;
         final long base = pk << Constants.INP_REFERENCE_COUNT_EXPONENT;
         final boolean fromRows = rowScan != null && rowScan.open(kv);
-        expectsRows = fromRows;
+        expectsRows = kv.holdsRows();
         if (fromRows) {
           visited = Math.addExact(visited, aggregateLanes(rowScan, acc));
         }
@@ -25605,15 +25624,21 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           }
         }
       } else if (valueClass == ValueClass.TEXT) {
-        rowScan.takeLive(group);
-        for (int row = 0; row < lanes.rows(group); row++) {
-          if (rowScan.isTaken(row)) {
-            final long text = lanes.textOfRow(row);
-            final int length = (int) (text >>> 32);
+        final int count = rowScan.ownTexts(group);
+        int empty = 0;
+        for (int i = 0; i < count; i++) {
+          final long text = rowScan.values[i];
+          final int length = (int) (text >>> 32);
+          if (length == 0) {
+            empty++;
+          } else {
             groups.add(stageDictEntry(lanes.memory(), (int) text, length), 0, length);
           }
         }
-        taken += lanes.liveCount(group);
+        if (empty != 0) {
+          groups.addN(scratch, 0, 0, empty);
+        }
+        taken += count;
       } else if (ValueClass.isTime(valueClass)) {
         final int count = rowScan.decode(group);
         for (int from = 0, to; from < count; from = to) {

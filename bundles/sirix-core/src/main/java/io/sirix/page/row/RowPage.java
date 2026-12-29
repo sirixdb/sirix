@@ -91,6 +91,7 @@ public final class RowPage {
   static final int TEXTS_SHIFT = 33;
   static final int OWN_BYTES_SHIFT = 18;
   static final int OWN_START_BACK_SHIFT = 36;
+  static final String TEXT_LEAVES_ITS_ROW = "a text leaves the texts of its row";
 
   /** A reference to a value: value class, body, value record and row in one long. */
   private static final int REFERENCE_VALUE_SHIFT = 10;
@@ -457,7 +458,7 @@ public final class RowPage {
     return (int) reference & TEN_BITS;
   }
 
-  private static int classOf(final long reference) {
+  static int classOf(final long reference) {
     return (int) (reference >>> REFERENCE_CLASS_SHIFT);
   }
 
@@ -520,7 +521,7 @@ public final class RowPage {
         (int) (where >>> OWN_FRONT_WIDTH_SHIFT) & FIVE_BITS);
     final long end = group + code;
     if (start > end || end > (texts >>> OWN_BYTES_SHIFT & PLACE_MASK)) {
-      throw damage("a text leaves the texts of its row");
+      throw damage(TEXT_LEAVES_ITS_ROW);
     }
     return body + (texts & PLACE_MASK) + start | end - start << 32;
   }
@@ -600,7 +601,11 @@ public final class RowPage {
 
   /** A number that is stored as its tag and its bytes. */
   private Number bytesNumber(final long reference) {
-    final long found = findText(reference);
+    return numberAt(findText(reference));
+  }
+
+  /** The number whose tag and bytes are at a place that {@link #findText} gave. */
+  Number numberAt(final long found) {
     final int length = (int) (found >>> 32);
     if (!RowRecords.isNumberOfBytes(frame, (int) found, length)) {
       throw damage(RowRecords.NOT_ONE_NUMBER);

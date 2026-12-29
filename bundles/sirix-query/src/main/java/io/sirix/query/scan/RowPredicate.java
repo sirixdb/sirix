@@ -46,7 +46,10 @@ final class RowPredicate {
   private final RowLanes lanes;
   private final RowFieldScan scan;
   private final long[][] bitmaps;
-  private final long[] dictionary = new long[WORDS];
+  // For each leaf the texts of a dictionary that satisfy it, and which dictionary that is, 0 for none on this page yet.
+  private final long[][] satisfying;
+  private final long[] dictionaries;
+  private long testedTexts;
   private final long[] numbers = new long[Constants.NDP_NODE_COUNT];
   private final byte[] text = new byte[TimestampText.MAX_LENGTH];
   private final int[] scale = new int[1];
@@ -58,6 +61,7 @@ final class RowPredicate {
   private final long[] highDouble;
   // The same for decimals of each scale, and the bounds of a text for each class of times; made when they are needed.
   private final long[][] decimalBounds;
+  private final long[] texts = new long[Constants.NDP_NODE_COUNT];
   private final long[][] timeBounds;
 
   private RowPredicate(final CompiledPredicate predicate, final long pathNodeKey) {
@@ -66,6 +70,8 @@ final class RowPredicate {
     this.scan = new RowFieldScan(lanes, predicate.fieldNameKeys[0]);
     final int nodes = predicate.ops.length;
     this.bitmaps = new long[nodes][WORDS];
+    this.satisfying = new long[nodes][];
+    this.dictionaries = new long[nodes];
     this.low = new long[nodes];
     this.high = new long[nodes];
     this.lowDouble = new long[nodes];
@@ -209,7 +215,13 @@ final class RowPredicate {
    * @return false for a page that has no rows
    */
   boolean open(final KeyValueLeafPage page) {
+    Arrays.fill(dictionaries, 0);
     return scan.open(page);
+  }
+
+  /** How many texts of dictionaries were compared so far, for budgets of work. */
+  long testedTexts() {
+    return testedTexts;
   }
 
   /** The records that the lanes do not have; after {@link #leaveMatches} also those that match. */
@@ -350,40 +362,32 @@ final class RowPredicate {
   private void compareNumbersOfBytes(final int group, final int node, final long[] target) {
     final int different = lanes.different();
     if (different != 0) {
-      Arrays.fill(dictionary, 0, different + 63 >>> 6, 0);
-      for (int code = 0; code < different; code++) {
-        final long unscaled = lanes.decimal(lanes.textOfCode(code), scale);
-        if (scale[0] < 0 || scale[0] >= SCALES) {
-          compareAnyNumbers(group, node, target);
-          return;
-        }
-        if (isDecimalIn(node, unscaled, scale[0])) {
-          dictionary[code >>> 6] |= 1L << code;
+      if (isNewDictionary(node, different)) {
+        final long[] found = satisfying[node];
+        for (int code = 0; code < different; code++) {
+          if (isNumberOfBytesIn(node, lanes.textOfCode(code))) {
+            found[code >>> 6] |= 1L << code;
+          }
         }
       }
-      lanes.selectTexts(group, dictionary, target);
+      lanes.selectTexts(group, satisfying[node], target);
       return;
     }
     clear(group, target);
     final int rows = lanes.rows(group);
+    lanes.ownTexts(group, texts);
     for (int row = 0; row < rows; row++) {
-      final long unscaled = lanes.decimal(lanes.textOfRow(row), scale);
-      if (scale[0] < 0 || scale[0] >= SCALES
-          ? isNumberIn(node, lanes.numberValue(row))
-          : isDecimalIn(node, unscaled, scale[0])) {
+      if (isNumberOfBytesIn(node, texts[row])) {
         target[row >>> 6] |= 1L << row;
       }
     }
   }
 
-  private void compareAnyNumbers(final int group, final int node, final long[] target) {
-    clear(group, target);
-    final int rows = lanes.rows(group);
-    for (int row = 0; row < rows; row++) {
-      if (isNumberIn(node, lanes.numberValue(row))) {
-        target[row >>> 6] |= 1L << row;
-      }
-    }
+  private boolean isNumberOfBytesIn(final int node, final long found) {
+    final long unscaled = lanes.decimal(found, scale);
+    return scale[0] < 0 || scale[0] >= SCALES
+        ? isNumberIn(node, lanes.numberOf(found))
+        : isDecimalIn(node, unscaled, scale[0]);
   }
 
   /** The literal is brought to the scale of the decimals once, so that decimals are compared as whole numbers. */
@@ -426,19 +430,22 @@ final class RowPredicate {
         final int different = lanes.different();
         final MemorySegment memory = lanes.memory();
         if (different != 0) {
-          Arrays.fill(dictionary, 0, different + 63 >>> 6, 0);
-          for (int code = 0; code < different; code++) {
-            if (isTextIn(node, memory, lanes.textOfCode(code))) {
-              dictionary[code >>> 6] |= 1L << code;
+          if (isNewDictionary(node, different)) {
+            final long[] found = satisfying[node];
+            for (int code = 0; code < different; code++) {
+              if (isTextIn(node, memory, lanes.textOfCode(code))) {
+                found[code >>> 6] |= 1L << code;
+              }
             }
           }
-          lanes.selectTexts(group, dictionary, target);
+          lanes.selectTexts(group, satisfying[node], target);
           return;
         }
         clear(group, target);
         final int rows = lanes.rows(group);
+        lanes.ownTexts(group, texts);
         for (int row = 0; row < rows; row++) {
-          if (isTextIn(node, memory, lanes.textOfRow(row))) {
+          if (isTextIn(node, memory, texts[row])) {
             target[row >>> 6] |= 1L << row;
           }
         }
@@ -447,6 +454,26 @@ final class RowPredicate {
         compareTimes(group, node, valueClass, target);
       default -> clear(group, target);
     }
+  }
+
+  /**
+   * Go to the texts of the dictionary of the lane that satisfy a leaf.
+   *
+   * @return whether they have to be found; not when a group in front has the same dictionary, as the groups of a page
+   *         mostly do
+   */
+  private boolean isNewDictionary(final int node, final int different) {
+    final long found = lanes.dictionary();
+    if (dictionaries[node] == found) {
+      return false;
+    }
+    dictionaries[node] = found;
+    if (satisfying[node] == null) {
+      satisfying[node] = new long[WORDS];
+    }
+    Arrays.fill(satisfying[node], 0, different + 63 >>> 6, 0);
+    testedTexts += different;
+    return true;
   }
 
   private byte[] literal(final int node) {

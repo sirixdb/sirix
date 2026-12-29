@@ -1,0 +1,124 @@
+/*
+ * Copyright (c) 2026, SirixDB. All rights reserved.
+ */
+package io.sirix.page;
+
+import io.sirix.page.row.RowComparison;
+import io.sirix.page.row.RowPage;
+import io.sirix.page.row.RowRecordFixture;
+import io.sirix.page.row.ShapeAppender;
+import io.sirix.page.row.ShapeTable;
+import io.sirix.spec.Verifies;
+
+import net.jqwik.api.ForAll;
+import net.jqwik.api.Property;
+import net.jqwik.api.statistics.Statistics;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+/** FMT-274, rule 1: two row pages have the same record at a slot when the slotted records would have the same bytes. */
+@Verifies("FMT-274")
+final class RowComparisonConformanceTest {
+
+  private final RowComparison comparison = new RowComparison();
+
+  /** A record with one thing of it changed. */
+  private static RowRecordFixture changed(final Random random, final RowRecordFixture record) {
+    final long[] links = record.links().clone();
+    long children = record.children();
+    long descendants = record.descendants();
+    int name = record.name();
+    int path = record.path();
+    int previous = record.previous();
+    int last = record.last();
+    byte[] value = record.value();
+    switch (random.nextInt(8)) {
+      case 0 -> links[random.nextInt(5)] = random.nextInt(3) - 1;
+      case 1 -> children++;
+      case 2 -> descendants += descendants < 0
+          ? 0
+          : 1;
+      case 3 -> name++;
+      case 4 -> path++;
+      case 5 -> previous++;
+      case 6 -> last++;
+      default -> {
+        if (record.kind() == 27 || record.kind() == 48) {
+          value = new byte[] {(byte) (value[0] ^ 1)};
+        } else if (value != null && (record.kind() == 28 || record.kind() == 49)) {
+          value = RowRecordFixture.number(2, random.nextInt(5));
+        } else if (value != null) {
+          value = RowRecordFixture.text(random.nextBoolean()
+              ? "2024-01-0" + random.nextInt(10)
+              : "text " + random.nextInt(3));
+        }
+      }
+    }
+    return new RowRecordFixture(record.slot(), record.kind(), links, children, descendants, name, path, previous, last,
+        value);
+  }
+
+  private static KeyValueLeafPage page(final List<RowRecordFixture> records, final ShapeAppender shapes) {
+    final KeyValueLeafPage slotted = RowPageFixture.page(0, 1, records);
+    final byte[] image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, slotted, shapes);
+    slotted.close();
+    return RowPageReaderPropertyTest.read(image);
+  }
+
+  @Property(tries = 1_000)
+  void sameSlotsHaveTheSameBytes(@ForAll final long seed) {
+    final Random random = new Random(seed);
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final List<RowRecordFixture> before = RowPageFixture.random(random, 0);
+    final List<RowRecordFixture> after = new ArrayList<>();
+    for (final RowRecordFixture record : before) {
+      switch (random.nextInt(12)) {
+        case 0 -> after.add(RowRecordFixture.removed(record.slot()));
+        case 1, 2, 3 -> after.add(record.kind() == 5
+            ? record
+            : changed(random, record));
+        case 4 -> {
+          // Not on the page.
+        }
+        default -> after.add(record);
+      }
+    }
+    if (after.isEmpty()) {
+      after.add(before.getFirst());
+    }
+    final KeyValueLeafPage oldPage = page(before, shapes);
+    final KeyValueLeafPage newPage = page(after, shapes);
+    try {
+      oldPage.openRows(shapes.table());
+      newPage.openRows(shapes.table());
+      final Map<Integer, RowRecordFixture> left = new HashMap<>();
+      before.forEach(record -> left.put(record.slot(), record));
+      final Map<Integer, RowRecordFixture> right = new HashMap<>();
+      after.forEach(record -> right.put(record.slot(), record));
+      final RowPage oldRows = oldPage.rows();
+      final RowPage newRows = newPage.rows();
+      int same = 0;
+      for (int slot = 0; slot < 1_024; slot++) {
+        final RowRecordFixture old = left.get(slot);
+        final RowRecordFixture found = right.get(slot);
+        final boolean expected = old != null && found != null && old.kind() != 5 && !RowPageFixture.isOverflow(old)
+            && Arrays.equals(old.image(0), found.image(0));
+        assertEquals(expected, comparison.isSame(oldRows, newRows, slot), () -> old + " and " + found);
+        same += expected
+            ? 1
+            : 0;
+      }
+      Statistics.collect(same > 0, same < before.size());
+    } finally {
+      oldPage.close();
+      newPage.close();
+    }
+  }
+}
