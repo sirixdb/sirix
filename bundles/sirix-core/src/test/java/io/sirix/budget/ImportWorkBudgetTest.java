@@ -1,6 +1,5 @@
 package io.sirix.budget;
 
-import com.sun.management.ThreadMXBean;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
@@ -9,7 +8,6 @@ import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.diff.importing.ImportFixture;
 import io.sirix.settings.VersioningType;
 import org.junit.jupiter.api.io.TempDir;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -23,27 +21,19 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.TreeMap;
-import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * JAPI-309, clause 5: the size of the edit script, the number of values an import reads, and what
- * it allocates. The script is counted at the writer, the values at the cursor of the new document.
+ * JAPI-309, clauses 4 and 5: the size of the edit script and the number of values an import reads.
+ * The script is counted at the writer, the values at the cursor of the new document. What an import
+ * allocates is measured in a clean JVM by {@link ImportAllocationBudgetTest}.
  */
-@Isolated
 final class ImportWorkBudgetTest {
 
   private static final int ENTRIES = 200;
-
-  /**
-   * Bytes for each node of the two documents, the read values included. Measured: about 600 for both
-   * formats, compiled or not; an XML import of the same documents took 6,800 before JAPI-309.
-   */
-  private static final long BYTES_PER_NODE = 1_024;
 
   @TempDir
   private Path directory;
@@ -91,13 +81,13 @@ final class ImportWorkBudgetTest {
     return calls;
   }
 
-  private static String list(final boolean xml, final List<String> texts) {
+  static String list(final boolean xml, final List<String> texts) {
     return xml
         ? texts.stream().map(text -> "<p>" + text + "</p>").collect(Collectors.joining("", "<l>", "</l>"))
         : texts.stream().map(text -> '"' + text + '"').collect(Collectors.joining(",", "[", "]"));
   }
 
-  private static List<String> texts(final int count) {
+  static List<String> texts(final int count) {
     final Random random = new Random(7);
     return IntStream.range(0, count)
                     .mapToObj(i -> i + random.ints(8, 0, 500)
@@ -178,47 +168,5 @@ final class ImportWorkBudgetTest {
       Collections.shuffle(imported, new Random(3));
       assertEquals(reads * entries, load(xml, stored, imported).valuesRead, entries + " entries");
     }
-  }
-
-  @ParameterizedTest
-  @ValueSource(booleans = {true, false})
-  void anImportAllocatesABoundedNumberOfBytesForANode(final boolean xml) {
-    final long small = allocated(xml, 4 * ENTRIES);
-    final long large = allocated(xml, 8 * ENTRIES);
-    final long nodes = (xml
-        ? 2L
-        : 1L) * 2 * 4 * ENTRIES;
-    assertTrue((large - small) / nodes <= BYTES_PER_NODE, () -> (large - small) / nodes + " bytes for each node");
-  }
-
-  /**
-   * The least of three imports of a document over an equal one, from the first read to the last
-   * write.
-   */
-  private long allocated(final boolean xml, final int entries) {
-    final List<String> texts = texts(entries);
-    final ThreadMXBean bean = ZeroAllocationBudget.counter();
-    final long thread = Thread.currentThread().threadId();
-    long least = Long.MAX_VALUE;
-    for (int i = 0; i < 3; i++) {
-      final long[] start = new long[1];
-      final long[] end = new long[1];
-      if (xml) {
-        ImportFixture.xml(directory, VersioningType.SLIDING_SNAPSHOT, list(true, texts), list(true, texts),
-            UnaryOperator.identity(), reader -> atStart(bean, thread, start, reader),
-            () -> end[0] = bean.getThreadAllocatedBytes(thread));
-      } else {
-        ImportFixture.json(directory, VersioningType.SLIDING_SNAPSHOT, list(false, texts), list(false, texts),
-            UnaryOperator.identity(), reader -> atStart(bean, thread, start, reader),
-            () -> end[0] = bean.getThreadAllocatedBytes(thread));
-      }
-      least = Math.min(least, end[0] - start[0]);
-    }
-    return least;
-  }
-
-  private static <T> T atStart(final ThreadMXBean bean, final long thread, final long[] start, final T reader) {
-    start[0] = bean.getThreadAllocatedBytes(thread);
-    return reader;
   }
 }

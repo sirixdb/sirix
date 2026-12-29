@@ -55,6 +55,8 @@ final class SimilarPairs {
 
   private final Filter filter;
 
+  private final Sink sink;
+
   private final Bags oldBags = new Bags();
 
   private final Bags newBags = new Bags();
@@ -70,10 +72,17 @@ final class SimilarPairs {
 
   private final int[] best = new int[CANDIDATES];
 
-  SimilarPairs(final TreeSnapshot oldTree, final TreeSnapshot newTree, final Filter filter) {
+  /**
+   * @param oldTree the stored tree
+   * @param newTree the new tree
+   * @param filter decides which nodes may be partners
+   * @param sink takes the pairs
+   */
+  SimilarPairs(final TreeSnapshot oldTree, final TreeSnapshot newTree, final Filter filter, final Sink sink) {
     this.oldTree = requireNonNull(oldTree);
     this.newTree = requireNonNull(newTree);
     this.filter = requireNonNull(filter);
+    this.sink = requireNonNull(sink);
   }
 
   /**
@@ -82,9 +91,8 @@ final class SimilarPairs {
    * @param oldNodes stored nodes, in document order
    * @param newNodes new nodes, in document order
    * @param threshold the least share of common words, between zero and one
-   * @param sink takes the pairs
    */
-  void find(final IntArrayList oldNodes, final IntArrayList newNodes, final double threshold, final Sink sink) {
+  void find(final IntArrayList oldNodes, final IntArrayList newNodes, final double threshold) {
     if (oldNodes.isEmpty() || newNodes.isEmpty()) {
       return;
     }

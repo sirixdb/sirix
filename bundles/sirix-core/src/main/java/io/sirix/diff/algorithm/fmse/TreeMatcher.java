@@ -95,7 +95,7 @@ public final class TreeMatcher {
     Arrays.fill(newOfOld, UNMATCHED);
     Arrays.fill(oldOfNew, UNMATCHED);
     heads.defaultReturnValue(UNMATCHED);
-    similarPairs = new SimilarPairs(oldTree, newTree, this::mayMatch);
+    similarPairs = new SimilarPairs(oldTree, newTree, this::mayMatch, this::link);
   }
 
   /**
@@ -287,7 +287,7 @@ public final class TreeMatcher {
     newOpen.clear();
     collectTexts(oldTree, newOfOld, oldOpen);
     collectTexts(newTree, oldOfNew, newOpen);
-    similarPairs.find(oldOpen, newOpen, SIMILAR, this::link);
+    similarPairs.find(oldOpen, newOpen, SIMILAR);
   }
 
   private static void collectTexts(final TreeSnapshot tree, final int[] partners, final IntArrayList texts) {
@@ -447,7 +447,7 @@ public final class TreeMatcher {
     if (openChildrenLeft() && (oldOpen.size() > 1 || newOpen.size() > 1)) {
       similarPairs.find(oldOpen, newOpen, weakEvidence
           ? SIMILAR_SIBLING
-          : SIMILAR, this::link);
+          : SIMILAR);
     }
     if (weakEvidence && openChildrenLeft()) {
       matchRenamed();

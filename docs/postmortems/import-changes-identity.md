@@ -87,7 +87,9 @@ Bytes for one node of the two documents, for an import of a list over an equal o
   | 1,600 | 3,797,656 | 593 | 1,864,000 | 582 |
   | 3,200 | 7,831,816 | 611 | 3,848,840 | 601 |
 
-Before, an XML import of 400 equal entries took about 6,800 bytes for a node. The budget is 1,024.
+Before, an XML import of 400 equal entries took about 6,800 bytes for a node. The budget is 1,024. It is
+measured in a clean JVM: in the common one, tests that mock classes of the engine had rewritten them, and
+the same import counted 7,185 bytes for a node.
 
 The arrays of a tree are 44 bytes for each node, and 8 more if an id attribute is given. The rest
 are the values read from the store. No object is made for a node or a pair.
@@ -100,8 +102,8 @@ are the values read from the store. No object is made for a node or a pair.
   change of values in JSON.
 - *A unique equal subtree beats its place, a small one does not.* The bar is 12 (nodes and letters). A
   lower bar lets "yes" move through the document; a higher one loses short headings.
-- *The thresholds* are 0.5 of the words anywhere and 0.3 among the children of one parent, words
-  weighted by their length. They were set on the cases above, not derived.
+- *The thresholds* are 0.5 of the words anywhere and 0.3 among the children of one parent; a
+  word with a letter counts as much as four numbers. They were set on the cases above, not derived.
 - *An id on one side only decides nothing.* Two different ids still forbid a match, and the same unique
   id forces one. [The first repair](import-with-id-never-ends.md) had kept texts apart in that case;
   the price is that adding ids to a document would end the history of every text in it.
@@ -112,10 +114,12 @@ are the values read from the store. No object is made for a node or a pair.
 - *Histories written before stay as they are.* No import can tell afterwards which key a paragraph
   should have had. The first import after the update continues from the keys of the head revision.
 
-- Regression test: `ImportIdentityConformanceTest`, `ImportIdentityPropertyTest`, `ImportWorkBudgetTest`.
+- Regression test: `ImportIdentityConformanceTest`, `ImportIdentityPropertyTest`, `ImportWorkBudgetTest`,
+  `ImportAllocationBudgetTest`.
 
   ```sh
   ./gradlew :sirix-core:test --tests '*ImportIdentity*' --tests '*ImportWorkBudgetTest'
+  ./gradlew :sirix-core:zeroAllocationBudgetTest --tests '*ImportAllocationBudgetTest'
   ```
 
 - Lesson: a matching that takes the first good pair finds position. The permanent destination is
