@@ -15,7 +15,8 @@ mvn -q compile exec:exec     # with Maven
 ./gradlew -q run             # or with Gradle, which the folder brings
 ```
 
-It prints:
+The JVM prints a few warnings first. They are harmless: one is about the Vector API, which Java still
+calls incubating, the others about `sun.misc.Unsafe` in a library for checksums. Then you see:
 
 ```text
 What changed between revision 1 and 3:
