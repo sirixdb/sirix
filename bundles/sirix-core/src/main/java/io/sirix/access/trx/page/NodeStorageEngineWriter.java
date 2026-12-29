@@ -5749,7 +5749,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     // deep-copy CoW — mutating a frozen page the background thread is concurrently serializing.
     // Frozen results are returned (their content is current until the CoW) but resolved fresh on
     // each call; the container is cached once the write path has CoW'd it into the current TIL.
-    if (resolved != null && !log.isFrozen(reference)) {
+    // A page the last flush held back stays out as well until its first change: the write that finds
+    // it here would not tell the log that the page changed (TXN-314).
+    if (resolved != null && !log.isFrozen(reference) && !log.isHeldUnchanged(reference)) {
       pageContainerCache.put(new IndexLogKey(indexType, recordPageKey, indexNumber, revision), resolved);
     }
     if (resolved != null) {

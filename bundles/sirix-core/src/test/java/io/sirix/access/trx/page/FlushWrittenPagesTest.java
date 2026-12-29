@@ -7,7 +7,9 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.xml.XmlNodeTrx;
+import io.sirix.cache.PageContainer;
 import io.sirix.index.IndexType;
+import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageKind;
 import io.sirix.page.StoredPageCensus;
 import io.sirix.page.StoredPageCensus.StoredPage;
@@ -27,6 +29,7 @@ import java.util.Map;
 import java.util.TreeMap;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -91,6 +94,54 @@ final class FlushWrittenPagesTest {
     final StoredPageCensus census = importJson(VersioningType.SLIDING_SNAPSHOT, ROWS, largeValues);
 
     assertEquals(largeValues, census.pages().stream().filter(page -> page.kind == PageKind.OVERFLOWPAGE).count());
+  }
+
+  /** A cursor reads the held page before the transaction changes it, as every update does. */
+  @Test
+  void aHeldPageThatIsReadFirstAndThenChangedIsHeldAgain() {
+    final Path database = directory.resolve("db");
+    Databases.createJsonDatabase(new DatabaseConfiguration(database));
+    try (final var db = Databases.openJsonDatabase(database)) {
+      // Without the list of the revisions of each node only the page of the document changes.
+      db.createResource(ResourceConfiguration.newBuilder(RESOURCE).storeNodeHistory(false).build());
+      try (final var session = db.beginResourceSession(RESOURCE);
+          final JsonNodeTrx wtx = session.beginNodeTrx(Integer.MAX_VALUE, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)) {
+        final long text = wtx.insertArrayAsFirstChild().insertStringValueAsFirstChild("a").getNodeKey();
+        final NodeStorageEngineWriter writer = (NodeStorageEngineWriter) wtx.getStorageEngineWriter();
+        writer.asyncFlush();
+        writer.awaitPendingAsyncFlush();
+
+        for (int flush = 0; flush < 3; flush++) {
+          final PageContainer held = documentPage(writer);
+          assertEquals(1, writer.getLog().heldEntryCount());
+          final int entries = writer.getLog().liveEntryCount();
+          assertTrue(wtx.moveTo(text));
+          assertEquals(flush == 0
+              ? "a"
+              : "b" + (flush - 1), wtx.getValue());
+          assertEquals(1, writer.getLog().heldEntryCount(), "a read is no change");
+
+          wtx.setStringValue("b" + flush);
+
+          assertEquals(0, writer.getLog().heldEntryCount());
+          assertEquals(entries + 1, writer.getLog().liveEntryCount(), "the changed page counts for the next flush");
+          writer.asyncFlush();
+          writer.awaitPendingAsyncFlush();
+          assertSame(held, documentPage(writer), "the page goes on changing and is not written");
+        }
+        wtx.commit();
+      }
+    }
+  }
+
+  private static PageContainer documentPage(final NodeStorageEngineWriter writer) {
+    for (final PageContainer container : writer.getLog().getList()) {
+      if (container != null && container.getModified() instanceof KeyValueLeafPage page
+          && page.getIndexType() == IndexType.DOCUMENT) {
+        return container;
+      }
+    }
+    return null;
   }
 
   private static void assertStoredAtMostTwice(final StoredPageCensus census) {

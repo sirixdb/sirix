@@ -459,16 +459,19 @@ public final class TransactionIntentLog implements AutoCloseable {
   /** The transaction wrote the entry's page before and then came back to change it. */
   private static final byte ENTRY_WRITTEN_BEFORE = 2;
 
-  /** The last flush held the entry back, so it does not count towards the next one. */
+  /** The last flush held the entry back and nothing changed it since, so it does not count. */
   private static final byte ENTRY_HELD = 4;
 
   /** The next snapshot holds the entry back. */
   private static final byte ENTRY_TO_HOLD = 8;
 
-  /** What the log knows of the entry with the same index, a set of the {@code ENTRY_} bits. */
-  private byte[] entryStates;
+  /**
+   * What the log knows of the entry with the same index, a set of the {@code ENTRY_} bits; null until
+   * a flush or a page written before needs it, so that a commit without a flush does not pay for it.
+   */
+  private byte @Nullable [] entryStates;
 
-  /** Entries of the current generation with {@link #ENTRY_HELD}. */
+  /** Entries of the current generation with {@link #ENTRY_HELD}: they rest in the log. */
   private int heldEntryCount;
 
   /** Containers that no background flush can write, indexed by their pinned log key. */
@@ -684,7 +687,6 @@ public final class TransactionIntentLog implements AutoCloseable {
     final int initialCapacity = Math.max(maxInMemoryCapacity, 64);
     entries = new PageContainer[initialCapacity];
     entryRefs = new PageReference[initialCapacity];
-    entryStates = new byte[initialCapacity];
     size = 0;
     currentGeneration = 0;
     Arrays.fill(livePinnedSlots, -1);
@@ -943,7 +945,9 @@ public final class TransactionIntentLog implements AutoCloseable {
       // the same logKey will resolve to the latest container.
       entries[existingKey] = value;
       entryRefs[existingKey] = ref;
-      entryStates[existingKey] |= ENTRY_CHANGED;
+      if (entryStates != null) {
+        noteEntry(existingKey, ENTRY_CHANGED);
+      }
       value.setTransactionLogIdentity(currentGeneration, existingKey);
       ref.setActiveTilGeneration(currentGeneration);
     } else {
@@ -968,10 +972,12 @@ public final class TransactionIntentLog implements AutoCloseable {
       }
       entries[size] = value;
       entryRefs[size] = ref;
-      // The frozen image of the page is on its way into the file, so this is its second one.
-      entryStates[size] = supersedesPriorEntry
-          ? ENTRY_CHANGED | ENTRY_WRITTEN_BEFORE
-          : ENTRY_CHANGED;
+      if (supersedesPriorEntry) {
+        // The frozen image of the page is on its way into the file, so this is its second one.
+        entryStates()[size] = ENTRY_CHANGED | ENTRY_WRITTEN_BEFORE;
+      } else if (entryStates != null) {
+        entryStates[size] = ENTRY_CHANGED;
+      }
       value.setTransactionLogIdentity(currentGeneration, size);
       final int newEntryIndex = size++;
 
@@ -1091,7 +1097,9 @@ public final class TransactionIntentLog implements AutoCloseable {
       final int newCap = entries.length << 1;
       entries = Arrays.copyOf(entries, newCap);
       entryRefs = Arrays.copyOf(entryRefs, newCap);
-      entryStates = Arrays.copyOf(entryStates, newCap);
+      if (entryStates != null) {
+        entryStates = Arrays.copyOf(entryStates, newCap);
+      }
     }
   }
 
@@ -1526,11 +1534,39 @@ public final class TransactionIntentLog implements AutoCloseable {
     noteRecordPage(ref, ENTRY_WRITTEN_BEFORE);
   }
 
+  /** Whether the last flush held the page of {@code ref} back and nothing changed it since. */
+  public boolean isHeldUnchanged(final PageReference ref) {
+    final int logKey = ref.getLogKey();
+    return heldEntryCount != 0 && ref.getActiveTilGeneration() == currentGeneration && logKey >= 0 && logKey < size
+        && (entryStates()[logKey] & ENTRY_HELD) != 0;
+  }
+
+  /** The states, from now on kept for every entry; the transaction changed all there are. */
+  private byte[] entryStates() {
+    if (entryStates == null) {
+      entryStates = new byte[entries.length];
+      Arrays.fill(entryStates, 0, size, ENTRY_CHANGED);
+    }
+    return entryStates;
+  }
+
   private void noteRecordPage(final PageReference ref, final byte state) {
+    if (entryStates == null && state == ENTRY_CHANGED) {
+      return;
+    }
     final int logKey = ref.getLogKey();
     if (ref.getActiveTilGeneration() == currentGeneration && logKey >= 0 && logKey < size) {
-      entryStates[logKey] |= state;
+      noteEntry(logKey, state);
     }
+  }
+
+  private void noteEntry(final int index, final byte state) {
+    final byte[] states = entryStates();
+    if ((state & ENTRY_CHANGED) != 0 && (states[index] & ENTRY_HELD) != 0) {
+      states[index] &= ~ENTRY_HELD;
+      heldEntryCount--;
+    }
+    states[index] |= state;
   }
 
   /**
@@ -1541,17 +1577,18 @@ public final class TransactionIntentLog implements AutoCloseable {
    * @param insertsContinue whether the next inserts change a page
    */
   public void holdChangingRecordPages(final Predicate<KeyValueLeafPage> insertsContinue) {
+    final byte[] states = entryStates();
     int held = 0;
     for (int i = 0; i < size; i++) {
-      final int state = entryStates[i];
-      entryStates[i] = (byte) (state & ~ENTRY_TO_HOLD);
+      final int state = states[i];
+      states[i] = (byte) (state & ~ENTRY_TO_HOLD);
       if (held == MAX_HELD_RECORD_PAGES || (state & ENTRY_CHANGED) == 0 || !isActiveEntry(i)
           || !(entries[i].getModified() instanceof final KeyValueLeafPage page) || page.isClosed() || page.isOrphaned()
           || page.isAdoptedImmutableForFlush()) {
         continue;
       }
       if ((state & ENTRY_WRITTEN_BEFORE) != 0 || insertsContinue.test(page)) {
-        entryStates[i] |= ENTRY_TO_HOLD;
+        states[i] |= ENTRY_TO_HOLD;
         held++;
       }
     }
@@ -1622,6 +1659,9 @@ public final class TransactionIntentLog implements AutoCloseable {
    */
   private void moveHeldEntries() {
     heldEntryCount = 0;
+    if (entryStates == null) {
+      return;
+    }
     for (int i = 0; i < snapshotSize; i++) {
       final byte state = entryStates[i];
       if ((state & ENTRY_TO_HOLD) == 0) {
@@ -1985,7 +2025,8 @@ public final class TransactionIntentLog implements AutoCloseable {
 
   /**
    * Number of entries in the generation-scoped region alone — the ones a snapshot freezes. Pages the
-   * last flush held back are left out: they stay however often the log is flushed.
+   * last flush held back are left out until the transaction changes them again: they stay however
+   * often the log is flushed.
    *
    * <p>
    * Distinct from {@link #size()}, which counts the whole log. This is what must stay bounded as a
@@ -1996,7 +2037,10 @@ public final class TransactionIntentLog implements AutoCloseable {
     return size - heldEntryCount;
   }
 
-  /** Record pages the last flush held back (TXN-314), at most {@link #MAX_HELD_RECORD_PAGES}. */
+  /**
+   * Record pages the last flush held back (TXN-314) and nothing changed since, at most
+   * {@link #MAX_HELD_RECORD_PAGES}.
+   */
   public int heldEntryCount() {
     return heldEntryCount;
   }
@@ -2023,7 +2067,7 @@ public final class TransactionIntentLog implements AutoCloseable {
     final int limit = size;
     final int generation = currentGeneration;
     for (int index = 0; index < limit; index++) {
-      if ((entryStates[index] & excludedStates) != 0 || !isActiveEntry(index)) {
+      if (entryStates != null && (entryStates[index] & excludedStates) != 0 || !isActiveEntry(index)) {
         continue;
       }
       if (entries[index].getModified() instanceof KeyValueLeafPage page && !page.isClosed() && !page.isOrphaned()) {
@@ -2212,7 +2256,9 @@ public final class TransactionIntentLog implements AutoCloseable {
             if (refStillIdentifiesSlot && ref.getActiveTilGeneration() != currentGeneration) {
               put(ref, container);
               // Not written yet: the coming flush writes it, unless the transaction changes it.
-              entryStates[size - 1] = ENTRY_CHANGED;
+              if (entryStates != null) {
+                entryStates[size - 1] = ENTRY_CHANGED;
+              }
               KVL_PAGES_RETRIED_NEXT_EPOCH.increment();
             } else {
               closePageContainer(container);

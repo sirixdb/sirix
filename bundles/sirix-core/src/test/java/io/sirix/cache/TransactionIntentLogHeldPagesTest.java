@@ -11,7 +11,9 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Answers.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -122,22 +124,35 @@ final class TransactionIntentLogHeldPagesTest {
   }
 
   @Test
-  void heldPagesDoNotStartTheNextFlush() {
+  void aHeldPageCountsForTheNextFlushFromItsFirstChangeOn() {
     final PageReference reference = new PageReference();
+    final PageReference resting = new PageReference();
     final KeyValueLeafPage page = put(reference);
+    final KeyValueLeafPage restingPage = put(resting);
     put(new PageReference());
-    assertEquals(2, log.liveEntryCount());
+    assertEquals(3, log.liveEntryCount());
 
-    flush(page);
-    assertEquals(0, log.liveEntryCount());
+    flush(page, restingPage);
+    assertEquals(0, log.liveEntryCount(), "pages that rest in the log start no flush");
+    assertEquals(2, log.heldEntryCount());
+    assertTrue(log.isHeldUnchanged(reference));
+    assertFalse(log.isHeldUnchanged(new PageReference()));
 
+    log.noteRecordPageWrittenBefore(reference);
+    assertEquals(0, log.liveEntryCount(), "nothing changed the page yet");
     log.noteRecordPageChanged(reference);
-    assertEquals(0, log.liveEntryCount(), "a change of a held page adds no entry");
+    log.noteRecordPageChanged(reference);
+    assertEquals(1, log.liveEntryCount(), "a page counts once");
+    assertEquals(1, log.heldEntryCount());
+    assertFalse(log.isHeldUnchanged(reference));
+    assertTrue(log.isHeldUnchanged(resting));
+    log.put(resting, log.get(resting));
+    assertEquals(2, log.liveEntryCount());
     put(new PageReference());
-    assertEquals(1, log.liveEntryCount());
+    assertEquals(3, log.liveEntryCount());
 
     flush();
-    assertEquals(0, log.heldEntryCount());
+    assertEquals(1, log.heldEntryCount(), "the page that was written before and changed");
     assertEquals(0, log.liveEntryCount());
   }
 

@@ -22,7 +22,8 @@
   file holds beside it, and the budget of the import bounds visits of the log, not bytes.
 - Regression test: `FlushWrittenPagesTest` (the pages an import leaves in the file, JSON and XML,
   every versioning type) and `RecordPageHeapReuseTest` (records written again and again against a
-  model). All 13 tests of the two classes fail on main at `b04b516` and pass with the repair:
+  model). The 13 of them that state the requirement fail on main at `b04b516` and pass with
+  the repair; the other two guard faults found in the repair:
   `./gradlew :sirix-core:test --tests '*FlushWrittenPagesTest' --tests '*RecordPageHeapReuseTest'`.
 - Lesson: count what a file holds that no revision reaches, and do not count bytes a page no longer
   needs when it decides what fits; see [LESSONS.md](../LESSONS.md).
@@ -79,11 +80,11 @@ With the repair, counted the same way:
 
 | Import, 131,072 nodes to a flush | dead overflow pages | dead leaves (path, name, revisions, document) | dead / all |
 |---|---|---|---|
-| GitHub events, 60,000 | 0 | 0.20 / 0.004 / 0 / 0.11 MB | 0.31 / 94.5 MB (0.3 %) |
-| ClickBench, 100,000 rows | 0 | 0.003 / 0.002 / 0 / 0.10 MB | 0.10 / 48.1 MB (0.2 %) |
-| JSONBench, 500,000 posts | 0 | 0.002 / 0.001 / 0 / 1.12 MB | 1.12 / 125.4 MB (0.9 %) |
-| 4,000 rows of 100 fields, JSON | 0 | | 0.4 % |
-| 4,000 rows of 100 fields, XML | 0 | | 0.2 % |
+| GitHub events, 60,000 | 0 | 0.258 / 0.004 / 0 / 0.018 MB | 0.280 / 94.4 MB (0.3 %) |
+| ClickBench, 100,000 rows | 0 | 0.003 / 0.002 / 0 / 0.004 MB | 0.009 / 48.0 MB |
+| JSONBench, 500,000 posts | 0 | 0.002 / 0.001 / 0 / 0.017 MB | 0.020 / 124.3 MB |
+| 4,000 rows of 100 fields, JSON | 0 | 3 pages / 8,296 B | 0.4 % |
+| 4,000 rows of 100 fields, XML | 0 | 3 pages / 7,024 B | 0.2 % |
 
 No path record of these revisions lies out of line any more.
 
@@ -91,12 +92,62 @@ Other pages on main, 20,000 rows of 20 fields with two CAS indexes, a path, a na
 that the import maintains: 41 CAS leaves (449 KB), 17 name index leaves (575 KB), 2 projection leaves
 (8 KB) and one node of a HOT trie are dead; no indirect page of the record trie is. HOT pages are
 written ahead of the commit to bound the memory the log pins, by a rule of their own; see the note
-of TXN-314. The dead share of that import falls from 35 % to 20.5 %, and what is left are HOT pages.
+of TXN-314. The dead share of that import falls from 35 % to 21.5 %, and what is left are HOT pages.
 
 ## Loss proof
 
 | Check | Histories | Result |
 |---|---|---|
 | random histories against a model outside the store (`FlushHistory`: JSON and XML, all four versioning types, flushes at random places, paths that appear and disappear, renames, more paths than a page holds, abort, reopen); every revision and its path summary, computed from the document, after a reopen | 2,000, and 100 in every test run | pass |
-| the same with a power loss at every write and every sync: of the writes no sync covers none, all, half, or all with the last one torn (`FlushPowerLossSimulationTest`) | 128 with 17,824 crash states | pass |
-| a build in which every record a flush or commit places moves the records of its page, over the tests of the node transactions, shredders, path summary and flushes | 1,710 tests, 4.7 million moves | pass |
+| the same with a power loss at every write and every sync: of the writes no sync covers none, all, half, or all with the last one torn (`FlushPowerLossSimulationTest`) | 128 with 16,788 crash states | pass |
+| a build in which every record a flush or commit places moves the records of its page, over the tests of the node transactions, shredders, path summary and flushes | 1,710 tests, 4.6 million moves | pass |
+
+## Counts against main
+
+Bytes, forced writes and reads are counted at the channels of the store, allocation over all threads.
+Sliding snapshot unless said otherwise.
+
+Import, 1,500 rows, compiled without the top tier so that the figures repeat:
+
+| Import | bytes written, main → repair | allocated, main → repair |
+|---|---|---|
+| JSON, 100 fields, flush at 16,384 nodes | 1,574,816 → 1,077,800 | 44.48 → 40.62 MB |
+| JSON, 100 fields, flush at 4,096 nodes | 1,700,104 → 1,077,800 | 46.61 → 40.82 MB |
+| JSON, 10 fields, flush at 16,384 nodes | 161,976 → 127,032 | 11.13 → 11.00 MB |
+| XML, 100 fields, flush at 16,384 nodes | 1,435,128 → 1,142,248 | 453.4 → 451.3 MB |
+| XML, 100 fields, flush at 4,096 nodes | 2,074,744 → 1,142,248 | 463.8 → 455.1 MB |
+| XML, 10 fields, flush at 16,384 nodes | 133,368 → 114,688 | 53.03 → 52.95 MB |
+
+Two forced writes and 20 to 24 reads in every one of them, as on main.
+
+One change and a commit, mean of 200, JSON; plain transaction, and one that flushes:
+
+| Versioning | writes, bytes, forces, reads of an update | allocated, update | allocated, insert |
+|---|---|---|---|
+| full | equal: 6, 17,828, 2.06, 18.0 | 220,762 → 220,756 B | 359,151 → 359,113 B |
+| incremental | equal: 6, 14,808, 2.06, 17.5 | 246,501 → 246,542 B | 387,038 → 386,691 B |
+| differential | equal: 6, 13,466, 2.06, 18.0 | 242,072 → 242,091 B | 367,850 → 367,871 B |
+| sliding snapshot | equal: 6, 13,771, 2.06, 17.3 | 256,896 → 256,862 B | 399,559 → 399,157 B |
+
+The transaction that flushes, the inserts and XML write equal bytes as well; the allocation of two
+runs of the same build differs by up to 2 KB for a commit.
+
+| Other operations | main | repair |
+|---|---|---|
+| cold scan of the first, a middle and the last revision, reads and bytes per 1,000 nodes | 2.10 / 6,774, 3.33 / 11,941, 3.60 / 10,889 | equal |
+| one more update of a record that was updated 50 times | 391.7 B allocated | 391.7 B |
+| choice of the pages a flush holds, 48 pages | | 0 B (`HeldRecordPagesAllocationBudgetTest`) |
+| commit after 60 updates of 1,000 records, bytes | 186,552 | 41,400 |
+| the same, allocated | 2.61 MB | 1.61 MB |
+| the same, processor time of all threads, compiled, median of 60 | 19.9 ms | 19.1 ms |
+| the same, interpreted, median of 12 | 321 ms | 475 ms |
+| commit after one update of each of 1,000 records, compiled / interpreted | 10.1 / 257 ms | 8.7 / 322 ms |
+| processor time of the whole import, interpreted, JSON / XML | 8.32 / 20.3 s | 8.19 / 19.5 s |
+
+Interpreted, the commit after many updates takes longer: the records are encoded with their page,
+where main copied most of them to overflow pages. Compiled there is no difference to see. These times
+come from a machine that did other work and are a hint, not a measurement. Hardware counters are not
+available there, so instructions and cache lines are not counted.
+
+Memory: up to 16 pages stay in the log over a flush, at most 8 MB with both halves of each at the
+largest frame. The flushes come at the same places as on main.

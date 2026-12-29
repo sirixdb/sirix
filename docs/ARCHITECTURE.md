@@ -2148,8 +2148,8 @@ It holds back the pages the transaction goes on changing: a page it wrote
 before and changed again since, the last two pages of the document and the last
 page of the record revisions. Those entries move from the frozen half into the
 new generation, at most 16 of them
-(`TransactionIntentLog.MAX_HELD_RECORD_PAGES`), and do not count for the entry
-threshold above. A held page that nothing changed for an epoch goes into the
+(`TransactionIntentLog.MAX_HELD_RECORD_PAGES`), and count for the entry
+threshold above once the transaction changes them again. A held page that nothing changed for an epoch goes into the
 file with the next flush; the others are written once, by the commit. A page
 that changes throughout an import, such as the pages of the path summary, is
 therefore stored at most twice.
