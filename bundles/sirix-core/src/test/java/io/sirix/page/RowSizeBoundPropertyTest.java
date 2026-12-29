@@ -29,6 +29,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Random;
 import java.util.Set;
 import java.util.function.LongFunction;
 import java.util.stream.IntStream;
@@ -178,6 +179,49 @@ final class RowSizeBoundPropertyTest {
       if (valueBytes > open) { // else the rows alone are too large
         assertTrue(encoder.bodyBytes() < behindTheTexts, "the columns were described");
       }
+    }
+  }
+
+  /** What the rows say of themselves is known in front of the texts, and is most of a page of records of no order. */
+  @Example
+  void aPageThatIsTooLargeForItsRowsIsGivenUpInFrontOfTheColumns() {
+    final Random random = new Random(1);
+    final List<RowRecordFixture> records = new ArrayList<>();
+    for (int slot = 0; slot < 500; slot++) {
+      records.add(new RowRecordFixture(slot, 30, new long[] {random.nextInt(10_000), -1, -1, -1, -1}, 0, 0, 0, 0, -1,
+          1, RowRecordFixture.text("same")));
+    }
+    try (final KeyValueLeafPage page = RowPageFixture.page(0, 1, records)) {
+      final RowPageEncoder encoder = RowPageEncoder.current();
+      final MemorySegment slotted = page.getSlottedPage();
+      assertNull(encoder.encode(slotted, 0));
+      final int body = encoder.bodyBytes();
+      assertEquals(RowPageEncoder.TOO_LARGE, encoder.encode(slotted, 0, null, 0, 0));
+      final int inFrontOfTheColumns = encoder.bodyBytes();
+      assertTrue(body > 2 * inFrontOfTheColumns && body > 500, "the rows are not most of the page");
+      // One text of four letters, its two offsets of three bits, its descriptor and five ends of lanes.
+      final int column = 4 + 1 + 5 + 5;
+      assertEquals(RowPageEncoder.TOO_LARGE, encoder.encode(slotted, 0, null, body - 1 - column, 0));
+      assertEquals(inFrontOfTheColumns, encoder.bodyBytes());
+    }
+  }
+
+  /** A dictionary has the end of its last text as well as the start of each. */
+  @Example
+  void aPageThatIsTooLargeForItsDictionariesIsGivenUpInFrontOfTheTexts() {
+    final int columns = 60;
+    final List<Column> all = new ArrayList<>();
+    for (int column = 0; column < columns; column++) {
+      final List<String> texts = List.of("a".repeat(200) + column, "b".repeat(200) + column);
+      all.add(Column.ofTexts(IntStream.range(0, 16).mapToObj(row -> texts.get(row & 1)).toList()));
+    }
+    try (final KeyValueLeafPage page = RowPageFixture.page(0, 1, records(all, true))) {
+      final RowPageEncoder encoder = RowPageEncoder.current();
+      assertNull(encoder.encode(page.getSlottedPage(), 0));
+      final int body = encoder.bodyBytes();
+      // The offsets of each dictionary end at a byte of their own, and so do the few words of the rows.
+      assertEquals(RowPageEncoder.TOO_LARGE,
+          encoder.encode(page.getSlottedPage(), 0, null, body - 1 - columns - 8, 0));
     }
   }
 
