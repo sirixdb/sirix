@@ -2794,6 +2794,9 @@ name or a path, not for one node key.
    booleans or texts; the number of values that satisfy a comparison, a conjunction, a disjunction or a
    negation of comparisons; sum, smallest, largest and average of values; groups and different values;
    the values from which an index is built; whether a slot has the same record in two revisions.
+   The last holds also where a revision has the page in the slotted form and the other in rows, for the
+   form of a page is chosen each time it is written: the records that did not change MUST NOT be read
+   one by one, but those whose text is compressed or in an overflow page.
    Rule 11 of FMT-272 stays for what is not named here.
 
 2. *Lanes.* The values that one record of a shape has in all rows of this shape on one body are a *lane*.

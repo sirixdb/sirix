@@ -13,6 +13,7 @@ import io.sirix.page.row.RowComparison;
 import io.sirix.page.row.RowPage;
 import io.sirix.settings.Constants;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
+import org.jspecify.annotations.Nullable;
 
 import java.lang.foreign.MemorySegment;
 
@@ -188,19 +189,27 @@ final class DiffReadPageCandidates {
     if (!namesSame && kind.isFusedAnyNamed()) {
       return false;
     }
-    final RowPage oldRows = before.rows();
-    final RowPage newRows = after.rows();
-    if (oldRows != null || newRows != null) {
+    final RowPage oldRows = rowsOf(before, slot);
+    final RowPage newRows = rowsOf(after, slot);
+    if (oldRows != null && newRows != null) {
       // Rows have their texts as they are, so these prove a string too.
-      return oldRows != null && newRows != null && rows.isSame(oldRows, newRows, slot);
+      return rows.isSame(oldRows, newRows, slot);
     }
-    if (kind == NodeKind.STRING_VALUE || kind == NodeKind.OBJECT_NAMED_STRING) {
+    final MemorySegment oldPage = oldRows == null
+        ? slotsOf(before, slot)
+        : null;
+    final MemorySegment newPage = newRows == null
+        ? slotsOf(after, slot)
+        : null;
+    if (oldRows != null) {
+      return newPage != null && rows.isSame(oldRows, newPage, slot);
+    }
+    if (newRows != null) {
+      return oldPage != null && rows.isSame(newRows, oldPage, slot);
+    }
+    if (oldPage == null || newPage == null || kind == NodeKind.STRING_VALUE || kind == NodeKind.OBJECT_NAMED_STRING) {
       return false;
     }
-    before.ensureChunkFor(slot);
-    after.ensureChunkFor(slot);
-    final MemorySegment oldPage = before.getSlottedPage();
-    final MemorySegment newPage = after.getSlottedPage();
     final int length = PageLayout.getDirDataLength(oldPage, slot);
     if (length <= 0 || length != PageLayout.getDirDataLength(newPage, slot)) {
       return false;
@@ -209,6 +218,26 @@ final class DiffReadPageCandidates {
     final long newOffset = PageLayout.HEAP_START + (long) PageLayout.getDirHeapOffset(newPage, slot);
     // Range mismatch avoids allocating MemorySegment slices for each slot.
     return MemorySegment.mismatch(oldPage, oldOffset, oldOffset + length, newPage, newOffset, newOffset + length) == -1;
+  }
+
+  /** The rows of a page if one of them has the slot. */
+  private static @Nullable RowPage rowsOf(final KeyValueLeafPage page, final int slot) {
+    final RowPage found = page.rows();
+    return found != null && found.covers(slot)
+        ? found
+        : null;
+  }
+
+  /** The slotted page that has a slot that no row has, which can be a fragment beside the rows. */
+  private static @Nullable MemorySegment slotsOf(final KeyValueLeafPage page, final int slot) {
+    final KeyValueLeafPage slotted = page.rows() == null
+        ? page
+        : page.slottedRest();
+    if (slotted == null || !slotted.isSlotSet(slot)) {
+      return null;
+    }
+    slotted.ensureChunkFor(slot);
+    return slotted.getSlottedPage();
   }
 
   private DiffReadCandidates changedRecords(final JsonNodeReadOnlyTrx oldReader, final JsonNodeReadOnlyTrx newReader,

@@ -68,6 +68,18 @@ final class RowComparisonConformanceTest {
         value);
   }
 
+  /** Both forms of the page, for a record can be in rows in one revision and slotted in the other. */
+  private void requireSameWithSlots(final KeyValueLeafPage slotted, final RowPage rows,
+      final Map<Integer, RowRecordFixture> ofSlots, final Map<Integer, RowRecordFixture> ofRows) {
+    for (final RowRecordFixture record : ofSlots.values()) {
+      final RowRecordFixture other = ofRows.get(record.slot());
+      final boolean expected = other != null && record.kind() != 5 && !RowPageFixture.isOverflow(record)
+          && Arrays.equals(record.image(0), other.image(0));
+      assertEquals(expected, comparison.isSame(rows, slotted.getSlottedPage(), record.slot()),
+          () -> "slotted " + record + " and in a row " + other);
+    }
+  }
+
   private static KeyValueLeafPage page(final List<RowRecordFixture> records, final ShapeAppender shapes) {
     final KeyValueLeafPage slotted = RowPageFixture.page(0, 1, records);
     final byte[] image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, slotted, shapes);
@@ -117,6 +129,12 @@ final class RowComparisonConformanceTest {
         same += expected
             ? 1
             : 0;
+      }
+      final KeyValueLeafPage slottedBefore = RowPageFixture.page(0, 1, before);
+      final KeyValueLeafPage slottedAfter = RowPageFixture.page(0, 1, after);
+      try (slottedBefore; slottedAfter) {
+        requireSameWithSlots(slottedBefore, newRows, left, right);
+        requireSameWithSlots(slottedAfter, oldRows, right, left);
       }
       Statistics.collect(same > 0, same < before.size());
     } finally {

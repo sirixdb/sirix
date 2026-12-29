@@ -3,17 +3,21 @@
  */
 package io.sirix.page.row;
 
+import org.jspecify.annotations.Nullable;
+
 import java.lang.foreign.MemorySegment;
 
 /**
- * Whether two row pages have the same record at a slot (FMT-274, rule 1): two revisions of one
- * page, most of whose records did not change. Keeps its place in both pages, so slots are best
+ * Whether two pages, one of rows and another of either form, have the same record at a slot (FMT-274,
+ * rule 1): two revisions of one page, most of whose records did not change. Keeps its place in both pages, so slots are best
  * asked for in their order. For one thread.
  */
 public final class RowComparison {
 
   private final RowRecord left = new RowRecord();
   private final RowRecord right = new RowRecord();
+  /** For records in the slotted form; made for the first, for most pages have the same form. */
+  private @Nullable RowRecords slotted;
 
   /**
    * Compare all that the pages say of a record: what the bytes of a slotted record say of it.
@@ -33,6 +37,57 @@ public final class RowComparison {
         && left.firstChildKey() == right.firstChildKey() && left.lastChildKey() == right.lastChildKey()
         && left.childCount() == right.childCount() && left.descendantCount() == right.descendantCount()
         && hasSameValue(before, after);
+  }
+
+  /**
+   * Compare a record of a row page with one of the same page in the slotted form. The writer chooses
+   * the form of each page anew, so a page can have changed its form where few records changed.
+   *
+   * @param page the slotted page, which has a record in the slot
+   * @return false also when the caller has to read the records, as for two row pages, and when the text
+   *         of the slotted record is compressed
+   */
+  public boolean isSame(final RowPage rows, final MemorySegment page, final int slot) {
+    final int kind = left.moveTo(rows, slot);
+    if (kind <= 0 || kind == RowRecord.REMOVED) {
+      return false;
+    }
+    RowRecords records = slotted;
+    if (records == null) {
+      records = slotted = new RowRecords();
+    }
+    if (!records.parse(page, rows.pageKey(), slot) || kind != records.kind[0]) {
+      return false;
+    }
+    return left.pathNodeKey() == records.path[0] && left.nameKey() == records.name[0]
+        && left.previousRevision() == records.previousRevision[0]
+        && left.lastModifiedRevision() == records.lastRevision[0]
+        && left.parentKey() == records.link[RowRecords.PARENT][0]
+        && left.leftSiblingKey() == records.link[RowRecords.LEFT][0]
+        && left.rightSiblingKey() == records.link[RowRecords.RIGHT][0]
+        && left.firstChildKey() == records.link[RowRecords.FIRST][0]
+        && left.lastChildKey() == records.link[RowRecords.LAST][0] && left.childCount() == records.children[0]
+        && left.descendantCount() == records.descendants[0] && hasSameValue(rows, records);
+  }
+
+  private boolean hasSameValue(final RowPage rows, final RowRecords records) {
+    final long reference = left.valueReference();
+    final int valueClass = RowPage.classOf(reference);
+    if (valueClass != records.valueClass[0] || ValueClass.isOverflow(valueClass)) {
+      return false; // one value has one class
+    }
+    if (valueClass == ValueClass.NONE) {
+      return true;
+    }
+    if (!ValueClass.isBytes(valueClass)) {
+      return rows.number(reference) == records.number[0];
+    }
+    final long text = rows.findText(reference);
+    final int from = (int) text;
+    final int length = (int) (text >>> 32);
+    final long to = records.textAt[0];
+    return length == records.textLength[0]
+        && MemorySegment.mismatch(rows.frame(), from, from + length, records.texts, to, to + length) < 0;
   }
 
   private boolean hasSameValue(final RowPage before, final RowPage after) {
