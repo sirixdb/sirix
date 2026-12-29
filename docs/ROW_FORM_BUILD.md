@@ -55,6 +55,8 @@ Not built: scans that read rows, the second layer (zstd), hashes, DeweyIDs and X
 - `RowRecord.moveTo(rows, slot)` is the lookup: a bit in the bitmap of row starts, a population count, the
   shape of the row and its entry. A record of the same row as the last one skips all of that.
 - `slottedRest()` has the records of a merged page that came from fragments in the slotted form.
+  A row gives a record of its own, but a record from there is a view of the page. Who releases the page first takes a
+  copy (`NodeStorageEngineReader.withoutPage`).
 - A removed marker is a record of its own and says that the record is gone. A slot without a row can still have a
   record: when a page names an overflow page for such a slot, the whole record is there (FMT-260).
 - `StorageEngineReader.shapes()` gives the shape table of the revision. It is read on the first call.
@@ -176,7 +178,10 @@ A load of 6,000 objects whose transaction may keep 32 pages in memory, for each 
 |---|---:|---:|---:|---:|
 | SH1 events | 142.1 → 74.7 (−47.4 %) | 191.2 → 166.0 | 223,876 → 204,080 | 2,300 → 1,005 |
 | Generated contracts | 135.0 → 115.4 (−14.5 %) | 180.5 → 197.5 | 215,029 → 208,890 | 5,384 → 4,981 |
-@60K@
+| JSONBench posts | 161.6 → 162.9 (+0.8 %) | 248.1 → 246.8 | 258,930 → 260,314 | 15,605 → 15,603 |
+
+The posts stay slotted; their +0.8 % and the 1,384 bytes are the pages near the limit and the accounts of the shapes, the same reasons as in
+the table below. What the data misses of the generated contracts come from was not isolated; see there how far such counts carry.
 
 An earlier state of this branch added the shapes when the page was spilled
 ([post-mortem](postmortems/spilled-page-shapes.md)). A flush into the data file (`KEEP_OPEN_ASYNC_FLUSH`, the parallel import) still does:
@@ -203,10 +208,24 @@ Counts and not times. *Base* is `2e59ba5c`, where every page is slotted.
 
 Callgrind counted the native code of the first compiler, which gives the same code in both builds. The optimising compiler moves the shares by a few points.
 
-Misses of the instruction cache are fewer for small commits and for one record on each page (7 to 34 %). They are above the base in three rows:
-every tenth object of the generated contracts (163.1 → 189.2 thousand for each page, +16.0 %), and the loads of SH1 (+1.2 %) and of JSONBench
-posts (+0.5 %). There the code of both forms runs in turn, for the first of the reasons below, and in SH1 for the last pages of each load,
-which are small.
+Instructions repeat to 0.1 %. Cache misses do not, because the place of the memory changes from run to run: three runs of one build gave
+147 to 174 thousand instruction misses for a page of *every tenth object* of the generated contracts, and those of the new code 164 to 190. So this row,
+which is above the base in the mean, shows no difference that is certain. Instruction misses are fewer for small commits and for one record
+on each page (7 to 34 %), and within 1.2 % for the loads.
+
+The column of the data misses is one run in a cache with 12 ways, and it does not repeat for the loads: three runs of the base gave 115 to 143 thousand for
+a page of the SH1 load, and three of the new code 136 to 179. Read there *not known* and take these counts, made with 64 ways, so that two addresses
+seldom compete for a place. Two runs each, on the final code; they agree within 2 %:
+
+| Work, for each page | L1 data misses, thousand | Misses of the last level, data |
+|---|---:|---:|
+| SH1, load | 421 → 445 (+5.6 %) | 4,476 → 4,512 (+0.8 %) |
+| Generated contracts, every tenth object | 77.3 → 62.3 (−19 %) | 6,498 → 3,787 (−42 %) |
+| SH1, the encoder alone | 5.6 → 4.9 (−12 %) | 181 → 128 |
+
+The +5.6 % of the SH1 load is above the base. It is not the encoder. About half of it is in functions that execute exactly the same number of instructions
+in both builds, so the same code finds its data in the cache less often. The likely reason is where the objects of the load lie on the heap; that is
+not proven, and the measurement on the quiet machine has to show whether it costs time.
 
 Five numbers of the table are above the base. All have one of three reasons:
 
@@ -614,7 +633,12 @@ In a third of the histories the writer also stores its pages in the data file wi
 same pages again. In another third it spills them. Without that the histories did not see that `copyRows` refused a page which had records already
 ([post-mortem](postmortems/2026-12-row-copy-over-flushed-page.md)); with it they stop at the first seed.
 
-The long run on the final code of the writer is under way. Its numbers belong here.
+<!-- @HIST@ -->
+
+These histories found an error that is older than the row form: after a flush the writer could lose the name of a path, and the next insert at the
+path of a removed field failed ([post-mortem](postmortems/path-name-lost-after-flush.md)). It is repaired here; main has the same repair since #1727.
+They also found that a record out of the slots beside the rows referred to a page that the writer had released
+([post-mortem](postmortems/row-page-record-bound-to-released-page.md)). That one needs row pages in a store, so no release has it.
 
 ## Mutation testing
 
@@ -642,6 +666,9 @@ and the lane will ask for a decision:
 - The page that a commit leaves in the cache is slotted. The next reader gets the row page only from the
   store. A writer that handed over the rows would save memory and pay for it at the next change of the page.
 - Take the exception for texts of about 1,000 bytes out of `ModelHistory` once the base has main's repair (#1682).
+- On this base a move reads the moved record after the point where the transaction may flush, and the page of the record may be gone by then
+  (`JsonNodeTrxImpl.moveSubtreeToFirstChild`, `moveSubtreeToRightSibling`). It is older than the row form and happens on `2e59ba5c`. Main has the repair (#1727), so it
+  is not made a second time here. When main is merged, take its `PathSummaryReader.putMapping` too: it does what `keepName` does here.
 - The regions of the slotted form serve today's scans. Until scans can read rows, a store in
   the row form loses them.
 - `RowPageEncoder.encodeAgain` throws when a decoded record cannot be read back from its own image. No page reaches

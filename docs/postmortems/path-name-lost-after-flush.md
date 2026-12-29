@@ -22,4 +22,5 @@
 - Regression test: `PathSummaryRenameRemoveTest.insertAMemberAgainThatWasFlushedAndRemoved` fails before and passes after.
   `PathSummaryEditScriptPropertyTest` now flushes, and checks half of its scripts only at the end; with
   `-Dsirix.pathSummaryProperty.maxSteps=20` it failed before within 100 scripts, on a rename.
+- Main has the same repair since #1727, which was made independently.
 - Lesson: see [LESSONS](../LESSONS.md); its text is in `docs/lessons.d/path-name-lost-after-flush.md`.

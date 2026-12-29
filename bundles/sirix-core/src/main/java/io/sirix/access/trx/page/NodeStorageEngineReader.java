@@ -1542,7 +1542,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   /** The record as an object, because a page of rows has no bytes of it; releases the guard. */
   private SlotOrCachedResult lookupRecordOfRows(final KeyValueLeafPage page, final long recordKey) {
     try {
-      return new SlotOrCachedResult(checkItemIfDeleted(getSlottedValue(page, recordKey)), null);
+      return new SlotOrCachedResult(checkItemIfDeleted(withoutPage(getSlottedValue(page, recordKey))), null);
     } finally {
       page.releaseGuard();
     }
@@ -3316,7 +3316,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     DataRecord record = null;
     final MemorySegment slottedPage = page.slottedPageIfPresent();
     if (slottedPage == null && page.holdsRows()) {
-      return checkItemIfDeleted(getSlottedValue(page, recordKey));
+      // A row gives a record of its own, but one from the slotted fragments beside the rows is bound to them.
+      return checkItemIfDeleted(withoutPage(getSlottedValue(page, recordKey)));
     }
     if (slottedPage != null && PageLayout.isSlotPopulated(slottedPage, offset)
         && !page.isFusedOverflowDescriptor(offset)) {
@@ -3341,10 +3342,14 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     if (record == null) {
       record = page.getRecord(offset);
     }
-    if (record instanceof FlyweightNode flyweightNode && flyweightNode.isBound()) {
-      record = flyweightNode.toSnapshot();
-    }
-    return checkItemIfDeleted(record);
+    return checkItemIfDeleted(withoutPage(record));
+  }
+
+  /** The record itself, or its copy if it refers to a page, whose memory can be another page's soon. */
+  private static @Nullable DataRecord withoutPage(final @Nullable DataRecord record) {
+    return record instanceof FlyweightNode node && node.isBound()
+        ? node.toSnapshot()
+        : record;
   }
 
   private DataRecord deserializeDetachedRecord(final byte[] data, final long recordKey, final int offset,
