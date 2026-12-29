@@ -41,4 +41,17 @@ final class JsonFidelityPropertyTest {
       SirixFiles.recursiveRemove(store);
     }
   }
+
+  /** The store finds the edits between two documents itself; the result is the second document. */
+  @Property(tries = 20, shrinking = ShrinkingMode.OFF)
+  @Verifies("TXN-921")
+  void anImportedDocumentIsTheOneGiven(@ForAll final long seed) throws Exception {
+    final Path store = Files.createTempDirectory("fidelity");
+    try (final JsonImportHistory history = new JsonImportHistory(store, seed)) {
+      assertDoesNotThrow(() -> history.run(4), () -> "seed " + seed + ": " + String.join("\n", history.log));
+    } finally {
+      Databases.clearGlobalCaches();
+      SirixFiles.recursiveRemove(store);
+    }
+  }
 }

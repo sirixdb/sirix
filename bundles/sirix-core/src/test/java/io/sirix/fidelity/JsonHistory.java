@@ -685,7 +685,8 @@ final class JsonHistory implements AutoCloseable {
       same(classes.size(), (int) classes.values().stream().distinct().count(), "path classes of revision " + revision);
       references.forEach((pathKey, count) -> {
         summary.moveTo(pathKey);
-        same(count, summary.getReferences(), "references of path " + pathKey + " of revision " + revision);
+        final long read = summary.getReferences();
+        same(count.longValue(), read, "references of path " + pathKey + " of revision " + revision);
       });
     }
   }

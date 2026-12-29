@@ -4,7 +4,6 @@
  */
 package io.sirix.service.json.shredder;
 
-import com.google.gson.Strictness;
 import com.google.gson.stream.JsonReader;
 import io.sirix.exception.SirixIOException;
 import io.sirix.utils.Utf8;
@@ -479,9 +478,7 @@ public final class JsonPartitioner {
       final InputStream in = new JsonPartitionInputStream(channel, partition);
       // Decoding through a Reader keeps the reader streaming — the partition is never
       // materialised — while staying correct for multi-byte code points.
-      final JsonReader jsonReader = new JsonReader(Utf8.reader(in));
-      jsonReader.setStrictness(Strictness.LENIENT);
-      return jsonReader;
+      return new JsonReader(Utf8.reader(in));
     } catch (final IOException e) {
       closeQuietly(channel, e);
       throw new SirixIOException(e);

@@ -46,8 +46,8 @@ public final class Utf8 {
    * A replaced half leaves a {@code ?} that the text does not have, so output without {@code ?} is
    * exact.
    *
-   * @throws UnstorableTextException if {@code text} holds half a surrogate pair; the message names its
-   *         index
+   * @throws UnstorableTextException if {@code text} holds half a surrogate pair; the message names
+   *         its index
    */
   public static byte[] encode(final String text) {
     final byte[] encoded = text.getBytes(StandardCharsets.UTF_8);
@@ -61,8 +61,8 @@ public final class Utf8 {
    * Refuses what {@link #encode(String)} refuses, for a text that is encoded only after the first
    * change.
    *
-   * @throws UnstorableTextException if {@code text} holds half a surrogate pair; the message names its
-   *         index
+   * @throws UnstorableTextException if {@code text} holds half a surrogate pair; the message names
+   *         its index
    */
   public static void check(final String text) {
     if (!isExact(text)) {
@@ -88,7 +88,8 @@ public final class Utf8 {
    * Writes the UTF-8 form of {@code length} chars, which takes up to {@link #maxLength(int)} bytes.
    *
    * @return the end of the written bytes
-   * @throws UnstorableTextException if the chars hold half a surrogate pair; the message names its index
+   * @throws UnstorableTextException if the chars hold half a surrogate pair; the message names its
+   *         index
    */
   public static int encode(final char[] chars, final int from, final int length, final byte[] target, final int at) {
     final int end = from + length;
@@ -158,7 +159,8 @@ public final class Utf8 {
   /**
    * The text of {@code encoded}, which has to be UTF-8.
    *
-   * @throws CharacterCodingException if it is not; {@code new String} would put U+FFFD in the place of such bytes
+   * @throws CharacterCodingException if it is not; {@code new String} would put U+FFFD in the place
+   *         of such bytes
    */
   public static String decode(final byte[] encoded) throws CharacterCodingException {
     return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(encoded)).toString();

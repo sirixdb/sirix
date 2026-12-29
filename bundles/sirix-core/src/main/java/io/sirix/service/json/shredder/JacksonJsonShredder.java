@@ -18,6 +18,7 @@ package io.sirix.service.json.shredder;
 import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonToken;
+import com.fasterxml.jackson.core.StreamReadConstraints;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
@@ -151,7 +152,10 @@ public final class JacksonJsonShredder implements Callable<Long> {
    * be reused.
    */
   private static JsonFactory createJsonFactory() {
-    JsonFactory factory = new JsonFactory();
+    // A store takes a member name of any length, so a load must not refuse a long one (TXN-921).
+    final StreamReadConstraints constraints =
+        StreamReadConstraints.builder().maxNameLength(Integer.MAX_VALUE).build();
+    final JsonFactory factory = JsonFactory.builder().streamReadConstraints(constraints).build();
     // Enable lenient parsing features (equivalent to Gson's setLenient(true))
     factory.configure(JsonParser.Feature.ALLOW_COMMENTS, true);
     factory.configure(JsonParser.Feature.ALLOW_UNQUOTED_FIELD_NAMES, true);

@@ -86,7 +86,7 @@ public final class XmlRevertTest {
     wtx.moveToFirstChild();
     final long maxNodeKey = wtx.getMaxNodeKey();
     assertEquals(rev3MaxNodeKey, maxNodeKey);
-    wtx.insertElementAsFirstChild(new QNm(""));
+    wtx.insertElementAsFirstChild(new QNm("e"));
     Assert.assertEquals(maxNodeKey + 1, wtx.getNodeKey());
     Assert.assertEquals(maxNodeKey + 1, wtx.getMaxNodeKey());
     wtx.commit();

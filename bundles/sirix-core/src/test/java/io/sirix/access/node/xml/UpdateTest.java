@@ -339,14 +339,14 @@ class UpdateTest {
   @Test
   void testNodeTransactionIsolation() {
     final XmlNodeTrx wtx = holder.getResourceSession().beginNodeTrx();
-    wtx.insertElementAsFirstChild(new QNm(""));
+    wtx.insertElementAsFirstChild(new QNm("e"));
     testNodeTransactionIsolation(wtx);
     wtx.commit();
     testNodeTransactionIsolation(wtx);
     final XmlNodeReadOnlyTrx rtx = holder.getResourceSession().beginNodeReadOnlyTrx();
     testNodeTransactionIsolation(rtx);
     wtx.moveToFirstChild();
-    wtx.insertElementAsFirstChild(new QNm(""));
+    wtx.insertElementAsFirstChild(new QNm("e"));
     testNodeTransactionIsolation(rtx);
     wtx.commit();
     testNodeTransactionIsolation(rtx);
@@ -539,18 +539,18 @@ class UpdateTest {
 
     wtx = holder.getResourceSession().beginNodeTrx();
     assertTrue(wtx.moveToDocumentRoot());
-    assertEquals(1L, wtx.insertElementAsFirstChild(new QNm("")).getNodeKey());
-    assertEquals(2L, wtx.insertElementAsFirstChild(new QNm("")).getNodeKey());
-    assertEquals(3L, wtx.insertElementAsFirstChild(new QNm("")).getNodeKey());
+    assertEquals(1L, wtx.insertElementAsFirstChild(new QNm("e")).getNodeKey());
+    assertEquals(2L, wtx.insertElementAsFirstChild(new QNm("e")).getNodeKey());
+    assertEquals(3L, wtx.insertElementAsFirstChild(new QNm("e")).getNodeKey());
     assertTrue(wtx.moveToParent());
-    assertEquals(4L, wtx.insertElementAsRightSibling(new QNm("")).getNodeKey());
+    assertEquals(4L, wtx.insertElementAsRightSibling(new QNm("e")).getNodeKey());
     wtx.commit();
     wtx.close();
 
     final XmlNodeTrx wtx2 = holder.getResourceSession().beginNodeTrx();
     assertTrue(wtx2.moveToDocumentRoot());
     assertTrue(wtx2.moveToFirstChild());
-    assertEquals(5L, wtx2.insertElementAsFirstChild(new QNm("")).getNodeKey());
+    assertEquals(5L, wtx2.insertElementAsFirstChild(new QNm("e")).getNodeKey());
     wtx2.commit();
     wtx2.close();
   }
@@ -560,10 +560,10 @@ class UpdateTest {
     final XmlNodeTrx wtx = holder.getResourceSession().beginNodeTrx();
 
     // Document root.
-    wtx.insertElementAsFirstChild(new QNm(""));
-    wtx.insertElementAsFirstChild(new QNm(""));
+    wtx.insertElementAsFirstChild(new QNm("e"));
+    wtx.insertElementAsFirstChild(new QNm("e"));
     for (int i = 0; i < Constants.NDP_NODE_COUNT << 1 + 1; i++) {
-      wtx.insertElementAsRightSibling(new QNm(""));
+      wtx.insertElementAsRightSibling(new QNm("e"));
     }
 
     testPageBoundary(wtx);
