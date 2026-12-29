@@ -508,20 +508,20 @@ final class TakenDatabaseNameTest {
     try (MockedStatic<DurableFiles> durable = resourceFailures(resource, failCleanup, failed, cleanupFailed);
         MockedStatic<Files> files = mockStatic(Files.class, invocation -> {
           if (structure && invocation.getMethod().getName().equals("createFile")
-              && ((Path) invocation.getArgument(0)).startsWith(resource)
-              && failed.compareAndSet(false, true)) {
+              && ((Path) invocation.getArgument(0)).startsWith(resource) && failed.compareAndSet(false, true)) {
             throw new IOException("resource structure refused");
           }
           return invocation.callRealMethod();
         })) {
-      failure = assertThrows(RuntimeException.class, () -> MutationAuthorization.where(authorizer).run(
-          () -> model.create(directory, "new")));
+      failure = assertThrows(RuntimeException.class,
+          () -> MutationAuthorization.where(authorizer).run(() -> model.create(directory, "new")));
     }
     assertTrue(failed.get());
     assertEquals(failCleanup, cleanupFailed.get());
     assertFalse(failure.toString().contains("another user"), failure::toString);
     if (structure) {
-      assertTrue(failure.getMessage().contains("the resource " + RESOURCE + " could not be created"), failure::toString);
+      assertTrue(failure.getMessage().contains("the resource " + RESOURCE + " could not be created"),
+          failure::toString);
     } else {
       Throwable reason = failure;
       while (reason.getCause() != null) {

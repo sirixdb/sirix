@@ -111,11 +111,11 @@ final class XmlValidTimeBoundReaderAllocationBudgetTest {
 
   /**
    * Reading {@code resource} must allocate less than one extra byte per record over
-   * {@code reference}, compared over whole runs. Equal rounded averages already allow a difference
-   * of up to RECORDS - 1 bytes, so the largest accepted difference does not grow; only the accident
-   * of where the rounding boundary lies is gone. The runs alternate, so
-   * that what the JVM compiles meanwhile changes both. The least of a few runs counts: the first ones
-   * also pay for class loading and page reads.
+   * {@code reference}, compared over whole runs. Equal rounded averages already allow a difference of
+   * up to RECORDS - 1 bytes, so the largest accepted difference does not grow; only the accident of
+   * where the rounding boundary lies is gone. The runs alternate, so that what the JVM compiles
+   * meanwhile changes both. The least of a few runs counts: the first ones also pay for class loading
+   * and page reads.
    */
   private static void assertNothingAddedPerRecord(final SirixCompileChain chain, final SirixQueryContext context,
       final String bound, final String reference, final String resource, final long answers) {
@@ -126,9 +126,10 @@ final class XmlValidTimeBoundReaderAllocationBudgetTest {
       actual = Math.min(actual, allocatedBytes(chain, context, resource, bound, answers));
     }
     final long difference = actual - expected;
-    assertTrue(difference < RECORDS, "sdb:" + bound + " of " + RECORDS + " records in '" + resource + "': "
-        + actual + " bytes, in '" + reference + "': " + expected + " bytes, difference: " + difference
-        + " bytes, limit (exclusive): " + RECORDS + " bytes");
+    assertTrue(difference < RECORDS,
+        "sdb:" + bound + " of " + RECORDS + " records in '" + resource + "': " + actual + " bytes, in '" + reference
+            + "': " + expected + " bytes, difference: " + difference + " bytes, limit (exclusive): " + RECORDS
+            + " bytes");
   }
 
   private static long allocatedBytes(final SirixCompileChain chain, final SirixQueryContext context,
