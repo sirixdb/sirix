@@ -32,8 +32,9 @@ public final class JsonNewVersion {
    * Commits {@code document} as the next revision and returns the difference to the revision before.
    *
    * <p>
-   * Old and new nodes are matched by similarity. A document without changes is committed too; its
-   * difference is empty.
+   * A field that keeps its name and its JSON type keeps its node, so its history goes on. Array
+   * elements are matched by similarity. A document without changes is committed too; its difference
+   * is empty.
    *
    * @param session a session on the resource; it stays open, and it must have no open write
    *        transaction

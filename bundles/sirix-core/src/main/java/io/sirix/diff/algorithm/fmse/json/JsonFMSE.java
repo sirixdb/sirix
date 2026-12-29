@@ -24,10 +24,12 @@ import java.util.Objects;
 import it.unimi.dsi.fastutil.longs.Long2BooleanOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 import org.slf4j.LoggerFactory;
 
 import java.util.List;
 import java.util.Map;
+import java.util.function.LongUnaryOperator;
 
 import static java.util.Objects.requireNonNull;
 
@@ -160,12 +162,8 @@ public final class JsonFMSE implements JsonImportDiff, AutoCloseable {
     postOrderVisit(wtx, labelOldRevVisitor);
     postOrderVisit(rtx, labelNewRevVisitor);
 
-    // Do the matching job on the leaf nodes.
     final var matching = new JsonMatching(wtx, rtx);
     matching.reset();
-    final NodeComparator<Long> leafComparator = new JsonLeafNodeComparator(this.wtx, this.rtx, comparisonUtils);
-    FMSEAlgorithm.match(labelOldRevVisitor.getLeafLabels(), labelNewRevVisitor.getLeafLabels(), matching::add,
-        leafComparator);
 
     // Remove roots from labels and add them to matching.
     final Map<NodeKind, List<Long>> oldLabels = labelOldRevVisitor.getLabels();
@@ -186,14 +184,21 @@ public final class JsonFMSE implements JsonImportDiff, AutoCloseable {
     if (wtx.getKind() == NodeKind.JSON_DOCUMENT && rtx.getKind() == NodeKind.JSON_DOCUMENT && wtx.moveToFirstChild()
         && rtx.moveToFirstChild() && wtx.getKind() == rtx.getKind()
         && (wtx.getKind() == NodeKind.OBJECT || wtx.getKind() == NodeKind.ARRAY)) {
-      final long oldRoot = wtx.getNodeKey();
-      final long newRoot = rtx.getNodeKey();
-      matching.add(oldRoot, newRoot);
-      oldLabels.get(wtx.getKind()).remove(Long.valueOf(oldRoot));
-      newLabels.get(rtx.getKind()).remove(Long.valueOf(newRoot));
+      matching.add(wtx.getNodeKey(), rtx.getNodeKey());
+      if (wtx.getKind() == NodeKind.OBJECT) {
+        // Before the match by similarity: a name says more about identity than an equal value elsewhere.
+        matchFieldsByName(wtx.getNodeKey(), rtx.getNodeKey(), wtx, rtx, matching);
+      }
+      removeMatched(labelOldRevVisitor, matching::partner);
+      removeMatched(labelNewRevVisitor, matching::reversePartner);
     }
     wtx.moveTo(oldStartKey);
     rtx.moveTo(newStartKey);
+
+    // Do the matching job on the leaf nodes.
+    final NodeComparator<Long> leafComparator = new JsonLeafNodeComparator(this.wtx, this.rtx, comparisonUtils);
+    FMSEAlgorithm.match(labelOldRevVisitor.getLeafLabels(), labelNewRevVisitor.getLeafLabels(), matching::add,
+        leafComparator);
 
     final NodeComparator<Long> innerComparator = new JsonInnerNodeComparator(matching, this.wtx, this.rtx,
         comparisonUtils, descendantsOldRev, descendantsNewRev);
@@ -201,6 +206,54 @@ public final class JsonFMSE implements JsonImportDiff, AutoCloseable {
     FMSEAlgorithm.match(oldLabels, newLabels, matching::add, innerComparator);
 
     return matching;
+  }
+
+  /**
+   * Matches the members of two matched objects that have the same name and the same kind, and goes on
+   * below members that are objects themselves (JAPI-308). A name that occurs more than once stands
+   * for its first occurrence. Visits each member of a matched object once.
+   */
+  private static void matchFieldsByName(final long oldRoot, final long newRoot, final JsonNodeReadOnlyTrx oldRtx,
+      final JsonNodeReadOnlyTrx newRtx, final JsonMatching matching) {
+    // Pairs of matched objects whose members are still to be compared.
+    final LongArrayList pending = new LongArrayList();
+    pending.add(oldRoot);
+    pending.add(newRoot);
+    while (!pending.isEmpty()) {
+      newRtx.moveTo(pending.popLong());
+      oldRtx.moveTo(pending.popLong());
+      if (!oldRtx.moveToFirstChild() || !newRtx.moveToFirstChild()) {
+        continue;
+      }
+      // One map per object: clearing a shared one would cost the size of the largest object each time.
+      final Object2LongOpenHashMap<String> oldFields = new Object2LongOpenHashMap<>();
+      do {
+        oldFields.putIfAbsent(oldRtx.getName().getLocalName(), oldRtx.getNodeKey());
+      } while (oldRtx.moveToRightSibling());
+      do {
+        // Removed whether it matches or not, so that a second occurrence finds nothing. Nothing is 0, the
+        // key of the document root, which is no field.
+        final long oldKey = oldFields.removeLong(newRtx.getName().getLocalName());
+        if (oldKey != 0 && oldRtx.moveTo(oldKey) && oldRtx.getKind() == newRtx.getKind()) {
+          final long newKey = newRtx.getNodeKey();
+          matching.add(oldKey, newKey);
+          if (newRtx.getKind() == NodeKind.OBJECT_NAMED_OBJECT) {
+            pending.add(oldKey);
+            pending.add(newKey);
+          }
+        }
+      } while (newRtx.moveToRightSibling());
+    }
+  }
+
+  /** Takes the nodes that have a partner out of the lists the match by similarity works on. */
+  private static void removeMatched(final JsonLabelFMSEVisitor labels, final LongUnaryOperator partner) {
+    for (final List<Long> keys : labels.getLabels().values()) {
+      keys.removeIf(key -> partner.applyAsLong(key) != JsonMatching.NO_PARTNER);
+    }
+    for (final List<Long> keys : labels.getLeafLabels().values()) {
+      keys.removeIf(key -> partner.applyAsLong(key) != JsonMatching.NO_PARTNER);
+    }
   }
 
   // ==================== First FMES Step (update/insert/align/move) ====================

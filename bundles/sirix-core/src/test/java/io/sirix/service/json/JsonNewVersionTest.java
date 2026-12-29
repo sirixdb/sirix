@@ -66,6 +66,19 @@ final class JsonNewVersionTest {
   }
 
   @Test
+  @Verifies("JAPI-308")
+  void theAnswerNamesTheRevisionsAndEachChangedField() {
+    assertEquals("""
+        {"database":"shop","resource":"orders","old-revision":1,"new-revision":2,"diffs":[\
+        {"update":{"nodeKey":3,"path":"/price","type":"number","value":95}},\
+        {"update":{"nodeKey":4,"path":"/status","type":"string","value":"shipped"}}]}""",
+        JsonNewVersion.store(session, "{\"id\":1,\"price\":95,\"status\":\"shipped\"}"));
+    assertEquals(2, session.getMostRecentRevisionNumber());
+    assertEquals(ORDER, text(1));
+    assertEquals("{\"id\":1,\"price\":95,\"status\":\"shipped\"}", text(2));
+  }
+
+  @Test
   void theAnswerIsTheFlatDiffOfTheTwoRevisions() {
     final String answer = JsonNewVersion.store(session, "{\"id\":1,\"items\":[\"pen\",{\"n\":2}]}");
     assertEquals(new BasicJsonDiff("shop").generateDiff(session, 1, 2), answer);
@@ -141,6 +154,59 @@ final class JsonNewVersionTest {
     }
   }
 
+  @Test
+  @Verifies("JAPI-308")
+  void aNestedFieldKeepsItsNodeWhenEverythingAroundItChanges() {
+    JsonNewVersion.store(session, "{\"to\":{\"city\":\"Bern\",\"zip\":3000}}");
+    final long city = key(2, "to", "city");
+    JsonNewVersion.store(session, "{\"x\":true,\"to\":{\"y\":null,\"zip\":8000,\"city\":\"Zurich\"}}");
+    assertEquals(city, key(3, "to", "city"));
+    assertEquals("{\"x\":true,\"to\":{\"y\":null,\"zip\":8000,\"city\":\"Zurich\"}}", text(3));
+  }
+
+  @Test
+  @Verifies("JAPI-308")
+  void theFirstOfTwoFieldsWithTheSameNameIsKept() {
+    JsonNewVersion.store(session, "{\"n\":1,\"n\":2}");
+    final long first = key(2, "n");
+    JsonNewVersion.store(session, "{\"n\":7,\"n\":8,\"n\":9}");
+    assertEquals(first, key(3, "n"));
+    assertEquals("{\"n\":7,\"n\":8,\"n\":9}", text(3));
+  }
+
+  /** An equal value under another parent is a stronger similarity, but not the same field. */
+  @ParameterizedTest
+  @ValueSource(strings = {"5", "\"text\"", "{\"x\":1,\"y\":2}", "[1,2]"})
+  @Verifies("JAPI-308")
+  void anEqualFieldElsewhereDoesNotTakeTheIdentity(final String value) {
+    final String alone = "{\"a\":" + value + "}";
+    JsonNewVersion.store(session, alone);
+    final long field = key(2, "a");
+    final String copyBefore = "{\"b\":{\"a\":" + value + "},\"a\":" + value + "}";
+    JsonNewVersion.store(session, copyBefore);
+    assertEquals(field, key(3, "a"));
+    assertEquals(copyBefore, text(3));
+    JsonNewVersion.store(session, alone);
+    assertEquals(field, key(4, "a"));
+    assertEquals(alone, text(4));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"5", "\"text\"", "{\"x\":1,\"y\":2}", "[1,2]"})
+  @Verifies("JAPI-308")
+  void anEqualFieldWithASimilarNameDoesNotTakeTheIdentity(final String value) {
+    final String alone = "{\"price1\":" + value + "}";
+    final String withNeighbour = "{\"price2\":" + value + ",\"price1\":" + value + "}";
+    JsonNewVersion.store(session, alone);
+    final long field = key(2, "price1");
+    JsonNewVersion.store(session, withNeighbour);
+    assertEquals(field, key(3, "price1"));
+    assertEquals(withNeighbour, text(3));
+    JsonNewVersion.store(session, alone);
+    assertEquals(field, key(4, "price1"));
+    assertEquals(alone, text(4));
+  }
+
   @ParameterizedTest
   @ValueSource(
       strings = {"10,20", "\"first\",\"second\"", "{\"id\":1,\"n\":\"a\"},{\"id\":2,\"n\":\"b\"}", "[1,2],[3,4]"})
@@ -161,6 +227,15 @@ final class JsonNewVersionTest {
       assertEquals(second, reader.getNodeKey());
     }
     assertEquals("{\"list\":[" + secondText + "]}", text(3));
+  }
+
+  @Test
+  @Verifies("JAPI-308")
+  void aFieldOfAnotherJsonTypeIsReplaced() {
+    final long price = key(1, "price");
+    final String answer = JsonNewVersion.store(session, "{\"id\":1,\"price\":\"100\",\"status\":\"paid\"}");
+    assertTrue(key(2, "price") != price);
+    assertTrue(answer.contains("\"replace\":{\"oldNodeKey\":" + price), answer);
   }
 
   @Test
