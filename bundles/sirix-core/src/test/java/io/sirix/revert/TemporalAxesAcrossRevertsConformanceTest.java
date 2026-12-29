@@ -1,6 +1,7 @@
 package io.sirix.revert;
 
 import io.sirix.access.Databases;
+import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.json.objectvalue.StringValue;
 import io.sirix.api.Database;
 import io.sirix.api.NodeCursor;
@@ -39,7 +40,14 @@ import java.util.List;
 import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 
 /**
  * VER-208: a temporal axis yields every revision of its range that holds the node; a gap that a
@@ -103,8 +111,9 @@ final class TemporalAxesAcrossRevertsConformanceTest {
       // Revision 4 published no revert, so n was created there and no older revision can hold it.
       assertEquals(1,
           opened(session, 4, RevertScript.JSON_N, at -> new PastAxis<>(session, at, IncludeSelf.NO), List.of()));
-      // m is in 5, 6 and 9. Below 5, a revert revision, the axis must look at 4, 3, 2 and 1.
-      assertEquals(8,
+      // m is in 5, 6 and 9. Below 5, a revert revision, the axis must look at 4, where the key of m is
+      // not allocated yet: no older revision can hold it either.
+      assertEquals(5,
           opened(session, 9, RevertScript.JSON_M, at -> new PastAxis<>(session, at, IncludeSelf.NO), List.of(6, 5)));
     }
   }
@@ -113,8 +122,120 @@ final class TemporalAxesAcrossRevertsConformanceTest {
   void withoutARevertAnAxisEndsAtTheFirstRevisionWithoutTheNode() {
     final Path path = temporary.resolve("no-revert");
     try (final Database<JsonResourceSession> database = RevertScript.createJson(path, VersioningType.FULL);
+        final JsonResourceSession session = database.beginResourceSession(RevertScript.RESOURCE)) {
+      final long z = writeWithoutARevert(session);
+      assertEquals(2, opened(session, 2, z, at -> new FutureAxis<>(session, at, IncludeSelf.NO), List.of(3)),
+          "revisions 3 and 4, and none of 5 to 8");
+      assertEquals(1, opened(session, 2, z, at -> new PastAxis<>(session, at, IncludeSelf.NO), List.of()),
+          "revision 1 only");
+      assertEquals(3, opened(session, 3, z, at -> new AllTimeAxis<>(session, at), List.of(2, 3)),
+          "the stored history names revision 2 as the first; revisions 2, 3 and 4 are opened");
+    }
+  }
+
+  @Test
+  void withoutAStoredHistoryAnAllTimeAxisStartsAtTheFirstCommit() {
+    try (final Database<JsonResourceSession> database =
+        RevertScript.createJson(temporary.resolve("no-history"), VersioningType.FULL)) {
+      assertTrue(database.createResource(ResourceConfiguration.newBuilder("plain").storeNodeHistory(false).build()));
+      try (final JsonResourceSession session = database.beginResourceSession("plain")) {
+        final long z = writeWithoutARevert(session);
+        assertEquals(4, opened(session, 3, z, at -> new AllTimeAxis<>(session, at), List.of(2, 3)),
+            "revisions 1 to 4, and not the empty revision 0");
+      }
+    }
+  }
+
+  /**
+   * No older revision can hold a node that was not allocated yet: the prefetching axis stops, too.
+   */
+  @Test
+  void aPrefetchingPastAxisStopsWhereTheNodeWasCreated() {
+    try (
+        final Database<JsonResourceSession> database =
+            RevertScript.createJson(temporary.resolve("late"), VersioningType.FULL);
         final JsonResourceSession session = database.beginResourceSession(RevertScript.RESOURCE);
         final JsonNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"a\":\"one\"}"), JsonNodeTrx.Commit.NO);
+      writer.commit(); // 1
+      for (int revision = 2; revision <= 19; revision++) {
+        assertTrue(writer.moveTo(2));
+        writer.setStringValue("value " + revision);
+        writer.commit(); // 2 to 19
+      }
+      assertTrue(writer.moveTo(1));
+      writer.insertObjectRecordAsFirstChild("late", new StringValue("1"));
+      final long late = writer.getNodeKey();
+      writer.commit(); // 20
+      final int opened =
+          opened(session, 20, late, at -> new PrefetchedPastAxis<>(session, at, IncludeSelf.NO), List.of());
+      // Revision 19 ends the walk; when it is read, at most four more have been asked for.
+      assertTrue(opened <= 5, "opened " + opened + " of the 19 older revisions");
+    }
+  }
+
+  /** The axes over a range of revisions. */
+  private enum Ranged {
+    ALL_TIMES, FUTURE, PAST, PREFETCHED_ALL_TIMES, PREFETCHED_FUTURE, PREFETCHED_PAST;
+
+    AbstractTemporalAxis<JsonNodeReadOnlyTrx, JsonNodeTrx> from(final JsonResourceSession session,
+        final JsonNodeReadOnlyTrx at) {
+      return switch (this) {
+        case ALL_TIMES -> new AllTimeAxis<>(session, at);
+        case FUTURE -> new FutureAxis<>(session, at, IncludeSelf.NO);
+        case PAST -> new PastAxis<>(session, at, IncludeSelf.NO);
+        case PREFETCHED_ALL_TIMES -> new PrefetchedAllTimeAxis<>(session, at);
+        case PREFETCHED_FUTURE -> new PrefetchedFutureAxis<>(session, at, IncludeSelf.NO);
+        case PREFETCHED_PAST -> new PrefetchedPastAxis<>(session, at, IncludeSelf.NO);
+      };
+    }
+  }
+
+  /** The axis finds a revision without the node and fails while it looks where to go on. */
+  @ParameterizedTest
+  @EnumSource(Ranged.class)
+  @Verifies("VER-208")
+  @Verifies("QRY-804")
+  void aFailureAtAGapLeavesNoReader(final Ranged ranged) {
+    try (
+        final Database<JsonResourceSession> database =
+            RevertScript.createJson(temporary.resolve("failure"), VersioningType.FULL);
+        final JsonResourceSession session = database.beginResourceSession(RevertScript.RESOURCE)) {
+      final long z = writeWithoutARevert(session);
+      try (final JsonNodeTrx writer = session.beginNodeTrx()) {
+        writer.revertTo(2);
+        writer.commit(); // 9 brings the node back
+      }
+      final IllegalStateException unreadable = new IllegalStateException("unreadable revision");
+      final JsonResourceSession failing = mock(JsonResourceSession.class, delegatesTo(session));
+      doAnswer(begin -> {
+        final JsonNodeReadOnlyTrx reader =
+            mock(JsonNodeReadOnlyTrx.class, delegatesTo(session.beginNodeReadOnlyTrx(begin.<Integer>getArgument(0))));
+        doThrow(unreadable).when(reader).getStorageEngineReader();
+        doThrow(unreadable).when(reader).getMaxNodeKey();
+        return reader;
+      }).when(failing).beginNodeReadOnlyTrx(anyInt());
+      // The gap, revisions 4 to 8, lies ahead of every axis.
+      final int from = ranged == Ranged.PAST || ranged == Ranged.PREFETCHED_PAST
+          ? 9
+          : 3;
+      try (final JsonNodeReadOnlyTrx at = session.beginNodeReadOnlyTrx(from)) {
+        assertTrue(at.moveTo(z));
+        final int transactions = session.activeTrxCount();
+        final AbstractTemporalAxis<JsonNodeReadOnlyTrx, JsonNodeTrx> axis = ranged.from(failing, at);
+        assertSame(unreadable, assertThrows(IllegalStateException.class, () -> {
+          while (axis.hasNext()) {
+            axis.next().close();
+          }
+        }));
+        assertEquals(transactions, session.activeTrxCount(), "the axis closed every reader it did not yield");
+      }
+    }
+  }
+
+  /** Eight revisions; the node whose key is returned is in revisions 2 and 3 only. */
+  private static long writeWithoutARevert(final JsonResourceSession session) {
+    try (final JsonNodeTrx writer = session.beginNodeTrx()) {
       writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"a\":\"one\"}"), JsonNodeTrx.Commit.NO);
       writer.commit(); // 1
       assertTrue(writer.moveTo(1));
@@ -132,12 +253,7 @@ final class TemporalAxesAcrossRevertsConformanceTest {
         writer.setStringValue("value " + revision);
         writer.commit(); // 5 to 8
       }
-      assertEquals(2, opened(session, 2, z, at -> new FutureAxis<>(session, at, IncludeSelf.NO), List.of(3)),
-          "revisions 3 and 4, and none of 5 to 8");
-      assertEquals(1, opened(session, 2, z, at -> new PastAxis<>(session, at, IncludeSelf.NO), List.of()),
-          "revision 1 only");
-      assertEquals(3, opened(session, 3, z, at -> new AllTimeAxis<>(session, at), List.of(2, 3)),
-          "the stored history names revision 2 as the first; revisions 2, 3 and 4 are opened");
+      return z;
     }
   }
 

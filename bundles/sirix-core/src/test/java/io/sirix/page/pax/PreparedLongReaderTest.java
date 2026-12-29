@@ -115,6 +115,19 @@ final class PreparedLongReaderTest {
   }
 
   @Test
+  void aNodeWithoutAHistoryLeavesThePreparedHistoriesOfItsPageInUse() {
+    final var f = new Fixture();
+    f.supply(RegionTable.maskOf(RegionTable.KIND_NUMBER) | RegionTable.maskOf(RegionTable.KIND_OBJECT_KEY_NAMEKEY));
+    // 1025 has no entry; 1026 follows it on the same page.
+    final var reader = PreparedLongReader.forPersistentMembers(f.pin, 0, 2, 64, 1025, 1026);
+    assertTrue(reader.tryRead(1026, 5));
+    assertEquals(12, reader.value());
+    assertEquals(44, reader.historyBytes());
+    verify(f.pin).loadRevRoot(3);
+    verify(f.pin, never()).loadRevRoot(5);
+  }
+
+  @Test
   void unavailableChangeFragmentFallsBackToTheRequestedRevision() {
     final var f = new Fixture();
     // Only the exact read has a decodable number column. The history projection is unavailable.

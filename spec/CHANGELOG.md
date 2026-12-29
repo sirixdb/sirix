@@ -6,6 +6,12 @@
   tables and the whole text values of projections stand below a value page of their own, revision root slot 15,
   page kind 24 and index type 15, at the same numbers in JSON and XML. The name page holds names and NAME
   indexes, and the first NAME index of a user is number 1 in JSON and 4 in XML.
+- Amend [FMT-236](FMT-disk-format.md#fmt-236--hot-leaves-are-read-as-stored). A leaf that is read in the memory it
+  was decompressed into reads a word of its sections with one load. Only a leaf that was copied did; the others
+  checked the place of every byte of every word.
+- Amend [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate). What the process keeps in memory under
+  a revision number does not answer for the revision that a later commit publishes under a number a truncate freed.
+  The names of a revision did.
 - Add [FMT-227](FMT-disk-format.md#fmt-227--where-a-later-release-puts-a-new-structure). The dictionaries of the name
   page are closed. A structure that a later release adds has a reference slot of its own in the revision root,
   an index type or page kind of its own and an `incompat` bit. An unknown slot is refused and never dropped.
@@ -219,11 +225,16 @@
   The history of a node lists every revision in which the node changed, also the revisions between
   a revert's target and the revert, and the revert itself; a reader completes the stored
   record-to-revisions entry from the last-revert revisions and does the work of one lookup when
-  there was no revert. A temporal axis yields every revision of its range that holds the node; a
+  there was no revert, or when the node was created after the last one. A prepared reader on a
+  store whose revision before a revert was pruned reads exactly only the nodes that need that
+  revision. A temporal axis yields every revision of its range that holds the node; a
   gap that a revert opened or closed does not end it. The maintainer decided VER-208 on
   2026-12-24; it replaces the rule of 2026-11-16 in `docs/TEMPORAL_FUNCTIONS_SPEC.md` that
   `jn:past`, `jn:future` and `jn:all-times` stop at the first revision without the node. A history copy publishes the last-revert revision of every
-  copied revert. No stored byte changes.
+  copied revert, and a copy that starts after source revision 1 names the revision in which a
+  copied revert brings back a state from before its start. `sdb:item-history` on a resource without
+  a stored history reports the revisions a revert changed; the first revision of a node costs one
+  lookup, also after a revert. No stored byte changes.
 - Amend [VER-104](VER-versioning-bitemporal.md#ver-104--node-keys-are-allocated-once).
   Its note no longer lists the two history defects as open; VER-207 and VER-208 own them.
 - Add [VER-104](VER-versioning-bitemporal.md#ver-104--node-keys-are-allocated-once).
