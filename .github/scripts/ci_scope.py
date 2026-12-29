@@ -51,7 +51,10 @@ JOBS = {
                     modules=('sirix-core',)),
     'TestQuery': Job(('Test query, Kotlin, and PIT tooling',),
                      modules=QUERY_MODULES + ('sirix-mcp', 'sirix-rest-api', 'sirix-benchmarks',
-                                              'sirix-pit-changed-lines')),
+                                              'sirix-pit-changed-lines'),
+                     inputs=('docs/VERIFICATION.md', '.github/scripts/work_budget_selection.py',
+                             '.github/scripts/work-budget-selection.gradle',
+                             '.github/scripts/work_budget_inventory.json')),
     'PythonTooling': Job(('Python mutation tooling',)),
     'ChangelogFragments': Job(('Changelog fragments',), event=PULL_REQUEST),
     'FrozenCorpus': Job(('Frozen format corpus',), event=PULL_REQUEST),
@@ -199,7 +202,7 @@ def affected_by(job, path, modules):
     if job.modules is None and not (job.mutation or job.code):
         return 'every change affects it'
     if path in job.inputs:
-        return f'{path} is a smoke test input'
+        return f'{path} is a direct job input'
     owner = module_of(modules, path)
     text = owner is None and TEXT.fullmatch(path)
     if job.modules is not None:

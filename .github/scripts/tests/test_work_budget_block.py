@@ -43,6 +43,36 @@ class WorkBudgetBlockTest(unittest.TestCase):
                 '<skipped/></testcase></testsuite>')
             self.assertEqual(selected(results), {'io.sirix.budget.Real'})
 
+    def test_removing_a_budget_selector_is_reported_from_executable_selection(self):
+        import tempfile
+        from unittest.mock import patch
+        import work_budget_selection as selection
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'docs').mkdir()
+            inventory = root / 'inventory.json'
+            inventory.write_text('{"sirix-query": ["a.IndexedArrayPositionTest"]}')
+            gradle = root / 'gradlew'
+            gradle.write_text("#!" + sys.executable + "\n" +
+                "import sys\nfrom pathlib import Path\n"
+                "names = ['a.OtherTest']\n"
+                "if 'a.IndexedArrayPositionTest' in sys.argv:\n"
+                "    names.append('a.IndexedArrayPositionTest')\n"
+                "results = Path('build/work-budget-selection/sirix-query/test')\n"
+                "results.mkdir(parents=True, exist_ok=True)\n"
+                "xml = '<testsuite>' + ''.join('<testcase classname=\"' + name + "
+                "'\" name=\"budget\"/>' for name in names) + '</testsuite>'\n"
+                "(results / 'TEST-selection.xml').write_text(xml)\n")
+            gradle.chmod(0o755)
+            document = root / 'docs/VERIFICATION.md'
+            command = "\n# Work budgets (fixture)\n./gradlew :sirix-query:test --tests a.OtherTest"
+            with patch.object(selection, 'INVENTORY', inventory):
+                document.write_text(command + ' --tests a.IndexedArrayPositionTest\n\n')
+                selection.verify(root)
+                document.write_text(command + '\n\n')
+                with self.assertRaisesRegex(ValueError, 'IndexedArrayPositionTest'):
+                    selection.verify(root)
+
     def test_a_disabled_task_cannot_reuse_old_selection_evidence(self):
         import tempfile
         from unittest.mock import patch

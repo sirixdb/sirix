@@ -94,7 +94,7 @@ class RuleTest(unittest.TestCase):
         self.assertEqual(running(['native-image/agent.sh']), EVERY)
 
     def test_text_affects_no_test_mutation_or_analysis_job(self):
-        for path in ('README.md', 'docs/VERIFICATION.md', 'docs/a/plot.svg', 'spec/CONV.md',
+        for path in ('README.md', 'docs/a/plot.svg', 'spec/CONV.md',
                      'spec/schemas/a.json', 'changelog.d/a.md', 'images/a.png', 'logo.png', 'LICENSE',
                      'DCO', '.github/evidence/a.json', '.github/pull_request_template.md',
                      '.github/ISSUE_TEMPLATE/bug.md', '.github/CODEOWNERS'):
@@ -116,6 +116,18 @@ class RuleTest(unittest.TestCase):
                      '.github/mutation-test-associations.toml'):
             with self.subTest(path=path):
                 self.assertEqual(running([path]), ALWAYS | MUTATION)
+
+    def test_work_budget_probe_inputs_select_the_consuming_job_in_isolation(self):
+        for path, expected in (
+                ('docs/VERIFICATION.md', ALWAYS | {'TestQuery'}),
+                ('.github/scripts/work_budget_selection.py', ALWAYS | {'Sonar', 'TestQuery'}),
+                ('.github/scripts/work-budget-selection.gradle', ALWAYS | {'Sonar', 'TestQuery'}),
+                ('.github/scripts/work_budget_inventory.json', ALWAYS | {'Sonar', 'TestQuery'})):
+            with self.subTest(path=path):
+                self.assertEqual(running([path]), expected)
+                plan = ci_scope.decide('pull_request', [path], MODULES)
+                self.assertEqual(plan['TestQuery']['reason'], f'{path} is a direct job input')
+        self.assertEqual(running(['docs/operations.md']), ALWAYS)
 
     def test_smoke_test_inputs_run_the_job_that_consumes_them(self):
         for job, paths in (
