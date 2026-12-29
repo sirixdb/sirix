@@ -121,7 +121,7 @@ Decided already, with their dates, on the condition that nothing gets measurably
    `SirixDeweyID.newBetween` before the freeze. The price is none for stores without Dewey IDs; IDs already stored stay as
    they are. This and three more faults are [listed with examples](FORMAT_INTEGRATION.md#found-on-main-as-well).
 6. **Pull request #1673**: part 5 needs its last state. Recommended: merge it first.
-7. **The two evidence manifests** of parts 1 and 5, which the script cannot record on a joined branch
+7. **The evidence manifest of part 5** (7 entries), which the script cannot record on a joined branch
    ([why](FORMAT_INTEGRATION.md#left-for-a-pull-request)).
 
 ## Validation

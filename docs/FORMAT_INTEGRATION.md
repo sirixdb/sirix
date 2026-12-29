@@ -502,7 +502,8 @@ The histories therefore draw no half surrogate pairs, and the XML ones use neith
   that the change touches on main, and the tests of the other parts do not compile there, so it reports `no-result`
   ([CONV-308](../spec/CONV-conventions.md#conv-308--mechanical-fail-before-proof)). The manifests therefore keep the
   entries that the parts proved, and the check of
-  [CONV-307](../spec/CONV-conventions.md#conv-307--evidence-manifest-and-its-freshness-check) calls all 11 stale.
+  [CONV-307](../spec/CONV-conventions.md#conv-307--evidence-manifest-and-its-freshness-check) calls the 7 of part 5 stale. The 4 of
+  part 1 are on main, so the check does not ask for them again.
   The runs were made by hand instead, with the result of the parts' own entries in every class. "Main" is
   `0f01d501e` with only these 11 classes and the test classes they use; for the HOT classes both are taken from the
   last commit of part 1, because here their helpers name classes of part 2:
@@ -521,7 +522,7 @@ The histories therefore draw no half surrogate pairs, and the XML ones use neith
   | `HistoryAfterRevertQueryTest` (1 skipped) | 0 of 8 | 5 of 8 |
   | `TemporalNavigationTest` | 0 of 828 | 39 of 828 |
 
-  A pull request of the whole branch needs a decision about the two manifests; parts that go to main one by one can
+  A pull request of the whole branch needs a decision about the manifest of part 5; parts that go to main one by one can
   prove their entries with the script.
 * Two test classes fail in a worker with 512 MB, the default of Gradle, on a machine that grants a JVM no more:
   `GroupTableSpillPassPlanTest`, which stops the whole worker (on main too), and `ProjectionBulkVsPerEntryBench`,
