@@ -10,6 +10,7 @@ import io.sirix.page.row.RowSizeBound;
 import io.sirix.spec.Verifies;
 import net.jqwik.api.Arbitraries;
 import net.jqwik.api.Arbitrary;
+import net.jqwik.api.Example;
 import net.jqwik.api.ForAll;
 import net.jqwik.api.From;
 import net.jqwik.api.Property;
@@ -30,6 +31,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.function.LongFunction;
+import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -271,6 +273,26 @@ final class RowSizeBoundPropertyTest {
     assertTrue(Math.abs(bound.valueBytes() - 2 * one.valueBytes()) <= 1);
   }
 
+  /** The class of a number is in the record behind a payload of any length. */
+  @Property(tries = 100)
+  void theBoundIsToldTheClassOfEachNumber(@ForAll("numbers") final long[] numbers) {
+    final List<RowRecordFixture> records = new ArrayList<>();
+    for (int i = 0; i < numbers.length; i++) {
+      final int tag = (int) numbers[i] == numbers[i] && i % 2 == 0
+          ? INTEGER
+          : LONG;
+      records.add(new RowRecordFixture(i, NUMBER, new long[] {5_000, -1, -1, -1, -1}, 0, 0, 1 + i % 3, 1 + i % 3, -1,
+          1, RowRecordFixture.number(tag, numbers[i])));
+    }
+    try (final KeyValueLeafPage page = RowPageFixture.page(0, 1, records)) {
+      for (int i = 0; i < numbers.length; i++) {
+        assertEquals((int) numbers[i] == numbers[i] && i % 2 == 0
+            ? INTEGER
+            : LONG, page.getFusedObjectNamedNumberTagFromSlot(i), "number " + numbers[i]);
+      }
+    }
+  }
+
   /** The bound may leave out numbers of a page with very many paths, and must not count one of them wrongly. */
   @Property(tries = 20)
   void theBoundIsNotAboveTheSizeOfAPageWithManyPaths(@ForAll @IntRange(min = 250, max = 510) final int paths) {
@@ -291,6 +313,13 @@ final class RowSizeBoundPropertyTest {
 
   @Property(tries = 400)
   void theBoundKnowsAColumnOfTexts(@ForAll("texts") final List<String> texts) {
+    requireNear(List.of(Column.ofTexts(texts)), unknownOf(texts));
+  }
+
+  /** A page with nothing but years as texts: each ends where the year of a time ends. */
+  @Example
+  void theBoundKnowsTextsThatAreAYear() {
+    final List<String> texts = IntStream.range(1_800, 2_056).mapToObj(Integer::toString).toList();
     requireNear(List.of(Column.ofTexts(texts)), unknownOf(texts));
   }
 
