@@ -89,32 +89,23 @@ public final class JsonNodeReadOnlyTrxImpl extends
   @Override
   public boolean hasLastChild() {
     assertNotClosed();
-    if (viewUnlessOnRow() instanceof StructNode view) {
-      return view.hasLastChild();
-    }
-    final RowRecord row = rowWithoutView();
-    return row != null
-        ? row.lastChildKey() != Fixed.NULL_NODE_KEY.getStandardProperty()
-        : getStructuralNodeView().hasLastChild();
+    final ImmutableNode view = viewUnlessOnRow();
+    return view == null
+        ? currentRow().lastChildKey() != Fixed.NULL_NODE_KEY.getStandardProperty()
+        : structural(view).hasLastChild();
   }
 
   @Override
   public boolean moveToLastChild() {
     assertNotClosed();
-    if (viewUnlessOnRow() instanceof StructNode view) {
-      if (view.hasLastChild()) {
-        moveTo(view.getLastChildKey());
-        return true;
-      }
-      return false;
-    }
-    final RowRecord row = rowWithoutView();
-    if (row != null) {
-      final long lastChildKey = row.lastChildKey();
+    final ImmutableNode view = viewUnlessOnRow();
+    if (view == null) {
+      final long lastChildKey = currentRow().lastChildKey();
       return lastChildKey != Fixed.NULL_NODE_KEY.getStandardProperty() && moveTo(lastChildKey);
     }
-    if (getStructuralNodeView().hasLastChild()) {
-      moveTo(getStructuralNodeView().getLastChildKey());
+    final StructNode node = structural(view);
+    if (node.hasLastChild()) {
+      moveTo(node.getLastChildKey());
       return true;
     }
     return false;
@@ -315,16 +306,16 @@ public final class JsonNodeReadOnlyTrxImpl extends
   public boolean valueEquals(final byte[] expected) {
     assertNotClosed();
     final NodeKind kind = getKind();
-    // Only the standalone string node has an in-place comparison today; everything else of a slot takes
-    // the interface default, which materializes exactly as before.
-    if (kind == NodeKind.STRING_VALUE && viewUnlessOnRow() instanceof StringNode view) {
-      return view.rawValueEquals(expected);
-    }
-    if (expected != null && (kind == NodeKind.STRING_VALUE || kind == NodeKind.OBJECT_NAMED_STRING)) {
-      final RowRecord row = rowWithoutView();
-      if (row != null) {
+    final ImmutableNode view = viewUnlessOnRow();
+    if (view == null) {
+      if (expected != null && (kind == NodeKind.STRING_VALUE || kind == NodeKind.OBJECT_NAMED_STRING)) {
+        final RowRecord row = currentRow();
         return row.page().isText(row.valueReference(), expected);
       }
+    } else if (kind == NodeKind.STRING_VALUE) {
+      // Only the standalone string node has an in-place comparison today; everything else of a slot takes
+      // the interface default, which materializes exactly as before.
+      return ((StringNode) view).rawValueEquals(expected);
     }
     return Arrays.equals(getValueBytes(), expected);
   }
@@ -359,13 +350,9 @@ public final class JsonNodeReadOnlyTrxImpl extends
     if (kind != NodeKind.BOOLEAN_VALUE && kind != NodeKind.OBJECT_NAMED_BOOLEAN) {
       throw new IllegalStateException("Current node is no boolean node.");
     }
-    ImmutableNode view = viewUnlessOnRow();
+    final ImmutableNode view = viewUnlessOnRow();
     if (view == null) {
-      final RowRecord row = rowWithoutView();
-      if (row != null) {
-        return row.booleanValue();
-      }
-      view = getCurrentNodeView();
+      return currentRow().booleanValue();
     }
     return kind == NodeKind.BOOLEAN_VALUE
         ? ((BooleanNode) view).getValue()
@@ -394,34 +381,33 @@ public final class JsonNodeReadOnlyTrxImpl extends
 
   @Override
   public byte readFusedPrimitiveNumber(final long[] valueOut, final int index) {
-    if (viewUnlessOnRow() instanceof ObjectNamedNumberNode view) {
-      return view.readPrimitiveNumber(valueOut, index);
-    }
-    final RowRecord row = rowWithoutView();
-    if (row == null) {
-      return InternalJsonNodeReadOnlyTrx.super.readFusedPrimitiveNumber(valueOut, index);
+    final ImmutableNode view = viewUnlessOnRow();
+    if (view != null) {
+      return view instanceof ObjectNamedNumberNode number
+          ? number.readPrimitiveNumber(valueOut, index)
+          : PrimitiveNumberValue.NONE;
     }
     if (getKind() != NodeKind.OBJECT_NAMED_NUMBER) {
       return PrimitiveNumberValue.NONE;
     }
     Objects.checkIndex(index, valueOut.length);
+    final RowRecord row = currentRow();
     return row.page().readPrimitive(row.valueReference(), valueOut, index);
   }
 
   @Override
   public int readFusedStringUtf8(final byte[] valueOut) {
-    if (viewUnlessOnRow() instanceof ObjectNamedStringNode view) {
-      return view.readFusedStringUtf8(valueOut);
-    }
-    final RowRecord row = rowWithoutView();
-    if (row == null) {
-      return InternalJsonNodeReadOnlyTrx.super.readFusedStringUtf8(valueOut);
+    final ImmutableNode view = viewUnlessOnRow();
+    if (view != null) {
+      return view instanceof ObjectNamedStringNode string
+          ? string.readFusedStringUtf8(valueOut)
+          : FusedStringCursor.UNAVAILABLE;
     }
     if (getKind() != NodeKind.OBJECT_NAMED_STRING) {
       return FusedStringCursor.UNAVAILABLE;
     }
     Objects.requireNonNull(valueOut, "valueOut must not be null");
-    final int length = row.copyText(valueOut);
+    final int length = currentRow().copyText(valueOut);
     return length < 0
         ? FusedStringCursor.insufficientCapacity(-1 - length)
         : length;
@@ -559,15 +545,11 @@ public final class JsonNodeReadOnlyTrxImpl extends
   }
 
   private int getFusedNamedNodeKey(final NodeKind kind) {
-    ImmutableNode view = viewUnlessOnRow();
+    final ImmutableNode view = viewUnlessOnRow();
     if (view == null) {
-      final RowRecord row = rowWithoutView();
-      if (row != null) {
-        return kind.playsObjectKeyRole()
-            ? row.nameKey()
-            : -1;
-      }
-      view = getCurrentNodeView();
+      return kind.playsObjectKeyRole()
+          ? currentRow().nameKey()
+          : -1;
     }
     // Transient int read — the VIEW avoids materializing a snapshot per object-key emit.
     return switch (kind) {

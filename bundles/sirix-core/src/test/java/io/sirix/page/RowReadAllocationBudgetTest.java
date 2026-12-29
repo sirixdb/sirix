@@ -267,6 +267,7 @@ final class RowReadAllocationBudgetTest {
           final long bytes = bytesOfCopies(rows, kind, kept, pages);
           assertTrue(bytes <= today, COPIES + " copies of " + kind + " from " + pages + " pages, kept " + kept + ": " + bytes
               + " bytes, of slots " + today);
+          assertTrue(bytes <= 231L * COPIES, COPIES + " copies of " + kind + " take " + bytes + " bytes");
         }
       }
     }
