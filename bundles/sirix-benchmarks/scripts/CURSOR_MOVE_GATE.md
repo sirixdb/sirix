@@ -1,7 +1,7 @@
 # Cursor move gate
 
 `cursor-move-gate.sh` compares the moves of a node cursor between a reference commit and this
-checkout. It serves [JAPI-114](../../../spec/JAPI-java-api.md#japi-114--a-cursor-holds-the-page-of-its-record);
+checkout. It serves [JAPI-119](../../../spec/JAPI-java-api.md#japi-119--a-cursor-holds-the-page-of-its-record);
 results are in [CURSOR_PAGE_LOOKUP.md](../../../docs/CURSOR_PAGE_LOOKUP.md).
 
 Both arms run the same workload, `CursorMoveBenchmark`, which uses the public API only. The stage

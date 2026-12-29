@@ -1,7 +1,7 @@
 # Bug: a damaged record read as an absent node
 
 - Fix / issue: found by a test for the mutants of the page lookup of the cursor
-  ([JAPI-114](../../spec/JAPI-java-api.md#japi-114--a-cursor-holds-the-page-of-its-record)).
+  ([JAPI-119](../../spec/JAPI-java-api.md#japi-119--a-cursor-holds-the-page-of-its-record)).
 - Symptom: none was reported. If the stored kind of a document record is changed to one that only
   another index uses, `moveTo` returned `false`: the damage looked like a node that does not exist.
 - Trigger: a directory entry of a document page that names the kind `PATH`, then a move to that

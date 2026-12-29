@@ -1,7 +1,7 @@
 # Bug: a cursor half moved by a damaged record
 
 - Fix / issue: found while the page lookup of the cursor was specified
-  ([JAPI-114](../../spec/JAPI-java-api.md#japi-114--a-cursor-holds-the-page-of-its-record)); fixed with
+  ([JAPI-119](../../spec/JAPI-java-api.md#japi-119--a-cursor-holds-the-page-of-its-record)); fixed with
   the change that introduced that requirement.
 - Symptom: `moveTo` threw on a record whose stored bytes end early, as it should. Afterwards the
   cursor still had its old node key, but a parent of -1 and sibling keys of 0. A caller that caught

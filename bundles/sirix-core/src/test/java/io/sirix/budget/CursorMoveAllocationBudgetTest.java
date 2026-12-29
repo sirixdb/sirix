@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * JAPI-114: a move of a read-only cursor to a record in memory allocates nothing, measured as an
+ * JAPI-119: a move of a read-only cursor to a record in memory allocates nothing, measured as an
  * exact-zero budget on {@link ZeroAllocationBudget} (CONV-306) in a JVM without a top tier, so the
  * counter reads allocation as the code writes it. One unit is one move and a read of the structural
  * keys and the kind of the record. The targets are a random record of the store, which is on
@@ -44,7 +44,7 @@ final class CursorMoveAllocationBudgetTest {
                      format -> Stream.of(VersioningType.values()).map(versioning -> Arguments.of(format, versioning)));
   }
 
-  @Verifies("JAPI-114")
+  @Verifies("JAPI-119")
   @ParameterizedTest
   @MethodSource("stores")
   void aMoveToARecordInMemoryAllocatesNothing(final Format format, final VersioningType versioning) throws Exception {

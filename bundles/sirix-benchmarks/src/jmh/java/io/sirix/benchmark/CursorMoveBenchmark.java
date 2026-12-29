@@ -44,7 +44,7 @@ import java.util.stream.Stream;
 
 /**
  * Moves of a node cursor over a store of records with an id, a name, a number and a nested part, as
- * JSON or as XML: what the cursor half of JAPI-114 costs. Only the public API is used, so the same
+ * JSON or as XML: what the cursor half of JAPI-119 costs. Only the public API is used, so the same
  * source measures any commit; {@code scripts/cursor-move-gate.sh} lays it over the reference
  * commit.
  *

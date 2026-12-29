@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Moves of a node cursor, a reference commit against this checkout (JAPI-114). CURSOR_MOVE_GATE.md
+# Moves of a node cursor, a reference commit against this checkout (JAPI-119). CURSOR_MOVE_GATE.md
 # says what every stage answers and how to read it.
 #
 #   cursor-move-gate.sh build      OUT    build both arms into OUT

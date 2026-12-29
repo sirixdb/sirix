@@ -295,7 +295,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
 
   /**
    * Stand on the document root as a move would leave the cursor there: on a singleton bound to a page
-   * this cursor holds (JAPI-114). The reader has just read the record and holds its page, but only
+   * this cursor holds (JAPI-119). The reader has just read the record and holds its page, but only
    * until it reads anything else, so that guard is taken over; the record itself belongs to nobody
    * else yet and becomes the singleton of its kind. A record that is a copy needs no page.
    */
@@ -811,7 +811,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
    * The page comes from the reader with one guard on it, and that guard becomes the cursor's. The
    * page the cursor stood on is given up last, after the cursor is bound to the new record, so a move
    * that finds nothing or throws leaves the cursor on its old record with the page of that record
-   * held, and gives the new guard back (JAPI-114).
+   * held, and gives the new guard back (JAPI-119).
    * </p>
    */
   private boolean moveToOtherPage(final long nodeKey, final NodeStorageEngineReader reader) {

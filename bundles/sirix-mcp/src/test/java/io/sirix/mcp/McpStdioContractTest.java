@@ -98,9 +98,8 @@ class McpStdioContractTest {
 
     private Server(final Path directory) throws IOException {
       final String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
-      process = new ProcessBuilder(java, "-Xmx512m", "--enable-preview", "--add-modules", "jdk.incubator.vector",
-          "--enable-native-access=ALL-UNNAMED", "--add-opens", "java.base/java.io=ALL-UNNAMED", "--add-opens",
-          "java.base/java.nio=ALL-UNNAMED", "-cp", System.getProperty("sirix.mcp.runtimeClasspath"),
+      process = new ProcessBuilder(java, "-Xmx512m", "--add-modules", "jdk.incubator.vector",
+          "--enable-native-access=ALL-UNNAMED", "-cp", System.getProperty("sirix.mcp.runtimeClasspath"),
           SirixMcpServer.class.getName(), "--database-path", directory.toString(), "--read-write").redirectError(
               ProcessBuilder.Redirect.INHERIT).start();
       output = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8));

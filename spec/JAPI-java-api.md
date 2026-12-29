@@ -262,7 +262,86 @@ or changed by that refusal. `ResourceConfiguration` and its builder MUST name th
 the name `hashKind` (CONF-102). When the implementation lands, the stable manifest MUST drop the
 POSTORDER constant before the 1.0 API is frozen.
 
-### JAPI-114 — A cursor holds the page of its record
+### JAPI-114 — One JVM option
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [build.gradle](../build.gradle) `compileJava`; [RuntimeRequirements.java](../bundles/sirix-core/src/main/java/io/sirix/access/RuntimeRequirements.java)
+- **Verified by:** [PublishedClassesTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/startup/PublishedClassesTest.java) (class files); [FewestOptionsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/startup/FewestOptionsTest.java) (child JVMs).
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** The option list and the reason for each entry are in the [operations guide](../docs/operations.md#2-jvm-options). The Vector API leaves incubation in no released JDK, and a jar manifest has no entry that adds a module, so the option cannot move into an artifact. Third-party jars are covered by the child JVMs only, not by the class-file check.
+
+A program that uses the published jars MUST need exactly one JVM option on JDK 25, `--add-modules=jdk.incubator.vector`, for every operation of the Java API: create, open, write, commit, read of any revision, import, difference, history, serialization and query, for JSON and for XML, with each versioning type and each storage type.
+
+It MUST NOT need `--enable-preview`, `--add-exports` or `--add-opens`. No class file of `sirix-core` or `sirix-query` may depend on a preview feature of the JDK, or name a type in a package that its module does not export to every module.
+
+Without `--enable-native-access=ALL-UNNAMED` the same operations MUST return the same results. JDK 25 then prints one warning. The option becomes necessary in a JVM that denies native access.
+
+### JAPI-115 — A missing JVM option is named by the first call
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [RuntimeRequirements.java](../bundles/sirix-core/src/main/java/io/sirix/access/RuntimeRequirements.java); [Databases.java](../bundles/sirix-core/src/main/java/io/sirix/access/Databases.java); [SirixVerticle.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/SirixVerticle.kt); [SirixMcpServer.java](../bundles/sirix-mcp/src/main/java/io/sirix/mcp/SirixMcpServer.java)
+- **Verified by:** [RuntimeAdmissionTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/RuntimeAdmissionTest.java) and [REST RuntimeAdmissionTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RuntimeAdmissionTest.kt) (in-process admission refusals); [RuntimeRequirementsTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/RuntimeRequirementsTest.java); [MissingJvmOptionTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/MissingJvmOptionTest.java) (child JVMs); [RuntimeRequirementsAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/RuntimeRequirementsAllocationBudgetTest.java); [RestMissingJvmOptionTest.java](../bundles/sirix-rest-api/src/test/java/io/sirix/rest/RestMissingJvmOptionTest.java) and [McpMissingJvmOptionTest.java](../bundles/sirix-mcp/src/test/java/io/sirix/mcp/McpMissingJvmOptionTest.java) (child JVMs).
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** A JDK older than 25 refuses the class files before any check of this library can run; the JVM's own message names both versions.
+
+Creating a database, opening one, and asking for the global buffer manager MUST first check the options of JAPI-114. If the vector module is missing, or the JVM denies native access to this library, the call MUST throw `SirixUsageException` whose message
+
+1. names the one missing option exactly as it has to be typed, and no option that is not missing;
+2. says where to add it for the `java` command, for Maven and for Gradle.
+
+The REST server and the MCP server MUST make the same check before they accept a request, and end with that message on standard error.
+
+The refused call MUST NOT create a file or a directory. Every later call in the same JVM MUST fail in the same way, not with `NoClassDefFoundError`.
+
+The check MUST run once per process. A later call reads one constant and allocates nothing, and nothing on the path of a transaction, a commit, a page read or a query performs it. A native image MUST skip it, because its options are fixed when the image is built.
+
+### JAPI-116 — The console belongs to the program
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [logback.xml](../bundles/sirix-core/src/main/resources/logback.xml); [build.gradle](../bundles/sirix-query/build.gradle)
+- **Verified by:** [FewestOptionsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/startup/FewestOptionsTest.java) (output of child JVMs); [PublishedClassesTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/startup/PublishedClassesTest.java) (one configuration file).
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** `sirix-core` still brings Logback and its configuration file. A program with a `logback.xml` of its own gets Logback's report of two files. Whether the libraries should bring no logging backend at all is open for the maintainer; see [the decision](../docs/FIRST_HOUR.md#decisions-for-the-maintainer).
+
+A program that stores, reads and queries through `sirix-core` and `sirix-query`, and configures no logging, MUST find nothing on standard output that it did not print itself. Standard error MAY carry warnings of the JVM and log events of level ERROR, and WARN where the shipped configuration says so. The library jars together MUST ship at most one `logback.xml`, and Logback MUST read it without a warning, because one warning makes Logback print its whole start-up report to standard output.
+
+### JAPI-117 — One dependency is enough to compile
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [build.gradle](../bundles/sirix-query/build.gradle)
+- **Verified by:** [first-program.sh](../tests/examples/first-program.sh) in its mode `build`: Maven and Gradle compile and run the documented program against a published `sirix-query` alone.
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** Checked for `sirix-query` only. Transitive closure of the other modules belongs to JAPI-101.
+
+The public API of `sirix-query` exposes types of `sirix-core`. Its published metadata MUST therefore declare `sirix-core` as a compile dependency, so that a program that names only `io.sirix:sirix-query` compiles in Maven and in Gradle.
+
+### JAPI-118 — A new version in one call
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [JsonNewVersion.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/JsonNewVersion.java); [JsonFMSEImport.java](../bundles/sirix-core/src/main/java/io/sirix/diff/service/JsonFMSEImport.java):`importNewVersion`; [Import.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/io/Import.java)
+- **Verified by:** [JsonNewVersionTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/JsonNewVersionTest.java); [JsonNewVersionFailureTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/JsonNewVersionFailureTest.java); [JsonNewVersionPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/JsonNewVersionPropertyTest.java); [JsonNewVersionOraclePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonNewVersionOraclePropertyTest.java); [SirixDeweyIDSiblingOrderPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/node/SirixDeweyIDSiblingOrderPropertyTest.java); [SirixDeweyIDRelationsTest.java](../bundles/sirix-core/src/test/java/io/sirix/node/SirixDeweyIDRelationsTest.java)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** Listed as [expert](JAPI-stable-api-manifest.md), so its signature is no 1.x promise yet. JSON only. XML has the same import in `xn:import`, but its difference exists as an XQuery script in `sirix-query` only; which form a Java caller should get is open for the maintainer ([decision](../docs/FIRST_HOUR.md#decisions-for-the-maintainer)). The call reads both documents completely and builds the new one in a temporary database beside the target.
+
+A program that holds the complete new text of a JSON document MUST be able to store it as the next revision and learn what changed with one call and without a query: `JsonNewVersion.store(session, document)`.
+
+1. **One revision.** A successful call MUST commit exactly one revision. That revision holds `document`: the same values, the same member names, the same order. Every earlier revision stays as it was. On resources with Dewey IDs, sibling IDs MUST remain strictly increasing in document order, including after moving or inserting repeated array values. A sibling ID generated between two bounds MUST be strictly greater than the left bound and strictly less than the right bound, including refined bounds. A document equal to the newest revision is committed as well; its difference is empty.
+2. **The answer.** The call MUST return what `BasicJsonDiff.generateDiff` returns for the revision the document was compared with and the revision it became, also when other writers commit before or after it. The answer names both revision numbers.
+3. **Refusal.** Text that is not exactly one JSON value under RFC 8259, or is nested more than 255 levels deep, MUST be refused with `SirixUsageException`. After any failure before the new revision is durable, a failed commit included, there MUST be no new revision, no open write transaction and no file left behind, and the next call MUST work.
+4. **Ownership.** The call opens and closes its own write transaction. If the session already has one, the call MUST fail as `beginNodeTrx` does. It MUST NOT close the session.
+5. **One algorithm.** `jn:import` MUST store the same revision for the same text.
+
+### JAPI-119 — A cursor holds the page of its record
 
 - **Level:** MUST
 - **Status:** partial
@@ -389,6 +468,25 @@ Two stored JSON numbers are equal exactly when their JSON texts denote the same 
 
 Every comparison of two JSON revisions MUST use this rule: the flat diff in all its sources ([JAPI-306](#japi-306--a-flat-json-diff-applied-to-the-first-revision-yields-the-second)) and the change entries of a diff-annotated read ([REST-302](REST-api.md#rest-302--change-entries-are-a-function-of-the-two-revisions)). A revision that only spells a number differently therefore holds no change of it. The number itself is stored and served as it was written, and the node hash, which covers the stored encoding ([TXN-909](TXN-transactions-durability.md#txn-909--what-a-nodes-hash-covers)), changes with it. Comparing two integral numbers of at most 64 bits MUST allocate nothing.
 
+### JAPI-308 — A new version keeps the identity of its fields
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [JsonFMSE.java](../bundles/sirix-core/src/main/java/io/sirix/diff/algorithm/fmse/json/JsonFMSE.java):`matchFieldsByName`
+- **Verified by:** [JsonNewVersionPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/JsonNewVersionPropertyTest.java); [JsonNewVersionOraclePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonNewVersionOraclePropertyTest.java); [JsonNewVersionTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/JsonNewVersionTest.java)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** Array elements have no name. They are matched by similarity, and this requirement does not promise which element is matched with which. An object in an array is a candidate if at least half of its descendants are unchanged; below that it becomes a new node. A key of its own for array elements, such as an `id` member, is open for the maintainer ([decision](../docs/FIRST_HOUR.md#decisions-for-the-maintainer)).
+
+When a complete new JSON document is imported over an old one (`jn:import`, [JAPI-118](#japi-118--a-new-version-in-one-call)), the history of a field MUST NOT end because its value changed. A node is **kept** if it has the same node key in both revisions.
+
+1. The root value MUST be kept if it is an object in both versions or an array in both versions.
+2. If an object is kept, wherever it is, each of its members MUST be kept if the object has a member with the same name in both versions and both values have the same JSON type: object, array, string, number, boolean or null. This MUST hold also if an equal member exists in another object.
+3. A kept member whose string, number or boolean differs MUST appear in the flat diff as one `update`, not as a deletion and an insertion, unless it or an object around it also moved among its siblings: a moved node is a `delete` and an `insert` with the same node key, content included ([JAPI-306](#japi-306--a-flat-json-diff-applied-to-the-first-revision-yields-the-second)). A member whose value changed its JSON type is a replacement under [JAPI-301](#japi-301--json-type-changing-value-replacement).
+4. An object in an array of which one member changed, while its other members and all other elements are unchanged and at least half of its descendants stay, MUST be kept.
+
+If an object holds a name more than once, rule 2 applies to the first occurrence in each version.
+
 ## Replacement rationale (informative)
 
 [XQuery Update Facility 1.0 §2.4.3](https://www.w3.org/TR/xquery-update-10/#id-replace)
@@ -422,10 +520,16 @@ JSON type changes; it is a Sirix node-key/diff contract, not a claim that XDM de
 | JAPI-111 | [JsonConditionalWriteConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonConditionalWriteConformanceTest.java); [XmlConditionalWriteConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/xml/XmlConditionalWriteConformanceTest.java); [ConditionalWritePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/ConditionalWritePropertyTest.java) **Planned:** JavaConditionalWriteConformance remainder, see the requirement. | partial |
 | JAPI-112 | See [JAPI-112 verification](#japi-112--descendant-count-option-and-honest-refusal). | partial |
 | JAPI-113 | See [JAPI-113 verification](#japi-113--hash-kind-api-domain). | [See requirement](#japi-113--hash-kind-api-domain) |
-| JAPI-114 | See [JAPI-114 verification](#japi-114--a-cursor-holds-the-page-of-its-record). | partial |
+| JAPI-114 | See [JAPI-114 verification](#japi-114--one-jvm-option). | partial |
+| JAPI-115 | See [JAPI-115 verification](#japi-115--a-missing-jvm-option-is-named-by-the-first-call). | partial |
+| JAPI-116 | See [JAPI-116 verification](#japi-116--the-console-belongs-to-the-program). | partial |
+| JAPI-117 | See [JAPI-117 verification](#japi-117--one-dependency-is-enough-to-compile). | partial |
+| JAPI-118 | See [JAPI-118 verification](#japi-118--a-new-version-in-one-call). | partial |
+| JAPI-119 | See [JAPI-119 verification](#japi-119--a-cursor-holds-the-page-of-its-record). | partial |
 | JAPI-201 | See [requirement mapping](#japi-201--hook-api-guarantees). | partial |
 | JAPI-301 | [BasicJsonDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffTest.java); [JsonDiffSerializerStaleTupleRegressionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerStaleTupleRegressionTest.java); [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java):`autoCommitDoesNotSplitJsonReplaceObjectRecordValue` **Planned:** JsonReplaceIdentityConformance: every scalar same-kind pair and every different JSON-kind pair, object field and array item, fused/overflow, rollback/reopen, assert node keys, REPLACEDOLD/REPLACEDNEW and exact patch result. | partial |
 | JAPI-302 | [JsonIdentityCopyIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/shredder/JsonIdentityCopyIntegrationTest.java) **Planned:** JsonReplacementCopyConformance: replace with a source object/array, compare keys and values, mutate source independently and verify replacement snapshot. | partial |
 | JAPI-303 | [XmlSubtreeCopyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlSubtreeCopyTest.java); [XmlSubtreeCopyPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/XmlSubtreeCopyPropertyTest.java); [XmlSubtreeCopyFidelityTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/xml/shredder/XmlSubtreeCopyFidelityTest.java); [XmlNodeReplacementCopyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/XmlNodeReplacementCopyTest.java) | partial |
 | JAPI-306 | See [JAPI-306 verification](#japi-306--a-flat-json-diff-applied-to-the-first-revision-yields-the-second). | partial |
 | JAPI-307 | See [JAPI-307 verification](#japi-307--equal-json-numbers). | partial |
+| JAPI-308 | See [JAPI-308 verification](#japi-308--a-new-version-keeps-the-identity-of-its-fields). | partial |

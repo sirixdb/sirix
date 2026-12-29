@@ -36,7 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * JAPI-114, the page half of a move: the page a lookup returns carries exactly one guard, which is
+ * JAPI-119, the page half of a move: the page a lookup returns carries exactly one guard, which is
  * the caller's; a lookup that finds nothing takes none; and the page of the record this reader
  * handed out last is given up only for a page that was found.
  */
@@ -53,7 +53,7 @@ final class DocumentPageLookupTest {
         new IndexLogKey(IndexType.DOCUMENT, nodeKey / CursorStore.PAGE_SPAN, -1, reader.getRevisionNumber())).page();
   }
 
-  @Verifies("JAPI-114")
+  @Verifies("JAPI-119")
   @ParameterizedTest
   @EnumSource(VersioningType.class)
   void theCallerGetsOneGuardAndTheReaderKeepsNone(final VersioningType versioning) throws Exception {
@@ -88,7 +88,7 @@ final class DocumentPageLookupTest {
   }
 
   /** A page somebody holds stays the page of its records, also when the cache has let go of it. */
-  @Verifies("JAPI-114")
+  @Verifies("JAPI-119")
   @ParameterizedTest
   @EnumSource(VersioningType.class)
   void aHeldPageIsFoundAgainAfterItLeftTheCache(final VersioningType versioning) throws Exception {
@@ -109,7 +109,7 @@ final class DocumentPageLookupTest {
   }
 
   /** The reader holds the page of the record it hands out, whoever looked the page up before. */
-  @Verifies("JAPI-114")
+  @Verifies("JAPI-119")
   @ParameterizedTest
   @EnumSource(VersioningType.class)
   void aRecordReadAfterALookupHoldsItsPage(final VersioningType versioning) throws Exception {
@@ -137,7 +137,7 @@ final class DocumentPageLookupTest {
    * What the reader read last from an index is found again while it is alive, whichever index it is;
    * a transaction that has replaced such a page says so, and then the page is looked up anew.
    */
-  @Verifies("JAPI-114")
+  @Verifies("JAPI-119")
   @ParameterizedTest
   @EnumSource(VersioningType.class)
   void eachIndexRemembersThePageItWasReadFromLast(final VersioningType versioning) throws Exception {
@@ -188,7 +188,7 @@ final class DocumentPageLookupTest {
    * Fragments are combined while the page is loaded, and combining reads their compressed strings: a
    * reader that has read nothing yet needs its symbol tables before that.
    */
-  @Verifies("JAPI-114")
+  @Verifies("JAPI-119")
   @ParameterizedTest
   @EnumSource(VersioningType.class)
   void theFirstLookupOfAReaderFindsAPageOfCompressedStrings(final VersioningType versioning) throws Exception {
@@ -222,7 +222,7 @@ final class DocumentPageLookupTest {
     }
   }
 
-  @Verifies("JAPI-114")
+  @Verifies("JAPI-119")
   @ParameterizedTest
   @EnumSource(VersioningType.class)
   void aLookupThatFindsNothingHoldsNothingAndKeepsTheReadersPage(final VersioningType versioning) throws Exception {
@@ -244,7 +244,7 @@ final class DocumentPageLookupTest {
     }
   }
 
-  @Verifies("JAPI-114")
+  @Verifies("JAPI-119")
   @ParameterizedTest
   @EnumSource(value = VersioningType.class, names = "FULL")
   void aGuardWithoutAnObjectIsReleasedOnceAndNeverForSomeoneElse(final VersioningType versioning) throws Exception {
@@ -270,7 +270,7 @@ final class DocumentPageLookupTest {
    * A page the caches dropped stays whole for whoever holds it. A reader that resolved it last goes
    * on reading that page, and gives the page of a record up only for the page of another.
    */
-  @Verifies("JAPI-114")
+  @Verifies("JAPI-119")
   @ParameterizedTest
   @EnumSource(VersioningType.class)
   void thePageResolvedLastIsReadOnThoughTheCachesDroppedIt(final VersioningType versioning) throws Exception {
@@ -307,7 +307,7 @@ final class DocumentPageLookupTest {
    * The writer drops the page a reader resolved last when it replaces it, though the old one lives
    * on.
    */
-  @Verifies("JAPI-114")
+  @Verifies("JAPI-119")
   @ParameterizedTest
   @EnumSource(VersioningType.class)
   void aForgottenPageIsResolvedAgain(final VersioningType versioning) throws Exception {
@@ -327,7 +327,7 @@ final class DocumentPageLookupTest {
    * Strings are encoded against a table of the revision that wrote them. A reader whose very first
    * page is one of encoded strings has the tables before it puts the page together.
    */
-  @Verifies("JAPI-114")
+  @Verifies("JAPI-119")
   @ParameterizedTest
   @EnumSource(VersioningType.class)
   void theFirstPageAReaderResolvesCanHoldEncodedStrings(final VersioningType versioning) throws Exception {
@@ -372,7 +372,7 @@ final class DocumentPageLookupTest {
   }
 
   /** The names of a resource have pages of their own, which the reader remembers in the same way. */
-  @Verifies("JAPI-114")
+  @Verifies("JAPI-119")
   @ParameterizedTest
   @EnumSource(VersioningType.class)
   void theNamePageResolvedLastIsReadOnThoughTheCachesDroppedIt(final VersioningType versioning) throws Exception {
@@ -391,7 +391,7 @@ final class DocumentPageLookupTest {
   }
 
   /** An XML resource has more dictionaries than kinds of names; a reader reads those as well. */
-  @Verifies("JAPI-114")
+  @Verifies("JAPI-119")
   @ParameterizedTest
   @EnumSource(VersioningType.class)
   void aDictionaryPastTheNamesIsReadToo(final VersioningType versioning) throws Exception {

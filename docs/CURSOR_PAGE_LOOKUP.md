@@ -2,7 +2,7 @@
 
 How a cursor gets from a node key to the record, what that step used to do that a move does not need,
 and what it must keep. The requirement is
-[JAPI-114](../spec/JAPI-java-api.md#japi-114--a-cursor-holds-the-page-of-its-record). No stored byte
+[JAPI-119](../spec/JAPI-java-api.md#japi-119--a-cursor-holds-the-page-of-its-record). No stored byte
 is involved.
 
 ## The way of a move
@@ -104,7 +104,7 @@ Two branches change the same places. Neither is part of this change. What a merg
 - `NodeStorageEngineReader.lookupSlotOrCached`, `lookupSlotWithGuard`: edited there, removed here.
   `getMostRecentPage`, `setMostRecentPage`: edited on both sides.
 - `AbstractNodeReadOnlyTrx.moveToLegacy`, `moveToLegacyWrite`: there an unreadable page fails the move
-  instead of making the node absent. That is what JAPI-114 asks for as well, and it merges by itself.
+  instead of making the node absent. That is what JAPI-119 asks for as well, and it merges by itself.
 - `.github/mutation-test-associations.toml`: entries of both sides stay.
 
 `claude/row-form-building-blocks-y9qcw2` (reader of a new page form):

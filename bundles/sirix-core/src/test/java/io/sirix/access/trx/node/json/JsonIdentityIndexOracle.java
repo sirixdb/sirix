@@ -43,12 +43,17 @@ final class JsonIdentityIndexOracle {
   }
 
   static void declare(final JsonNodeTrx writer) {
+    declareNodeIndexes(writer).createProjectionIndexesAtLoadStart(Set.of(projection()), writer);
+  }
+
+  /** The NAME, PATH and CAS index over every node of the document. */
+  static JsonIndexController declareNodeIndexes(final JsonNodeTrx writer) {
     final var controller =
         (JsonIndexController) writer.getResourceSession().getWtxIndexController(writer.getRevisionNumber());
     controller.createIndexes(Set.of(IndexDefs.createNameIdxDef(0, IndexDef.DbType.JSON),
         IndexDefs.createPathIdxDef(Set.of(), 0, IndexDef.DbType.JSON),
         IndexDefs.createCASIdxDef(false, Type.STR, Set.of(), 0, IndexDef.DbType.JSON)), writer);
-    controller.createProjectionIndexesAtLoadStart(Set.of(projection()), writer);
+    return controller;
   }
 
   static void clearCaches() {
@@ -57,6 +62,11 @@ final class JsonIdentityIndexOracle {
   }
 
   static void assertIndexes(final JsonNodeReadOnlyTrx original, final JsonNodeReadOnlyTrx copied) {
+    assertNodeIndexes(original, copied);
+    assertProjection(original, copied);
+  }
+
+  static void assertNodeIndexes(final JsonNodeReadOnlyTrx original, final JsonNodeReadOnlyTrx copied) {
     final Map<String, LongSet> names = new HashMap<>();
     final Map<String, LongSet> values = new HashMap<>();
     final LongSet paths = new LongOpenHashSet();
@@ -147,7 +157,6 @@ final class JsonIdentityIndexOracle {
         collect(controller.openCASIndex(storage, casDef,
             controller.createCASFilter(Set.of(), null, SearchMode.EQUAL, new JsonPCRCollector(copied)))),
         "all CAS memberships");
-    assertProjection(original, copied);
   }
 
   private static void addPathMembership(final PathSummaryReader summary, final long pathKey, final long nodeKey,

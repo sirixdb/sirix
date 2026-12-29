@@ -24,6 +24,7 @@ well they catch the characteristic failure mode of AI-generated (and, frankly, h
 | Specification traceability | Which MUSTs no test cites, which citations lead nowhere, and which requirements only an opt-in lane verifies | [`spec_trace.py`](../spec/tools/spec_trace.py), [report-only CI job](#specification-traceability) |
 | Document references | Documents that cite code by line number, cite a symbol that does not exist, or link to nothing | [`doc_references.py`](../.github/scripts/doc_references.py), [blocking CI step](#document-references) |
 | Frozen format corpus | Inventory coverage of the 1.0 format and stores whose content, indexes and history a reader still answers as recorded | [Frozen format corpus](#frozen-format-corpus) |
+| First program | The copied example compiles and prints the expected history with Maven and Gradle, against its named release and this build; the build works with `sirix-query` alone and without logging overrides | [`first-program.sh`](../tests/examples/first-program.sh); `FirstProgram` in [gradle.yml](../.github/workflows/gradle.yml), selected for changes to core, query or the example's build inputs |
 | Error Prone + NullAway | Compile-time rejection of bug patterns and nullness-contract violations in `@NullMarked` code | Main CI, release, stress and deep verification; local `-PerrorProne` |
 | SonarCloud / Checkstyle | Static analysis and style rules | [SonarCloud analysis](#sonarcloud-analysis), `checkstyle.xml` |
 
@@ -91,6 +92,8 @@ For jars that are not on Maven Central yet, publish them into a directory
 (`./gradlew publishToMavenLocal -Dmaven.repo.local=/tmp/jars`) and set
 `SMOKE_REPOSITORY=file:///tmp/jars`; while the build depends on a snapshot, also set
 `SMOKE_EXTRA_REPOSITORY=https://central.sonatype.com/repository/maven-snapshots/`.
+Local publication skips signing by default and needs no GPG key. To rehearse signed publication
+as the release workflow does, add `-PsignLocalPublication=true` and provide a local GPG signing key.
 
 The scripts have their own tests, with stand-in artifacts that each misbehave in one way, and the
 workflow's own steps are run against stand-in tools that record what they are asked to do.
@@ -1260,7 +1263,7 @@ adds one exploratory seed. The identity suite inherits the JVM hash default, so 
 (cd bundles/sirix-query/bench/common && python3 -B -m unittest discover -p 'test_*.py')
 # TXN-908's write-path gate definition (descendant counts); see its README for the timed run.
 (cd bundles/sirix-query/bench/descendant-counts && python3 -B -m unittest discover -p 'test_*.py')
-# The reports of the cursor move gate (JAPI-114); its stages are in CURSOR_MOVE_GATE.md.
+# The reports of the cursor move gate (JAPI-119); its stages are in CURSOR_MOVE_GATE.md.
 (cd bundles/sirix-benchmarks/scripts && python3 -B -m unittest test_cursor_move_report)
 
 # Mutation testing (report: bundles/sirix-core/build/reports/pitest/index.html)

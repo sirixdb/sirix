@@ -74,16 +74,8 @@ pitest {
     threads = 2
     timestampedReports = false
     outputFormats = ['HTML', 'XML']
-    // The forked minion JVMs must mirror the test task's flags: preview class files and the
-    // module opens the storage engine needs.
-    jvmArgs = ['--enable-preview',
-               '--add-modules=jdk.incubator.vector',
-               '--add-exports=java.base/jdk.internal.ref=ALL-UNNAMED',
-               '--add-exports=java.base/sun.nio.ch=ALL-UNNAMED',
-               '--add-exports=jdk.unsupported/sun.misc=ALL-UNNAMED',
-               '--add-opens=java.base/java.lang=ALL-UNNAMED',
-               '--add-opens=java.base/java.nio=ALL-UNNAMED',
-               '--add-opens=java.base/sun.nio.ch=ALL-UNNAMED',
+    // The forked minion JVMs must mirror the test task's flags.
+    jvmArgs = ['--add-modules=jdk.incubator.vector',
                '--enable-native-access=ALL-UNNAMED',
                '-XX:MaxDirectMemorySize=1g',
                // Short stress windows per mutant: the invariant harnesses detect violations
@@ -244,8 +236,6 @@ test {
     def jfrOutput = System.getenv("JFR_OUTPUT") ?: "/tmp/sirix-flight.jfr"
     
     def baseArgs = [
-        '--add-opens', 'java.base/sun.nio.ch=ALL-UNNAMED',
-        '--add-opens', 'java.base/java.nio=ALL-UNNAMED',
         '--add-modules', 'jdk.incubator.vector',
         '--enable-native-access=ALL-UNNAMED',
         '-XX:+EnableDynamicAgentLoading',
@@ -425,6 +415,7 @@ def zeroAllocationBudgetTest = tasks.register('zeroAllocationBudgetTest', Test) 
         includeTestsMatching 'io.sirix.service.json.serialize.NodeRevisionAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.CommitTimestampProbeAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.OwnHashAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.budget.RuntimeRequirementsAllocationBudgetTest'
         includeTestsMatching 'io.sirix.access.trx.node.xml.XmlHashFoldAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.InlineSlotCopyAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.LifecycleLockAllocationBudgetTest'
@@ -801,6 +792,7 @@ tasks.named('test', Test).configure {
     exclude 'io/sirix/index/name/NameIndexRecheckAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/CommitTimestampProbeAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/OwnHashAllocationBudgetTest*.class'
+    exclude 'io/sirix/budget/RuntimeRequirementsAllocationBudgetTest*.class'
     exclude 'io/sirix/access/trx/node/xml/XmlHashFoldAllocationBudgetTest*.class'
     exclude 'io/sirix/page/PageEnvelopeAllocationTest*.class'
     exclude 'io/sirix/cache/FrameReuseAllocationBudgetTest*.class'

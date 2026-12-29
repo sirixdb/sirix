@@ -30,7 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * JAPI-105 and JAPI-114 against a plain list: whatever a writer did, a cursor finds exactly the
+ * JAPI-105 and JAPI-119 against a plain list: whatever a writer did, a cursor finds exactly the
  * nodes of its revision, with their values and neighbours, and a key without a node leaves it where
  * it was. The writer's own cursor is held to the same list before every commit, so it reads its own
  * changes, also across automatic flushes. Some texts are too long for a record page, and some stores
@@ -54,7 +54,7 @@ class CursorMoveModelPropertyTest {
   }
 
   @Verifies("JAPI-105")
-  @Verifies("JAPI-114")
+  @Verifies("JAPI-119")
   @Property(tries = 4)
   void aCursorFindsExactlyTheNodesOfItsRevision(@ForAll @Size(min = 4, max = 24) final List<Step> steps,
       @ForAll final long seed, @ForAll final boolean deweyIds, @ForAll @IntRange(max = 9) final int flushEvery)
