@@ -115,7 +115,8 @@ bundles/sirix-benchmarks/scripts/format-integration-timing.sh <directory> checks
 
 A small trial of the stage with the kit for parent pages alone ran to its end on a shared cloud machine.
 
-*To take it out:* revert six commits, newest first: "perf: a fragment entry with its checksum takes no more memory",
+*To take it out:* revert seven commits, newest first: "style: format of the new sources and tests" (which only moved lines;
+format again afterwards), "perf: a fragment entry with its checksum takes no more memory",
 "test(format): an overflow page of the background flush keeps its
 checksum", "test(format): checksums of fragments read past the caches
 and of projection fragments", "Expect the checksum form in the stored bytes of the kill-switch page", "Write both
@@ -127,6 +128,11 @@ again on 2026-12-29: nothing of M1 is left in the main sources, they compile, an
 fragment chains and the [random histories](FORMAT_INTEGRATION.md#proof-that-nothing-is-lost) pass. With the first of the six
 reverts, which came later, main and test sources compile too, and the reference block, the fragments and the histories pass.
 The fixture archives conflict, as they must: write them again.
+Tried once more on 2026-12-29 after main's #1733 and with the seventh revert: a second place conflicts,
+`NodeStorageEngineReader.getSlottedValue`, where the newer side stays (these commits changed only a log line there). Main and test
+sources compile, and 109 tests of the reference block, the stored references, the node histories and the random histories
+of JSON and XML pass. Two rows of the [corpus inventory](../spec/FMT-corpus-inventory.md) then change
+([how](FORMAT_INTEGRATION.md#taking-a-part-out)).
 
 **The damage runs again,** same tool, seeds and trials as in [section 6](#6-the-damage-runs), over a store
 that each build wrote itself:

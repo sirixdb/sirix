@@ -46,7 +46,7 @@ and all others stay.
 | 1 | none to take: main has the part itself since #1692 |
 
 **Checksums and parent pages together.** The checksum of an older fragment and of an index child (M1, FMT-249) is stored in
-the reference block of part 7. So M1 goes first ([how](FORMAT_FREEZE_AUDIT.md)), then part 7. This order was tried on
+the reference block of part 7. So M1 goes first ([how](FORMAT_FREEZE_AUDIT.md)), then part 7. Format the sources again afterwards. This order was tried on
 2026-12-29: the rest compiles, and the 44 tests of the strict parent pages and of the random histories pass. To take out part
 7 and keep M1, the older form of a reference would need a checksum field, which is a change of the format of its own.
 
