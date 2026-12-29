@@ -627,7 +627,10 @@ final class UnknownCommitOutcomeRecoveryTest {
   }
 
   private static void awaitFence(final ResourceSession<?, ?> session, final int candidate) throws InterruptedException {
+    final long started = System.nanoTime();
     while (session.resolveCommitOutcome(candidate, Instant.EPOCH) != CommitOutcome.UNKNOWN) {
+      assertTrue(System.nanoTime() - started < TimeUnit.SECONDS.toNanos(10),
+          "the scheduled commit never reached its failing durability barrier");
       Thread.sleep(5L);
     }
   }

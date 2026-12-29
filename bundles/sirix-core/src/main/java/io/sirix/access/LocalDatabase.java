@@ -34,6 +34,7 @@ import io.sirix.exception.UnsupportedStoreFeatureException;
 import io.sirix.io.DurabilityFence;
 import io.sirix.io.DurableFiles;
 import io.sirix.io.InterruptedFirstCommitRecovery;
+import io.sirix.page.UberPage;
 import io.sirix.io.IOStorage;
 import io.sirix.io.ResourceFormatCompatibility;
 import io.sirix.page.StoreFeatures;
@@ -978,12 +979,12 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
       final int expectedHeadRevision) {
     final ResourceConfiguration config = ResourceConfiguration.deserialize(resourceDirectory(target));
     final long incarnationId = config.getIncarnationId();
-    final int headRevision = DurabilityFence
-                                            .openingRoot(
-                                                config.resourcePath.resolve(
-                                                    ResourceConfiguration.ResourcePaths.DATA.getPath()),
-                                                InterruptedFirstCommitRecovery.probeUberPage(config))
-                                            .getRevisionNumber();
+    final int headRevision;
+    try (final UberPage beaconRoot = InterruptedFirstCommitRecovery.probeUberPage(config);
+        final UberPage publishedRoot = DurabilityFence.openingRoot(
+            config.resourcePath.resolve(ResourceConfiguration.ResourcePaths.DATA.getPath()), beaconRoot)) {
+      headRevision = publishedRoot.getRevisionNumber();
+    }
     if (incarnationId == expectedIncarnationId && headRevision == expectedHeadRevision) {
       return;
     }
