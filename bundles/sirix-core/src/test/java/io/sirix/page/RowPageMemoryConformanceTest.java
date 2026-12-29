@@ -320,6 +320,69 @@ final class RowPageMemoryConformanceTest {
     page.close();
   }
 
+  /** 640 fragments with exactly the bytes that a merged row page may have. One more, and it is slotted. */
+  @Test
+  void aMergeWithExactlyTheBytesOfARowPageHasRows() {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    // The table of such a page has 1,200 bytes, so its size is always 48 bytes more than whole lines.
+    final int size = 819 * 64 + 48;
+    final int rest = RowPageOpener.MAX_MERGED_BYTES - 639 * size;
+    final KeyValueLeafPage many = pageOfTexts(size, shapes);
+    final KeyValueLeafPage last = pageOfTexts(rest, shapes);
+    final KeyValueLeafPage more = pageOfTexts(rest + 64, shapes);
+    for (final KeyValueLeafPage oldest : List.of(last, more)) {
+      final List<KeyValueLeafPage> fragments = new ArrayList<>(Collections.nCopies(639, many));
+      fragments.add(oldest);
+      final KeyValueLeafPage page = RowLeaf.merge(fragments, 9);
+      assertEquals(oldest == last, page.holdsRows());
+      assertArrayEquals(many.getSlotAsByteArray(5), page.getSlotAsByteArray(5));
+      page.close();
+    }
+    many.close();
+    last.close();
+    more.close();
+  }
+
+  private static KeyValueLeafPage pageOfTexts(final int usedBytes, final ShapeAppender shapes) {
+    for (int length = usedBytes - usedBytes / 100 - 1_600;; length += 32) {
+      final Random random = new Random(length);
+      final List<RowRecordFixture> records = new ArrayList<>();
+      for (int left = length, slot = 5; left > 0; left -= 900, slot += 16) {
+        final byte[] text = new byte[Math.min(left, 900)];
+        random.nextBytes(text);
+        records.add(text(slot, text));
+      }
+      final KeyValueLeafPage page = RowPageReaderPropertyTest.open(
+          RowPageReaderConformanceTest.image(0, records, shapes), shapes.table());
+      final int used = page.rows().usedBytes();
+      if (used == usedBytes) {
+        return page;
+      }
+      page.close();
+      assertTrue(used < usedBytes, "no page has " + usedBytes + " bytes");
+    }
+  }
+
+  /** A body takes its bytes rounded up to a whole line, also when it ends with one or a byte before or behind. */
+  @Test
+  void aBodyTakesWholeLines() {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final boolean[] rests = new boolean[64];
+    for (int length = 100; length < 164; length++) {
+      final byte[] text = new byte[length];
+      new Random(length).nextBytes(text);
+      final KeyValueLeafPage page = RowPageReaderPropertyTest.open(
+          RowPageReaderConformanceTest.image(0, List.of(text(5, text)), shapes), shapes.table());
+      final int bodyBytes = page.rows().bodyBytes(0);
+      rests[bodyBytes % 64] = true;
+      assertEquals(aligned(bodyBytes) + page.rows().tableBytes(), page.rows().usedBytes(), "body of " + bodyBytes);
+      page.close();
+    }
+    for (int rest = 0; rest < 64; rest++) {
+      assertTrue(rests[rest], "no body of " + rest + " bytes in its last line");
+    }
+  }
+
   /** Fragments that are larger than one row page may be: the page has every record, in the slotted form. */
   @Test
   void aMergeOfMoreThanARowPageCanHaveKeepsEveryRecord() {

@@ -177,6 +177,63 @@ Absolute numbers per operation, after the first use of a thread. The test holds 
 A resource session takes 24 bytes more, once when it is opened. The first shape that a process adds to a
 table takes room for 512 records, 18 kB, and the table doubles from there.
 
+Reading, after the first use of a thread:
+
+| Operation | Slotted, before | Slotted, now | Rows | Test |
+|---|---:|---:|---:|---|
+| cursor that stays on its page: move, links, name, path, revisions | 0 | 0 | 0 | `RowReadAllocationBudgetTest` |
+| the same, and a text of the record | 100.8 | 100.8 | 81.6 | counted |
+| the same, and a time as text | 115.2 | 115.2 | 96.0 | counted |
+| the same, and a number as an object | 28.9 | 28.9 | 7.3 | counted |
+| a copy of a record (`getRecord`) | 167.0 | 167.0 | 176.3 | counted |
+| cursor that goes to another page that is in the cache | 180.5 | 180.5 | 141.3 | counted |
+| open a page with 4 to 512 records, or with 1,024 | | | 784, 936 | `RowReadAllocationBudgetTest` |
+| open a page of the store, with all that a transaction adds | 4,469.9 | 4,472.2 | 2,159.3 | counted |
+
+*Counted* is exact: the program below with the interpreter, which removes no allocation. The 2 bytes in the last line
+belong to a transaction and not to a page.
+
+## Counts
+
+`RowReadCounts` in the tests runs one operation on 2,048 records again and again under `callgrind`, on a store of about
+40 pages in the cache, `SLIDING_SNAPSHOT` with three fragments. Instructions for each operation, one process at a time.
+*Before* is `daf6a9c6`, the last commit without a reader. Nothing here is a time.
+
+| Operation | Random key: before, now, rows | 64 keys: before, now, rows | Whole page in order: before, now, rows |
+|---|---:|---:|---:|
+| move | 1,397 · 1,398 · **1,330** | 340 · 338 · **508** | 226 · 225 · **279** |
+| move, then parent and siblings | 2,229 · 2,242 · **2,145** | 1,183 · 1,171 · **1,322** | 781 · 780 · **820** |
+| move, then the name | 1,814 · 1,816 · **1,707** | 611 · 612 · **749** | 462 · 463 · **605** |
+| a text | 2,007 · 2,004 · **1,852** | 757 · 758 · **891** | 586 · 592 · **702** |
+| a time as text | 2,017 · 2,020 · **1,835** | 773 · 774 · **884** | 602 · 599 · **696** |
+| a number | 1,721 · 1,726 · **1,510** | 552 · 557 · **638** | 396 · 396 · **435** |
+| an object and all its fields | 5,157 · 5,148 · **5,311** | 4,098 · 4,084 · **4,489** | 2,721 · 2,718 · **3,014** |
+| a copy of a record | 1,040 · 1,039 · **1,394** | 588 · 590 · **1,057** | 391 · 391 · **636** |
+
+| | Before | Now | Rows |
+|---|---:|---:|---:|
+| Open a page of the store: instructions | 4,070,656 | 4,096,213 | **303,436** |
+| the same: lines missed in the first level cache | 14,745 | 14,704 | **3,833** |
+| the same: lines missed in the last level cache | 959 | 922 | **190** |
+| Random move: lines missed in the first level cache | 9.0 | 9.2 | **5.6** |
+| Random move: lines missed in the last level cache | 2.80 | 2.78 | **1.87** |
+
+Move by kind of record, 64 keys on a page (before, now, rows): object 195 · 191 · **668**; array field 250 · 247 · **439**;
+object field 241 · 239 · **415**; string field 412 · 413 · **437**; number field 372 · 375 · **453**; boolean, null and
+values of arrays 249 to 282 · 247 to 280 · **414 to 421**.
+
+- **Rows against today.** A random read is cheaper, because fewer cache lines are touched. Reading on a page that the cursor
+  already holds costs 5 to 50 % more instructions, because the shape stands between the slot and the record. An object has
+  five links, all read by the move. Opening costs a fourteenth. Read once from the store, a page of 1,024
+  records takes 0.59 million instructions with a move to each, and 4.33 million in the slotted form.
+- **Today's pages before and after.** All operations lie between −1.0 and +1.0 %. Two runs of the same build
+  differ by as much: a number at a random key took 1,661 and 1,721 instructions before the change, depending on how long the
+  compiler had warmed up. A number of one run alone means nothing below that.
+- **Page reads** are the same in both forms (`RowReadWorkBudgetTest`). A reader of rows also reads the segments of the
+  shape table, once for each opened resource: two or three pages in the test.
+
+FULL_NOTE
+
 ### Memory of an open page
 
 `RowPageMemoryConformanceTest` holds each number and that all of it comes back when the page is closed.

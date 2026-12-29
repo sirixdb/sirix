@@ -281,13 +281,38 @@ final class RowPageReaderConformanceTest {
     return false;
   }
 
+  /** A view reads the rest of its record late. By then the reader may be on a page that does not have it. */
+  @Test
+  void aViewWhoseRecordIsNotOnThePageOfTheReaderSaysSo() {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final List<RowRecordFixture> records = objects(4, 1);
+    final KeyValueLeafPage whole = RowPageReaderPropertyTest.open(image(0, records, shapes), shapes.table());
+    final List<RowRecordFixture> less = new ArrayList<>(records.subList(0, 4));
+    less.add(RowRecordFixture.removed(records.get(5).slot()));
+    final KeyValueLeafPage part = RowPageReaderPropertyTest.open(image(0, less, shapes), shapes.table());
+    final RowRecord reader = new RowRecord();
+    for (final int gone : new int[] {4, 5}) {
+      final int slot = records.get(gone).slot();
+      assertEquals(records.get(gone).kind(), reader.moveTo(whole.rows(), slot));
+      final long key = reader.nodeKey();
+      assertTrue(reader.moveTo(whole.rows(), records.getFirst().slot()) > 0);
+      assertEquals(key, reader.at(key).nodeKey());
+      assertTrue(reader.moveTo(part.rows(), records.getFirst().slot()) > 0);
+      assertThrows(IllegalStateException.class, () -> reader.at(key));
+    }
+    whole.close();
+    part.close();
+  }
+
   /** Every single bit of small pages that have each way to store a value. */
   @Test
   void eachBitOfASmallPageIsRefusedOrReadAsItStands() {
-    final long large = Long.MAX_VALUE / 10 * 10;
+    // The largest number of a column that keeps its numbers divided by a million.
+    final long million = 1_000_000;
+    final long large = Long.MAX_VALUE / million * million;
     final Object[][] columns = {{"one", "two", "three", "one", "two", "one"}, {"", "own", "", "texts", "own2", ""},
-        {0L, 10L, large, 20L, 30L, 40L}, {1, 200, 3, 4, 5, 6}, {"2024-01-05", "2024-02-05", "1999-01-05", "2024-01-06",
-            "2024-01-05", "2024-01-05"}, {new byte[] {1, 2, 3, 4, 5}, new byte[] {4, 3, 9, 9, 9}, new byte[] {5, 1, 2,
+        {0L, million, large, 2 * million, 3 * million, 4 * million}, {1, 200, 3, 4, 5, 6},
+        {"2024-01-05", "2024-02-05", "1999-01-05", "2024-01-06", "2024-01-05", "2024-01-05"}, {new byte[] {1, 2, 3, 4, 5}, new byte[] {4, 3, 9, 9, 9}, new byte[] {5, 1, 2,
                 4}, new byte[] {1, 2, 3, 4, 6}, new byte[] {4, 2, 9, 9}, new byte[] {5, 2, 7, 7, 1}}};
     for (final Object[] column : columns) {
       final List<RowRecordFixture> records = new ArrayList<>();
