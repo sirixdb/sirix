@@ -1,6 +1,8 @@
 package io.sirix.query.json;
 
+import io.brackit.query.atomic.Atomic;
 import io.brackit.query.atomic.FltNumeric;
+import io.brackit.query.jdm.Type;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 
 /**
@@ -13,12 +15,26 @@ public final class FltNumericJsonDBItem extends NumericJsonDBItem implements Flt
   /**
    * Constructor.
    *
-   * @param rtx        {@link JsonNodeReadOnlyTrx} for providing reading access to the underlying node
+   * @param rtx {@link JsonNodeReadOnlyTrx} for providing reading access to the underlying node
    * @param collection {@link JsonDBCollection} reference
-   * @param atomic     the float-valued brackit atomic delegate (must be a {@link FltNumeric})
+   * @param atomic the float-valued brackit atomic delegate (must be a {@link FltNumeric})
    */
   public FltNumericJsonDBItem(final JsonNodeReadOnlyTrx rtx, final JsonDBCollection collection,
       final FltNumeric atomic) {
     super(rtx, collection, atomic);
+  }
+
+  @Override
+  public String stringValue() {
+    return NumberText.of(floatValue());
+  }
+
+  @Override
+  public Atomic asType(final Type type) {
+    return type.instanceOf(Type.STR)
+        ? asStr().asType(type)
+        : type == Type.UNA
+            ? asUna()
+            : super.asType(type);
   }
 }

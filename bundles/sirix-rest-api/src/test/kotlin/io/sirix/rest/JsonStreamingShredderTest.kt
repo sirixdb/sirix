@@ -2,7 +2,6 @@ package io.sirix.rest
 
 import io.vertx.core.Vertx
 import io.vertx.core.buffer.Buffer
-import io.vertx.core.parsetools.JsonParser
 import io.vertx.junit5.VertxExtension
 import io.vertx.junit5.VertxTestContext
 import io.vertx.kotlin.coroutines.coAwait
@@ -293,7 +292,7 @@ class JsonStreamingShredderTest {
                     val wtx = manager.beginNodeTrx()
 
                     wtx.use {
-                        val parser = JsonParser.newParser()
+                        val parser = JsonBodyParser()
                         val shredder = KotlinJsonStreamingShredder(wtx, parser)
                         shredder.call().result()
                         parser.handle(Buffer.buffer(json))
@@ -375,7 +374,7 @@ class JsonStreamingShredderTest {
                     val wtx = manager.beginNodeTrx()
 
                     wtx.use {
-                        val parser = JsonParser.newParser()
+                        val parser = JsonBodyParser()
                         val shredder = KotlinJsonStreamingShredder(wtx, parser)
                         shredder.call().result()
                         parser.handle(Buffer.buffer(json))
@@ -444,7 +443,7 @@ class JsonStreamingShredderTest {
                             val wtx = manager.beginNodeTrx()
 
                             wtx.use {
-                                val parser = JsonParser.newParser()
+                                val parser = JsonBodyParser()
                                 // Use async path with real vertx
                                 val shredder = KotlinJsonStreamingShredder(wtx, parser, vertx)
 
@@ -509,7 +508,7 @@ class JsonStreamingShredderTest {
                     val wtx = manager.beginNodeTrx()
 
                     wtx.use {
-                        val parser = JsonParser.newParser()
+                        val parser = JsonBodyParser()
                         val shredder = KotlinJsonStreamingShredder(wtx, parser)
                         shredder.call().result()
                         parser.handle(Buffer.buffer(json))
@@ -573,7 +572,7 @@ class JsonStreamingShredderTest {
                     manager.use {
                         val wtx = manager.beginNodeTrx()
                         wtx.use {
-                            val parser = JsonParser.newParser()
+                            val parser = JsonBodyParser()
                             val shredder = KotlinJsonStreamingShredder(wtx, parser)
                             shredder.call().result() // Sync mode returns already-completed Future
                             // Don't send any data, just end
@@ -728,7 +727,7 @@ class JsonStreamingShredderTest {
                         manager.use {
                             val wtx = manager.beginNodeTrx()
                             wtx.use {
-                                val parser = JsonParser.newParser()
+                                val parser = JsonBodyParser()
                                 val shredder = KotlinJsonStreamingShredder(wtx, parser, vertx)
                                 launch {
                                     delay(10)
@@ -779,7 +778,7 @@ class JsonStreamingShredderTest {
                             val wtx = manager.beginNodeTrx()
 
                             wtx.use {
-                                val parser = JsonParser.newParser()
+                                val parser = JsonBodyParser()
                                 // Pass the real vertx instance - this will use the async Channel path.
                                 // channelCapacity is parameterised so tests can force back-pressure
                                 // (a small capacity pauses on short inputs the default 100k never would).
@@ -850,7 +849,7 @@ class JsonStreamingShredderTest {
                 manager.use {
                     val wtx = manager.beginNodeTrx()
                     wtx.use {
-                        val parser = JsonParser.newParser()
+                        val parser = JsonBodyParser()
                         val shredder = KotlinJsonStreamingShredder(wtx, parser)
                         shredder.call().result()
                         parser.handle(Buffer.buffer(json))
@@ -922,7 +921,7 @@ class JsonStreamingShredderTest {
                 manager.use {
                     val wtx = manager.beginNodeTrx()
                     wtx.use {
-                        val parser = JsonParser.newParser()
+                        val parser = JsonBodyParser()
                         val shredder = KotlinJsonStreamingShredder(wtx, parser)
                         shredder.call().result()
                         parser.handle(Buffer.buffer(json))
@@ -999,7 +998,7 @@ class JsonStreamingShredderTest {
                     // Create revision 1
                     val wtx = manager.beginNodeTrx()
                     wtx.use {
-                        val parser = JsonParser.newParser()
+                        val parser = JsonBodyParser()
                         val shredder = KotlinJsonStreamingShredder(wtx, parser)
                         shredder.call().result()
                         parser.handle(Buffer.buffer(json))
@@ -1084,7 +1083,7 @@ class JsonStreamingShredderTest {
                 val wtx = manager.beginNodeTrx()
 
                 wtx.use {
-                            val parser = JsonParser.newParser()
+                            val parser = JsonBodyParser()
                     val shredder =
                         KotlinJsonStreamingShredder(wtx, parser)
                     shredder.call().result() // Sync mode returns already-completed Future

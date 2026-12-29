@@ -10,7 +10,6 @@ import io.vertx.core.Vertx
 import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
 import io.vertx.core.parsetools.JsonEventType
-import io.vertx.core.parsetools.JsonParser
 import it.unimi.dsi.fastutil.longs.LongArrayList
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
@@ -35,7 +34,7 @@ import java.io.File
  */
 class KotlinJsonStreamingShredder(
     private val wtx: JsonNodeTrx,
-    private val parser: JsonParser,
+    private val parser: JsonBodyParser,
     private val vertx: Vertx? = null,  // Optional - if null, runs synchronously (for testing)
     private val httpRequest: io.vertx.core.http.HttpServerRequest? = null, // HTTP request for back-pressure control
     private var insert: InsertPosition = InsertPosition.AS_FIRST_CHILD,
@@ -217,7 +216,7 @@ class KotlinJsonStreamingShredder(
 
                 parser.handler { event ->
             // Process pending end event FIRST before handling current event
-                    when (event.type()) {
+                    when (event.type) {
                         JsonEventType.START_OBJECT -> {
                             level++
                     // Flush any pending key-value before processing
@@ -227,7 +226,7 @@ class KotlinJsonStreamingShredder(
                         addObjectRecord(keyValue!!.field, value ?: NullValue(), value !is JsonObject && value !is JsonArray)
                                 keyValue = null
                             }
-                            val name = event.fieldName()
+                            val name = event.fieldName
                     if (lastEndEventType != null) {
                                 processEndArrayOrEndObject(name != null && firstParentKind() == JsonEventType.START_OBJECT)
                         lastEndEventType = null
@@ -238,7 +237,7 @@ class KotlinJsonStreamingShredder(
                             } else {
                                 keyValue = KeyValue(name, JsonObject())
                             }
-                            parentKind.addFirst(event.type())
+                            parentKind.addFirst(event.type)
                         }
 
                 JsonEventType.START_ARRAY -> {
@@ -248,7 +247,7 @@ class KotlinJsonStreamingShredder(
                         addObjectRecord(keyValue!!.field, value ?: NullValue(), value !is JsonObject && value !is JsonArray)
                         keyValue = null
                     }
-                    val name = event.fieldName()
+                    val name = event.fieldName
                     if (lastEndEventType != null) {
                         processEndArrayOrEndObject(name != null && firstParentKind() == JsonEventType.START_OBJECT)
                         lastEndEventType = null
@@ -260,11 +259,11 @@ class KotlinJsonStreamingShredder(
                     } else {
                         keyValue = KeyValue(name, JsonArray())
                     }
-                    parentKind.addFirst(event.type())
+                    parentKind.addFirst(event.type)
                 }
 
                         JsonEventType.VALUE -> {
-                            val name = event.fieldName()
+                            val name = event.fieldName
                     // Flush any pending key-value before processing
                             if (keyValue != null) {
                         val isNextTokenParentToken = name != null && firstParentKind() == JsonEventType.START_OBJECT
@@ -275,7 +274,7 @@ class KotlinJsonStreamingShredder(
                                 processEndArrayOrEndObject(name != null)
                         lastEndEventType = null
                             }
-                            val value = event.value()
+                            val value = event.value
                             if (name != null) {
                         keyValue = KeyValue(name, value ?: NullValue())
                                 } else {
@@ -293,14 +292,14 @@ class KotlinJsonStreamingShredder(
 
                 JsonEventType.END_OBJECT, JsonEventType.END_ARRAY -> {
                     if (keyValue != null) {
-                        addObjectRecord(keyValue!!.field, keyValue!!.value ?: NullValue(), event.type() == JsonEventType.END_OBJECT)
+                        addObjectRecord(keyValue!!.field, keyValue!!.value ?: NullValue(), event.type == JsonEventType.END_OBJECT)
                         keyValue = null
                     }
                     level--
                     if (lastEndEventType != null) {
-                        processEndArrayOrEndObject(event.type() == JsonEventType.END_OBJECT)
+                        processEndArrayOrEndObject(event.type == JsonEventType.END_OBJECT)
                     }
-                    lastEndEventType = event.type()
+                    lastEndEventType = event.type
                     if (parentKind.isNotEmpty()) parentKind.removeFirst()
                 }
 
@@ -382,10 +381,10 @@ class KotlinJsonStreamingShredder(
                     }
                 }
                 
-                val shredderEvent = when (event.type()) {
-                    JsonEventType.START_OBJECT -> ShredderEvent.StartObject(event.fieldName())
-                    JsonEventType.START_ARRAY -> ShredderEvent.StartArray(event.fieldName())
-                    JsonEventType.VALUE -> ShredderEvent.Value(event.fieldName(), event.value())
+                val shredderEvent = when (event.type) {
+                    JsonEventType.START_OBJECT -> ShredderEvent.StartObject(event.fieldName)
+                    JsonEventType.START_ARRAY -> ShredderEvent.StartArray(event.fieldName)
+                    JsonEventType.VALUE -> ShredderEvent.Value(event.fieldName, event.value)
                     JsonEventType.END_OBJECT -> ShredderEvent.EndObject
                     JsonEventType.END_ARRAY -> ShredderEvent.EndArray
                     else -> null

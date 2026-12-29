@@ -129,6 +129,7 @@ import io.sirix.index.interval.json.JsonValidTimeIndexListener;
 import io.sirix.service.json.replay.JsonReplayTransitionValidator;
 import java.util.concurrent.ThreadFactory;
 import io.sirix.access.trx.node.TransactionExecutionLock;
+import io.sirix.service.json.JsonNumber;
 
 import static java.util.Objects.requireNonNull;
 
@@ -2888,19 +2889,19 @@ final class JsonNodeTrxImpl extends
 
   @Override
   public JsonNodeTrx insertNumberValueAsFirstChild(Number value) {
-    requireNonNull(value);
+    JsonNumber.requireStorable(value);
     return insertPrimitiveAsChild(PrimitiveNodeType.NUMBER, null, value, false, true, true);
   }
 
   @Override
   public JsonNodeTrx insertNumberValueAsLastChild(Number value) {
-    requireNonNull(value);
+    JsonNumber.requireStorable(value);
     return insertPrimitiveAsChild(PrimitiveNodeType.NUMBER, null, value, false, true, false);
   }
 
   @Override
   public JsonNodeTrx insertNumberValueAsLeftSibling(Number value) {
-    requireNonNull(value);
+    JsonNumber.requireStorable(value);
     return insertPrimitiveAsSibling(PrimitiveNodeType.NUMBER, null, value, false, true);
   }
 
@@ -2931,7 +2932,7 @@ final class JsonNodeTrxImpl extends
 
   @Override
   public JsonNodeTrx insertNumberValueAsRightSibling(Number value) {
-    requireNonNull(value);
+    JsonNumber.requireStorable(value);
     return insertPrimitiveAsSibling(PrimitiveNodeType.NUMBER, null, value, false, false);
   }
 
@@ -4274,7 +4275,7 @@ final class JsonNodeTrxImpl extends
 
   @Override
   public JsonNodeTrx setNumberValue(final Number value) {
-    requireNonNull(value);
+    JsonNumber.requireStorable(value);
     if (lock != null) {
       lock.lock();
     }
