@@ -32,8 +32,9 @@ STUB_JAVA = textwrap.dedent(
         sys.exit("stub engine: failing on request")
     if "-jar" not in arguments:
         print("Using incubator modules")
-        query = os.environ.get("STUB_QUERY_" + arm, "sum50")
-        print("\\t".join([arguments[-1], "small", query, "warm", "120" if arm == "baseline" else "100", "7", "900"]))
+        records, values, query = arguments[-3:]
+        query = os.environ.get("STUB_QUERY_" + arm, query)
+        print("\\t".join([records, values, query, "warm", "120" if arm == "baseline" else "100", "7", "900"]))
         sys.exit(0)
     out = Path(arguments[arguments.index("-rff") + 1])
     pair = int(out.name.split("-")[0])
@@ -69,22 +70,26 @@ class FilteredAggregateKitTest(KitTestCase):
         return (self.out / "calls.txt").read_text(encoding="utf-8").split()
 
     def test_the_count_stage_puts_both_arms_on_one_line(self) -> None:
-        completed = self.kit("count", COUNT_RECORDS="100 20000")
+        completed = self.kit("count", COUNT_RECORDS="100 20000", COUNT_VALUES="wide", COUNT_QUERIES="sum0 min50")
         self.assertEqual(0, completed.returncode, completed.stderr)
         table = [line.split("\t") for line in (self.out / "count.tsv").read_text(encoding="utf-8").splitlines()]
         self.assertEqual(["bytes baseline", "bytes candidate"], table[0][4:6])
         self.assertEqual(
-            [[records, "small", "sum50", "warm", "120", "100", "7", "7", "900", "900"] for records in ("100", "20000")],
+            [
+                [records, "wide", query, "warm", "120", "100", "7", "7", "900", "900"]
+                for records in ("100", "20000")
+                for query in ("sum0", "min50")
+            ],
             table[1:],
         )
 
     def test_counts_of_different_queries_are_not_compared(self) -> None:
-        completed = self.kit("count", STUB_QUERY_candidate="sum1")
+        completed = self.kit("count", STUB_QUERY_candidate="sum1", COUNT_QUERIES="sum0")
         self.assertNotEqual(0, completed.returncode)
         self.assertIn("different queries", completed.stderr)
 
     def test_a_failing_arm_fails_the_count_stage(self) -> None:
-        completed = self.kit("count", STUB_FAIL="candidate")
+        completed = self.kit("count", STUB_FAIL="candidate", COUNT_QUERIES="sum0")
         self.assertNotEqual(0, completed.returncode)
         self.assertIn("counting candidate", completed.stderr + completed.stdout)
 

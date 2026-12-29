@@ -14,6 +14,8 @@
 #   BASELINE, CANDIDATE    commits of the arms          (origin/main, HEAD)
 #   RECORDS                records of the timed store   (1000000)
 #   COUNT_RECORDS          stores of the count stage    ("100 20000": one page, and many)
+#   COUNT_VALUES           what is counted              ("small wide")
+#   COUNT_QUERIES          what is counted              (all nine queries)
 #   COUNT_FLAGS            JVM flags of the count stage (e.g. "-Dcount.warmup=20")
 #   JMH_ARGS               more JMH arguments           (e.g. "-p values=small -p state=warm")
 #   PAIRS                  pairs without a ledger, or their upper limit with one (20)
@@ -67,16 +69,20 @@ need_arms() {
 }
 
 count() {
-  local arm records
+  local arm records values query
   need_arms
   for arm in baseline candidate; do
     : > "$OUT/count-$arm.tsv"
     for records in ${COUNT_RECORDS:-100 20000}; do
-      log "counting $arm over $records records"
-      # shellcheck disable=SC2086
-      "$JAVA" "${FLAGS[@]}" -Xms1g -Xmx1g ${COUNT_FLAGS:-} -cp "$OUT/$arm.jar" "$BENCHMARK" "$records" \
-        2> "$OUT/count-$arm-$records.log" | grep -P '^\d+\t' >> "$OUT/count-$arm.tsv" \
-        || die "counting $arm over $records records (see $OUT/count-$arm-$records.log)"
+      for values in ${COUNT_VALUES:-small wide}; do
+        for query in ${COUNT_QUERIES:-sum0 sum1 sum50 sum100 avg50 min50 max50 count50 sumAll}; do
+          log "counting $arm: $query over $records records, $values"
+          # shellcheck disable=SC2086
+          "$JAVA" "${FLAGS[@]}" -Xms1g -Xmx1g ${COUNT_FLAGS:-} -cp "$OUT/$arm.jar" \
+            "$BENCHMARK" "$records" "$values" "$query" 2> "$OUT/count-$arm.log" \
+            | grep -P '^\d+\t' >> "$OUT/count-$arm.tsv" || die "counting $arm (see $OUT/count-$arm.log)"
+        done
+      done
     done
   done
   printf 'records\tvalues\tquery\tstate\tbytes baseline\tbytes candidate\treads baseline\treads candidate\tread bytes baseline\tread bytes candidate\n' \

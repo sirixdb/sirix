@@ -272,8 +272,10 @@ final class NumberRegionFilteredAggregateTest {
     inBothLoops(() -> {
       for (final long lo : new long[] {Long.MIN_VALUE, -(1L << 61), 0L}) {
         final long[] out = new long[NumberRegionSimd.AGG_SLOTS];
-        assertTrue(FilteredAggregateFixture.aggregate(payload, header, tag, lo, 1L << 61, null, out));
-        FilteredAggregateFixture.assertAggregate(second, lo, 1L << 61, null, out, "verbatim longs");
+        for (final long[] live : new long[][] {null, randomLiveBits(perField, 5L)}) {
+          assertTrue(FilteredAggregateFixture.aggregate(payload, header, tag, lo, 1L << 61, live, out));
+          FilteredAggregateFixture.assertAggregate(second, lo, 1L << 61, live, out, "verbatim longs");
+        }
       }
     });
   }
@@ -323,6 +325,39 @@ final class NumberRegionFilteredAggregateTest {
       column.assertMatchesReference(Long.MIN_VALUE, Long.MAX_VALUE, live, "width " + width + ", some deleted");
       column.assertMatchesReference(column.header.tagMin[0] + 1L, Long.MAX_VALUE, null, "width " + width + ", open");
     });
+  }
+
+  /**
+   * The offsets of these values add up to 2^64 exactly, and only the carries out of their low halves
+   * take them there.
+   */
+  @Test
+  void aSumThatCrossesTheLimbByItsLowHalvesIsExact() {
+    final long[] values = new long[64];
+    Arrays.fill(values, Long.MIN_VALUE);
+    values[9] = -1L;
+    values[40] = -1L;
+    values[63] = Long.MIN_VALUE + 2L;
+    final FilteredAggregateFixture column = FilteredAggregateFixture.perTag(values, Long.SIZE, 0L);
+    inBothLoops(() -> column.assertMatchesReference(Long.MIN_VALUE, Long.MAX_VALUE, null, "carry of the low halves"));
+  }
+
+  /**
+   * Groups never reach behind the last one that may start, and a tail of values stays behind them.
+   */
+  @Test
+  void wholeGroupsEndWithTheLastOneThatMayStart() {
+    final int lanes = ColumnLoad.LANES;
+    for (final int start : new int[] {0, 5}) {
+      assertEquals(start, NumberRegionSimd.groupsEnd(start, -1), "no group fits the payload");
+      for (int last = start - lanes; last <= start + 3 * lanes; last++) {
+        int expected = start;
+        while (expected <= last) {
+          expected += lanes;
+        }
+        assertEquals(expected, NumberRegionSimd.groupsEnd(start, last), "start " + start + ", last " + last);
+      }
+    }
   }
 
   /** QRY-905: few current values, in every position of a word, across words that hold none. */
@@ -377,6 +412,17 @@ final class NumberRegionFilteredAggregateTest {
         assertEquals(start + expected, NumberRegionSimd.nextLive(live, start + k, start, start + n));
         assertEquals(start + k, NumberRegionSimd.nextLive(null, start + k, start, start + n));
       }
+    }
+  }
+
+  /** A bitmap may end with the column's last word: the search reads no word behind it. */
+  @Test
+  void theSearchForACurrentValueStaysInsideTheBitmap() {
+    for (final int start : new int[] {0, 64}) {
+      final long[] live = {1L, 0L};
+      final int end = start + 2 * Long.SIZE;
+      assertEquals(start, NumberRegionSimd.nextLive(live, start, start, end));
+      assertEquals(end, NumberRegionSimd.nextLive(live, start + 1, start, end));
     }
   }
 

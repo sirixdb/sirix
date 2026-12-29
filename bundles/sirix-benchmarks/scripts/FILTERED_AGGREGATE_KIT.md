@@ -37,8 +37,9 @@ The filter of `sum0` lies between the smallest and the largest value, so a page'
 it. Before anything is measured each query's answer is compared with a plain loop over the values.
 
 `count` prints, for every query, the bytes that all threads allocate and the read calls and bytes of
-the process, each as the median of nine runs after a warm-up, with one worker. It runs in the ordinary
-JVM, so these are the bytes left after the compiler's escape analysis. They are not the allocation legs
+the process, each as the median of nine runs after a warm-up, with one worker. Each query has a process
+of its own, because what the compiler saw of another query decides which objects it removes from this
+one. These are the bytes left after its escape analysis; two runs of one commit can differ by a tenth. They are not the allocation legs
 of [CONV-302](../../../spec/CONV-conventions.md#conv-302--timed-acceptance-verdict); the absolute
 budgets are the tests `FilteredNumberAggregateAllocationBudgetTest` and
 `NumberRegionFilteredAggregateAllocationTest`.
@@ -49,7 +50,7 @@ ledger and the tier `gate` it stops by the rule of CONV-302. A full pair takes a
 ## Trying the kit
 
 ```bash
-export RECORDS=2000 PAIRS=1 COUNT_RECORDS=100 COUNT_FLAGS="-Dcount.warmup=5 -Dcount.repeats=3"
+export RECORDS=2000 PAIRS=1 COUNT_RECORDS=100 COUNT_QUERIES="sum50 count50" COUNT_FLAGS="-Dcount.warmup=5 -Dcount.repeats=3"
 export JMH_ARGS="-p values=small -p query=sum50 -wi 1 -w 50ms -i 1 -r 50ms"
 $kit count /tmp/fa && $kit time /tmp/fa
 ```

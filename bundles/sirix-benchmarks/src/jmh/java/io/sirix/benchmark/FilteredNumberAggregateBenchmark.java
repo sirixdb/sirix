@@ -59,8 +59,10 @@ import java.util.concurrent.TimeUnit;
  * a plain loop over the values before anything is measured.
  *
  * <p>
- * {@code java -cp <jar> io.sirix.benchmark.FilteredNumberAggregateBenchmark <records>} counts
- * instead of timing: bytes allocated and storage reads per query, tab-separated, one worker.
+ * {@code java -cp <jar> io.sirix.benchmark.FilteredNumberAggregateBenchmark <records> <values>
+ * <query>} counts instead of timing: bytes allocated and storage reads of the query, tab-separated,
+ * with one worker. One process counts one query, because what the compiler saw of another one
+ * decides which objects it removes from this one.
  */
 @BenchmarkMode(Mode.AverageTime)
 @OutputTimeUnit(TimeUnit.MICROSECONDS)
@@ -79,9 +81,6 @@ public class FilteredNumberAggregateBenchmark {
    */
   private static final long SMALL_LIMIT = 1_000L;
   private static final long WIDE_LIMIT = 1L << 62;
-
-  private static final List<String> QUERIES =
-      List.of("sum0", "sum1", "sum50", "sum100", "avg50", "min50", "max50", "count50", "sumAll");
 
   @Param({"1000000"})
   public int records;
@@ -133,16 +132,12 @@ public class FilteredNumberAggregateBenchmark {
     try (JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(revision)) {
       buffers = reader.getStorageEngineReader().getBufferManager();
     }
-    for (final String checked : QUERIES) {
-      renewExecutor();
-      final String answer = run(text(checked));
-      final BigDecimal expected = expected(checked);
-      if (new BigDecimal(answer).round(MathContext.DECIMAL64).compareTo(expected.round(MathContext.DECIMAL64)) != 0) {
-        throw new IllegalStateException(checked + " over " + values + " answers " + answer + ", not " + expected);
-      }
-    }
-    if (query != null) {
-      text = text(query);
+    text = text(query);
+    renewExecutor();
+    final String answer = run(text);
+    final BigDecimal expected = expected(query);
+    if (new BigDecimal(answer).round(MathContext.DECIMAL64).compareTo(expected.round(MathContext.DECIMAL64)) != 0) {
+      throw new IllegalStateException(query + " over " + values + " answers " + answer + ", not " + expected);
     }
   }
 
@@ -282,37 +277,32 @@ public class FilteredNumberAggregateBenchmark {
     directory.toFile().delete();
   }
 
-  /** Allocation and storage reads of one query, each the median of {@code repeats} runs. */
+  /** Allocation and storage reads of the query, each the median of {@code repeats} runs. */
   private void count(final int warmup, final int repeats) throws IOException {
     final ThreadMXBean threadBean = (ThreadMXBean) ManagementFactory.getThreadMXBean();
-    for (final String counted : QUERIES) {
-      text = text(counted);
-      for (final String temperature : List.of("warm", "cold")) {
-        state = "cold";
-        prepare(); // no query profits from the pages another one left
-        state = temperature;
-        for (int i = 0; i < warmup; i++) {
-          prepare();
-          aggregate();
-        }
-        final long[] bytes = new long[repeats];
-        final long[] reads = new long[repeats];
-        final long[] readBytes = new long[repeats];
-        for (int i = 0; i < repeats; i++) {
-          prepare();
-          final long[] idle = storageReads();
-          final long[] io = storageReads();
-          final long before = threadBean.getTotalThreadAllocatedBytes();
-          aggregate();
-          bytes[i] = threadBean.getTotalThreadAllocatedBytes() - before;
-          final long[] after = storageReads();
-          // Reading the figures costs reads itself: as many as between the two samples before the query.
-          reads[i] = after[0] - io[0] - (io[0] - idle[0]);
-          readBytes[i] = Math.max(0L, after[1] - io[1] - (io[1] - idle[1]));
-        }
-        System.out.println(String.join("\t", Integer.toString(records), values, counted, temperature,
-            Long.toString(median(bytes)), Long.toString(median(reads)), Long.toString(median(readBytes))));
+    for (final String temperature : List.of("warm", "cold")) {
+      state = temperature;
+      for (int i = 0; i < warmup; i++) {
+        prepare();
+        aggregate();
       }
+      final long[] bytes = new long[repeats];
+      final long[] reads = new long[repeats];
+      final long[] readBytes = new long[repeats];
+      for (int i = 0; i < repeats; i++) {
+        prepare();
+        final long[] idle = storageReads();
+        final long[] io = storageReads();
+        final long before = threadBean.getTotalThreadAllocatedBytes();
+        aggregate();
+        bytes[i] = threadBean.getTotalThreadAllocatedBytes() - before;
+        final long[] after = storageReads();
+        // Reading the figures costs reads itself: as many as between the two samples before the query.
+        reads[i] = after[0] - io[0] - (io[0] - idle[0]);
+        readBytes[i] = Math.max(0L, after[1] - io[1] - (io[1] - idle[1]));
+      }
+      System.out.println(String.join("\t", Integer.toString(records), values, query, temperature,
+          Long.toString(median(bytes)), Long.toString(median(reads)), Long.toString(median(readBytes))));
     }
   }
 
@@ -335,20 +325,19 @@ public class FilteredNumberAggregateBenchmark {
   }
 
   public static void main(final String[] args) throws Exception {
-    if (args.length != 1) {
-      throw new IllegalArgumentException("usage: FilteredNumberAggregateBenchmark <records>");
+    if (args.length != 3) {
+      throw new IllegalArgumentException("usage: FilteredNumberAggregateBenchmark <records> <values> <query>");
     }
-    for (final String kind : List.of("small", "wide")) {
-      final FilteredNumberAggregateBenchmark counting = new FilteredNumberAggregateBenchmark();
-      counting.records = Integer.parseInt(args[0]);
-      counting.values = kind;
-      counting.threads = 1;
-      counting.open();
-      try {
-        counting.count(Integer.getInteger("count.warmup", 200), Integer.getInteger("count.repeats", 9));
-      } finally {
-        counting.close();
-      }
+    final FilteredNumberAggregateBenchmark counting = new FilteredNumberAggregateBenchmark();
+    counting.records = Integer.parseInt(args[0]);
+    counting.values = args[1];
+    counting.query = args[2];
+    counting.threads = 1;
+    counting.open();
+    try {
+      counting.count(Integer.getInteger("count.warmup", 400), Integer.getInteger("count.repeats", 9));
+    } finally {
+      counting.close();
     }
   }
 }

@@ -903,11 +903,12 @@ public final class NumberRegionSimd {
       final int lastGroup = plan == null
           ? end - LANES
           : Math.min(end - LANES, BitUnpackSimd.lastVectorGroupStart(payload.byteSize(), valueBytesOffset, bitWidth));
+      final int groupsEnd = groupsEnd(start, lastGroup);
       i = extremes
-          ? extremesOfGroups(payload, valueBytesOffset, plan, base, start, lastGroup, lo, span, liveBits, out)
+          ? extremesOfGroups(payload, valueBytesOffset, plan, base, start, groupsEnd, lo, span, liveBits, out)
           : Math.unsignedMultiplyHigh(span, n) == 0L
-              ? sumOfGroups(payload, valueBytesOffset, plan, lo - base, start, lastGroup, span, liveBits, out)
-              : wideSumOfGroups(payload, valueBytesOffset, plan, lo - base, start, lastGroup, span, liveBits, out);
+              ? sumOfGroups(payload, valueBytesOffset, plan, lo - base, start, groupsEnd, span, liveBits, out)
+              : wideSumOfGroups(payload, valueBytesOffset, plan, lo - base, start, groupsEnd, span, liveBits, out);
     }
     final int oneWordEnd = oneWordEnd(payload.byteSize() - valueBytesOffset, bitWidth);
     if (liveBits == null) {
@@ -955,21 +956,20 @@ public final class NumberRegionSimd {
   }
 
   /**
-   * Adds count and sum of the matching offsets of the groups up to {@code lastGroup} to {@code out}.
+   * Adds count and sum of the matching offsets of the groups up to {@code groupsEnd} to {@code out}.
    * The caller has checked that all offsets of the column add up within 64 bits.
    *
-   * @return the first value no group covers
+   * @return {@code groupsEnd}
    */
   private static int sumOfGroups(final MemorySegment payload, final int valueBytesOffset, final BitUnpackSimd.Plan plan,
-      final long packedLo, final int start, final int lastGroup, final long span, final long[] liveBits,
+      final long packedLo, final int start, final int groupsEnd, final long span, final long[] liveBits,
       final long[] out) {
     final LongVector packedLoV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, packedLo);
     final LongVector spanV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, span);
     LongVector sumV = LongVector.zero(ColumnLoad.LONG_SPECIES);
     long count = 0L;
-    int i = start;
     // Over the absolute index: with start added inside the loop, HotSpot keeps every bounds check.
-    for (; i <= lastGroup; i += LANES) {
+    for (int i = start; i < groupsEnd; i += LANES) {
       final LongVector offsets = (plan == null
           ? ColumnLoad.loadWords(payload, valueBytesOffset + (long) i * Long.BYTES)
           : plan.unpack(payload, valueBytesOffset, i)).sub(packedLoV);
@@ -981,7 +981,7 @@ public final class NumberRegionSimd {
       sumV = sumV.add(offsets, m);
     }
     addSum(out, count, sumV.reduceLanes(VectorOperators.ADD), 0L);
-    return i;
+    return groupsEnd;
   }
 
   /**
@@ -990,16 +990,15 @@ public final class NumberRegionSimd {
    * assigns.
    */
   private static int wideSumOfGroups(final MemorySegment payload, final int valueBytesOffset,
-      final BitUnpackSimd.Plan plan, final long packedLo, final int start, final int lastGroup, final long span,
+      final BitUnpackSimd.Plan plan, final long packedLo, final int start, final int groupsEnd, final long span,
       final long[] liveBits, final long[] out) {
     final LongVector packedLoV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, packedLo);
     final LongVector spanV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, span);
     LongVector sumV = LongVector.zero(ColumnLoad.LONG_SPECIES);
     LongVector highV = LongVector.zero(ColumnLoad.LONG_SPECIES);
     long count = 0L;
-    int i = start;
     // Over the absolute index: with start added inside the loop, HotSpot keeps every bounds check.
-    for (; i <= lastGroup; i += LANES) {
+    for (int i = start; i < groupsEnd; i += LANES) {
       final LongVector offsets = (plan == null
           ? ColumnLoad.loadWords(payload, valueBytesOffset + (long) i * Long.BYTES)
           : plan.unpack(payload, valueBytesOffset, i)).sub(packedLoV);
@@ -1012,7 +1011,7 @@ public final class NumberRegionSimd {
       highV = highV.add(offsets.lanewise(VectorOperators.LSHR, Integer.SIZE), m);
     }
     addSum(out, count, sumV.reduceLanes(VectorOperators.ADD), highV.reduceLanes(VectorOperators.ADD));
-    return i;
+    return groupsEnd;
   }
 
   /**
@@ -1086,22 +1085,21 @@ public final class NumberRegionSimd {
   }
 
   /**
-   * Count and extremes of the matching values of the groups up to {@code lastGroup}, into
+   * Count and extremes of the matching values of the groups up to {@code groupsEnd}, into
    * {@code out}. The stored values are compared, not the offsets: they order signed at every width,
    * and the offsets of a wide span do not.
    *
-   * @return the first value no group covers
+   * @return {@code groupsEnd}
    */
   private static int extremesOfGroups(final MemorySegment payload, final int valueBytesOffset,
-      final BitUnpackSimd.Plan plan, final long base, final int start, final int lastGroup, final long lo,
+      final BitUnpackSimd.Plan plan, final long base, final int start, final int groupsEnd, final long lo,
       final long span, final long[] liveBits, final long[] out) {
     final LongVector packedLoV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, lo - base);
     final LongVector spanV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, span);
     LongVector minV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, Long.MAX_VALUE);
     LongVector maxV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, Long.MIN_VALUE);
     long count = 0L;
-    int i = start;
-    for (; i <= lastGroup; i += LANES) {
+    for (int i = start; i < groupsEnd; i += LANES) {
       final LongVector stored = plan == null
           ? ColumnLoad.loadWords(payload, valueBytesOffset + (long) i * Long.BYTES)
           : plan.unpack(payload, valueBytesOffset, i);
@@ -1118,7 +1116,15 @@ public final class NumberRegionSimd {
       out[AGG_MIN] = LaneExtremes.min(minV, LANES) + base;
       out[AGG_MAX] = LaneExtremes.max(maxV, LANES) + base;
     }
-    return i;
+    return groupsEnd;
+  }
+
+  /**
+   * First value behind the whole groups counted from {@code start}, when the last of them may start
+   * at {@code lastGroup}; {@code start} when not even one may.
+   */
+  static int groupsEnd(final int start, final int lastGroup) {
+    return start + (Math.max(0, lastGroup - start + LANES) & -LANES);
   }
 
   /**
