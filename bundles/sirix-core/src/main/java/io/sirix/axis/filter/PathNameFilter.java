@@ -26,20 +26,21 @@ import io.brackit.query.atomic.QNm;
 
 /**
  * <p>
- * Match qname of ELEMENT or ATTRIBUTE by key.
+ * Match qname of ELEMENT or ATTRIBUTE by its prefix and local name. Names are compared, not their
+ * hashes: "Aa" and "BB" share one.
  * </p>
  */
 public final class PathNameFilter extends AbstractFilter<PathSummaryReader> {
 
   /**
-   * Key of local name to test.
+   * Local name to test.
    */
-  private final int localNameKey;
+  private final String localName;
 
   /**
-   * Key of prefix to test.
+   * Prefix to test, empty for a name without one.
    */
-  private final int prefixKey;
+  private final String prefix;
 
   /**
    * Default constructor.
@@ -49,10 +50,10 @@ public final class PathNameFilter extends AbstractFilter<PathSummaryReader> {
    */
   public PathNameFilter(final PathSummaryReader rtx, final QNm name) {
     super(rtx);
-    prefixKey = (name.getPrefix() == null || name.getPrefix().isEmpty())
-        ? -1
-        : rtx.keyForName(name.getPrefix());
-    localNameKey = rtx.keyForName(name.getLocalName());
+    prefix = name.getPrefix() == null
+        ? ""
+        : name.getPrefix();
+    localName = name.getLocalName();
   }
 
   /**
@@ -64,19 +65,20 @@ public final class PathNameFilter extends AbstractFilter<PathSummaryReader> {
   public PathNameFilter(final PathSummaryReader rtx, final String name) {
     super(rtx);
     final int index = name.indexOf(":");
-    if (index != -1) {
-      prefixKey = rtx.keyForName(name.substring(0, index));
-    } else {
-      prefixKey = -1;
-    }
-
-    localNameKey = rtx.keyForName(name.substring(index + 1));
+    prefix = index == -1
+        ? ""
+        : name.substring(0, index);
+    localName = name.substring(index + 1);
   }
 
   @Override
   public boolean filter() {
-    return getTrx().isNameNode()
-        && getTrx().getLocalNameKey() == localNameKey
-        && getTrx().getPrefixKey() == prefixKey;
+    if (!getTrx().isNameNode()) {
+      return false;
+    }
+    final QNm name = getTrx().getName();
+    return localName.equals(name.getLocalName()) && prefix.equals(name.getPrefix() == null
+        ? ""
+        : name.getPrefix());
   }
 }

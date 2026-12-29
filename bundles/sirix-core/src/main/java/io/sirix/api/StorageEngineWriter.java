@@ -364,6 +364,7 @@ public interface StorageEngineWriter extends StorageEngineReader {
    * @return the key for the name
    * @throws NullPointerException if {@code kind} is {@code null}
    */
+  @Override
   int keyForName(String name, NodeKind kind);
 
   /**

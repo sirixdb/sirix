@@ -1,0 +1,123 @@
+/*
+ * Copyright (c) 2026, SirixDB. All rights reserved.
+ */
+package io.sirix.query;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import io.brackit.query.Query;
+import io.brackit.query.compiler.translator.SequentialPipelineStrategy;
+import io.sirix.JsonTestHelper;
+import io.sirix.api.json.JsonResourceSession;
+import io.sirix.index.projection.ProjectionIndexCatalog;
+import io.sirix.index.projection.ProjectionIndexRegistry;
+import io.sirix.query.json.BasicJsonDBStore;
+import io.sirix.query.json.JsonDBCollection;
+import io.sirix.query.scan.SirixVectorizedExecutor;
+import io.sirix.spec.Verifies;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+
+/**
+ * A query reads the field it names (TXN-921, clause 4), with and without the scan executor and a
+ * projection, when another field has the same hash or a name that looks like a path.
+ */
+final class CollidingFieldNamesQueryTest {
+
+  private static final int RECORDS = 3_000;
+
+  @BeforeEach
+  @AfterEach
+  void clear() {
+    SequentialPipelineStrategy.setVectorizedExecutor(null);
+    ProjectionIndexRegistry.clear();
+    ProjectionIndexCatalog.clearCache();
+    JsonTestHelper.deleteEverything();
+  }
+
+  /** The first field is stored first, so it owns the key that is the hash both have. */
+  @ParameterizedTest
+  @CsvSource({"Aa,BB,false", "BB,Aa,false", "AaBB,BBAa,false", "Aa,BB,true", "BB,Aa,true", "?,'',false", "a/b,a,false"})
+  @Verifies("TXN-921")
+  void eachQueryReadsItsOwnField(final String first, final String second, final boolean projection) throws Exception {
+    final StringBuilder json = new StringBuilder("[");
+    long firstSum = 0;
+    long secondSum = 0;
+    int firstAbove = 0;
+    int secondAbove = 0;
+    for (int i = 0; i < RECORDS; i++) {
+      final int a = i % 7;
+      final int b = 100 + i % 11;
+      json.append(i == 0
+          ? ""
+          : ",")
+          .append("{\"")
+          .append(first)
+          .append("\":")
+          .append(a)
+          .append(",\"")
+          .append(second)
+          .append("\":")
+          .append(b)
+          .append('}');
+      firstSum += a;
+      secondSum += b;
+      firstAbove += a > 3
+          ? 1
+          : 0;
+      secondAbove += b > 105
+          ? 1
+          : 0;
+    }
+    final Map<String, String> answers = new LinkedHashMap<>();
+    final String records = "for $r in jn:doc('json-path1','names.jn')[] ";
+    answers.put("sum(" + records + "return $r.\"" + first + "\")", Long.toString(firstSum));
+    answers.put("sum(" + records + "return $r.\"" + second + "\")", Long.toString(secondSum));
+    answers.put("count(" + records + "where $r.\"" + first + "\" gt 3 return $r)", Integer.toString(firstAbove));
+    answers.put("count(" + records + "where $r.\"" + second + "\" gt 105 return $r)", Integer.toString(secondAbove));
+    answers.put("max(" + records + "return $r.\"" + first + "\")", "6");
+    answers.put("min(" + records + "return $r.\"" + second + "\")", "100");
+
+    try (
+        final BasicJsonDBStore store =
+            BasicJsonDBStore.newBuilder().location(JsonTestHelper.PATHS.PATH1.getFile().getParent()).build();
+        final SirixQueryContext context = SirixQueryContext.createWithJsonStore(store);
+        final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
+      new Query(chain, "jn:store('json-path1','names.jn','" + json.append(']') + "')").evaluate(context);
+      if (projection) {
+        new Query(chain, "let $doc := jn:doc('json-path1','names.jn') let $made := jn:create-projection-index($doc, "
+            + "'/[]', ('/[]/" + first + "', '/[]/" + second + "'), ('long', 'long')) return sdb:commit($doc)").evaluate(
+                context);
+      }
+      check(chain, context, answers);
+      final JsonDBCollection collection = store.lookup("json-path1");
+      try (final JsonResourceSession session = collection.getDatabase().beginResourceSession("names.jn")) {
+        final SirixVectorizedExecutor executor =
+            new SirixVectorizedExecutor(session, session.getMostRecentRevisionNumber(), 2);
+        SequentialPipelineStrategy.setVectorizedExecutor(executor);
+        try {
+          check(chain, context, answers);
+        } finally {
+          SequentialPipelineStrategy.setVectorizedExecutor(null);
+          executor.close();
+        }
+      }
+    }
+  }
+
+  private static void check(final SirixCompileChain chain, final SirixQueryContext context,
+      final Map<String, String> answers) {
+    for (final Map.Entry<String, String> answer : answers.entrySet()) {
+      final ByteArrayOutputStream out = new ByteArrayOutputStream();
+      new Query(chain, answer.getKey()).serialize(context, new PrintStream(out, true, StandardCharsets.UTF_8));
+      assertEquals(answer.getValue(), out.toString(StandardCharsets.UTF_8).strip(), answer.getKey());
+    }
+  }
+}
