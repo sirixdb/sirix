@@ -278,6 +278,48 @@ final class NodeHistoryJoinWorkBudgetTest {
     return changes;
   }
 
+  /** Lists that end alike share a common list when it suits half of them, although the others are too far from it. */
+  @Test
+  void aCommonListHasToSuitHalfOfTheListsThatEndAlike() {
+    final int[] common = common(0);
+    final int[] end = Arrays.copyOfRange(common, 192, 200);
+    final Object[] entries = new Object[SLOTS];
+    entries[0] = member(1, common);
+    entries[1] = member(2, common);
+    for (int i = 2; i < 4; i++) {
+      entries[i] = IntStream.concat(Arrays.stream(unlike(i, 60)), Arrays.stream(end)).toArray();
+    }
+    assertJoined(1, 2, entries, written(entries));
+  }
+
+  /**
+   * Nodes that drift from their common list get one more when it halves what they have of their own.
+   * Otherwise each commit would bring another one.
+   */
+  @Test
+  void anotherCommonListHalvesTheOwnRevisions() {
+    final int[] common = Arrays.stream(unlike(500, 38)).map(revision -> 2 * revision).toArray();
+    for (int alone = 2; alone <= 3; alone++) {
+      final Object[] entries = new Object[SLOTS];
+      for (int i = 0; i < 60; i++) {
+        entries[i] = member(1 + i, common);
+      }
+      final Map<Integer, int[]> changes = new HashMap<>();
+      for (int i = 0; i < 4; i++) {
+        // Three more changes that the four have in common, and two or three that each has alone.
+        final IntStream own = IntStream.concat(IntStream.of(3, 5, 7), IntStream.range(10 + 5 * i, 10 + 5 * i + alone));
+        changes.put(10 * i, IntStream.concat(Arrays.stream((int[]) entries[10 * i]), own.map(at -> common[at] + 1))
+                                     .sorted()
+                                     .toArray());
+      }
+      final Written written = changed(entries, changes);
+      // Of their own they had 6 and 7 revisions with the first one, and would have 3 and 4.
+      assertJoined(alone == 2
+          ? 2
+          : 1, 0, entries, written);
+    }
+  }
+
   /** One write looks for four groups and leaves the others to the next one. */
   @Test
   void oneWriteFindsFourGroupsAtMost() {
