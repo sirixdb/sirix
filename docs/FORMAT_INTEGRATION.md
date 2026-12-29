@@ -181,9 +181,10 @@ Bytes of one commit to a store of 100,000 orders, mean of four:
 ### The sum of the parts
 
 Alone, the parts save in the files of SH1 100k: 1 and 2 together 50.3 MB, 3 about 10 MB, 4 85.5 MB, 5 10.4 MB,
-6 83.9 MB, 7 about 2.7 MB. That is about 243 MB; together they save 218.1 MB. The missing 25 MB were promised
-twice (counted against main before #1692): the sections of part 6 and the columns of parts 2 and 4 both remove the slot directories, lengths and
-repeated key bytes of the same leaves. No part stores more in the joined format than alone.
+6 83.9 MB, 7 about 2.7 MB. That is about 243 MB; together they save 218.1 MB. These numbers are against main before #1692;
+against main of today, which holds part 1, it is 209.7 MB. The missing 25 MB were promised twice: the sections of part 6 and
+the columns of parts 2 and 4 both remove the slot directories, lengths and repeated key bytes of the same leaves. No part
+stores more in the joined format than alone.
 
 | Lane | Its part alone | Joined |
 |---|---:|---:|
@@ -277,7 +278,10 @@ operations:
 | The same, bytes read | 29,468 | 62,519 | The leaf that is stored again is read whole |
 | Leaves of the path and name index, commit of one record, bytes | 148,916 | 148,940 | 3 bytes for each leaf |
 
-Nothing on this list allocates more than on main. Three things did, and are repaired:
+Nothing on this list allocates more than on main. Two rare operations of the change log do, counted again with the same
+result: a slab of 200 inserts with one value far from all others (24,000 → 41,936 bytes) and the insert and removal of a flag row
+outside part 0 (6,863 → 8,822 bytes); the [list of the part](CHANGE_LOG_ENCODING.md#what-remains) has both. Three other things
+did, and are repaired:
 
 | Operation | Main | Before | Now | Cause |
 |---|---:|---:|---:|---|
@@ -350,6 +354,8 @@ and whose prices change in the same, irregular commits has the shape too. No mea
 A list can therefore join a common list of its page now and say only what differs
 ([FMT-244](../spec/FMT-disk-format.md#fmt-244--joined-lists-of-a-node-history-page)):
 
+Counted before M1, against main before #1692:
+
 | Bytes | Main | Joined format without it | With it |
 |---|---:|---:|---:|
 | `SHARED`, commit of one change | 5,214 | 7,091 | 3,066 |
@@ -417,6 +423,10 @@ After the last change of what a commit writes (the ordered search of the entries
 on 2026-12-29 and passed: the default suites, JSON seeds 100, 200, 300 and 1000, seed 2000 with 300 records and 15 revisions,
 XML seeds 1798525748, 1798525892 and 1798526030, power loss seeds 11, 21 and 31. That is 400 histories with every revision read
 back after every commit, 16 more with 2,434 stores after a crash, 25 minutes beside other work.
+
+The way a leaf is rebuilt from its fragments changed after that, so a third run followed on the same day, with the same JSON and
+power loss seeds and the XML seeds 1798533145, 1798533250 and 1798533359: 368 histories and 12 with 2,299 stores after a crash,
+17 minutes, all pass.
 
 `ExactOrRefusedTest` adds 51 values that only look like a time or are odd doubles: each is stored exactly or not in the narrow
 form. `FormatDamageFuzz` damaged 1,700 places (seeds 11, 99, and 77 on a store with `FULL`): 1,053 were refused or declined, 647
