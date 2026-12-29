@@ -140,7 +140,7 @@ final class NumberRegionFilteredAggregateTest {
    * A value that is not current stays out, however far the column's values and the interval reach.
    */
   @ParameterizedTest
-  @ValueSource(longs = {0L, 1000L, -1000L, 1L << 40, -(1L << 40)})
+  @ValueSource(longs = {0L, 1L, 50L, -50L, 1000L, 1L << 40, -(1L << 40)})
   void deletedValuesStayOutWhereverTheColumnLies(final long base) {
     final FilteredAggregateFixture column = FilteredAggregateFixture.perTag(randomResiduals(1024, 10, base), 10, base);
     final long[] live = randomLiveBits(1024, 29L);
@@ -292,7 +292,11 @@ final class NumberRegionFilteredAggregateTest {
     final long[] second = new long[perField];
     final Random random = new Random(3L);
     for (int i = 0; i < values.length; i++) {
-      values[i] = random.nextLong();
+      values[i] = i == 7
+          ? Long.MIN_VALUE
+          : i == 9
+              ? Long.MAX_VALUE
+              : random.nextLong();
       tags[i] = 1 + (i & 1);
       if ((i & 1) == 1) {
         second[i >>> 1] = values[i];
