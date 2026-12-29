@@ -5,6 +5,7 @@ package io.sirix.page;
 
 import io.sirix.node.Bytes;
 import io.sirix.node.NodeKind;
+import io.sirix.page.pax.DoubleRegion;
 import io.sirix.page.row.RowLanes;
 import io.sirix.page.row.RowPage;
 import io.sirix.page.row.RowRecordFixture;
@@ -21,6 +22,7 @@ import net.jqwik.api.Property;
 import org.junit.jupiter.api.Test;
 
 import java.lang.foreign.ValueLayout;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -33,6 +35,7 @@ import java.util.TreeSet;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** FMT-274: the lanes of a page and the records beside them are the records of the page, once each and with their values. */
@@ -108,6 +111,17 @@ final class RowLanesConformanceTest {
       final RowLanes none = view(123_456, -1);
       assertEquals(0, none.open(rows));
       assertEquals(0, none.otherCount());
+      assertFalse(none.hasName());
+      for (final RowRecordFixture record : inRows.values()) {
+        if (record.kind() >= 48) {
+          // No row has the path, but the page is still one with the name.
+          final RowLanes elsewhere = view(record.name(), 123_456_789);
+          assertEquals(0, elsewhere.open(rows));
+          assertEquals(0, elsewhere.otherCount());
+          assertTrue(elsewhere.hasName());
+          break;
+        }
+      }
     } finally {
       page.close();
     }
@@ -117,6 +131,7 @@ final class RowLanesConformanceTest {
       final TreeSet<Integer> expected, final Map<Integer, RowRecordFixture> records) {
     final RowLanes lanes = view(name, path);
     final int groups = lanes.open(rows);
+    assertTrue(lanes.hasName());
     final TreeSet<Integer> seen = new TreeSet<>();
     for (int i = 0; i < lanes.otherCount(); i++) {
       assertTrue(seen.add(lanes.others()[i]), "a record twice");
@@ -144,6 +159,7 @@ final class RowLanesConformanceTest {
           before = slots[row];
           assertTrue(seen.add(slots[row]), "a record twice");
           assertEquals(lanes.kind(group, 0), records.get(slots[row]).kind());
+          assertEquals(lanes.pathNodeKey(group, 0), records.get(slots[row]).path());
         }
       }
       assertEquals(count, lanes.liveCount(group));
@@ -229,6 +245,12 @@ final class RowLanesConformanceTest {
         assertEquals((live[row >>> 6] >>> row & 1) != 0 && low <= numbers[row] && numbers[row] <= high,
             (bits[row >>> 6] >>> row & 1) != 0, () -> "range " + low + " to " + high);
       }
+      final long[] others = bits.clone();
+      lanes.invert(group, others);
+      assertEquals(77, others[rows + 63 >>> 6]);
+      for (int row = 0; row < rows + 63 >>> 6 << 6; row++) {
+        assertEquals(row < rows && (bits[row >>> 6] >>> row & 1) == 0, (others[row >>> 6] >>> row & 1) != 0);
+      }
       comparedRanges++;
     }
   }
@@ -290,6 +312,18 @@ final class RowLanesConformanceTest {
           ? RowRecordFixture.textOf(stored)
           : stored;
       assertArrayEquals(expected, textAt(lanes, lanes.textOfRow(row)));
+      if (valueClass == ValueClass.NUMBER_BYTES) {
+        final Number number = NodeKind.deserializeNumber(Bytes.wrapForRead(stored));
+        assertEquals(number, lanes.numberValue(row));
+        final int[] scale = new int[1];
+        final long unscaled = lanes.decimal(lanes.textOfRow(row), scale);
+        if (scale[0] != KeyValueLeafPage.DECIMAL_SCALE_UNAVAILABLE) {
+          assertEquals(number, BigDecimal.valueOf(unscaled, scale[0]));
+        } else {
+          assertFalse(number instanceof BigDecimal decimal && decimal.unscaledValue().bitLength() < Long.SIZE
+              && decimal.scale() >= 0 && decimal.scale() <= DoubleRegion.MAX_DECIMAL_SCALE);
+        }
+      }
       if (different > 0) {
         assertArrayEquals(expected, textAt(lanes, lanes.textOfCode((int) codes[row])));
       }

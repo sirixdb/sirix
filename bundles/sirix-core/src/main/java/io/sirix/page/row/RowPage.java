@@ -249,6 +249,33 @@ public final class RowPage {
     return slot & (1 << blockShift) - 1;
   }
 
+  /**
+   * Copy all runs, in the order of their slots, for a reader that needs each of them once: this takes one pass over the
+   * blocks, where asking {@link #run} for each run finds its block and its place anew.
+   *
+   * @param target with room for {@link RowRecords#SLOTS} runs
+   * @return how many there are
+   */
+  int copyRuns(final long[] target) {
+    int count = 0;
+    final int blocks = RowRecords.SLOTS >>> blockShift;
+    for (int i = 0; i < blocks; i++) {
+      final long block = blocksAt + (long) i * BLOCK_BYTES;
+      final int starts = Long.bitCount(word(block));
+      if (starts != 0) {
+        final long elsewhere = word(block + BLOCK_ELSEWHERE);
+        // The first of the list is the run that reaches into the block from the one in front.
+        final long runs = elsewhere == 0
+            ? block + BLOCK_RUNS
+            : elsewhere;
+        for (int run = 1; run <= starts; run++) {
+          target[count++] = word(runs + (long) run * Long.BYTES);
+        }
+      }
+    }
+    return count;
+  }
+
   /** Whether a row covers a slot, be it one of removed markers. */
   public boolean covers(final int slot) {
     return run(slot) < 0;

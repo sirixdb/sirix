@@ -3620,7 +3620,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   }
 
   /** {@link #getFusedObjectNamedNumberValueDecimalFromSlot} of the number whose tag is at {@code payloadStart}. */
-  static long decimalAt(final MemorySegment sp, final long payloadStart, final int[] scaleOut) {
+  public static long decimalAt(final MemorySegment sp, final long payloadStart, final int[] scaleOut) {
     if (sp.get(ValueLayout.JAVA_BYTE, payloadStart) != NumberTypeTag.BIG_DECIMAL) {
       scaleOut[0] = DECIMAL_SCALE_UNAVAILABLE;
       return 0L;

@@ -48,17 +48,19 @@ import java.util.concurrent.TimeUnit;
  * <pre>
  *   RowScanCounts load SLOTTED|ROWS SH1|CLICKBENCH|JSONBENCH STORE SOURCE
  *   RowScanCounts forms STORE DATABASE RESOURCE
- *   RowScanCounts allocation|callgrind WORKLOAD STORE QUERIES|all WARMUP
+ *   RowScanCounts allocation|callgrind WORKLOAD STORE QUERIES|all WARMUP [cold|warm]
  * </pre>
  *
  * {@code forms} says how many pages of the last revision of a store have which form, so that no table compares a
  * store with itself. {@code allocation} prints for each query, once with empty caches and once with what WARMUP runs left, the bytes
  * that the process allocates, the reads from the store and the pages that made their slotted form.
- * {@code callgrind} has to run under {@code valgrind --tool=callgrind --instr-atstart=no} and writes one dump
- * for each of these runs. Start it with one processor ({@code -XX:ActiveProcessorCount=1}): the work must not depend on
+ * {@code callgrind} has to run under {@code valgrind --tool=callgrind --instr-atstart=no} and writes dumps
+ * of runs like these. Start it with one processor ({@code -XX:ActiveProcessorCount=1}): the work must not depend on
  * how threads share it.
  */
 public final class RowScanCounts {
+
+  private static final int RUNS_IN_DUMPS = 6;
 
   private RowScanCounts() {}
 
@@ -135,6 +137,30 @@ public final class RowScanCounts {
     return queries;
   }
 
+  /**
+   * A dump named {@code run} for each of some runs. The compiler of the JVM works beside the first ones, so the smallest of
+   * them is what the query costs; what is between two runs has dumps of its own.
+   */
+  private static void dump(final BasicJsonDBStore store, final SirixQueryContext context, final String query,
+      final boolean cold) throws IOException, InterruptedException {
+    control("--instr=on");
+    for (int run = 0; run < RUNS_IN_DUMPS; run++) {
+      if (cold) {
+        clearCaches();
+      }
+      System.gc();
+      control("--dump=between");
+      answer(store, context, query);
+      control("--dump=run");
+    }
+    control("--instr=off");
+  }
+
+  private static void clearCaches() {
+    ProjectionIndexCatalog.clearCache();
+    Databases.clearGlobalCaches();
+  }
+
   private static void count(final String[] arguments) throws IOException, InterruptedException {
     final boolean callgrind = arguments[0].equals("callgrind");
     final Map<Integer, String> queries = queries(arguments[1]);
@@ -150,39 +176,41 @@ public final class RowScanCounts {
     try (var store = BasicJsonDBStore.newBuilder().location(Path.of(arguments[2])).build();
         var context = SirixQueryContext.createWithJsonStore(store)) {
       for (final Map.Entry<Integer, String> query : queries.entrySet()) {
-        for (final boolean cold : new boolean[] {true, false}) {
+        for (final boolean cold : arguments.length == 5
+            ? new boolean[] {true, false}
+            : new boolean[] {arguments[5].equals("cold")}) {
           long best = Long.MAX_VALUE;
           for (int run = 0; run < warmup; run++) {
+            // As the run that is measured, so that what it needs is compiled.
+            if (cold) {
+              clearCaches();
+            }
             final long from = threads.getCurrentThreadCpuTime();
             answer(store, context, query.getValue());
             best = Math.min(best, threads.getCurrentThreadCpuTime() - from);
           }
           if (cold) {
-            ProjectionIndexCatalog.clearCache();
-            Databases.clearGlobalCaches();
+            clearCaches();
           }
           System.gc();
           final long reads = EngineWorkCounters.SCRATCH_READ_BORROWS.read();
           final long expanded = RowPagesInStores.expandedPages();
           final long bytes = threads.getTotalThreadAllocatedBytes();
-          if (callgrind) {
-            control("--instr=on");
-          }
           final long start = System.nanoTime();
           final String answer = answer(store, context, query.getValue());
           final long nanos = System.nanoTime() - start;
+          final long bytesAfter = threads.getTotalThreadAllocatedBytes();
+          final long readsAfter = EngineWorkCounters.SCRATCH_READ_BORROWS.read();
+          final long expandedAfter = RowPagesInStores.expandedPages();
           if (callgrind) {
-            control("--dump=" + arguments[1] + '-' + query.getKey() + (cold
-                ? "-cold"
-                : "-warm"));
-            control("--instr=off");
+            dump(store, context, query.getValue(), cold);
           }
           System.out.printf("count %s %d %s bytes %d reads %d expanded %d micros %d best %d answer %08x %d%n", arguments[1],
               query.getKey(), cold
                   ? "cold"
                   : "warm",
-              threads.getTotalThreadAllocatedBytes() - bytes, EngineWorkCounters.SCRATCH_READ_BORROWS.read() - reads,
-              RowPagesInStores.expandedPages() - expanded, nanos / 1_000, best / 1_000,
+              bytesAfter - bytes, readsAfter - reads,
+              expandedAfter - expanded, nanos / 1_000, best / 1_000,
               answer.hashCode(), answer.length());
         }
       }

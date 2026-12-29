@@ -3,6 +3,8 @@
  */
 package io.sirix.page.row;
 
+import io.sirix.page.KeyValueLeafPage;
+
 import org.jspecify.annotations.Nullable;
 
 import java.lang.foreign.MemorySegment;
@@ -36,9 +38,11 @@ public final class RowLanes {
   private static final int WORDS = RowRecords.SLOTS >>> 6;
   private static final int FIRST_TEMPLATES = 64;
   private static final int FIRST_GROUPS = 16;
+  private static final int KEY_INTS = 3;
   /** What a template says of a shape: that it does not have the first field, or has it but not as a lane needs it. */
   private static final int NO_FIELD = -1;
   private static final int ONE_BY_ONE = -2;
+  private static final int ON_ANOTHER_PATH = -3;
 
   private final int fields;
   private final int[] names;
@@ -48,8 +52,11 @@ public final class RowLanes {
   // What is known of the shapes of a table, by the first long of a shape: the span of records that must be live, then
   // the record of each field.
   private long[] entries = new long[0];
-  private int[] templateKeys = new int[2 * FIRST_TEMPLATES];
+  /** A hash table: the first long of a shape plus 1, its template, and how many records it has. */
+  private int[] templateKeys = new int[KEY_INTS * FIRST_TEMPLATES];
   private int[] templateRecords;
+  /** The first long of the entry of each field, so that a page does not have to read the shape table again. */
+  private long[] templateHeads;
   private int templates;
   /** How many of them have the first field, and so a place in the array of records. */
   private int templatesWithField;
@@ -64,8 +71,11 @@ public final class RowLanes {
   private int[] live = new int[FIRST_GROUPS];
   private long[] liveRows = new long[FIRST_GROUPS * WORDS];
   private int[] groupOfShape = new int[FIRST_GROUPS];
+  private int[] recordsOfShape = new int[FIRST_GROUPS];
+  private final long[] runs = new long[RowRecords.SLOTS];
   private final int[] others = new int[RowRecords.SLOTS];
   private int otherCount;
+  private boolean hasName;
 
   // The lane that was asked for last.
   private long base;
@@ -111,6 +121,7 @@ public final class RowLanes {
     this.ofOneObject = ofOneObject;
     this.templateInts = 2 + fields;
     this.templateRecords = new int[FIRST_TEMPLATES * templateInts];
+    this.templateHeads = new long[FIRST_TEMPLATES * templateInts];
   }
 
   /**
@@ -122,6 +133,7 @@ public final class RowLanes {
     opened = next;
     groups = 0;
     otherCount = 0;
+    hasName = false;
     if (entries != next.entries()) {
       // Another table can have other shapes at the same place.
       entries = next.entries();
@@ -130,22 +142,35 @@ public final class RowLanes {
       Arrays.fill(templateKeys, 0);
     }
     final int usedShapes = next.usedShapes();
-    boolean found = false;
+    if (groupOfShape.length < usedShapes) {
+      groupOfShape = new int[Math.max(usedShapes, 2 * groupOfShape.length)];
+      recordsOfShape = new int[groupOfShape.length];
+    }
+    boolean oneByOne = false;
     for (int shape = 0; shape < usedShapes; shape++) {
-      final int known = templateOf((int) next.word(next.shapeAt(shape)));
-      if (known == NO_FIELD) {
+      final int key = keyOf((int) next.word(next.shapeAt(shape)));
+      final int known = templateKeys[key + 1];
+      recordsOfShape[shape] = templateKeys[key + 2];
+      groupOfShape[shape] = NO_FIELD;
+      if (known < 0) {
+        hasName |= known == ON_ANOTHER_PATH;
         continue;
       }
-      if (!found) {
-        found = true;
-        prepare(usedShapes);
-      }
+      oneByOne |= templateRecords[known] == ONE_BY_ONE;
       addGroup(shape, known);
     }
-    if (found) {
-      findRows(usedShapes);
+    if (groups != 0) {
+      hasName = true;
+      if (oneByOne || !takeAllRows(usedShapes)) {
+        findRows();
+      }
     }
     return groups;
+  }
+
+  /** Whether some row of the page may have a field with the name of the first one, on any path. */
+  public boolean hasName() {
+    return hasName;
   }
 
   private RowPage page() {
@@ -154,13 +179,6 @@ public final class RowLanes {
       throw new IllegalStateException("No page is open");
     }
     return page;
-  }
-
-  private void prepare(final int usedShapes) {
-    if (groupOfShape.length < usedShapes) {
-      groupOfShape = new int[Math.max(usedShapes, 2 * groupOfShape.length)];
-    }
-    Arrays.fill(groupOfShape, 0, usedShapes, NO_FIELD);
   }
 
   private void addGroup(final int shape, final int known) {
@@ -182,38 +200,48 @@ public final class RowLanes {
 
   // ==================== WHAT IS KNOWN OF A SHAPE ====================
 
-  /** Where in {@link #templateRecords} the template of a shape is, or {@link #NO_FIELD}. */
-  private int templateOf(final int firstLong) {
-    final int mask = templateKeys.length / 2 - 1;
-    int slot = (firstLong / ShapeEntry.LONGS) * 0x9E37_79B1 >>> 7 & mask;
-    for (int key; (key = templateKeys[2 * slot]) != 0; slot = slot + 1 & mask) {
+  /**
+   * The place of a shape in {@link #templateKeys}. The int behind it says where in {@link #templateRecords} its template
+   * is, or {@link #NO_FIELD}.
+   */
+  private int keyOf(final int firstLong) {
+    final int mask = templateKeys.length / KEY_INTS - 1;
+    int at = placeOf(firstLong, mask);
+    for (int key; (key = templateKeys[KEY_INTS * at]) != 0; at = at + 1 & mask) {
       if (key == firstLong + 1) {
-        return templateKeys[2 * slot + 1];
+        return KEY_INTS * at;
       }
     }
     if (2 * (templates + 1) > mask) {
-      return makeRoomAndAdd(firstLong);
+      makeRoom();
+      return keyOf(firstLong);
     }
+    final int records = recordsOf(firstLong);
+    final int made = makeTemplate(firstLong, records);
     templates++;
-    templateKeys[2 * slot] = firstLong + 1;
-    return templateKeys[2 * slot + 1] = makeTemplate(firstLong);
+    templateKeys[KEY_INTS * at] = firstLong + 1;
+    templateKeys[KEY_INTS * at + 1] = made;
+    templateKeys[KEY_INTS * at + 2] = records;
+    return KEY_INTS * at;
   }
 
-  private int makeRoomAndAdd(final int firstLong) {
+  private static int placeOf(final int firstLong, final int mask) {
+    return (firstLong / ShapeEntry.LONGS) * 0x9E37_79B1 >>> 7 & mask;
+  }
+
+  private void makeRoom() {
     final int[] old = templateKeys;
     templateKeys = new int[2 * old.length];
-    final int mask = templateKeys.length / 2 - 1;
-    for (int i = 0; i < old.length; i += 2) {
-      if (old[i] != 0) {
-        int slot = ((old[i] - 1) / ShapeEntry.LONGS) * 0x9E37_79B1 >>> 7 & mask;
-        while (templateKeys[2 * slot] != 0) {
-          slot = slot + 1 & mask;
+    final int mask = templateKeys.length / KEY_INTS - 1;
+    for (int from = 0; from < old.length; from += KEY_INTS) {
+      if (old[from] != 0) {
+        int at = placeOf(old[from] - 1, mask);
+        while (templateKeys[KEY_INTS * at] != 0) {
+          at = at + 1 & mask;
         }
-        templateKeys[2 * slot] = old[i];
-        templateKeys[2 * slot + 1] = old[i + 1];
+        System.arraycopy(old, from, templateKeys, KEY_INTS * at, KEY_INTS);
       }
     }
-    return templateOf(firstLong);
   }
 
   private int recordsOf(final int firstLong) {
@@ -232,22 +260,27 @@ public final class RowLanes {
     return table.records(low);
   }
 
-  private int makeTemplate(final int firstLong) {
-    final int records = recordsOf(firstLong);
+  private int makeTemplate(final int firstLong, final int records) {
     int first = NO_FIELD;
+    int without = NO_FIELD;
     boolean repeated = false;
     for (int record = 0; record < records; record++) {
-      if (isField(firstLong, record, 0)) {
-        repeated |= first != NO_FIELD;
-        first = record;
+      if (isNamed(firstLong, record, 0)) {
+        if (isOnPath(firstLong, record, 0)) {
+          repeated |= first != NO_FIELD;
+          first = record;
+        } else {
+          without = ON_ANOTHER_PATH;
+        }
       }
     }
     if (first == NO_FIELD) {
-      return NO_FIELD;
+      return without;
     }
     final int at = templatesWithField++ * templateInts;
     if (templateRecords.length < at + templateInts) {
       templateRecords = Arrays.copyOf(templateRecords, 2 * templateRecords.length);
+      templateHeads = Arrays.copyOf(templateHeads, templateRecords.length);
     }
     templateRecords[at + 2] = first;
     templateRecords[at] = first;
@@ -256,15 +289,30 @@ public final class RowLanes {
         && (!ofOneObject || findObject(firstLong, records, first, at));
     if (!asLane) {
       templateRecords[at] = ONE_BY_ONE;
+      return at;
+    }
+    for (int field = 0; field < fields; field++) {
+      final int record = templateRecords[at + 2 + field];
+      if (record != MISSING) {
+        templateHeads[at + 2 + field] = entries[firstLong + record * ShapeEntry.LONGS];
+      }
     }
     return at;
   }
 
   private boolean isField(final int firstLong, final int record, final int field) {
+    return isNamed(firstLong, record, field) && isOnPath(firstLong, record, field);
+  }
+
+  private boolean isNamed(final int firstLong, final int record, final int field) {
     final int at = firstLong + record * ShapeEntry.LONGS;
     return ShapeEntry.nameKey(entries[at + ShapeEntry.NAME]) == names[field]
-        && RowRecordKinds.has(ShapeEntry.kind(entries[at]), RowRecordKinds.NAME)
-        && (paths[field] == -1 || ShapeEntry.pathNodeKey(entries[at]) == paths[field]);
+        && RowRecordKinds.has(ShapeEntry.kind(entries[at]), RowRecordKinds.NAME);
+  }
+
+  private boolean isOnPath(final int firstLong, final int record, final int field) {
+    return paths[field] == -1
+        || ShapeEntry.pathNodeKey(entries[firstLong + record * ShapeEntry.LONGS]) == paths[field];
   }
 
   private int valueClass(final int firstLong, final int record) {
@@ -310,31 +358,62 @@ public final class RowLanes {
 
   // ==================== THE ROWS OF THE GROUPS ====================
 
-  private void findRows(final int usedShapes) {
+  /**
+   * Take the number of rows of each group from the codes of the shapes, which stand behind the header of the body: one
+   * cache line for most pages, where the runs of a page of a few large rows are in as many lines as it has blocks.
+   *
+   * @return false if a row of the page is not live, or the page has several bodies
+   */
+  private boolean takeAllRows(final int usedShapes) {
     final RowPage page = page();
-    if (usedShapes == 1 && page.fragments() == 1 && templateRecords[template[0]] != ONE_BY_ONE) {
-      // The body says how many rows it has. If the page covers the slots of all of them, all are live.
-      final long lanesAndBody = page.word(page.shapeAt(0) + (long) Long.BYTES);
-      final int all = ((int) (page.word(lanesAndBody >>> 32) >>> RowPageLayout.ROWS_SHIFT) & RowPageLayout.TEN_BITS) + 1;
-      if (page.coveredSlots() == all * recordsOf((int) page.word(page.shapeAt(0)))) {
-        rows[0] = all;
-        live[0] = all;
-        return;
+    if (page.fragments() != 1) {
+      return false;
+    }
+    final long bodyAt = page.word(page.shapeAt(0) + (long) Long.BYTES) >>> 32;
+    final long header = page.word(bodyAt);
+    if (((int) (header >>> RowPageLayout.SHAPES_SHIFT) & RowPageLayout.TEN_BITS) + 1 != usedShapes) {
+      return false; // all rows of a shape are gone
+    }
+    final int all = ((int) (header >>> RowPageLayout.ROWS_SHIFT) & RowPageLayout.TEN_BITS) + 1;
+    if (usedShapes == 1) {
+      if (page.coveredSlots() != all * recordsOfShape[0]) {
+        return false;
+      }
+      rows[0] = all;
+      live[0] = all;
+      return true;
+    }
+    final int codeWidth = Integer.SIZE - Integer.numberOfLeadingZeros(usedShapes - 1);
+    final long codesAt = bodyAt + RowPageLayout.HEADER_BYTES + (long) usedShapes * RowPageLayout.SHAPE_NUMBER_BYTES;
+    LaneKernels.decode(page.frame(), codesAt << 3, codeWidth, codeWidth, all, runs);
+    int covered = 0;
+    for (int row = 0; row < all; row++) {
+      covered += recordsOfShape[(int) runs[row]];
+    }
+    if (page.coveredSlots() != covered) {
+      return false;
+    }
+    // Every row is there, so the shapes have the numbers that they have in the body.
+    for (int row = 0; row < all; row++) {
+      final int group = groupOfShape[(int) runs[row]];
+      if (group != NO_FIELD) {
+        rows[group]++;
       }
     }
+    System.arraycopy(rows, 0, live, 0, groups);
+    return true;
+  }
+
+  private void findRows() {
+    final RowPage page = page();
     Arrays.fill(liveRows, 0, groups * WORDS, 0);
-    for (int slot = 0; slot < RowRecords.SLOTS;) {
-      final long run = page.run(slot);
-      if (run >= 0) {
-        slot++;
-        continue;
-      }
-      final int last = RowPage.last(run);
+    final int count = page.copyRuns(runs);
+    for (int i = 0; i < count; i++) {
+      final long run = runs[i];
       final int group = groupOfShape[RowPage.shape(run)];
       if (group != NO_FIELD) {
-        addRun(run, group, slot, last);
+        addRun(run, group, RowPage.first(run), RowPage.last(run));
       }
-      slot = last + 1;
     }
   }
 
@@ -405,18 +484,14 @@ public final class RowLanes {
     if (record == MISSING) {
       return;
     }
-    for (int slot = 0; slot < RowRecords.SLOTS;) {
-      final long run = page.run(slot);
-      if (run >= 0) {
-        slot++;
-        continue;
-      }
-      final int last = RowPage.last(run);
+    final int count = page.copyRuns(runs);
+    for (int i = 0; i < count; i++) {
+      final long run = runs[i];
       final int rowSlot = RowPage.rowSlot(run);
-      if (RowPage.shape(run) == shapes[group] && slot <= rowSlot + firstRecord && last >= rowSlot + lastRecord) {
+      if (RowPage.shape(run) == shapes[group] && RowPage.first(run) <= rowSlot + firstRecord
+          && RowPage.last(run) >= rowSlot + lastRecord) {
         target[RowPage.rank(run)] = rowSlot + record;
       }
-      slot = last + 1;
     }
   }
 
@@ -435,11 +510,15 @@ public final class RowLanes {
 
   /** The record kind of a field in the rows of a group, or {@link #MISSING}. */
   public int kind(final int group, final int field) {
-    final RowPage page = page();
-    final int record = templateRecords[template[group] + 2 + field];
-    return record == MISSING
+    final int at = template[group] + 2 + field;
+    return templateRecords[at] == MISSING
         ? MISSING
-        : ShapeEntry.kind(entries[(int) page.word(page.shapeAt(shapes[group])) + record * ShapeEntry.LONGS]);
+        : ShapeEntry.kind(templateHeads[at]);
+  }
+
+  /** The path node key of a field that the rows of a group have. */
+  public int pathNodeKey(final int group, final int field) {
+    return ShapeEntry.pathNodeKey(templateHeads[template[group] + 2 + field]);
   }
 
   /**
@@ -450,18 +529,17 @@ public final class RowLanes {
    */
   public int lane(final int group, final int field) {
     final RowPage page = page();
-    final int record = templateRecords[template[group] + 2 + field];
-    if (record == MISSING) {
+    final int at = template[group] + 2 + field;
+    if (templateRecords[at] == MISSING) {
       return valueClass = MISSING;
     }
     final long shape = page.shapeAt(shapes[group]);
-    final long entryAndValues = page.word(shape);
-    final long head = entries[(int) entryAndValues + record * ShapeEntry.LONGS];
+    final long head = templateHeads[at];
     valueClass = ShapeEntry.valueClass(head);
     if (valueClass == ValueClass.NONE) {
       return valueClass;
     }
-    final int value = (int) (entryAndValues >>> 32) + ShapeEntry.valueIndex(head) * RowPage.VALUE_BYTES;
+    final int value = (int) (page.word(shape) >>> 32) + ShapeEntry.valueIndex(head) * RowPage.VALUE_BYTES;
     body = page.word(shape + Long.BYTES) >>> 32;
     reference = RowPage.reference(valueClass, value, (int) body, 0);
     texts = page.word(value);
@@ -556,6 +634,18 @@ public final class RowLanes {
     Arrays.fill(target, 0, rows[group] + 63 >>> 6, 0);
   }
 
+  /** Exchange the rows that are in a bitmap and those that are not. */
+  public void invert(final int group, final long[] bitmap) {
+    final int count = rows[group];
+    final int words = count + 63 >>> 6;
+    for (int word = 0; word < words; word++) {
+      bitmap[word] = ~bitmap[word];
+    }
+    if ((count & 63) != 0) {
+      bitmap[words - 1] &= (1L << count) - 1;
+    }
+  }
+
   /** All rows of a group. */
   public void fill(final int group, final long[] target) {
     final int count = rows[group];
@@ -598,6 +688,27 @@ public final class RowLanes {
     final long next = offset + offsetWidth;
     final long end = page.word(next >>> 3) >>> (next & 7) & mask;
     return body + (texts >>> RowPage.TEXTS_SHIFT & RowPage.PLACE_MASK) + start | end - start << 32;
+  }
+
+  /**
+   * The decimal number that a text of a lane of class {@link ValueClass#NUMBER_BYTES} is.
+   *
+   * @param text from {@link #textOfCode} or {@link #textOfRow}
+   * @param scale gets the digits behind the point, or {@link KeyValueLeafPage#DECIMAL_SCALE_UNAVAILABLE} for a number of
+   *        another type, and for one whose digits or whose scale that method does not give
+   * @return the number without its point
+   */
+  public long decimal(final long text, final int[] scale) {
+    final RowPage page = page();
+    if (!RowRecords.isNumberOfBytes(page.frame(), (int) text, (int) (text >>> 32))) {
+      throw page.damage(RowRecords.NOT_ONE_NUMBER);
+    }
+    return KeyValueLeafPage.decimalAt(page.frame(), (int) text, scale);
+  }
+
+  /** The number of a row, of any class of numbers; makes an object. */
+  public Number numberValue(final int row) {
+    return page().numberValue(reference | row);
   }
 
   /** The place of the text of a row in {@link #memory}, and in the high 32 bits its length. */
