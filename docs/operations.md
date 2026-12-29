@@ -556,8 +556,9 @@ that database always overlap never reaches that point: the resource stays readab
 write, and its history carries `commitOutcome: "unknown"`. Stop the requests to that database for a
 moment, or restart the server.
 
-A request that created the resource it failed to commit to removes it and reports an ordinary
-failure: nothing of it exists.
+For failures in newly created or staged resources, see
+[TXN-705, clause 5](../spec/TXN-transactions-durability.md#txn-705--unknown-durability-outcome-and-no-fsync-retry):
+the report becomes an ordinary failure only after successful removal.
 
 `NodeTrx.truncateTo(revision)` whose force fails throws an ordinary unchecked exception, not a
 `CommitOutcomeUnknownException`. The published revisions stay readable. From then on the transaction and

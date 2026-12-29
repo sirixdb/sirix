@@ -222,6 +222,11 @@ public interface NodeTrx extends NodeReadOnlyTrx {
    * {@link #runLocked(Runnable)} scope. The cursor still refers to the truncated revision afterwards;
    * close or roll back the transaction without committing through it.
    *
+   * <p>
+   * If a durability barrier fails, close and reopen the database before retrying. The published
+   * history remains readable, but further writes are refused while the history is in doubt.
+   * {@code spec: TXN-705} clauses 1 and 3
+   *
    * @param revision the revision to truncate to
    * @return NodeTrx return current instance
    * @throws SirixRevisionPrunedException if retention has pruned the target revision
@@ -240,7 +245,8 @@ public interface NodeTrx extends NodeReadOnlyTrx {
    * Close the write transaction after fencing asynchronous storage work. Post notifications use
    * independent session-owned views and are not awaited here. Writer-lock acquisition is bounded;
    * timeout retains ownership for retry. Uncommitted modifications must first be committed or rolled
-   * back.
+   * back, except for terminal writers, whose cleanup follows the outcomes described by
+   * {@link #commit(String, Instant)}.
    *
    * @throws IllegalStateException if invoked from a same-database commit callback (see
    *         {@link PostCommitHook#postCommit(NodeReadOnlyTrx)}) or an enclosing execution scope (see
