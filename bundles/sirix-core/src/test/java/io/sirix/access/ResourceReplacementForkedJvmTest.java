@@ -180,9 +180,12 @@ final class ResourceReplacementForkedJvmTest {
 
   private Path crashImage(final Path databasePath, final int step) throws IOException {
     final Path image = directory.resolve("crash-" + step);
+    // The open database holds this file locked; Windows forbids reading it even for a copy. The image
+    // does not need it: opening a database creates its lock file.
+    final Path lock = databasePath.resolve(DatabaseConfiguration.DatabasePaths.LOCK.getFile());
     final List<Path> entries;
     try (Stream<Path> tree = Files.walk(databasePath)) {
-      entries = tree.toList();
+      entries = tree.filter(entry -> !entry.equals(lock)).toList();
     }
     for (final Path entry : entries) {
       Files.copy(entry, image.resolve(databasePath.relativize(entry).toString()));
