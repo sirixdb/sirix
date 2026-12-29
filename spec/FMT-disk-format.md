@@ -2061,7 +2061,7 @@ page. Pin the bytes of a reference with a hash in every body.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [FormatReservations.java](../bundles/sirix-core/src/main/java/io/sirix/page/FormatReservations.java):`RESERVED_PAGE_KIND_ID_ROW_PAGE` **Planned:** RowPageEncoder.java, RowPageImage.java.
+- **Code:** [RowPageEncoder.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageEncoder.java); [FormatReservations.java](../bundles/sirix-core/src/main/java/io/sirix/page/FormatReservations.java):`RESERVED_PAGE_KIND_ID_ROW_PAGE` **Planned:** RowPageImage.java.
 - **Verified by:** No existing test mapped. **Planned:** RowPageConformanceTest.java, RowPagePropertyTest.java, RowPageStoreRoundTripTest.java.
 - **Evidence class:** code+test
 - **Gap/note:** Written on 2026-12-28 for the row form of document pages, FMT-260 to FMT-273. The encoder, the decoder and the page checks exist and are called by tests only: no writer emits page kind 22 and the page reader refuses it by name until the reader of FMT-272 lands. What is built, the choices a maintainer could take differently and their price are in ROW_FORM_BUILD.md.
@@ -2112,10 +2112,10 @@ reader does not exist, and that a store holds no page of this kind.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [ShapeEntry.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/ShapeEntry.java) **Planned:** RowPageEncoder.java.
+- **Code:** [RowPageEncoder.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageEncoder.java):`findRows`, `buildShape`; [ShapeEntry.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/ShapeEntry.java)
 - **Verified by:** No existing test mapped. **Planned:** RowPageConformanceTest.java, RowPagePropertyTest.java.
 - **Evidence class:** code+test
-- **Gap/note:** The prototype kept links of up to 30,000 keys and counts of up to 1,024 in the shape wherever they led. A list to which every commit appends then gave the table a new shape with every commit, and the table never shrinks. The rules below keep everything that leaves a row out of its shape. ROW_FORM_BUILD.md has the sizes with both rules.
+- **Gap/note:** The prototype kept links of up to 30,000 keys and counts of up to 1,024 in the shape wherever they led. A list to which every commit appends then gave the table a new shape with every commit, and the table never shrinks. With the limit of 64 below such a list gives a handful of shapes. A limit of 0 was measured as well: the pages of an SH1 store of 100,000 contracts then take 28.3 MB and not 25.6 MB, with the same number of shapes. ROW_FORM_BUILD.md has the comparison.
 
 The records of a page, removed markers included, MUST be divided into rows in ascending slot order. A
 record starts a row when one of these holds, and otherwise belongs to the row of the record in front:
@@ -2141,27 +2141,28 @@ The *shape* of a row of n records says of each record:
 - the value class, for the kinds that have a value (FMT-263);
 - each link that its kind has: parent, right sibling, left sibling, first child, last child. A link is
   *none*; or a distance d in node keys, not 0, when the target is one of the n records or the slot
-  directly behind them; or, for the parent only, *as the root*, when it equals the parent of the root;
+  directly behind them, or when d is at most 64 in either direction; or, for the parent only, *as the root*, when it equals the parent of the root;
   or *listed* (FMT-262). The first of these that holds MUST be taken. The parent and the siblings of the
   root are not part of the shape: they stand in the link lanes of the page;
 - the child count, for containers, when the last child is none or a distance and the count is at most
   1,024, and else *listed*;
 - the descendant count, for containers: *absent* in a resource without descendant counts (FMT-501);
-  the count, when it is at most the number of records behind this one in the row; and else *listed*.
+  the count, when the last child is none or a distance and the count is at most 64 or at most the
+  number of records behind this one in the row; and else *listed*.
 
 Two rows have the same shape exactly when all of this is equal.
 
 **Acceptance criteria.** For each rule write a page where only this rule divides two records and one
 where it does not, and compare the rows with the ones written by hand. For arbitrary pages compare the
 division with a model that applies the rules record by record. Append to one list in 100 commits and
-require that the shape table gets no shape after the first two.
+require that the shape table gets no shape once the list has more than 64 records.
 
 ### FMT-262 — Body of a row page
 
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** Not written yet. **Planned:** RowPageLayout.java, RowPageEncoder.java, RowPageDirectory.java.
+- **Code:** [RowPageLayout.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageLayout.java); [RowPageEncoder.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageEncoder.java); [RowPageDirectory.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageDirectory.java)
 - **Verified by:** No existing test mapped. **Planned:** RowPageConformanceTest.java, RowPagePropertyTest.java.
 - **Evidence class:** code+test
 - **Gap/note:** Offsets in this requirement count from the first byte of the body. The body is made to be read in place (FMT-272): every address follows from the header, the shapes and the descriptors by additions.
@@ -2204,7 +2205,9 @@ as u16 in ascending order, and their targets, always relative to the root, in 2^
 of a row of removed markers, and a document root, has no link.
 The writer MUST take the form with the fewest bytes, counting the lane as ceil(R·w / 8). Among equals
 it MUST prefer relative over not relative, then the smaller width, then the smaller base. A form with
-outliers has at least one.
+outliers has at least one, and its base is the smallest target that has a code. For this comparison
+each outlier counts with 2 bytes and with those that the widest relative target of the lane needs; a
+form without room for a code beside *null* and the outlier does not take part.
 
 *Revision lanes.* A descriptor is a u16. Bits 0–6: the width. Bit 11: a dictionary. Bits 12–13: lg.
 Every other bit is zero. Without a dictionary the base follows, the smallest revision of the lane, and
@@ -2309,7 +2312,7 @@ outside the range at both ends and require a refusal. Reading and writing a text
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** Not written yet. **Planned:** RowPageEncoder.java, RowPageDirectory.java.
+- **Code:** [RowPageEncoder.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageEncoder.java):`writeGroups`; [RowPageDirectory.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageDirectory.java)
 - **Verified by:** No existing test mapped. **Planned:** RowPageConformanceTest.java, RowPagePropertyTest.java.
 - **Evidence class:** code+test
 - **Gap/note:** Values of a row share a word so that reading an object touches one cache line and not one per field. A reader derives every position from these rules, so they belong to the format.
@@ -2344,7 +2347,7 @@ and compare. The property test of FMT-262 covers arbitrary mixtures.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** Not written yet. **Planned:** RowPageEncoder.java, RowFormChoice.java.
+- **Code:** [RowPageEncoder.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageEncoder.java):`encode` **Planned:** RowFormChoice.java.
 - **Verified by:** No existing test mapped. **Planned:** RowFormChoiceConformanceTest.java, RowPagePropertyTest.java.
 - **Evidence class:** code+test
 - **Gap/note:** The rule and the refusals of the encoder exist; the writer that asks them does not yet.
@@ -2352,7 +2355,7 @@ and compare. The property test of FMT-262 covers arbitrary mixtures.
 A page that a transaction is changing has the slotted form in memory. The form on storage is chosen
 each time the page is written. A writer MUST take the row form when none of the following holds and the
 image of the row page, together with the bytes that its new shapes add to the shape table, takes at
-most 90 % of the bytes of the slotted form. It MUST take the slotted form otherwise. The choice of one
+most 90 % of the bytes of the slotted form, both before the codec of the page frame (FMT-220). It MUST take the slotted form otherwise. The choice of one
 page never fails a commit.
 
 | Limit | At the limit |
@@ -2363,7 +2366,7 @@ page never fails a commit.
 | 1,048,576 records in all shapes of a resource, a removed marker included | the same |
 | 1,024 records in a shape, 1,024 rows, 1,024 shapes on a page | cannot be passed: a page has 1,024 slots |
 | a name key or path node key outside the range of a signed 32-bit integer | slotted form |
-| a node key below -1, or a page key above 2^53 - 1 | slotted form |
+| a link to a node key below 0, or a page key above 2^53 - 1 | slotted form |
 | a record in the overflow-slot sidecar of FMT-201's record page | slotted form |
 | a text compressed with FSST (string payload flag 1) | slotted form; a writer that wants the row form encodes the page before texts are compressed |
 | a value above the inline limit of 1,023 bytes | overflow page, as in the slotted form |
@@ -2421,7 +2424,8 @@ most 65,536 shapes and 1,048,576 records. A shape is:
 
 A distance of 0 does not exist, so the smallest value of a distance is 3. No two shapes of a table are
 equal. A record of kind 24 or 31 is the first of its shape. Removed markers stand only with removed
-markers, 1, 2, 4, 8, 16, 32 or 64 of them. A record whose last child is listed has a listed child count.
+markers, 1, 2, 4, 8, 16, 32 or 64 of them. A record whose last child is listed has a listed
+child count, and a descendant count that is listed or absent.
 
 *Adding shapes.* A commit that adds shapes MUST write exactly one shape-table page. Its segment holds
 the new shapes. It also takes over the newest older segment as long as that one has fewer than 65,536
@@ -2485,7 +2489,7 @@ writer adds shapes. Count locks and allocations of a read: none.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [ShapeReader.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/ShapeReader.java) **Planned:** RowPageDirectory.java, RowPageDecoder.java, RowPageCheck.java.
+- **Code:** [RowPageDirectory.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageDirectory.java); [RowPageDecoder.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageDecoder.java); [ShapeReader.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/ShapeReader.java) **Planned:** RowPageCheck.java.
 - **Verified by:** [ShapeTablePageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeTablePageConformanceTest.java) **Planned:** RowPageDamageConformanceTest.java.
 - **Evidence class:** code+test
 - **Gap/note:** The page checksum (FMT-202, FMT-249) finds accidental damage first. These rules hold when it is off or matches. They cannot tell a changed letter of a text from the right one; the checksum can.
@@ -2522,8 +2526,8 @@ reader does not need to find out that a writer could have chosen a shorter form.
 
 *Shape table.* A shape-table page is checked by itself when it is read, and against the pages it names
 when the table is made. A reader MUST check every field of FMT-266 before it uses a shape: limits, minimal
-varints, known kinds, classes that fit the kind, distances that lead to a record of the shape or the
-slot behind it, a parent *as the root* only behind the first record, counts within the bounds of
+varints, known kinds, classes that fit the kind, distances that lead to a record of the shape, to
+the slot behind it or at most 64 away, a parent *as the root* only behind the first record, counts within the bounds of
 FMT-261, the order and number of kinds that FMT-266 allows, no two equal shapes, sizes of older segments that agree with their pages, and the exact end.
 
 **Acceptance criteria.** For each rule write an image that breaks only this rule and require the

@@ -140,8 +140,8 @@ public final class ShapeFixture {
 
   static void varint(final ByteArrayOutputStream out, final long value) {
     long rest = value;
-    while (rest > 0x7F) {
-      out.write((int) ((rest & 0x7F) | 0x80));
+    while (rest >>> 7 != 0) {
+      out.write((int) ((rest & 127) | 128));
       rest >>>= 7;
     }
     out.write((int) rest);
@@ -209,9 +209,11 @@ public final class ShapeFixture {
                   : random.nextInt(8) == 0
                       ? 1_024
                       : random.nextInt(5),
-          isContainer(kind)
-              ? random.nextInt(records - i + 2) - 2
-              : 0));
+          !isContainer(kind)
+              ? 0
+              : last == LISTED
+                  ? -1 - random.nextInt(2)
+                  : random.nextInt(Math.max(64, records - 1 - i) + 3) - 2));
     }
     return new Shape(entries);
   }
@@ -235,6 +237,13 @@ public final class ShapeFixture {
     }
     if (mark == 2 && parent) {
       return AS_ROOT;
+    }
+    if (mark == 3) {
+      // Out of the row, as far as a shape can say.
+      final int distance = 1 + random.nextInt(64);
+      return random.nextBoolean()
+          ? distance
+          : -distance;
     }
     final int target = random.nextInt(records);
     return (target >= record

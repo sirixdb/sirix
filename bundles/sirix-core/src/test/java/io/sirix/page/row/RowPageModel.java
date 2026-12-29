@@ -1,0 +1,622 @@
+/*
+ * Copyright (c) 2026, SirixDB. All rights reserved.
+ */
+package io.sirix.page.row;
+
+import io.sirix.page.row.ShapeFixture.Entry;
+import io.sirix.page.row.ShapeFixture.Shape;
+
+import org.jspecify.annotations.Nullable;
+
+import java.io.ByteArrayOutputStream;
+import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.TreeMap;
+import java.util.TreeSet;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * A slow reader of the body of a row page, written from FMT-261 to FMT-264 and sharing no code with the
+ * product. It also requires what the writer has to choose, as far as it can be seen in one page.
+ */
+public final class RowPageModel {
+
+  /** The records by slot, each as the image that the slotted form has. */
+  public final Map<Integer, byte[]> records = new TreeMap<>();
+  /** The first slot and the number of records of each row. */
+  public final List<List<Integer>> rows = new ArrayList<>();
+  /** The sections that the page has, by name; for tests that want to reach all of them. */
+  public final TreeSet<String> sections = new TreeSet<>();
+
+  private record Column(int valueClass, List<Integer> values) {
+  }
+
+  private record Place(int shape, int column, int first) {
+  }
+
+  private static final int[] LINK_OF_LISTED = {0, 1, 2, 3, 4};
+
+  private final byte[] body;
+  private int at;
+
+  private RowPageModel(final byte[] body) {
+    this.body = body;
+  }
+
+  /** Read a body. */
+  public static RowPageModel read(final byte[] body, final long pageKey, final List<Shape> table) {
+    final RowPageModel model = new RowPageModel(body);
+    model.read(pageKey, table);
+    return model;
+  }
+
+  private long bits(final long bit, final int width) {
+    BigInteger value = BigInteger.ZERO;
+    for (int i = width - 1; i >= 0; i--) {
+      final long position = bit + i;
+      value = value.shiftLeft(1);
+      if (((body[(int) (position >>> 3)] >>> (position & 7)) & 1) != 0) {
+        value = value.or(BigInteger.ONE);
+      }
+    }
+    return value.longValue();
+  }
+
+  private long[] lane(final int count, final int width) {
+    final long[] values = new long[count];
+    for (int i = 0; i < count; i++) {
+      values[i] = bits((at * 8L) + ((long) i * width), width);
+    }
+    at += (count * width + 7) / 8;
+    return values;
+  }
+
+  private int unsigned(final int bytes) {
+    final int value = (int) bits(at * 8L, bytes * 8);
+    at += bytes;
+    return value;
+  }
+
+  private long signed(final int bytes) {
+    final long value = bits(at * 8L, bytes * 8) << (64 - 8 * bytes) >> (64 - 8 * bytes);
+    at += bytes;
+    return value;
+  }
+
+  private static int width(final long largest) {
+    return largest == 0
+        ? 0
+        : BigInteger.valueOf(largest).bitLength();
+  }
+
+  private static int log(final long value) {
+    int log = 0;
+    while (log < 3 && !(value >= -(1L << ((8 << log) - 1)) && value < 1L << ((8 << log) - 1))) {
+      log++;
+    }
+    return log;
+  }
+
+  private void read(final long pageKey, final List<Shape> table) {
+    final long header = bits(0, 64);
+    at = 8;
+    final int flags = (int) (header & 0xFF);
+    final int rowCount = (int) (header >>> 16 & 1023) + 1;
+    final int shapeCount = (int) (header >>> 26 & 1023) + 1;
+    final List<Shape> shapes = new ArrayList<>();
+    for (int i = 0; i < shapeCount; i++) {
+      shapes.add(table.get(unsigned(3)));
+    }
+    final long[] codes = lane(rowCount, width(shapeCount - 1));
+    final int[] first = firstSlots(flags, (int) (header >>> 36 & 1023), rowCount, codes, shapes);
+    final long key = pageKey << 10;
+    final long[][] lanes = new long[5][];
+    final Lane[] forms = new Lane[5];
+    for (int i = 0; i < 5; i++) {
+      forms[i] = i < 3
+          ? linkLane(rowCount)
+          : revisionLane();
+    }
+    final Map<Integer, Long> listed = new HashMap<>();
+    if ((flags & 4) != 0) {
+      sections.add("listed");
+      readListed(listed);
+    }
+    final int startWidth = (flags & 8) == 0
+        ? 0
+        : unsigned(1);
+
+    final Map<List<Integer>, Integer> columnOf = new LinkedHashMap<>();
+    final List<Column> columns = new ArrayList<>();
+    final List<Place> places = new ArrayList<>();
+    final int[] rowsOf = new int[shapeCount];
+    for (final long code : codes) {
+      rowsOf[(int) code]++;
+    }
+    for (int shape = 0; shape < shapeCount; shape++) {
+      for (final Entry entry : shapes.get(shape).entries()) {
+        if (entry.valueClass() == 0) {
+          continue;
+        }
+        if (entry.valueClass() == 10 || entry.valueClass() == 13) {
+          places.add(new Place(shape, -1, 0));
+          continue;
+        }
+        final int column = columnOf.computeIfAbsent(List.of(entry.path(), entry.valueClass()), _ -> {
+          columns.add(new Column(entry.valueClass(), new ArrayList<>()));
+          return columns.size() - 1;
+        });
+        final List<Integer> values = columns.get(column).values();
+        places.add(new Place(shape, column, values.size()));
+        for (int i = 0; i < rowsOf[shape]; i++) {
+          values.add(0);
+        }
+      }
+    }
+    final Form[] columnForms = new Form[columns.size()];
+    for (int i = 0; i < columnForms.length; i++) {
+      columnForms[i] = columnForm(columns.get(i));
+    }
+
+    final int[] laneWidths = new int[5];
+    for (int i = 0; i < 5; i++) {
+      laneWidths[i] = forms[i].width;
+    }
+    for (int from = 0; from < 5;) {
+      int to = from + 1;
+      int width = laneWidths[from];
+      while (to < 5 && width + laneWidths[to] <= 56) {
+        width += laneWidths[to++];
+      }
+      final int group = at;
+      int shift = 0;
+      for (int i = from; i < to; i++) {
+        lanes[i] = field(group, width, shift, laneWidths[i], rowCount);
+        shift += laneWidths[i];
+      }
+      skipLane(rowCount, width);
+      from = to;
+    }
+
+    // For each place the codes of its rows; for a text of a row its start and end in the own texts.
+    final long[][] placeCodes = new long[places.size()][];
+    final long[][] starts = new long[places.size()][];
+    for (int from = 0; from < places.size();) {
+      from = valueGroup(places, from, columnForms, rowsOf, startWidth, placeCodes, starts);
+    }
+    for (int i = 0; i < columnForms.length; i++) {
+      if (columnForms[i].different > 0) {
+        columnForms[i].readDictionary(columns.get(i));
+      }
+    }
+    final int ownAt = at;
+    if ((flags & 8) != 0) {
+      sections.add("own texts");
+      assertEquals(Math.max(1, width(body.length - ownAt)), startWidth);
+    } else {
+      assertEquals(body.length, ownAt, "bytes behind the last field");
+    }
+
+    final int[] rank = new int[shapeCount];
+    final List<List<byte[]>> valuesOfColumn = new ArrayList<>();
+    for (int i = 0; i < columnForms.length; i++) {
+      valuesOfColumn.add(new ArrayList<>());
+    }
+    for (int row = 0; row < rowCount; row++) {
+      final int shape = (int) codes[row];
+      final int number = rank[shape]++;
+      final List<Entry> entries = shapes.get(shape).entries();
+      rows.add(List.of(first[row], entries.size()));
+      final long root = key + first[row];
+      final boolean removed = entries.getFirst().kind() == 5;
+      final long[] rootLinks = new long[3];
+      for (int i = 0; i < 3; i++) {
+        rootLinks[i] = forms[i].link(lanes[i][row], row, root);
+      }
+      int place = 0;
+      while (place < places.size() && places.get(place).shape() < shape) {
+        place++;
+      }
+      for (int i = 0; i < entries.size(); i++) {
+        final Entry entry = entries.get(i);
+        final int slot = first[row] + i;
+        byte[] value = null;
+        if (entry.valueClass() != 0) {
+          final Place where = places.get(place);
+          value = where.column() < 0
+              ? new byte[0]
+              : columnForms[where.column()].value(placeCodes[place][number], starts[place] == null
+                  ? 0
+                  : ownAt + starts[place][number]);
+          if (where.column() >= 0) {
+            valuesOfColumn.get(where.column()).add(value);
+          }
+          place++;
+        }
+        records.put(slot, removed
+            ? new byte[] {5}
+            : image(entry, slot, key, rootLinks, i == 0, forms[3].revision(lanes[3][row]),
+                forms[4].revision(lanes[4][row]), listed, value));
+      }
+    }
+    assertTrue(listed.isEmpty(), "listed without being asked for: " + listed);
+    for (int i = 0; i < columnForms.length; i++) {
+      if (columns.get(i).valueClass() == 3 || columns.get(i).valueClass() == 9) {
+        requireChoiceOfDictionary(valuesOfColumn.get(i), columnForms[i].different);
+      }
+    }
+  }
+
+  private static void requireChoiceOfDictionary(final List<byte[]> values, final int different) {
+    final TreeSet<byte[]> distinct = new TreeSet<>(Arrays::compare);
+    distinct.addAll(values);
+    final long all = values.stream().mapToLong(value -> value.length).sum();
+    final long kept = distinct.stream().mapToLong(value -> value.length).sum();
+    final boolean dictionary = distinct.size() < values.size() && kept * 10 <= all * 8;
+    assertEquals(dictionary
+        ? distinct.size()
+        : 0, different, "the choice between a dictionary and own texts");
+  }
+
+  private int[] firstSlots(final int flags, final int firstSlot, final int rowCount, final long[] codes,
+      final List<Shape> shapes) {
+    final int[] first = new int[rowCount];
+    final Map<Integer, Integer> gaps = new HashMap<>();
+    if ((flags & 1) != 0) {
+      sections.add("gap lane");
+      final long[] all = lane(rowCount, 10);
+      for (int row = 0; row < rowCount; row++) {
+        gaps.put(row, (int) all[row]);
+      }
+    } else if ((flags & 2) != 0) {
+      sections.add("gap list");
+      for (final long gap : lane(unsigned(2), 20)) {
+        gaps.put((int) (gap & 1023), (int) (gap >>> 10));
+      }
+    }
+    int next = firstSlot;
+    int real = 0;
+    for (int row = 0; row < rowCount; row++) {
+      first[row] = gaps.getOrDefault(row, next);
+      real += first[row] == next
+          ? 0
+          : 1;
+      next = first[row] + shapes.get((int) codes[row]).entries().size();
+    }
+    assertEquals(firstSlot, first[0]);
+    if (real > 0) {
+      assertEquals(2 + (real * 20 + 7) / 8 < (rowCount * 10 + 7) / 8, (flags & 2) != 0, "the shorter form of gaps");
+    } else {
+      assertEquals(0, flags & 3, "gaps without one");
+    }
+    return first;
+  }
+
+  private void readListed(final Map<Integer, Long> listed) {
+    final int head = unsigned(2);
+    final int count = head & 0x3FFF;
+    final int[] keys = new int[count];
+    for (int i = 0; i < count; i++) {
+      keys[i] = unsigned(2);
+      assertTrue(i == 0 || keys[i] > keys[i - 1], "listed keys do not ascend");
+    }
+    int needed = 0;
+    for (final int listedKey : keys) {
+      final long value = signed(1 << (head >>> 14));
+      needed = Math.max(needed, log(value));
+      listed.put(listedKey, value);
+    }
+    assertEquals(needed, head >>> 14, "the size of listed values");
+  }
+
+  /** The codes of one field of a group. */
+  private long[] field(final int group, final int groupWidth, final int shift, final int width, final int count) {
+    final long[] values = new long[count];
+    for (int i = 0; i < count; i++) {
+      values[i] = bits((group * 8L) + ((long) i * groupWidth) + shift, width);
+    }
+    return values;
+  }
+
+  private void skipLane(final int count, final int width) {
+    final int used = count * width & 7;
+    at += (count * width + 7) / 8;
+    if (used != 0) {
+      assertEquals(0, (body[at - 1] & 0xFF) >>> used, "a bit behind a lane");
+    }
+  }
+
+  private int valueGroup(final List<Place> places, final int from, final Form[] forms, final int[] rowsOf,
+      final int startWidth, final long[][] codes, final long[][] starts) {
+    final int shape = places.get(from).shape();
+    int width = 0;
+    int fields = 0;
+    int to = from;
+    boolean own = false;
+    final List<int[]> parts = new ArrayList<>(); // place, shift
+    int startShift = 0;
+    for (; to < places.size() && places.get(to).shape() == shape; to++) {
+      if (places.get(to).column() < 0) {
+        continue;
+      }
+      final Form form = forms[places.get(to).column()];
+      final boolean first = form.own && !own;
+      final int needed = form.width + (first
+          ? startWidth
+          : 0);
+      if (fields > 0 && width + needed > 56) {
+        break;
+      }
+      if (first) {
+        startShift = width;
+        width += startWidth;
+        own = true;
+      }
+      parts.add(new int[] {to, width});
+      width += form.width;
+      fields++;
+    }
+    final int rows = rowsOf[shape];
+    final int group = at;
+    final long[] start = field(group, width, startShift, own
+        ? startWidth
+        : 0, rows);
+    long[] end = new long[rows];
+    for (final int[] part : parts) {
+      final Form form = forms[places.get(part[0]).column()];
+      final long[] values = field(group, width, part[1], form.width, rows);
+      if (form.own) {
+        starts[part[0]] = new long[rows];
+        codes[part[0]] = new long[rows];
+        for (int i = 0; i < rows; i++) {
+          starts[part[0]][i] = start[i] + end[i];
+          codes[part[0]][i] = values[i] - end[i];
+        }
+        end = values;
+      } else {
+        codes[part[0]] = values;
+      }
+    }
+    skipLane(rows, width);
+    if (width == 64) {
+      sections.add("64 bits");
+    }
+    return to;
+  }
+
+  /** A form of a link or a revision lane. */
+  private static final class Lane {
+    private int width;
+    private boolean withNull;
+    private boolean relative;
+    private long base;
+    private Map<Integer, Long> outliers = Map.of();
+    private long[] dictionary = new long[0];
+
+    long link(final long code, final int row, final long root) {
+      int left = (int) (withNull
+          ? 1
+          : 0);
+      if (withNull && code == 0) {
+        return -1;
+      }
+      if (!outliers.isEmpty()) {
+        if (code == left) {
+          return root + Objects.requireNonNull(outliers.get(row));
+        }
+        left++;
+      }
+      return base + code - left + (relative
+          ? root
+          : 0);
+    }
+
+    int revision(final long code) {
+      return (int) (dictionary.length > 0
+          ? dictionary[(int) code]
+          : base + code);
+    }
+  }
+
+  private Lane linkLane(final int rowCount) {
+    final Lane lane = new Lane();
+    final int form = unsigned(2);
+    lane.width = form & 127;
+    lane.withNull = (form & 1 << 8) != 0;
+    lane.relative = (form & 1 << 10) != 0;
+    if (form == 1 << 8) {
+      sections.add("no link");
+      return lane;
+    }
+    sections.add(lane.relative
+        ? "relative links"
+        : "absolute links");
+    lane.base = signed(1 << (form >>> 11 & 3));
+    assertEquals(log(lane.base), form >>> 11 & 3, "the size of a base");
+    if ((form & 1 << 9) != 0) {
+      sections.add("outliers");
+      final int count = unsigned(2);
+      assertTrue(count >= 1 && count <= rowCount);
+      final int[] outlierRows = new int[count];
+      for (int i = 0; i < count; i++) {
+        outlierRows[i] = unsigned(2);
+      }
+      lane.outliers = new HashMap<>();
+      int needed = 0;
+      for (final int row : outlierRows) {
+        final long target = signed(1 << (form >>> 13 & 3));
+        needed = Math.max(needed, log(target));
+        lane.outliers.put(row, target);
+      }
+      assertEquals(needed, form >>> 13 & 3, "the size of outliers");
+    }
+    return lane;
+  }
+
+  private Lane revisionLane() {
+    final Lane lane = new Lane();
+    final int form = unsigned(2);
+    lane.width = form & 127;
+    final int size = 1 << (form >>> 12 & 3);
+    if ((form & 1 << 11) == 0) {
+      lane.base = signed(size);
+      return lane;
+    }
+    sections.add("revision dictionary");
+    lane.dictionary = new long[unsigned(1)];
+    for (int i = 0; i < lane.dictionary.length; i++) {
+      lane.dictionary[i] = signed(size);
+    }
+    assertEquals(width(lane.dictionary.length - 1), lane.width);
+    return lane;
+  }
+
+  /** The form of a column. */
+  private final class Form {
+    private int valueClass;
+    private int width;
+    private long base;
+    private long divisor = 1;
+    private boolean own;
+    private int offsetWidth;
+    private int different;
+    private final List<byte[]> dictionary = new ArrayList<>();
+
+    void readDictionary(final Column column) {
+      sections.add("dictionary");
+      final long[] offsets = lane(different + 1, offsetWidth);
+      for (int i = 0; i < different; i++) {
+        dictionary.add(Arrays.copyOfRange(body, at + (int) offsets[i], at + (int) offsets[i + 1]));
+      }
+      at += (int) offsets[different];
+      assertEquals(Math.max(1, width(offsets[different])), offsetWidth);
+      assertTrue(different < column.values().size());
+    }
+
+    /** The value behind its tag, as a record image has it. */
+    byte[] value(final long code, final long textAt) {
+      if (own) {
+        return Arrays.copyOfRange(body, (int) textAt, (int) (textAt + code));
+      }
+      if (different > 0) {
+        return dictionary.get((int) code);
+      }
+      final long number = base + code * divisor;
+      final ByteArrayOutputStream out = new ByteArrayOutputStream();
+      switch (valueClass) {
+        case 1 -> {
+          out.write(2);
+          ShapeFixture.varint(out, (number << 1) ^ (number >> 63));
+        }
+        case 8 -> {
+          out.write(3);
+          ShapeFixture.varint(out, (number << 1) ^ (number >> 63));
+        }
+        case 2 -> out.write((int) number);
+        case 11 -> {
+          out.write(0);
+          for (int i = 0; i < 8; i++) {
+            out.write((int) (number >>> 8 * i));
+          }
+        }
+        default -> out.writeBytes(time(number).getBytes(StandardCharsets.US_ASCII));
+      }
+      return out.toByteArray();
+    }
+
+    private String time(final long number) {
+      if (valueClass == 4) {
+        return LocalDate.ofEpochDay(number).toString();
+      }
+      if (valueClass == 12) {
+        final LocalDate day = LocalDate.of(0, 3, 1).plusDays(number >> 27);
+        return day.atStartOfDay()
+                  .plusNanos((number & (1 << 27) - 1) * 1_000_000)
+                  .format(DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSS'Z'"));
+      }
+      return LocalDateTime.ofEpochSecond(number, 0, ZoneOffset.UTC)
+                          .format(DateTimeFormatter.ofPattern(valueClass == 5
+                              ? "uuuu-MM-dd'T'HH:mm:ss"
+                              : valueClass == 6
+                                  ? "uuuu-MM-dd HH:mm:ss"
+                                  : "uuuu-MM-dd'T'HH:mm:ss'Z'"));
+    }
+  }
+
+  private Form columnForm(final Column column) {
+    final Form form = new Form();
+    form.valueClass = column.valueClass();
+    final int descriptor = unsigned(2);
+    form.width = descriptor >>> 8 & 127;
+    if (column.valueClass() == 3 || column.valueClass() == 9) {
+      form.own = (descriptor & 4) != 0;
+      if (!form.own) {
+        form.offsetWidth = unsigned(1);
+        form.different = unsigned(2);
+      }
+      return form;
+    }
+    sections.add("class " + column.valueClass());
+    form.base = signed(1 << (descriptor & 3));
+    assertEquals(log(form.base), descriptor & 3, "the size of a base");
+    if ((descriptor & 4) != 0) {
+      sections.add("divisor");
+      form.divisor = unsigned(4);
+    }
+    return form;
+  }
+
+  private static long take(final Map<Integer, Long> listed, final int slot, final int what) {
+    return Objects.requireNonNull(listed.remove(slot * 8 + what), "not listed");
+  }
+
+  /** The record image, in the field order of the slotted form. */
+  private static byte[] image(final Entry entry, final int slot, final long key, final long[] rootLinks,
+      final boolean root, final int previous, final int last, final Map<Integer, Long> listed, final byte @Nullable [] value) {
+    final long own = key + slot;
+    final long[] links = new long[5];
+    final int[] stored = {entry.parent(), entry.right(), entry.left(), entry.first(), entry.last()};
+    for (final int which : LINK_OF_LISTED) {
+      if (root && which < 3) {
+        links[which] = rootLinks[which];
+      } else if (stored[which] == ShapeFixture.NONE) {
+        links[which] = -1;
+      } else if (stored[which] == ShapeFixture.LISTED) {
+        links[which] = own + take(listed, slot, which);
+      } else if (stored[which] == ShapeFixture.AS_ROOT) {
+        links[which] = rootLinks[0];
+      } else {
+        links[which] = own + stored[which];
+      }
+    }
+    final long children = entry.children() == ShapeEntry.COUNT_LISTED
+        ? take(listed, slot, 5)
+        : entry.children();
+    final long descendants = entry.descendants() == ShapeEntry.COUNT_LISTED
+        ? take(listed, slot, 6)
+        : entry.descendants() == ShapeEntry.COUNT_ABSENT
+            ? -1
+            : entry.descendants();
+    final byte[] stated = switch (entry.valueClass()) {
+      case 3, 4, 5, 6, 7, 12 -> RowRecordFixture.text(Objects.requireNonNull(value));
+      case 10 -> new byte[] {2, 0};
+      case 13 -> new byte[] {0x7F};
+      default -> value;
+    };
+    return new RowRecordFixture(slot, entry.kind(), links, children, descendants, entry.name(), entry.path(), previous,
+        last, stated).image(key);
+  }
+}

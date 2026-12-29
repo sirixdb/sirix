@@ -1,0 +1,695 @@
+/*
+ * Copyright (c) 2026, SirixDB. All rights reserved.
+ */
+package io.sirix.page.row;
+
+import io.sirix.exception.SirixIOException;
+import io.sirix.page.FormatReservations;
+import io.sirix.page.pax.HeapBits;
+
+import java.util.Arrays;
+
+import static io.sirix.page.row.RowPageLayout.GAP_LANE_BITS;
+import static io.sirix.page.row.RowPageLayout.GAP_LIST_BITS;
+import static io.sirix.page.row.RowPageLayout.GROUP_BITS;
+import static io.sirix.page.row.RowPageLayout.LANES;
+import static io.sirix.page.row.RowPageLayout.LINK_LANES;
+import static io.sirix.page.row.RowPageLayout.MAX_ROWS;
+import static io.sirix.page.row.RowPageLayout.MAX_SHAPES;
+import static io.sirix.page.row.RowPageLayout.bits;
+
+/**
+ * Where everything is in the body of a row page (FMT-262, FMT-264). {@link #open} checks every rule of
+ * FMT-268 that holds for a page as a whole, so that nothing behind it reads outside the body; what
+ * belongs to a single value is checked when the value is read. The arrays are reused from page to
+ * page.
+ */
+final class RowPageDirectory {
+
+  /** No code of a lane has a meaning of its own. */
+  private static final int NO_CODE = -1;
+  private static final int NO_PLACE = -1;
+  /** A text start, a text end and an offset of a dictionary have at most this many bits. */
+  private static final int MAX_POSITION_BITS = Integer.SIZE - 1;
+  private static final int REVISION_BITS = Integer.SIZE;
+
+  long firstKey;
+  private long pageKey;
+  byte[] body = new byte[0];
+  private int end;
+  private int at;
+  private int flags;
+
+  // The shapes of the page.
+  int shapes;
+  long[] entries = new long[0];
+  final int[] shapeNumber = new int[MAX_SHAPES];
+  final int[] firstLongOfShape = new int[MAX_SHAPES];
+  final int[] recordsOfShape = new int[MAX_SHAPES];
+  private final int[] rowsOfShape = new int[MAX_SHAPES];
+  private final int[] listedOfShape = new int[MAX_SHAPES];
+  private final int[] sorted = new int[MAX_SHAPES];
+
+  int rows;
+  final int[] shapeOfRow = new int[MAX_ROWS];
+  final int[] rankOfRow = new int[MAX_ROWS];
+  final int[] slotOfRow = new int[MAX_ROWS];
+
+  // The five lanes. A code is what stands in the row word, less the marks for no link and an outlier.
+  private final int[] laneWidth = new int[LANES];
+  private final long[] laneBit = new long[LANES];
+  private final int[] laneStride = new int[LANES];
+  private final long[] laneBase = new long[LANES];
+  private final int[] nullCode = new int[LINK_LANES];
+  private final int[] outlierCode = new int[LINK_LANES];
+  private final boolean[] relative = new boolean[LINK_LANES];
+  private final int[] outliers = new int[LINK_LANES];
+  private final int[] outliersAt = new int[LINK_LANES];
+  private final int[] outlierSize = new int[LINK_LANES];
+  /** Where the revisions of a dictionary start, 0 without one. */
+  private final int[] revisionsAt = new int[LANES];
+  private final int[] revisionSize = new int[LANES];
+  private final int[] revisions = new int[LANES];
+
+  int listed;
+  private int listedAt;
+  private int listedSize;
+
+  final RowColumns columns = new RowColumns();
+  final int[] widthOfColumn = new int[RowRecords.SLOTS];
+  private final long[] baseOfColumn = new long[RowRecords.SLOTS];
+  private final long[] divisorOfColumn = new long[RowRecords.SLOTS];
+  private final long[] largestCode = new long[RowRecords.SLOTS];
+  final boolean[] ownTexts = new boolean[RowRecords.SLOTS];
+  private final int[] offsetsAt = new int[RowRecords.SLOTS];
+  private final int[] offsetWidth = new int[RowRecords.SLOTS];
+  private final int[] different = new int[RowRecords.SLOTS];
+  private final int[] textsAt = new int[RowRecords.SLOTS];
+
+  // Where the values of a place are.
+  private final long[] placeBit = new long[RowRecords.SLOTS];
+  private final int[] placeStride = new int[RowRecords.SLOTS];
+  /** For own texts the bit of the text start of the group. */
+  private final long[] startBit = new long[RowRecords.SLOTS];
+  /** For own texts the place of the one in front in the same group. */
+  private final int[] ownInFront = new int[RowRecords.SLOTS];
+  private int startWidth;
+  private int ownAt;
+  private int ownBytes;
+
+  /** Where the text is that {@link #findText} looked for. */
+  int textAt;
+  int textLength;
+
+  /**
+   * Open a page.
+   *
+   * @param bytes the body, from index 0 on
+   * @param length the bytes of the body
+   * @throws SirixIOException if the body breaks a rule
+   */
+  void open(final byte[] bytes, final int length, final long key, final ShapeTable table) {
+    body = bytes;
+    end = length;
+    at = 0;
+    pageKey = key;
+    firstKey = key << Integer.numberOfTrailingZeros(RowRecords.SLOTS);
+    require(length >= RowPageLayout.HEADER_BYTES, "its body ends in the header");
+    final long header = HeapBits.decodeAt(body, 0, Long.SIZE);
+    at = RowPageLayout.HEADER_BYTES;
+    final int dictionary = (int) (header >>> RowPageLayout.DICTIONARY_SHIFT);
+    if (dictionary != 0) {
+      throw damage(FormatReservations.refusedRowPageDictionaryMessage(dictionary));
+    }
+    flags = (int) header & 0xFF;
+    require((header & RowPageLayout.ZERO_HEADER_BITS) == 0 && (flags & ~RowPageLayout.KNOWN_FLAGS) == 0,
+        "its header has a bit that is not assigned");
+    rows = ((int) (header >>> RowPageLayout.ROWS_SHIFT) & RowPageLayout.TEN_BITS) + 1;
+    shapes = ((int) (header >>> RowPageLayout.SHAPES_SHIFT) & RowPageLayout.TEN_BITS) + 1;
+    readShapes(table);
+    readCodes();
+    readGaps((int) (header >>> RowPageLayout.FIRST_SLOT_SHIFT) & RowPageLayout.TEN_BITS);
+    for (int lane = 0; lane < LANES; lane++) {
+      if (lane < LINK_LANES) {
+        readLinkLane(lane);
+      } else {
+        readRevisionLane(lane);
+      }
+    }
+    readListed();
+    readColumns();
+    placeRowWords();
+    for (int shape = 0; shape < shapes; shape++) {
+      placeValueWords(shape);
+    }
+    readDictionaries();
+    if (has(RowPageLayout.FLAG_OWN_TEXTS)) {
+      ownAt = at;
+      ownBytes = end - at;
+      at = end;
+      require(startWidth == Math.max(1, bits(ownBytes)), "the width of its text starts does not fit its texts");
+    }
+    if (at != end) {
+      throw damage((end - at) + " bytes follow its last field");
+    }
+    checkLinks();
+  }
+
+  private boolean has(final int flag) {
+    return (flags & flag) != 0;
+  }
+
+  private void require(final boolean holds, final String broken) {
+    if (!holds) {
+      throw damage(broken);
+    }
+  }
+
+  SirixIOException damage(final String what) {
+    return new SirixIOException("Damaged row page " + pageKey + ": " + what);
+  }
+
+  private SirixIOException tooShort(final String field) {
+    return damage("it ends in its " + field);
+  }
+
+  /** Take the next bytes of the body. */
+  private int take(final long bytes, final String field) {
+    if (bytes > end - at) {
+      throw tooShort(field);
+    }
+    final int from = at;
+    at += (int) bytes;
+    return from;
+  }
+
+  /** Read an unsigned field of 1, 2 or 4 bytes. */
+  private int readUnsigned(final int bytes, final String field) {
+    return (int) unsigned(take(bytes, field), bytes);
+  }
+
+  private long unsigned(final int from, final int bytes) {
+    return HeapBits.decodeAt(body, (long) from << 3, bytes * Byte.SIZE);
+  }
+
+  private long signed(final int from, final int bytes) {
+    final int free = Long.SIZE - bytes * Byte.SIZE;
+    return unsigned(from, bytes) << free >> free;
+  }
+
+  private long value(final int laneAt, final int width, final int index) {
+    return HeapBits.decodeAt(body, ((long) laneAt << 3) + (long) index * width, width);
+  }
+
+  /** Take the bytes of a lane; the bits behind its last value are zero. */
+  private int takeLane(final int count, final int width, final String field) {
+    final int from = take(RowPageLayout.laneBytes(count, width), field);
+    final int used = (int) ((long) count * width & 7);
+    if (used != 0 && (body[at - 1] & 0xFF) >>> used != 0) {
+      throw damage("a bit behind the last value of its " + field + " is set");
+    }
+    return from;
+  }
+
+  private void readShapes(final ShapeTable table) {
+    require(shapes <= rows, "it has more shapes than rows");
+    entries = table.entries();
+    for (int shape = 0; shape < shapes; shape++) {
+      final int number = readUnsigned(RowPageLayout.SHAPE_NUMBER_BYTES, "shapes");
+      if (number >= table.size()) {
+        throw damage("it names shape " + number + ", the shape table has " + table.size());
+      }
+      shapeNumber[shape] = number;
+      sorted[shape] = number;
+      firstLongOfShape[shape] = table.firstLong(number);
+      recordsOfShape[shape] = table.records(number);
+      rowsOfShape[shape] = 0;
+    }
+    Arrays.sort(sorted, 0, shapes);
+    for (int shape = 1; shape < shapes; shape++) {
+      require(sorted[shape] != sorted[shape - 1], "it names a shape twice");
+    }
+  }
+
+  private void readCodes() {
+    final int width = bits(shapes - 1L);
+    final int lane = takeLane(rows, width, "shape codes");
+    int used = 0;
+    for (int row = 0; row < rows; row++) {
+      final int shape = (int) value(lane, width, row);
+      require(shape <= used && shape < shapes, "its shapes are not in the order of their first use");
+      if (shape == used) {
+        used++;
+      }
+      shapeOfRow[row] = shape;
+      rankOfRow[row] = rowsOfShape[shape]++;
+    }
+    require(used == shapes, "it names a shape that no row has");
+  }
+
+  private void readGaps(final int firstSlot) {
+    final boolean asLane = has(RowPageLayout.FLAG_GAP_LANE);
+    final boolean asList = has(RowPageLayout.FLAG_GAP_LIST);
+    require(!asLane || !asList, "it has its gaps as a lane and as a list");
+    int left = 0;
+    int from = 0;
+    if (asLane) {
+      from = takeLane(rows, GAP_LANE_BITS, "gaps");
+    } else if (asList) {
+      left = readUnsigned(Short.BYTES, "gaps");
+      require(left > 0 && left < rows, "its list of gaps has an impossible length");
+      from = takeLane(left, GAP_LIST_BITS, "gaps");
+    }
+    int next = firstSlot;
+    int gap = 0;
+    for (int row = 0; row < rows; row++) {
+      if (asLane) {
+        final int start = (int) value(from, GAP_LANE_BITS, row);
+        require(row == 0
+            ? start == firstSlot
+            : start >= next, "its rows overlap");
+        next = start;
+      } else if (gap < left && (value(from, GAP_LIST_BITS, gap) & RowPageLayout.TEN_BITS) == row) {
+        final int start = (int) (value(from, GAP_LIST_BITS, gap++) >>> GAP_LANE_BITS);
+        require(row > 0 && start > next, "it lists a gap that is none");
+        next = start;
+      }
+      slotOfRow[row] = next;
+      next += recordsOfShape[shapeOfRow[row]];
+      require(next <= RowRecords.SLOTS, "a row ends behind the last slot");
+    }
+    require(gap == left, "its list of gaps does not ascend");
+  }
+
+  private void readLinkLane(final int lane) {
+    final int descriptor = readUnsigned(Short.BYTES, "link lanes");
+    final int width = descriptor & RowPageLayout.WIDTH_MASK;
+    final boolean withNull = (descriptor & RowPageLayout.LINK_NULL) != 0;
+    final boolean withOutliers = (descriptor & RowPageLayout.LINK_OUTLIERS) != 0;
+    final int size = 1 << (descriptor >>> RowPageLayout.LINK_OUTLIER_SHIFT & 3);
+    require((descriptor & RowPageLayout.LINK_ZERO_BITS) == 0 && width <= RowPageLayout.MAX_SHARED_BITS
+        && (withOutliers || size == 1), "a link lane has an unknown form");
+    laneWidth[lane] = width;
+    revisionsAt[lane] = 0;
+    outliers[lane] = 0;
+    nullCode[lane] = withNull
+        ? 0
+        : NO_CODE;
+    outlierCode[lane] = NO_CODE;
+    if (descriptor == RowPageLayout.LINK_NULL) {
+      return;
+    }
+    relative[lane] = (descriptor & RowPageLayout.LINK_RELATIVE) != 0;
+    laneBase[lane] = readSigned(descriptor >>> RowPageLayout.LINK_BASE_SHIFT & 3, "link lanes");
+    if (!withOutliers) {
+      return;
+    }
+    outlierCode[lane] = withNull
+        ? 1
+        : 0;
+    final int count = readUnsigned(Short.BYTES, "outliers");
+    require(count > 0 && count <= rows, "a link lane has an impossible number of outliers");
+    outliers[lane] = count;
+    outlierSize[lane] = size;
+    outliersAt[lane] = take((long) count * (Short.BYTES + size), "outliers");
+  }
+
+  private long readSigned(final int sizeCode, final String field) {
+    final int bytes = 1 << sizeCode;
+    return signed(take(bytes, field), bytes);
+  }
+
+  private void readRevisionLane(final int lane) {
+    final int descriptor = readUnsigned(Short.BYTES, "revision lanes");
+    final int width = descriptor & RowPageLayout.WIDTH_MASK;
+    require((descriptor & RowPageLayout.REVISION_ZERO_BITS) == 0 && width <= REVISION_BITS,
+        "a revision lane has an unknown form");
+    final int sizeCode = descriptor >>> RowPageLayout.REVISION_SIZE_SHIFT & 3;
+    laneWidth[lane] = width;
+    if ((descriptor & RowPageLayout.REVISION_DICTIONARY) == 0) {
+      revisionsAt[lane] = 0;
+      laneBase[lane] = readSigned(sizeCode, "revision lanes");
+      return;
+    }
+    final int count = readUnsigned(1, "revision lanes");
+    require(count > 0 && count <= RowPageLayout.MAX_REVISIONS_IN_DICTIONARY && width == bits(count - 1L),
+        "a dictionary of revisions has an impossible size");
+    revisions[lane] = count;
+    revisionSize[lane] = 1 << sizeCode;
+    revisionsAt[lane] = take((long) count << sizeCode, "revision lanes");
+  }
+
+  /** Read the list, whose entries are those that the shapes of the rows ask for. */
+  private void readListed() {
+    listed = 0;
+    if (has(RowPageLayout.FLAG_LISTED)) {
+      final int head = readUnsigned(Short.BYTES, "listed values");
+      listed = head & RowPageLayout.LISTED_COUNT_MASK;
+      listedSize = 1 << (head >>> RowPageLayout.LISTED_SIZE_SHIFT);
+      require(listed > 0 && listed <= RowPageLayout.MAX_LISTED, "its list of values has an impossible length");
+      listedAt = take((long) listed * (Short.BYTES + listedSize), "listed values");
+    }
+    for (int shape = 0; shape < shapes; shape++) {
+      listedOfShape[shape] = 0;
+      for (int record = 0; record < recordsOfShape[shape]; record++) {
+        listedOfShape[shape] += Integer.bitCount(listedOf(firstLongOfShape[shape] + record * ShapeEntry.LONGS));
+      }
+    }
+    int next = 0;
+    for (int row = 0; row < rows; row++) {
+      final int shape = shapeOfRow[row];
+      if (listedOfShape[shape] == 0) {
+        continue;
+      }
+      for (int record = 0; record < recordsOfShape[shape]; record++) {
+        int missing = listedOf(firstLongOfShape[shape] + record * ShapeEntry.LONGS);
+        for (; missing != 0; missing &= missing - 1) {
+          final int what = Integer.numberOfTrailingZeros(missing);
+          final int key = slotOfRow[row] + record << RowPageLayout.LISTED_SLOT_SHIFT | what;
+          require(next < listed && unsigned(listedAt + next * Short.BYTES, Short.BYTES) == key,
+              "its list of values does not fit its shapes");
+          require(what < RowPageLayout.LISTED_CHILDREN || listedValue(next) >= 0, "a listed count is negative");
+          next++;
+        }
+      }
+    }
+    require(next == listed, "its list of values does not fit its shapes");
+  }
+
+  /** What a record has in the list, a bit for each kind of value. */
+  int listedOf(final int entry) {
+    final long name = entries[entry + ShapeEntry.NAME];
+    final long links = entries[entry + ShapeEntry.LINKS];
+    final long counts = entries[entry + ShapeEntry.COUNTS];
+    return bit(RowRecords.PARENT, ShapeEntry.parent(name) == ShapeEntry.LISTED)
+        | bit(RowRecords.RIGHT, ShapeEntry.rightSibling(name) == ShapeEntry.LISTED)
+        | bit(RowRecords.LEFT, ShapeEntry.leftSibling(links) == ShapeEntry.LISTED)
+        | bit(RowRecords.FIRST, ShapeEntry.firstChild(links) == ShapeEntry.LISTED)
+        | bit(RowRecords.LAST, ShapeEntry.lastChild(links) == ShapeEntry.LISTED)
+        | bit(RowPageLayout.LISTED_CHILDREN, ShapeEntry.childCount(counts) == ShapeEntry.COUNT_LISTED)
+        | bit(RowPageLayout.LISTED_DESCENDANTS, ShapeEntry.descendantCount(counts) == ShapeEntry.COUNT_LISTED);
+  }
+
+  private static int bit(final int what, final boolean set) {
+    return set
+        ? 1 << what
+        : 0;
+  }
+
+  /** A value of the list, by its place. */
+  long listedValue(final int index) {
+    return signed(listedAt + listed * Short.BYTES + index * listedSize, listedSize);
+  }
+
+  private void readColumns() {
+    columns.clear();
+    for (int shape = 0; shape < shapes; shape++) {
+      columns.addShape(entries, firstLongOfShape[shape], recordsOfShape[shape], rowsOfShape[shape]);
+    }
+    columns.finish();
+    startWidth = 0;
+    if (has(RowPageLayout.FLAG_OWN_TEXTS)) {
+      startWidth = readUnsigned(1, "width of its text starts");
+      requirePosition(startWidth);
+    }
+    boolean own = false;
+    for (int column = 0; column < columns.columns; column++) {
+      ownTexts[column] = false;
+      if (ValueClass.isBytes(columns.classOfColumn[column])) {
+        readTextColumn(column);
+        own |= ownTexts[column];
+      } else {
+        readNumberColumn(column);
+      }
+    }
+    require(own == has(RowPageLayout.FLAG_OWN_TEXTS), "its flags and its columns differ on own texts");
+  }
+
+  private void readNumberColumn(final int column) {
+    final int descriptor = readUnsigned(Short.BYTES, "columns");
+    final int width = descriptor >>> RowPageLayout.COLUMN_WIDTH_SHIFT & RowPageLayout.WIDTH_MASK;
+    require((descriptor & RowPageLayout.NUMBER_ZERO_BITS) == 0
+        && (width <= RowPageLayout.MAX_SHARED_BITS || width == Long.SIZE), "a number column has an unknown form");
+    widthOfColumn[column] = width;
+    baseOfColumn[column] = readSigned(descriptor & RowPageLayout.NUMBER_SIZE_MASK, "columns");
+    divisorOfColumn[column] = 1;
+    largestCode[column] = -1;
+    if ((descriptor & RowPageLayout.NUMBER_DIVISOR) != 0) {
+      final long divisor = unsigned(take(Integer.BYTES, "columns"), Integer.BYTES);
+      require(divisor > 1 && divisor <= RowPageLayout.MAX_DIVISOR
+          && columns.classOfColumn[column] != ValueClass.TIME_MILLIS, "a number column has an impossible divisor");
+      divisorOfColumn[column] = divisor;
+      largestCode[column] = Long.MAX_VALUE / divisor;
+    }
+  }
+
+  private void readTextColumn(final int column) {
+    final int descriptor = readUnsigned(Short.BYTES, "columns");
+    if ((descriptor & RowPageLayout.TEXT_CODED) != 0) {
+      throw damage(FormatReservations.refusedCodedTextColumnMessage());
+    }
+    final int width = descriptor >>> RowPageLayout.COLUMN_WIDTH_SHIFT & RowPageLayout.WIDTH_MASK;
+    require((descriptor & RowPageLayout.TEXT_ZERO_BITS) == 0, "a text column has an unknown form");
+    widthOfColumn[column] = width;
+    if ((descriptor & RowPageLayout.TEXT_OWN) != 0) {
+      requirePosition(width);
+      ownTexts[column] = true;
+      return;
+    }
+    offsetWidth[column] = readUnsigned(1, "columns");
+    requirePosition(offsetWidth[column]);
+    different[column] = readUnsigned(Short.BYTES, "columns");
+    require(different[column] > 0 && different[column] < columns.valuesOfColumn[column]
+        && width == bits(different[column] - 1L), "a dictionary of texts has an impossible size");
+  }
+
+  private void requirePosition(final int width) {
+    require(width > 0 && width <= MAX_POSITION_BITS, "a text column has an impossible width");
+  }
+
+  private void placeRowWords() {
+    int from = 0;
+    while (from < LANES) {
+      int to = from;
+      int width = 0;
+      do {
+        width += laneWidth[to++];
+      } while (to < LANES && width + laneWidth[to] <= GROUP_BITS);
+      long bit = (long) takeLane(rows, width, "row words") << 3;
+      for (int lane = from; lane < to; lane++) {
+        laneBit[lane] = bit;
+        laneStride[lane] = width;
+        bit += laneWidth[lane];
+      }
+      from = to;
+    }
+  }
+
+  private void placeValueWords(final int shape) {
+    final int last = columns.firstPlace[shape + 1];
+    int from = columns.firstPlace[shape];
+    while (from < last) {
+      // First the width of the group, which is the distance of two rows, then the places.
+      int width = 0;
+      int fields = 0;
+      boolean withStart = false;
+      int to = from;
+      for (; to < last; to++) {
+        final int column = columns.columnOfPlace[to];
+        if (column == RowColumns.NO_COLUMN) {
+          continue;
+        }
+        final boolean start = ownTexts[column] && !withStart;
+        final int needed = widthOfColumn[column] + (start
+            ? startWidth
+            : 0);
+        if (fields > 0 && width + needed > GROUP_BITS) {
+          break;
+        }
+        withStart |= start;
+        width += needed;
+        fields++;
+      }
+      placeGroup(from, to, width, (long) takeLane(rowsOfShape[shape], width, "value words") << 3);
+      from = to;
+    }
+  }
+
+  private void placeGroup(final int from, final int to, final int stride, final long groupBit) {
+    long bit = groupBit;
+    long start = 0;
+    int front = NO_PLACE;
+    for (int place = from; place < to; place++) {
+      final int column = columns.columnOfPlace[place];
+      if (column == RowColumns.NO_COLUMN) {
+        continue;
+      }
+      if (ownTexts[column]) {
+        if (front == NO_PLACE) {
+          start = bit;
+          bit += startWidth;
+        }
+        startBit[place] = start;
+        ownInFront[place] = front;
+        front = place;
+      }
+      placeBit[place] = bit;
+      placeStride[place] = stride;
+      bit += widthOfColumn[column];
+    }
+  }
+
+  private void readDictionaries() {
+    for (int column = 0; column < columns.columns; column++) {
+      if (!ValueClass.isBytes(columns.classOfColumn[column]) || ownTexts[column]) {
+        continue;
+      }
+      final int width = offsetWidth[column];
+      offsetsAt[column] = takeLane(different[column] + 1, width, "dictionaries");
+      long offset = value(offsetsAt[column], width, 0);
+      require(offset == 0, "a dictionary does not start at 0");
+      for (int text = 1; text <= different[column]; text++) {
+        final long next = value(offsetsAt[column], width, text);
+        require(next >= offset, "the offsets of a dictionary descend");
+        offset = next;
+      }
+      textsAt[column] = take(offset, "dictionaries");
+    }
+  }
+
+  /** The kinds without links have none, and the outliers are the rows with the code of one. */
+  private void checkLinks() {
+    for (int lane = 0; lane < LINK_LANES; lane++) {
+      int next = 0;
+      for (int row = 0; row < rows; row++) {
+        final long code = laneCode(lane, row);
+        final int kind = ShapeEntry.kind(entries[firstLongOfShape[shapeOfRow[row]]]);
+        require(code == nullCode[lane] || RowRecordKinds.has(kind, RowRecordKinds.SIBLINGS),
+            "a row has a link that its root cannot have");
+        if (code == outlierCode[lane]) {
+          require(next < outliers[lane] && outlierRow(lane, next) == row, "its list of outliers does not fit its rows");
+          next++;
+        }
+      }
+      require(next == outliers[lane], "its list of outliers does not fit its rows");
+    }
+    for (int lane = LINK_LANES; lane < LANES; lane++) {
+      for (int row = 0; row < rows; row++) {
+        final long code = laneCode(lane, row);
+        final boolean removed =
+            ShapeEntry.kind(entries[firstLongOfShape[shapeOfRow[row]]]) == RowRecordKinds.REMOVED;
+        require(!removed || code == 0, "a removed marker has a revision");
+        require(revisionsAt[lane] == 0 || code < revisions[lane], "a row names a revision that its lane does not have");
+      }
+    }
+  }
+
+  private long laneCode(final int lane, final int row) {
+    return HeapBits.decodeAt(body, laneBit[lane] + (long) row * laneStride[lane], laneWidth[lane]);
+  }
+
+  private int outlierRow(final int lane, final int index) {
+    return (int) unsigned(outliersAt[lane] + index * Short.BYTES, Short.BYTES);
+  }
+
+  /** The node key of a link of the root of a row, or {@link RowRecords#NO_LINK}. */
+  long link(final int lane, final int row) {
+    final long code = laneCode(lane, row);
+    if (code == nullCode[lane]) {
+      return RowRecords.NO_LINK;
+    }
+    final long root = firstKey + slotOfRow[row];
+    if (code == outlierCode[lane]) {
+      return requireKey(root + outlier(lane, row));
+    }
+    // The codes in front of the first target: the larger mark, and there is none before 0.
+    final int marks = Math.max(nullCode[lane], outlierCode[lane]) + 1;
+    final long target = laneBase[lane] + code - marks;
+    return requireKey(relative[lane]
+        ? root + target
+        : target);
+  }
+
+  private long outlier(final int lane, final int row) {
+    int low = 0;
+    int high = outliers[lane] - 1;
+    while (low < high) {
+      final int middle = low + high >>> 1;
+      if (outlierRow(lane, middle) < row) {
+        low = middle + 1;
+      } else {
+        high = middle;
+      }
+    }
+    return signed(outliersAt[lane] + outliers[lane] * Short.BYTES + low * outlierSize[lane], outlierSize[lane]);
+  }
+
+  long requireKey(final long target) {
+    if (target < 0) {
+      throw damage("a link leads to node key " + target);
+    }
+    return target;
+  }
+
+  /** The previous (0) or the last-modified (1) revision of a row that is not one of removed markers. */
+  int revision(final int which, final int row) {
+    final int lane = LINK_LANES + which;
+    final long code = laneCode(lane, row);
+    final long revision = revisionsAt[lane] == 0
+        ? laneBase[lane] + code
+        : signed(revisionsAt[lane] + (int) code * revisionSize[lane], revisionSize[lane]);
+    if (revision != (int) revision) {
+      throw damage("a row has revision " + revision);
+    }
+    return (int) revision;
+  }
+
+  /** A value of a number column. */
+  long number(final int place, final int rank) {
+    final int column = columns.columnOfPlace[place];
+    final long code = HeapBits.decodeAt(body, placeBit[place] + (long) rank * placeStride[place], widthOfColumn[column]);
+    if (Long.compareUnsigned(code, largestCode[column]) > 0) {
+      throw damage("a number is larger than a number can be");
+    }
+    final long number = baseOfColumn[column] + code * divisorOfColumn[column];
+    final int valueClass = columns.classOfPlace[place];
+    final boolean possible = switch (valueClass) {
+      case ValueClass.INTEGER -> number == (int) number;
+      case ValueClass.BOOLEAN -> number >>> 1 == 0;
+      case ValueClass.LONG, ValueClass.DOUBLE -> true;
+      default -> TimestampText.isTime(number, valueClass);
+    };
+    if (!possible) {
+      throw damage("the number " + number + " is not one of class " + valueClass);
+    }
+    return number;
+  }
+
+  /** Find a value of a text column: {@link #textAt} and {@link #textLength}. */
+  void findText(final int place, final int rank) {
+    final int column = columns.columnOfPlace[place];
+    final long row = (long) rank * placeStride[place];
+    final int code = (int) HeapBits.decodeAt(body, placeBit[place] + row, widthOfColumn[column]);
+    if (!ownTexts[column]) {
+      if (code >= different[column]) {
+        throw damage("a value names text " + code + " of " + different[column]);
+      }
+      final int start = (int) value(offsetsAt[column], offsetWidth[column], code);
+      textAt = textsAt[column] + start;
+      textLength = (int) value(offsetsAt[column], offsetWidth[column], code + 1) - start;
+      return;
+    }
+    final long group = HeapBits.decodeAt(body, startBit[place] + row, startWidth);
+    // The text in front in the same group ends where this one starts.
+    final int front = ownInFront[place];
+    final long start = front == NO_PLACE
+        ? group
+        : group + HeapBits.decodeAt(body, placeBit[front] + row, widthOfColumn[columns.columnOfPlace[front]]);
+    final long textEnd = group + code;
+    if (start > textEnd || textEnd > ownBytes) {
+      throw damage("a text leaves the texts of its row");
+    }
+    textAt = ownAt + (int) start;
+    textLength = (int) (textEnd - start);
+  }
+}

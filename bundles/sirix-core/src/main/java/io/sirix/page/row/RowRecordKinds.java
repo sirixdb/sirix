@@ -56,6 +56,25 @@ final class RowRecordKinds {
     FIELDS[NodeKind.OBJECT_NAMED_ARRAY.getId()] = field | CONTAINER;
   }
 
+  private static final byte[] FIELD_COUNTS = new byte[256];
+
+  static {
+    for (int kind = 0; kind < FIELDS.length; kind++) {
+      final int fields = FIELDS[kind];
+      if (fields != 0 && kind != REMOVED) {
+        // Two revisions, and what the bits add; a container also has a hash.
+        FIELD_COUNTS[kind] = (byte) (2 + 3 * bit(fields, SIBLINGS) + 5 * bit(fields, CONTAINER) + bit(fields, NAME)
+            + bit(fields, PATH) + bit(fields, VALUE));
+      }
+    }
+  }
+
+  private static int bit(final int fields, final int field) {
+    return (fields & field) != 0
+        ? 1
+        : 0;
+  }
+
   private RowRecordKinds() {}
 
   /** The bits of a kind, 0 for one that no row holds. */
@@ -65,6 +84,11 @@ final class RowRecordKinds {
 
   static boolean has(final int kind, final int field) {
     return (FIELDS[kind] & field) != 0;
+  }
+
+  /** The fields of a record image of the kind, 0 for a removed marker, which has one byte. */
+  static int fieldCount(final int kind) {
+    return FIELD_COUNTS[kind];
   }
 
   /** Whether a record of the kind can have a value of the class. */

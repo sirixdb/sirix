@@ -1,0 +1,184 @@
+/*
+ * Copyright (c) 2026, SirixDB. All rights reserved.
+ */
+package io.sirix.page.row;
+
+import io.sirix.page.pax.HeapBits;
+
+import static io.sirix.page.row.RowRecordKinds.CONTAINER;
+import static io.sirix.page.row.RowRecordKinds.REMOVED;
+import static io.sirix.page.row.RowRecordKinds.SIBLINGS;
+import static io.sirix.page.row.RowRecords.FIRST;
+import static io.sirix.page.row.RowRecords.LAST;
+import static io.sirix.page.row.RowRecords.LEFT;
+import static io.sirix.page.row.RowRecords.PARENT;
+import static io.sirix.page.row.RowRecords.RIGHT;
+
+/**
+ * Gives the records of a row page back as the images that the slotted form has (FMT-260): for the
+ * first change of a page, for a page tool, and as the reference that a reader in place is compared
+ * with. It keeps its memory between pages and belongs to one thread.
+ */
+public final class RowPageDecoder {
+
+  private static final ThreadLocal<RowPageDecoder> SCRATCH = ThreadLocal.withInitial(RowPageDecoder::new);
+
+  final RowPageDirectory directory = new RowPageDirectory();
+  final RowRecords records = new RowRecords();
+  private int nextListed;
+
+  private RowPageDecoder() {}
+
+  /** The decoder of this thread. The records of a page are valid until the next page is decoded. */
+  public static RowPageDecoder current() {
+    return SCRATCH.get();
+  }
+
+  /**
+   * Decode and check every record of a page.
+   *
+   * @param body the body, and nothing in front of it
+   * @param length the bytes of the body
+   * @param pageKey the page key, for the node keys and for messages
+   * @param table a shape table that has every shape of the page
+   * @throws io.sirix.exception.SirixIOException if the page is damaged, with what is wrong
+   */
+  public void decode(final byte[] body, final int length, final long pageKey, final ShapeTable table) {
+    records.count = 0;
+    directory.open(body, length, pageKey, table);
+    records.firstKey = directory.firstKey;
+    records.textArray = body;
+    nextListed = 0;
+    for (int row = 0; row < directory.rows; row++) {
+      decodeRow(row);
+    }
+  }
+
+  private void decodeRow(final int row) {
+    final int shape = directory.shapeOfRow[row];
+    final int rank = directory.rankOfRow[row];
+    final int first = records.count;
+    int entry = directory.firstLongOfShape[shape];
+    int place = directory.columns.firstPlace[shape];
+    final boolean removed = ShapeEntry.kind(directory.entries[entry]) == REMOVED;
+    final int previousRevision = removed
+        ? 0
+        : directory.revision(0, row);
+    final int lastRevision = removed
+        ? 0
+        : directory.revision(1, row);
+    for (int i = 0; i < directory.recordsOfShape[shape]; i++, entry += ShapeEntry.LONGS) {
+      final int record = records.count++;
+      final long head = directory.entries[entry + ShapeEntry.HEAD];
+      records.slot[record] = directory.slotOfRow[row] + i;
+      records.kind[record] = ShapeEntry.kind(head);
+      records.path[record] = ShapeEntry.pathNodeKey(head);
+      records.name[record] = ShapeEntry.nameKey(directory.entries[entry + ShapeEntry.NAME]);
+      records.previousRevision[record] = previousRevision;
+      records.lastRevision[record] = lastRevision;
+      decodeLinks(row, first, record, entry);
+      final int valueClass = ShapeEntry.valueClass(head);
+      records.valueClass[record] = valueClass;
+      if (valueClass != ValueClass.NONE) {
+        decodeValue(record, valueClass, place++, rank);
+      }
+    }
+  }
+
+  private void decodeLinks(final int row, final int first, final int record, final int entry) {
+    final long name = directory.entries[entry + ShapeEntry.NAME];
+    final long links = directory.entries[entry + ShapeEntry.LINKS];
+    final long counts = directory.entries[entry + ShapeEntry.COUNTS];
+    final int fields = RowRecordKinds.fields(records.kind[record]);
+    // In the order of the list.
+    if (record == first && (fields & SIBLINGS) != 0) {
+      for (int lane = PARENT; lane <= LEFT; lane++) {
+        records.link[lane][record] = directory.link(lane, row);
+      }
+    } else {
+      records.link[PARENT][record] = ShapeEntry.parent(name) == ShapeEntry.AS_ROOT
+          ? records.link[PARENT][first]
+          : link(record, ShapeEntry.parent(name));
+      records.link[RIGHT][record] = link(record, ShapeEntry.rightSibling(name));
+      records.link[LEFT][record] = link(record, ShapeEntry.leftSibling(links));
+    }
+    records.link[FIRST][record] = link(record, ShapeEntry.firstChild(links));
+    records.link[LAST][record] = link(record, ShapeEntry.lastChild(links));
+    if ((fields & CONTAINER) == 0) {
+      records.children[record] = 0;
+      records.descendants[record] = 0;
+      return;
+    }
+    records.children[record] = count(ShapeEntry.childCount(counts));
+    records.descendants[record] = ShapeEntry.descendantCount(counts) == ShapeEntry.COUNT_ABSENT
+        ? RowRecords.COUNT_ABSENT
+        : count(ShapeEntry.descendantCount(counts));
+  }
+
+  private long link(final int record, final int stored) {
+    if (stored == ShapeEntry.NONE) {
+      return RowRecords.NO_LINK;
+    }
+    return directory.requireKey(records.key(record) + (stored == ShapeEntry.LISTED
+        ? directory.listedValue(nextListed++)
+        : stored));
+  }
+
+  private long count(final int stored) {
+    return stored == ShapeEntry.COUNT_LISTED
+        ? directory.listedValue(nextListed++)
+        : stored;
+  }
+
+  private void decodeValue(final int record, final int valueClass, final int place, final int rank) {
+    if (ValueClass.isOverflow(valueClass)) {
+      return;
+    }
+    if (!ValueClass.isBytes(valueClass)) {
+      records.number[record] = directory.number(place, rank);
+      return;
+    }
+    directory.findText(place, rank);
+    records.textAt[record] = directory.textAt;
+    records.textLength[record] = directory.textLength;
+    if (valueClass == ValueClass.NUMBER_BYTES && (directory.textLength == 0
+        || !RowRecords.isTagOfBytes((int) HeapBits.decodeAt(directory.body, (long) directory.textAt << 3, Byte.SIZE)))) {
+      throw directory.damage("the bytes of a number do not start with a tag that has bytes");
+    }
+  }
+
+  /** The number of records, removed markers included. */
+  public int records() {
+    return records.count;
+  }
+
+  /** The slot of a record; the slots ascend. */
+  public int slot(final int record) {
+    return records.slot[record];
+  }
+
+  /** The kind of a record as the slot directory has it: 0 for a removed marker. */
+  public int directoryKind(final int record) {
+    return records.directoryKind(record);
+  }
+
+  /** Whether the value of a record is in its overflow page. */
+  public boolean hasOverflowValue(final int record) {
+    return ValueClass.isOverflow(records.valueClass[record]);
+  }
+
+  /** So many bytes suffice for {@link #writeRecord}. */
+  public int maxBytes(final int record) {
+    return records.maxBytes(record);
+  }
+
+  /**
+   * Write the image of a record as the slotted form has it.
+   *
+   * @param target gets the image from index 0 on
+   * @return the length of the image
+   */
+  public int writeRecord(final int record, final byte[] target) {
+    return records.write(record, target);
+  }
+}

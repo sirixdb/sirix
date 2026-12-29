@@ -103,8 +103,8 @@ final class ShapeTablePageConformanceTest {
       02 05 1d 00 00 00                | removed markers and records in one row
       02 1d 05                         | removed markers and records in one row
       03 05 05 05                      | a row of 3 removed markers
-      02 1d 1d 05 00 00                | a link from record 1 to record -1 of 2
-      02 1d 1d 00 06 00                | a link from record 1 to record 3 of 2
+      02 1d 1d 8301 00 00              | a link from record 1 of 2 over -65 node keys
+      02 1d 1d 00 8401 00              | a link from record 1 of 2 over 65 node keys
       02 1d 1d 00 02 00                | marked as the parent of the root
       02 1d 1d 00 00 02                | marked as the parent of the root
       01 18 02 00 01 01                | marked as the parent of the root
@@ -112,7 +112,8 @@ final class ShapeTablePageConformanceTest {
       02 1d 1d 8310 00 00              | link is stored as 2051
       01 18 00 01 01 01                | a child count in the shape of a record whose last child is listed
       01 18 00 00 8208 01              | child count is stored as 1026
-      01 18 00 00 01 03                | descendant count is stored as 3
+      01 18 00 00 01 43                | descendant count is stored as 67
+      01 18 00 01 00 03                | a descendant count in the shape of a record whose last child is listed
       01 19 00 00 8080808020 01 01     | path node key is stored as 8589934592
       01 33 8080808010 00              | name key is stored as 4294967296
       """)
@@ -126,7 +127,7 @@ final class ShapeTablePageConformanceTest {
   @Test
   void theLargestValuesOfEachFieldAreRead() {
     final Shape largest = new Shape(List.of(new Entry(53, 0, ShapeFixture.LANE, ShapeFixture.LANE, ShapeFixture.LANE,
-        1, 1, Integer.MIN_VALUE, Integer.MAX_VALUE, 1_024, 0)));
+        64, 1, Integer.MIN_VALUE, Integer.MAX_VALUE, 1_024, 64), Entry.leaf(51, 0, -1, 64, -64, 3, 5)));
     final ShapeTablePage page =
         new ShapeTablePage(List.of(), new int[0], new int[0], 1, largest.bytes());
     assertEquals(List.of(largest),

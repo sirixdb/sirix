@@ -1,0 +1,258 @@
+/*
+ * Copyright (c) 2026, SirixDB. All rights reserved.
+ */
+package io.sirix.page;
+
+import io.sirix.exception.SirixIOException;
+import io.sirix.node.BytesIn;
+import io.sirix.node.BytesOut;
+import io.sirix.node.Utils;
+import io.sirix.page.pax.VarInt;
+import io.sirix.page.row.RowPageDecoder;
+import io.sirix.page.row.RowPageEncoder;
+import io.sirix.page.row.ShapeTable;
+import io.sirix.settings.Constants;
+
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * The image of a row page (FMT-260): what every page has in front, its overflow references and the
+ * body as it is stored. The body needs the shape table of the revision to be understood.
+ */
+final class RowPageImage {
+
+  static final byte FLAG_SALT = 0x01;
+  static final byte FLAG_OVERFLOW = 0x02;
+  static final byte ALLOWED_FLAGS = FLAG_SALT | FLAG_OVERFLOW;
+
+  static final long MAX_PAGE_KEY = (1L << 53) - 1;
+  /** So many bytes behind the body may be read and are ignored (FMT-272). */
+  static final int SLACK_BYTES = Long.BYTES;
+
+  private static final int ENVELOPE_BYTES = 3;
+
+  private final long pageKey;
+  private final int revision;
+  private final long salt;
+  /** The overflow references by node key. */
+  private final Map<Long, PageReference> references;
+  private final byte[] body;
+
+  private RowPageImage(final long pageKey, final int revision, final long salt,
+      final Map<Long, PageReference> references, final byte[] body) {
+    this.pageKey = pageKey;
+    this.revision = revision;
+    this.salt = salt;
+    this.references = references;
+    this.body = body;
+  }
+
+  long pageKey() {
+    return pageKey;
+  }
+
+  int revision() {
+    return revision;
+  }
+
+  /** The salt of the page, 0 for a page without one. */
+  long salt() {
+    return salt;
+  }
+
+  Map<Long, PageReference> references() {
+    return references;
+  }
+
+  /** The body, with {@link #SLACK_BYTES} behind it. */
+  byte[] body() {
+    return body;
+  }
+
+  int bodyBytes() {
+    return body.length - SLACK_BYTES;
+  }
+
+  /** The bytes of an image. */
+  static long bytes(final long pageKey, final int revision, final long salt,
+      final Map<Long, PageReference> references, final int bodyBytes) {
+    final int count = references.size();
+    return ENVELOPE_BYTES + VarInt.sizeOfUnsigned(pageKey) + VarInt.sizeOfUnsigned(revision) + (salt == 0
+        ? 0
+        : Long.BYTES)
+        + (count == 0
+            ? 0
+            : VarInt.sizeOfUnsigned(count) + 1L
+                + count * (long) (Short.BYTES + Long.BYTES
+                    + OverflowReferences.hashBytes(OverflowReferences.form(references.values()))))
+        + bodyBytes;
+  }
+
+  /**
+   * Write an image.
+   *
+   * @param salt the salt of the page, 0 for none
+   * @param references the overflow references by node key, each of a slot of this page
+   * @param encoder has the body, with the numbers of its shapes
+   */
+  static void write(final BytesOut<?> sink, final long pageKey, final int revision, final long salt,
+      final Map<Long, PageReference> references, final RowPageEncoder encoder) {
+    int flags = 0;
+    if (salt != 0) {
+      flags |= FLAG_SALT;
+    }
+    if (!references.isEmpty()) {
+      flags |= FLAG_OVERFLOW;
+    }
+    sink.writeByte(FormatReservations.RESERVED_PAGE_KIND_ID_ROW_PAGE);
+    PageKind.writeVersionAndFlags(sink, (byte) flags);
+    Utils.putVarLong(sink, pageKey);
+    Utils.putVarLong(sink, revision);
+    if (salt != 0) {
+      sink.writeLong(salt);
+    }
+    if (!references.isEmpty()) {
+      writeReferences(sink, pageKey, references);
+    }
+    sink.write(encoder.body(), 0, encoder.bodyBytes());
+  }
+
+  private static void writeReferences(final BytesOut<?> sink, final long pageKey,
+      final Map<Long, PageReference> references) {
+    Utils.putVarLong(sink, references.size());
+    final int form = OverflowReferences.form(references.values());
+    sink.writeByte((byte) form);
+    final long firstKey = pageKey << Constants.NDP_NODE_COUNT_EXPONENT;
+    final long[] slots = OverflowReferences.slots(pageKey, references);
+    final PageReference[] inOrder = new PageReference[references.size()];
+    int next = 0;
+    for (int word = 0; word < slots.length; word++) {
+      for (long rest = slots[word]; rest != 0; rest &= rest - 1) {
+        final int slot = word << 6 | Long.numberOfTrailingZeros(rest);
+        inOrder[next++] = references.get(firstKey + slot);
+        sink.writeShort((short) slot);
+      }
+    }
+    for (final PageReference reference : inOrder) {
+      sink.writeLong(reference.getKey());
+    }
+    for (final PageReference reference : inOrder) {
+      OverflowReferences.writeHash(sink, form, reference);
+    }
+  }
+
+  /**
+   * Read an image from behind its page kind.
+   *
+   * @param source ends where the image ends
+   * @throws SirixIOException if a field in front of the body is damaged. The body is checked by
+   *         {@link #decode}
+   */
+  static RowPageImage read(final BytesIn<?> source) {
+    requireRemaining(source, -1, ENVELOPE_BYTES - 1);
+    final byte flags = PageKind.readVersionAndFlagsAllowing(source, ALLOWED_FLAGS);
+    final long pageKey = readVarint(source, -1, "page key", MAX_PAGE_KEY);
+    final int revision = (int) readVarint(source, pageKey, "revision", Integer.MAX_VALUE);
+    long salt = 0;
+    if ((flags & FLAG_SALT) != 0) {
+      requireRemaining(source, pageKey, Long.BYTES);
+      salt = source.readLong();
+      if (salt == 0) {
+        throw damage(pageKey, "its flags announce a salt, it has none");
+      }
+    }
+    final Map<Long, PageReference> references = (flags & FLAG_OVERFLOW) == 0
+        ? Map.of()
+        : readReferences(source, pageKey);
+    final int bodyBytes = (int) source.remaining();
+    final byte[] body = new byte[bodyBytes + SLACK_BYTES];
+    source.read(body, 0, bodyBytes);
+    return new RowPageImage(pageKey, revision, salt, references, body);
+  }
+
+  private static Map<Long, PageReference> readReferences(final BytesIn<?> source, final long pageKey) {
+    final int count = (int) readVarint(source, pageKey, "number of overflow pages", PageLayout.SLOT_COUNT);
+    if (count == 0) {
+      throw damage(pageKey, "its flags announce overflow pages, it has none");
+    }
+    requireRemaining(source, pageKey, 1);
+    final int form = source.readByte() & 0xFF;
+    if (form != SerializationType.HASH_FORM_NONE && form != SerializationType.HASH_FORM_XXH3_64) {
+      throw damage(pageKey, "the hash form of its overflow pages is "
+          + FormatReservations.refusedHashFormMessage(form, form + ", which is unknown"));
+    }
+    requireRemaining(source, pageKey, count * (Short.BYTES + Long.BYTES + OverflowReferences.hashBytes(form)));
+    final int[] slots = new int[count];
+    int previous = -1;
+    for (int i = 0; i < count; i++) {
+      final int slot = source.readShort() & 0xFFFF;
+      if (slot <= previous || slot >= PageLayout.SLOT_COUNT) {
+        throw damage(pageKey, "its overflow pages are not in the order of their slots");
+      }
+      slots[i] = slot;
+      previous = slot;
+    }
+    final PageReference[] inOrder = new PageReference[count];
+    for (int i = 0; i < count; i++) {
+      inOrder[i] = new PageReference().setKey(source.readLong());
+    }
+    final Map<Long, PageReference> references = new ConcurrentHashMap<>(2 * count);
+    for (int i = 0; i < count; i++) {
+      OverflowReferences.readHash(source, form, inOrder[i]);
+      references.put((pageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slots[i], inOrder[i]);
+    }
+    return references;
+  }
+
+  /**
+   * Decode every record and check the page (FMT-268).
+   *
+   * @param table a shape table that has the shapes of the page
+   * @return the decoder of this thread with the records
+   * @throws SirixIOException if the page is damaged
+   */
+  RowPageDecoder decode(final ShapeTable table) {
+    final RowPageDecoder decoder = RowPageDecoder.current();
+    decoder.decode(body, bodyBytes(), pageKey, table);
+    final long[] slots = OverflowReferences.slots(pageKey, references);
+    for (int record = 0; record < decoder.records(); record++) {
+      final int slot = decoder.slot(record);
+      if (OverflowReferences.has(slots, slot) != decoder.hasOverflowValue(record)) {
+        throw damage(pageKey, "slot " + slot + " and its overflow pages do not agree");
+      }
+    }
+    return decoder;
+  }
+
+  private static long readVarint(final BytesIn<?> source, final long pageKey, final String field, final long limit) {
+    long value = 0;
+    int shift = 0;
+    long next;
+    do {
+      requireRemaining(source, pageKey, 1);
+      next = source.readByte();
+      value |= (next & 0x7F) << shift;
+      shift += 7;
+    } while (next < 0 && shift < Long.SIZE - 1);
+    if (next < 0 || next == 0 && shift > 7) {
+      throw damage(pageKey, "its " + field + " is not a varint of minimal length");
+    }
+    if (value > limit) {
+      throw damage(pageKey, "its " + field + " is " + value + ", the limit is " + limit);
+    }
+    return value;
+  }
+
+  private static void requireRemaining(final BytesIn<?> source, final long pageKey, final int bytes) {
+    if (source.remaining() < bytes) {
+      throw damage(pageKey, "it needs " + bytes + " more bytes, " + source.remaining() + " remain");
+    }
+  }
+
+  static SirixIOException damage(final long pageKey, final String what) {
+    return new SirixIOException("Damaged row page " + (pageKey < 0
+        ? "without a page key"
+        : pageKey) + ": " + what);
+  }
+}

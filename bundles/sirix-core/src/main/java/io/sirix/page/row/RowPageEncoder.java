@@ -1,0 +1,148 @@
+/*
+ * Copyright (c) 2026, SirixDB. All rights reserved.
+ */
+package io.sirix.page.row;
+
+import org.jspecify.annotations.Nullable;
+
+import java.lang.foreign.MemorySegment;
+import java.util.Arrays;
+
+/**
+ * Encodes pages of the slotted form as the body of a row page (FMT-261 to FMT-265). A page is encoded
+ * first; its new shapes get their numbers only when the writer has chosen the row form, so that a page
+ * that stays in the slotted form adds none. It keeps its memory between pages and belongs to one
+ * thread.
+ */
+public final class RowPageEncoder {
+
+  private static final ThreadLocal<RowPageEncoder> SCRATCH = ThreadLocal.withInitial(RowPageEncoder::new);
+
+  final RowRecords records = new RowRecords();
+  final RowBodyEncoder encoder = new RowBodyEncoder();
+  private final RowBytes scratch = new RowBytes();
+  private final int[] starts = new int[RowRecords.SLOTS + 1];
+  private byte[] image = new byte[4 * RowRecords.MAX_FIXED_BYTES];
+  /** Whether the body names every shape by its number. */
+  private boolean finished;
+
+  private RowPageEncoder() {}
+
+  /** The encoder of this thread. */
+  public static RowPageEncoder current() {
+    return SCRATCH.get();
+  }
+
+  /**
+   * Encode a page.
+   *
+   * @param page a page in the slotted form, with every record in its heap
+   * @return {@code null}, or why the page cannot have the row form
+   */
+  public @Nullable String encode(final MemorySegment page, final long pageKey) {
+    finished = false;
+    final String reason = records.parse(page, pageKey);
+    if (reason != null) {
+      return reason;
+    }
+    if (records.count == 0) {
+      return "the page has no record";
+    }
+    encoder.encode(records);
+    return null;
+  }
+
+  /**
+   * Encode the records of a decoded page once more, with the numbers that its shapes have.
+   *
+   * @return {@code null} if there is a body to compare with that of the page, or what the writer does in another way
+   */
+  public @Nullable String encodeAgain(final RowPageDecoder decoder) {
+    finished = false;
+    final RowRecords decoded = decoder.records;
+    scratch.size = 0;
+    for (int record = 0; record < decoded.count; record++) {
+      starts[record] = scratch.size;
+      final int most = decoded.maxBytes(record);
+      if (image.length < most) {
+        image = new byte[2 * most];
+      }
+      final int length = decoded.write(record, image);
+      scratch.reserve(length);
+      System.arraycopy(image, 0, scratch.bytes, scratch.size, length);
+      scratch.size += length;
+    }
+    starts[decoded.count] = scratch.size;
+    // From the images and not from the decoded values: a text that has to be a number is found so.
+    if (!records.parse(decoded, MemorySegment.ofArray(scratch.bytes), starts)) {
+      return "a record is not in the form that the writer gives";
+    }
+    encoder.encode(records);
+    final ShapeBatch shapes = encoder.rows.shapes;
+    final RowPageDirectory directory = decoder.directory;
+    if (shapes.size != directory.shapes) {
+      return "its rows are divided in another way than the writer does";
+    }
+    for (int shape = 0; shape < shapes.size; shape++) {
+      if (!Arrays.equals(shapes.entries, shapes.firstRecord[shape] * ShapeEntry.LONGS,
+          shapes.firstRecord[shape + 1] * ShapeEntry.LONGS, directory.entries, directory.firstLongOfShape[shape],
+          directory.firstLongOfShape[shape] + directory.recordsOfShape[shape] * ShapeEntry.LONGS)) {
+        return "its rows have other shapes than the writer gives them";
+      }
+      shapes.numbers[shape] = directory.shapeNumber[shape];
+    }
+    encoder.setShapeNumbers();
+    finished = true;
+    return null;
+  }
+
+  /** The bytes of the body. */
+  public int bodyBytes() {
+    return encoder.out.size;
+  }
+
+  /** The bytes that the shapes of the page would add to the shape table. */
+  public long newShapeBytes(final ShapeAppender shapes) {
+    return shapes.newBytes(encoder.rows.shapes, scratch);
+  }
+
+  /**
+   * Add the new shapes of the page to the shape table and put the numbers of all into the body.
+   *
+   * @return {@code false} if the shape table has no room; it is unchanged then
+   */
+  public boolean addShapes(final ShapeAppender shapes) {
+    finished = shapes.addNew(encoder.rows.shapes);
+    if (finished) {
+      encoder.setShapeNumbers();
+    }
+    return finished;
+  }
+
+  /**
+   * The body, in the first {@link #bodyBytes} bytes. It is valid until the next page is encoded.
+   *
+   * @throws IllegalStateException if {@link #addShapes} did not succeed for this page
+   */
+  public byte[] body() {
+    if (!finished) {
+      throw new IllegalStateException("The shapes of the page have no numbers");
+    }
+    return encoder.out.bytes;
+  }
+
+  /** The number of records, removed markers included. */
+  public int records() {
+    return records.count;
+  }
+
+  /** The slot of a record; the slots ascend. */
+  public int slot(final int record) {
+    return records.slot[record];
+  }
+
+  /** Whether the value of a record is in its overflow page. */
+  public boolean hasOverflowValue(final int record) {
+    return ValueClass.isOverflow(records.valueClass[record]);
+  }
+}

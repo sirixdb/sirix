@@ -139,7 +139,10 @@ public final class ShapeReader {
       if (children != ShapeEntry.COUNT_LISTED && last == ShapeEntry.LISTED) {
         throw damage("a child count in the shape of a record whose last child is listed");
       }
-      descendants = descendants(records - 1 - record);
+      descendants = descendants(Math.max(ShapeEntry.NEAR, records - 1 - record));
+      if (descendants >= 0 && last == ShapeEntry.LISTED) {
+        throw damage("a descendant count in the shape of a record whose last child is listed");
+      }
     }
     final int at = record * ShapeEntry.LONGS;
     entries[at + ShapeEntry.HEAD] = ShapeEntry.head(kind, valueClass, valueIndex, path);
@@ -148,8 +151,8 @@ public final class ShapeReader {
     entries[at + ShapeEntry.COUNTS] = ShapeEntry.counts(children, descendants);
   }
 
-  private int descendants(final int behind) {
-    final int code = (int) unsigned("descendant count", (long) behind + ShapeCodec.STORED_DESCENDANTS);
+  private int descendants(final int most) {
+    final int code = (int) unsigned("descendant count", (long) most + ShapeCodec.STORED_DESCENDANTS);
     return switch (code) {
       case ShapeCodec.STORED_COUNT_LISTED -> ShapeEntry.COUNT_LISTED;
       case ShapeCodec.STORED_COUNT_ABSENT -> ShapeEntry.COUNT_ABSENT;
@@ -173,8 +176,8 @@ public final class ShapeReader {
     }
     final int distance = (int) VarInt.zigZagDecode(code - ShapeCodec.STORED_DISTANCE);
     final int target = record + distance;
-    if (target < 0 || target > records) {
-      throw damage("a link from record " + record + " to record " + target + " of " + records);
+    if ((target < 0 || target > records) && Math.abs(distance) > ShapeEntry.NEAR) {
+      throw damage("a link from record " + record + " of " + records + " over " + distance + " node keys");
     }
     return distance;
   }

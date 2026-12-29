@@ -71,6 +71,21 @@ public final class ShapeAppender {
         batch.hashes[shape], known);
   }
 
+  /** Look up the shapes of a page and count the bytes that the others take in the table. */
+  long newBytes(final ShapeBatch batch, final RowBytes scratch) {
+    find(batch);
+    long bytes = 0;
+    for (int shape = 0; shape < batch.size; shape++) {
+      if (batch.numbers[shape] == ShapeBatch.NEW) {
+        scratch.size = 0;
+        scratch.reserve(ShapeCodec.maxBytes(batch.records(shape)));
+        bytes += ShapeCodec.write(batch.entries, batch.firstRecord[shape] * ShapeEntry.LONGS, batch.records(shape),
+            scratch.bytes, 0);
+      }
+    }
+    return bytes;
+  }
+
   /**
    * Give a number to every shape of a page that has none.
    *

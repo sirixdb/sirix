@@ -1,0 +1,65 @@
+/*
+ * Copyright (c) 2026, SirixDB. All rights reserved.
+ */
+package io.sirix.page;
+
+import io.sirix.node.Bytes;
+import io.sirix.page.row.RowPageModel;
+import io.sirix.page.row.RowRecordFixture;
+import io.sirix.page.row.ShapeAppender;
+import io.sirix.page.row.ShapeFixture;
+import io.sirix.page.row.ShapeTable;
+import io.sirix.spec.Verifies;
+import net.jqwik.api.ForAll;
+import net.jqwik.api.Property;
+
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+/** FMT-260 to FMT-264 for arbitrary pages: what is stored is what the specification says. */
+@Verifies("FMT-260")
+@Verifies("FMT-261")
+@Verifies("FMT-262")
+@Verifies("FMT-264")
+final class RowPagePropertyTest {
+
+  private static final long[] PAGE_KEYS = {0, 1, 7, 300_000, RowPageImage.MAX_PAGE_KEY};
+
+  @Property(tries = 1_500)
+  void everyPageComesBackAndIsWhatTheSpecificationSays(@ForAll final long seed) {
+    final Random random = new Random(seed);
+    final long pageKey = PAGE_KEYS[random.nextInt(PAGE_KEYS.length)];
+    final List<RowRecordFixture> records = RowPageFixture.random(random, pageKey);
+    final KeyValueLeafPage page = RowPageFixture.page(pageKey, random.nextInt() >>> 1, records);
+    try {
+      final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+      final byte[] image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, page, shapes);
+      new RowPageRoundTrip().requireSame(page, image, shapes.table());
+      requireAsSpecified(image, shapes.table(), pageKey, records);
+    } finally {
+      page.close();
+    }
+  }
+
+  /** Compare with the slow reader and with the rules for rows, neither of which uses product code. */
+  static RowPageModel requireAsSpecified(final byte[] image, final ShapeTable table, final long pageKey,
+      final List<RowRecordFixture> records) {
+    final RowPageImage read = RowPageImage.read(Bytes.wrapForRead(Arrays.copyOfRange(image, 1, image.length)));
+    final RowPageModel model = RowPageModel.read(Arrays.copyOf(read.body(), read.bodyBytes()), pageKey,
+        ShapeFixture.shapes(table));
+    assertEquals(RowPageFixture.rows(pageKey, records), model.rows);
+    assertEquals(records.size(), model.records.size());
+    int next = 0;
+    for (final Map.Entry<Integer, byte[]> record : model.records.entrySet()) {
+      final RowRecordFixture expected = records.get(next++);
+      assertEquals(expected.slot(), record.getKey());
+      assertArrayEquals(expected.image(pageKey << 10), record.getValue(), () -> expected.toString());
+    }
+    return model;
+  }
+}

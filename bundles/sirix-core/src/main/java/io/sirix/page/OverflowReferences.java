@@ -8,12 +8,16 @@ import io.sirix.node.BytesOut;
 import io.sirix.settings.Constants;
 
 import java.util.Collection;
+import java.util.Map;
 
 /**
  * The checksums of the overflow pages a record page or a node-history page names (FMT-249): one
  * hash form for all references of the page, and with form 1 eight bytes for each.
  */
 final class OverflowReferences {
+
+  /** The slots of a page without references, for every such page. */
+  private static final long[] NO_SLOTS = new long[PageLayout.BITMAP_WORDS];
 
   private OverflowReferences() {}
 
@@ -25,6 +29,30 @@ final class OverflowReferences {
       }
     }
     return SerializationType.HASH_FORM_NONE;
+  }
+
+  /**
+   * The slots of a page that have an overflow reference, a bit for each. The caller only reads them.
+   *
+   * @throws IllegalStateException if a reference belongs to a node of another page
+   */
+  static long[] slots(final long pageKey, final Map<Long, PageReference> references) {
+    if (references.isEmpty()) {
+      return NO_SLOTS;
+    }
+    final long[] slots = new long[PageLayout.BITMAP_WORDS];
+    for (final Long nodeKey : references.keySet()) {
+      if (nodeKey >> Constants.NDP_NODE_COUNT_EXPONENT != pageKey) {
+        throw new IllegalStateException("Page " + pageKey + " has an overflow page of node " + nodeKey);
+      }
+      final int slot = (int) (nodeKey & Constants.NDP_NODE_COUNT - 1);
+      slots[slot >>> 6] |= 1L << slot;
+    }
+    return slots;
+  }
+
+  static boolean has(final long[] slots, final int slot) {
+    return (slots[slot >>> 6] >>> slot & 1) != 0;
   }
 
   /**

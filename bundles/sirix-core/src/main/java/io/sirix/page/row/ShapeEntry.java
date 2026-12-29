@@ -15,8 +15,8 @@ package io.sirix.page.row;
  * COUNTS     free (32)                    | descendants  | children
  * </pre>
  *
- * A link is a distance in node keys or one of the four marks below, which no distance can be: a
- * distance inside a row is less than 1,024 and the slot behind the row at most 1,024 away.
+ * A link is a distance in node keys or one of the four marks below, which no distance can be: it is
+ * at most 1,024, as the slot behind a row is no further away and a link out of the row at most 64.
  */
 public final class ShapeEntry {
 
@@ -47,6 +47,13 @@ public final class ShapeEntry {
 
   /** The child count that a shape can hold, and the largest number of records of a shape. */
   static final int MAX_COUNT = 1_024;
+
+  /**
+   * A link that leaves the row by at most so many node keys is part of the shape, and so is such a
+   * descendant count. An object whose fields did not change with it has these again and again; what
+   * grows with a list is above the limit soon and gives no more shapes.
+   */
+  static final int NEAR = 64;
 
   private ShapeEntry() {}
 
