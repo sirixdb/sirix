@@ -65,6 +65,11 @@ For the same reason a budget test must not depend on anything a CI machine varie
 If a figure is only stable on one platform, do not assert it. Capture it anyway: it shows up in the
 failure table and tells the reader where the work went.
 
+The declared CI selection inventory is
+[`work_budget_inventory.json`](../../../../../../../../.github/scripts/work_budget_inventory.json).
+The JVM query lane runs the documented commands with Gradle test dry-run enabled and compares
+fresh, isolated JUnit reports with that inventory; Python tooling checks agreement with this table.
+
 ## What is here
 
 | Test | Path | Fails when |

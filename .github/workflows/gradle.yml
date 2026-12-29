@@ -178,6 +178,8 @@ jobs:
           path: |
             **/build
           key: build-${{ github.run_id }}
+      - name: Verify documented work-budget selection (CONV-301)
+        run: python3 .github/scripts/work_budget_selection.py
       - name: Test query, Kotlin, benchmarks, and PIT tooling
         run: >-
           ./gradlew :sirix-query:test :sirix-kotlin-api:test :sirix-kotlin-cli:test

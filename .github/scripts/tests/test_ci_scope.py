@@ -18,6 +18,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import yaml
+from workflow_semantics import commands, expression
 from hypothesis import given, settings, strategies as st
 
 SCRIPTS = Path(__file__).resolve().parents[1]
@@ -569,21 +570,30 @@ class RepositoryTest(unittest.TestCase):
         for name, job in ci_scope.JOBS.items():
             condition = self.jobs[name].get('if', '')
             with self.subTest(job=name):
-                asked = f"needs.Build.outputs.{name} == 'true'" in condition
                 ruled = job.event != ci_scope.NOT_PULL_REQUEST and bool(
                     job.modules or job.mutation or job.code)
-                self.assertEqual(asked, ruled)
+                terms = []
+                if name in {'MutationTesting', 'MutationTestingRest'}:
+                    terms = ["!cancelled()", "github.event_name == 'pull_request'",
+                             "needs.Build.result == 'success'", "needs.PythonTooling.result == 'success'"]
+                elif name == 'Sonar':
+                    terms = ["!cancelled()", "needs.Build.result == 'success'"]
+                elif name == 'Deploy':
+                    terms = ["github.repository_owner == 'sirixdb'",
+                             "(github.event_name == 'push' || github.event_name == 'schedule')"]
+                elif job.event:
+                    operator = '==' if job.event == ci_scope.PULL_REQUEST else '!='
+                    terms = [f"github.event_name {operator} 'pull_request'"]
                 if ruled:
+                    terms.append(f"needs.Build.outputs.{name} == 'true'")
                     needs = self.jobs[name]['needs']
                     self.assertIn('Build', [needs] if isinstance(needs, str) else needs)
                     self.assertEqual(self.jobs['Build']['outputs'][name],
                                      f'${{{{ steps.scope.outputs.{name} }}}}')
-                self.assertEqual("github.event_name == 'pull_request'" in condition,
-                                 job.event == ci_scope.PULL_REQUEST)
-                self.assertEqual("github.event_name != 'pull_request'" in condition,
-                                 job.event == ci_scope.NOT_PULL_REQUEST)
-                if not (ruled or job.event):
-                    self.assertEqual(condition, '')
+                if name == 'Sonar':
+                    terms.extend(["!contains(needs.*.result, 'failure')",
+                                  "!contains(needs.*.result, 'cancelled')"])
+                self.assertEqual(expression(condition), expression(' && '.join(terms)))
 
     def test_the_table_holds_every_module_a_jobs_commands_name(self):
         for name, job in ci_scope.JOBS.items():
@@ -593,7 +603,9 @@ class RepositoryTest(unittest.TestCase):
             for combination in combinations(self.jobs[name]):
                 for step in self.jobs[name]['steps']:
                     command = fill(step.get('run', ''), combination)
-                    named |= {task for task in re.findall(r'(?<![\w-]):([\w-]+):\w+', command)}
+                    named |= {token.split(':')[1] for argv in commands(command)
+                              if argv[0] == './gradlew' for token in argv[1:]
+                              if re.fullmatch(r':[\w-]+:[\w]+', token)}
             with self.subTest(job=name):
                 self.assertTrue(named)
                 self.assertEqual(set(job.modules), named & set(self.modules))
@@ -623,8 +635,11 @@ class RepositoryTest(unittest.TestCase):
         for name in quiet - {'MutationParts'}:
             steps = {step.get('id'): step.get('run', '') for step in self.jobs[name]['steps']}
             with self.subTest(job=name):
-                self.assertIn(' judge ', steps['judge'])
-                self.assertIn(' run ', steps['analysis'])
+                for step, action in (('judge', 'judge'), ('analysis', 'run')):
+                    executable = list(commands(steps[step]))
+                    self.assertEqual(len(executable), 1)
+                    self.assertEqual(executable[0][:3],
+                                     ['python3', '.github/scripts/pr_mutation.py', action])
                 self.assertEqual(self.jobs[name]['outputs']['outcome'],
                                  "${{ (steps.judge.outcome == 'success' || steps.analysis.outcome == "
                                  "'success') && 'success' || 'failure' }}")
@@ -634,14 +649,17 @@ class RepositoryTest(unittest.TestCase):
         import pr_mutation
         for name, artifact in (('MutationTesting', 'pr-mutation'),
                                ('MutationTestingRest', 'pr-mutation-rest')):
-            option = ' '.join(f'--{key} {module}' for key, modules in
-                              pr_mutation.LANES[artifact].items() for module in modules)
-            commands = [step['run'] for step in self.jobs[name]['steps']
-                        if re.search(r'pr_mutation\.py (run|judge)', step.get('run', ''))]
+            selected = [argv for step in self.jobs[name]['steps']
+                        for argv in commands(step.get('run', ''))
+                        if argv[:2] == ['python3', '.github/scripts/pr_mutation.py']
+                        and argv[2] in ('run', 'judge')]
             with self.subTest(job=name):
-                self.assertEqual(len(commands), 2)
-                self.assertTrue(all(option in command and f'/{artifact}"' in command
-                                    for command in commands), commands)
+                self.assertEqual(sorted(argv[2] for argv in selected), ['judge', 'run'])
+                for argv in selected:
+                    for key, modules in pr_mutation.LANES[artifact].items():
+                        self.assertEqual([argv[i + 1] for i, token in enumerate(argv) if token == f'--{key}'], list(modules))
+                    self.assertEqual(argv[argv.index('--output') + 1], f'$RUNNER_TEMP/{artifact}')
+
 
 
 def trigger_names(workflow):

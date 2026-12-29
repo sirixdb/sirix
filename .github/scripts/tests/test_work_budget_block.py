@@ -1,95 +1,68 @@
 """The *Work budgets* block runs every official work budget (spec/CONV-conventions.md, CONV-301)."""
-from fnmatch import fnmatchcase
 from pathlib import Path
-import re
 import unittest
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 ROOT = Path(__file__).resolve().parents[3]
-CATALOGUE = ROOT / 'bundles/sirix-core/src/test/java/io/sirix/budget/README.md'
-# CONV-301: a self-test of a counting instrument asserts what the instrument counts, not a budget.
-INSTRUMENT_TESTS = {'SortedViewReadProbeTest', 'CoreDiffReadOracleTest', 'WorkCaptureTest'}
-# The classes CONV-301 names one by one, with the module that runs them.
-INVENTORY = {
-    'io.sirix.access.trx.node.WriterCatalogueHandoffTest': 'sirix-core',
-    'io.sirix.index.projection.ProjectionOpenRowGroupTailTest': 'sirix-core',
-    'io.sirix.index.projection.RecordKeySetPredicateTest': 'sirix-core',
-    'io.sirix.query.TemporalAggregateBoundPresenceTest': 'sirix-query',
-    'io.sirix.query.bench.bitemporal.BitemporalTemporalAggregateTimestampTest': 'sirix-query',
-    'io.sirix.query.function.jn.temporal.ValidTimeContainerMoveQueryTest': 'sirix-query',
-    'io.sirix.query.function.jn.temporal.ValidTimeAdmissionTest': 'sirix-query',
-    'io.sirix.query.compiler.translator.BucketedSideReuseInterleavingTest': 'sirix-query'}
-
-
-def block_selectors():
-    """{(module, pattern)} of the `--tests` options of the block's Gradle commands."""
-    text = (ROOT / 'docs/VERIFICATION.md').read_text(encoding='utf-8')
-    start = text.index('\n# Work budgets (')
-    block = re.sub(r'\\\n\s*', '', text[start:text.index('\n\n', start)])
-    return {(module, pattern) for command in block.splitlines() if command.startswith('./gradlew ')
-            for module, options in re.findall(r" :([\w-]+):\w+((?: --tests ?'[^']+')*)",
-                                              re.sub(r"\s*--tests '", " --tests '", command))
-            for pattern in re.findall(r"'([^']+)'", options)}
-
-
-def test_classes():
-    """(module, qualified name, text) of every Java and Kotlin test class of the bundles."""
-    for path in sorted((ROOT / 'bundles').glob('*/src/test/**/*Test.*')):
-        if path.suffix in ('.java', '.kt'):
-            text = path.read_text(encoding='utf-8', errors='replace')
-            package = re.search(r'^package ([\w.]+)', text, re.MULTILINE)
-            if package:
-                yield path.relative_to(ROOT).parts[1], f'{package[1]}.{path.stem}', text
-
-
 # @Verifies("CONV-301")
 class WorkBudgetBlockTest(unittest.TestCase):
+    def test_the_declared_inventory_matches_the_public_budget_catalogue(self):
+        import json
+        import re
+        from work_budget_selection import INVENTORY as inventory_file
+        catalogue = (ROOT / 'bundles/sirix-core/src/test/java/io/sirix/budget/README.md').read_text()
+        rows = catalogue.split('## What is here', 1)[1].split('\n## ', 1)[0].splitlines()
+        expected = {}
+        for row in rows:
+            if not row.startswith('| `'):
+                continue
+            names = re.findall(r'`([^`]+)`', row.split('|')[1])
+            module = names[0] if names[0].startswith('sirix-') else 'sirix-core'
+            for name in names:
+                if name.endswith('Test'):
+                    expected.setdefault(module, set()).add(name)
+        declared = {module: {name.rpartition('.')[2] for name in names} for module, names in json.loads(inventory_file.read_text()).items()
+                    if names}
+        self.assertEqual(declared, expected)
 
-    @classmethod
-    def setUpClass(cls):
-        cls.selectors = block_selectors()
-        cls.classes = list(test_classes())
-        cls.capturing = [(module, name) for module, name, text in cls.classes
-                         if re.search(r'\bWorkCapture\b', text)
-                         and name.rpartition('.')[2] not in INSTRUMENT_TESTS]
-        cls.isolated = {(module, name) for module in ('sirix-core', 'sirix-query')
-                        for name in re.findall(r"includeTestsMatching '([\w.]+)'", (
-                            ROOT / 'bundles' / module / 'build.gradle').read_text(encoding='utf-8'))}
+    def test_a_comment_is_not_a_command(self):
+        from work_budget_selection import commands
+        self.assertEqual(commands("\n# Work budgets (fixture)\n"
+                                  "# ./gradlew :sirix-core:test --tests 'Fake'\n"
+                                  "./gradlew :sirix-core:test --tests 'Real'\n\n"),
+                         [['./gradlew', ':sirix-core:test', '--tests', 'Real']])
 
-    def selected(self, module, name):
-        return any(module == other and fnmatchcase(name, pattern) for other, pattern in self.selectors)
+    def test_gradle_results_must_contain_each_budget(self):
+        import tempfile
+        from work_budget_selection import selected
+        with tempfile.TemporaryDirectory() as directory:
+            results = Path(directory)
+            (results / 'TEST-fixture.xml').write_text(
+                '<testsuite><testcase classname="io.sirix.budget.Real" name="budget">'
+                '<skipped/></testcase></testsuite>')
+            self.assertEqual(selected(results), {'io.sirix.budget.Real'})
 
-    def test_the_block_names_the_whole_inventory(self):
-        for name, module in INVENTORY.items():
-            with self.subTest(name=name):
-                self.assertIn((module, name), self.selectors)
-
-    def test_every_class_that_captures_engine_work_is_run(self):
-        self.assertLessEqual({(module, name) for name, module in INVENTORY.items()},
-                             set(self.capturing))
-        missing = [name for module, name in self.capturing
-                   if not self.selected(module, name) and (module, name) not in self.isolated]
-        self.assertEqual(missing, [], 'add these classes to the Work budgets block (CONV-301)')
-
-    def test_every_selector_runs_a_class(self):
-        for module, pattern in self.selectors:
-            with self.subTest(pattern=pattern):
-                self.assertTrue(any(module == other and fnmatchcase(name, pattern)
-                                    for other, name, _ in self.classes))
-
-    def test_every_budget_is_in_the_catalogue(self):
-        catalogue = CATALOGUE.read_text(encoding='utf-8')
-        named = [pattern for _, pattern in self.selectors if '*' not in pattern]
-        for name in sorted({name for _, name in self.capturing} | set(named)):
-            simple = name.rpartition('.')[2]
-            with self.subTest(name=simple):
-                self.assertRegex(catalogue, rf'\n\| [^|]*`{simple}`')
-
-    def test_the_chapter_lists_every_class_outside_the_budget_packages(self):
-        chapter = (ROOT / 'spec/CONV-conventions.md').read_text(encoding='utf-8')
-        inventory = chapter[chapter.index('## Official budget inventory'):]
-        for name in INVENTORY:
-            with self.subTest(name=name):
-                self.assertIn(f"\n| [{name.rpartition('.')[2]}](", inventory)
+    def test_a_disabled_task_cannot_reuse_old_selection_evidence(self):
+        import tempfile
+        from unittest.mock import patch
+        import work_budget_selection as selection
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'docs').mkdir()
+            (root / 'docs/VERIFICATION.md').write_text(
+                "\n# Work budgets (fixture)\n./gradlew :sirix-core:test --tests 'Real'\n\n")
+            inventory = root / 'inventory.json'
+            inventory.write_text('{"sirix-core": ["a.Real"]}')
+            results = root / 'build/work-budget-selection/sirix-core/test'
+            results.mkdir(parents=True)
+            stale = results / 'TEST-Real.xml'
+            stale.write_text('<testsuite><testcase classname="a.Real" name="budget"/></testsuite>')
+            with patch.object(selection, 'INVENTORY', inventory), \
+                    patch.object(selection.subprocess, 'run'):
+                with self.assertRaisesRegex(ValueError, 'Real'):
+                    selection.verify(root)
+            self.assertFalse(stale.exists())
 
 
 if __name__ == '__main__':

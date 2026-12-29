@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from workflow_semantics import commands
 import yaml
 from hypothesis import given, settings, strategies as st
 
@@ -408,11 +409,13 @@ class WorkflowTest(unittest.TestCase):
         jobs = yaml.load((REPOSITORY / '.github/workflows/gradle.yml').read_text(encoding='utf-8'),
                          Loader=yaml.BaseLoader)['jobs']
         job, step = next((job, step) for job in jobs.values() for step in job['steps']
-                         if 'doc_references.py check' in step.get('run', ''))
+                         if ['python3', '.github/scripts/doc_references.py', 'check']
+                         in list(commands(step.get('run', ''))))
         for part in (job, step):
             self.assertNotIn('if', part)
             self.assertNotIn('continue-on-error', part)
-        self.assertEqual('python3 .github/scripts/doc_references.py check', step['run'].strip())
+        self.assertEqual([['python3', '.github/scripts/doc_references.py', 'check']],
+                         list(commands(step['run'])))
 
     # @Verifies("CONV-106")
     # @Verifies("CONV-107")

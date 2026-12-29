@@ -1,0 +1,6 @@
+gradle.taskGraph.whenReady { graph ->
+    graph.allTasks.findAll { it instanceof Test }.each { task ->
+        task.dryRun = true
+        task.reports.junitXml.outputLocation = task.project.rootProject.layout.buildDirectory.dir("work-budget-selection/${task.project.name}/${task.name}")
+    }
+}

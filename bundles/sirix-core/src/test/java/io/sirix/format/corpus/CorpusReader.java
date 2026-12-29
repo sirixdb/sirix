@@ -392,6 +392,14 @@ final class CorpusReader {
         case VECTOR -> {
           for (final float[] query : new float[][] {{1, 2, 3, 4}, {50, 50, 50, 50}, {99, 1, 99, 1}}) {
             final VectorSearchResult nearest = new JsonVectorIndexImpl().searchKnn(reader, definition, query, 3);
+            if (nearest.nodeKeys().length != 3) {
+              throw new IllegalStateException("Vector index returned fewer than three neighbors");
+            }
+            for (final long key : nearest.nodeKeys()) {
+              if (key == 2L) {
+                throw new IllegalStateException("Vector index returned a deleted vector");
+              }
+            }
             answer("%d index VECTOR %d near %s: %s %s", revision, definition.getID(), Arrays.toString(query),
                 Arrays.toString(nearest.nodeKeys()), Arrays.toString(nearest.distances()));
           }
@@ -480,17 +488,30 @@ final class CorpusReader {
         new TemporalAggregateParts(definition.getTemporalAggregateSpec(), domain.height());
     try (TemporalAggregateStorage.Reader storage = new TemporalAggregateStorage.Reader(stored, definition.getID())) {
       for (final String instant : List.of("2020-02-01T00:00:00Z", "2020-06-01T00:00:00Z", "2021-01-01T00:00:00Z")) {
+        final SortedSet<String> expectedGroups = new TreeSet<>();
+        for (final JsonObject record : valid(instant, null)) {
+          expectedGroups.add(record.get("group").getAsString());
+        }
+        final SortedSet<String> foundGroups = new TreeSet<>();
         storage.groups(100, (key, group) -> {
           final AggregateSummary summary =
               parts.point(storage.parts(), group.parts(), domain.point(Instant.parse(instant)));
           final String name = printable(key);
-          answer("%d index TEMPORAL_AGGREGATE %d at %s group %s: %d records, sum %s", revision, definition.getID(),
-              instant, name, summary.count(), summary.sum(0));
+          answer("%d index TEMPORAL_AGGREGATE %d at %s group %s: %d records, sum %s, max %d", revision,
+              definition.getID(), instant, name, summary.count(), summary.sum(0), summary.max(0));
           final List<JsonObject> records = valid(instant, name);
+          if (summary.count() > 0 && !foundGroups.add(name)) {
+            throw new IllegalStateException("Duplicate aggregate group " + name);
+          }
           agree(definition, summary.count(), records.size());
           agree(definition, summary.sum(0).longValueExact(),
               records.stream().mapToLong(record -> record.get("count").getAsLong()).sum());
+          agree(definition, summary.max(0),
+              records.stream().mapToLong(record -> record.get("count").getAsLong()).max().orElse(Long.MIN_VALUE));
         });
+        if (!foundGroups.equals(expectedGroups)) {
+          throw new IllegalStateException("Aggregate groups " + foundGroups + ", expected " + expectedGroups);
+        }
       }
     }
   }

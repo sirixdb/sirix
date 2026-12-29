@@ -129,6 +129,9 @@ class DivisionPropertyTest(unittest.TestCase):
         self.assertEqual(mutation.divide(selected, changed, 7), mutation.divide(other, lines, 7))
 
 
+REAL_TARGETS = mutation.resolve_targets
+REAL_SCOPE = mutation.test_scope
+
 class Checkout:
     """A git checkout with two changed core sources, and a stand-in for PIT over fixed mutants."""
 
@@ -273,21 +276,23 @@ class PartRunTest(unittest.TestCase):
             self.assertIsNone(results['dispositions'])
 
     def test_a_part_selects_targets_and_tests_as_the_undivided_run_does(self):
-        def asked(work):
-            return [[tuple(map(repr, call.args[1:])) for call in mock.call_args_list]
-                    for mock in (work.targets, work.scope)]
-        with checkout() as work, work.tools():
+        with checkout() as work, work.tools(), \
+                patch.object(mutation, 'resolve_targets', wraps=REAL_TARGETS), \
+                patch.object(mutation, 'test_scope', wraps=REAL_SCOPE):
             output = work.root / 'one/pr-mutation'
             work.select(output, CHANGED)
+            test = work.root / 'bundles/sirix-core/src/test/java/a/RequirementTest.java'
+            test.write_text('package a;\nclass RequirementTest {}\n')
             (output / mutation.REQUIREMENT_TESTS_FILE).write_text('{"a.Foo": ["a.RequirementTest"]}')
             mutation.run(work.root, output, 60, True)
-            whole = asked(work)
-            self.assertIn('a.RequirementTest', str(whole))
-            work.targets.reset_mock()
-            work.scope.reset_mock()
             for number in (1, 2, 3):
                 mutation.run_part(work.root, output, 60, True, (number, 3))
-            self.assertEqual(asked(work), [calls * 3 for calls in whole])
+            self.assertEqual(len(work.commands), 4)
+            for command in work.commands:
+                self.assertIn('-PprMutationTests=a.FooAllocationTest*,a.RequirementTest*', command)
+                target = Path(next(value.split('=', 1)[1] for value in command
+                                   if value.startswith('-PprMutationTargetsFile=')))
+                self.assertEqual(target.read_text().splitlines(), ['a.Foo', 'a.Other'])
 
     def two_modules(self, work):
         work.mutants = FOUR
