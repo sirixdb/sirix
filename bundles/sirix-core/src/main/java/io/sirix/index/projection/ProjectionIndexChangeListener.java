@@ -195,7 +195,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
   private final NodeReadOnlyTrx maintenanceTrx;
 
   private ProjectionStructuralOrderDirectory.@Nullable Accessor structuralOrderDirectory;
-  /** Nodes whose new local label is too long; the next maintenance shortens them (FMT-310). */
+  /** Nodes awaiting shortening at the FMT-310 logical-operation boundary. */
   private @Nullable LongArrayList crowdedNodes;
   private final LongFunction<ImmutableNode> orderLookup = this::readNode;
   /** Records below a relabelled node; their persisted rows must follow. */
@@ -1183,6 +1183,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
       recordStructuralProvenance(recordKey, STRUCTURAL_ENTER);
       markDirty(recordKey, allColumnWords);
     }
+    // Later structural/import batches still hold saved labels; only their owner may shorten them.
     applyPendingChanges(null);
     resolvedRecordMemo = null;
     arrayRootInstances = null;
