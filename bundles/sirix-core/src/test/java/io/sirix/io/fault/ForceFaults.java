@@ -349,8 +349,8 @@ public final class ForceFaults implements StorageChannels.Decorator, AutoCloseab
     return StackWalker.getInstance().walk(frames -> frames.anyMatch(frame -> {
       final String type = frame.getClassName();
       final String method = frame.getMethodName();
-      return type.equals("io.sirix.io.filechannel.FileChannelWriter") && method.equals("close")
-          || type.equals("io.sirix.io.filechannel.FileChannelStorage") && method.equals("closeSharedWriterChannels");
+      return (type.equals("io.sirix.io.filechannel.FileChannelWriter") && method.equals("close"))
+          || (type.equals("io.sirix.io.filechannel.FileChannelStorage") && method.equals("closeSharedWriterChannels"));
     }));
   }
 

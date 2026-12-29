@@ -901,7 +901,9 @@ final class ResourceReplacementTest {
       try (ResourceReplacement replacement = database.beginResourceReplacement(TARGET)) {
         stage(database, replacement.stagedResourceName(), NEW);
         try (MockedStatic<DurableFiles> files = mockStatic(DurableFiles.class, CALLS_REAL_METHODS)) {
-          final Path from = resourceDirectory(failurePoint < 2 ? TARGET : replacement.stagedResourceName());
+          final Path from = resourceDirectory(failurePoint < 2
+              ? TARGET
+              : replacement.stagedResourceName());
           files.when(() -> DurableFiles.rename(eq(from), any(Path.class))).thenAnswer(invocation -> {
             if ((failurePoint & 1) != 0) {
               invocation.callRealMethod();
@@ -930,8 +932,8 @@ final class ResourceReplacementTest {
           }
           failNextCommit(database, replacement.stagedResourceName(), faults);
           final int barriers = faults.barriers();
-          final CommitOutcomeUnknownException refusal = assertThrows(CommitOutcomeUnknownException.class,
-              replacement::publish);
+          final CommitOutcomeUnknownException refusal =
+              assertThrows(CommitOutcomeUnknownException.class, replacement::publish);
           assertTrue(refusal.isRefusal());
           assertEquals(barriers, faults.barriers());
           assertWriterRefused(database, replacement.stagedResourceName(), faults);
@@ -1026,12 +1028,11 @@ final class ResourceReplacementTest {
     }
   }
 
-  private static void failNextCommit(final Database<? extends ResourceSession<?, ?>> database,
-      final String resource, final ForceFaults faults) {
+  private static void failNextCommit(final Database<? extends ResourceSession<?, ?>> database, final String resource,
+      final ForceFaults faults) {
     try (ResourceSession<?, ?> session = database.beginResourceSession(resource)) {
       faults.arm(1, Loss.KEPT);
-      assertThrows(CommitOutcomeUnknownException.class,
-          () -> commitNextValue(session, Model.JSON, 2, "uncertain"));
+      assertThrows(CommitOutcomeUnknownException.class, () -> commitNextValue(session, Model.JSON, 2, "uncertain"));
     }
   }
 

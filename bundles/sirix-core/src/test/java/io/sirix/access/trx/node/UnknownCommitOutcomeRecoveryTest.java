@@ -281,7 +281,7 @@ final class UnknownCommitOutcomeRecoveryTest {
       try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(store, Flavor.JSON);
           final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
         newest = session.getMostRecentRevisionNumber();
-        assertTrue(newest == 2 || barrier > 0 && newest == 4, () -> "newest revision " + newest);
+        assertTrue(newest == 2 || (barrier > 0 && newest == 4), () -> "newest revision " + newest);
         assertHistory(contents.subList(0, newest), session);
         session.beginNodeTrx().close();
         assertHistory(contents.subList(0, newest), session);
