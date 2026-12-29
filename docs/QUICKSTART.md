@@ -26,8 +26,8 @@ There are three ways to run the server, fastest first:
 #  still carries the same version number: for step 7, build from source)
 ```
 
-The fat jar is compiled with `--enable-preview`, which pins it to the exact JDK
-major version it was built with — **use a Java 25 JVM** (`java -version`).
+The fat jar needs **Java 25** (`java -version`). The two `--` options in the commands
+below are explained in the [operations guide](operations.md#2-jvm-options).
 
 Releases after 1.0.0-beta7 also attach a native Linux x64 server binary that needs no JDK;
 the [README](../README.md#using-the-cli-native-binaries) has the download and
@@ -61,15 +61,7 @@ cat > sirix-dev-conf.json <<'EOF'
 EOF
 
 java -Xms256m -Xmx2g -XX:MaxDirectMemorySize=2g \
-  --enable-preview --enable-native-access=ALL-UNNAMED \
-  --add-modules=jdk.incubator.vector \
-  --add-exports=java.base/jdk.internal.ref=ALL-UNNAMED \
-  --add-exports=java.base/sun.nio.ch=ALL-UNNAMED \
-  --add-exports=jdk.unsupported/sun.misc=ALL-UNNAMED \
-  --add-opens=java.base/java.lang=ALL-UNNAMED \
-  --add-opens=java.base/java.lang.reflect=ALL-UNNAMED \
-  --add-opens=java.base/java.io=ALL-UNNAMED \
-  --add-opens=java.base/java.util=ALL-UNNAMED \
+  --add-modules=jdk.incubator.vector --enable-native-access=ALL-UNNAMED \
   -jar bundles/sirix-rest-api/build/libs/sirix-rest-api-*-fat.jar \
   -conf sirix-dev-conf.json
 ```
@@ -209,15 +201,7 @@ curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8080/realms/sirixdb   
 
 ```bash
 java -Xms256m -Xmx2g -XX:MaxDirectMemorySize=2g \
-  --enable-preview --enable-native-access=ALL-UNNAMED \
-  --add-modules=jdk.incubator.vector \
-  --add-exports=java.base/jdk.internal.ref=ALL-UNNAMED \
-  --add-exports=java.base/sun.nio.ch=ALL-UNNAMED \
-  --add-exports=jdk.unsupported/sun.misc=ALL-UNNAMED \
-  --add-opens=java.base/java.lang=ALL-UNNAMED \
-  --add-opens=java.base/java.lang.reflect=ALL-UNNAMED \
-  --add-opens=java.base/java.io=ALL-UNNAMED \
-  --add-opens=java.base/java.util=ALL-UNNAMED \
+  --add-modules=jdk.incubator.vector --enable-native-access=ALL-UNNAMED \
   -jar bundles/sirix-rest-api/build/libs/sirix-rest-api-*-fat.jar \
   -conf bundles/sirix-rest-api/src/main/resources/sirix-conf.json
 ```

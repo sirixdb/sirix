@@ -453,7 +453,7 @@ original value survives. Its standalone Maven project is in
 ```bash
 git clone https://github.com/sirixdb/sirix.git
 cd sirix
-MAVEN_OPTS="--enable-preview --enable-native-access=ALL-UNNAMED --add-modules=jdk.incubator.vector --add-exports=java.base/jdk.internal.ref=ALL-UNNAMED --add-exports=java.base/sun.nio.ch=ALL-UNNAMED --add-exports=jdk.unsupported/sun.misc=ALL-UNNAMED" mvn -f docs/examples/embedded/pom.xml compile exec:java
+MAVEN_OPTS="--add-modules=jdk.incubator.vector --enable-native-access=ALL-UNNAMED" mvn -f docs/examples/embedded/pom.xml compile exec:java
 ```
 
 Expected output includes `hello`, then `updated`, then the database path. Dependencies
@@ -837,17 +837,8 @@ cd sirix
 - Java 25+
 - Gradle 9.1+ (or use included wrapper)
 
-**JVM flags** (required for running):
-```
---enable-preview
---add-exports=java.base/jdk.internal.ref=ALL-UNNAMED
---add-exports=java.base/sun.nio.ch=ALL-UNNAMED
---add-exports=jdk.unsupported/sun.misc=ALL-UNNAMED
---add-opens=java.base/java.lang=ALL-UNNAMED
---add-opens=java.base/java.lang.reflect=ALL-UNNAMED
---add-opens=java.base/java.io=ALL-UNNAMED
---add-opens=java.base/java.util=ALL-UNNAMED
-```
+**JVM option** (required for running): `--add-modules=jdk.incubator.vector`. The
+[operations guide](docs/operations.md#2-jvm-options) says where to add it.
 
 **Build native binaries**:
 

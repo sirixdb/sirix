@@ -2,6 +2,11 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [JAPI-114](JAPI-java-api.md#japi-114--one-jvm-option) to
+  [JAPI-117](JAPI-java-api.md#japi-117--one-dependency-is-enough-to-compile). A program needs one JVM
+  option, `--add-modules=jdk.incubator.vector`; the first call names it when it is missing; the
+  library leaves standard output to the program; `sirix-query` alone is enough to compile. No stored
+  byte changes.
 - Add [FMT-309](FMT-disk-format.md#fmt-309--a-hot-index-takes-every-value-a-leaf-page-can-hold).
   A HOT index takes every value of at most 65,532 bytes, under a new key and in place of a smaller
   or larger one, whatever else it holds, and stays valid. The requirement states four rules which

@@ -23,37 +23,44 @@ format internals, see [DISK_FORMAT.md](DISK_FORMAT.md).
 
 ---
 
-## 2. Mandatory JVM flags
+## 2. JVM options
 
-Sirix uses Foreign Function & Memory (FFM), the Vector API, preview features, and
-several JDK-internal exports that must be opened. These flags **are not optional**
-— omission produces `IllegalAccessError` at startup.
+One option is required. A second one is recommended.
 
 ```
---enable-preview
---enable-native-access=ALL-UNNAMED
 --add-modules=jdk.incubator.vector
---add-exports=java.base/jdk.internal.ref=ALL-UNNAMED
---add-exports=java.base/sun.nio.ch=ALL-UNNAMED
---add-exports=jdk.unsupported/sun.misc=ALL-UNNAMED
---add-exports=jdk.compiler/com.sun.tools.javac.file=ALL-UNNAMED
---add-opens=jdk.compiler/com.sun.tools.javac=ALL-UNNAMED
---add-opens=java.base/java.lang=ALL-UNNAMED
---add-opens=java.base/java.lang.reflect=ALL-UNNAMED
---add-opens=java.base/java.io=ALL-UNNAMED
---add-opens=java.base/java.util=ALL-UNNAMED
+--enable-native-access=ALL-UNNAMED
 ```
 
-The same set is applied in the project's Gradle build (`build.gradle:215`) and
-in the REST API CI workflow (`.github/workflows/gradle.yml`).
+| Option | Why | Without it |
+|---|---|---|
+| `--add-modules=jdk.incubator.vector` | Page scans use the Vector API. The JDK ships it in an incubator module, which is not loaded by default. No entry in a jar manifest can load it. | The first call that creates or opens a database throws `SirixUsageException` and names the option. The REST server does not start. |
+| `--enable-native-access=ALL-UNNAMED` | Page memory comes from `mmap`, called through the Foreign Function & Memory API. | Everything works. JDK 25 prints a warning of four lines. In a JVM started with `--illegal-native-access=deny` the first call throws and names the option. |
 
-Notes:
+If SirixDB is on the module path, write the module name in place of `ALL-UNNAMED`; the message of
+the refusal contains it. The REST fat jar carries `Enable-Native-Access` in its manifest, so
+`java -jar` needs the first option only.
 
-- `jdk.unsupported/sun.misc` is required only because of a transitive
-  `net.openhft/zero-allocation-hashing` dependency. Sirix code itself no longer
-  uses `sun.misc.Unsafe` directly.
-- The `jdk.compiler` opens are needed when using the Brackit query stack with
-  ahead-of-time AST compilation; they are harmless when not exercised.
+Where to add an option:
+
+| You start your program with | Add |
+|---|---|
+| `java` | the option, before `-cp` or `-jar` |
+| Gradle, `application` plugin | `application { applicationDefaultJvmArgs = ["--add-modules=jdk.incubator.vector"] }` |
+| Gradle, tests | `tasks.test { jvmArgs("--add-modules=jdk.incubator.vector") }` |
+| Maven, `exec:exec` | `<argument>--add-modules=jdk.incubator.vector</argument>` |
+| Maven, `exec:java` | `export MAVEN_OPTS=--add-modules=jdk.incubator.vector`, because the program runs inside Maven |
+| Maven, Surefire tests | `<argLine>--add-modules=jdk.incubator.vector</argLine>` |
+| an IDE | the field *VM options* of the run configuration |
+| anything that ends in the `java` launcher | `export JDK_JAVA_OPTIONS=--add-modules=jdk.incubator.vector` |
+
+JDK 25 prints two more warnings. `Using incubator modules` confirms the option.
+`sun.misc.Unsafe::arrayBaseOffset` comes from the checksum library `zero-allocation-hashing`.
+Neither asks for an option.
+
+Earlier versions of this guide listed twelve options. The other ten were `--enable-preview`, four
+`--add-exports` and five `--add-opens`. No code needs them; remove them from your scripts.
+[FIRST_HOUR.md](FIRST_HOUR.md#start-options) says for each what was checked.
 
 ---
 
@@ -510,7 +517,8 @@ and [cache budgets](#4-cache-budgets) when sizing a production deployment.
 
 | Symptom | First place to check |
 |---|---|
-| `IllegalAccessError` on startup | mandatory JVM flags (§ 2). |
+| `SirixUsageException: SirixDB needs the JVM option …` | Add that option (§ 2). |
+| `NoClassDefFoundError: jdk/incubator/vector/Vector`, in 1.0.0-beta7 and older | `--add-modules=jdk.incubator.vector` is missing (§ 2). |
 | `unsupported format version` on resource open | check the [format baseline](../spec/FMT-disk-format.md#fmt-401--10-format-baseline) for the version named in the error. |
 | `OutOfMemoryError: Direct buffer memory` | raise `-XX:MaxDirectMemorySize` (§ 3). |
 | `OutOfMemoryError: Java heap space` | raise `-Xmx`, OR lower the retained heap-cache envelope ([derived caches](DERIVED_QUERY_CACHES.md)); on index-heavy workloads also the heap that cached complete HOT leaves keep beside their frames, which grows with the frame budget and has `sirix.allocator.maxSize` as its only lever (§ 4). |

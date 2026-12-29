@@ -1,0 +1,93 @@
+# A stranger's first hour
+
+Somebody finds the repository and wants a Java program of their own that stores a document, changes
+it, shows what changed and asks what was known on an earlier day. This page records how far they got,
+what was changed, and what the maintainer has to decide.
+
+## How it was measured
+
+An empty directory, a JDK 25, Maven 3.9 and the public README. Two versions: 1.0.0-beta7 from Maven
+Central, and a build of `main` at `1162284`. Linux x64, four processors. The Docker demo was not
+repeated, because the machine has no Docker. Times are the wall-clock time of the commands. The time a
+person needs to read and think is not in them; it is why the list names every guess.
+
+## Before
+
+| # | Step | What happened | Time |
+|---|---|---|---|
+| 1 | README example, `JAVA_HOME` is an older JDK | `release version 25 not supported`. The text names JDK 25, the message does not say which variable to set. | 10 s |
+| 2 | The same with `JAVA_HOME` on JDK 25 and the six options of the README | Works. About 36 lines of logging set-up surround three lines of output. | 7 s |
+| 3 | Own program: which options? | The README gives six in one place and eight in another, the operations guide twelve. The lists differ. Guessed. | |
+| 4 | Own program without options | Eight lines of JVM warnings, then `NoClassDefFoundError: jdk/incubator/vector/Vector` in a page class. By then the database directory exists. | 1 s |
+| 5 | Which option is missing? | The message does not say. Found by trying: `--add-modules=jdk.incubator.vector` alone is enough, for beta7 and for `main`. | |
+| 6 | Store JSON from Java | The README shows no call. Found in [AGENT_QUICKSTART.md](AGENT_QUICKSTART.md) and in the sources. | |
+| 7 | Queries: add `sirix-query` | 13 compile errors, because the POM hides `sirix-core`. Guessed that it has to be added by hand. | 4 s |
+| 8 | Difference of two revisions | `jn:diff`, found in the function list. Works. | |
+| 9 | History of one field | `jn:all-times` on the field: `ClassCastException` in beta7. On `main` it works. Asking for the history of the whole document works in both. | |
+| 10 | Both dates | `jn:open-bitemporal`. The resource needs the names of its two date fields when it is created. The option exists in Java for both versions, and in `jn:store` on `main` only. | |
+| 11 | "Here is the new version, what changed?" | beta7 has no `jn:import`. On `main` it works, but a field whose value changes completely appears as one deletion and one insertion, and its history ends. | |
+| 12 | `main` in an own project | `publishToMavenLocal` stops at the signing step: no GPG key. | 60 s |
+
+**Where a stranger gave up:** at step 4 or 5. The Docker demo runs, the README's example runs, and the
+first program of their own ends with an error inside SirixDB that names no option.
+
+## Start options
+
+The operations guide listed twelve. This is what was found for each. "Nothing" means three checks
+agree: no class file of the libraries names the package, no source or dependency opens it by
+reflection, and the programs of `FewestOptionsTest` run without it.
+
+| Option | Needed by | Path | Without it | Now |
+|---|---|---|---|---|
+| `--add-modules=jdk.incubator.vector` | Vector API kernels in page, index and scan classes | open, write, commit, query, REST | error in a page class | **required**; the first call names it |
+| `--enable-native-access=ALL-UNNAMED` | `mmap` and `madvise` for page memory | the first open or create of a process | one JVM warning; an error in a JVM that denies native access | **recommended**; in the manifest of the REST jar; named by the first call where it is denied |
+| `--enable-preview` | nothing: no published class carries the preview mark | | no effect | removed |
+| `--add-exports=java.base/jdk.internal.ref` | nothing | | no effect | removed |
+| `--add-exports=java.base/sun.nio.ch` | nothing: `HashAlgorithm` stopped calling the buffer path of the checksum library | | no effect | removed |
+| `--add-exports=jdk.unsupported/sun.misc` | nothing: the module exports the package to everyone anyway | | no effect | removed |
+| `--add-exports=jdk.compiler/com.sun.tools.javac.file` | nothing: queries are not compiled ahead of time | | no effect | removed |
+| `--add-opens=jdk.compiler/com.sun.tools.javac` | nothing, for the same reason | | no effect | removed |
+| `--add-opens=java.base/java.lang` | nothing | | no effect | removed |
+| `--add-opens=java.base/java.lang.reflect` | nothing | | no effect | removed |
+| `--add-opens=java.base/java.io` | nothing | | no effect | removed |
+| `--add-opens=java.base/java.util` | nothing | | no effect | removed |
+
+The build passes the shorter list as well, to the compiler, the tests, the start scripts and the
+container image, so a new need shows as a failure there. Three places keep the old options:
+
+- the benchmark tasks, because their results are compared with results taken under those options;
+- the native image builds, because no GraalVM was at hand to test a change;
+- the tests of `sirix-query`, which keep `--enable-preview` for one test that uses a preview API.
+
+Gradle itself opens some JDK packages to its test workers. `FewestOptionsTest` and
+`MissingJvmOptionTest` start plain JVMs for that reason.
+
+### What the check costs
+
+The check runs where a database is created or opened, and when the global buffer manager is built. No
+transaction, commit, page read or query passes through it. After the first call it reads one constant.
+
+Bytes the calling thread allocated per operation, smallest of 41 runs after warm-up:
+
+| Operation | `main` | with the check | caused by the check |
+|---|---|---|---|
+| first check of a process, class loading included | | 66,264, once | 66,264, once |
+| create a database | 13,912 | 13,912 | 0 |
+| open and close a database | 15,016 | 15,016 | 0 |
+| begin and close a read transaction | 3,104 | 3,104 | 0, not on the path |
+| change one number and commit | 234,520 | 232,208 | 0, not on the path; the figure varies between commits |
+
+`RuntimeRequirementsAllocationBudgetTest` holds the repeated check at zero objects. Bytes per commit
+and page reads cannot change: no code on those paths was touched.
+
+## Decisions for the maintainer
+
+Each row names what was done and the price of the alternative.
+
+| Question | Done here | Alternative and its price |
+|---|---|---|
+| Can the vector option go too? | It stays required. | A scalar second version of every kernel, chosen at start-up. No option at all, but two implementations of each kernel to keep equal, and a program that is slow without saying so. |
+| Start again with the option? | No. The error names the option. | A main class that starts a second JVM. Convenient for the shell, wrong for a library: the user's program owns the process. |
+| Logging backend in the libraries | `sirix-core` still brings Logback and one `logback.xml`. A program with its own `logback.xml` still sees Logback's report about two files. | Bring `slf4j-api` only. A program then chooses its backend and has no conflict; without one, SLF4J prints one notice and errors of the engine are lost. Every packaged server and shell needs its own backend. |
+| The `sun.misc.Unsafe` warning | It stays. It comes from `zero-allocation-hashing`, which computes the page checksums. | Another XXH3 library or an own one. The warning goes, and so does the risk that a later JDK removes the methods. The checksum is on the path of every page read and write, so the change needs a measurement on a quiet machine. |
+| Signing | A local publication is unsigned, except in the release rehearsal, which asks for signatures. | Sign always. Nobody without a key can try `main` in another project. |

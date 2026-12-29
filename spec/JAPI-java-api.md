@@ -262,6 +262,67 @@ or changed by that refusal. `ResourceConfiguration` and its builder MUST name th
 the name `hashKind` (CONF-102). When the implementation lands, the stable manifest MUST drop the
 POSTORDER constant before the 1.0 API is frozen.
 
+### JAPI-114 — One JVM option
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [build.gradle](../build.gradle) `compileJava`; [RuntimeRequirements.java](../bundles/sirix-core/src/main/java/io/sirix/access/RuntimeRequirements.java)
+- **Verified by:** [PublishedClassesTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/startup/PublishedClassesTest.java) (class files); [FewestOptionsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/startup/FewestOptionsTest.java) (child JVMs).
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** The option list and the reason for each entry are in the [operations guide](../docs/operations.md#2-jvm-options). The Vector API leaves incubation in no released JDK, and a jar manifest has no entry that adds a module, so the option cannot move into an artifact. Third-party jars are covered by the child JVMs only, not by the class-file check.
+
+A program that uses the published jars MUST need exactly one JVM option on JDK 25, `--add-modules=jdk.incubator.vector`, for every operation of the Java API: create, open, write, commit, read of any revision, import, difference, history, serialization and query, for JSON and for XML, with each versioning type and each storage type.
+
+It MUST NOT need `--enable-preview`, `--add-exports` or `--add-opens`. No class file of `sirix-core` or `sirix-query` may depend on a preview feature of the JDK, or name a type in a package that its module does not export to every module.
+
+Without `--enable-native-access=ALL-UNNAMED` the same operations MUST return the same results. JDK 25 then prints one warning. The option becomes necessary in a JVM that denies native access.
+
+### JAPI-115 — A missing JVM option is named by the first call
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [RuntimeRequirements.java](../bundles/sirix-core/src/main/java/io/sirix/access/RuntimeRequirements.java); [Databases.java](../bundles/sirix-core/src/main/java/io/sirix/access/Databases.java); [SirixVerticle.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/SirixVerticle.kt)
+- **Verified by:** [RuntimeRequirementsTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/RuntimeRequirementsTest.java); [MissingJvmOptionTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/MissingJvmOptionTest.java) (child JVMs); [RuntimeRequirementsAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/RuntimeRequirementsAllocationBudgetTest.java); [RestMissingJvmOptionTest.java](../bundles/sirix-rest-api/src/test/java/io/sirix/rest/RestMissingJvmOptionTest.java) (child JVM).
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** A JDK older than 25 refuses the class files before any check of this library can run; the JVM's own message names both versions.
+
+Creating a database, opening one, and asking for the global buffer manager MUST first check the options of JAPI-114. If the vector module is missing, or the JVM denies native access to this library, the call MUST throw `SirixUsageException` whose message
+
+1. names the one missing option exactly as it has to be typed, and no option that is not missing;
+2. says where to add it for the `java` command, for Maven and for Gradle.
+
+The REST server MUST make the same check before it listens, and end with that message.
+
+The refused call MUST NOT create a file or a directory. Every later call in the same JVM MUST fail in the same way, not with `NoClassDefFoundError`.
+
+The check MUST run once per process. A later call reads one constant and allocates nothing, and nothing on the path of a transaction, a commit, a page read or a query performs it. A native image MUST skip it, because its options are fixed when the image is built.
+
+### JAPI-116 — The console belongs to the program
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [logback.xml](../bundles/sirix-core/src/main/resources/logback.xml); [build.gradle](../bundles/sirix-query/build.gradle)
+- **Verified by:** [FewestOptionsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/startup/FewestOptionsTest.java) (output of child JVMs); [PublishedClassesTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/startup/PublishedClassesTest.java) (one configuration file).
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** `sirix-core` still brings Logback and its configuration file. A program with a `logback.xml` of its own gets Logback's report of two files. Whether the libraries should bring no logging backend at all is open for the maintainer; see [the decision](../docs/FIRST_HOUR.md#decisions-for-the-maintainer).
+
+A program that stores, reads and queries through `sirix-core` and `sirix-query`, and configures no logging, MUST find nothing on standard output that it did not print itself. Standard error MAY carry warnings of the JVM and log events of level ERROR, and WARN where the shipped configuration says so. The library jars together MUST ship at most one `logback.xml`, and Logback MUST read it without a warning, because one warning makes Logback print its whole start-up report to standard output.
+
+### JAPI-117 — One dependency is enough to compile
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [build.gradle](../bundles/sirix-query/build.gradle)
+- **Verified by:** **Planned:** a script that compiles a program against a published `sirix-query` alone.
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** Checked for `sirix-query` only. Transitive closure of the other modules belongs to JAPI-101.
+
+The public API of `sirix-query` exposes types of `sirix-core`. Its published metadata MUST therefore declare `sirix-core` as a compile dependency, so that a program that names only `io.sirix:sirix-query` compiles in Maven and in Gradle.
+
 ### JAPI-201 — Hook API guarantees
 
 - **Level:** MUST
@@ -384,6 +445,10 @@ JSON type changes; it is a Sirix node-key/diff contract, not a claim that XDM de
 | JAPI-111 | [JsonConditionalWriteConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonConditionalWriteConformanceTest.java); [XmlConditionalWriteConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/xml/XmlConditionalWriteConformanceTest.java); [ConditionalWritePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/ConditionalWritePropertyTest.java) **Planned:** JavaConditionalWriteConformance remainder, see the requirement. | partial |
 | JAPI-112 | See [JAPI-112 verification](#japi-112--descendant-count-option-and-honest-refusal). | partial |
 | JAPI-113 | See [JAPI-113 verification](#japi-113--hash-kind-api-domain). | [See requirement](#japi-113--hash-kind-api-domain) |
+| JAPI-114 | See [JAPI-114 verification](#japi-114--one-jvm-option). | partial |
+| JAPI-115 | See [JAPI-115 verification](#japi-115--a-missing-jvm-option-is-named-by-the-first-call). | partial |
+| JAPI-116 | See [JAPI-116 verification](#japi-116--the-console-belongs-to-the-program). | partial |
+| JAPI-117 | See [JAPI-117 verification](#japi-117--one-dependency-is-enough-to-compile). | partial |
 | JAPI-201 | See [requirement mapping](#japi-201--hook-api-guarantees). | partial |
 | JAPI-301 | [BasicJsonDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffTest.java); [JsonDiffSerializerStaleTupleRegressionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerStaleTupleRegressionTest.java); [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java):`autoCommitDoesNotSplitJsonReplaceObjectRecordValue` **Planned:** JsonReplaceIdentityConformance: every scalar same-kind pair and every different JSON-kind pair, object field and array item, fused/overflow, rollback/reopen, assert node keys, REPLACEDOLD/REPLACEDNEW and exact patch result. | partial |
 | JAPI-302 | [JsonIdentityCopyIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/shredder/JsonIdentityCopyIntegrationTest.java) **Planned:** JsonReplacementCopyConformance: replace with a source object/array, compare keys and values, mutate source independently and verify replacement snapshot. | partial |
