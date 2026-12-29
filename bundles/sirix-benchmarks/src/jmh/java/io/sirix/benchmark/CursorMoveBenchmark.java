@@ -541,13 +541,19 @@ public class CursorMoveBenchmark {
     return commits;
   }
 
-  /** The bytes of the store's files, without the lock file, which names the process. */
+  /** The bytes of the resource's pages and diffs; the settings hold random numbers of varying length. */
   long storedBytes() throws IOException {
-    try (Stream<Path> files = Files.walk(directory)) {
-      return files.filter(file -> Files.isRegularFile(file) && !file.endsWith(".lock"))
-                  .mapToLong(file -> file.toFile().length())
-                  .sum();
+    final Path resource = directory.resolve("db").resolve("resources").resolve("r");
+    long bytes = 0;
+    for (final String part : new String[] {"data", "update-operations"}) {
+      try (Stream<Path> files = Files.walk(resource.resolve(part))) {
+        bytes += files.filter(Files::isRegularFile).mapToLong(file -> file.toFile().length()).sum();
+      }
     }
+    if (bytes == 0) {
+      throw new IllegalStateException("no pages in " + resource);
+    }
+    return bytes;
   }
 
   /** Operations one call of {@link #runByName} runs. */
