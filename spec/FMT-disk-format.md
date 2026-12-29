@@ -1820,7 +1820,7 @@ refuses; no other error and no allocation beyond the bounds above.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [NodeHistoryFrame.java](../bundles/sirix-core/src/main/java/io/sirix/page/NodeHistoryFrame.java):`lookup`; [KeyValueLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/KeyValueLeafPage.java):`readNodeHistory`, `mergeNodeHistory`, `copyNodeHistoryRuns`; [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`getEncodedNodeHistory`
-- **Verified by:** [NodeHistoryPagePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryPagePropertyTest.java); [NodeHistoryLookupAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryLookupAllocationBudgetTest.java); [NodeHistoryReadWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/NodeHistoryReadWorkBudgetTest.java); [NodeHistoryReadAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/NodeHistoryReadAllocationBudgetTest.java); [NodeHistoryRunsStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/NodeHistoryRunsStoreConformanceTest.java)
+- **Verified by:** [NodeHistoryPagePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryPagePropertyTest.java); [NodeHistoryIntoSlotsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryIntoSlotsConformanceTest.java); [NodeHistoryLookupAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryLookupAllocationBudgetTest.java); [NodeHistoryReadWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/NodeHistoryReadWorkBudgetTest.java); [NodeHistoryReadAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/NodeHistoryReadAllocationBudgetTest.java); [NodeHistoryRunsStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/NodeHistoryRunsStoreConformanceTest.java)
 - **Evidence class:** code+test
 - **Gap/note:** Written on 2026-12-24 with FMT-241. Instruction and cache-line counts are in [NODE_HISTORY_LAYOUT_STUDY.md](../docs/NODE_HISTORY_LAYOUT_STUDY.md#work-per-lookup); they are counts of named pages on one machine. The maintainer accepted the form on 2026-12-25 on the condition that neither reads nor commits are measurably slower than on main; the paired timing that shows it has to follow, and the requirement is partial until then.
 
@@ -1846,13 +1846,16 @@ A fragment that is read for modification gives its entries to the slotted page r
 of a run MUST be decoded at most once, whatever the number of its nodes. The slotted page MUST then
 hold what it would hold if each node had been copied by itself: the slots that a newer fragment has
 filled keep their entries, the heap counts no byte of a replaced entry as used, and the marks of the
-slots to preserve stand for the same nodes.
+slots to preserve stand for the same nodes. The slotted page MUST take a larger frame only when the images
+that it holds and the next one do not fit into the frame it has. An entry goes to an overflow page only when its
+image, with the bytes for a Dewey ID, is longer than 1,023 bytes or the largest frame has no room for it.
 
 **Acceptance criteria.** Budgets for page reads and for allocated bytes of a lookup, cold and warm.
 For arbitrary fragments, in which a newer one adds, replaces, removes and moves entries to overflow
 pages, compare the merged page with a plain map, and its frame with the frame of the same entries
 read from one page. Copy arbitrary choices of slots from an arbitrary page into an arbitrary slotted
-page and compare entries, heap counters, marks and the written image with a plain model.
+page and compare entries, heap counters, marks and the written image with a plain model. Fill a frame
+to its last byte and one byte beyond, for each frame size, and compare the frame and the overflow pages.
 
 ### FMT-244 — Joined lists of a node-history page
 

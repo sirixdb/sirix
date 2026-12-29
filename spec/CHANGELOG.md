@@ -4,6 +4,8 @@
 
 - Amend [FMT-241](FMT-disk-format.md#fmt-241--node-history-page): a reader refuses a history in an overflow page that ends
   behind its kind, has an unknown flag, or a number that is not positive or that its bytes do not hold.
+- Amend [FMT-243](FMT-disk-format.md#fmt-243--node-history-is-read-in-place): a page under modification takes a larger
+  frame only for an entry that does not fit, and an entry an overflow page only without room in the largest one.
 - Add [FMT-249](FMT-disk-format.md#fmt-249--which-references-carry-a-checksum) and amend FMT-228 to FMT-230: the
   children of HOT nodes, older fragments and overflow pages have a checksum in the reference that names them.
 - Add [FMT-248](FMT-disk-format.md#fmt-248--a-page-that-cannot-be-read): a read that needs an unreadable page fails.

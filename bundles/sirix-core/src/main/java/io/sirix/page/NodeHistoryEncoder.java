@@ -637,15 +637,14 @@ final class NodeHistoryEncoder {
     return says[slot] == OVERFLOW;
   }
 
-  /** Lay the entries out and return the lanes; {@link #setLanes} encodes them. */
+  /** Lay the entries out and return the lanes, for {@link #encodeLanes} and then {@link #fill}. */
   NodeHistoryLanes shape() {
     encodeShape();
     return lanes;
   }
 
-  /** Encode what {@link #shape} laid out into its frame, with the maps in front of the lanes. */
+  /** Copy the encoded lanes into their frame, and derive the maps in front of them. */
   void fill(final MemorySegment frame) {
-    encodeLanes();
     NodeHistoryFrame.setLanes(frame, encoded, lanes.length);
     NodeHistoryFrame.setMaps(frame, starts, lanes.runs, inline);
   }
@@ -768,7 +767,8 @@ final class NodeHistoryEncoder {
     lanes.deltaWidth = NodeHistoryLanes.bits(largestDelta);
   }
 
-  private void encodeLanes() {
+  /** Encode what {@link #shape} laid out. */
+  void encodeLanes() {
     encoded = ByteArrays.ensureCapacity(encoded, lanes.length, 0);
     HeapBits.pack(encoded, 0, codes, 0, lanes.runs, 0, lanes.codeWidth);
     HeapBits.pack(encoded, lanes.firstsAt, firsts, 0, lanes.shortLists, lanes.base, lanes.firstWidth);

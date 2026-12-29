@@ -302,6 +302,39 @@ final class NodeHistoryCommonListsTest {
     }
   }
 
+  /** A list that takes the whole of the limit is kept, and none that takes more. */
+  @Test
+  void aPageUnderModificationKeepsAListUpToTheLimit() {
+    int atTheLimit = 0;
+    int beyondIt = 0;
+    for (int own = 0; own < 4; own++) {
+      final int[] start = Arrays.copyOf(new int[] {1, 90, 101, 230}, 1 + own);
+      for (int count = 16_250; count < 16_380; count++) {
+        final int[] common = IntStream.concat(Arrays.stream(start), Arrays.stream(ascending(1_000, count))).toArray();
+        final int bytes = LIST_BYTES + 4 * common.length + NodeHistoryImage.packed(common).length + RevisionListCodec.SLACK;
+        if (bytes < LIMIT || bytes > LIMIT + 4) {
+          continue;
+        }
+        try (KeyValueLeafPage page = read(UNSALTED, image(2, List.of(common)).bytes());
+            KeyValueLeafPage working = inSlots(page)) {
+          for (int slot = 0; slot < 2; slot++) {
+            assertArrayEquals(revisions(slot, List.of(common)),
+                assertInstanceOf(RevisionReferencesNode.class,
+                    working.readLongNodeHistory(PAGE_KEY * NodeHistoryPageFixture.SLOTS + slot)).getRevisions());
+          }
+          if (bytes == LIMIT) {
+            atTheLimit++;
+            assertEquals(LIMIT, working.nonFrameRetainedBytes());
+          } else {
+            beyondIt++;
+            assertEquals(0, working.nonFrameRetainedBytes(), bytes + " bytes are beyond the limit");
+          }
+        }
+      }
+    }
+    assertTrue(atTheLimit > 0 && beyondIt > 0, "fixture: lists at the limit and beyond it");
+  }
+
   /** The limit contains the stored bytes of the lists; the list that ends at it is kept as well. */
   @Test
   void theListsOfAPageUnderModificationMayReachTheLimit() {

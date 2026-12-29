@@ -4873,16 +4873,12 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     if (lanes.length > NodeHistoryFrame.MAX_LANE_BYTES) {
       return mergeIntoSlots(fragments, revision, references);
     }
-    final MemorySegmentAllocator allocator = Allocators.getInstance();
-    final MemorySegment frame =
-        NodeHistoryFrame.allocate(allocator, lanes, newest.recordPageKey, revision, newest.areDeweyIDsStored, 0L);
-    try {
-      encoder.fill(frame);
-      return ofNodeHistory(newest.recordPageKey, revision, newest.resourceConfig, references, frame);
-    } catch (final RuntimeException | Error failure) {
-      allocator.release(frame);
-      throw failure;
-    }
+    // Everything that reads the fragments comes first, so nothing can fail while no page owns the frame.
+    encoder.encodeLanes();
+    final MemorySegment frame = NodeHistoryFrame.allocate(Allocators.getInstance(), lanes, newest.recordPageKey,
+        revision, newest.areDeweyIDsStored, 0L);
+    encoder.fill(frame);
+    return ofNodeHistory(newest.recordPageKey, revision, newest.resourceConfig, references, frame);
   }
 
   private static KeyValueLeafPage mergeIntoSlots(final List<? extends KeyValuePage<?>> fragments, final int revision,
@@ -4927,7 +4923,6 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       throw new IllegalArgumentException(
           "Source and target page keys differ: " + source.recordPageKey + " != " + recordPageKey);
     }
-    ensureSlottedPage();
     final MemorySegment from = source.slottedPage;
     final long shape = NodeHistoryFrame.shape(from);
     int run = 0;
@@ -4946,16 +4941,12 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     if (code != 0) {
       copyNodeHistoryRun(source, shape, code, start, Constants.NDP_NODE_COUNT, wanted);
     }
-    writeHeapCounters();
-    clearSerializedCache();
-    addedReferences = false;
-  }
-
-  /** The counters of the page header from the cached ones, which a bulk copy advances alone. */
-  private void writeHeapCounters() {
+    // The header gets its counters once: the runs advance the cached ones alone.
     updateHeapEnd(cachedHeapEnd);
     updateHeapUsed(cachedHeapUsed);
     updatePopulatedCount(cachedPopulatedCount);
+    clearSerializedCache();
+    addedReferences = false;
   }
 
   /** Give the wanted slots from {@code start} to {@code end} the entry with this code. */
@@ -5001,18 +4992,20 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     int written = NodeHistoryFrame.writeRecordImage(from, shape, code, slottedPage, at);
     if (written < 0) {
       // The image does not fit into the page as it is.
-      if (!ensureHeapCapacity(-written)) {
+      if (!canHold(-written)) {
         return 0;
       }
+      growFor(-written);
       written = NodeHistoryFrame.writeRecordImage(from, shape, code, slottedPage, at);
     }
     final int length = written + (areDeweyIDsStored
         ? PageLayout.DEWEY_ID_TRAILER_SIZE
         : 0);
     final int bytes = copies * length;
-    if (length > PageConstants.MAX_RECORD_SIZE || !ensureHeapCapacity(bytes)) {
+    if (length > PageConstants.MAX_RECORD_SIZE || !canHold(bytes)) {
       return 0;
     }
+    growFor(bytes);
     final MemorySegment page = slottedPage;
     if (written < length) {
       page.set(LE.SHORT, at + written, (short) 0); // no DeweyID
@@ -5024,27 +5017,26 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   }
 
   /** Whether the page has, or could grow to have, room for {@code bytes} more in its heap. */
-  private boolean ensureHeapCapacity(final int bytes) {
-    final int needed = PageLayout.HEAP_START + cachedHeapEnd + bytes;
-    if (needed <= slottedPageCapacity) {
-      return true;
-    }
-    if (needed > MAX_SLOTTED_PAGE_CAPACITY) {
-      return false;
-    }
-    writeHeapCounters();
-    while (slottedPageCapacity < needed) {
+  private boolean canHold(final int bytes) {
+    return PageLayout.HEAP_START + cachedHeapEnd + bytes <= MAX_SLOTTED_PAGE_CAPACITY;
+  }
+
+  /** Give the page room for {@code bytes} more in its heap, which it {@linkplain #canHold can hold}. */
+  private void growFor(final int bytes) {
+    while (slottedPageCapacity < PageLayout.HEAP_START + cachedHeapEnd + bytes) {
       growSlottedPage();
     }
-    return true;
   }
 
   /** Point the {@code slots} of one bitmap word at the next images behind the end of the heap. */
   private void publishNodeHistorySlots(final int word, final long slots, final int length) {
     final MemorySegment page = slottedPage;
     final long populated = PageLayout.getBitmapWord(page, word);
-    if ((slots & populated) != 0 || overflowSlotSidecar != null || !references.isEmpty()) {
-      retireReplacedEntries(word, slots, populated);
+    for (long replaced = slots & populated; replaced != 0; replaced &= replaced - 1) {
+      cachedHeapUsed -= PageLayout.getDirDataLength(page, (word << 6) + Long.numberOfTrailingZeros(replaced));
+    }
+    if (!references.isEmpty()) {
+      releaseOverflowEntries(word, slots);
     }
     int heapEnd = cachedHeapEnd;
     for (long left = slots; left != 0; left &= left - 1) {
@@ -5060,21 +5052,15 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       lastSlotIndex = (word << 6) + Long.SIZE - 1 - Long.numberOfLeadingZeros(added);
     }
     final long preservedAt = PageLayout.PRESERVATION_BITMAP_OFF + ((long) word << 3);
-    final long preserved = page.get(LE.LONG, preservedAt);
-    if ((preserved & slots) != 0) {
-      page.set(LE.LONG, preservedAt, preserved & ~slots);
-    }
+    page.set(LE.LONG, preservedAt, page.get(LE.LONG, preservedAt) & ~slots);
   }
 
-  /** Release what the {@code slots} of one bitmap word held before they take new entries. */
-  private void retireReplacedEntries(final int word, final long slots, final long populated) {
+  /** Drop what the {@code slots} of one bitmap word have outside the heap: they take new entries. */
+  private void releaseOverflowEntries(final int word, final long slots) {
     for (long left = slots; left != 0; left &= left - 1) {
       final int slot = (word << 6) + Long.numberOfTrailingZeros(left);
-      if ((populated >>> slot & 1) != 0) {
-        cachedHeapUsed -= PageLayout.getDirDataLength(slottedPage, slot);
-      }
       removeSideSlot(slot);
-      removeOverflowReference((recordPageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slot);
+      references.remove((recordPageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slot);
     }
   }
 
@@ -5091,7 +5077,6 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       if (length > 0) {
         publishNodeHistorySlots(slot >>> 6, 1L << slot, length);
       } else {
-        writeHeapCounters();
         final DataRecord entry = source.readNodeHistory((recordPageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slot);
         installCanonicalOverflowCarrier(entry, serializeOverflowRecord(entry), slot, null);
       }
