@@ -47,7 +47,7 @@
 - The directory checked the depth of the last label it assigned but queued the requesting record for
   shortening. The first record was still short enough, so the repair skipped it. The earlier test
   checked increasing labels through a carry without running the shortening step.
-- Both append and spread now return the tail label and queue its key when needed. A spread has one
+- Both append and spread now check the tail label and queue its key when needed. A spread has one
   depth throughout and an append can only increase in depth. Neither path needs an extra slot read.
 - `ProjectionOrderLabelTest.anAppendRunIsShortenedEvenWhenItsFirstLabelStillFits` exercises the
   directory and applies the queued repairs. It failed with nine divisions before the change and

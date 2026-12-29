@@ -478,16 +478,15 @@ final class ProjectionStructuralOrderDirectory {
     }
 
     /**
-     * Label {@code nodeKey}, and with it the whole maximal RUN of consecutive unlabelled siblings it
-     * belongs to.
+     * Label {@code nodeKey}. A record lookup labels its whole maximal run of consecutive unlabelled
+     * siblings; a container is labelled alone, reserving room for its unlabelled siblings.
      *
      * <p>
      * Minting one node at a time by probing outwards for a labelled bound is quadratic: every member of
      * an N-long unlabelled run would walk the rest of the run to find its bound, so a build over an
      * existing array — where no record is labelled yet — costs N²/2 document reads. The bounding pair
      * is therefore resolved ONCE for the run and the whole run is assigned in a single pass: three
-     * sibling steps per record, whatever the run's length, and no cap that could refuse a long but
-     * perfectly valid array.
+     * sibling steps per record. The supported run size is specified by FMT-310.
      */
     private int[] ensureLocalLabel(final long nodeKey, final LongFunction<ImmutableNode> nodeLookup,
         final RelabelSink sink, final boolean container) {
