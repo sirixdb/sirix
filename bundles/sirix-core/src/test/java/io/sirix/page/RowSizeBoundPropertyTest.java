@@ -18,6 +18,8 @@ import net.jqwik.api.constraints.IntRange;
 import net.jqwik.api.constraints.Size;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import java.lang.foreign.MemorySegment;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -443,6 +445,17 @@ final class RowSizeBoundPropertyTest {
     assertEquals(known, some(new RowSizeBound(), texts));
     final long part = some(REUSED, texts.subList(0, 1 + random.nextInt(texts.size())));
     assertTrue(part <= columnBytes, () -> part + " of a part of " + columnBytes + " " + texts);
+  }
+
+  /** One text alone is not packed, but the column of a known text can have a second one, and then both are. */
+  @ParameterizedTest
+  @ValueSource(ints = {8, 32, 128})
+  void theBoundOfOneTextIsNotAboveAColumnOfTwo(final int length) {
+    final String known = "AC".repeat(length / 2);
+    final List<Column> columns = List.of(Column.ofTexts(List.of(known, "CA".repeat(length / 2))));
+    final long columnBytes = bodyBytes(records(columns, true)) - bodyBytes(records(columns, false));
+    final long bound = some(REUSED, List.of(known));
+    assertTrue(bound <= columnBytes, () -> bound + " of " + columnBytes);
   }
 
   /** The range of these numbers is not below 2^63, so the column has no divisor and the bound counts with none. */

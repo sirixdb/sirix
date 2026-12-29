@@ -315,10 +315,13 @@ The measurement that led to these forms, with the ones that were not built, is `
 - **`PackedLane`** is the view for scans, reused from column to column: `find` codes a constant once and says whether to compare codes or bytes, `selectText` does both,
   `textOfRow` gives place and length without decoding, `numbers` and `decimals` give numbers without a text in between.
 
-**What the scans have to change.** `RowLanes` of `claude/row-form-scans-kdilzk` (head `2e0b085b3`) reads both longs itself where it opens a column (`texts` and
+**What the scans have to change.** `RowLanes` of `claude/row-form-scans-kdilzk` (head `bcd7d2f7`) reads both longs itself where it opens a column (`texts` and
 `where`). With `where < 0` the column is packed, and a `PackedLane` has to answer instead: text columns, and decimals of class 9 too. Git does not report this
-place, and without the change such a column is misread. Merging both branches reports `RowPage.java`; `RowLeafConformanceTest`,
-`RowPageQueryConformanceTest`, `spec/FMT-disk-format.md` and this document conflict between that branch and the writer's already.
+place, and without the change such a column is misread. `RowComparison` compares values of class 9 by the place that `RowPage.findText` gives. A packed decimal has no place in the
+frame, and the answer is `PackedTexts.PACKED`; one side can be packed and the other not. `PackedTexts.write` puts the stored bytes of such a value into an array that the comparison can keep,
+without an allocation. Texts of class 3 have a place in both forms and need nothing. Merging both branches reports `RowPage.java`. These conflict between that branch and the writer's
+already: `DiffReadPageCandidates`, `CoreDiffReadFixture`, `RowLeafConformanceTest`, `RowPageQueryConformanceTest`, `spec/FMT-disk-format.md`, `docs/README.md`,
+`docs/VERIFICATION.md` and this document.
 
 **The frozen corpus** has the packed columns since the merge of the writer's head `2c854b21`: `json-packed-texts` holds numbers, letters and decimals, each with and without a
 dictionary, and a divisor (`row-text:*` in the [inventory](../spec/FMT-corpus-inventory.md)). The scanner reads the descriptors of the bytes and not the names of constants, so the bits are called
