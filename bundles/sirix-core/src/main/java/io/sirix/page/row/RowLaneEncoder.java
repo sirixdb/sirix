@@ -89,21 +89,23 @@ final class RowLaneEncoder {
         offer(laneBytes(rows, width) + (1L << sizeCode(sorted[0])), width, sorted[0], relative, false);
         return;
       }
-      int low = 0;
-      int inside = 0;
+      // Each target can be the base. The best one saves the most outliers for the size of the base.
+      final long perOutlier = 2 + (1L << outlierSize);
+      int high = 0;
       long base = 0;
-      for (int high = 0; high < targets; high++) {
+      long fewest = Long.MAX_VALUE;
+      for (int low = 0; low < targets; low++) {
         // Unsigned: two targets can be more than 2^63 apart.
-        while (Long.compareUnsigned(sorted[high] - sorted[low], span) > 0) {
-          low++;
+        while (high < targets && Long.compareUnsigned(sorted[high] - sorted[low], span) <= 0) {
+          high++;
         }
-        if (high - low + 1 > inside) {
-          inside = high - low + 1;
+        final long bytes = (1L << sizeCode(sorted[low])) + (targets - (high - low)) * perOutlier;
+        if (bytes < fewest) {
+          fewest = bytes;
           base = sorted[low];
         }
       }
-      offer(laneBytes(rows, width) + (1L << sizeCode(base)) + 2 + (long) (targets - inside) * (2 + (1L << outlierSize)),
-          width, base, relative, true);
+      offer(laneBytes(rows, width) + 2 + fewest, width, base, relative, true);
     }
   }
 

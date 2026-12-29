@@ -88,9 +88,12 @@ final class RowPageAwkwardStoreTest {
   @Test
   void anObjectWith5000Fields() throws IOException {
     final RowPageRoundTrip pages = store(writer -> insert(writer, IntStream.range(0, 5_000)
-        .mapToObj(i -> "\"field" + i + "\":\"value " + i + "\"").collect(Collectors.joining(",", "{", "}"))));
+        .mapToObj(i -> "\"field" + i + "\":\"v" + i + "\"").collect(Collectors.joining(",", "{", "}"))));
     assertTrue(pages.pages >= 5, pages::toString);
     requireAtMost(8_700, pages);
+    // The shapes cost more than the pages save, so only the page of the last commit is worth it.
+    assertTrue(pages.rowPages <= 1, pages::toString);
+    assertTrue(pages.chosenBytes + pages.shapeBytes() <= pages.slottedBytes, pages::toString);
   }
 
   @Test

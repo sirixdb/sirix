@@ -7,6 +7,7 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.index.IndexType;
 import io.sirix.node.Bytes;
+import io.sirix.node.BytesIn;
 import io.sirix.node.BytesOut;
 import io.sirix.page.row.RowRecordFixture;
 import io.sirix.page.row.ShapeAppender;
@@ -19,11 +20,13 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.lang.foreign.MemorySegment;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -104,7 +107,7 @@ final class RowFormChoiceConformanceTest {
 
   static Stream<Arguments> limits() {
     final RowRecordFixture plain = text(RowRecordFixture.text("a"));
-    final long firstKeyOfLast = (1L << 53) - 1 << 10;
+    final long firstKeyOfLast = ((1L << 53) - 1) << 10;
     return Stream.of(
         Arguments.of("the largest page key", RowPageFixture.page((1L << 53) - 1, 1,
             List.of(field(5, firstKeyOfLast + 4, 50, RowRecordFixture.text("a")))), "row form"),
@@ -115,6 +118,8 @@ final class RowFormChoiceConformanceTest {
         Arguments.of("the largest inline text", RowPageFixture.page(0, 1,
             List.of(text(RowRecordFixture.text("x".repeat(1_000))))), "row form"),
         Arguments.of("a text compressed with FSST", raw(changed(plain, 1, 0), 5, 50), NOT_EXACT),
+        Arguments.of("a record in the general form", raw(new byte[] {30, 2, 3, 0, 2, 4, 0, 4, 'z', 'z'}, 5, 0),
+            NOT_EXACT),
         Arguments.of("an unknown kind", raw(new byte[] {54}, 5, 54), NOT_EXACT),
         Arguments.of("a kind of an XML node", raw(new byte[] {1}, 5, 1), NOT_EXACT),
         Arguments.of("the directory has another kind", raw(plain.image(0), 5, 48), NOT_EXACT));
@@ -261,5 +266,38 @@ final class RowFormChoiceConformanceTest {
     final byte[] image = field(7, 4, 48, new byte[] {1}).image(0);
     page.publishSideSlot(7, page.prepareSideSlot(48, MemorySegment.ofArray(image), image.length));
     assertEquals("the page has records beside its heap, or its key is too large", choose(page));
+  }
+
+  /** A page of a store can have records that no reader has asked for, and that are not expanded yet. */
+  @Test
+  void aPageThatIsNotExpandedYetIsWrittenWhole() {
+    final boolean enabled = ChunkedBodyConfig.setEnabledForTesting(true);
+    final boolean poison = ChunkedBodyConfig.setPoisonForTesting(true);
+    final List<RowRecordFixture> records = new ArrayList<>();
+    for (int slot = 0; slot < 1_024; slot++) {
+      records.add(field(slot, 5_000, 50, RowRecordFixture.text("the text of the slot " + slot * 7_919L)));
+    }
+    final KeyValueLeafPage page = RowPageFixture.page(0, 1, records);
+    try {
+      final BytesOut<?> stored = Bytes.elasticOffHeapByteBuffer();
+      PageKind.KEYVALUELEAFPAGE.serializePage(RowPageFixture.CONFIG, stored, page, SerializationType.DATA);
+      final BytesIn<?> image = Bytes.wrapForRead(stored.toByteArray());
+      image.readByte();
+      final KeyValueLeafPage lazy = (KeyValueLeafPage) PageKind.KEYVALUELEAFPAGE.deserializePageLazily(
+          RowPageFixture.CONFIG, image, SerializationType.DATA, null);
+      try {
+        assertFalse(lazy.isFullyMaterialized(), "the page is expanded, so this shows nothing");
+        final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer();
+        final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+        assertNull(RowFormChoice.write(sink, RowPageFixture.CONFIG, lazy, 0, shapes, RowPageRoundTrip.ALWAYS));
+        new RowPageRoundTrip().requireSame(page, sink.toByteArray(), shapes.table());
+      } finally {
+        lazy.close();
+      }
+    } finally {
+      page.close();
+      ChunkedBodyConfig.setEnabledForTesting(enabled);
+      ChunkedBodyConfig.setPoisonForTesting(poison);
+    }
   }
 }

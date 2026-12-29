@@ -172,7 +172,7 @@ final class RowBodyEncoder {
             width += values.startBits;
           }
           for (int row = 0; row < count; row++) {
-            perRow[row] |= values.codes[first + row] - values.ownStart[start + row] << width;
+            perRow[row] |= (values.codes[first + row] - values.ownStart[start + row]) << width;
           }
         } else {
           or(values.codes, first, width, count);

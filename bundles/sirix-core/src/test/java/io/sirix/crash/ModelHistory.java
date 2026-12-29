@@ -1,0 +1,511 @@
+/*
+ * Copyright (c) 2026, SirixDB. All rights reserved.
+ */
+package io.sirix.crash;
+
+import io.brackit.query.atomic.Int32;
+import io.brackit.query.atomic.QNm;
+import io.brackit.query.atomic.Str;
+import io.brackit.query.jdm.Type;
+import io.brackit.query.util.path.Path;
+import io.brackit.query.util.path.PathParser;
+import io.sirix.access.trx.node.json.JsonIndexController;
+import io.sirix.access.trx.node.json.objectvalue.ArrayValue;
+import io.sirix.access.trx.node.json.objectvalue.BooleanValue;
+import io.sirix.access.trx.node.json.objectvalue.NullValue;
+import io.sirix.access.trx.node.json.objectvalue.NumberValue;
+import io.sirix.access.trx.node.json.objectvalue.ObjectRecordValue;
+import io.sirix.access.trx.node.json.objectvalue.ObjectValue;
+import io.sirix.access.trx.node.json.objectvalue.StringValue;
+import io.sirix.api.json.JsonNodeReadOnlyTrx;
+import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.api.json.JsonResourceSession;
+import io.sirix.crash.ModelDocument.Kind;
+import io.sirix.crash.ModelDocument.Node;
+import io.sirix.index.IndexDef;
+import io.sirix.index.IndexDefs;
+import io.sirix.index.IndexType;
+import io.sirix.index.SearchMode;
+import io.sirix.index.path.json.JsonPCRCollector;
+import io.sirix.index.redblacktree.keyvalue.NodeReferences;
+import io.sirix.page.row.ShapeFixture;
+import io.sirix.page.row.ShapeFixture.Shape;
+import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.settings.VersioningType;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongSet;
+import org.jspecify.annotations.Nullable;
+
+import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Random;
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+
+/**
+ * A random history of a resource and the model of all its revisions. Every step is made in the store
+ * and in the model; the model never reads content from the store.
+ */
+final class ModelHistory {
+
+  /** A committed revision: the document, its shapes and what the first complete read said beside that. */
+  static final class Revision {
+    final ModelDocument document;
+    final List<Shape> shapes;
+    private @Nullable List<String> notes;
+
+    Revision(final ModelDocument document, final List<Shape> shapes) {
+      this.document = document;
+      this.shapes = List.copyOf(shapes);
+    }
+  }
+
+  private static final String[] NAMES = {"a", "b", "c", "d", "e", "f"};
+  /** Always a text, and in the index of texts. */
+  private static final String TEXT = "s";
+  /** Always an Integer, and in the index of numbers. */
+  private static final String NUMBER = "n";
+  private static final String[] ODD_TEXTS = {"", " ", "0", "-0", "1e5", "007", "2024-02-30", "2024-1-01", "0000-01-01",
+      "2023-02-29T00:00:00", "2024-01-01T24:00:00Z", "2024-01-01T00:00:60Z", "2024-01-01T00:00:00.000Z", "2024-02-29",
+      "2024-02-29T23:59:59", "2024-02-29T23:59:59Z", "9999-12-31T23:59:59.999Z", "2024-01-01t00:00:00Z", "null", "true",
+      "\u0000", "\u4f60\u597d", "\uD83D\uDE00", "a\"b\\c\n\t", "9223372036854775808", "NaN"};
+  private static final Number[] ODD_NUMBERS = {0, -1, Integer.MIN_VALUE, Integer.MAX_VALUE, 0L, -1L, Long.MIN_VALUE,
+      Long.MAX_VALUE, 1L << 56, (1L << 56) - 1, 0.0, -0.0, 0.1, Double.MIN_VALUE, Double.MAX_VALUE, 1.5f, -0.0f,
+      Float.MIN_VALUE, new BigDecimal("1.50"), new BigDecimal("1.5"), new BigDecimal("1E+400"), new BigDecimal("-1E-400"),
+      new BigInteger("9223372036854775808"), BigInteger.TWO.pow(700).negate(), BigInteger.TEN.pow(3_000)};
+
+  /**
+   * Texts of these lengths can have a record just above the inline limit, which is stored whole in an
+   * overflow page. A writer of a resource with FULL versioning misreads such a record on the branch this
+   * was written for. Main has the repair (#1682, TXN-202); with it this exception has to go.
+   */
+  private static final int FIRST_MISREAD_LENGTH = 990;
+  private static final int LAST_MISREAD_LENGTH = 1_030;
+
+  private final boolean avoidMisreadTexts;
+  private final Random random;
+  /** Element r is revision r; element 0 is the empty resource. */
+  final List<@Nullable Revision> revisions = new ArrayList<>();
+  final List<String> log = new ArrayList<>();
+  private ModelDocument document = new ModelDocument(new Node(Kind.ARRAY, null, null));
+  private List<Shape> shapes = new ArrayList<>();
+  private int nextShape;
+
+  ModelHistory(final long seed, final VersioningType versioning) {
+    random = new Random(seed);
+    avoidMisreadTexts = versioning == VersioningType.FULL && !Boolean.getBoolean("sirix.rowform.allTexts");
+    revisions.add(null);
+  }
+
+  int newest() {
+    return revisions.size() - 1;
+  }
+
+  /** The first revision: an array, the declared indexes and some records. */
+  void begin(final JsonResourceSession session, final JsonNodeTrx writer) {
+    writer.insertArrayAsFirstChild();
+    document.root.key = writer.getNodeKey();
+    final JsonIndexController controller = session.getWtxIndexController(writer.getRevisionNumber());
+    controller.createIndexes(Set.of(IndexDefs.createNameIdxDef(0, IndexDef.DbType.JSON),
+        IndexDefs.createPathIdxDef(Set.of(), 0, IndexDef.DbType.JSON),
+        IndexDefs.createCASIdxDef(false, Type.STR, Set.of(path("//" + TEXT)), 0, IndexDef.DbType.JSON),
+        IndexDefs.createCASIdxDef(false, Type.INR, Set.of(path("//" + NUMBER)), 1, IndexDef.DbType.JSON)), writer);
+    for (int i = 0; i < 30; i++) {
+      insertSubtree(writer, document.root);
+    }
+    commit(writer);
+  }
+
+  private static Path<QNm> path(final String path) {
+    return Path.parse(path, PathParser.Type.JSON);
+  }
+
+  /** Change something and commit; the store has at most one more revision afterwards. */
+  void step(final JsonNodeTrx writer) {
+    switch (random.nextInt(12)) {
+      case 0 -> {
+        log.add("empty commit");
+        commit(writer);
+      }
+      case 1 -> {
+        final int target = 1 + random.nextInt(newest());
+        log.add("revert to " + target);
+        writer.revertTo(target);
+        final Revision revision = Objects.requireNonNull(revisions.get(target));
+        // The table stays that of the newest revision, whose pages name its numbers (FMT-267).
+        document = revision.document.copy();
+        for (int i = random.nextInt(4); i > 0; i--) {
+          change(writer);
+        }
+        commit(writer);
+      }
+      case 2 -> {
+        log.add("rollback");
+        final ModelDocument before = document.copy();
+        final List<Shape> shapesBefore = new ArrayList<>(shapes);
+        for (int i = random.nextInt(8); i > 0; i--) {
+          change(writer);
+        }
+        addShapes(writer);
+        writer.rollback();
+        document = before;
+        shapes = shapesBefore;
+      }
+      default -> {
+        for (int i = random.nextInt(4) == 0
+            ? 60
+            : 1 + random.nextInt(12); i > 0; i--) {
+          change(writer);
+        }
+        addShapes(writer);
+        commit(writer);
+      }
+    }
+  }
+
+  /** Drop the newest revisions. No reader may be open. */
+  void truncate(final JsonNodeTrx writer) {
+    final int target = 1 + random.nextInt(newest());
+    log.add("truncate to " + target);
+    writer.truncateTo(target);
+    revisions.subList(target + 1, revisions.size()).clear();
+    final Revision revision = Objects.requireNonNull(revisions.get(target));
+    document = revision.document.copy();
+    shapes = new ArrayList<>(revision.shapes);
+  }
+
+  private void commit(final JsonNodeTrx writer) {
+    writer.commit();
+    revisions.add(new Revision(document.copy(), shapes));
+    log.add("commit " + newest());
+  }
+
+  private void addShapes(final JsonNodeTrx writer) {
+    for (int i = random.nextInt(3); i > 0; i--) {
+      final Shape shape = ShapeFixture.named(nextShape++);
+      assertEquals(shapes.size(), ShapeFixture.add(writer.getStorageEngineWriter().shapeAppender(), shape));
+      shapes.add(shape);
+    }
+  }
+
+  private void change(final JsonNodeTrx writer) {
+    final List<Node> nodes = document.nodes();
+    final Node node = nodes.get(random.nextInt(nodes.size()));
+    final int action = random.nextInt(10);
+    if (action == 0 && node.parent != null) {
+      log.add("remove " + node);
+      moveTo(writer, node);
+      writer.remove();
+      node.parent.children.remove(node);
+    } else if (action == 1 && node.parent != null) {
+      move(writer, node, nodes.get(random.nextInt(nodes.size())));
+    } else if (action == 2 && isFree(node)) {
+      rename(writer, node);
+    } else if (action == 3 && node.kind == Kind.ARRAY) {
+      insertSubtree(writer, node);
+    } else if (node.kind.isContainer()) {
+      insert(writer, node);
+    } else if (node.kind != Kind.NULL) {
+      update(writer, node);
+    }
+  }
+
+  /** A field whose name stands for no index. */
+  private static boolean isFree(final Node node) {
+    return node.name != null && !node.name.equals(TEXT) && !node.name.equals(NUMBER);
+  }
+
+  private static void moveTo(final JsonNodeTrx writer, final Node node) {
+    if (!writer.moveTo(node.key)) {
+      throw new AssertionError(node + " is not in the store");
+    }
+  }
+
+  private void rename(final JsonNodeTrx writer, final Node node) {
+    final String name = NAMES[random.nextInt(NAMES.length)];
+    if (!Objects.requireNonNull(node.parent).hasField(name)) {
+      log.add("rename " + node + " to " + name);
+      moveTo(writer, node);
+      writer.setObjectKeyName(name);
+      node.name = name;
+    }
+  }
+
+  private void update(final JsonNodeTrx writer, final Node node) {
+    final Object value = NUMBER.equals(node.name)
+        ? (Object) random.nextInt(20)
+        : TEXT.equals(node.name)
+            ? key()
+            : switch (node.kind) {
+              case STRING -> text();
+              case NUMBER -> number();
+              default -> !(boolean) Objects.requireNonNull(node.value);
+            };
+    moveTo(writer, node);
+    final String before = node.toString();
+    node.value = value;
+    log.add("update " + before + " to " + node);
+    switch (value) {
+      case String text -> writer.setStringValue(text);
+      case Number number -> writer.setNumberValue(number);
+      default -> writer.setBooleanValue((boolean) value);
+    }
+  }
+
+  private void insert(final JsonNodeTrx writer, final Node parent) {
+    final int position = random.nextInt(parent.children.size() + 1);
+    final Node node;
+    if (parent.kind == Kind.OBJECT) {
+      final int name = random.nextInt(NAMES.length + 2);
+      node = name == NAMES.length
+          ? new Node(Kind.STRING, TEXT, key())
+          : name > NAMES.length
+              ? new Node(Kind.NUMBER, NUMBER, random.nextInt(20))
+              : any(NAMES[name]);
+      if (parent.hasField(Objects.requireNonNull(node.name))) {
+        return;
+      }
+      final ObjectRecordValue<?> value = recordValue(node);
+      if (position == 0) {
+        moveTo(writer, parent);
+        writer.insertObjectRecordAsFirstChild(node.name, value);
+      } else if (position == parent.children.size() && random.nextBoolean()) {
+        moveTo(writer, parent);
+        writer.insertObjectRecordAsLastChild(node.name, value);
+      } else {
+        moveTo(writer, parent.children.get(position - 1));
+        writer.insertObjectRecordAsRightSibling(node.name, value);
+      }
+    } else {
+      node = any(null);
+      if (position == 0) {
+        moveTo(writer, parent);
+        insertFirst(writer, node);
+      } else {
+        moveTo(writer, parent.children.get(position - 1));
+        insertRight(writer, node);
+      }
+    }
+    node.key = writer.getNodeKey();
+    parent.add(position, node);
+    log.add("insert " + node + " at " + position + " of " + parent);
+  }
+
+  private Node any(final @Nullable String name) {
+    return switch (random.nextInt(8)) {
+      case 0 -> new Node(Kind.OBJECT, name, null);
+      case 1 -> new Node(Kind.ARRAY, name, null);
+      case 2 -> new Node(Kind.BOOLEAN, name, random.nextBoolean());
+      case 3 -> new Node(Kind.NULL, name, null);
+      case 4, 5 -> new Node(Kind.NUMBER, name, number());
+      default -> new Node(Kind.STRING, name, text());
+    };
+  }
+
+  private static ObjectRecordValue<?> recordValue(final Node node) {
+    return switch (node.kind) {
+      case OBJECT -> new ObjectValue();
+      case ARRAY -> new ArrayValue();
+      case STRING -> new StringValue((String) Objects.requireNonNull(node.value));
+      case NUMBER -> new NumberValue((Number) Objects.requireNonNull(node.value));
+      case BOOLEAN -> new BooleanValue((boolean) Objects.requireNonNull(node.value));
+      case NULL -> new NullValue();
+    };
+  }
+
+  private static void insertFirst(final JsonNodeTrx writer, final Node node) {
+    switch (node.kind) {
+      case OBJECT -> writer.insertObjectAsFirstChild();
+      case ARRAY -> writer.insertArrayAsFirstChild();
+      case STRING -> writer.insertStringValueAsFirstChild((String) Objects.requireNonNull(node.value));
+      case NUMBER -> writer.insertNumberValueAsFirstChild((Number) Objects.requireNonNull(node.value));
+      case BOOLEAN -> writer.insertBooleanValueAsFirstChild((boolean) Objects.requireNonNull(node.value));
+      case NULL -> writer.insertNullValueAsFirstChild();
+    }
+  }
+
+  private static void insertRight(final JsonNodeTrx writer, final Node node) {
+    switch (node.kind) {
+      case OBJECT -> writer.insertObjectAsRightSibling();
+      case ARRAY -> writer.insertArrayAsRightSibling();
+      case STRING -> writer.insertStringValueAsRightSibling((String) Objects.requireNonNull(node.value));
+      case NUMBER -> writer.insertNumberValueAsRightSibling((Number) Objects.requireNonNull(node.value));
+      case BOOLEAN -> writer.insertBooleanValueAsRightSibling((boolean) Objects.requireNonNull(node.value));
+      case NULL -> writer.insertNullValueAsRightSibling();
+    }
+  }
+
+  /** A record like many others: the form has rows of one shape only with these. */
+  private void insertSubtree(final JsonNodeTrx writer, final Node array) {
+    final String key = key();
+    final int number = random.nextInt(20);
+    final String time = "2024-0" + (1 + random.nextInt(9)) + "-01T0" + random.nextInt(10) + ":00:0" + random.nextInt(10)
+        + "Z";
+    final Node object = new Node(Kind.OBJECT, null, null);
+    object.add(0, new Node(Kind.STRING, TEXT, key));
+    object.add(1, new Node(Kind.NUMBER, NUMBER, number));
+    object.add(2, new Node(Kind.STRING, "a", time));
+    final Node inner = new Node(Kind.OBJECT, "b", null);
+    inner.add(0, new Node(Kind.BOOLEAN, "c", true));
+    inner.add(1, new Node(Kind.NULL, "d", null));
+    final Node list = new Node(Kind.ARRAY, "e", null);
+    list.add(0, new Node(Kind.STRING, null, "x"));
+    list.add(1, new Node(Kind.STRING, null, "y" + number));
+    inner.add(2, list);
+    object.add(3, inner);
+    moveTo(writer, array);
+    writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"" + TEXT + "\":\"" + key + "\",\"" + NUMBER
+        + "\":" + number + ",\"a\":\"" + time + "\",\"b\":{\"c\":true,\"d\":null,\"e\":[\"x\",\"y" + number + "\"]}}"),
+        JsonNodeTrx.Commit.NO);
+    moveTo(writer, array);
+    ModelDocument.learnKeys(writer, object, writer.getFirstChildKey());
+    array.add(0, object);
+    log.add("insert subtree " + object.key + " into " + array);
+  }
+
+  /** Move a node as first child of the target, or as its sibling. */
+  private void move(final JsonNodeTrx writer, final Node node, final Node target) {
+    final int way = random.nextInt(3);
+    final Node parent = way == 0
+        ? target
+        : target.parent;
+    if (parent == null || !parent.kind.isContainer() || target.isInside(node) || (node.name == null) != (parent.kind
+        == Kind.ARRAY) || parent != node.parent && node.name != null && parent.hasField(node.name)) {
+      return;
+    }
+    log.add("move " + node + (way == 0
+        ? " into "
+        : way == 1
+            ? " right of "
+            : " left of ") + target);
+    moveTo(writer, target);
+    switch (way) {
+      case 0 -> writer.moveSubtreeToFirstChild(node.key);
+      case 1 -> writer.moveSubtreeToRightSibling(node.key);
+      default -> writer.moveSubtreeToLeftSibling(node.key);
+    }
+    Objects.requireNonNull(node.parent).children.remove(node);
+    parent.add(way == 0
+        ? 0
+        : parent.children.indexOf(target) + (way == 1
+            ? 1
+            : 0), node);
+  }
+
+  private String text() {
+    return switch (random.nextInt(8)) {
+      case 0, 1 -> ODD_TEXTS[random.nextInt(ODD_TEXTS.length)];
+      case 2 -> "x".repeat(length(random.nextInt(20_000)));
+      case 3 -> "z".repeat(length(1_000 + random.nextInt(50)));
+      default -> key();
+    };
+  }
+
+  private int length(final int length) {
+    return avoidMisreadTexts && length >= FIRST_MISREAD_LENGTH && length <= LAST_MISREAD_LENGTH
+        ? LAST_MISREAD_LENGTH + 1
+        : length;
+  }
+
+  /** One of few texts, so that an index has several nodes for it. */
+  private String key() {
+    return "key " + random.nextInt(25);
+  }
+
+  private Number number() {
+    return switch (random.nextInt(4)) {
+      case 0 -> random.nextInt();
+      case 1 -> random.nextLong() >> random.nextInt(64);
+      case 2 -> random.nextInt(100_000) / 8.0;
+      default -> ODD_NUMBERS[random.nextInt(ODD_NUMBERS.length)];
+    };
+  }
+
+  /** Read every revision completely and compare it with the model, and with what an earlier read said. */
+  void requireEveryRevision(final JsonResourceSession session) {
+    assertEquals(newest(), session.getMostRecentRevisionNumber(), "newest revision");
+    for (int number = 1; number <= newest(); number++) {
+      requireRevision(session, number, Objects.requireNonNull(revisions.get(number)));
+    }
+  }
+
+  static void requireRevision(final JsonResourceSession session, final int number, final Revision revision) {
+    try (final JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(number)) {
+      final List<String> notes = revision.document.requireSame(reader);
+      if (revision.notes == null) {
+        revision.notes = notes;
+      } else {
+        assertEquals(revision.notes, notes, "revision numbers or paths of the nodes changed later");
+      }
+      assertEquals(revision.shapes, ShapeFixture.shapes(reader.getStorageEngineReader().shapes()), "shapes");
+      requireIndexes(session, reader, revision.document);
+    } catch (final AssertionError | RuntimeException e) {
+      throw new AssertionError("revision " + number + ": " + e.getMessage(), e);
+    }
+  }
+
+  private static void requireIndexes(final JsonResourceSession session, final JsonNodeReadOnlyTrx reader,
+      final ModelDocument document) {
+    final JsonIndexController controller = session.getRtxIndexController(reader.getRevisionNumber());
+    final Map<String, LongSet> names = document.byName();
+    final IndexDef nameIndex = index(controller, IndexType.NAME, 0);
+    for (final String name : new String[] {"a", "b", "c", "d", "e", "f", TEXT, NUMBER, "none"}) {
+      assertEquals(names.getOrDefault(name, LongSet.of()), collect(controller.openNameIndex(
+          reader.getStorageEngineReader(), nameIndex, controller.createNameFilter(Set.of(name)))), "index of name " + name);
+    }
+    final IndexDef pathIndex = index(controller, IndexType.PATH, 0);
+    for (final Map.Entry<String, LongSet> path : document.byPath().entrySet()) {
+      assertEquals(path.getValue(), collect(controller.openPathIndex(reader.getStorageEngineReader(), pathIndex,
+          controller.createPathFilter(Set.of(path.getKey()), reader))), "index of path " + path.getKey());
+    }
+    final Map<Object, LongSet> texts = document.byValue(TEXT);
+    final IndexDef textIndex = index(controller, IndexType.CAS, 0);
+    for (int i = 0; i < 26; i++) {
+      final String text = "key " + i;
+      assertEquals(texts.getOrDefault(text, LongSet.of()), collect(controller.openCASIndex(
+          reader.getStorageEngineReader(), textIndex, controller.createCASFilter(Set.of("//" + TEXT), new Str(text),
+              SearchMode.EQUAL, new JsonPCRCollector(reader)))), "index of text " + text);
+    }
+    final Map<Object, LongSet> numbers = document.byValue(NUMBER);
+    final IndexDef numberIndex = index(controller, IndexType.CAS, 1);
+    for (int number = 0; number < 21; number++) {
+      assertEquals(numbers.getOrDefault(number, LongSet.of()), collect(controller.openCASIndex(
+          reader.getStorageEngineReader(), numberIndex, controller.createCASFilter(Set.of("//" + NUMBER),
+              new Int32(number), SearchMode.EQUAL, new JsonPCRCollector(reader)))), "index of number " + number);
+    }
+  }
+
+  private static IndexDef index(final JsonIndexController controller, final IndexType type, final int number) {
+    IndexDef found = null;
+    for (final IndexDef definition : controller.getIndexes().getIndexDefs()) {
+      if (definition.getType() == type && (type != IndexType.CAS || definition.getID() == number)) {
+        found = definition;
+      }
+    }
+    assertNotNull(found, () -> "no index " + type + " " + number);
+    return found;
+  }
+
+  private static LongSet collect(final Iterator<NodeReferences> references) {
+    final LongSet keys = new LongOpenHashSet();
+    while (references.hasNext()) {
+      final var next = references.next().getNodeKeys().getLongIterator();
+      while (next.hasNext()) {
+        keys.add(next.next());
+      }
+    }
+    return keys;
+  }
+
+  /** The last steps, for a message. */
+  String lastSteps() {
+    return String.join("\n  ", log.subList(Math.max(0, log.size() - 25), log.size()));
+  }
+}

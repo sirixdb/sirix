@@ -24,6 +24,7 @@ import java.util.TreeSet;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -323,5 +324,176 @@ final class RowPageConformanceTest {
     assertEquals(new TreeSet<>(Arrays.asList("64 bits", "absolute links", "class 1", "class 11", "class 12", "class 2",
         "class 4", "class 5", "class 6", "class 7", "class 8", "dictionary", "divisor", "gap lane", "gap list",
         "listed", "no link", "outliers", "own texts", "relative links", "revision dictionary")), reached);
+  }
+
+  /** Rows of one object each whose links and revisions lie together, but for some. */
+  private static List<RowRecordFixture> lanes(final Random random) {
+    final int rows = 1 + random.nextInt(48);
+    final long[] offsets = {0, 1, 7, 100, 200, 30_000, 40_000, 1L << 33};
+    final int[] revisions = {1, 2, 100, 300, 40_000, 1 << 30};
+    final int spread = 1 + random.nextInt(9);
+    final int others = random.nextInt(6);
+    final boolean relative = random.nextBoolean();
+    final long base = offsets[random.nextInt(offsets.length)];
+    final List<RowRecordFixture> records = new ArrayList<>();
+    for (int slot = 0; slot < rows; slot++) {
+      final long key = (3L << 10) + slot;
+      final long[] links = {-1, -1, -1, -1, -1};
+      for (int which = 0; which < 3; which++) {
+        if (random.nextInt(12) >= spread / 3) {
+          links[which] = (relative
+              ? key
+              : 0) + (random.nextInt(8) < others
+                  ? offsets[random.nextInt(offsets.length)]
+                  : base) + random.nextInt(spread);
+        }
+      }
+      records.add(new RowRecordFixture(slot, 24, links, 0, 0, 0, 0, random.nextInt(9) - 1,
+          revisions[random.nextInt(1 + others)] + random.nextInt(spread), null));
+    }
+    return records;
+  }
+
+  /** The model tries every form of a lane; a dearer one than the best is a failure. */
+  @Test
+  void aLaneHasTheFormWithTheFewestBytes() {
+    for (int seed = 0; seed < 600; seed++) {
+      model(3, lanes(new Random(seed)));
+    }
+  }
+
+  @Test
+  void aRevisionLaneHasADictionaryOfUpTo64() {
+    for (final int different : new int[] {63, 64, 65, 66}) {
+      final List<RowRecordFixture> records = new ArrayList<>();
+      for (int slot = 0; slot < 1_000; slot++) {
+        records.add(new RowRecordFixture(slot, 24, ALONE, 0, 0, 0, 0, -1, slot % different * 30_000_000, null));
+      }
+      assertEquals(different <= 64, model(0, records).sections.contains("revision dictionary"), "" + different);
+    }
+  }
+
+  private static boolean hasDivisor(final int kind, final long... numbers) {
+    final List<RowRecordFixture> records = new ArrayList<>();
+    for (int slot = 0; slot < numbers.length; slot++) {
+      records.add(record(slot, kind, new long[] {9_000, -1, -1, -1, -1}, 0, 0, RowRecordFixture.number(3,
+          numbers[slot])));
+    }
+    return model(0, records).sections.contains("divisor");
+  }
+
+  @Test
+  void aNumberColumnHasADivisorOnlyWithinItsLimits() {
+    // Eight bits less for each of 5 and of 6 numbers: 40 bits are not enough, 48 are.
+    assertFalse(hasDivisor(28, 0, 256, 512, 1_024, 256 * 255));
+    assertTrue(hasDivisor(28, 0, 256, 512, 1_024, 256, 256 * 255));
+    // One bit less for each of 40 and of 41.
+    for (final int count : new int[] {40, 41}) {
+      final long[] numbers = new long[count];
+      Arrays.setAll(numbers, i -> i % 2 * 2);
+      assertEquals(count == 41, hasDivisor(28, numbers));
+    }
+    final long largest = (1L << 27) - 1;
+    assertTrue(hasDivisor(28, 0, largest, 2 * largest, 3 * largest));
+    assertFalse(hasDivisor(28, 0, largest + 1, 2 * (largest + 1), 3 * (largest + 1)));
+    // Differences below 2^63, and one of 2^63.
+    assertTrue(hasDivisor(28, 0, 1_024, 2_048, 1L << 62, 1_024));
+    assertFalse(hasDivisor(28, Long.MIN_VALUE, 0, 1_024, 2_048, 4_096));
+  }
+
+  /** An object with so many fields in one row, the first of them with the given links and counts. */
+  private static byte[] shapeOf(final int fields, final long lastChild, final long children, final long descendants,
+      final long rightOfFirst) {
+    final List<RowRecordFixture> records = new ArrayList<>();
+    records.add(new RowRecordFixture(0, 24, new long[] {9_000, -1, -1, 1, lastChild}, children, descendants, 0, 0, 0, 1,
+        null));
+    for (int slot = 1; slot <= fields; slot++) {
+      records.add(record(slot, 51, new long[] {0, slot == 1
+          ? rightOfFirst
+          : -1, -1, -1, -1}, slot, slot, null));
+    }
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    encode(0, 0, 0, records, shapes);
+    model(0, records);
+    return shapes.page().shapeBytes();
+  }
+
+  private static boolean sameShape(final byte[] one, final byte[] other) {
+    return Arrays.equals(one, other);
+  }
+
+  /** What is part of the shape makes two shapes of two values, what is listed does not. */
+  @Test
+  void linksAndCountsAreInTheShapeUpToTheirLimits() {
+    // Child counts up to 1,024.
+    assertFalse(sameShape(shapeOf(3, 3, 1_023, 3, 2), shapeOf(3, 3, 1_024, 3, 2)));
+    assertTrue(sameShape(shapeOf(3, 3, 1_025, 3, 2), shapeOf(3, 3, 1_026, 3, 2)));
+    // Descendant counts up to 64, or up to the number of records behind.
+    assertFalse(sameShape(shapeOf(3, 3, 3, 63, 2), shapeOf(3, 3, 3, 64, 2)));
+    assertTrue(sameShape(shapeOf(3, 3, 3, 65, 2), shapeOf(3, 3, 3, 66, 2)));
+    assertFalse(sameShape(shapeOf(80, 80, 80, 79, 2), shapeOf(80, 80, 80, 80, 2)));
+    assertTrue(sameShape(shapeOf(80, 80, 80, 81, 2), shapeOf(80, 80, 80, 82, 2)));
+    // Links to the row and the slot behind it, however far, and else up to 64.
+    assertFalse(sameShape(shapeOf(80, 80, 80, 80, 80), shapeOf(80, 80, 80, 80, 81)));
+    assertTrue(sameShape(shapeOf(80, 80, 80, 80, 82), shapeOf(80, 80, 80, 80, 83)));
+    assertFalse(sameShape(shapeOf(3, 3, 3, 3, 64), shapeOf(3, 3, 3, 3, 65)));
+    assertTrue(sameShape(shapeOf(3, 3, 3, 3, 66), shapeOf(3, 3, 3, 3, 67)));
+    // Counts are listed when the last child is.
+    assertFalse(sameShape(shapeOf(3, 64, 3, 3, 2), shapeOf(3, 64, 4, 3, 2)));
+    assertTrue(sameShape(shapeOf(3, 65, 3, 3, 2), shapeOf(3, 66, 4, 5, 2)));
+  }
+
+  @Test
+  void theFirstPageOfAThreadCanBeAnyPage() throws Exception {
+    final List<List<RowRecordFixture>> pages = new ArrayList<>();
+    pages.add(everySection());
+    final List<RowRecordFixture> texts = new ArrayList<>();
+    final List<RowRecordFixture> listed = new ArrayList<>();
+    final List<RowRecordFixture> numbers = new ArrayList<>();
+    for (int slot = 0; slot < 1_024; slot++) {
+      texts.add(record(slot, 50, ALONE, 0, 0, RowRecordFixture.text("t".repeat(150) + slot)));
+      listed.add(new RowRecordFixture(slot, 25, new long[] {-1, -1, -1, 1L << 40, 1L << 41}, 1L << 42, 1L << 43, 0, 0,
+          -1, slot * 1_000, null));
+      numbers.add(record(slot, 49, new long[] {(long) slot << 33, 5_000L * slot, -1, -1, -1}, slot, slot,
+          RowRecordFixture.number(3, (long) slot << 50)));
+    }
+    pages.addAll(List.of(texts, listed, numbers));
+    for (final List<RowRecordFixture> records : pages) {
+      final Throwable[] failure = new Throwable[1];
+      final long pageKey = records.size() == 1_024
+          ? 0
+          : 1;
+      final Thread thread = new Thread(() -> model(pageKey, records));
+      thread.setUncaughtExceptionHandler((_, thrown) -> failure[0] = thrown);
+      thread.start();
+      thread.join();
+      assertNull(failure[0]);
+    }
+  }
+
+  private static PageReference reference(final long key, final long hash) {
+    final PageReference reference = new PageReference().setKey(key);
+    reference.setHash(hash);
+    return reference;
+  }
+
+  @Test
+  void overflowReferencesHaveTheirChecksums() {
+    final KeyValueLeafPage page = RowPageFixture.page(300, 5, List.of(record(1, 50, new long[] {307_200, -1, -1, -1, -1},
+        0, 0, new byte[] {2, 0})));
+    page.setPageReference(307_201, reference(4_096, 0x1122334455667788L));
+    page.setPageReference(308_223, reference(8_192, 0x99AABBCCDDEEFF00L));
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, page, shapes);
+    assertEquals(hex("""
+        16 00 02 ac02 05 | page kind 22, overflow references, page key 300, revision 5
+        02 01 0100 ff03  | two references with checksums, of the slots 1 and 1,023
+        0010000000000000 0020000000000000 | their pages
+        """), HexFormat.of().formatHex(image, 0, 28));
+    // The checksums as every other page has them (FMT-249), the high byte first.
+    assertEquals("112233445566778899aabbccddeeff00", HexFormat.of().formatHex(image, 28, 44));
+    assertEquals(image.length, RowPageImage.bytes(300, 5, 0, page.getReferencesMap(), image.length - 44));
+    new RowPageRoundTrip().requireSame(page, image, shapes.table());
+    page.close();
   }
 }

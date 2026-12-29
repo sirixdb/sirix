@@ -2370,6 +2370,7 @@ page never fails a commit.
 | a record in the overflow-slot sidecar of FMT-201's record page | slotted form |
 | a text compressed with FSST (string payload flag 1) | slotted form; a writer that wants the row form encodes the page before texts are compressed |
 | a value above the inline limit of 1,023 bytes | overflow page, as in the slotted form |
+| a record in the general form, without a field table and with kind 0 in the slot directory. The writer gives it to a record that fits into 1,023 bytes only so, such as a text of 1,009 to 1,014 bytes | slotted form |
 | a record whose image is not the one the 1.0 record writer gives: a varint that is not minimal, a field that is not where the field table says, a kind, tag or flag that is not listed in FMT-261 and FMT-263, a stored hash other than 0 | slotted form |
 
 *Nothing is guessed.* The encoder MUST either produce an image from which every record comes back

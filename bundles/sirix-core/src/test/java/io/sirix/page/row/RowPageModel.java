@@ -225,6 +225,12 @@ public final class RowPageModel {
       final long[] rootLinks = new long[3];
       for (int i = 0; i < 3; i++) {
         rootLinks[i] = forms[i].link(lanes[i][row], row, root);
+        if (rootLinks[i] >= 0) {
+          forms[i].targets.add(new long[] {rootLinks[i] - root, rootLinks[i]});
+        }
+        if (i < 2 && !removed) {
+          forms[3 + i].targets.add(new long[] {forms[3 + i].revision(lanes[3 + i][row])});
+        }
       }
       int place = 0;
       while (place < places.size() && places.get(place).shape() < shape) {
@@ -253,10 +259,100 @@ public final class RowPageModel {
       }
     }
     assertTrue(listed.isEmpty(), "listed without being asked for: " + listed);
+    for (int i = 0; i < 5; i++) {
+      if (i < 3) {
+        requireChoiceOfLinks(forms[i], rowCount);
+      } else {
+        requireChoiceOfRevisions(forms[i], rowCount);
+      }
+    }
+    for (final Form form : columnForms) {
+      form.requireChoiceOfDivisor();
+    }
     for (int i = 0; i < columnForms.length; i++) {
       if (columns.get(i).valueClass() == 3 || columns.get(i).valueClass() == 9) {
         requireChoiceOfDictionary(valuesOfColumn.get(i), columnForms[i].different);
       }
+    }
+  }
+
+  private static long laneBytes(final int rows, final int width) {
+    return ((long) rows * width + 7) / 8;
+  }
+
+  /** Try every form that the rules allow, one by one; for a few rows, as this takes its time. */
+  private static void requireChoiceOfLinks(final Lane lane, final int rows) {
+    final int marks = lane.targets.size() < rows
+        ? 1
+        : 0;
+    if (lane.targets.isEmpty()) {
+      return;
+    }
+    assertEquals(marks == 1, lane.withNull, "the mark of a lane with rows without a link");
+    if (lane.targets.size() > 48) {
+      return;
+    }
+    final int outlierBytes = 2 + (1 << lane.targets.stream().mapToInt(target -> log(target[0])).max().orElseThrow());
+    long fewest = Long.MAX_VALUE;
+    String best = "";
+    for (int way = 0; way < 2; way++) { // relative first
+      final int which = way;
+      final long[] targets = lane.targets.stream().mapToLong(target -> target[which]).sorted().toArray();
+      for (int width = 0; width <= 56; width++) {
+        for (final long base : targets) {
+          for (int without = 0; without < 2; without++) {
+            final long largest = (1L << width) - 1 - marks - without;
+            if (largest < 0) {
+              continue;
+            }
+            int outside = 0;
+            for (final long target : targets) {
+              if (target < base || Long.compareUnsigned(target - base, largest) > 0) {
+                outside++;
+              }
+            }
+            final long bytes = laneBytes(rows, width) + (1L << log(base)) + (outside == 0
+                ? 0
+                : 2 + (long) outside * outlierBytes);
+            if (outside > 0 == (without == 1) && bytes < fewest) {
+              fewest = bytes;
+              best = form(way == 0, width, base, outside);
+            }
+          }
+        }
+      }
+    }
+    assertEquals(best, form(lane.relative, lane.width, lane.base, lane.outliers.size()), "the form of a link lane");
+  }
+
+  private static String form(final boolean relative, final int width, final long base, final int outliers) {
+    return (relative
+        ? "relative"
+        : "absolute") + ", width " + width + ", base " + base + ", outliers " + outliers;
+  }
+
+  private static void requireChoiceOfRevisions(final Lane lane, final int rows) {
+    final List<Long> used = new ArrayList<>();
+    for (final long[] revision : lane.targets) {
+      if (!used.contains(revision[0])) {
+        used.add(revision[0]);
+      }
+    }
+    if (used.isEmpty()) {
+      assertEquals(0, lane.width + lane.base + lane.dictionary.length);
+      return;
+    }
+    final long least = used.stream().mapToLong(revision -> revision).min().orElseThrow();
+    final long most = used.stream().mapToLong(revision -> revision).max().orElseThrow();
+    final long plain = laneBytes(rows, width(most - least)) + (1L << log(least));
+    final long dictionary =
+        laneBytes(rows, width(used.size() - 1)) + 1 + ((long) used.size() << Math.max(log(least), log(most)));
+    if (used.size() <= 64 && dictionary < plain) {
+      assertEquals(used, Arrays.stream(lane.dictionary).boxed().toList(), "the dictionary of a revision lane");
+    } else {
+      assertEquals(0, lane.dictionary.length, "a dictionary of revisions that is not shorter");
+      assertEquals(least, lane.base);
+      assertEquals(width(most - least), lane.width);
     }
   }
 
@@ -399,6 +495,8 @@ public final class RowPageModel {
 
   /** A form of a link or a revision lane. */
   private static final class Lane {
+    /** What the rows have: for a link the distance from the root and the node key. */
+    private final List<long[]> targets = new ArrayList<>();
     private int width;
     private boolean withNull;
     private boolean relative;
@@ -494,6 +592,41 @@ public final class RowPageModel {
     private int offsetWidth;
     private int different;
     private final List<byte[]> dictionary = new ArrayList<>();
+    private final List<BigInteger> numbers = new ArrayList<>();
+
+    /** The width of a column: the smallest that holds a range, but none from 57 to 63. */
+    private static int numberWidth(final BigInteger range) {
+      return range.bitLength() > 56
+          ? 64
+          : range.bitLength();
+    }
+
+    void requireChoiceOfDivisor() {
+      if (numbers.isEmpty()) {
+        return;
+      }
+      final BigInteger least = numbers.stream().reduce(BigInteger::min).orElseThrow();
+      BigInteger common = BigInteger.ZERO;
+      BigInteger range = BigInteger.ZERO;
+      for (final BigInteger number : numbers) {
+        common = common.gcd(number.subtract(least));
+        range = range.max(number.subtract(least));
+      }
+      assertEquals(least.longValueExact(), base, "the base of a column");
+      final int without = numberWidth(range);
+      final boolean allowed = valueClass != 12 && range.bitLength() < 64 && common.compareTo(BigInteger.TWO) >= 0
+          && common.bitLength() <= 27;
+      final int with = allowed
+          ? numberWidth(range.divide(common))
+          : without;
+      final boolean saves = (without - with) * numbers.size() > 40;
+      assertEquals(saves
+          ? common.longValueExact()
+          : 1, divisor, "the divisor of a column");
+      assertEquals(saves
+          ? with
+          : without, width, "the width of a column");
+    }
 
     void readDictionary(final Column column) {
       sections.add("dictionary");
@@ -515,6 +648,7 @@ public final class RowPageModel {
         return dictionary.get((int) code);
       }
       final long number = base + code * divisor;
+      numbers.add(BigInteger.valueOf(number));
       final ByteArrayOutputStream out = new ByteArrayOutputStream();
       switch (valueClass) {
         case 1 -> {
@@ -529,7 +663,7 @@ public final class RowPageModel {
         case 11 -> {
           out.write(0);
           for (int i = 0; i < 8; i++) {
-            out.write((int) (number >>> 8 * i));
+            out.write((int) (number >>> (8 * i)));
           }
         }
         default -> out.writeBytes(time(number).getBytes(StandardCharsets.US_ASCII));

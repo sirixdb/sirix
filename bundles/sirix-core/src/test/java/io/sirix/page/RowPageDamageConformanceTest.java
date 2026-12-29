@@ -68,6 +68,7 @@ final class RowPageDamageConformanceTest {
       01001e00   | 01021e00         | hash form
       01001e00   | 01001f00         | slot 30 and its overflow pages do not agree
       01001e00   | 01000004         | not in the order of their slots
+      01001e00f022000000000000 | 02001e001e00f022000000000000f022000000000000 | not in the order of their slots
       f0220000000000000e | f0220000000000004e | a bit that is not assigned
       f0220000000000000e00 | f0220000000000000e01 | a bit that is not assigned
       0d0c00000000 | 0d0c00400000   | a bit that is not assigned
@@ -134,6 +135,18 @@ final class RowPageDamageConformanceTest {
     final String message = String.valueOf(
         assertThrows(SirixIOException.class, () -> RowPageCheck.check(image, shapes.table())).getMessage());
     assertTrue(message.contains("its rows have other shapes than the writer gives them"), message);
+  }
+
+  @Test
+  void anErrorInFrontOfThePageKeySaysSo() {
+    for (final String image : new String[] {"16", "1600", "160000", "16000080"}) {
+      final String message = String.valueOf(assertThrows(RuntimeException.class,
+          () -> RowPageCheck.check(HexFormat.of().parseHex(image), ShapeTable.EMPTY)).getMessage());
+      assertTrue(message.startsWith("Damaged row page without a page key: "), message);
+    }
+    final String message = String.valueOf(assertThrows(SirixIOException.class,
+        () -> RowPageCheck.check(HexFormat.of().parseHex("16000000"), ShapeTable.EMPTY)).getMessage());
+    assertTrue(message.startsWith("Damaged row page 0: "), message);
   }
 
   /** The check passes, so the image is one that the writer gives, or it is a named error. */
