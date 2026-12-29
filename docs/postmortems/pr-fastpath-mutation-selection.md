@@ -34,7 +34,7 @@
   selection now has 21 patterns, no unmapped sources and no removed patterns.
   Production kernels, PIT deadlines, sampling and blocking rules are unchanged.
 - Ordinary-path coverage: the first focused rerun killed the conditional and
-  grouping-fallback return mutants, but exposed `SirixBlockPipelineStrategy:16`
+  grouping-fallback return mutants, but exposed `SirixBlockPipelineStrategy`
   as uncovered by the release suite. Its parallel cases all grouped rows, even
   when the grouping itself remained admitted. The required invariant is that
   non-grouping pipelines return their ordinary compiled expression through all

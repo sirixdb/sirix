@@ -1096,6 +1096,8 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
       stage = "durable root discovery";
       final UberPage durable = (UberPage) writer.read(writer.readUberPageReference(), resourceConfig);
       final int revision = durable.getRevisionNumber();
+      // FMT-227: a root that this version refuses, or cannot read, is refused before a byte is cut off.
+      writer.readRevisionRootPage(revision, resourceConfig);
       stage = "truncation";
       notifyRecoveryTestHook(stage);
       writer.truncateTo(revision);

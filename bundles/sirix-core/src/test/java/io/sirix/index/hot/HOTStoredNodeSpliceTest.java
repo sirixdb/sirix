@@ -16,6 +16,7 @@ import io.sirix.page.PageReference;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -30,6 +31,7 @@ import java.util.stream.LongStream;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
 /**
  * A key whose place among the stored keys is not where the search ends is spliced into the trie:
@@ -110,6 +112,25 @@ final class HOTStoredNodeSpliceTest {
       PageReference build(final Fixture trie) {
         return fullNode(trie, new int[] {48, 49}, new int[] {0, 1, 2}, 0x80, leaf(trie, 0x00),
             trie.node(new int[] {53}, new int[] {0, 1}, leaf(trie, 0x40), leaf(trie, 0x44)));
+      }
+    },
+    /** The key becomes a child of the first node at two bits which that node knows, one of them set. */
+    TAKES_A_FREE_PLACE_IN_A_NODE(0x60, 2, false) {
+      @Override
+      PageReference build(final Fixture trie) {
+        return fullNode(trie, new int[] {48}, new int[] {0, 1}, 0x80,
+            trie.node(new int[] {49, 51}, new int[] {0, 3}, leaf(trie, 0x00), leaf(trie, 0x70)));
+      }
+    },
+    /**
+     * The key would part from its leaf at a bit of the topmost node, but the leaf, in the node below,
+     * has keys on both sides of that bit. It is cut where its keys part first.
+     */
+    CUTS_THE_LAST_LEAF_OF_THE_NODE_BELOW(0x4b, 2, false) {
+      @Override
+      PageReference build(final Fixture trie) {
+        return fullNode(trie, new int[] {48, 49, 52}, new int[] {0, 2, 4, 5}, 0x88, leaf(trie, 0x00),
+            trie.node(new int[] {55}, new int[] {0, 1}, leaf(trie, 0x46), leaf(trie, 0x47, 0x5b)), leaf(trie, 0x80));
       }
     };
 
@@ -256,6 +277,64 @@ final class HOTStoredNodeSpliceTest {
       trie.put(0xc000, new byte[] {2});
       engine.verifyUntouched();
       trie.commitAndVerifyHistory("split at a bit of the stored node");
+    }
+  }
+
+  /**
+   * A leaf overflows and its keys part first at a bit more significant than all bits of the node
+   * above it. That node has room, but it stands below a node whose only bit at the top is less
+   * significant than the split bit, so it cannot take the bit in.
+   */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  @Verifies("FMT-309")
+  @Verifies("TXN-313")
+  void aSplitAtABitAboveBothStoredNodesCutsThem(final VersioningType versioning) {
+    final List<HOTStoredNodeObserver> observers = new ArrayList<>();
+    try (Fixture trie = new Fixture(temporaryDirectory.resolve("database"), versioning, engine -> {
+      observers.add(new HOTStoredNodeObserver(engine));
+      return observers.getLast().engine();
+    })) {
+      final HOTLeafPage full = trie.emptyLeaf();
+      for (int i = 0; i < HOTLeafPage.MAX_ENTRIES / 2; i++) {
+        trie.add(full, 0x4700 + i, new byte[] {1});
+      }
+      trie.add(full, 0x5500, new byte[] {1});
+      for (int i = 0; i < HOTLeafPage.MAX_ENTRIES / 2 - 1; i++) {
+        trie.add(full, 0x5700 + i, new byte[] {1});
+      }
+      trie.install(Shape.fullNode(trie, new int[] {52}, new int[] {0, 1}, 0x58,
+          trie.node(new int[] {55}, new int[] {0, 1}, Shape.leaf(trie, 0x46), trie.register(full))));
+      trie.commitBaselineAndReopen();
+      final HOTStoredNodeObserver engine = observers.getLast();
+      engine.watch(trie.storage.getRootReference());
+      final long declined = AbstractHOTIndexWriter.MERGE_OVERFLOW_ROUTED_FROM_INTEGRATE_ARM.get();
+      trie.put(0x57ff, new byte[] {1});
+      assertEquals(declined + 1, AbstractHOTIndexWriter.MERGE_OVERFLOW_ROUTED_FROM_INTEGRATE_ARM.get());
+      changeAll(trie);
+      engine.verifyUntouched();
+      trie.commitAndVerifyHistory("split at a bit above both stored nodes");
+    }
+  }
+
+  /** A key which gets a leaf of its own beside a stored one asks for that one once. */
+  @Test
+  @Verifies("TXN-313")
+  void aKeyBesideAStoredLeafAsksForThatLeafOnce() {
+    final List<HOTStoredNodeObserver> observers = new ArrayList<>();
+    try (Fixture trie = new Fixture(temporaryDirectory.resolve("database"), VersioningType.SLIDING_SNAPSHOT, engine -> {
+      observers.add(new HOTStoredNodeObserver(engine));
+      return observers.getLast().engine();
+    })) {
+      trie.install(trie.node(new int[] {48, 49}, new int[] {0, 2, 3}, trie.leaf(0x0000, 0x1000), trie.leaf(0x8000),
+          trie.leaf(0xc000)));
+      trie.commitBaselineAndReopen();
+      final HOTStoredNodeObserver engine = observers.getLast();
+      final HOTIndirectPage root =
+          assertInstanceOf(HOTIndirectPage.class, trie.engine.loadHOTPage(trie.storage.getRootReference()));
+      final long leaf = root.getChildReference(0).getKey();
+      trie.put(0x4000, new byte[] {1});
+      assertEquals(1, engine.requests(leaf));
     }
   }
 

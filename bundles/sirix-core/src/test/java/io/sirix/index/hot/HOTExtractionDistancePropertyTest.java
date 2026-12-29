@@ -48,7 +48,17 @@ class HOTExtractionDistancePropertyTest {
   void aNodeRoutesOnTheSameBitsWhereverTheyLie(@ForAll @IntRange(max = KEY_BYTES - 256) final int firstByte,
       @ForAll @IntRange(min = 8, max = 255) final int span, @ForAll final long seed) throws IOException {
     final Random random = new Random(seed);
-    final int[] bits = bits(random, firstByte, span);
+    assertRoutesOn(bits(random, firstByte, span), firstByte, span, random);
+  }
+
+  /** The leading bit may be bit 0, the first of the key. */
+  @Example
+  void aNodeRoutesOnTheFirstBitOfTheKey() throws IOException {
+    assertRoutesOn(new int[] {0, 9, 700}, 0, 87, new Random(1));
+  }
+
+  private static void assertRoutesOn(final int[] bits, final int firstByte, final int span, final Random random)
+      throws IOException {
     try (final HOTIndirectPage node = node(bits)) {
       assertEquals(HOTIndirectPage.LayoutType.MULTI_MASK, node.getLayoutType(), "one node names the whole span");
       final byte[] image = image(node);

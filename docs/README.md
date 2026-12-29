@@ -59,6 +59,7 @@ reports help readers understand and use those contracts.
 | [FORMAT_INTEGRATION.md](FORMAT_INTEGRATION.md) | Report | The seven parts of the 1.0 format joined: merges, decisions where parts met, how to take one out, counted bytes and work against `main`, and what costs more. |
 | [ROW_FORM_EXPLAINED.md](ROW_FORM_EXPLAINED.md) | Guide | The row form of document pages in plain words, for a reader who knows no database: rows and shapes, a worked example byte by byte, reading, writing, old versions, safety. FMT-260 to FMT-273 are the rules. |
 | [ROW_FORM_BUILD.md](ROW_FORM_BUILD.md) | Report | The row form of document pages (FMT-260 to FMT-273): what is built and not yet used, the interfaces for its reader and writer, sizes, allocation, choices with the price of the other one. |
+| [FORMAT_PULL_REQUEST.md](FORMAT_PULL_REQUEST.md) | Report | The text for the pull request of the joined 1.0 format: a section per part, contract class, vision check, and what needs the maintainer's decision. |
 | [HOT_LEAF_SECTIONS.md](HOT_LEAF_SECTIONS.md) | Design | The layout of a HOT leaf by example, its limits, and the choices still open. |
 | [PROJECTION_INDEXES.md](PROJECTION_INDEXES.md) | Guide | The user-facing feature: what a columnar projection index is, how to create one in JSONiq, and which analytical queries it accelerates. Start here. |
 | [TEMPORAL_AGGREGATE_INDEX.md](TEMPORAL_AGGREGATE_INDEX.md) | Guide | Declaring and maintaining versioned grouped point aggregates over a covering projection, with admission and fallback rules. |

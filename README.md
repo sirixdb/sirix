@@ -240,21 +240,42 @@ by timestamp; each page read combines at most N fragments. The full strategy wal
 
 The fastest start is the Docker walkthrough in [Time travel in 60 seconds](#time-travel-in-60-seconds).
 
-> **Platform support:** Linux (x86-64 and arm64), macOS, and Windows are CI-tested on every pull request.
-> Linux x86-64 additionally gets published Docker images; native binaries you build yourself for
-> now. Known limitations are listed in [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md).
+> **Platform support:** Every pull request is tested on Linux x86-64; the `sirix-core`,
+> `sirix-query`, `sirix-kotlin-api` and `sirix-kotlin-cli` tests, without the heavy suites, also
+> run on Linux arm64, macOS, and Windows. Linux x86-64 additionally gets published Docker images
+> and, in releases after 1.0.0-beta7, native binaries; what is supported where is specified in
+> [OPS-101](spec/OPS-operations.md#ops-101--supported-platforms), and known limitations are
+> listed in [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md).
 
 ### Using the CLI (Native Binaries)
 
-SirixDB provides two CLI tools. Both can be built as instant-startup native binaries; there are no
-prebuilt downloads yet:
+SirixDB provides two CLI tools. Both can be built as instant-startup native binaries; releases up
+to 1.0.0-beta7 have no prebuilt downloads:
 
 | Binary | Module | Description |
 |--------|--------|-------------|
 | `sirix-cli` | sirix-kotlin-cli | Full-featured CLI for database operations |
 | `sirix-shell` | sirix-query | Interactive JSONiq/XQuery shell |
 
-Build native binaries with the [GraalVM toolchain documented here](docs/NATIVE_IMAGE.md#toolchain):
+Releases after 1.0.0-beta7 attach `sirix-cli`, and the REST server as `sirix-rest-api`, for
+Linux x86-64 to the [GitHub release](https://github.com/sirixdb/sirix/releases). They need no JDK:
+
+```bash
+sha256sum --check sirix-cli-<version>-linux-x64.tar.gz.sha256
+tar -xzf sirix-cli-<version>-linux-x64.tar.gz
+sirix-cli-<version>-linux-x64/sirix-cli -h
+```
+
+The server archive unpacks the same way. Its binary is the Vert.x launcher, so it takes the
+verticle as an argument and then the same configuration file as the fat jar; see the
+[REST quickstart](docs/QUICKSTART.md) for that file, the data directory and authentication:
+
+```bash
+sirix-rest-api-<version>-linux-x64/sirix-rest-api io.sirix.rest.SirixVerticle -conf sirix-dev-conf.json
+```
+
+For other platforms, and for `sirix-shell`, build them with the
+[GraalVM toolchain documented here](docs/NATIVE_IMAGE.md#toolchain):
 
 ```bash
 # Build both CLIs as native binaries
@@ -546,7 +567,7 @@ See the [JSON revision-diff sidecar contract](docs/DISK_FORMAT.md#json-revision-
 
 Query both time dimensions (see [Bitemporal: Two Kinds of Time](#bitemporal-two-kinds-of-time) above for why this matters).
 
-Configure a resource with valid time paths (also settable via REST query parameters). The JSONiq
+Configure a JSON resource with valid time paths (also settable via REST query parameters). The JSONiq
 and REST store layers create a VALIDTIME interval index and dateTime CAS indexes automatically;
 configuration through the core API alone does not create indexes:
 
@@ -573,6 +594,25 @@ valid-time index scan retain closed containment.
 
 For lazy key slices, strict endpoint predicates, and obsolete-index handling, see
 [Valid-time key slices](docs/VALID_TIME_KEY_SLICES.md).
+
+XML resources have the same two reads. A record is an element child of the document element, and
+its bounds are attributes (`@validFrom`) or direct child elements (`validFrom`, without `@`):
+
+```xquery
+xn:store('mydb', 'prices',
+    <prices><price validFrom="2026-01-01T00:00:00Z" validTo="2026-07-01T00:00:00Z">95</price></prices>,
+    {'validFromPath': '@validFrom', 'validToPath': '@validTo'})
+
+xn:valid-at('mydb', 'prices', xs:dateTime('2026-02-01T00:00:00Z'))
+xn:open-bitemporal('mydb', 'prices',
+    xs:dateTime('2030-01-01T00:00:00Z'),   (: transaction time :)
+    xs:dateTime('2026-02-01T00:00:00Z'))   (: valid time :)
+```
+
+A path without `@` names a child element, so a JSON configuration moved over unchanged does not
+find attributes. XML has no valid-time index yet: both functions scan the records of the revision
+([CONF-112](spec/CONF-configuration.md#conf-112--valid-time-paths-of-an-xml-resource),
+[QRY-910](spec/QRY-query-execution.md#qry-910--xml-temporal-functions)).
 
 Revision metadata (`sdb:revision`, `sdb:timestamp`, `sdb:item-history`, author tracking,
 commit messages) and optional per-node subtree hashes (`sdb:hash` — change detection)

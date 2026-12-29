@@ -55,11 +55,11 @@ fifth is in the new outer query-error dispatch, which still exits the process:
 
 | Class / method / original line | Mutation | Disposition |
 | --- | --- | --- |
-| `Main.executeFileInteractiveQuery:268` | Remove `executeQuery` | Legacy `-iqf` declares no value but expects a filename; no supported public invocation reaches this call. Repairing or removing that existing command is outside terminal presentation. |
-| `Main.handleException:284` | Remove query diagnostic | The unchanged branch is unreachable from `main`: QueryException is routed to `handleQueryException` first. |
-| `Main.handleException:288` | Remove generic diagnostic | Process-termination path; verifying its exit requires a subprocess, which does not supply parent-JVM PIT coverage. |
-| `Main.initializeContextWithFile:153` | Remove XML initialization | Legacy `-f` initialization, unchanged by terminal presentation. |
-| `Main.main:123` | Remove `handleQueryException` | Outer process-termination path; interactive recovery is independently covered in process, but a CLI error exits PIT's baseline JVM. |
+| `Main.executeFileInteractiveQuery` | Remove `executeQuery` | Legacy `-iqf` declares no value but expects a filename; no supported public invocation reaches this call. Repairing or removing that existing command is outside terminal presentation. |
+| `Main.handleException` (1st place) | Remove query diagnostic | The unchanged branch is unreachable from `main`: QueryException is routed to `handleQueryException` first. |
+| `Main.handleException` (2nd place) | Remove generic diagnostic | Process-termination path; verifying its exit requires a subprocess, which does not supply parent-JVM PIT coverage. |
+| `Main.initializeContextWithFile` | Remove XML initialization | Legacy `-f` initialization, unchanged by terminal presentation. |
+| `Main.main` | Remove `handleQueryException` | Outer process-termination path; interactive recovery is independently covered in process, but a CLI error exits PIT's baseline JVM. |
 
 These are coverage limitations, not equivalent mutants or assertion kills. The
 mutation check remains non-green on that historical report. Its later coverage

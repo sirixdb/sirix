@@ -6,8 +6,8 @@ Code baseline: sirix `321a718f63929166e8bcb9ccd3ddfabc20635e83`, brackit
 [Conventions](CONV-conventions.md) define requirement status, evidence and conformance. Every
 requirement below remains `proposed`, except QRY-701 and QRY-702, which are `partial` since
 descendant-count step 2, QRY-801, which is `partial` since the implicit-revision resolver,
-QRY-802, which is `partial` since the failed-query release, and QRY-803 and QRY-804, which are
-`partial` since the reader-ownership fix.
+QRY-802, which is `partial` since the failed-query release, QRY-803 and QRY-804, which are
+`partial` since the reader-ownership fix, and QRY-910, which is `partial` on the exact scan.
 The named sirix tests now have sources in
 [the scan test package](../bundles/sirix-query/src/test/java/io/sirix/query/scan) and, for QRY-501
 and QRY-502, [the budget test package](../bundles/sirix-query/src/test/java/io/sirix/query/budget).
@@ -42,8 +42,9 @@ The chapter also covers the two query-side readers of stored descendant counts: 
 maintenance belong to FMT-501, CONF-110 and TXN-901 to TXN-908.
 
 It also covers how every read path resolves a revision that a query does not name (QRY-801), the
-engine side of the REST snapshot (REST-403), and what the diff functions promise: the update script of
-`xn:diff` and the session both diff functions borrow (QRY-901, QRY-902).
+engine side of the REST snapshot (REST-403), what the diff functions promise: the update script of
+`xn:diff` and the session both diff functions borrow (QRY-901, QRY-902), and the temporal functions of
+XML resources (QRY-910), whose records and paths belong to VER-402, VER-403 and CONF-112.
 
 Last, it covers what a failed query releases in a session that outlives it, and what survives the
 failure for the next query (QRY-802), and who owns every reader a query opens: `jn:diff`
@@ -588,8 +589,8 @@ selection at an explicit revision, a writer, and a borrower that holds the sessi
 its transaction all share that one object, and a lookup that reads nothing through it releases
 nothing - it stays cached and usable until the database closes, whatever the session's active
 transaction count. A lookup that resolves the revision before it reads MUST reach that answer
-without opening a reader for revision 0; a point-in-time lookup, which learns the floor revision
-from the reader it opens, MUST close that reader instead. A resolver that refuses, raising instead
+without opening a reader for revision 0; a point-in-time lookup that learns the floor revision
+from the reader it opens MUST close that reader instead. A resolver that refuses, raising instead
 of answering, MUST reach the caller unchanged and MUST leave that session alone by the same rule;
 this holds for the JSON and the XML collection alike, and for the vectorized pipeline, on every
 route that resolves a revision the selection does not name. A lookup that fails to open its reader
@@ -789,6 +790,63 @@ before the call, from the collection's cache as well, MUST stay readable after i
 MUST answer the same, and a writer that was open during the call MUST be able to commit. `xn:diff`
 MUST close every transaction it opened before it returns or fails, and MUST NOT close another one.
 
+## Requirements — XML valid time
+
+### QRY-910 — XML temporal functions
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [XMLFun.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/XMLFun.java); [ValidAt.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/temporal/ValidAt.java); [OpenBitemporal.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/temporal/OpenBitemporal.java); [XmlTemporalSource.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/temporal/XmlTemporalSource.java); [XmlValidTimeScan.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/temporal/XmlValidTimeScan.java); [GetValidFrom.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/sdb/trx/GetValidFrom.java); [GetValidTo.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/sdb/trx/GetValidTo.java); [ReadOnlyQuery.java](../bundles/sirix-mcp/src/main/java/io/sirix/mcp/ReadOnlyQuery.java)
+- **Verified by:** [XmlTemporalFunctionsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/temporal/XmlTemporalFunctionsTest.java); [XmlTemporalReadOnlyQueryTest.java](../bundles/sirix-mcp/src/test/java/io/sirix/mcp/XmlTemporalReadOnlyQueryTest.java); [ReaderOwnershipTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ReaderOwnershipTest.java); [XmlValidTimeBoundReaderAllocationBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/XmlValidTimeBoundReaderAllocationBudgetTest.java); [XmlAbsentValidTimeBoundAllocationBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/XmlAbsentValidTimeBoundAllocationBudgetTest.java); [XmlCollectionQueryRegressionTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/XmlCollectionQueryRegressionTest.java); **Planned:** XmlValidTimeIndexDifferentialProperty; XmlValidTimeWorkBudgetTest
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Implemented: `xn:valid-at`, `xn:open-bitemporal`, `sdb:valid-from` and `sdb:valid-to`, on the exact scan. Not implemented, and not registered: `xn:create-valid-time-index`, `xn:drop-valid-time-index`, `xn:scan-valid-time-index` and the index route (VER-403). No optimizer rewrite is specified for XML: a FLWOR that compares the bounds itself is evaluated as written. Covers NATIVE-204 for XML once the native library calls the same code. The wording `Resource not found` is misleading for a resource that exists but held no document at the requested transaction time; both models say it and it is not changed here.
+
+These functions MUST exist and mean for XML records what the `jn:` function of the same name means
+for JSON records:
+
+| Function | Result |
+|---|---|
+| `xn:valid-at($coll, $res, $validTime)` | records of the latest revision with start <= t <= end |
+| `xn:open-bitemporal($coll, $res, $transactionTime, $validTime)` | records of the revision current at the transaction time with start <= t < end |
+| `xn:create-valid-time-index($doc)` | creates the index if none exists; returns its definition |
+| `xn:drop-valid-time-index($doc)`, `($doc, $id)` | drops the index; older revisions keep it |
+| `xn:scan-valid-time-index($doc, $validTime)` | as `xn:valid-at`, on the revision of `$doc` |
+
+They MUST return element nodes bound to the selected revision, use the index when one exists and the
+view is not that of a writer, and use the exact scan otherwise. Both routes MUST return the same
+records. The index route returns them by ascending node key and the scan in document order; the two
+orders can differ once a record was inserted before an older one, so a caller that needs an order
+asks for it. A resource without valid-time paths MUST raise the error that JSON raises. A refused call
+MUST open no reader (QRY-804).
+
+Where a call finds no document it MUST raise what the `jn:` function of the same name raises. Three
+cases reach that: a transaction time before the resource's first commit, a resource whose only
+revision is the internal empty one, and a resource that does not exist. The first two MUST be the
+query error `Resource not found: <res>`, the third the engine's refusal to open the resource, naming
+its path.
+
+`sdb:valid-from` and `sdb:valid-to` MUST return the parsed bound of an XML element, by the same
+configured path, and the empty sequence where the JSON form does. They run once per row, so the
+configured paths MUST be parsed with the resource's configuration and MUST NOT be parsed, or raise,
+per row.
+
+A bound a record does not carry is the open-ended record of VER-402, not an error: the configured
+attribute or child element is absent, or it is there and holds no text. Answering such a bound MUST
+NOT raise, and MUST NOT cost more per row than reading, parsing and answering a bound that is there -
+neither in the scan nor in the two bound readers.
+
+A point in time names a revision and nothing else (VER-202). A lookup by a point MUST therefore read
+through the document the same revision number reads through, and MUST NOT retain a reader of its own:
+after the same commits, lookups by a point MUST leave the open readers that lookups by the revision
+number leave.
+
+Creating and dropping an index are writes: they MUST pass the mutation authorization, be refused in a
+result window (REST-219), and be refused by the read-only MCP tool, whose list already names both.
+
+A query answered by the index MUST NOT read a record that its postings exclude, and MUST NOT read the
+bounds of a record whose interval the index holds exactly.
+
 ## Decisions (maintainer, 2026-11-28)
 
 | # | Question | Decided | Why |
@@ -840,6 +898,7 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-804 | `ReaderOwnershipTest`; `RoutedReaderOwnershipTest`; `ReaderOwnershipFailureTest`; jqwik `ReaderOwnershipPropertyTest`; `TemporalAxisReaderOwnershipTest` | partial |
 | QRY-901 | `XmlDiffScriptPropertyTest`; `XmlDiffScriptTest`; `DiffNamespaceReplayTest`; `XmlProcessingInstructionDiffTest` | partial |
 | QRY-902 | `XmlDiffSessionTest`; `XmlDiffScriptPropertyTest` | partial |
+| QRY-910 | See [QRY-910 verification](#qry-910--xml-temporal-functions). | partial |
 
 [VectorizedGroupByDetection.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/walker/topdown/VectorizedGroupByDetection.java
 [PredicateNode.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/PredicateNode.java

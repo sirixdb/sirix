@@ -44,7 +44,7 @@ written down and what this change does about it.
 |---|---|---|---|
 | R1 | Compact reference block | [FMT-228](../spec/FMT-disk-format.md#fmt-228--compact-reference-block) | implemented in [`ReferenceBlock`](../bundles/sirix-core/src/main/java/io/sirix/page/ReferenceBlock.java); [CompactReferenceBlockTest](../bundles/sirix-core/src/test/java/io/sirix/page/CompactReferenceBlockTest.java), [ReferenceBlockWriteAllocationBudgetTest](../bundles/sirix-core/src/test/java/io/sirix/budget/ReferenceBlockWriteAllocationBudgetTest.java) |
 | R2 | Strict decoding of the block | [FMT-229](../spec/FMT-disk-format.md#fmt-229--strict-decoding-of-the-reference-block) | implemented; [CompactReferenceBlockStrictTest](../bundles/sirix-core/src/test/java/io/sirix/page/CompactReferenceBlockStrictTest.java). The refusal of a key at or above the page's own offset is not part of it, see [open choices](#open-choices) |
-| R3 | Fragment chain rules | [VER-305](../spec/VER-versioning-bitemporal.md#ver-305--fragment-chain-rules) | states existing behaviour; [FragmentChainRulesTest](../bundles/sirix-core/src/test/java/io/sirix/settings/FragmentChainRulesTest.java). Restore window 1 fails for two versioning types, see [open choices](#open-choices) |
+| R3 | Fragment chain rules | [VER-305](../spec/VER-versioning-bitemporal.md#ver-305--fragment-chain-rules) | states existing behaviour; [FragmentChainRulesTest](../bundles/sirix-core/src/test/java/io/sirix/settings/FragmentChainRulesTest.java). Restore windows of one are [VER-307](../spec/VER-versioning-bitemporal.md#ver-307--what-a-restore-window-promises) |
 | R4 | Backward references | [TXN-617](../spec/TXN-transactions-durability.md#txn-617--stored-references-point-backward) | states existing behaviour; [BackwardReferenceFileWalkTest](../bundles/sirix-core/src/test/java/io/sirix/format/BackwardReferenceFileWalkTest.java) |
 | R5 | Counted bytes of parent pages | [FMT-230](../spec/FMT-disk-format.md#fmt-230--size-of-a-stored-reference-block) | implemented; [ParentPageBytesBudgetTest](../bundles/sirix-core/src/test/java/io/sirix/budget/ParentPageBytesBudgetTest.java), figures [below](#counted-bytes) |
 | R6 | A commit writes no unchanged container page | a transaction requirement of pull request 1672 | not part of this change |
@@ -226,7 +226,7 @@ benchmarks.
 Each with a recommendation. None is decided.
 
 1. **Freeze the compact block or the fixed-width form.** This reopens the decision recorded under
-   [FMT-221](../spec/FMT-disk-format.md#fmt-221--reserved-reference-form-flag) to keep the
+   [FMT-221](../spec/FMT-disk-format.md#fmt-221--reserved-indirect-page-reference-form-flag) to keep the
    fixed-width form for 1.0. *Recommendation:* decide by the [timing plan](#timing-plan) and its
    rule; confirm the rule before the run.
 2. **A reader check that a stored key lies below the page that stores it.** The block decoder does
@@ -263,11 +263,9 @@ Each with a recommendation. None is decided.
 
 Found while building this, not changed here, the same in both forms:
 
-- At restore window 1, INCREMENTAL and SLIDING_SNAPSHOT list one older fragment and a read trips an
-  assertion in `VersioningType.combineRecordPages`. VER-305 records it; its test leaves the two
-  combinations out. *Recommendation:* refuse window 1 for the two types at resource creation, or fix
-  the writer, as a bug with its own write-up.
+- At restore window 1, INCREMENTAL and SLIDING_SNAPSHOT listed one older fragment and a read tripped an
+  assertion in `VersioningType.combineRecordPages`. **Repaired** on main (pull request 1682) and here.
 - `SerializationType.deserializeBitSet` accepts a presence bitmap with trailing zero bytes, which no
   writer emits, and `deserializeReferencesPage4` reads its count as a signed byte, so the values 128
   to 255 read as an empty page. Both are lenient readings of bytes in front of the block.
-  *Recommendation:* make both strict under FMT-207 before the freeze.
+  **Repaired** with the join of the parts (`b481b64d1`): both are refused as damage.

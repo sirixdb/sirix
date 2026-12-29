@@ -14,6 +14,7 @@ import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -109,6 +110,46 @@ final class ReaderOwnershipTest {
         }
         // The document, and the node in each of its two revisions.
         readers.assertOnlyHandedOut(3 * CALLS, history);
+      }
+    }
+  }
+
+  /**
+   * QRY-910 names one reader for each answer of {@code xn:valid-at}. The collection keeps the
+   * document of a transaction time, so {@code xn:open-bitemporal} opens one for the first call only.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|',
+      value = {"xn:valid-at('x','%s',VALID) | 3",
+          "xn:open-bitemporal('x','%s',xs:dateTime('2100-01-01T00:00:00Z'),VALID) | 1"})
+  @Verifies("QRY-804")
+  @Verifies("QRY-910")
+  void anXmlOpenerHandsOutItsReaderOrOpensNone(final String call, final int handedOut) throws Exception {
+    try (final var store = BasicXmlDBStore.newBuilder().location(directory).build();
+        final var context = SirixQueryContext.createWithNodeStore(store);
+        final var chain = SirixCompileChain.createWithNodeStore(store)) {
+      final String document = ",<a><b validFrom=\"0001-01-01T00:00:00Z\"/></a>";
+      TemporalReaderFixture.run(chain, context, "xn:store('x','plain'" + document + ")");
+      TemporalReaderFixture.run(chain, context,
+          "xn:store('x','rows'" + document + ",{'validFromPath':'@validFrom','validToPath':'@validTo'})");
+      final var database = store.lookup("x").getDatabase();
+
+      final String refused = query(call.formatted("plain"));
+      try (final var readers = new OpenReaders(database.beginResourceSession("plain"), 1)) {
+        for (int i = 0; i < CALLS; i++) {
+          final RuntimeException refusal =
+              assertThrows(RuntimeException.class, () -> TemporalReaderFixture.run(chain, context, refused));
+          assertTrue(refusal.toString().contains("valid time configuration"), refusal::toString);
+        }
+        readers.assertUnchanged(refused);
+      }
+
+      final String answered = "for $r in " + query(call.formatted("rows")) + " return local-name($r)";
+      try (final var readers = new OpenReaders(database.beginResourceSession("rows"), 1)) {
+        for (int i = 0; i < CALLS; i++) {
+          assertEquals("b", TemporalReaderFixture.run(chain, context, answered));
+        }
+        readers.assertOnlyHandedOut(handedOut, answered);
       }
     }
   }

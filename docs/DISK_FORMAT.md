@@ -369,6 +369,13 @@ unassigned, and the engine fails at start-up if a page kind, record kind or inde
 a retired or reserved id.
 `GoldenFormatTest.noAssignedIdentifierUsesARetiredOrReservedValue` fails when one is reused.
 
+**Where a later release puts a new structure**
+([FMT-227](../spec/FMT-disk-format.md#fmt-227--where-a-later-release-puts-a-new-structure)). The dictionaries
+of the name page are closed: 0 to 2 for JSON, 0 to 5 for XML, and every number behind them belongs to a
+NAME index of a user. A new structure of the engine gets a reference slot of its own in the revision root
+page (15 or higher), an index type or page kind of its own and an `incompat` bit. A 1.0 reader, writer,
+recovery or page tool refuses a slot that it does not know and changes no byte.
+
 **Reserved header fields**
 ([FMT-226](../spec/FMT-disk-format.md#fmt-226--reserved-header-fields)). They hold zero and are
 not extension points: the three superblock spare bytes at offsets 13 to 15
@@ -935,6 +942,11 @@ unchanged; the store with beacons that carry an unknown optional entry and setti
 are written by hand from the layouts in §1 and under
 [UberPage store feature words](#uberpage-store-feature-words).
 
+**The frozen corpus.** What a later release has to be able to read is recorded as stores, not only as
+rules: the [inventory](../spec/FMT-corpus-inventory.md) names a store for every form of the 1.0
+format, and [Frozen format corpus](VERIFICATION.md#frozen-format-corpus) says how they are written,
+checked and frozen.
+
 
 ## JSON revision-diff sidecars
 
@@ -974,6 +986,12 @@ resource copy uses the separate identity protocol described below. Public
 `BasicJsonDiff.generateDiff` keeps hash-based equal-subtree skips and compact
 inserted-subtree traversal. Files without these version-1 integrity fields are not accepted by
 this build.
+
+A sidecar is a log of what the commit did, not the difference of its two revisions: it may name a
+node inside another inserted or deleted node, a move that was undone or a value that was set back.
+`getUpdateOperations()` answers the log. The flat diffs serve its net effect, which they derive from
+the two revisions when they read the file
+([JAPI-306](../spec/JAPI-java-api.md#japi-306--a-flat-json-diff-applied-to-the-first-revision-yields-the-second)).
 
 `jn:diff` uses a sidecar only for adjacent revisions with stored Dewey IDs. The REST `/diff`
 endpoint can use an adjacent-revision sidecar without Dewey IDs for an unfiltered request;

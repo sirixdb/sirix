@@ -243,65 +243,6 @@ class HOTUnitCoverageTest {
   }
 
   @Nested
-  @DisplayName("PartialKeyMapping Unit Tests")
-  class PartialKeyMappingUnitTests {
-
-    @Test
-    @DisplayName("Single bit mapping")
-    void testSingleBitMapping() {
-      PartialKeyMapping mapping = PartialKeyMapping.forSingleBit(7);
-
-      byte[] key1 = new byte[] {(byte) 0x01}; // Bit 7 = 1
-      byte[] key2 = new byte[] {(byte) 0x00}; // Bit 7 = 0
-
-      int mask1 = mapping.extractMask(key1);
-      int mask2 = mapping.extractMask(key2);
-
-      assertTrue(mask1 != mask2, "Different keys should give different masks");
-    }
-
-    @Test
-    @DisplayName("Multi-bit mapping")
-    void testMultiBitMapping() {
-      PartialKeyMapping mapping = PartialKeyMapping.forSingleBit(0);
-      mapping = PartialKeyMapping.withAdditionalBit(mapping, 8);
-      mapping = PartialKeyMapping.withAdditionalBit(mapping, 16);
-
-      byte[] key = new byte[] {(byte) 0x80, (byte) 0x80, (byte) 0x80};
-      int mask = mapping.extractMask(key);
-
-      assertTrue(mask >= 0);
-    }
-
-    @Test
-    @DisplayName("Get prefix bits mask")
-    void testPrefixBitsMask() {
-      PartialKeyMapping mapping = PartialKeyMapping.forSingleBit(15);
-
-      int prefix0 = mapping.getPrefixBitsMask(0);
-      int prefix8 = mapping.getPrefixBitsMask(8);
-      int prefix16 = mapping.getPrefixBitsMask(16);
-
-      assertTrue(prefix0 >= 0);
-      assertTrue(prefix8 >= 0);
-      assertTrue(prefix16 >= 0);
-    }
-
-    @Test
-    @DisplayName("Get most/least significant bit")
-    void testGetSignificantBits() {
-      PartialKeyMapping mapping = PartialKeyMapping.forSingleBit(31);
-
-      int msb = mapping.getMostSignificantBitIndex();
-      int lsb = mapping.getLeastSignificantBitIndex();
-
-      assertTrue(msb >= 0);
-      assertTrue(lsb >= 0);
-      assertTrue(msb >= lsb);
-    }
-  }
-
-  @Nested
   @DisplayName("DiscriminativeBitComputer Unit Tests")
   class DiscriminativeBitComputerUnitTests {
 

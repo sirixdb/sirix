@@ -2274,7 +2274,7 @@ route=group-aggregate 1.94 s (was NONE 9.8 s). `CompositeStringIdentityDeclineTe
   B5-d (8): the +36 MB completeness cost = (i) the string region compresses worse than the heap it replaced (LZ77
   0.87 vs 0.34–0.76: at ~9.7 rows/page every URL/Title/Referer value is distinct, so the per-leaf dictionary's
   16 B/tag + 4 B/entry framing buys nothing), (ii) a genuine DOUBLE COPY whenever value-elision activation refuses
-  (`PageKind:2447`: region written AND values inline; 54 pages at 1M), (iii) the activation heuristic compares RAW
+  (`PageKind.java#writeEncodedBody`: region written AND values inline; 54 pages at 1M), (iii) the activation heuristic compares RAW
   bytes on both sides of the codec. All pre-existing; per-tag completeness widened the population 88 → 100 %.
   Consequences: B3-a removes the tuples (deliverable 1); B5-c gets "region framing: varint lengths, per-tag
   plain-concatenation lane for all-distinct tags, activation gates compared post-codec"; the value-elision refusal
@@ -2559,7 +2559,7 @@ route=group-aggregate 1.94 s (was NONE 9.8 s). `CompositeStringIdentityDeclineTe
   dictionary blocks became mandatory in segment 1. **Headline: the projection half alone takes 69.63 → 62.2 GB —
   M1 MISSED; M1 needs the TRIE's string region to name the same ids (69.63 − 7.4 − 16.7 = 45.5 GB).** The trie's
   string region is 19.31 GB written = 193.1 B/row = 27.7 % of the whole file, 87.3 % of it the four fat columns.
-  Promotion's decline explained exactly: `ProjectionIndexBuilder:356-364` bounds distinct by ROWS and `:515-524`
+  Promotion's decline explained exactly: `ProjectionIndexBuilder.java#projectedGlobalDictionaryBytes` bounds distinct by ROWS and `#conservativeAutoDictionaryBudget`
   multiplies by 4 → 57 GB reserved for URL alone vs the ≤ 2 GiB budget; the genuinely resident probe front is
   5.86 GB. Design shape: post-pass (rank order is global) S1 extract → S2 k-way UTF-16 merge (provably plain byte
   order after 0xEE→0xFE, 0xEF→0xFF substitution) → S3 sort triples → S4 remap, peak heap ≈ 1.0 GB independent of D;

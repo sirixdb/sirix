@@ -70,8 +70,8 @@ Scalar misses in one fragment-chain walk share one freshly captured committed fi
 straight into its private result. Compact images are immutable; writable copies restore full
 writable capacity.
 A decoder-only image is never published as a canonical complete leaf: the complete-leaf cache only
-ever receives a fully built leaf, with its routing index, its off-heap frame accounting and its
-ordinary stamp binding. The compact reader handles the persisted
+ever receives a fully built leaf with off-heap frame accounting and its ordinary stamp binding.
+The compact reader handles the persisted
 [leaf body modes](DISK_FORMAT.md#hot-leaves-kind-12-v0)
 under all four versioning policies.
 
