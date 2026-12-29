@@ -838,8 +838,8 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   private static final int RECORD_ABSENT = 1;
 
   /**
-   * {@link #bindRecord}: the record is not complete on its page, or no singleton can hold it, and has
-   * to be read as an object; the cursor is where it was.
+   * {@link #bindRecord}: the record is not complete on its page and has to be read as an object; the
+   * cursor is where it was.
    */
   private static final int RECORD_NOT_INLINE = 2;
 
@@ -913,7 +913,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
 
     final ImmutableNode singleton = getSingletonForKind(kind);
     if (singleton == null) {
-      return RECORD_NOT_INLINE;
+      throw new IllegalStateException("Record " + nodeKey + " has the kind " + kind + ", which no document node has");
     }
 
     // MUST always be set on the singleton (even null) to clear what its previous record left.

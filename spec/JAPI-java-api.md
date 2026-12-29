@@ -288,8 +288,9 @@ read the page, and MUST NOT release a guard that it did not take.
 
 A move that returns false or throws MUST leave the cursor on its previous record, with every value of
 that record readable, and MUST leave the cursor holding what it held before and nothing else. This
-includes a move that meets damaged bytes: a kind that does not exist, a record that ends early, a
-chunk that cannot be expanded, a symbol table that is missing.
+includes a move that meets damaged bytes: a kind that does not exist or that no document node has, a
+record that ends early, a chunk that cannot be expanded, a symbol table that is missing. Such a move
+MUST throw.
 
 A move of a read-only cursor to a record that lies complete in a page in memory MUST NOT allocate,
 whether the code is interpreted or compiled. The same holds for reading the structural keys and the

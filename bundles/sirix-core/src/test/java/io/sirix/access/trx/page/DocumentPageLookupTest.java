@@ -1,13 +1,17 @@
 package io.sirix.access.trx.page;
 
+import io.sirix.access.DatabaseType;
 import io.sirix.access.trx.node.CursorStore;
 import io.sirix.access.trx.node.CursorStore.Format;
 import io.sirix.api.NodeCursor;
+import io.sirix.api.NodeTrx;
+import io.sirix.api.StorageEngineWriter;
 import io.sirix.cache.IndexLogKey;
 import io.sirix.cache.PageGuard;
 import io.sirix.index.IndexType;
-import io.sirix.page.KeyValueLeafPage;
 import io.sirix.node.json.StringNode;
+import io.sirix.page.KeyValueLeafPage;
+import io.sirix.page.NamePage;
 import io.sirix.settings.StringCompressionType;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
@@ -121,6 +125,57 @@ final class DocumentPageLookupTest {
       assertEquals(1, b.getGuardCount());
       recordPage(reader, ON_A);
       assertTrue(b.isClosed(), "the reader held it last");
+    }
+  }
+
+  /**
+   * What the reader read last from an index is found again while it is alive, whichever index it is;
+   * a transaction that has replaced such a page says so, and then the page is looked up anew.
+   */
+  @Verifies("JAPI-114")
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void eachIndexRemembersThePageItWasReadFromLast(final VersioningType versioning) throws Exception {
+    final StringBuilder document = new StringBuilder("<r>");
+    for (int i = 0; i < 2 * CursorStore.PAGE_SPAN; i++) {
+      document.append("<e").append(i % 7).append(" a='").append(i).append("'/>");
+    }
+    try (CursorStore store = CursorStore.createXml(directory, versioning, StringCompressionType.NONE,
+        document.append("</r>").toString())) {
+      try (NodeCursor writer = store.writer()) {
+        final StorageEngineWriter engine = ((NodeTrx) writer).getStorageEngineWriter();
+        engine.getNamePage(engine.getActualRevisionRootPage())
+              .setFsstSymbolTable(new byte[] {1, 2, 3}, DatabaseType.XML, engine, engine.getLog());
+        CursorStore.commit(writer);
+      }
+      eachIndexRemembersItsPage(store);
+    }
+  }
+
+  private static void eachIndexRemembersItsPage(final CursorStore store) throws Exception {
+    try (NodeCursor transaction = store.reader()) {
+      final NodeStorageEngineReader reader =
+          (NodeStorageEngineReader) CursorStore.transaction(transaction).getStorageEngineReader();
+      for (final IndexLogKey key : new IndexLogKey[] {
+          new IndexLogKey(IndexType.DOCUMENT, 1, -1, reader.getRevisionNumber()),
+          new IndexLogKey(IndexType.NAME, 0, NamePage.ATTRIBUTES_REFERENCE_OFFSET, reader.getRevisionNumber()),
+          new IndexLogKey(IndexType.NAME, 0, NamePage.ELEMENTS_REFERENCE_OFFSET, reader.getRevisionNumber())}) {
+        final KeyValueLeafPage page = (KeyValueLeafPage) reader.getRecordPage(key).page();
+        store.evictEverything();
+        assertSame(page, reader.getRecordPage(key).page(), "the reader holds the page and finds it again: " + key);
+
+        reader.invalidateMostRecentlyReadRecordPage(key.getIndexType(), key.getIndexNumber());
+        final KeyValueLeafPage anew = (KeyValueLeafPage) reader.getRecordPage(key).page();
+        assertNotSame(page, anew, "a page that was replaced is not served again: " + key);
+        assertTrue(page.isClosed(), "nobody holds the replaced page: " + key);
+      }
+
+      // The fifth dictionary of an XML resource holds its symbol tables.
+      final KeyValueLeafPage tables = (KeyValueLeafPage) reader.getRecordPage(
+          new IndexLogKey(IndexType.NAME, 0, NamePage.XML_FSST_SYMBOL_TABLE_REFERENCE_OFFSET,
+              reader.getRevisionNumber())).page();
+      assertEquals(IndexType.NAME, tables.getIndexType());
+      assertEquals(1, tables.getGuardCount());
     }
   }
 

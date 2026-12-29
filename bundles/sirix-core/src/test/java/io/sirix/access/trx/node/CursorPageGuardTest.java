@@ -6,6 +6,7 @@ import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.cache.PageGuard;
 import io.sirix.index.IndexType;
+import io.sirix.node.NodeKind;
 import io.sirix.node.SirixDeweyID;
 import io.sirix.page.ChunkedBodyConfig;
 import io.sirix.page.KeyValueLeafPage;
@@ -263,7 +264,11 @@ final class CursorPageGuardTest {
         page.retire();
         assertFalse(page.isClosed(), "the cursor holds the page");
         assertEquals(onA, store.recordAt(cursor));
+        final KeyValueLeafPage read = store.pageOf(cursor, ON_B);
+        assertNotNull(CursorStore.transaction(cursor).getStorageEngineReader().getRecord(ON_B, IndexType.DOCUMENT, -1));
+        assertEquals(1, read.getGuardCount(), "the reader holds the page of the record it handed out");
         assertTrue(cursor.moveTo(ON_A + 1), "the page is still the page of its neighbours");
+        assertEquals(1, read.getGuardCount(), "a move within the page asks the reader for nothing");
         assertEquals(nextOnA, store.recordAt(cursor));
         assertFalse(page.isClosed(), "a move within the page does not leave it");
         assertEquals(1, page.getGuardCount());
@@ -323,7 +328,7 @@ final class CursorPageGuardTest {
   @EnumSource(VersioningType.class)
   void aMemberWithItsValueOnOtherPagesIsReadAsACopy(final VersioningType versioning) throws Exception {
     final String text = "long ".repeat(4_000);
-    final String digits = "7".repeat(3_000);
+    final String digits = "7".repeat(9_000);
     final String object =
         "{\"short\":\"abc\",\"text\":\"" + text + "\",\"one\":1,\"number\":" + digits + ",\"last\":\"xyz\"}";
     // The same object on the first record page and on a later one.
@@ -477,6 +482,28 @@ final class CursorPageGuardTest {
     }
   }
 
+  /** Whatever form the new record has in its page, the writer stands on it after the insertion. */
+  @Verifies("JAPI-105")
+  @ParameterizedTest
+  @MethodSource("stores")
+  void aWriterStandsOnTheTextItInserted(final Format format, final VersioningType versioning) throws Exception {
+    try (CursorStore store = store(format, versioning); NodeCursor writer = store.writer()) {
+      long last = CursorStore.transaction(writer).getMaxNodeKey();
+      for (int words = 0; words < 400; words += 25) {
+        assertTrue(writer.moveTo(ON_B));
+        while (writer.getParentKey() != 1) {
+          assertTrue(writer.moveToParent());
+        }
+        final String text = words + " long".repeat(words);
+        store.insertTextAfter(writer, writer.getNodeKey(), text);
+        assertTrue(writer.getNodeKey() > last, "the cursor stands on the new record");
+        last = writer.getNodeKey();
+        assertEquals(text, store.recordAt(writer).getLast());
+      }
+      CursorStore.commit(writer);
+    }
+  }
+
   /** A record its writer has removed is gone for the writer at once, before and after a flush. */
   @Verifies("JAPI-105")
   @ParameterizedTest
@@ -509,7 +536,8 @@ final class CursorPageGuardTest {
   void aKeyThatDiffersFromANodesInAHighBitHasNoNode(final Format format, final VersioningType versioning)
       throws Exception {
     try (CursorStore store = store(format, versioning); NodeCursor cursor = store.reader()) {
-      for (final long key : new long[] {0, 1, 2, ON_A, ON_B}) {
+      // Each from another page than the one before it.
+      for (final long key : new long[] {ON_B, 1, ON_A, 2, ON_B, 0}) {
         assertTrue(cursor.moveTo(key));
         final List<Object> record = store.recordAt(cursor);
         for (int bit = 14; bit < Long.SIZE - 1; bit++) {
@@ -567,7 +595,9 @@ final class CursorPageGuardTest {
     /** A record in its generic form that ends after its first byte but one. */
     RECORD_ENDS_EARLY,
     /** An entry of length zero. */
-    NO_BYTES
+    NO_BYTES,
+    /** A kind that records of another index have. */
+    KIND_OF_ANOTHER_INDEX
   }
 
   @Verifies("JAPI-105")
@@ -578,7 +608,8 @@ final class CursorPageGuardTest {
       throws Exception {
     try (CursorStore store = store(format, versioning)) {
       try (NodeCursor cursor = store.reader()) {
-        for (final Damage damage : new Damage[] {Damage.UNKNOWN_KIND, Damage.RECORD_ENDS_EARLY}) {
+        for (final Damage damage : new Damage[] {Damage.UNKNOWN_KIND, Damage.RECORD_ENDS_EARLY,
+            Damage.KIND_OF_ANOTHER_INDEX}) {
           // Every target has the kind of the record the cursor stands on, so both use one view.
           final long from = sameKindAs(cursor, ON_B, ON_A);
           for (final long target : new long[] {ON_B, sameKindAs(cursor, from, from + 1)}) {
@@ -743,6 +774,8 @@ final class CursorPageGuardTest {
       case UNKNOWN_KIND ->
         PageLayout.setDirEntry(slottedPage, slot, heapOffset, PageLayout.dirEntryDataLength(entry), 0xFE);
       case RECORD_ENDS_EARLY -> PageLayout.setDirEntry(slottedPage, slot, heapOffset, 2, 0);
+      case KIND_OF_ANOTHER_INDEX -> PageLayout.setDirEntry(slottedPage, slot, heapOffset,
+          PageLayout.dirEntryDataLength(entry), NodeKind.PATH.getId());
       case NO_BYTES -> PageLayout.setDirEntry(slottedPage, slot, heapOffset, 0, 0);
     }
     return entry;

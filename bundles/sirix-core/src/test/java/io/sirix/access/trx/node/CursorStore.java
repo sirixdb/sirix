@@ -1,5 +1,6 @@
 package io.sirix.access.trx.node;
 
+import io.brackit.query.atomic.QNm;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
@@ -93,15 +94,33 @@ public final class CursorStore implements AutoCloseable {
     for (int i = 0; i < children; i++) {
       document.append("<e>").append(textOf(i)).append("</e>");
     }
-    document.append("</r>");
+    return ofXml(file, config, document.append("</r>").toString());
+  }
+
+  /** A store with an XML document of the caller's, with strings compressed in their pages or not. */
+  public static CursorStore createXml(final Path directory, final VersioningType versioning,
+      final StringCompressionType strings, final String document) {
+    return ofXml(directory.resolve("document"), documentConfig(versioning, strings), document);
+  }
+
+  private static ResourceConfiguration documentConfig(final VersioningType versioning,
+      final StringCompressionType strings) {
+    return ResourceConfiguration.newBuilder(RESOURCE)
+                                .versioningApproach(versioning)
+                                .maxNumberOfRevisionsToRestore(3)
+                                .stringCompressionType(strings)
+                                .build();
+  }
+
+  private static CursorStore ofXml(final Path file, final ResourceConfiguration config, final String document) {
     Databases.createXmlDatabase(new DatabaseConfiguration(file));
     final Database<XmlResourceSession> database = Databases.openXmlDatabase(file);
     database.createResource(config);
     final XmlResourceSession session = database.beginResourceSession(RESOURCE);
     try (XmlNodeTrx writer = session.beginNodeTrx()) {
-      writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader(document.toString()));
+      writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader(document));
     }
-    return new CursorStore(format, database, session);
+    return new CursorStore(Format.XML, database, session);
   }
 
   /** A store with a JSON document of the caller's. */
@@ -112,13 +131,7 @@ public final class CursorStore implements AutoCloseable {
   /** As above, with strings compressed in their pages or not. */
   public static CursorStore createJson(final Path directory, final VersioningType versioning,
       final StringCompressionType strings, final String document) {
-    return ofJson(directory.resolve("document"),
-        ResourceConfiguration.newBuilder(RESOURCE)
-                             .versioningApproach(versioning)
-                             .maxNumberOfRevisionsToRestore(3)
-                             .stringCompressionType(strings)
-                             .build(),
-        document);
+    return ofJson(directory.resolve("document"), documentConfig(versioning, strings), document);
   }
 
   private static CursorStore ofJson(final Path file, final ResourceConfiguration config, final String document) {
@@ -230,6 +243,21 @@ public final class CursorStore implements AutoCloseable {
       ((JsonNodeTrx) writer).setStringValue(text);
     } else {
       ((XmlNodeTrx) writer).setValue(text);
+    }
+  }
+
+  /**
+   * Insert a child with a text behind another child of the container. The cursor stands on the leaf
+   * that holds the text afterwards.
+   */
+  public void insertTextAfter(final NodeCursor writer, final long childKey, final String text) {
+    if (!writer.moveTo(childKey)) {
+      throw new IllegalStateException("no child " + childKey);
+    }
+    if (format == Format.JSON) {
+      ((JsonNodeTrx) writer).insertStringValueAsRightSibling(text);
+    } else {
+      ((XmlNodeTrx) writer).insertElementAsRightSibling(new QNm("e")).insertTextAsFirstChild(text);
     }
   }
 

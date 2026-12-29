@@ -74,6 +74,9 @@ Where a maintainer could decide differently:
    need no guard at all until the first move. Its price is an object per opened cursor, and a cursor
    that sits on a copy while its page is in memory. The price of taking over is one more method on the
    reader that gives a guard away, which only the constructor of a cursor calls.
+8. **A record of a kind no document has makes the move throw.** It used to read as an absent node.
+   Going on with `false` would keep a cursor usable on a damaged store, at the price that damage looks
+   like missing data. A kind that does not exist already threw.
 
 ## Where this meets neighbouring work
 

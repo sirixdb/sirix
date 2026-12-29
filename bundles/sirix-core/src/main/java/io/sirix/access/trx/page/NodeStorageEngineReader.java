@@ -165,14 +165,13 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     private PageReference pageReference;
     private @Nullable KeyValueLeafPage page;
 
-    private RecordPage set(final int index, final long recordPageKey, final int revision,
+    private void set(final int index, final long recordPageKey, final int revision,
         final PageReference pageReference, final KeyValueLeafPage page) {
       this.index = index;
       this.recordPageKey = recordPageKey;
       this.revision = revision;
       this.pageReference = pageReference;
       this.page = page;
-      return this;
     }
 
     private void clear() {
@@ -2573,9 +2572,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     RecordPage entry = mostRecentEntry(indexType, index);
     if (entry == null) {
       entry = new RecordPage();
-      if (!installMostRecentEntry(indexType, index, entry)) {
-        return;
-      }
+      installMostRecentEntry(indexType, index, entry);
     }
     entry.set(index, recordPageKey, revision, pageReference, page);
 
@@ -2604,24 +2601,21 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     };
   }
 
-  /** @return whether the index keeps a most recent page at all */
-  private boolean installMostRecentEntry(final IndexType indexType, final int index, final RecordPage entry) {
+  /** Give an index its entry; an index that keeps no most recent page stays without one. */
+  private void installMostRecentEntry(final IndexType indexType, final int index, final RecordPage entry) {
     switch (indexType) {
       case DOCUMENT -> mostRecentDocumentPage = entry;
       case CHANGED_NODES -> mostRecentChangedNodesPage = entry;
       case RECORD_TO_REVISIONS -> mostRecentRecordToRevisionsPage = entry;
       case NAME -> {
-        if (index >= mostRecentNamePages.length) {
-          return false;
+        if (index < mostRecentNamePages.length) {
+          mostRecentNamePages[index] = entry;
         }
-        mostRecentNamePages[index] = entry;
       }
       case DEWEYID_TO_RECORDID -> mostRecentDeweyIdPage = entry;
       default -> {
-        return false;
       }
     }
-    return true;
   }
 
   /**
@@ -2750,8 +2744,10 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         }
       }
 
-      pathSummaryRecordPage = new RecordPage().set(indexLogKey.getIndexNumber(), indexLogKey.getRecordPageKey(),
-          indexLogKey.getRevisionNumber(), pageReference, recordPage);
+      final RecordPage entry = new RecordPage();
+      entry.set(indexLogKey.getIndexNumber(), indexLogKey.getRecordPageKey(), indexLogKey.getRevisionNumber(),
+          pageReference, recordPage);
+      pathSummaryRecordPage = entry;
     } else {
       setMostRecentPage(indexLogKey.getIndexType(), indexLogKey.getIndexNumber(), indexLogKey.getRecordPageKey(),
           indexLogKey.getRevisionNumber(), pageReference, recordPage);

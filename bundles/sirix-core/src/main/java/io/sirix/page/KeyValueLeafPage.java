@@ -3062,7 +3062,8 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    *
    * @param slotNumber the slot
    * @param recordBase absolute offset of the record in the slotted page
-   * @param nodeKindId the kind the directory entry names
+   * @param nodeKindId the kind the directory entry names: a named string or a named number, the two
+   *        kinds that have such descriptors
    */
   public boolean isFusedOverflowDescriptor(final int slotNumber, final long recordBase, final int nodeKindId) {
     final MemorySegment page = slottedPage;
@@ -3073,12 +3074,11 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       fieldCount = NodeFieldLayout.OBJECT_NAMED_STRING_FIELD_COUNT;
       payloadField = NodeFieldLayout.OBJNAMEDSTR_PAYLOAD;
       overflow = ObjectNamedStringNode.PAYLOAD_FLAG_OVERFLOW;
-    } else if (nodeKindId == FUSED_OBJECT_NAMED_NUMBER_KIND_ID) {
+    } else {
+      assert nodeKindId == FUSED_OBJECT_NAMED_NUMBER_KIND_ID : "kind " + nodeKindId + " has no overflow descriptor";
       fieldCount = NodeFieldLayout.OBJECT_NAMED_NUMBER_FIELD_COUNT;
       payloadField = NodeFieldLayout.OBJNAMEDNUM_PAYLOAD;
       overflow = ObjectNamedNumberNode.PAYLOAD_TYPE_OVERFLOW;
-    } else {
-      return false;
     }
     final int fieldOffset = page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + payloadField) & 0xFF;
     if (page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + fieldCount + fieldOffset) != overflow) {
