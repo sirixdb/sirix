@@ -716,8 +716,8 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     // sibling chain (#1077). See the same warning in moveToSingletonWrite. Applying this
     // short-circuit to writers broke DiffFileCreationTest, HashTest and OverallTest exactly that
     // way. A read-only transaction has no TIL, and its guard keeps the bound page alive, so
-    // reusing the binding is sound there.
-    if (cachedWriter == null && nodeKey == currentNodeKey && currentPage != null && !currentPage.isClosed()
+    // reusing the binding is sound there and nobody has to ask whether the page is closed.
+    if (cachedWriter == null && nodeKey == currentNodeKey && currentPage != null
         && (currentSingleton != null || currentNode != null)) {
       return true;
     }
@@ -792,9 +792,11 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   private boolean moveToSingleton(final long nodeKey, final NodeStorageEngineReader reader) {
     final KeyValueLeafPage page = currentPage;
     // No page is held when the key of the held page is -1, and no node key belongs to page -1.
-    if (currentPageKey != nodeKey >> Constants.NDP_NODE_COUNT_EXPONENT || page.isClosed()) {
+    if (currentPageKey != nodeKey >> Constants.NDP_NODE_COUNT_EXPONENT) {
       return moveToOtherPage(nodeKey, reader);
     }
+    // Not asked on each move: a page that is held refuses to be closed, and only closing frees it.
+    assert !page.isClosed() : "page " + currentPageKey + " was closed under the cursor that holds it";
     // Same page: the guard this cursor holds covers the new record as well. The page is the complete
     // one of this revision, so a slot it does not have is settled without a second lookup.
     final int outcome = bindRecord(nodeKey, page);
