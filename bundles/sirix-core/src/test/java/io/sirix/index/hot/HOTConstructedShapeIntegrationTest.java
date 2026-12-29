@@ -145,21 +145,7 @@ final class HOTConstructedShapeIntegrationTest {
   void consolidationAfterValueUpdatesRearmsTheOuterSpine(final VersioningType versioning) {
     AbstractHOTIndexWriter.setConsolidationIntervalForTesting(2);
     try (final Fixture fixture = new Fixture(temporaryDirectory.resolve("consolidation-spine"), versioning)) {
-      final PageReference[] children = new PageReference[32];
-      final int[] partials = new int[32];
-      for (int slot = 0; slot < 32; slot++) {
-        partials[slot] = slot;
-        children[slot] = slot == 0
-            ? fixture.node(new int[] {42}, new int[] {0, 1}, fixture.leaf(0), fixture.leaf(1L << 21))
-            : fixture.leaf((long) slot << 22);
-      }
-      final PageReference parent = fixture.node(new int[] {37, 38, 39, 40, 41}, partials, children);
-      for (int slot = 0; slot < 32; slot++) {
-        children[slot] = slot == 0
-            ? parent
-            : fixture.leaf((long) slot << 27);
-      }
-      fixture.install(fixture.node(new int[] {32, 33, 34, 35, 36}, partials, children));
+      installThreeLevels(fixture, fixture.leaf(0));
       fixture.commitBaselineAndReopen();
       assertEquals(3, fixture.assertStoredHeights(fixture.storage.getRootReference(), fixture.engine));
 
@@ -183,6 +169,49 @@ final class HOTConstructedShapeIntegrationTest {
     } finally {
       AbstractHOTIndexWriter.setConsolidationIntervalForTesting(0);
     }
+  }
+
+  /**
+   * The commit looks for nodes to fold only below nodes that are marked, so a split marks its route.
+   */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void aLeafSplitRearmsTheOuterSpine(final VersioningType versioning) {
+    try (final Fixture fixture = new Fixture(temporaryDirectory.resolve("split-spine"), versioning)) {
+      final HOTLeafPage full = fixture.emptyLeaf();
+      for (int slot = 0; slot < HOTLeafPage.MAX_ENTRIES; slot++) {
+        fixture.add(full, slot, payload(3));
+      }
+      installThreeLevels(fixture, fixture.register(full));
+      fixture.commitBaselineAndReopen();
+      fixture.put(1L << 27, payload(2));
+      final HOTIndirectPage root =
+          assertInstanceOf(HOTIndirectPage.class, fixture.engine.loadHOTPage(fixture.storage.getRootReference()));
+      assertFalse(root.needsNormalization(), "a changed value folds nothing");
+
+      fixture.put(HOTLeafPage.MAX_ENTRIES, payload(3));
+      assertTrue(root.needsNormalization(), "the split below may leave nodes to fold");
+      fixture.commitAndVerifyHistory("leaf split below two stored nodes");
+    }
+  }
+
+  /** Two full nodes, and below them one with two leaves: a height that a commit cannot fold away. */
+  private static void installThreeLevels(final Fixture fixture, final PageReference firstLeaf) {
+    final PageReference[] children = new PageReference[32];
+    final int[] partials = new int[32];
+    for (int slot = 0; slot < 32; slot++) {
+      partials[slot] = slot;
+      children[slot] = slot == 0
+          ? fixture.node(new int[] {42}, new int[] {0, 1}, firstLeaf, fixture.leaf(1L << 21))
+          : fixture.leaf((long) slot << 22);
+    }
+    final PageReference parent = fixture.node(new int[] {37, 38, 39, 40, 41}, partials, children);
+    for (int slot = 0; slot < 32; slot++) {
+      children[slot] = slot == 0
+          ? parent
+          : fixture.leaf((long) slot << 27);
+    }
+    fixture.install(fixture.node(new int[] {32, 33, 34, 35, 36}, partials, children));
   }
 
   @ParameterizedTest
@@ -217,6 +246,35 @@ final class HOTConstructedShapeIntegrationTest {
       assertEquals(frontierBefore, AbstractHOTIndexWriter.COMPLETE_STRUCTURAL_FRONTIER_SPLICE.get());
       fixture.commitAndVerifyHistory("boundary child with byte/count capacity keeps local insertion");
     }
+  }
+
+  /**
+   * The key routes to the second leaf of the boundary child, which has room, but it sorts below a key
+   * of the first one. In the second leaf it would make the ranges of the two overlap.
+   */
+  @Test
+  void boundaryChildKeepsAKeyBehindTheLeafInFront() {
+    try (final Fixture fixture = new Fixture(temporaryDirectory.resolve("boundary-child-order"), VersioningType.FULL)) {
+      installBoundaryChildWithTwoLeavesInFront(fixture);
+      fixture.commitBaselineAndReopen();
+      installBoundaryChildWithTwoLeavesInFront(fixture);
+      final long before = AbstractHOTIndexWriter.DIRECTION_ONE_SUBINSERT.get();
+      fixture.put(0x08000000L, payload(3));
+      assertEquals(before, AbstractHOTIndexWriter.DIRECTION_ONE_SUBINSERT.get());
+      fixture.commitAndVerifyHistory("a key below the leaf in front is not put into the leaf it routes to");
+    }
+  }
+
+  private static void installBoundaryChildWithTwoLeavesInFront(final Fixture fixture) {
+    final HOTLeafPage front = fixture.emptyLeaf();
+    fixture.add(front, 0x00000000L, EMPTY);
+    fixture.add(front, 0x10000000L, EMPTY);
+    final HOTLeafPage routed = fixture.emptyLeaf();
+    fixture.add(routed, 0x68000000L, EMPTY);
+    fixture.add(routed, 0x6f000000L, EMPTY);
+    final PageReference child = fixture.node(new int[] {33, 35, 36}, new int[] {0b000, 0b001, 0b110},
+        fixture.register(front), fixture.register(routed), fixture.leaf(0x70000000L));
+    fixture.install(fixture.node(new int[] {32}, new int[] {0, 1}, child, fixture.leaf(0x80000000L)));
   }
 
   private static void installBoundaryChildSpine(final Fixture fixture) {

@@ -178,11 +178,16 @@ final class PackedColumnDamageConformanceTest {
         PackedColumnFixture.texts("0", "9223372036854774000",
             "9223372036854771000", "6000", "9000", "9223372036854768000"));
     final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
-    // Codes of 52 bits, base 0 and divisor 3000.
-    final byte[] damaged = change(PackedColumnConformanceTest.image(records, shapes), "0a34 00 b80b0000", "0a34 00 ffffff03");
-    final String message = message(() -> readAll(damaged, shapes.table(), records));
-    assertTrue(message.contains("a number is larger than a number can be"), message);
-    assertEquals(message, message(() -> RowPageCheck.check(damaged, shapes.table())));
+    // Codes of 52 bits, base 0 and divisor 3000. The products have 78 bits; what is left of them in 64 bits can have
+    // either sign, and is refused with both.
+    final byte[] image = PackedColumnConformanceTest.image(records, shapes);
+    for (int divisor = (1 << 26) - 1; divisor > 1 << 25; divisor -= 1_000_003) {
+      final byte[] damaged =
+          change(image, "0a34 00 b80b0000", "0a34 00 %08x".formatted(Integer.reverseBytes(divisor)));
+      final String message = message(() -> readAll(damaged, shapes.table(), records));
+      assertTrue(message.contains("a number is larger than a number can be"), message);
+      assertEquals(message, message(() -> RowPageCheck.check(damaged, shapes.table())));
+    }
   }
 
   /** The smallest number is 6 below the largest that there is, and the last code, 4, becomes 7. */

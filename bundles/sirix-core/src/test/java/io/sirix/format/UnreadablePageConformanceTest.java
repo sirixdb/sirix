@@ -26,6 +26,7 @@ import io.sirix.io.StorageType;
 import io.sirix.page.PageConstants;
 import io.sirix.page.PageKind;
 import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.settings.Constants;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
@@ -43,6 +44,8 @@ import java.util.Set;
 import static io.brackit.query.util.path.Path.parse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -135,6 +138,19 @@ class UnreadablePageConformanceTest {
     frames.restore();
     Databases.clearGlobalCaches();
     withReader(reader -> assertTrue(reader.moveTo(textKey)));
+  }
+
+  @Test
+  @DisplayName("a node that does not exist is absent and no error, in a page that has other nodes")
+  void anAbsentRecordIsNotAnUnreadablePage() {
+    withReader(reader -> {
+      final long behindTheLast = reader.getMaxNodeKey() + 1;
+      assertTrue((behindTheLast & Constants.NDP_NODE_COUNT - 1) != 0, "fixture: the last page has room");
+      final NodeStorageEngineReader engine = (NodeStorageEngineReader) reader.getStorageEngineReader();
+      assertNotNull(engine.getRecord(behindTheLast - 1, IndexType.DOCUMENT, -1));
+      assertNull(engine.getRecord(behindTheLast, IndexType.DOCUMENT, -1));
+      assertFalse(reader.moveTo(behindTheLast));
+    });
   }
 
   @Test

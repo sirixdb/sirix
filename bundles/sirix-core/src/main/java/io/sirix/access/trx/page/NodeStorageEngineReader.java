@@ -643,7 +643,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       return null;
     }
 
-    final var dataRecord = getSlottedValue(((KeyValueLeafPage) pageReferenceToPage.page), recordKey);
+    final var dataRecord = getSlottedValue((KeyValueLeafPage) pageReferenceToPage.page, recordKey);
 
     // noinspection unchecked
     return (V) checkItemIfDeleted(dataRecord);
@@ -651,9 +651,10 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
 
   @Override
   public DataRecord getValue(final KeyValuePage<? extends DataRecord> page, final long nodeKey) {
-    return page instanceof final KeyValueLeafPage recordPage && recordPage.holdsNodeHistoryRuns()
+    final KeyValueLeafPage recordPage = (KeyValueLeafPage) page; // the only kind of record page
+    return recordPage.holdsNodeHistoryRuns()
         ? getEncodedNodeHistory(recordPage, nodeKey)
-        : getSlottedValue(page, nodeKey);
+        : getSlottedValue(recordPage, nodeKey);
   }
 
   /**
@@ -674,56 +675,44 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
 
   /** The record of an overflow page; the joined form of a history is one of memory only (FMT-244). */
   private static MemorySegment requireStoredForm(final MemorySegment record, final long nodeKey) {
-    if (record.byteSize() > 1 && record.get(ValueLayout.JAVA_BYTE, 0) == NodeKind.REVISION_REFERENCES_NODE.getId()
-        && record.get(ValueLayout.JAVA_BYTE, 1) == RevisionReferencesNode.JOINED_FORM) {
-      throw new IllegalStateException("The overflow page of node " + nodeKey + " holds a joined history");
+    if (record.get(ValueLayout.JAVA_BYTE, 0) == NodeKind.REVISION_REFERENCES_NODE.getId()
+        && (record.byteSize() == 1 || record.get(ValueLayout.JAVA_BYTE, 1) == RevisionReferencesNode.JOINED_FORM)) {
+      throw new IllegalStateException("The overflow page of node " + nodeKey + " holds a history in no stored form");
     }
     return record;
   }
 
-  private DataRecord getSlottedValue(final KeyValuePage<? extends DataRecord> page, final long nodeKey) {
-    final var offset = StorageEngineReader.recordPageOffset(nodeKey);
-    DataRecord record = page.getRecord(offset);
-    if (record == null) {
-      // Unified page path: check directory for flyweight vs legacy format
-      if (page instanceof KeyValueLeafPage kvlPage) {
-        // A fused overflow descriptor is intentionally a populated flyweight slot so page scans
-        // can locate its field metadata. It is not a complete record: point reads must resolve the
-        // authoritative same-key OverflowPage below. The slotted-page decoder performs that cold
-        // descriptor check once; doing it here as well taxes every ordinary point read.
-        record = getRecordFromSlottedPage(kvlPage, nodeKey, offset);
-      } else {
-        var data = page.getSlot(offset);
-        if (data != null) {
-          record = getDataRecord(nodeKey, offset, data, page);
-        }
-      }
-      if (record != null) {
-        return record;
-      }
-      // Overflow page fallback
-      final PageReference reference = page.getPageReference(nodeKey);
-      if (isReadableOverflowReference(reference)) {
-        final var data = requireStoredForm(readOverflowPage(reference, page).getData(), nodeKey);
-        record = getDataRecord(nodeKey, offset, data, page);
-      } else {
-        if (KeyValueLeafPage.DEBUG_MEMORY_LEAKS && page instanceof KeyValueLeafPage kvl) {
-          LOGGER.error(
-              "getValue miss: nodeKey={} offset={} on page {} (type={}, pageRev={}, trxRev={}, closed={}, orphaned={}, guards={}, slotPopulated={}, slottedPageNull={})",
-              nodeKey, offset, kvl.getPageKey(), kvl.getIndexType(), kvl.getRevision(), revisionNumber, kvl.isClosed(),
-              kvl.isOrphaned(), kvl.getGuardCount(),
-              kvl.getSlottedPage() != null && PageLayout.isSlotPopulated(kvl.getSlottedPage(), offset),
-              kvl.getSlottedPage() == null);
-        }
-        return null;
-      }
-    } else if (page instanceof KeyValueLeafPage kvlPage) {
+  private @Nullable DataRecord getSlottedValue(final KeyValueLeafPage page, final long nodeKey) {
+    final int offset = StorageEngineReader.recordPageOffset(nodeKey);
+    final DataRecord cached = page.getRecord(offset);
+    if (cached != null) {
       // Record was found in records[] cache. Ensure FSST symbol table is propagated
       // (needed when a cached page from the write transaction is reused by a read session
       // — the FSST table is built at commit time but records[] may already be populated)
-      propagateFsstSymbolTableToRecord(record, kvlPage);
+      propagateFsstSymbolTableToRecord(cached, page);
+      return cached;
     }
-    return record;
+    // A fused overflow descriptor is intentionally a populated flyweight slot so page scans
+    // can locate its field metadata. It is not a complete record: point reads must resolve the
+    // authoritative same-key OverflowPage below. The slotted-page decoder performs that cold
+    // descriptor check once; doing it here as well taxes every ordinary point read.
+    final DataRecord record = getRecordFromSlottedPage(page, nodeKey, offset);
+    if (record != null) {
+      return record;
+    }
+    // Overflow page fallback
+    final PageReference reference = page.getPageReference(nodeKey);
+    if (isReadableOverflowReference(reference)) {
+      return getDataRecord(nodeKey, offset, requireStoredForm(readOverflowPage(reference, page).getData(), nodeKey),
+          page);
+    }
+    if (KeyValueLeafPage.DEBUG_MEMORY_LEAKS) {
+      LOGGER.error(
+          "getValue miss: nodeKey={} offset={} on page {} (type={}, pageRev={}, trxRev={}, closed={}, orphaned={}, guards={}, slotPopulated={}, slottedPage={})",
+          nodeKey, offset, page.getPageKey(), page.getIndexType(), page.getRevision(), revisionNumber, page.isClosed(),
+          page.isOrphaned(), page.getGuardCount(), page.hasSlottedPageSlot(nodeKey), page.getSlottedPage());
+    }
+    return null;
   }
 
   /**
@@ -2647,11 +2636,12 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     // Newest first, and the chain read WHOLE — exactly what getPageFragments hands to
     // combineRecordPages. Capping it here would be a silent undercount: a slot living only in a
     // fragment past the cap would vanish from the merge, where the record path would still find
-    // it. The bound below is a corruption guard, not a policy.
-    if (1 + fragmentKeys.size() > MAX_FRAGMENT_CHAIN) {
+    // it. The bounds below are corruption guards, not a policy: a chain longer than the restore
+    // window goes to the record path, which refuses it (VER-307).
+    final int count = 1 + fragmentKeys.size();
+    if (count > MAX_FRAGMENT_CHAIN || count > resourceConfig.maxNumberOfRevisionsToRestore) {
       return null;
     }
-    final int count = 1 + fragmentKeys.size();
     final RegionsOnlyPage[] fragments = new RegionsOnlyPage[count];
     // Every fragment offset is known here; hint them together so their (partial) reads below find
     // the bytes in the page cache instead of each waiting its own device round trip.
@@ -3144,6 +3134,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         rows |= ((KeyValueLeafPage) pages.get(i)).holdsRows();
       }
       if (rows) {
+        versioningApproach.requireCompleteChain(pages, maxRevisionsToRestore);
         return KeyValueLeafPage.mergeRows(pages, revisionNumber, shapesOfPage(reference));
       }
     }
@@ -3470,12 +3461,10 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     }
 
     // Other versioning types: load fragments from RecordPageFragmentCache
-    final int revsToRestore = config.maxNumberOfRevisionsToRestore;
-    final int[] revisionsToRead = config.versioningType.getRevisionRoots(rootPage.getRevision(), revsToRestore);
-    final List<KeyValuePage<DataRecord>> pages = new ArrayList<>(revisionsToRead.length);
-
     // Save original fragment keys before any mutations
     final var originalPageFragments = new ArrayList<>(pageReference.getPageFragments());
+    // Sized by the chain, never by the window: a window may be far larger than any chain (VER-307).
+    final List<KeyValuePage<DataRecord>> pages = new ArrayList<>(1 + originalPageFragments.size());
     final long originalStorageKey = pageReference.getKey();
     final var pageReferenceWithKey =
         new PageReference().setKey(originalStorageKey).setDatabaseId(databaseId).setResourceId(resourceId);

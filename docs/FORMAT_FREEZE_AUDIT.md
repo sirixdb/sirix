@@ -25,7 +25,7 @@ examples had to be written again, and can be taken out alone. "Work" compares th
 | M2 | done | FMT-502 | 0 to −3 per path and name | the same number of fields; a varint instead of four bytes | the count stops with an error at 2^63−1 |
 | M3 | done | CONF-113 | settings file 775 → 774 bytes with the checksum of S2 | none in a read or commit | |
 | M4 | settled by the merge | none needed | 0 | none | checked: `ChangeLogSlab.FORMAT` is 5 and `TemporalAggregateIndexes.FORMAT` is 6 |
-| S1 | done, although it was not on the list of repairs: without it a page refused because of M1 would again be answered as "no record" | FMT-248 | 0 | none on a page that can be read | |
+| S1 | done, although it was not on the list of repairs: without it a page refused because of M1 would again be answered as "no record". The maintainer accepted the error on 2026-12-26 | FMT-248 | 0 | none on a page that can be read | |
 | S2 | done | CONF-114 | 30 per file | one hash when a file is opened or written | the sidecar files of update operations and the publish record; a settings file changed by hand is refused |
 | S3 | done | CONF-115 | 12 per catalogue | none in a read or commit | |
 | S4 | done | FMT-245 | 0 | two int comparisons per page read from the file | the page key of HOT pages and older fragments (pull request 1672 adds that requirement) |
@@ -70,11 +70,34 @@ with empty caches and opens the database, because only a page that comes from th
 
 The point read cannot cost less with a hash more, so differences below about 1 % are not resolved by this
 count. An estimate from the cost per byte: one HOT leaf and up to three older
-fragments of about 3,000 bytes per page of the document are about 25,000 instructions, 0.1 to 0.2 %. A read of cached pages and a commit do no more hashing: the writer had the hash already.
+fragments of about 3,000 bytes per page of the document are about 25,000 instructions, 0.1 to 0.2 %. A read of cached pages does no more hashing.
 
-Decoding a parent page allocates 16 bytes more for each older fragment it names, because the entry holds the
-hash: 217,560 → 250,328 bytes for a full page with two fragments per reference, and nothing more without
-fragments. The kit `parent-page` of the driver names this as a regression.
+**A commit does.** It reads older fragments of index leaves from the file, and each of them is hashed. A commit of one
+record in the store of orders hashes about 300 pages with 1.86 MB. That took 21 % more instructions than on main at first,
+most of it because the library reads a memory segment through a virtual call for each 8 bytes. `SegmentXxh3` computes the
+same XXH3-64 in a loop over the segment itself, for every page longer than 240 bytes and with or without M1:
+
+| Commit to the store of orders | Main | With M1, hash of the library | With M1, own loop | Own loop, ordered search | And one key array for a rebuilt leaf |
+|---|---:|---:|---:|---:|---:|
+| 1 record, instructions | 34.93 million | 42.26 million (+21 %) | 36.48 million (+4.4 %) | 35.91 million (+2.8 %) | 35.94 million (+2.9 %) |
+| 1 record after 700 commits | 31.43 million | 39.39 million (+25 %) | 33.47 million (+6.5 %) | 32.93 million (+4.8 %) | 33.11 million (+5.3 %) |
+| 200 records, instructions | 770.1 million | 839.3 million (+9.0 %) | 819.7 million (+6.4 %) | 772.6 million (+0.3 %) | 753.8 million (−2.1 %) |
+| 5,000 records, instructions | 8,545 million | not counted | 9,036 million (+5.7 %) | 8,756 million (+2.5 %) | 8,589 million (+0.5 %) |
+
+The last two columns have another cause and are no repair of M1: a commit looked up each key of a leaf that leaves the versioning
+window in the newer leaves, one search per key, and a search in packed keys (part 6) costs more than in main's leaves. The keys
+ascend, so `HOTLeafPage.findEntryFrom` goes on behind the key before. A commit also rebuilds the leaves it changes from
+their fragments, and made a key array and a search for each entry. It now allocates less than on main: one record
+4,067,557 → 3,509,292 bytes, 200 records 76.9 → 65.9 MB, 5,000 records 2,036 → 1,972 MB.
+
+The rest is the price of M1. After 700 commits one record takes 31.46 million instructions with the own loop when the hash is
+not verified, and two million more when it is; with 200 records it is 7 of 820 million. The
+table above was counted with the hash of the library, so the reads cost less now than it says.
+
+Decoding a parent page allocated 16 bytes more for each older fragment it names, because the entry holds the
+hash: 217,560 → 250,328 bytes for a full page with two fragments per reference. That is repaired on 2026-12-29:
+each entry also held the identifiers of its resource, 16 bytes that are the same in all of them, and now they share
+one object. A decode allocates what it does on main again.
 
 *Can the hash be taken over bytes that are read anyway?* Yes. It covers the stored frame, which the reader loads
 whole when it verifies; the one path that loads parts of a frame is used only with verification off.
@@ -90,16 +113,26 @@ before M1:
 bundles/sirix-benchmarks/scripts/format-integration-timing.sh <directory> checksums
 ```
 
-The stage ends as FAILED even when every timing passes: the kit for parent pages also counts the bytes a decode
-allocates, after its timings, and takes the 16 bytes for each older fragment above as a regression. The timings are in
-the ledger all the same. A small trial of the stage with that kit alone ran to its end on a shared cloud machine.
+A small trial of the stage with the kit for parent pages alone ran to its end on a shared cloud machine.
 
-*To take it out:* revert five commits, newest first: "test(format): an overflow page of the background flush keeps its
+*To take it out:* revert seven commits, newest first: "style: format of the new sources and tests" (which only moved lines;
+format again afterwards), "perf: a fragment entry with its checksum takes no more memory",
+"test(format): an overflow page of the background flush keeps its
 checksum", "test(format): checksums of fragments read past the caches
 and of projection fragments", "Expect the checksum form in the stored bytes of the kill-switch page", "Write both
 fixture archives again for FMT-249" and "Store a checksum in every reference to a page", and take
-`OwnedRecordPageChecksumConformanceTest` out of `.github/mutation-test-associations.toml`. This was tried: it
-applies without a conflict, and what is left of M1 in the main sources is nothing.
+`OwnedRecordPageChecksumConformanceTest` out of `.github/mutation-test-associations.toml`. Since the merge of
+main one place conflicts: `VersioningType.olderFragmentKeys`. Keep the method and take main's
+`new PageFragmentKeyImpl(newestFragment.getRevision(), reference.getKey(), ...)` for the newest fragment. This was tried
+again on 2026-12-29: nothing of M1 is left in the main sources, they compile, and the 77 tests of the reference block, the
+fragment chains and the [random histories](FORMAT_INTEGRATION.md#proof-that-nothing-is-lost) pass. With the first of the six
+reverts, which came later, main and test sources compile too, and the reference block, the fragments and the histories pass.
+The fixture archives conflict, as they must: write them again.
+Tried once more on 2026-12-29 after main's #1733 and with the seventh revert: a second place conflicts,
+`NodeStorageEngineReader.getSlottedValue`, where the newer side stays (these commits changed only a log line there). Main and test
+sources compile, and 109 tests of the reference block, the stored references, the node histories and the random histories
+of JSON and XML pass. Two rows of the [corpus inventory](../spec/FMT-corpus-inventory.md) then change
+([how](FORMAT_INTEGRATION.md#taking-a-part-out)).
 
 **The damage runs again,** same tool, seeds and trials as in [section 6](#6-the-damage-runs), over a store
 that each build wrote itself:
@@ -123,13 +156,13 @@ stored path node, which is legal in the same way. With checksums switched off by
 nothing, and the same is true of the last two rows.
 
 **Found on the way and not repaired.** None of the five comes from this branch. (1) `keyForName` of a read
-transaction (`access/trx/node/AbstractNodeReadOnlyTrx.java:460`) hashes the name and ignores collisions, so it
+transaction (`access/trx/node/AbstractNodeReadOnlyTrx.java#keyForName`) hashes the name and ignores collisions, so it
 gives the key of the first of two colliding names. (2) A writer reports the name counts of the last commit
 inside an open transaction. (3) `readRevisions` loads the time and offset of every revision when a resource is opened.
 (4) `XmlDiffScriptPropertyTest` found an XML difference whose script cannot be applied ("Couldn't select node"), with
 the seed 6355470259277203292: `<root><a><a/>x</a><a/></root>`, remove node 2, then move it. The integrated format without
 the repairs fails on the same sample. (5) `getValueNode()` of an XML transaction throws a `ClassCastException` on a
-text node (`access/trx/node/xml/XmlNodeReadOnlyTrxImpl.java:122`): `TextNode` is no `ImmutableValueNode`.
+text node (`access/trx/node/xml/XmlNodeReadOnlyTrxImpl.java#getValueNode`): `TextNode` is no `ImmutableValueNode`.
 
 **Mutation lane.** On the lines that these repairs change, the lane makes 356 mutants of the core module. Its last run
 killed 345. Six more, in `NodeHistoryFrame` and `HOTIndirectPage`, die in tests that this run did not select and that are
@@ -151,10 +184,10 @@ integrated format changed those methods, the repairs did not, so their claims ar
 ### M1. References without a checksum
 
 *Where.* A reference whose page has no stored hash is read without a check and without a message:
-`io/AbstractReader.java:143` ("No hash to verify"). No hash is stored for
+`io/AbstractReader.java#verifyChecksumIfNeeded` ("No hash to verify"). No hash is stored for
 
-- the children of a HOT indirect page: key and fragments only (`page/PageKind.java:5947`);
-- the older fragments of any page: revision and key only (`page/SerializationType.java:213`); in
+- the children of a HOT indirect page: key and fragments only (`page/PageKind.java#HOT_INDIRECT_PAGE`);
+- the older fragments of any page: revision and key only (`readPageFragments` of `SerializationType` on that `main`); in
   `rwto29` also those of the new node-history page (kind 21);
 - the overflow references of a record page: key only. (Projection segments and long postings carry
   their own content hash and are safe.)
@@ -184,7 +217,7 @@ hash-form byte. `docs/TAMPER_EVIDENCE_PLAN.md` names the fragments and assumes t
 *Smallest change.* Use the reference form of ordinary pages: a hash-form byte per reference (or, with
 *branch 228*, the one per block, where a HOT child then sets its hash bit) and eight bytes of hash, also in
 each fragment entry and overflow reference. The writer has the value: it hashes every page it writes
-(`io/filechannel/FileChannelWriter.java:641`), and a reference that becomes a fragment entry still holds
+(`io/filechannel/FileChannelWriter.java#writeSpilled`), and a reference that becomes a fragment entry still holds
 it.
 
 *Cost,* counted in a store of 100,000 records with a CAS, a PATH and a NAME index, `SLIDING_SNAPSHOT`:
@@ -204,9 +237,9 @@ hashes. Recommended: hashes in the references.
 
 ### M2. Counts that wrap
 
-`PathNode.references` (`node/NodeKind.java:619`) and the occurrence count of a name
-(`node/HashCountEntryNode.java:61`) are i32, and are incremented without a check
-(`index/path/summary/PathNode.java:158`). One more value than 2,147,483,647 on one path writes
+`PathNode.references` (`node/NodeKind.java#PATH`) and the occurrence count of a name
+(`node/HashCountEntryNode.java#incrementValue`) are i32, and are incremented without a check
+(`index/path/summary/PathNode.java#incrementReferenceCount`). One more value than 2,147,483,647 on one path writes
 −2,147,483,648 without an error, and reading the path summary back then fails with
 `references must be >= 0!`. This was run with the production
 classes on a record whose count was set to the limit, not by storing two billion values. A path is one entry per
@@ -220,12 +253,12 @@ descendant counts beside it are already 64 bits wide.
 ### M3. Settings that name code and places
 
 - `persistenter` holds `io.sirix.node.NodeSerializerImpl` and `byteHandlerClasses` holds the class of
-  each handler. They are read with `Class.forName` (`access/ResourceConfiguration.java:1173`, `:1228`),
+  each handler. They are read with `Class.forName` (`access/ResourceConfiguration.java#deserialize`),
   and CONF-102 fixes the names. Renaming or moving a class after 1.0 then makes every store
   unreadable, another implementation has to imitate Java names, and a file decides which class is
   loaded and constructed. FMT-201 replaced enum ordinals by stable ids for the same reason.
 - An encrypted resource stores the absolute path of its own directory as the place of the key
-  (`io/bytepipe/ByteHandlerKind.java:112`). An encrypted database that was moved to another
+  (`io/bytepipe/ByteHandlerKind.java#ENCRYPTOR`). An encrypted database that was moved to another
   directory no longer opens (`No file for encryption key found`), although the key
   moved with it. A backup restored to another place would meet the same refusal.
 
@@ -244,16 +277,16 @@ collide.
 
 | # | What | Evidence | Smallest change | Cost |
 |---|---|---|---|---|
-| S1 | An unreadable overflow page makes a value disappear, or a read never ends. A defect of the reader, not of the format, but 1.0 should not ship with it | `access/trx/page/NodeStorageEngineReader.java:1524`, `:1625` and `index/path/summary/PathSummaryReader.java:670` catch the error and answer "no record"; the constructor of `PathSummaryReader` then loops for ever. Seen from a single bit in a length word (`length of kind 9`) and in an image | pass the error on | 0 bytes |
+| S1 | An unreadable overflow page makes a value disappear, or a read never ends. A defect of the reader, not of the format, but 1.0 should not ship with it | `access/trx/page/NodeStorageEngineReader.java#lookupSlotOrCached`, `access/trx/page/NodeStorageEngineReader.java#lookupSlotWithGuard` and `index/path/summary/PathSummaryReader.java#moveTo` catch the error and answer "no record"; the constructor of `PathSummaryReader` then loops for ever. Seen from a single bit in a length word (`length of kind 9`) and in an image | pass the error on | 0 bytes |
 | S2 | The resource settings, `dbsetting.obj` and the index catalogue have no checksum | one bit of every byte of each file flipped: 17 of 834, 115 of 168 and 138 of 1,125 were accepted in silence (a few are harmless, such as `tRue`). Among them the restore window, the valid-time paths, the incarnation id, the database id, and paths of index definitions. Two in the catalogue gave wrong answers (an index id changed, so the index reads as empty) | a last member or attribute with the XXH3-64 of the text before it | about 30 bytes per file |
-| S3 | The index catalogue ignores attributes and elements it does not know, and `dbsetting.obj` checks its names with `assert` only | the same runs: a misspelled `validTimeFormat` is accepted; `access/DatabaseConfiguration.java:537`. FMT-403 promises the opposite for settings | refuse unknown names; give the catalogue a version attribute | about 12 bytes per catalogue |
-| S4 | Unknown bits that FMT-403 says are refused are accepted: structural flag `0x40` of a record page (`page/PageKind.java:663`), bits 3 to 7 of the record-page header flags, negative reference counts (`page/SerializationType.java:121`, read as "no reference"), one region kind twice in a table. The page key, revision and index type that a page carries are not compared with what was asked for (a record page compares its key only with its other fragments), so nothing in an intact page from another place gives it away | by reading, and by flipping each byte of the page heads with checksums off: revision, index type, the second key, header flags and salt of a record page, key and revision of a HOT leaf, and key, revision and height of a HOT node changed no answer; the feature words make it repairable later | refuse them | 0 bytes |
-| S5 | Lengths are used before they are checked: commit message (`page/PageKind.java:5546`), the arrays of the name and path-summary pages (`:6256`), node-history lists | with a checksum that matches or is off, one flipped bit gave `OutOfMemoryError` in pages of kinds 2, 5, 6 and 12 and in the node history; with checksums **on** in two record-page fragments and one overflow page (M1) | compare with the bytes that remain | 0 bytes |
-| S6 | A freed name slot gives one name two keys. `Aa` and `BB` collide; delete every `Aa`, insert `BB`: the document then holds `BB` as key 2113 and as 2112, and the lookup by name finds only the second | run with the public API; described as a known limitation in `index/name/Names.java:386`, which says that the repair needs a mark in the stored dictionary | state in the specification that a count of 0 marks a slot that was used, and stop removing the entry. The bytes for it exist | one dictionary entry per deleted name |
-| S7 | Structures that nothing uses: the changed-nodes tree (slot 1 of the revision root, i64 maximum, level byte, an empty tree at creation) and `numberOfArrays` of the name page | `access/trx/page/StorageEngineWriterFactory.java:146` creates the tree; no code adds or reads a record. `page/PageKind.java:5388` | drop them and retire slot 1 and index type 2 | −27 bytes per revision root (10 % of it), −4 per name page |
-| S8 | A HOT node whose key bits lie more than 8 bytes apart cannot use key bytes behind 255, because its positions are one byte each and count from the start of the key. Long common prefixes (URLs) then give small nodes and more pages | `index/hot/page/HOTIndirectPage.java:1541`, `index/hot/HOTIncrementalInsert.java:1018` | count the positions from the first used byte, which the node already stores as `mostSignificantBitIndex` | 0 bytes |
+| S3 | The index catalogue ignores attributes and elements it does not know, and `dbsetting.obj` checks its names with `assert` only | the same runs: a misspelled `validTimeFormat` is accepted; `access/DatabaseConfiguration.java#parseConfigFile`. FMT-403 promises the opposite for settings | refuse unknown names; give the catalogue a version attribute | about 12 bytes per catalogue |
+| S4 | Unknown bits that FMT-403 says are refused are accepted: structural flag `0x40` of a record page (`page/PageKind.java#deserializeSlottedPage`), bits 3 to 7 of the record-page header flags, negative reference counts (`deserializeReferencesPage4` of `SerializationType` on that `main`, read as "no reference"), one region kind twice in a table. The page key, revision and index type that a page carries are not compared with what was asked for (a record page compares its key only with its other fragments), so nothing in an intact page from another place gives it away | by reading, and by flipping each byte of the page heads with checksums off: revision, index type, the second key, header flags and salt of a record page, key and revision of a HOT leaf, and key, revision and height of a HOT node changed no answer; the feature words make it repairable later | refuse them | 0 bytes |
+| S5 | Lengths are used before they are checked: commit message (`page/PageKind.java#REVISIONROOTPAGE`), the arrays of the name and path-summary pages (`page/PageKind.java#deserializeMaxNodeKeys`), node-history lists | with a checksum that matches or is off, one flipped bit gave `OutOfMemoryError` in pages of kinds 2, 5, 6 and 12 and in the node history; with checksums **on** in two record-page fragments and one overflow page (M1) | compare with the bytes that remain | 0 bytes |
+| S6 | A freed name slot gives one name two keys. `Aa` and `BB` collide; delete every `Aa`, insert `BB`: the document then holds `BB` as key 2113 and as 2112, and the lookup by name finds only the second | run with the public API; described as a known limitation in `index/name/Names.java#addCount`, which says that the repair needs a mark in the stored dictionary | state in the specification that a count of 0 marks a slot that was used, and stop removing the entry. The bytes for it exist | one dictionary entry per deleted name |
+| S7 | Structures that nothing uses: the changed-nodes tree (slot 1 of the revision root, i64 maximum, level byte, an empty tree at creation) and `numberOfArrays` of the name page | `access/trx/page/StorageEngineWriterFactory.java#createStorageEngineWriter` creates the tree; no code adds or reads a record. `page/PageKind.java#NAMEPAGE` | drop them and retire slot 1 and index type 2 | −27 bytes per revision root (10 % of it), −4 per name page |
+| S8 | A HOT node whose key bits lie more than 8 bytes apart cannot use key bytes behind 255, because its positions are one byte each and count from the start of the key. Long common prefixes (URLs) then give small nodes and more pages | `index/hot/page/HOTIndirectPage.java#createFoldedNode`, `index/hot/HOTIncrementalInsert.java#prepareCompatibleChild` | count the positions from the first used byte, which the node already stores as `mostSignificantBitIndex` | 0 bytes |
 | S9 | Nothing refuses the revision 2^31. At the 330 to 570 commits per second of the published benchmarks that is 44 to 75 days of commits without a pause | revision numbers are i32 in the root page, the fragment entries, the tail-log entries and the node history | refuse the commit with a message, and state in FMT that the field is to be read as unsigned later | 0 bytes |
-| S10 | `dbsetting.obj` stores the absolute path of the database, which nothing reads | `access/DatabaseConfiguration.java:426`, comment at `:539` | drop the member | shorter |
+| S10 | `dbsetting.obj` stores the absolute path of the database, which nothing reads | `access/DatabaseConfiguration.java#serialize`, comment in `access/DatabaseConfiguration.java#parseConfigFile` | drop the member | shorter |
 | S11 | The two offsets at 24 and 32 of the superblock are written and hashed but not compared (known gap of FMT-102) | `io/Superblock.java`, `validate` | compare them | 0 bytes |
 
 ## 3. May stay
@@ -275,7 +308,7 @@ and its alignment, and the meaning of every field of an existing page, record an
 reason in FMT or in a study. Without one:
 
 - which references carry a checksum (M1): the code calls hashes in fragments a "future improvement"
-  (`access/trx/page/NodeStorageEngineReader.java:4269`), and no text weighs the cost;
+  (`access/trx/page/NodeStorageEngineReader.java#loadHOTPageFragments`), and no text weighs the cost;
 - i32 for the counts of M2, beside 64-bit counts in the same record;
 - one-byte key positions in HOT nodes (S8);
 - the forms of the open branches. Their bytes are counted, and their paired timings have a script each,
@@ -313,7 +346,7 @@ reason in FMT or in a study. Without one:
 
 **3. Bytes without a reader, bytes the writer does not promise, padding.** Without a reader: the
 structures of S7, the path of S10, the two offsets of S11, the most significant bit index of a
-single-mask HOT node (read and dropped, `page/PageKind.java:5915`), and the duplicates of section 3.
+single-mask HOT node (read and dropped, `page/PageKind.java#HOT_INDIRECT_PAGE`), and the duplicates of section 3.
 Accepted without a promise: S3 and S4. Padding is not checked (section 3 says why it may stay); the
 superblock spare bytes and the reserved word of the tail log are checked, as FMT-226 asks. The heads of
 record pages and HOT pages carry keys, revisions and, in HOT nodes, a height that reads ignore (S4).
@@ -345,7 +378,7 @@ Scalars name their byte order; the native-order accesses (`node/SegmentAccess.ja
 Offsets use the constants 4,096 and 8, not the page size of the machine. Text is UTF-8; upper and lower
 case use `Locale.ROOT`; times are UTC microseconds. Vector kernels compute what is stored, not how. Two
 remarks: the settings files are read and written with the default charset of the process
-(`access/ResourceConfiguration.java:1423`, `access/DatabaseConfiguration.java:422`), which is UTF-8 unless
+(`access/ResourceConfiguration.java#requireSupportedBinaryEncoding`, `access/DatabaseConfiguration.java#serialize`), which is UTF-8 unless
 `file.encoding` is set, so name UTF-8 there; and index paths are stored as the text that the query
 library prints, so a change of its quoting would change the catalogue.
 

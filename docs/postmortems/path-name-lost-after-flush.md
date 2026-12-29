@@ -1,6 +1,6 @@
 # Bug: a path node lost its name when a flushed record was read back
 
-- Fix / issue: the commit that adds this file; no issue. Requirement
+- Fix / issue: #1727; no issue. Requirement
   [TXN-911](../../spec/TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
 - Symptom: an insert, a rename or a move fails with `ClassCastException: DeletedNode cannot be cast to PathNode` in
   `PathSummaryWriter.getPathNodeKey`. The transaction can only be rolled back. Nothing wrong is stored: a commit
@@ -15,12 +15,11 @@
   name out of the dictionary first and removes the path node after that. The entry (parent, name, kind) of the child lookup
   was then removed under an empty name, so `f` still led to the removed path node. Without a flush the record comes from the log of
   the transaction, name included; a name that an earlier commit stored is still found.
-- Fix: `PathSummaryReader.putMapping` hands the known name on to the record that takes the place of a path node, if both have the
-  same name keys.
+- Fix: `PathSummaryReader.putMapping` hands the known name on to the record that takes the place of a path node. Main and this
+  branch repaired it independently; since the merge the code has main's repair (#1727).
 - Why tests missed it: `PathSummaryEditScriptPropertyTest` had commits but no flush among its steps. With one it still found
   nothing, because its check after each step reads every name, and the writer remembers a name that was read.
 - Regression test: `PathSummaryRenameRemoveTest.insertAMemberAgainThatWasFlushedAndRemoved` fails before and passes after.
   `PathSummaryEditScriptPropertyTest` now flushes, and checks half of its scripts only at the end; with
   `-Dsirix.pathSummaryProperty.maxSteps=20` it failed before within 100 scripts, on a rename.
-- Main has the same repair since #1727, which was made independently.
 - Lesson: see [LESSONS](../LESSONS.md); its text is in `docs/lessons.d/path-name-lost-after-flush.md`.

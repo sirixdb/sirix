@@ -33,7 +33,6 @@ import io.sirix.api.StorageEngineReader;
 import io.sirix.cache.TransactionIntentLog;
 import io.sirix.index.IndexType;
 import io.sirix.page.delegates.BitmapReferencesPage;
-import io.sirix.page.delegates.FullReferencesPage;
 import io.sirix.page.delegates.ReferencesPage4;
 import io.sirix.page.interfaces.Page;
 import io.sirix.page.interfaces.IndexRootPage;
@@ -43,6 +42,8 @@ import it.unimi.dsi.fastutil.ints.Int2IntMap;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2LongMap;
 import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
+import it.unimi.dsi.fastutil.ints.IntIterator;
+import it.unimi.dsi.fastutil.ints.IntSet;
 
 /**
  * Page to hold references to vector index trees for nearest-neighbor search on embeddings.
@@ -95,7 +96,8 @@ public final class VectorPage extends AbstractForwardingPage implements IndexRoo
 
   /**
    * Copy constructor for the page a commit changes, so that readers of the former revision keep
-   * theirs.
+   * theirs. A page has one of two forms: {@link #createVectorIndexTree} adds no index beyond the
+   * capacity of a {@link BitmapReferencesPage}.
    *
    * @param other the page to copy
    */
@@ -105,8 +107,6 @@ public final class VectorPage extends AbstractForwardingPage implements IndexRoo
       this.delegate = new ReferencesPage4(ref);
     } else if (otherDelegate instanceof BitmapReferencesPage bitmap) {
       this.delegate = new BitmapReferencesPage(otherDelegate, bitmap.getBitmap());
-    } else if (otherDelegate instanceof FullReferencesPage full) {
-      this.delegate = new FullReferencesPage(full);
     } else {
       throw new IllegalStateException(
           "Unknown VectorPage delegate type, cannot clone: " + otherDelegate.getClass().getName());
@@ -179,12 +179,13 @@ public final class VectorPage extends AbstractForwardingPage implements IndexRoo
   }
 
   /**
-   * Get the size of the currentMaxLevelsOfIndirectPages map for serialization.
+   * Get the number of levels to serialize. They are written by position, so it is one more than the
+   * highest index number and not the number of indexes: index numbers may have gaps.
    *
-   * @return the size
+   * @return one more than the highest index number, or 0 without an index
    */
   public int getCurrentMaxLevelOfIndirectPagesSize() {
-    return currentMaxLevelsOfIndirectPages.size();
+    return positionsUpToHighestIndex(currentMaxLevelsOfIndirectPages.keySet());
   }
 
   /**
@@ -208,12 +209,21 @@ public final class VectorPage extends AbstractForwardingPage implements IndexRoo
   }
 
   /**
-   * Get the size of the maxNodeKeys map for serialization.
+   * Get the number of maximum node keys to serialize. They are written by position, so it is one more
+   * than the highest index number and not the number of indexes: index numbers may have gaps.
    *
-   * @return the size
+   * @return one more than the highest index number, or 0 without an index
    */
   public int getMaxNodeKeySize() {
-    return maxNodeKeys.size();
+    return positionsUpToHighestIndex(maxNodeKeys.keySet());
+  }
+
+  private static int positionsUpToHighestIndex(final IntSet indexNumbers) {
+    int positions = 0;
+    for (final IntIterator iterator = indexNumbers.iterator(); iterator.hasNext();) {
+      positions = Math.max(positions, iterator.nextInt() + 1);
+    }
+    return positions;
   }
 
   /**

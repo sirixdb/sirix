@@ -3,7 +3,7 @@
 ## Table of Contents
 
 1. [Overview](#overview)
-2. [The Hard Problems](#the-hard-problems) ← Why this is non-trivial
+2. [The Hard Problems](#the-hard-problems-why-bitemporal-storage-matters) ← Why this is non-trivial
 3. [Core Design Principles](#core-design-principles)
 4. [System Architecture](#system-architecture)
 5. [Query Processing](#query-processing)
@@ -2321,7 +2321,7 @@ Since SirixDB is append-only with CoW:
 ### Optimization Techniques
 
 1. **Page Prefetching** - Speculatively load child pages
-2. **SIMD Operations** - HOT uses `Long.compress()` → PEXT instruction
+2. **HOT Navigation** - [Bit extraction and subset search](HOT_INDEX_SPECIFICATION.md#26-partial-keys-and-routing)
 3. **Off-Heap Storage** - MemorySegment avoids GC pressure
 4. **Parallel Fragment Loading** - Reconstruct pages from fragments in parallel
 5. **Epoch-Based Eviction** - MVCC-aware cache management
@@ -2350,7 +2350,7 @@ per-resource backend selector.
 | Option | Values | Default | Description |
 |--------|--------|---------|-------------|
 | `versioningApproach` | FULL, INCREMENTAL, DIFFERENTIAL, SLIDING_SNAPSHOT | SLIDING_SNAPSHOT | Page versioning strategy |
-| `revisionsToRestore` | 1-N | 3 | Max page fragments to combine for reconstruction |
+| `revisionsToRestore` | 1-N | 3 | Max page fragments to combine for reconstruction. 1 stores every changed page in full; a value above 256 works like 256, the most fragments a page can be stored as ([VER-307](../spec/VER-versioning-bitemporal.md#ver-307--what-a-restore-window-promises)) |
 | `hashType` | NONE, ROLLING | **NONE** | Per-node subtree hashing. These are the only kinds in 1.0; any other value is refused ([CONF-111](../spec/CONF-configuration.md#conf-111--supported-hash-kinds)); see [configuration and trade-offs](ERASURE_PREPARATION.md). |
 | `buildPathSummary` | true/false | true | Enable path summary |
 

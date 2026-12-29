@@ -10,6 +10,7 @@ import io.sirix.node.Bytes;
 import io.sirix.node.BytesOut;
 import io.sirix.node.NodeKind;
 import io.sirix.node.interfaces.DataRecord;
+import io.sirix.node.interfaces.FlyweightNode;
 import io.sirix.node.interfaces.Node;
 import io.sirix.node.interfaces.StructNode;
 import io.sirix.node.interfaces.immutable.ImmutableNode;
@@ -351,14 +352,15 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
    * finish. They are therefore read through the write path, which binds the engine's reusable record
    * instead of creating a view per read and dirties no page that would stay clean.
    *
-   * @param moved the root of the subtree to move, as read before the move
+   * @param movedKey the root of the subtree to move
    * @param formerParentKey its parent
    * @param newParentKey the parent it moves below
    * @param formerRightKey its right sibling, or the null node key
    * @param newRightKey its right sibling after the move, or the null node key
    */
-  public void beginMoveBelowCommonAncestor(final StructNode moved, final long formerParentKey, final long newParentKey,
+  public void beginMoveBelowCommonAncestor(final long movedKey, final long formerParentKey, final long newParentKey,
       final long formerRightKey, final long newRightKey) {
+    final StructNode moved = storageEngineWriter.prepareRecordForModification(movedKey, IndexType.DOCUMENT, -1);
     movedIsValue = isValueNode(moved.getKind());
     movedDescendantCount = moved.getDescendantCount();
     movedContribution = moved.getHash();
@@ -581,6 +583,7 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
       }
       carry = carry * PRIME + node.computeHash(bytes) - ownHashBefore;
       node.setHash(node.getHash() + carry);
+      persistIfDetached(node);
     }
     path.clear();
     return carry;
@@ -751,6 +754,21 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
     final DataRecord start = storageEngineWriter.getRecord(nodeReadOnlyTrx.getNodeKey(), IndexType.DOCUMENT, -1);
     if (start instanceof StructNode subtreeRoot) {
       counts.add(storageEngineWriter, subtreeRoot.getParentKey(), -(subtreeRoot.getDescendantCount() + 1));
+    }
+  }
+
+  /**
+   * Stores a prepared record after its last change if one of its changes detached it. A change that
+   * makes the record outgrow its page stores a copy outside it and leaves the engine's reusable
+   * record without a page, so what is set on that one afterwards is lost without this call (TXN-912).
+   * Every other prepared record is the stored one: bound to its page, or itself the object kept
+   * outside it.
+   *
+   * @param node the prepared record
+   */
+  protected final void persistIfDetached(final Node node) {
+    if (node instanceof FlyweightNode record && record.isWriteSingleton() && record.getOwnerPage() == null) {
+      persistNode(node);
     }
   }
 

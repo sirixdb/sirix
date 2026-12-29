@@ -10,6 +10,8 @@ import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.index.path.summary.PathSummaryReader;
 import io.sirix.node.NodeKind;
+import io.sirix.node.SirixDeweyID;
+import io.sirix.service.json.JsonNumber;
 import io.sirix.service.json.serialize.JsonSerializer;
 import io.sirix.service.json.serialize.DiffReadWork;
 import io.sirix.settings.Fixed;
@@ -28,6 +30,7 @@ import java.io.StringWriter;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.BiConsumer;
@@ -166,6 +169,136 @@ public final class JsonDiffSerializer {
     }
 
     return finish(json, includeIntegrityMetadata);
+  }
+
+  /**
+   * The net effect of the operations a commit recorded for this revision pair (JAPI-306).
+   *
+   * @param recorded the operations of a validated sidecar; this call may change them
+   * @return the operations that lead from the old to the new revision, in recorded order
+   * @throws IllegalStateException if they name a node its revision does not hold; the caller then
+   *         computes the diff
+   */
+  public JsonArray netOperations(final JsonArray recorded) {
+    Objects.requireNonNull(recorded);
+    if (recorded.isEmpty()) {
+      return recorded;
+    }
+    try (final var oldRtx = beginRead(oldRevisionNumber);
+        final var newRtx = beginRead(newRevisionNumber);
+        final var oldArrayPositions = new ArrayPositionCache(null);
+        final var newArrayPositions = new ArrayPositionCache(null)) {
+      return netOperations(oldRtx, newRtx, oldArrayPositions, newArrayPositions).of(recorded);
+    }
+  }
+
+  private JsonNetOperations netOperations(final JsonNodeReadOnlyTrx oldRtx, final JsonNodeReadOnlyTrx newRtx,
+      final ArrayPositionCache oldArrayPositions, final ArrayPositionCache newArrayPositions) {
+    return new JsonNetOperations(oldRtx, newRtx,
+        tuple -> serializeDiffs(List.of(tuple), false, oldRtx, newRtx, oldArrayPositions, newArrayPositions));
+  }
+
+  /**
+   * The net effect of recorded operations inside one subtree, in document order (JAPI-306, REST-208).
+   * The operations must carry DeweyIDs.
+   *
+   * @param recorded the operations of a validated sidecar; this call may change them
+   * @param startNodeKey the root of the subtree, 0 for the document
+   * @param maxDepth the greatest number of levels below the start node
+   * @param includeData whether fragments carry their content
+   * @return the selected operations
+   * @throws IllegalStateException if the recorded operations cannot answer the selection; the caller
+   *         then computes the diff
+   */
+  public JsonArray netOperations(final JsonArray recorded, final long startNodeKey, final long maxDepth,
+      final boolean includeData) {
+    Objects.requireNonNull(recorded);
+    try (final var oldRtx = beginRead(oldRevisionNumber);
+        final var newRtx = beginRead(newRevisionNumber);
+        final var oldArrayPositions = new ArrayPositionCache(null);
+        final var newArrayPositions = new ArrayPositionCache(null)) {
+      final var operations = netOperations(oldRtx, newRtx, oldArrayPositions, newArrayPositions);
+      final JsonArray net = operations.of(recorded);
+      final boolean inOld = oldRtx.moveTo(startNodeKey);
+      final boolean inNew = newRtx.moveTo(startNodeKey);
+      final var selected = new ArrayList<SelectedOperation>(net.size());
+      if (inOld && inNew) {
+        final SirixDeweyID root = newRtx.getDeweyID();
+        if (!root.equals(oldRtx.getDeweyID()) || operations.moves(startNodeKey)) {
+          // A delete carries the DeweyID of the old revision, so no single ID selects a subtree that moved.
+          // One that got its ID back is told by the operations, which leave out the changes inside it.
+          throw unanswered(startNodeKey);
+        }
+        select(net, root, maxDepth, selected);
+      } else {
+        selected.add(ownOperation(net, startNodeKey, inOld));
+      }
+      selected.sort(Comparator.comparing(SelectedOperation::id));
+      final var result = new JsonArray(selected.size());
+      for (final var selection : selected) {
+        final JsonObject operation = selection.operation();
+        if (includeData) {
+          addFragmentData(operation, newRtx);
+        }
+        result.add(operation);
+      }
+      return result;
+    }
+  }
+
+  private record SelectedOperation(SirixDeweyID id, JsonObject operation) {
+  }
+
+  private static JsonObject payload(final JsonObject operation) {
+    return operation.entrySet().iterator().next().getValue().getAsJsonObject();
+  }
+
+  private static SirixDeweyID deweyId(final JsonObject operation) {
+    return new SirixDeweyID(payload(operation).get("deweyID").getAsString());
+  }
+
+  private void select(final JsonArray operations, final SirixDeweyID root, final long maxDepth,
+      final List<SelectedOperation> selected) {
+    for (final var element : operations) {
+      final JsonObject operation = element.getAsJsonObject();
+      final SirixDeweyID id = deweyId(operation);
+      if (id.isDescendantOrSelfOf(root) && id.getLevel() - root.getLevel() <= maxDepth) {
+        selected.add(new SelectedOperation(id, operation));
+      }
+    }
+  }
+
+  /**
+   * A start node of one revision only contributes its own insert or delete (REST-208). The log holds
+   * that operation only if the node is the root of what was inserted or deleted.
+   */
+  private static SelectedOperation ownOperation(final JsonArray operations, final long startNodeKey,
+      final boolean deleted) {
+    final String kind = deleted
+        ? "delete"
+        : "insert";
+    for (final var element : operations) {
+      final JsonObject operation = element.getAsJsonObject();
+      if (operation.has(kind) && payload(operation).get("nodeKey").getAsLong() == startNodeKey) {
+        return new SelectedOperation(deweyId(operation), operation);
+      }
+    }
+    throw unanswered(startNodeKey);
+  }
+
+  private static IllegalStateException unanswered(final long startNodeKey) {
+    return new IllegalStateException("The recorded operations do not answer for the subtree of node " + startNodeKey);
+  }
+
+  private void addFragmentData(final JsonObject operation, final JsonNodeReadOnlyTrx newRtx) {
+    final JsonObject payload = payload(operation);
+    if (!payload.has("type") || !"jsonFragment".equals(payload.get("type").getAsString())) {
+      return;
+    }
+    newRtx.moveTo(payload.get(operation.has("replace")
+        ? "newNodeKey"
+        : "nodeKey").getAsLong());
+    addTypeAndDataProperties(newRtx, payload, newRevisionNumber, true);
   }
 
   public OperationSerializer operations() {
@@ -310,7 +443,7 @@ public final class JsonDiffSerializer {
           if (!Objects.equals(oldName, newName) && newName != null) {
             jsonUpdateDiff.addProperty("name", newName.toString());
           }
-          if (!Objects.equals(oldRtx.getValue(), newRtx.getValue())) {
+          if (!sameValue(oldRtx, newRtx)) {
             if (newRtx.getKind() == NodeKind.BOOLEAN_VALUE || newRtx.getKind() == NodeKind.OBJECT_NAMED_BOOLEAN) {
               jsonUpdateDiff.addProperty("type", "boolean");
               jsonUpdateDiff.addProperty("value", newRtx.getBooleanValue());
@@ -342,6 +475,17 @@ public final class JsonDiffSerializer {
       }
     }
     return jsonDiffs;
+  }
+
+  /** Whether two records hold the same primitive value; numbers by JAPI-307, not by their text. */
+  static boolean sameValue(final JsonNodeReadOnlyTrx oldRtx, final JsonNodeReadOnlyTrx newRtx) {
+    return isNumber(oldRtx.getKind()) && isNumber(newRtx.getKind())
+        ? JsonNumber.sameValue(oldRtx.getNumberValue(), newRtx.getNumberValue())
+        : Objects.equals(oldRtx.getValue(), newRtx.getValue());
+  }
+
+  private static boolean isNumber(final NodeKind kind) {
+    return kind == NodeKind.NUMBER_VALUE || kind == NodeKind.OBJECT_NAMED_NUMBER;
   }
 
   public static void orderMoves(final List<JsonObject> operations, final JsonNodeReadOnlyTrx newRevision) {
@@ -621,26 +765,34 @@ public final class JsonDiffSerializer {
     final long originalNodeKey = rtx.getNodeKey();
 
     try {
-      for (int i = steps.size() - 1; i >= 0; i--) {
-        final var step = steps.get(i);
-
-        if (step.getAxis() == Path.Axis.CHILD_ARRAY) {
-          // For CHILD_ARRAY steps, we need to get the position of the node within the array.
-          // If our parent is the array, we're already at the array element.
-          // If not, we're deeper inside the structure and need to move up first.
-          // iter#32 P2: OBJECT_NAMED_ARRAY is the fused OBJECT_KEY+ARRAY — treat it identically.
-          final NodeKind pKind = rtx.getParentKind();
-          if (pKind == NodeKind.ARRAY || pKind == NodeKind.OBJECT_NAMED_ARRAY) {
-            // We're directly inside the array, get position then move up
-            positions.add(arrayPositions.positionOf(rtx));
-            rtx.moveToParent();
-          } else {
-            // We're inside a nested structure, move up to the array element first
-            rtx.moveToParent();
-            positions.add(arrayPositions.positionOf(rtx));
-          }
-        } else {
+      int step = steps.size() - 1;
+      for (; step >= 0; step--) {
+        final boolean arrayStep = steps.get(step).getAxis() == Path.Axis.CHILD_ARRAY;
+        final long childNodeKey = rtx.getNodeKey();
+        // A level the revision names but does not hold leaves the cursor where it is. Counting
+        // there would take the number from the level the cursor never left.
+        if (!rtx.moveToParent()) {
+          break;
+        }
+        if (!arrayStep) {
+          continue;
+        }
+        // For CHILD_ARRAY steps, we need to get the position of the node within the array.
+        // If the node we reached is the array, we came from the array element itself.
+        // If not, we were deeper inside the structure and the node we reached is the element.
+        // iter#32 P2: OBJECT_NAMED_ARRAY is the fused OBJECT_KEY+ARRAY — treat it identically.
+        final NodeKind pKind = rtx.getKind();
+        if (pKind == NodeKind.ARRAY || pKind == NodeKind.OBJECT_NAMED_ARRAY) {
+          rtx.moveTo(childNodeKey);
+          positions.add(arrayPositions.positionOf(rtx));
           rtx.moveToParent();
+        } else {
+          positions.add(arrayPositions.positionOf(rtx));
+        }
+      }
+      for (; step >= 0; step--) {
+        if (steps.get(step).getAxis() == Path.Axis.CHILD_ARRAY) {
+          positions.add(ArrayPositionCache.UNCOUNTABLE_POSITION);
         }
       }
 
@@ -654,8 +806,8 @@ public final class JsonDiffSerializer {
         result = result.replaceFirst("/\\[]", "/[" + pos + "]");
       }
 
-      // Replace remaining unresolved positions with []
-      result = result.replaceAll("/\\[-1]", "/[]");
+      // A position that could not be counted holds its place until the steps behind it are resolved.
+      result = result.replace("/[" + ArrayPositionCache.UNCOUNTABLE_POSITION + "]", "/[]");
 
       return result;
     } finally {
@@ -726,6 +878,11 @@ public final class JsonDiffSerializer {
     private static final int UNKNOWN_POSITION = -1;
 
     /**
+     * An element behind one that the revision names but does not hold, so that it cannot be counted.
+     */
+    private static final int UNCOUNTABLE_POSITION = -2;
+
+    /**
      * Allocated by the first lookup that reaches the walk. A serialization that resolves no array
      * position - no path summary, or no emitted path with an array step - allocates no backing storage
      * at all.
@@ -764,7 +921,7 @@ public final class JsonDiffSerializer {
         positionsByNodeKey = positions;
       } else {
         final int cachedPosition = positions.get(originalNodeKey);
-        if (cachedPosition >= 0) {
+        if (cachedPosition != UNKNOWN_POSITION) {
           return cachedPosition;
         }
       }
@@ -775,18 +932,23 @@ public final class JsonDiffSerializer {
         int anchorPosition = UNKNOWN_POSITION;
         while (rtx.hasLeftSibling()) {
           walkedNodeKeys.add(anchorNodeKey);
-          rtx.moveToLeftSibling();
+          if (!rtx.moveToLeftSibling()) {
+            return markUncountable(positions);
+          }
           anchorNodeKey = rtx.getNodeKey();
           anchorPosition = positions.get(anchorNodeKey);
-          if (anchorPosition < 0 && knownPositions != null) {
+          if (anchorPosition == UNKNOWN_POSITION && knownPositions != null) {
             anchorPosition = knownPositions.getOrDefault(anchorNodeKey, UNKNOWN_POSITION);
+          }
+          if (anchorPosition == UNCOUNTABLE_POSITION) {
+            return markUncountable(positions);
           }
           if (anchorPosition >= 0) {
             break;
           }
         }
 
-        if (anchorPosition < 0) {
+        if (anchorPosition == UNKNOWN_POSITION) {
           anchorPosition = 0;
           positions.put(anchorNodeKey, anchorPosition);
         }
@@ -799,6 +961,14 @@ public final class JsonDiffSerializer {
       } finally {
         rtx.moveTo(originalNodeKey);
       }
+    }
+
+    /** Remember the outcome for the whole walk, so that a later lookup does not repeat it. */
+    private int markUncountable(final Long2IntOpenHashMap positions) {
+      for (int index = walkedNodeKeys.size() - 1; index >= 0; index--) {
+        positions.put(walkedNodeKeys.getLong(index), UNCOUNTABLE_POSITION);
+      }
+      return UNCOUNTABLE_POSITION;
     }
   }
 }

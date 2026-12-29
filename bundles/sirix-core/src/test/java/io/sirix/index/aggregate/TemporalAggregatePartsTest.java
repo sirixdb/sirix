@@ -44,6 +44,29 @@ final class TemporalAggregatePartsTest {
     }
   }
 
+  /**
+   * The work a builder reports is what the maintenance budget adds up: two separate changes write
+   * four endpoints and two values, and a later part that takes them in reads as many as it finds.
+   */
+  @Test
+  void aBuilderReportsTheEndpointsAndValuesItReadsAndWrites() {
+    final TemporalAggregateParts index = new TemporalAggregateParts(SPEC, 8);
+    final Store store = new Store();
+    final TemporalAggregateParts.Builder small = index.builder();
+    small.add(10, 20, new long[] {7}, 1, 1);
+    small.add(30, 40, new long[] {9}, 1, 1);
+    store.parts.put(1L, small.encode(false));
+    assertEquals(4, small.endpointsWritten());
+    assertEquals(2, small.summaryNodesWritten());
+    assertEquals(0, small.endpointsRead());
+    assertEquals(0, small.summaryNodesRead());
+
+    final TemporalAggregateParts.Builder taking = index.builder();
+    taking.merge(store, 1);
+    assertEquals(4, taking.endpointsRead());
+    assertEquals(2, taking.summaryNodesRead());
+  }
+
   @Test
   void scanReusesSummaryWhileOwnedResultsAndSavedRowsRemainIsolated() {
     final TemporalAggregateParts index = new TemporalAggregateParts(SPEC, 8);

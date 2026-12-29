@@ -256,6 +256,10 @@ A load of 100,000 objects, for each page, in an ordinary process:
 | JSONBench | 214,332 → 214,595 | 15,698 → 15,697 |
 
 Encoding alone, instructions for each page, made by the optimising compiler: SH1 1,234,795 → 1,125,356, ClickBench 4,864,296 → 4,268,703.
+The tables were made before the joined format branch (`143e8279e`) was merged in. Counted again as that branch without and with the writer,
+the twelve rows keep their sign and size. Instructions, in the order of the table: −45.2, −70.8, −64.6 and −5.6 %; −31.4, −5.1, −6.2 and
++13.1 %; +2.6, −5.0, −0.8 and +4.3 %. The stored bytes are the same as in the table.
+
 A commit that adds a shape writes one page more, the table page. Any other writes and reads the same number of pages as before
 (`ShapeTableUnusedWorkBudgetTest`).
 
@@ -316,10 +320,9 @@ The measurement that led to these forms, with the ones that were not built, is `
 place, and without the change such a column is misread. Merging both branches reports `RowPage.java`; `RowLeafConformanceTest`,
 `RowPageQueryConformanceTest`, `spec/FMT-disk-format.md` and this document conflict between that branch and the writer's already.
 
-**The corpus inventory** (FMT-405) is on main and not on the base of this branch, so its rows cannot be written here. Main's detector finds a form by the name of its
-constant. The bits of the packed columns are called `FLAG_TEXT_NUMBERS`, `FLAG_TEXT_LETTERS` and `FLAG_TEXT_PACKED_DICTIONARY` for that reason, and main's detector, run over the classes of
-this branch, lists them. So the merge with main fails its inventory test until they have rows and a member that holds them. The other bits of a text column (`TEXT_OWN`, `TEXT_DIVISOR`)
-and the value classes have names that it does **not** find; whoever merges has to add them by hand or rename them.
+**The frozen corpus** has the packed columns since the merge of the writer's head `2c854b21`: `json-packed-texts` holds numbers, letters and decimals, each with and without a
+dictionary, and a divisor (`row-text:*` in the [inventory](../spec/FMT-corpus-inventory.md)). The scanner reads the descriptors of the bytes and not the names of constants, so the bits are called
+`TEXT_NUMBERS`, `TEXT_LETTERS` and `TEXT_PACKED_DICTIONARY` as their neighbours are.
 
 | Choice | Other choice and its price |
 |---|---|
@@ -709,11 +712,8 @@ page. The encoder declines such a page, as it has to, and the check of the test 
 case is now a test of its own (`aFragmentThatOnlyNamesAnOverflowPage`), and the numbers are those of the run after that.
 
 The histories clear the caches after a truncation: what a process keeps in memory about revisions that a truncation
-touched has a task of its own. They also leave out one length of text: a writer misreads a text of 1,009 to 1,014 bytes on this base when the page
-it goes on with holds it, always under `FULL` and under the others once it stored the page within its transaction. Main has the
-repair (#1682), and main's own test for it fails on `2e59ba5c`: under `FULL`, `DIFFERENTIAL` and `INCREMENTAL` with two revisions to restore
-as here, with `NegativeArraySizeException: -8`. The histories leave these lengths out under `FULL` and where they flush; the rest has them. Example: store `["x",["y",<text of 1,009 bytes>]]`, commit, reopen, remove the inner array:
-`NegativeArraySizeException`.
+touched has a task of its own. The runs of this part left out one length of text, because a writer misread a text of 1,009 to 1,014 bytes on
+the base they ran on. Main repaired that (#1682). Since the merge of the joined format branch the histories have texts of every length.
 
 The same with row pages in the store, which the reader reads. Each setting runs twice: once in the slotted form, and once with
 every page as rows that can be (1 and 3 revisions to restore) or with a random choice for each page (2 and 8).
@@ -757,9 +757,23 @@ writes from being lost in full or just released pages: with it on that head, the
 
 
 These histories found an error that is older than the row form: after a flush the writer could lose the name of a path, and the next insert at the
-path of a removed field failed ([post-mortem](postmortems/path-name-lost-after-flush.md)). It is repaired here; main has the same repair since #1727.
+path of a removed field failed ([post-mortem](postmortems/path-name-lost-after-flush.md)). Main had repaired it too (#1727), and its repair is the one in the code since the merge.
 They also found that a record out of the slots beside the rows referred to a page that the writer had released
 ([post-mortem](postmortems/row-page-record-bound-to-released-page.md)). That one needs row pages in a store, so no release has it.
+
+### The frozen corpus
+
+The corpus of FMT-404 came with the joined format branch, whose inventory did not know the row form. It has a section *Row pages* now: every page
+kind and flag, every value class, every form of the descriptors of links, revisions, numbers and texts, and each record kind that a
+shape can hold. A new constant of `ValueClass` without a row stops the check, so the next text form has to give the corpus a member.
+`json-rows` holds these forms, `json-defaults` the salt, and `json-packed-texts` the packed columns.
+
+The rule turned the pages of most members into rows, and 26 forms of the slotted page were in no store any more. The members that hold
+them store hashes now, so that both forms stay in the corpus; the rule itself keeps their pages slotted, and nothing is forced. The price is that
+these members no longer show their form without hashes. The other choice, a second member for each, would show both; its price is more files that are frozen for ever and a longer test.
+
+The suite of the joined branch also found that rows were joined without the refusal of a chain that is longer than the restore window (VER-307;
+[post-mortem](postmortems/row-pages-longer-chain-than-window.md)).
 
 ## Mutation testing
 
@@ -786,10 +800,6 @@ and the lane will ask for a decision:
 
 - The page that a commit leaves in the cache is slotted. The next reader gets the row page only from the
   store. A writer that handed over the rows would save memory and pay for it at the next change of the page.
-- Take the exception for texts of about 1,000 bytes out of `ModelHistory` once the base has main's repair (#1682).
-- On this base a move reads the moved record after the point where the transaction may flush, and the page of the record may be gone by then
-  (`JsonNodeTrxImpl.moveSubtreeToFirstChild`, `moveSubtreeToRightSibling`). It is older than the row form and happens on `2e59ba5c`. Main has the repair (#1727), so it
-  is not made a second time here. When main is merged, take its `PathSummaryReader.putMapping` too: it does what `keepName` does here.
 - The regions of the slotted form serve today's scans. Until scans can read rows, a store in
   the row form loses them.
 - `RowPageEncoder.encodeAgain` throws when a decoded record cannot be read back from its own image. No page reaches

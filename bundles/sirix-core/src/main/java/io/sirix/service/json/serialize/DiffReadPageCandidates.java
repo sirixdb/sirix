@@ -13,6 +13,7 @@ import io.sirix.settings.Constants;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 
 import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
 
 
 /**
@@ -41,10 +42,8 @@ final class DiffReadPageCandidates {
     final StorageEngineReader newStorage = newReader.getStorageEngineReader();
     final var oldRoot = oldStorage.getActualRevisionRootPage();
     final var newRoot = newStorage.getActualRevisionRootPage();
-    final int height = oldRoot.getCurrentMaxLevelOfDocumentIndexIndirectPages();
-    if (height != newRoot.getCurrentMaxLevelOfDocumentIndexIndirectPages()) {
-      return null;
-    }
+    final int oldHeight = oldRoot.getCurrentMaxLevelOfDocumentIndexIndirectPages();
+    final int newHeight = newRoot.getCurrentMaxLevelOfDocumentIndexIndirectPages();
     final boolean namesSame = sameReference(oldRoot.getNamePageReference(), newRoot.getNamePageReference());
     if (sameReference(oldRoot.getIndirectDocumentIndexPageReference(),
         newRoot.getIndirectDocumentIndexPageReference())) {
@@ -56,8 +55,8 @@ final class DiffReadPageCandidates {
       return null;
     }
     final DiffReadPageCandidates comparison = new DiffReadPageCandidates(oldStorage, newStorage, work);
-    if (!comparison.changedLeaves(oldRoot.getIndirectDocumentIndexPageReference(),
-        newRoot.getIndirectDocumentIndexPageReference(), height, 0)) {
+    if (!comparison.changedLeaves(oldRoot.getIndirectDocumentIndexPageReference(), oldHeight,
+        newRoot.getIndirectDocumentIndexPageReference(), newHeight, 0)) {
       return null;
     }
     if (comparison.dirty.isEmpty()) {
@@ -73,8 +72,13 @@ final class DiffReadPageCandidates {
     return comparison.changedRecords(oldReader, newReader, keys);
   }
 
-  private boolean changedLeaves(final PageReference before, final PageReference after, final int height,
-      final long prefix) {
+  /**
+   * Collects the leaves on which two tries differ. A trie that outgrew its height has its former root
+   * as the first child of the new one, so the lower trie is compared with the first child of each
+   * extra level and has nothing at the others.
+   */
+  private boolean changedLeaves(final PageReference before, final int oldHeight, final PageReference after,
+      final int newHeight, final long prefix) {
     work.check();
     if (sameReference(before, after)) {
       return true;
@@ -82,24 +86,39 @@ final class DiffReadPageCandidates {
     if (!durable(before) || !durable(after)) {
       return false;
     }
+    final int height = Math.max(oldHeight, newHeight);
     if (height == 0) {
       dirty.add(prefix);
       return true;
     }
-    final IndirectPage oldPage = before == null
+    final boolean descendOld = oldHeight == height;
+    final boolean descendNew = newHeight == height;
+    final IndirectPage oldPage = before == null || !descendOld
         ? null
         : oldStorage.dereferenceIndirectPageReference(before);
-    final IndirectPage newPage = after == null
+    final IndirectPage newPage = after == null || !descendNew
         ? null
         : newStorage.dereferenceIndirectPageReference(after);
     for (int i = 0; i < Constants.INP_REFERENCE_COUNT; i++) {
-      final PageReference oldChild = oldPage == null
-          ? null
-          : oldPage.referenceAt(i);
-      final PageReference newChild = newPage == null
-          ? null
-          : newPage.referenceAt(i);
-      if (!changedLeaves(oldChild, newChild, height - 1, (prefix << Constants.INP_REFERENCE_COUNT_EXPONENT) | i)) {
+      final boolean oldBelow = !descendOld && i == 0;
+      final boolean newBelow = !descendNew && i == 0;
+      final PageReference oldChild = oldBelow
+          ? before
+          : oldPage == null
+              ? null
+              : oldPage.referenceAt(i);
+      final PageReference newChild = newBelow
+          ? after
+          : newPage == null
+              ? null
+              : newPage.referenceAt(i);
+      if (!changedLeaves(oldChild, oldBelow
+          ? oldHeight
+          : height - 1, newChild,
+          newBelow
+              ? newHeight
+              : height - 1,
+          (prefix << Constants.INP_REFERENCE_COUNT_EXPONENT) | i)) {
         return false;
       }
     }
@@ -149,8 +168,8 @@ final class DiffReadPageCandidates {
               continue;
             }
             // Tombstones are absent from both endpoint trees regardless of their bytes.
-            final boolean oldLive = oldPresent && before.getSlotNodeKindId(slot) != NodeKind.DELETE.getId();
-            final boolean newLive = newPresent && after.getSlotNodeKindId(slot) != NodeKind.DELETE.getId();
+            final boolean oldLive = oldPresent && !isTombstone(before, slot);
+            final boolean newLive = newPresent && !isTombstone(after, slot);
             if (oldLive || newLive) {
               keys.add(base + slot);
             }
@@ -167,6 +186,20 @@ final class DiffReadPageCandidates {
       return null;
     }
     return (KeyValueLeafPage) result.page();
+  }
+
+  /**
+   * A removed record is stored in serialized form: the slot directory names no kind for it, its first
+   * byte does. A live record close to the largest inline size can be stored in that form as well.
+   */
+  private static boolean isTombstone(final KeyValueLeafPage page, final int slot) {
+    if (page.getSlotNodeKindId(slot) != 0 || !page.isSlotSet(slot)) {
+      return false;
+    }
+    page.ensureChunkFor(slot);
+    final MemorySegment stored = page.getSlottedPage();
+    return stored.get(ValueLayout.JAVA_BYTE,
+        PageLayout.HEAP_START + (long) PageLayout.getDirHeapOffset(stored, slot)) == NodeKind.DELETE.getId();
   }
 
   private static boolean identicalSlot(final KeyValueLeafPage before, final KeyValueLeafPage after, final int slot,

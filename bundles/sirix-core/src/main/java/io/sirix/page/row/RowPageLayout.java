@@ -68,12 +68,12 @@ final class RowPageLayout {
   static final int NUMBER_ZERO_BITS = 0xF8 | 1 << 15;
   /** The bit of a text column that a later version may use. */
   static final int TEXT_RESERVED_BITS = FormatReservations.RESERVED_ROW_PAGE_TEXT_CODED_BIT;
-  static final int FLAG_TEXT_NUMBERS = 1 << 1;
+  static final int TEXT_NUMBERS = 1 << 1;
   static final int TEXT_OWN = 1 << 2;
   static final int TEXT_DIVISOR = 1 << 3;
   static final int TEXT_BASE_SHIFT = 4;
-  static final int FLAG_TEXT_LETTERS = 1 << 6;
-  static final int FLAG_TEXT_PACKED_DICTIONARY = 1 << 7;
+  static final int TEXT_LETTERS = 1 << 6;
+  static final int TEXT_PACKED_DICTIONARY = 1 << 7;
   static final int MAX_DIVISOR = (1 << 27) - 1;
   /** The largest divisor of a text column with numbers; a reader has one bit less for it. */
   static final int MAX_TEXT_DIVISOR = (1 << 26) - 1;

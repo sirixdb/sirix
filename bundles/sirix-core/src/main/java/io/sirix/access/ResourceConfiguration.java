@@ -1176,7 +1176,25 @@ public final class ResourceConfiguration {
 
   private static ResourceConfiguration deserialize(final Path file, final boolean forTool) {
     final Path configFile = file.resolve(ResourcePaths.CONFIG_BINARY.getPath());
-    try (final JsonReader jsonReader = new JsonReader(new StringReader(readVerifiedText(configFile)))) {
+    final byte[] content;
+    try {
+      content = Files.readAllBytes(configFile);
+    } catch (final IOException unreadable) {
+      throw new SirixIOException(unreadable);
+    }
+    try {
+      return deserialize(file, forTool, configFile, content);
+    } catch (final RuntimeException refusal) {
+      // Every open reads the settings, so the version is looked for on its own only on this path.
+      requireSupportedBinaryEncoding(content, configFile);
+      throw refusal;
+    }
+  }
+
+  private static ResourceConfiguration deserialize(final Path file, final boolean forTool, final Path configFile,
+      final byte[] content) {
+    try (final JsonReader jsonReader =
+        new JsonReader(new StringReader(TextFileChecksum.openJson(content, configFile)))) {
       jsonReader.beginObject();
       // Binary encoding version.
       expectField(jsonReader, JSONNAMES[0], configFile);
@@ -1428,15 +1446,9 @@ public final class ResourceConfiguration {
   }
 
   /**
-   * The text of a settings file whose checksum holds (CONF-114). Another format version is named
-   * first: how its files end is not ours to judge.
+   * Refuses settings of another format version, wherever they name it. That goes before any other
+   * refusal (CONF-114): how files of another version look and end is not ours to judge.
    */
-  private static String readVerifiedText(final Path configFile) throws IOException {
-    final byte[] content = Files.readAllBytes(configFile);
-    requireSupportedBinaryEncoding(content, configFile);
-    return TextFileChecksum.openJson(content, configFile);
-  }
-
   private static void requireSupportedBinaryEncoding(final byte[] content, final Path configFile) {
     try (final JsonReader reader =
         new JsonReader(new InputStreamReader(new ByteArrayInputStream(content), StandardCharsets.UTF_8))) {
@@ -1775,10 +1787,17 @@ public final class ResourceConfiguration {
     }
 
     /**
-     * Set the maximum number of revisions to restore.
+     * Set the restore window: the largest number of stored fragments one page is restored from. It
+     * bounds the work of a read, not the number of revisions kept.
      *
-     * @param revisionsToRestore number of versions to restore
+     * <p>
+     * A larger window stores smaller changes and reads more fragments. With a window of 1 every changed
+     * page is stored in full under every versioning type. {@link VersioningType#FULL} always does so. A
+     * window above 256 works like one of 256, the most fragments a page can be stored as.
+     *
+     * @param revisionsToRestore the restore window, at least 1
      * @return reference to the builder object
+     * @throws IllegalArgumentException if the window is zero or negative
      */
     public Builder maxNumberOfRevisionsToRestore(final int revisionsToRestore) {
       checkArgument(revisionsToRestore > 0, "revisionsToRestore must be > 0!");
@@ -2012,18 +2031,18 @@ public final class ResourceConfiguration {
      * Set the valid time configuration for bitemporal queries.
      *
      * <p>
-     * When set, this enables first-class valid time support with optimized bitemporal queries using
-     * functions like jn:valid-at() and jn:open-bitemporal().
+     * When set, this enables valid time queries using {@code jn:valid-at}/{@code jn:open-bitemporal}
+     * for JSON and {@code xn:valid-at}/{@code xn:open-bitemporal} for XML.
      * </p>
      *
      * <p>
-     * The persistent valid-time interval index and two {@code xs:dateTime} CAS indexes over the
-     * valid-time fields are created automatically by the store layers (JSONiq
+     * For JSON, the persistent valid-time interval index and two {@code xs:dateTime} CAS indexes over
+     * the valid-time fields are created automatically by the store layers (JSONiq
      * {@code jn:store}/{@code jn:load} with valid-time options and the REST create handler); resources
      * created directly through the Java API can create them explicitly via
      * {@code jn:create-valid-time-index}/{@code jn:create-cas-index} or the
      * {@code io.sirix.query.json.ValidTimeIndexes} helper. Setting this configuration alone does not
-     * create any index.
+     * create any index. XML queries use an exact scan; XML indexes are deferred (VER-403).
      * </p>
      *
      * @param validTimeConfig the valid time configuration, or null to disable
@@ -2064,8 +2083,14 @@ public final class ResourceConfiguration {
      * setting the paths alone does not create any index.
      * </p>
      *
-     * @param validFromPath JSON path to the validFrom field (e.g., "$.validFrom" or "validFrom")
-     * @param validToPath JSON path to the validTo field (e.g., "$.validTo" or "validTo")
+     * <p>
+     * In an XML database the paths are those of {@link XmlValidTimePath}: {@code "@validFrom"} is an
+     * attribute of the record element, {@code "validFrom"} a direct child element. Creating the
+     * resource refuses any other path (CONF-112).
+     * </p>
+     *
+     * @param validFromPath path to the start bound; XML paths follow {@link XmlValidTimePath}
+     * @param validToPath path to the end bound; XML paths follow {@link XmlValidTimePath}
      * @return reference to the builder object
      * @throws NullPointerException if any argument is null
      */
@@ -2078,7 +2103,8 @@ public final class ResourceConfiguration {
      * Enable valid time support using convention-based field names.
      *
      * <p>
-     * This uses the standard field names "_validFrom" and "_validTo".
+     * This uses the standard JSON field names "_validFrom" and "_validTo". For an XML resource pass
+     * {@link ValidTimeConfig#withConventionalXmlPaths()} to {@link #validTimeConfig(ValidTimeConfig)}.
      * </p>
      *
      * <p>
