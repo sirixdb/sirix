@@ -21,7 +21,18 @@ import java.util.function.LongFunction;
  * conflict can restart on the general path with the original leaves intact.
  */
 final class ProjectionOrderLabelPatch {
-  private record Replacement(byte[] keys, byte[] descriptor, byte[] first, byte[] last) {
+  private static final class Replacement {
+    final byte[] keys;
+    final byte[] descriptor;
+    final byte[] first;
+    final byte[] last;
+
+    Replacement(final byte[] keys, final byte[] descriptor, final byte[] first, final byte[] last) {
+      this.keys = keys;
+      this.descriptor = descriptor;
+      this.first = first;
+      this.last = last;
+    }
   }
 
   // Writer-confined scratch, bounded by one leaf. Only encoded segments and edges outlive stage().
@@ -71,7 +82,7 @@ final class ProjectionOrderLabelPatch {
     }
     for (final var entry : staged.int2ObjectEntrySet()) {
       final Replacement replacement = entry.getValue();
-      storage.putOrderLabels(entry.getIntKey(), replacement.keys(), replacement.descriptor());
+      storage.putOrderLabels(entry.getIntKey(), replacement.keys, replacement.descriptor);
     }
     return staged.size();
   }
@@ -144,7 +155,7 @@ final class ProjectionOrderLabelPatch {
     // Check an internal seam once, at its left end, using BOTH final labels.
     if (left != 0 && !staged.containsKey(left)) {
       final KeysView prior = lookup.keys(left).view();
-      if (prior.compareOrderLabelAt(prior.recordKeys().length - 1, replacement.first()) >= 0) {
+      if (prior.compareOrderLabelAt(prior.recordKeys().length - 1, replacement.first) >= 0) {
         return false;
       }
     }
@@ -153,7 +164,7 @@ final class ProjectionOrderLabelPatch {
     }
     final Replacement next = staged.get(right);
     return next == null
-        ? lookup.keys(right).view().compareOrderLabelAt(0, replacement.last()) > 0
-        : Arrays.compareUnsigned(replacement.last(), next.first()) < 0;
+        ? lookup.keys(right).view().compareOrderLabelAt(0, replacement.last) > 0
+        : Arrays.compareUnsigned(replacement.last, next.first) < 0;
   }
 }

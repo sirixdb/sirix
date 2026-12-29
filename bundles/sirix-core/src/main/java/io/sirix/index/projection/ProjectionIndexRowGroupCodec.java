@@ -345,6 +345,9 @@ final class ProjectionIndexRowGroupCodec {
     out.write(bytes, 0, length);
   }
 
+  // Per encoder thread, at most 4,224 bytes of primitive array data plus headers and plan fields.
+  // Removing the scratch after each call would allocate both arrays again for every page.
+  @SuppressWarnings("java:S5164")
   private static final ThreadLocal<LabelPlan> LABEL_PLAN = ThreadLocal.withInitial(LabelPlan::new);
 
   private static final class LabelPlan {
@@ -618,7 +621,7 @@ final class ProjectionIndexRowGroupCodec {
     final BitWriter suffixWriter = new BitWriter(out);
     for (int row = 0; row < rowCount; row++) {
       final int suffix = offsets[row + 1] - offsets[row] - plan.prefixes[row];
-      suffixWriter.write(suffix - plan.minSuffix, plan.suffixWidth);
+      suffixWriter.write((long) suffix - plan.minSuffix, plan.suffixWidth);
     }
     suffixWriter.flush();
 
@@ -810,6 +813,8 @@ final class ProjectionIndexRowGroupCodec {
   }
 
   // No callbacks between unpacking and the last read. Neither array escapes the reader thread.
+  // Each decoder thread keeps two 1,024-int arrays (8 KiB of data) instead of allocating them per page.
+  @SuppressWarnings("java:S5164")
   private static final ThreadLocal<DecodeLengths> DECODE_LENGTHS = ThreadLocal.withInitial(DecodeLengths::new);
 
   private static final class DecodeLengths {
