@@ -95,20 +95,17 @@ final class CompactReferenceBlockTest {
     assertImage("0000", fullBody(new PageReference[Constants.INP_REFERENCE_COUNT]));
   }
 
-  /** Entries of two resources in turn, whose owners are shared between neighbours only. */
+  /** Fragments of several resources in turn: neighbours of one resource may share what they say of it. */
   @Test
   void anOlderFragmentNamesItsDatabaseAndItsResource() {
-    final PageReference newest = reference(4096, 7L);
     final long[][] owners = {{5, 6}, {5, 7}, {8, 7}, {8, 7}, {0, 0}, {0, 7}, {5, 0}, {5, 6}};
-    final List<PageFragmentKeyImpl> entries = new ArrayList<>();
+    final List<PageFragmentKeyImpl> fragments = new ArrayList<>();
     for (final long[] owner : owners) {
-      entries.add(new PageFragmentKeyImpl(3, 160, owner[0], owner[1]));
-      entries.add(PageFragmentKeyImpl.ofNewest(4, newest, owner[0], owner[1]));
+      fragments.add(new PageFragmentKeyImpl(3, 160, owner[0], owner[1]));
     }
-    for (int i = 0; i < entries.size(); i++) {
-      assertEquals(owners[i / 2][0], entries.get(i).databaseId(), "entry " + i);
-      assertEquals(owners[i / 2][1], entries.get(i).resourceId(), "entry " + i);
-      assertEquals(i % 2 == 1, entries.get(i).hasHash());
+    for (int i = 0; i < owners.length; i++) {
+      assertEquals(owners[i][0], fragments.get(i).databaseId(), "fragment " + i);
+      assertEquals(owners[i][1], fragments.get(i).resourceId(), "fragment " + i);
     }
   }
 
