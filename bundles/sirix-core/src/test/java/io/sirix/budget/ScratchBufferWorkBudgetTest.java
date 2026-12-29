@@ -18,6 +18,7 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.cache.Allocators;
 import io.sirix.io.StorageType;
 import io.sirix.node.BytesOut;
+import io.sirix.page.SlottedPages;
 import io.sirix.service.json.shredder.JsonShredder;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -195,6 +196,7 @@ final class ScratchBufferWorkBudgetTest {
   }
 
   @Test
+  @SlottedPages("the staging of a slotted body")
   void overflowCarriersAndFieldResizesBorrowTheirWorkspaces() throws Exception {
     final Path databasePath = JsonTestHelper.PATHS.PATH1.getFile();
     Databases.createJsonDatabase(new DatabaseConfiguration(databasePath));
