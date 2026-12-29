@@ -16,6 +16,7 @@ import java.io.IOException;
 import java.lang.management.ManagementFactory;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -44,7 +45,10 @@ import org.junit.jupiter.api.io.TempDir;
 @Verifies("QRY-910")
 final class XmlValidTimeBoundReaderAllocationBudgetTest {
   private static final int RECORDS = 2_000;
-  private static final int RUNS = 5;
+  /** So many runs of each resource in a row must cost the same before they are compared. */
+  private static final int SETTLED_RUNS = 3;
+  private static final int SETTLED_BYTES = RECORDS / 4;
+  private static final int MOST_RUNS = 200;
   private static final String FROM = "2027-01-01T00:00:00Z";
   private static final String TO = "2028-01-01T00:00:00Z";
   /** Long enough that parsing it once per row would show, and still one NCName. */
@@ -113,23 +117,40 @@ final class XmlValidTimeBoundReaderAllocationBudgetTest {
    * Reading {@code resource} must allocate less than one extra byte per record over
    * {@code reference}, compared over whole runs. Equal rounded averages already allow a difference of
    * up to RECORDS - 1 bytes, so the largest accepted difference does not grow; only the accident of
-   * where the rounding boundary lies is gone. The runs alternate, so that what the JVM compiles
-   * meanwhile changes both. The least of a few runs counts: the first ones also pay for class loading
-   * and page reads.
+   * where the rounding boundary lies is gone.
+   *
+   * <p>
+   * What a run allocates changes in steps of 24 bytes per record and more while the JVM compiles,
+   * down and up again. The runs of both resources alternate, and they are compared once neither has
+   * changed over a few of them: then no step lies between the readings. Proven with a 16-byte object
+   * for every 8th record, which fails for each path; one for every 16th record lies exactly on the
+   * limit.
    */
   private static void assertNothingAddedPerRecord(final SirixCompileChain chain, final SirixQueryContext context,
       final String bound, final String reference, final String resource, final long answers) {
-    long expected = Long.MAX_VALUE;
-    long actual = Long.MAX_VALUE;
-    for (int run = 0; run < RUNS; run++) {
-      expected = Math.min(expected, allocatedBytes(chain, context, reference, bound, answers));
-      actual = Math.min(actual, allocatedBytes(chain, context, resource, bound, answers));
+    final long[] expected = new long[SETTLED_RUNS];
+    final long[] actual = new long[SETTLED_RUNS];
+    int runs = 0;
+    while (runs < SETTLED_RUNS || !isSettled(expected) || !isSettled(actual)) {
+      assertTrue(runs < MOST_RUNS, "the allocation never settled: " + Arrays.toString(expected) + " bytes in '"
+          + reference + "', " + Arrays.toString(actual) + " bytes in '" + resource + "'");
+      expected[runs % SETTLED_RUNS] = allocatedBytes(chain, context, reference, bound, answers);
+      actual[runs % SETTLED_RUNS] = allocatedBytes(chain, context, resource, bound, answers);
+      runs++;
     }
-    final long difference = actual - expected;
+    final long difference = least(actual) - least(expected);
     assertTrue(difference < RECORDS,
-        "sdb:" + bound + " of " + RECORDS + " records in '" + resource + "': " + actual + " bytes, in '" + reference
-            + "': " + expected + " bytes, difference: " + difference + " bytes, limit (exclusive): " + RECORDS
-            + " bytes");
+        "sdb:" + bound + " of " + RECORDS + " records in '" + resource + "': " + Arrays.toString(actual)
+            + " bytes, in '" + reference + "': " + Arrays.toString(expected) + " bytes, difference: " + difference
+            + " bytes, limit (exclusive): " + RECORDS + " bytes, after " + runs + " runs");
+  }
+
+  private static boolean isSettled(final long[] readings) {
+    return Arrays.stream(readings).max().orElseThrow() - least(readings) < SETTLED_BYTES;
+  }
+
+  private static long least(final long[] readings) {
+    return Arrays.stream(readings).min().orElseThrow();
   }
 
   private static long allocatedBytes(final SirixCompileChain chain, final SirixQueryContext context,
