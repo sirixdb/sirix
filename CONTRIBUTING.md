@@ -32,7 +32,8 @@ version fails while a published module has one
 
 ### Requirements
 
-- Java 25+ (with `--enable-preview`)
+- Java 25+ ([published-library JVM requirements](spec/JAPI-java-api.md#japi-114--one-jvm-option);
+  query tests use a preview API as configured in `bundles/sirix-query/build.gradle`)
 - Gradle 9.1+ (or use the included wrapper)
 - For optional native image builds, use the
   [native toolchain and builder-JDK setup](docs/NATIVE_IMAGE.md#toolchain).

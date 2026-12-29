@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>example</groupId>
+  <artifactId>first-program</artifactId>
+  <version>1</version>
+
+  <properties>
+    <sirix.version>1.0.0-beta7</sirix.version>
+    <!-- The class to start: mvn compile exec:exec -Dexample=LawHistory -->
+    <example>OrderHistory</example>
+    <maven.compiler.release>25</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>io.sirix</groupId>
+      <artifactId>sirix-query</artifactId>
+      <version>${sirix.version}</version>
+    </dependency>
+    <!-- Only 1.0.0-beta7 and older need this entry. Later versions of sirix-query bring it along. -->
+    <dependency>
+      <groupId>io.sirix</groupId>
+      <artifactId>sirix-core</artifactId>
+      <version>${sirix.version}</version>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <version>3.14.1</version>
+      </plugin>
+      <plugin>
+        <artifactId>maven-enforcer-plugin</artifactId>
+        <version>3.6.2</version>
+        <executions>
+          <execution>
+            <goals><goal>enforce</goal></goals>
+            <configuration>
+              <rules>
+                <requireJavaVersion>
+                  <version>[25,)</version>
+                  <message>SirixDB needs JDK 25. Install it and set JAVA_HOME to its folder.</message>
+                </requireJavaVersion>
+              </rules>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <groupId>org.codehaus.mojo</groupId>
+        <artifactId>exec-maven-plugin</artifactId>
+        <version>3.6.3</version>
+        <configuration>
+          <executable>${java.home}/bin/java</executable>
+          <arguments>
+            <!-- Required: SirixDB uses the Vector API. -->
+            <argument>--add-modules=jdk.incubator.vector</argument>
+            <!-- Recommended: without it the JVM prints a warning. -->
+            <argument>--enable-native-access=ALL-UNNAMED</argument>
+            <!-- Only 1.0.0-beta7 and older: keeps the logging library quiet. -->
+            <argument>-Dlogback.statusListenerClass=ch.qos.logback.core.status.NopStatusListener</argument>
+            <argument>-classpath</argument>
+            <classpath/>
+            <argument>${example}</argument>
+          </arguments>
+        </configuration>
+      </plugin>
+    </plugins>
+  </build>
+</project>

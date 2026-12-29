@@ -275,7 +275,7 @@ jobs:
           GNUPGHOME="$(mktemp -d)"
           export GNUPGHOME
           gpg --batch --passphrase '' --quick-generate-key 'Rehearsal <rehearsal@example.invalid>' default default 1d
-          ./gradlew publishToMavenLocal "-Dmaven.repo.local=$RUNNER_TEMP/jars" --no-daemon
+          ./gradlew publishToMavenLocal -PsignLocalPublication=true "-Dmaven.repo.local=$RUNNER_TEMP/jars" --no-daemon
           if [ "$BREAK" = jars ]; then
             tests/release/break-artifact.sh "maven:$RUNNER_TEMP/jars"
           fi

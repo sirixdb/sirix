@@ -2,38 +2,17 @@
 
 ## 1.0.0 (unreleased)
 
-- Add [TXN-706](TXN-transactions-durability.md#txn-706--a-failing-disk-costs-no-committed-revision):
-  what is true after each write, short write, file extension and force of a commit fails, in the
-  order of the writes; what the next commit does in the same and in a new process; that an open goes
-  back to the newest complete revision, says so in the log and refuses a store whose intact beacons
-  name an unreadable revision; that a commit without its diff file returns and a later diff is
-  computed; that closing a finished writer releases it; and that a failure in a derived resource does
-  not keep the database from closing.
-- Specify [TXN-705](TXN-transactions-durability.md#txn-705--unknown-durability-outcome-and-no-fsync-retry)
-  in seven clauses and implement it: when the outcome of a commit is unknown (a failed durability
-  barrier in any phase, or any failure between the start of hardening and the commit point), the
-  fields of `CommitOutcomeUnknownException`, the fence that refuses every write and issues no
-  further force until the open database closes, which revision a session opened during the fence
-  shows, what close does, how a reopen ends the fence, the
-  resolution by `ResourceSession.resolveCommitOutcome`, and what REST, MCP, the command line and the
-  query store report. The first recovery after a reopen writes both beacons of the accepted frontier
-  again, so that the resolved outcome survives a power failure; a truncation whose barrier failed
-  leaves the history in doubt and refuses every write until the reopen; a timed commit is reported by the next
-  operation or the close; and an operation refused because of another transaction's commit is told
-  apart from that commit. [TXN-704](TXN-transactions-durability.md#txn-704--unknown-async-outcome-fences-the-resource)
-  moves from designed to partial; a failure inside hardening leaves
-  [TXN-305](TXN-transactions-durability.md#txn-305--known-pre-commit-point-failure).
-  [JAPI-106](JAPI-java-api.md#japi-106--errors-preserve-outcome-distinctions) gains the three
-  declarations in the stable manifest, and
-  [REST-209](REST-api.md#rest-209--error-status-and-safe-response) the response of an unknown
-  outcome.
-- Amend [CONV-202](CONV-conventions.md#conv-202--pr-mutation-verdict-with-dispositions) with one
-  exception to "an uncovered mutant is never dispositioned": a mutant that removes a call which ends
-  the JVM (`System.exit`, `Runtime.exit`, `Runtime.halt`) may have a `killed-out-of-lane` entry,
-  whose named test runs the program in its own process. The reporter decides it from the reported
-  mutator and description. [CONV-103](CONV-conventions.md#conv-103--specification-before-implementation)
-  and [CONV-201](CONV-conventions.md#conv-201--mutation-disposition-record) name that test; every
-  other uncovered mutant stays refused.
+- Add [JAPI-118](JAPI-java-api.md#japi-118--a-new-version-in-one-call) and
+  [JAPI-308](JAPI-java-api.md#japi-308--a-new-version-keeps-the-identity-of-its-fields). One call stores
+  a complete new JSON document as the next revision and returns the difference. In an import, a field
+  that keeps its name and its JSON type keeps its node key, so its history goes on when the value
+  changes. This changes the difference and the node keys after `jn:import`, not its document, and no
+  stored byte changes its form.
+- Add [JAPI-114](JAPI-java-api.md#japi-114--one-jvm-option) to
+  [JAPI-117](JAPI-java-api.md#japi-117--one-dependency-is-enough-to-compile). A program needs one JVM
+  option, `--add-modules=jdk.incubator.vector`; the first call names it when it is missing; the
+  library leaves standard output to the program; `sirix-query` alone is enough to compile. No stored
+  byte changes.
 - Add [TXN-912](TXN-transactions-durability.md#txn-912--a-write-takes-effect-or-is-refused). A call that
   returns normally has taken effect, however large the value and however full the page, and a commit
   stores what the transaction read. A change that cannot be stored is refused with an exception that
@@ -133,6 +112,38 @@
   a failed open of a read transaction, a path summary or a storage reader releases everything it
   acquired and leaves the session usable, also after an interrupted read closed a shared file
   channel or a grown file could not be mapped.
+- Add [TXN-706](TXN-transactions-durability.md#txn-706--a-failing-disk-costs-no-committed-revision):
+  what is true after each write, short write, file extension and force of a commit fails, in the
+  order of the writes; what the next commit does in the same and in a new process; that an open goes
+  back to the newest complete revision, says so in the log and refuses a store whose intact beacons
+  name an unreadable revision; that a commit without its diff file returns and a later diff is
+  computed; that closing a finished writer releases it; and that a failure in a derived resource does
+  not keep the database from closing.
+- Specify [TXN-705](TXN-transactions-durability.md#txn-705--unknown-durability-outcome-and-no-fsync-retry)
+  in seven clauses and implement it: when the outcome of a commit is unknown (a failed durability
+  barrier in any phase, or any failure between the start of hardening and the commit point), the
+  fields of `CommitOutcomeUnknownException`, the fence that refuses every write and issues no
+  further force until the open database closes, which revision a session opened during the fence
+  shows, what close does, how a reopen ends the fence, the
+  resolution by `ResourceSession.resolveCommitOutcome`, and what REST, MCP, the command line and the
+  query store report. The first recovery after a reopen writes both beacons of the accepted frontier
+  again, so that the resolved outcome survives a power failure; a truncation whose barrier failed
+  leaves the history in doubt and refuses every write until the reopen; a timed commit is reported by the next
+  operation or the close; and an operation refused because of another transaction's commit is told
+  apart from that commit. [TXN-704](TXN-transactions-durability.md#txn-704--unknown-async-outcome-fences-the-resource)
+  moves from designed to partial; a failure inside hardening leaves
+  [TXN-305](TXN-transactions-durability.md#txn-305--known-pre-commit-point-failure).
+  [JAPI-106](JAPI-java-api.md#japi-106--errors-preserve-outcome-distinctions) gains the three
+  declarations in the stable manifest, and
+  [REST-209](REST-api.md#rest-209--error-status-and-safe-response) the response of an unknown
+  outcome.
+- Amend [CONV-202](CONV-conventions.md#conv-202--pr-mutation-verdict-with-dispositions) with one
+  exception to "an uncovered mutant is never dispositioned": a mutant that removes a call which ends
+  the JVM (`System.exit`, `Runtime.exit`, `Runtime.halt`) may have a `killed-out-of-lane` entry,
+  whose named test runs the program in its own process. The reporter decides it from the reported
+  mutator and description. [CONV-103](CONV-conventions.md#conv-103--specification-before-implementation)
+  and [CONV-201](CONV-conventions.md#conv-201--mutation-disposition-record) name that test; every
+  other uncovered mutant stays refused.
 - Add [QRY-804](QRY-query-execution.md#qry-804--every-reader-a-query-opens-has-one-owner): in
   sirix-query the database handle owns a resource session, and the code that opens a reader closes
   it on success, refusal and exception unless the value it returns reads through it. Closing one

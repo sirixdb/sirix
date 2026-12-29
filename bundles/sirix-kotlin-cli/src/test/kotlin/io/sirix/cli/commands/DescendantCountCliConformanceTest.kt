@@ -243,11 +243,8 @@ internal class DescendantCountCliConformanceTest {
         val output = Files.createTempFile(directory, "cli", ".log")
         val command = mutableListOf(
             Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-            "--enable-preview",
             "--add-modules=jdk.incubator.vector",
             "--enable-native-access=ALL-UNNAMED",
-            "--add-opens", "java.base/sun.nio.ch=ALL-UNNAMED",
-            "--add-opens", "java.base/java.nio=ALL-UNNAMED",
             "-Xmx512m",
             "-Djava.io.tmpdir=$directory"
         )
