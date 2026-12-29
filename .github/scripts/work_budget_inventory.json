@@ -72,6 +72,7 @@
     "io.sirix.index.interval.ValidTimeScanWorkTest",
     "io.sirix.service.validtime.ValidTimeSplitAllocationBudgetTest",
     "io.sirix.budget.ValidTimeTimestampAllocationBudgetTest",
+    "io.sirix.budget.ValuePageWorkBudgetTest",
     "io.sirix.access.trx.node.WriterCatalogueHandoffTest",
     "io.sirix.budget.WriterListenerRetentionBudgetTest",
     "io.sirix.access.trx.node.xml.XmlHashFoldAllocationBudgetTest",
