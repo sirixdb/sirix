@@ -10,7 +10,7 @@ own document. Everything here is counted, except the processor time in
 ## Parts
 
 `Main` is the merge base `ac48cdf65`. Main `0f01d501e` was merged after the seven parts (`2aa440070`), and main
-`1162284379` after the repairs of the format audit; [what main's versions decided](#decisions-of-the-merge-of-main) is listed
+`1162284379` after the repairs of the format audit, then `31d7b0d9e`; [what main's versions decided](#decisions-of-the-merge-of-main) is listed
 below. Each part is one merge commit, in this order. "Later commits"
 are those that change the same files under `src/main`.
 
@@ -117,6 +117,9 @@ what a part adds on top was carried over by hand.
 * **Searches and other comparisons are counted apart.** Main counts the key bytes a search reads. Comparing two keys of a
   packed leaf outside a search counted there too; it now has a counter of its own (`HOTLeafPage.packedComparisonReads`), and
   the budget of the valid-time scan bounds the sum of both.
+* **Writes that leave a full page (#1727).** Merged on 2026-12-29, after the counts, without a conflict and without a decision.
+  It stores no byte differently: the commits of 1, 200 and 5,000 records, counted again with it on both sides, are the same to
+  the byte.
 * **Two inputs of main's restore window test.** It changed the settings file without its checksum (CONF-114) and stored node
   histories that go down (`2004, 1008`), which VER-207 excludes and FMT-241 refuses to write. The test now writes a settings
   file with its checksum and ascending histories. What it asserts is unchanged.
@@ -436,13 +439,14 @@ changed no answer, none gave a wrong one. The commands are in [VERIFICATION.md](
 
 The random histories of `io.sirix.durability` found four faults that main `1162284379` has in the same way. No part of this
 branch touches their code, and none is repaired here: each repair is a change of its own, and the first two need a decision.
+Tried again after the merge of #1727, which repairs other lost writes: all four are still there.
 
 | Fault | Smallest example | What happens | Cause |
 |---|---|---|---|
 | **Half a surrogate pair is stored as `?`** (JSON) | `setStringValue("\uD800")`, commit, read | The commit succeeds and the text reads back as `?`. The same holds for inserted strings, for record names and for names in loaded JSON, so two different names can become one. XML refuses such a text. | The text is encoded with `getBytes(UTF_8)`, which replaces what it cannot encode. |
 | **Two siblings get the same Dewey ID** (JSON and XML, `useDeweyIDs(true)`) | An array with one number; insert at positions 0, 0, 1, 2; remove the item at 1; insert at 1 | The commit succeeds. Items 0 and 1 both have the ID `1.17.5`, so an order by Dewey ID is wrong. A later insert between them fails. | `SirixDeweyID.newBetween("1.17.5", "1.17.8.17")` returns `1.17.5`: the middle of 5 and 8 is 6, and making it odd subtracts 1. It has to add 1 when the left number is odd and the right one is 3 higher. |
-| **A compressed XML text of about 1,400 bytes or more cannot be read** (`useTextCompression(true)`, off by default) | Insert a comment of 1,400 random letters, commit, read | The commit succeeds. Every read fails with `incorrect header check`; the plain text is still in the file. The same holds for text and processing instructions. | `NodeKind.serialize` writes the mark "compressed" and then calls `getRawValue()`, which returns the plain bytes. |
-| **An XML move fails after a commit** (`useDeweyIDs(true)`) | Two children, commit, move the second to the front with the same writer | `NullPointerException`; nothing is stored. A new writer can do it. | `XmlDeweyIDManager` keeps the storage writer of the first transaction. |
+| **A compressed XML text of about 1,550 bytes or more cannot be read** (`useTextCompression(true)`, off by default) | Insert a text of 1,600 random letters, commit, read with empty caches | The commit succeeds. Every read fails with `incorrect header check`; the plain text is still in the file. The same holds for comments and processing instructions. | `NodeKind.serialize` writes the mark "compressed" and then calls `getRawValue()`, which returns the plain bytes. |
+| **An XML move fails after a commit** (`useDeweyIDs(true)`) | Two elements, the second with an attribute or a text; commit; move the second to the front with the same writer | `NullPointerException`; nothing is stored. A new writer can do it. | `XmlDeweyIDManager` keeps the storage writer of the first transaction. |
 
 The histories therefore draw no half surrogate pairs, and the XML ones use neither Dewey IDs nor text compression.
 
