@@ -791,8 +791,8 @@ final class RowPageDirectory {
           where |= divisorOfColumn[column] << RowPage.VALUE_DIVISOR_SHIFT;
         }
       } else if (hasTexts(column)) {
-        base = firstOfWritten(place, column);
-        where = secondOfWritten(column, where);
+        base = firstOfWritten(place, column, where);
+        where = secondOfWritten(place, column, where);
       } else if (packedAs[column] != 0) {
         base = firstOfPacked(place, column);
         where = secondOfPacked(column, where);
@@ -936,17 +936,17 @@ final class RowPageDirectory {
         largestScale[column], scaleBits[column]);
   }
 
-  private long firstOfWritten(final int place, final int column) {
-    return PackedTexts.written(writtenAt[column], writtenDistance[column],
-        (packedAs[column] & RowPageLayout.TEXT_PACKED_DICTIONARY) != 0
-            ? different[column]
-            : columns.firstValueOfPlace[place], !isLetters(column));
+  private long firstOfWritten(final int place, final int column, final long field) {
+    return (packedAs[column] & RowPageLayout.TEXT_PACKED_DICTIONARY) != 0
+        ? PackedTexts.writtenDictionary(writtenAt[column], writtenDistance[column], different[column], !isLetters(column))
+        : PackedTexts.fieldOfRows(field, columns.firstValueOfPlace[place]);
   }
 
-  private long secondOfWritten(final int column, final long field) {
-    return PackedTexts.PACKED | PackedTexts.WRITTEN | field | ((packedAs[column] & RowPageLayout.TEXT_PACKED_DICTIONARY) != 0
-        ? PackedTexts.DICTIONARY
-        : 0);
+  private long secondOfWritten(final int place, final int column, final long field) {
+    return (packedAs[column] & RowPageLayout.TEXT_PACKED_DICTIONARY) != 0
+        ? PackedTexts.inWrittenDictionary(field)
+        : PackedTexts.writtenOfRows(writtenAt[column] + columns.firstValueOfPlace[place] * writtenDistance[column],
+            writtenDistance[column], !isLetters(column));
   }
 
   private long firstOfPacked(final int place, final int column) {

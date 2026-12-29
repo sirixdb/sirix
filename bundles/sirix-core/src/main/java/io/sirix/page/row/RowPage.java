@@ -116,6 +116,8 @@ public final class RowPage {
   private final long[] entries;
   private final int blocksAt;
   private final int blockShift;
+  /** The bits of a slot that say where it is in its block. */
+  private final int slotsOfBlock;
   private final int lanesAt;
   private final int fragments;
   private final int shapesAt;
@@ -137,6 +139,7 @@ public final class RowPage {
     this.entries = table.entries();
     this.blocksAt = blocksAt;
     this.blockShift = blockShift;
+    this.slotsOfBlock = (1 << blockShift) - 1;
     this.lanesAt = lanesAt;
     this.fragments = fragments;
     this.shapesAt = shapesAt;
@@ -253,7 +256,7 @@ public final class RowPage {
   }
 
   private int slotInBlock(final int slot) {
-    return slot & (1 << blockShift) - 1;
+    return slot & slotsOfBlock;
   }
 
   /** Whether a row covers a slot, be it one of removed markers. */
@@ -271,6 +274,10 @@ public final class RowPage {
 
   static int last(final long run) {
     return (int) (run >>> RUN_LAST_SHIFT) & TEN_BITS;
+  }
+
+  static boolean isOfOneShape(final long run, final long other) {
+    return ((run ^ other) & (long) TEN_BITS << RUN_SHAPE_SHIFT) == 0;
   }
 
   static int shape(final long run) {
@@ -533,7 +540,10 @@ public final class RowPage {
       TimestampText.write(number(reference), valueClass, text, 0);
       return text;
     }
-    final long found = findText(reference);
+    return textAt(findText(reference));
+  }
+
+  byte[] textAt(final long found) {
     final byte[] text = new byte[(int) (found >>> 32)];
     MemorySegment.copy(frame, ValueLayout.JAVA_BYTE, (int) found, text, 0, text.length);
     return text;
@@ -553,7 +563,10 @@ public final class RowPage {
           ? -1 - length
           : TimestampText.write(number(reference), valueClass, target, 0);
     }
-    final long found = findText(reference);
+    return copyTextAt(findText(reference), target);
+  }
+
+  int copyTextAt(final long found, final byte[] target) {
     final int length = (int) (found >>> 32);
     if (length > target.length) {
       return -1 - length;
@@ -568,7 +581,10 @@ public final class RowPage {
     if (valueClass != ValueClass.TEXT) {
       return TimestampText.length(valueClass) == expected.length && Arrays.equals(text(reference), expected);
     }
-    final long found = findText(reference);
+    return isTextAt(findText(reference), expected);
+  }
+
+  boolean isTextAt(final long found, final byte[] expected) {
     return (int) (found >>> 32) == expected.length && hasBytes((int) found, expected);
   }
 

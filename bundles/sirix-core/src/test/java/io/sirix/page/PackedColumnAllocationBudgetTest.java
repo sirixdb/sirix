@@ -168,11 +168,11 @@ final class PackedColumnAllocationBudgetTest {
     long sum = 0;
     for (int slot = 0; slot < PageLayout.SLOT_COUNT; slot++) {
       if (record.moveTo(rows, slot) == TEXT) {
-        final int length = rows.copyText(record.valueReference(), texts[0]);
+        final int length = record.copyText(texts[0]);
         sum += length;
         // The array of the length of the text, so that all of it is compared.
         System.arraycopy(texts[0], 0, texts[length], 0, length);
-        sum += rows.isText(record.valueReference(), texts[length])
+        sum += record.isText(texts[length])
             ? 1
             : 1_000_000;
       }
@@ -234,7 +234,7 @@ final class PackedColumnAllocationBudgetTest {
     final long[] length = new long[1];
     for (int slot = 0; slot < PageLayout.SLOT_COUNT; slot++) {
       if (record.moveTo(rows, slot) == TEXT) {
-        final long bytes = leastBytes(() -> length[0] = rows.text(record.valueReference()).length);
+        final long bytes = leastBytes(() -> length[0] = record.text().length);
         assertEquals(ARRAY_BYTES + (length[0] + 7 & -8), bytes, "slot " + slot);
       }
     }

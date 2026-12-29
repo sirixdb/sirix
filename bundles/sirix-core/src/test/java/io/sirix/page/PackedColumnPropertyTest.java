@@ -17,13 +17,18 @@ import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.util.Arrays;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Random;
 import java.util.Set;
 import java.util.TreeSet;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** FMT-278 for arbitrary columns: the form that the specification says, and every value byte for byte. */
@@ -60,12 +65,53 @@ final class PackedColumnPropertyTest {
       final KeyValueLeafPage page = RowPageReaderPropertyTest.open(image, shapes.table());
       try {
         requireValues(page, records, random);
+        requireTextsInAnyOrder(page, records, random);
         RowPageReaderPropertyTest.requireSlots(slotted, page);
       } finally {
         page.close();
       }
     } finally {
       slotted.close();
+    }
+  }
+
+  /**
+   * One reader goes through a column row by row, along the rows, and to and fro. It must not say of one record what it
+   * found for another.
+   */
+  private static void requireTextsInAnyOrder(final KeyValueLeafPage page, final List<RowRecordFixture> records,
+      final Random random) {
+    final RowPage rows = page.rows();
+    assertNotNull(rows);
+    final List<RowRecordFixture> byColumn = new ArrayList<>(records);
+    byColumn.sort(Comparator.comparingInt((final RowRecordFixture record) -> record.name())
+                            .thenComparingInt(RowRecordFixture::slot));
+    final List<RowRecordFixture> shuffled = new ArrayList<>(records);
+    Collections.shuffle(shuffled, random);
+    final RowRecord reader = new RowRecord();
+    final byte[] target = new byte[64];
+    for (final List<RowRecordFixture> order : List.of(byColumn, records, shuffled)) {
+      for (final RowRecordFixture record : order) {
+        assertEquals(record.kind(), reader.moveTo(rows, record.slot()));
+        assertEquals((page.getPageKey() << 10) + record.slot(), reader.nodeKey());
+        final byte[] stored = record.value();
+        if (stored != null && record.kind() == PackedColumnFixture.TEXT) {
+          final byte[] text = RowRecordFixture.textOf(stored);
+          assertEquals(record.name(), reader.nameKey());
+          // Once on the first question for the place of the texts, and once after it.
+          for (int i = 0; i < 2; i++) {
+            assertArrayEquals(text, reader.text());
+            assertTrue(reader.isText(text));
+            final int length = reader.copyText(target);
+            assertEquals(text.length <= target.length
+                ? text.length
+                : -1 - text.length, length);
+            assertArrayEquals(text, length < 0
+                ? text
+                : Arrays.copyOf(target, length));
+          }
+        }
+      }
     }
   }
 

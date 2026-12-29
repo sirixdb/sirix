@@ -750,6 +750,7 @@ tasks.named('test', Test).configure {
     exclude 'io/sirix/page/row/TimestampTextAllocationTest*.class'
     exclude 'io/sirix/page/row/ShapeTableAllocationBudgetTest*.class'
     exclude 'io/sirix/page/RowPageAllocationBudgetTest*.class'
+    exclude 'io/sirix/page/PackedColumnAllocationBudgetTest*.class'
     exclude 'io/sirix/page/RowFormChoiceAllocationBudgetTest*.class'
     exclude 'io/sirix/page/RowReadAllocationBudgetTest*.class'
     exclude 'io/sirix/cache/ScratchLeaseTest*.class'

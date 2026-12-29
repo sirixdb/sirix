@@ -27,16 +27,16 @@ public final class RowRecord {
   private int first;
   private int last = -1;
   private int rowSlot;
-  private int rowEntry;
-  private int values;
-  private int lanes;
-  private int body;
+  // The two longs that the page has for the shape of the row: its entry and the place of its values, its lanes and its body.
+  private long entryAndValues;
+  private long lanesAndBody;
   // The record, and three of the four longs that its shape has for it.
-  private int entry;
   private long nodeKey;
   private long head;
   private long names;
   private long links;
+  /** Where the texts are that the page has written out for the rows of the shape, or 0 if nobody has asked. */
+  private long textsOfRows;
 
   /**
    * Go to the record of a slot if the page has it. If it does not, the reader stays where it is: what it
@@ -47,9 +47,23 @@ public final class RowRecord {
    */
   public int moveTo(final RowPage target, final int slot) {
     if (target != page || slot < first || slot > last) {
-      return enter(target, slot);
+      final long found = target.run(slot);
+      if (found >= 0) {
+        return NO_ROW;
+      }
+      final long key = target.firstKey() + slot;
+      if (target == page && RowPage.isOfOneShape(found, run) && key - nodeKey == RowPage.rowSlot(found) - rowSlot) {
+        // The same record of another row of the shape, as for who reads one field of all rows: what the shape says of it stays.
+        run = found;
+        first = RowPage.first(found);
+        last = RowPage.last(found);
+        rowSlot = RowPage.rowSlot(found);
+        nodeKey = key;
+        return ShapeEntry.kind(head);
+      }
+      return enter(target, slot, found);
     }
-    final int to = rowEntry + (slot - rowSlot) * ShapeEntry.LONGS;
+    final int to = (int) entryAndValues + (slot - rowSlot) * ShapeEntry.LONGS;
     final long found = entries[to];
     if (ValueClass.isOverflow(ShapeEntry.valueClass(found))) {
       return OVERFLOW;
@@ -57,15 +71,11 @@ public final class RowRecord {
     return stand(target, slot, to, found);
   }
 
-  private int enter(final RowPage target, final int slot) {
-    final long found = target.run(slot);
-    if (found >= 0) {
-      return NO_ROW;
-    }
+  private int enter(final RowPage target, final int slot, final long found) {
     final long shape = target.shapeAt(RowPage.shape(found));
-    final long entryAndValues = target.word(shape);
+    final long firstOfShape = target.word(shape);
     final int slotOfRow = RowPage.rowSlot(found);
-    final int to = (int) entryAndValues + (slot - slotOfRow) * ShapeEntry.LONGS;
+    final int to = (int) firstOfShape + (slot - slotOfRow) * ShapeEntry.LONGS;
     final long[] ofTable = target.entries();
     final long headFound = ofTable[to];
     final int kind = ShapeEntry.kind(headFound);
@@ -75,26 +85,24 @@ public final class RowRecord {
     if (ValueClass.isOverflow(ShapeEntry.valueClass(headFound))) {
       return OVERFLOW;
     }
-    final long lanesAndBody = target.word(shape + Long.BYTES);
+    final long secondOfShape = target.word(shape + Long.BYTES);
     page = target;
     entries = ofTable;
     run = found;
     first = RowPage.first(found);
     last = RowPage.last(found);
     rowSlot = slotOfRow;
-    rowEntry = (int) entryAndValues;
-    values = (int) (entryAndValues >>> 32);
-    lanes = (int) lanesAndBody;
-    body = (int) (lanesAndBody >>> 32);
+    entryAndValues = firstOfShape;
+    lanesAndBody = secondOfShape;
     return stand(target, slot, to, headFound);
   }
 
   private int stand(final RowPage target, final int slot, final int to, final long found) {
-    entry = to;
     nodeKey = target.firstKey() + slot;
     head = found;
     names = entries[to + ShapeEntry.NAME];
     links = entries[to + ShapeEntry.LINKS];
+    textsOfRows = 0;
     return ShapeEntry.kind(found);
   }
 
@@ -153,12 +161,12 @@ public final class RowRecord {
 
   /** The previous revision. */
   public int previousRevision() {
-    return page().revision(lanes, body, 0, RowPage.row(run));
+    return page().revision(lanes(), body(), 0, RowPage.row(run));
   }
 
   /** The revision of the last change. */
   public int lastModifiedRevision() {
-    return page().revision(lanes, body, 1, RowPage.row(run));
+    return page().revision(lanes(), body(), 1, RowPage.row(run));
   }
 
   /** The node key of the parent. */
@@ -166,7 +174,9 @@ public final class RowRecord {
     final int stored = ShapeEntry.parent(names);
     return stored > ShapeEntry.IN_LANE
         ? key(nodeKey + stored)
-        : farLink(stored, RowRecords.PARENT);
+        : stored == ShapeEntry.NONE
+            ? RowRecords.NO_LINK
+            : farLink(stored, RowRecords.PARENT);
   }
 
   /** The node key of the right sibling. */
@@ -174,7 +184,9 @@ public final class RowRecord {
     final int stored = ShapeEntry.rightSibling(names);
     return stored > ShapeEntry.IN_LANE
         ? key(nodeKey + stored)
-        : farLink(stored, RowRecords.RIGHT);
+        : stored == ShapeEntry.NONE
+            ? RowRecords.NO_LINK
+            : farLink(stored, RowRecords.RIGHT);
   }
 
   /** The node key of the left sibling. */
@@ -182,7 +194,9 @@ public final class RowRecord {
     final int stored = ShapeEntry.leftSibling(links);
     return stored > ShapeEntry.IN_LANE
         ? key(nodeKey + stored)
-        : farLink(stored, RowRecords.LEFT);
+        : stored == ShapeEntry.NONE
+            ? RowRecords.NO_LINK
+            : farLink(stored, RowRecords.LEFT);
   }
 
   /** The node key of the first child. */
@@ -190,7 +204,9 @@ public final class RowRecord {
     final int stored = ShapeEntry.firstChild(links);
     return stored > ShapeEntry.IN_LANE
         ? key(nodeKey + stored)
-        : farLink(stored, RowRecords.FIRST);
+        : stored == ShapeEntry.NONE
+            ? RowRecords.NO_LINK
+            : farLink(stored, RowRecords.FIRST);
   }
 
   /** The node key of the last child. */
@@ -198,7 +214,9 @@ public final class RowRecord {
     final int stored = ShapeEntry.lastChild(links);
     return stored > ShapeEntry.IN_LANE
         ? key(nodeKey + stored)
-        : farLink(stored, RowRecords.LAST);
+        : stored == ShapeEntry.NONE
+            ? RowRecords.NO_LINK
+            : farLink(stored, RowRecords.LAST);
   }
 
   private long key(final long target) {
@@ -207,32 +225,49 @@ public final class RowRecord {
         : page().requireKey(target);
   }
 
+  private int lanes() {
+    return (int) lanesAndBody;
+  }
+
+  private int body() {
+    return (int) (lanesAndBody >>> 32);
+  }
+
+  /** Where the shape has the first long of the record. */
+  private int entry() {
+    return (int) entryAndValues + (slot() - rowSlot) * ShapeEntry.LONGS;
+  }
+
+  /** Where the page has the two longs of the value. */
+  private int value() {
+    return (int) (entryAndValues >>> 32) + ShapeEntry.valueIndex(head) * RowPage.VALUE_BYTES;
+  }
+
   private int slot() {
     return (int) nodeKey & RowRecords.SLOTS - 1;
   }
 
   private long farLink(final int stored, final int link) {
     return switch (stored) {
-      case ShapeEntry.NONE -> RowRecords.NO_LINK;
-      case ShapeEntry.LISTED -> key(nodeKey + page().listed(lanes, body, slot(), link));
+      case ShapeEntry.LISTED -> key(nodeKey + page().listed(lanes(), body(), slot(), link));
       // The parent of the root is that of its siblings, too.
-      default -> page().rootLink(lanes, body, link, RowPage.row(run), page().firstKey() + rowSlot);
+      default -> page().rootLink(lanes(), body(), link, RowPage.row(run), page().firstKey() + rowSlot);
     };
   }
 
   /** The number of children. */
   public long childCount() {
-    final int stored = ShapeEntry.childCount(entries[entry + ShapeEntry.COUNTS]);
+    final int stored = ShapeEntry.childCount(entries[entry() + ShapeEntry.COUNTS]);
     return stored == ShapeEntry.COUNT_LISTED
-        ? page().listed(lanes, body, slot(), RowPageLayout.LISTED_CHILDREN)
+        ? page().listed(lanes(), body(), slot(), RowPageLayout.LISTED_CHILDREN)
         : stored;
   }
 
   /** The number of descendants, -1 in a resource that does not count them. */
   public long descendantCount() {
-    final int stored = ShapeEntry.descendantCount(entries[entry + ShapeEntry.COUNTS]);
+    final int stored = ShapeEntry.descendantCount(entries[entry() + ShapeEntry.COUNTS]);
     return stored == ShapeEntry.COUNT_LISTED
-        ? page().listed(lanes, body, slot(), RowPageLayout.LISTED_DESCENDANTS)
+        ? page().listed(lanes(), body(), slot(), RowPageLayout.LISTED_DESCENDANTS)
         : stored == ShapeEntry.COUNT_ABSENT
             ? RowRecords.COUNT_ABSENT
             : stored;
@@ -240,8 +275,53 @@ public final class RowRecord {
 
   /** Where the page has the value of the record, for its methods that read one. The record has a value. */
   public long valueReference() {
-    return RowPage.reference(ShapeEntry.valueClass(head), values + ShapeEntry.valueIndex(head) * RowPage.VALUE_BYTES,
-        body, RowPage.rank(run));
+    return RowPage.reference(ShapeEntry.valueClass(head), value(), body(), RowPage.rank(run));
+  }
+
+  /**
+   * Find a text that the page has written out for the row, without a reference: this is the shortest way, and packed columns
+   * go it.
+   *
+   * @return the place and in the high 32 bits the length, or -1 for every other value
+   */
+  private long findOfRow(final RowPage current) {
+    long texts = textsOfRows;
+    if (texts == 0) {
+      final long where = current.word(value() + Long.BYTES);
+      if (!PackedTexts.isOfRows(where)) { // true for no other column, of whatever class
+        return -1;
+      }
+      texts = where + body(); // the place is in the lowest bits, and no place of a page fills them
+      textsOfRows = texts;
+    }
+    return PackedTexts.findOfRow(current.frame(), 0, texts, RowPage.rank(run));
+  }
+
+  /** The text of the record, as {@link RowPage#text}. */
+  public byte[] text() {
+    final RowPage current = page();
+    final long found = findOfRow(current);
+    return found >= 0
+        ? current.textAt(found)
+        : current.text(valueReference());
+  }
+
+  /** Write the text of the record into an array, as {@link RowPage#copyText}. */
+  public int copyText(final byte[] target) {
+    final RowPage current = page();
+    final long found = findOfRow(current);
+    return found >= 0
+        ? current.copyTextAt(found, target)
+        : current.copyText(valueReference(), target);
+  }
+
+  /** Whether the text of the record is this one, as {@link RowPage#isText}. */
+  public boolean isText(final byte[] expected) {
+    final RowPage current = page();
+    final long found = findOfRow(current);
+    return found >= 0
+        ? current.isTextAt(found, expected)
+        : current.isText(valueReference(), expected);
   }
 
   /** The value of a boolean. */

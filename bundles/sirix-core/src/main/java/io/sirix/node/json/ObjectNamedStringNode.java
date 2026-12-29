@@ -294,7 +294,7 @@ public final class ObjectNamedStringNode extends AbstractFlyweightNode
   /** The value of a view of a row page, whose record the lazy source is then. */
   private void readRowValue() {
     final RowRecord row = ((RowRecord) lazySource).at(nodeKey);
-    value = row.page().text(row.valueReference());
+    value = row.text();
     valueParsed = true;
   }
 
@@ -374,7 +374,7 @@ public final class ObjectNamedStringNode extends AbstractFlyweightNode
   }
 
   private int copyRowText(final RowRecord row, final byte[] valueOut) {
-    final int length = row.page().copyText(row.valueReference(), valueOut);
+    final int length = row.copyText(valueOut);
     return length < 0
         ? FusedStringCursor.insufficientCapacity(-1 - length)
         : length;

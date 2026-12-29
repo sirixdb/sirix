@@ -283,7 +283,7 @@ public final class StringNode extends AbstractFlyweightNode
   /** The value of a view of a row page, whose record the lazy source is then. */
   private void readRowValue() {
     final RowRecord row = ((RowRecord) lazySource).at(nodeKey);
-    value = row.page().text(row.valueReference());
+    value = row.text();
     valueParsed = true;
   }
 
@@ -378,7 +378,7 @@ public final class StringNode extends AbstractFlyweightNode
     if (page == null) {
       if (!valueParsed && lazySource instanceof RowRecord record) {
         final RowRecord row = record.at(nodeKey);
-        return row.page().isText(row.valueReference(), expected);
+        return row.isText(expected);
       }
     } else if (!valueParsed) {
       final int payloadFieldOff =

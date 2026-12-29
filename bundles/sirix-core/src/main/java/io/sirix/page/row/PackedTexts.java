@@ -38,11 +38,14 @@ import static io.sirix.page.row.RowPage.VALUE_WIDTH_SHIFT;
  *
  * <pre>
  *             first long                                                second long
- * texts       place of the first, distance, first place or different,   field, which is the place, or none;
+ * in a dict.  place of the first, distance, how many different ones,    field, which is the place;
  *             whether the last byte of each says its length             {@link #WRITTEN}
+ * of rows     field, place of the first value                           place of the text of row 0, distance, whether
+ *                                                                       the last byte says its length; {@link #WRITTEN}
  * </pre>
  *
- * In front of the texts of numbers stand 16 bytes: what the first long is for numbers in the body, and the divisor.
+ * So a text of a row is found with the second long alone. In front of the texts of numbers stand 16 bytes: what the first
+ * long is for numbers in the body, and the divisor.
  */
 final class PackedTexts {
 
@@ -56,11 +59,19 @@ final class PackedTexts {
   // The first long of texts behind the body.
   private static final int WRITTEN_PLACE_MASK = (1 << 22) - 1;
   private static final int DISTANCE_SHIFT = 22;
-  private static final int WRITTEN_FIRST_SHIFT = 30;
+  private static final int WRITTEN_DIFFERENT_SHIFT = 30;
+  /** Of texts that no dictionary has; behind the field. */
+  private static final int FIRST_VALUE_SHIFT = 35;
   /** Texts of several lengths; the sign, so that a test is cheap. */
   private static final long LENGTHS = Long.MIN_VALUE;
   /** What stands in front of the texts of numbers. */
   static final int NUMBERS_BYTES = 2 * Long.BYTES;
+
+  // The second long of texts behind the body that no dictionary has; the lowest 32 bits are the place.
+  private static final int ROW_DISTANCE_SHIFT = 32;
+  private static final long ROW_LENGTHS = 1L << 40;
+  /** What the three highest bits of that long are, as a number with a sign. */
+  private static final long OF_ROWS = -2;
 
   // The second long of numbers without a dictionary.
   private static final int DIVISOR_SHIFT = 35;
@@ -111,29 +122,79 @@ final class PackedTexts {
   /**
    * @param at where the first text is, from the body on
    * @param distance the bytes from one text to the next
-   * @param place how many different texts there are, or without a dictionary the place of the first value
    */
-  static long written(final int at, final int distance, final int place, final boolean lengths) {
-    return at | (long) distance << DISTANCE_SHIFT | (long) place << WRITTEN_FIRST_SHIFT | (lengths
+  static long writtenDictionary(final int at, final int distance, final int different, final boolean lengths) {
+    return at | (long) distance << DISTANCE_SHIFT | (long) different << WRITTEN_DIFFERENT_SHIFT | (lengths
         ? LENGTHS
         : 0);
   }
 
-  static long placeOfWritten(final long first) {
-    return first & WRITTEN_PLACE_MASK;
+  /** @param firstValue the place that the text of row 0 has among those of the column */
+  static long fieldOfRows(final long field, final int firstValue) {
+    return field | (long) firstValue << FIRST_VALUE_SHIFT;
   }
 
-  /** The bytes from one text behind the body to the next; the length of each if they have no lengths. */
+  static long inWrittenDictionary(final long field) {
+    return PACKED | WRITTEN | DICTIONARY | field;
+  }
+
+  /**
+   * @param at where the text of row 0 is, from the body on
+   */
+  static long writtenOfRows(final int at, final int distance, final boolean lengths) {
+    return PACKED | WRITTEN | at | (long) distance << ROW_DISTANCE_SHIFT | (lengths
+        ? ROW_LENGTHS
+        : 0);
+  }
+
+  /** Whether {@link #findOfRow} finds the texts of a column. */
+  static boolean isOfRows(final long where) {
+    return where >> 61 == OF_ROWS;
+  }
+
+  /** Find the text of a row behind the body, with the second long of its value alone. */
+  static long findOfRow(final MemorySegment memory, final long body, final long where, final int rank) {
+    final int distance = distanceOfRows(where);
+    final long at = body + placeOfRow0(where) + (long) rank * distance;
+    return at | (long) ((where & ROW_LENGTHS) == 0
+        ? distance
+        : memory.get(ValueLayout.JAVA_BYTE, at + distance - 1)) << 32;
+  }
+
+  /** The field of a value whose text {@link #findOfRow} finds. */
+  static long fieldOfRows(final long first) {
+    return PACKED | first & (1L << FIRST_VALUE_SHIFT) - 1;
+  }
+
+  static long placeOfRow0(final long where) {
+    return where & 0xFFFF_FFFFL;
+  }
+
+  static int distanceOfRows(final long where) {
+    return (int) (where >>> ROW_DISTANCE_SHIFT) & BYTE_MASK;
+  }
+
+  static boolean haveRowsLengths(final long where) {
+    return (where & ROW_LENGTHS) != 0;
+  }
+
+  /** Where the first text of a column is behind the body. */
+  static long firstText(final long first, final long where) {
+    return isOfRows(where)
+        ? placeOfRow0(where) - (first >>> FIRST_VALUE_SHIFT) * distanceOfRows(where)
+        : first & WRITTEN_PLACE_MASK;
+  }
+
+  /** The bytes from one text of a dictionary behind the body to the next; the length of each if they have no lengths. */
   static int distance(final long first) {
     return (int) (first >>> DISTANCE_SHIFT) & BYTE_MASK;
   }
 
-  /** The place of the first value of texts behind the body, or how many different ones there are. */
-  static int placeOrDifferent(final long first) {
-    return (int) (first >>> WRITTEN_FIRST_SHIFT) & TEN_BITS;
+  static int differentTexts(final long first) {
+    return (int) (first >>> WRITTEN_DIFFERENT_SHIFT) & TEN_BITS;
   }
 
-  /** Whether each text behind the body says its length: they are numbers. */
+  /** Whether each text of a dictionary behind the body says its length: they are numbers. */
   static boolean hasLengths(final long first) {
     return first < 0;
   }
@@ -152,16 +213,15 @@ final class PackedTexts {
     if ((where & WRITTEN) == 0) {
       return PACKED;
     }
-    final int place = placeOrDifferent(first);
-    return findPlace(memory, body, first, isInDictionary(where)
-        ? requirePlace(field(memory, body, where, rank), place, pageKey)
-        : place + rank);
+    return isInDictionary(where)
+        ? findPlace(memory, body, first, requirePlace(field(memory, body, where, rank), differentTexts(first), pageKey))
+        : findOfRow(memory, body, where, rank);
   }
 
-  /** Find a text behind the body by its place among those of the column. */
+  /** Find a text behind the body by its place in the dictionary. */
   static long findPlace(final MemorySegment memory, final long body, final long first, final long place) {
     final int distance = distance(first);
-    final long at = body + placeOfWritten(first) + place * distance;
+    final long at = body + (first & WRITTEN_PLACE_MASK) + place * distance;
     return at | (hasLengths(first)
         ? (long) memory.get(ValueLayout.JAVA_BYTE, at + distance - 1)
         : distance) << 32;

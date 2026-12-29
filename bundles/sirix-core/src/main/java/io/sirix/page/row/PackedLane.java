@@ -37,7 +37,10 @@ public final class PackedLane {
   private long body;
   private int valueClass;
   private long first;
+  private long second;
+  /** The words of the values, as the second long of a column says it that has no texts behind the body. */
   private long where;
+  private boolean letters;
   // Of numbers: how the first long describes them in the body, the smallest one, and the divisor.
   private long numbers;
   private long base;
@@ -57,7 +60,8 @@ public final class PackedLane {
       return false;
     }
     final long at = RowPage.valueOf(reference);
-    where = page.word(at + Long.BYTES);
+    second = page.word(at + Long.BYTES);
+    where = second;
     if (where >= 0) {
       return false;
     }
@@ -65,13 +69,21 @@ public final class PackedLane {
     pageKey = page.pageKey();
     body = RowPage.bodyOf(reference);
     first = page.word(at);
-    if (hasLetters()) {
-      return true;
-    }
+    letters = false;
     numbers = first;
     divisor = 1;
     if (valueClass == ValueClass.TEXT) {
-      final long texts = body + PackedTexts.placeOfWritten(first);
+      final boolean ofRows = PackedTexts.isOfRows(second);
+      if (ofRows) {
+        where = PackedTexts.fieldOfRows(first);
+      }
+      letters = !(ofRows
+          ? PackedTexts.haveRowsLengths(second)
+          : PackedTexts.hasLengths(first));
+      if (letters) {
+        return true;
+      }
+      final long texts = body + PackedTexts.firstText(first, second);
       numbers = frame.get(LE.LONG, texts - PackedTexts.NUMBERS_BYTES);
       divisor = frame.get(LE.LONG, texts - Long.BYTES);
     }
@@ -94,14 +106,15 @@ public final class PackedLane {
 
   private void requireNumbers(final int ofClass) {
     requirePacked();
-    if (valueClass != ofClass || hasLetters()) {
+    if (valueClass != ofClass || letters) {
       throw new IllegalStateException("The column has no such numbers");
     }
   }
 
   /** Whether all texts have one length and are no numbers. */
   public boolean hasLetters() {
-    return valueClass == ValueClass.TEXT && !PackedTexts.hasLengths(first);
+    requirePacked();
+    return letters;
   }
 
   /** How many different values the column has if the rows name them by their place, else 0. */
@@ -110,7 +123,7 @@ public final class PackedLane {
     return !PackedTexts.isInDictionary(where)
         ? 0
         : valueClass == ValueClass.TEXT
-            ? PackedTexts.placeOrDifferent(first)
+            ? PackedTexts.differentTexts(first)
             : PackedTexts.differentNumbers(first);
   }
 
@@ -120,7 +133,7 @@ public final class PackedLane {
    */
   public long textOfRow(final int row) {
     requireTexts();
-    return PackedTexts.find(frame, body, first, where, row, pageKey);
+    return PackedTexts.find(frame, body, first, second, row, pageKey);
   }
 
   /** A text of the dictionary, as {@link #textOfRow}. */
@@ -154,8 +167,8 @@ public final class PackedLane {
       }
       return NO_ROW;
     }
-    if (hasLetters()) {
-      return text.length == PackedTexts.distance(first)
+    if (letters) {
+      return text.length == PackedTexts.distanceOfRows(second)
           ? BY_TEXT
           : NO_ROW;
     }
@@ -207,9 +220,9 @@ public final class PackedLane {
     // The end of the text comes first: texts of one length often have their front in common.
     final int last = length - Long.BYTES;
     final long end = (long) LONG.get(text, last);
-    long at = body + PackedTexts.placeOfWritten(first) + (long) PackedTexts.placeOrDifferent(first) * length;
+    long at = body + PackedTexts.placeOfRow0(second);
     for (int row = 0; row < rows; row++, at += length) {
-      if (frame.get(LE.LONG, at + last) == end && isText(at, text)) {
+      if (frame.get(LE.LONG, at + last) == end && isText(at | (long) length << 32, text)) {
         target[row >>> 6] |= 1L << row;
       }
     }
@@ -217,9 +230,7 @@ public final class PackedLane {
 
   private boolean isText(final long found, final byte[] text) {
     final int length = text.length;
-    if (hasLetters()
-        ? length != PackedTexts.distance(first)
-        : found >>> 32 != length) {
+    if (found >>> 32 != length) {
       return false;
     }
     final long at = found & 0xFFFF_FFFFL;
