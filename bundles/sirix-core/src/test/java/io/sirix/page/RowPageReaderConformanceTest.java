@@ -8,6 +8,7 @@ import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexType;
 import io.sirix.node.Bytes;
 import io.sirix.node.NodeKind;
+import io.sirix.node.interfaces.FlyweightNode;
 import io.sirix.page.row.RowPage;
 import io.sirix.page.row.RowPageDecoder;
 import io.sirix.page.row.RowPageEncoder;
@@ -444,9 +445,22 @@ final class RowPageReaderConformanceTest {
       } catch (final SirixIOException e) {
         assertTrue(String.valueOf(e.getMessage()).startsWith("Damaged row page " + page.getPageKey() + ": "), e.getMessage());
         refusal = e.getMessage();
+        requireCopyRefused(rows, slot);
       }
     }
     return refusal;
+  }
+
+  /** Rule 8: a copy of a damaged record says that it is damaged, and not that its page is gone, which it is not. */
+  private static void requireCopyRefused(final RowPage rows, final int slot) {
+    final RowRecord record = new RowRecord();
+    assertTrue(record.moveTo(rows, slot) > 0);
+    final FlyweightNode copy = FlyweightNodeFactory.createForRow(record, null);
+    for (int i = 0; i < 2; i++) { // the first failure leaves nothing behind that a second question could take for the record
+      final String message = String.valueOf(assertThrows(SirixIOException.class, copy::unbind).getMessage());
+      assertTrue(message.startsWith("Damaged row page "), message);
+      assertTrue(copy.isBound());
+    }
   }
 
   private static RowPageDecoder decode(final byte[] image, final ShapeTable table) {
