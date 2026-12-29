@@ -44,14 +44,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * New versions made from the version before by random edits: elements shift, fields change their type
- * or their name, subtrees move, repeat and become the document. The model is a plain JSON tree; it
- * knows no node keys and no matching.
+ * New versions made from the version before by random edits: elements shift, fields change their
+ * type or their name, subtrees move, repeat and become the document. The model is a plain JSON
+ * tree; it knows no node keys and no matching.
  *
  * <p>
- * {@code JsonNewVersionPropertyTest} states the same requirements for documents that are independent
- * of each other. This one adds what only related documents reach, the resource options, the indexes
- * and an answer that is applied to the revision before.
+ * {@code JsonNewVersionPropertyTest} states the same requirements for documents that are
+ * independent of each other. This one adds what only related documents reach, the resource options,
+ * the indexes and an answer that is applied to the revision before.
  */
 class JsonNewVersionOraclePropertyTest {
 
@@ -60,10 +60,11 @@ class JsonNewVersionOraclePropertyTest {
   private static final List<String> NAMES =
       List.of("a", "b", "c", "Aa", "price1", "price2", "", "x y", "é", "a:b", "insert");
 
-  private static final List<String> VALUES = List.of("1", "1.0", "1e2", "0", "-0.0", "-7", "12345678901234567890",
-      "0.5", "\"\"", "\"x\"", "\"paid\"", "\"paid late\"", "\"é \\\"q\\\" \\\\ \\n\"", "true", "false", "null", "[]",
-      "{}", "[[]]", "[{}]", "[[],[[1]],{}]", "{\"a\":1,\"b\":\"x\",\"c\":true}", "{\"Aa\":7}", "{\"Aa\":\"x\",\"b\":{}}",
-      "[1,1,\"x\"]", "[{\"a\":1,\"b\":2},{\"a\":1,\"b\":3}]", "{\"a\":{\"a\":{\"a\":[{\"a\":[[null]]}]}}}");
+  private static final List<String> VALUES =
+      List.of("1", "1.0", "1e2", "0", "-0.0", "-7", "12345678901234567890", "0.5", "\"\"", "\"x\"", "\"paid\"",
+          "\"paid late\"", "\"é \\\"q\\\" \\\\ \\n\"", "true", "false", "null", "[]", "{}", "[[]]", "[{}]",
+          "[[],[[1]],{}]", "{\"a\":1,\"b\":\"x\",\"c\":true}", "{\"Aa\":7}", "{\"Aa\":\"x\",\"b\":{}}", "[1,1,\"x\"]",
+          "[{\"a\":1,\"b\":2},{\"a\":1,\"b\":3}]", "{\"a\":{\"a\":{\"a\":[{\"a\":[[null]]}]}}}");
 
   private enum Op {
     INSERT, REMOVE, REPLACE, MOVE, COPY, SWAP, RENAME, WRAP, WRAP_DOCUMENT, SUBTREE_AS_DOCUMENT
@@ -86,17 +87,17 @@ class JsonNewVersionOraclePropertyTest {
             Op.SWAP, Op.RENAME, Op.WRAP, Op.WRAP_DOCUMENT, Op.SUBTREE_AS_DOCUMENT),
         number, number, number, Arbitraries.of(NAMES)).as(Step::new);
     final Arbitrary<List<Step>> steps = step.list().ofMaxSize(5);
-    return Combinators.combine(Arbitraries.of(VALUES), step.list().ofMaxSize(12), steps.list().ofMinSize(1).ofMaxSize(7))
-                      .as((start, first, later) -> {
-                        final List<String> versions = new ArrayList<>();
-                        JsonElement document = apply(JsonParser.parseString(start), first);
-                        versions.add(document.toString());
-                        for (final List<Step> edits : later) {
-                          document = apply(document, edits);
-                          versions.add(document.toString());
-                        }
-                        return versions;
-                      });
+    return Combinators.combine(Arbitraries.of(VALUES), step.list().ofMaxSize(12),
+        steps.list().ofMinSize(1).ofMaxSize(7)).as((start, first, later) -> {
+          final List<String> versions = new ArrayList<>();
+          JsonElement document = apply(JsonParser.parseString(start), first);
+          versions.add(document.toString());
+          for (final List<Step> edits : later) {
+            document = apply(document, edits);
+            versions.add(document.toString());
+          }
+          return versions;
+        });
   }
 
   @Provide
@@ -259,7 +260,9 @@ class JsonNewVersionOraclePropertyTest {
     return versions().map(versions -> versions.stream().map(json -> json.replace("\"\":", "\"empty\":")).toList());
   }
 
-  /** The first revision holds no document. It declares the indexes, which each new version maintains. */
+  /**
+   * The first revision holds no document. It declares the indexes, which each new version maintains.
+   */
   @Property(tries = 80)
   @Verifies("JAPI-118")
   void everyIndexHoldsWhatAScanOfItsRevisionFinds(@ForAll("indexableVersions") final List<String> versions,
@@ -425,19 +428,21 @@ class JsonNewVersionOraclePropertyTest {
   /** Orders with the same names. Values repeat, so that orders resemble each other. */
   @Provide
   Arbitrary<List<List<Integer>>> orders() {
-    return Arbitraries.integers().between(2, 6).flatMap(fields -> Arbitraries.integers()
-                                                                             .between(0, 3)
-                                                                             .list()
-                                                                             .ofSize(fields)
-                                                                             .list()
-                                                                             .ofMinSize(1)
-                                                                             .ofMaxSize(6));
+    return Arbitraries.integers()
+                      .between(2, 6)
+                      .flatMap(fields -> Arbitraries.integers()
+                                                    .between(0, 3)
+                                                    .list()
+                                                    .ofSize(fields)
+                                                    .list()
+                                                    .ofMinSize(1)
+                                                    .ofMaxSize(6));
   }
 
   @Property(tries = 80)
   @Verifies("JAPI-308")
-  void oneChangedFieldOfAnOrderIsOneUpdate(@ForAll("orders") final List<List<Integer>> orders,
-      @ForAll final int which, @ForAll final int field) throws IOException {
+  void oneChangedFieldOfAnOrderIsOneUpdate(@ForAll("orders") final List<List<Integer>> orders, @ForAll final int which,
+      @ForAll final int field) throws IOException {
     final int order = Math.floorMod(which, orders.size());
     final int changed = Math.floorMod(field, orders.getFirst().size());
     final List<List<Integer>> next = new ArrayList<>();
@@ -453,7 +458,8 @@ class JsonNewVersionOraclePropertyTest {
         final JsonArray operations = JsonDiffReplay.operations(answer);
         assertEquals(1, operations.size(), answer);
         assertTrue(operations.get(0).getAsJsonObject().has("update"), answer);
-        assertEquals(old.key(), operations.get(0).getAsJsonObject().getAsJsonObject("update").get("nodeKey").getAsLong());
+        assertEquals(old.key(),
+            operations.get(0).getAsJsonObject().getAsJsonObject("update").get("nodeKey").getAsLong());
       }
     }, _ -> {
     });

@@ -72,6 +72,7 @@ public final class FaultInjectingStorage implements IOStorage {
     final PlannedFault planned = PLANNED.get();
     if (planned != null && planned.resourceName.equals(resourceName) && PLANNED.compareAndSet(planned, null)) {
       writer.injectAt(planned.point, planned.afterNCalls);
+      FAIL_NEXT_WRITER.set(planned.successorFails);
     }
     LAST_WRITER.set(writer);
     return writer;
@@ -111,7 +112,8 @@ public final class FaultInjectingStorage implements IOStorage {
     return FAIL_NEXT_WRITER.get();
   }
 
-  private record PlannedFault(String resourceName, FaultInjectingWriter.Point point, int afterNCalls) {
+  private record PlannedFault(String resourceName, FaultInjectingWriter.Point point, int afterNCalls,
+      boolean successorFails) {
   }
 
   private static final AtomicReference<PlannedFault> PLANNED = new AtomicReference<>();
@@ -126,7 +128,16 @@ public final class FaultInjectingStorage implements IOStorage {
    */
   public static void injectAtNextWriterOf(final String resourceName, final FaultInjectingWriter.Point point,
       final int afterNCalls) {
-    PLANNED.set(new PlannedFault(resourceName, point, afterNCalls));
+    PLANNED.set(new PlannedFault(resourceName, point, afterNCalls, false));
+  }
+
+  /**
+   * As {@link #injectAtNextWriterOf}, and the writer after that one cannot be created: a rollback of
+   * the failed transaction fails as well.
+   */
+  public static void injectAtNextWriterAndItsSuccessorOf(final String resourceName,
+      final FaultInjectingWriter.Point point, final int afterNCalls) {
+    PLANNED.set(new PlannedFault(resourceName, point, afterNCalls, true));
   }
 
   private static final AtomicReference<Path> INJECTING_ROOT = new AtomicReference<>();

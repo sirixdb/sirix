@@ -30,6 +30,7 @@ import java.util.Set;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -58,8 +59,7 @@ final class JsonNewVersionFailureTest {
     FaultInjectingStorage.install(directory.toRealPath());
     Databases.createJsonDatabase(new DatabaseConfiguration(path));
     try (final var database = Databases.openJsonDatabase(path)) {
-      database.createResource(
-          ResourceConfiguration.newBuilder(RESOURCE).storageType(StorageType.FILE_CHANNEL).build());
+      database.createResource(ResourceConfiguration.newBuilder(RESOURCE).storageType(StorageType.FILE_CHANNEL).build());
       try (final var session = database.beginResourceSession(RESOURCE)) {
         JsonNewVersion.store(session, FIRST);
       }
@@ -72,13 +72,32 @@ final class JsonNewVersionFailureTest {
   }
 
   @ParameterizedTest
-  @EnumSource(value = Point.class,
-      names = {"BEFORE_WRITE", "AFTER_WRITE", "BEFORE_UBER_PAGE_REFERENCE_WRITE"})
+  @EnumSource(value = Point.class, names = {"BEFORE_WRITE", "AFTER_WRITE", "BEFORE_UBER_PAGE_REFERENCE_WRITE"})
   void theCallAfterAFailedCommitWorks(final Point point) throws IOException {
     try (final var database = Databases.openJsonDatabase(path);
         final var session = database.beginResourceSession(RESOURCE)) {
       FaultInjectingStorage.injectAtNextWriterOf(RESOURCE, point, 1);
       assertThrows(SimulatedCrashException.class, () -> JsonNewVersion.store(session, FAILED));
+      checkNothingRemains(session);
+
+      JsonNewVersion.store(session, SECOND);
+      checkBothVersions(session);
+    }
+    try (final var database = Databases.openJsonDatabase(path);
+        final var session = database.beginResourceSession(RESOURCE)) {
+      checkBothVersions(session);
+    }
+  }
+
+  /** The storage fails once more while the failed changes are taken back. */
+  @Test
+  void theCallAfterAFailedCommitAndAFailedRollbackWorks() throws IOException {
+    try (final var database = Databases.openJsonDatabase(path);
+        final var session = database.beginResourceSession(RESOURCE)) {
+      FaultInjectingStorage.injectAtNextWriterAndItsSuccessorOf(RESOURCE, Point.BEFORE_WRITE, 1);
+      final var failure = assertThrows(SimulatedCrashException.class, () -> JsonNewVersion.store(session, FAILED));
+      assertFalse(FaultInjectingStorage.isWriterCreationFailureArmed(), "the second fault was reached");
+      assertEquals(1, failure.getSuppressed().length, "the caller gets the first failure, and the second with it");
       checkNothingRemains(session);
 
       JsonNewVersion.store(session, SECOND);
