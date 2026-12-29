@@ -1,6 +1,9 @@
 gradle.taskGraph.whenReady { graph ->
     graph.allTasks.findAll { it instanceof Test }.each { task ->
         task.dryRun = true
+        // Parameterized-only forks report skipped discovery entries in dry-run mode. The Python
+        // consumer checks the independent inventory; Gradle's execution-count guard is irrelevant.
+        task.filter.failOnNoMatchingTests = false
         task.reports.junitXml.outputLocation = task.project.rootProject.layout.buildDirectory.dir("work-budget-selection/${task.project.name}/${task.name}")
     }
 }

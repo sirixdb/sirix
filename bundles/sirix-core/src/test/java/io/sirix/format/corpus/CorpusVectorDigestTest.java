@@ -25,6 +25,9 @@ final class CorpusVectorDigestTest {
       final Path home = directory.resolve(member.name());
       final Path answers = home.resolve(CorpusReader.ANSWERS);
       final String repaired = Files.readString(answers);
+      // Opening a deterministic id already claimed by an archive test legitimately re-keys it.
+      // Settle that identity before measuring the difference between the two reader modes.
+      CorpusReader.answers(home);
       final List<String> after = CorpusFiles.digest(member, home);
       final List<String> previous = CorpusReader.answers(home, List.of());
       Files.writeString(answers, previous.isEmpty()

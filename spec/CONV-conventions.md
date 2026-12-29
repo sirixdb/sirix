@@ -341,6 +341,9 @@ be clean when a part is missing, was made for another selection, revision or div
 or did not complete. A disposition entry MUST be judged once, against all parts together. A mutant
 that a part's census removed because its line belongs to another part is judged where it was
 measured; a mutant on a changed line that every part removed MUST fail the run (CONV-205).
+The judge compares each part with the effective analysis scope derived from its own selection:
+targets, tests, unmapped sources and their resolution, restriction flag, excluded tags, services
+and mutants per class. A difference makes the evidence unusable.
 
 ### CONV-301 — Official work budgets
 
@@ -1489,7 +1492,8 @@ between the merge base and the checked-out revision:
 
 The jobs that judge the pull request as a whole always run: compilation, sign-off, changelog, private text,
 evidence, frozen format corpus, traceability and the Python and benchmark tooling tests. An empty list of changed files,
-and every event other than a pull request, runs every job. When the rule cannot be evaluated the run
+and every event other than a pull request, runs every eligible job. Event restrictions, the Sonar
+eligibility condition and the presence of divided mutation work still apply. When the rule cannot be evaluated the run
 MUST fail; it MUST NOT leave a job out. A new job or a new module test MUST be entered in the
 rule's table; a test compares the table with the workflow.
 
@@ -1517,6 +1521,11 @@ names as such. A job that is allowed to fail MUST report the outcome of its chec
 may show its failure to later jobs as a success. Without a plan every job counts as planned. The states MUST be in the job summary and,
 machine-readable, in the `ci-verdict` artifact.
 
+For a rerun, each matrix check uses its latest applicable job record across attempts of the same
+workflow run, retaining successful siblings that were not rerun. Two records for the same check
+and attempt are duplicate evidence. Retried producers replace their uniquely named verdict and
+mutation-part artifacts so that consumers receive the current evidence.
+
 ### CONV-503 — A new push ends the older run of its pull request
 
 - **Level:** MUST
@@ -1541,7 +1550,7 @@ MUST NOT cancel its runs because a newer one exists.
 - **Code:** [gradle.yml](../.github/workflows/gradle.yml) (`TestPlatformsCore`, `TestPlatformsQuery`, `TestPlatformsMacOS`); [build.gradle](../bundles/sirix-core/build.gradle) (`coreTestLane`)
 - **Verified by:** [test_ci_scope.py](../.github/scripts/tests/test_ci_scope.py) `PlatformTest`; the `--dry-run` task lists recorded in [CI_CORE_HEADROOM.md](../docs/CI_CORE_HEADROOM.md)
 - **Evidence class:** code+test (local execution; the CI jobs arrive with the same change)
-- **Gap/note:** In 300 measured runs every failure macOS found was in a test of its `core-non-index` job, where the storage, file and crash tests are; `core-index` and `query` found none, waited 47 and 55 minutes at the median, and found no runner at all in about half of the last 100 runs. That macOS runs less on a pull request awaits the maintainer's decision. Linux ARM found no failure of its own either, but a download failure hid its results in 28 of the last 100 runs, so it keeps its jobs.
+- **Gap/note:** In 300 measured runs every failure macOS found was in a test of its `core-non-index` job, where the storage, file and crash tests are; `core-index` and `query` found none, waited 47 and 55 minutes at the median, and found no runner at all in about half of the last 100 runs. Linux ARM found no failure of its own either, but a download failure hid its results in 28 of the last 100 runs, so it keeps its jobs.
 
 Linux x86 runs every test of every module. Windows and Linux ARM run every module's tests except the
 suites tagged heavy, on every pull request the rule of CONV-501 lets them start for. macOS runs, on a

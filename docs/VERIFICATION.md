@@ -23,7 +23,7 @@ well they catch the characteristic failure mode of AI-generated (and, frankly, h
 | JUnit framework consistency | Query test classes do not mix standard JUnit 4 and Jupiter annotation markers, including inherited fixtures | `sirix-query/src/test/java/io/sirix/query/JUnitFrameworkConsistencyTest.java` (owns the guard's scope) |
 | Specification traceability | Which MUSTs no test cites, which citations lead nowhere, and which requirements only an opt-in lane verifies | [`spec_trace.py`](../spec/tools/spec_trace.py), [report-only CI job](#specification-traceability) |
 | Document references | Documents that cite code by line number, cite a symbol that does not exist, or link to nothing | [`doc_references.py`](../.github/scripts/doc_references.py), [blocking CI step](#document-references) |
-| Frozen format corpus | Every form of the 1.0 format is in a store whose content, indexes and history a reader still answers as recorded | [Frozen format corpus](#frozen-format-corpus) |
+| Frozen format corpus | Inventory coverage of the 1.0 format and stores whose content, indexes and history a reader still answers as recorded | [Frozen format corpus](#frozen-format-corpus) |
 | Error Prone + NullAway | Compile-time rejection of bug patterns and nullness-contract violations in `@NullMarked` code | Main CI, release, stress and deep verification; local `-PerrorProne` |
 | SonarCloud / Checkstyle | Static analysis and style rules | [SonarCloud analysis](#sonarcloud-analysis), `checkstyle.xml` |
 
@@ -348,9 +348,8 @@ a short reason explaining the performance cost; do not weaken allocation or work
 decision. The rule is
 [CONV-501](../spec/CONV-conventions.md#conv-501--the-jobs-a-pull-request-runs) and its table is
 `JOBS` in [ci_scope.py](../.github/scripts/ci_scope.py). The job summary lists each job with the
-reason. In short: a module's files start the jobs that test it or a module that depends on it, text
-starts none of the test jobs, and a file the lists do not name starts all of them. Every other event
-than a pull request runs every job. The rule can be asked locally:
+reason. CONV-501 owns the selection rules, including documents and scripts consumed by tests and
+the event restrictions of individual jobs. The rule can be asked locally:
 
 ```bash
 python3 .github/scripts/ci_scope.py plan --event pull_request --base-sha "$(git rev-parse origin/main)"
@@ -364,7 +363,8 @@ table; `RepositoryTest` in `.github/scripts/tests/test_ci_scope.py` fails until 
 GitHub shows `skipped` for a job the rule left out and also for one whose prerequisite failed, and a
 matrix job that was left out appears once, as `Test sirix-core (${{ matrix.lane }})`. The last job,
 `CI verdict`, tells these apart: it lists every check by its full name as passed, left out, failed or
-not judged, and fails for the last two. A script that merges reads the conclusion of the check
+not judged. Failure and cancellation of mutation checks remain advisory unless `MUTATION_BLOCKING`
+is `true`; CONV-502 owns the verdict policy. A script that merges reads the conclusion of the check
 `CI verdict` on the head commit, or the `ci-verdict` artifact of the run
 (`{"passed": …, "checks": {"<check name>": {"job", "state", "reason"}}}`). It must not wait for
 each check name on its own, because a check that was left out never reports under that name.
@@ -400,9 +400,11 @@ A change with more than 400 changed lines for one of the two jobs is **divided**
 lists the parts (`pr_mutation.py parts`), one job `PIT analysis of a divided change (<lane> <k>/<n>)`
 analyses each (`run --part K/N`, with the whole 40-minute budget), and the mutation job downloads
 their evidence and gives the one verdict (`judge --parts DIR`). It is not clean when a part is
-missing, belongs to another selection or did not finish. To judge a large change locally, run
+missing, belongs to another selection, uses a different effective analysis scope or did not finish.
+To judge a large change locally, run
 `select`, then `run --part K/N --output DIR/pr-mutation-part-K` for every part on a copy of the
-selection, then `judge`.
+selection, then `judge --parts DIR --output ORIGINAL_OUTPUT`. Keep its requirement-test
+selection identical to the one supplied to each part.
 
 A deadline kills the
 launcher's process group and detached descendants, then waits for their termination before
@@ -1231,6 +1233,8 @@ adds one exploratory seed. The identity suite inherits the JVM hash default, so 
   --tests 'io.sirix.query.function.jn.temporal.ValidTimeAdmissionTest' \
   --tests 'io.sirix.query.function.jn.temporal.ValidTimeContainerMoveQueryTest'
 ./gradlew :sirix-core:test --tests 'io.sirix.budget.*' \
+                           --tests 'io.sirix.index.hot.HOTStoredRouteWorkTest' \
+                           --tests 'io.sirix.index.hot.page.HOTFragmentMergeWorkTest' \
                            --tests 'io.sirix.index.projection.*WorkBudgetTest' \
                            --tests 'io.sirix.access.trx.node.WriterCatalogueHandoffTest' \
                            --tests 'io.sirix.access.trx.page.RefusedOverflowLeafTableTest' \
