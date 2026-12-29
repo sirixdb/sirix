@@ -110,6 +110,7 @@ import io.sirix.page.UberPage;
 import io.sirix.page.ValidTimeIndexPage;
 import io.sirix.page.TemporalAggregateIndexPage;
 import io.sirix.page.ChangeLogIndexPage;
+import io.sirix.page.ValuePage;
 import io.sirix.page.VectorPage;
 import io.sirix.page.interfaces.KeyValuePage;
 import io.sirix.page.interfaces.Page;
@@ -304,6 +305,12 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
    * </p>
    */
   private @Nullable NamePage currentNamePage;
+
+  /**
+   * This transaction's private value page, once it has added a symbol table or a value. It lives
+   * exactly as long as {@link #currentNamePage}.
+   */
+  private @Nullable ValuePage currentValuePage;
 
   /**
    * Determines if transaction is closed.
@@ -1224,9 +1231,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     if (existingContainer != null) {
       final Page modified = existingContainer.getModified();
       requireSecondaryIndexPageType(indexType, modified, "transaction-intent-log modified page");
-      if (indexType == IndexType.NAME) {
-        currentNamePage = (NamePage) modified;
-      }
+      rememberPrivatePage(indexType, modified);
       return (P) modified;
     }
 
@@ -1258,10 +1263,16 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       throw failure;
     }
 
-    if (indexType == IndexType.NAME) {
-      currentNamePage = (NamePage) privateCopy;
-    }
+    rememberPrivatePage(indexType, privateCopy);
     return (P) privateCopy;
+  }
+
+  private void rememberPrivatePage(final IndexType indexType, final Page page) {
+    if (indexType == IndexType.NAME) {
+      currentNamePage = (NamePage) page;
+    } else if (indexType == IndexType.VALUE) {
+      currentValuePage = (ValuePage) page;
+    }
   }
 
   private PageReference secondaryIndexPageReference(final IndexType indexType) {
@@ -1274,6 +1285,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       case TEMPORAL_AGGREGATE -> newRevisionRootPage.getTemporalAggregateIndexPageReference();
       case CHANGE_LOG -> newRevisionRootPage.getChangeLogIndexPageReference();
       case VECTOR -> newRevisionRootPage.getVectorPageReference();
+      case VALUE -> newRevisionRootPage.getOrCreateValuePageReference();
       default -> throw new IllegalArgumentException("Not a secondary index type: " + indexType);
     };
   }
@@ -1288,6 +1300,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       case TEMPORAL_AGGREGATE -> storageEngineReader.getTemporalAggregateIndexPage(newRevisionRootPage);
       case CHANGE_LOG -> storageEngineReader.getChangeLogIndexPage(newRevisionRootPage);
       case VECTOR -> storageEngineReader.getVectorPage(newRevisionRootPage);
+      case VALUE -> newRevisionRootPage.getOrCreateValuePageReference().isVirginStructuralPlaceholder()
+          ? new ValuePage()
+          : storageEngineReader.getValuePage(newRevisionRootPage);
       default -> throw new IllegalArgumentException("Not a secondary index type: " + indexType);
     };
   }
@@ -1302,6 +1317,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       case TEMPORAL_AGGREGATE -> new TemporalAggregateIndexPage((TemporalAggregateIndexPage) historicalPage);
       case CHANGE_LOG -> new ChangeLogIndexPage((ChangeLogIndexPage) historicalPage);
       case VECTOR -> new VectorPage((VectorPage) historicalPage);
+      case VALUE -> new ValuePage((ValuePage) historicalPage);
       default -> throw new IllegalArgumentException("Not a secondary index type: " + indexType);
     };
   }
@@ -1316,6 +1332,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       case TEMPORAL_AGGREGATE -> page instanceof TemporalAggregateIndexPage;
       case CHANGE_LOG -> page instanceof ChangeLogIndexPage;
       case VECTOR -> page instanceof VectorPage;
+      case VALUE -> page instanceof ValuePage;
       default -> false;
     };
     if (!matches) {
@@ -1823,7 +1840,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
             : (V) captured;
       }
     }
-    if (indexType == IndexType.NAME && CACHE_RECORD_READ_PAGES) {
+    if ((indexType == IndexType.VALUE || indexType == IndexType.NAME) && CACHE_RECORD_READ_PAGES) {
       WriterRecordPageCache cache = recordReadPages;
       if (cache == null) {
         cache = new WriterRecordPageCache(storageEngineReader);
@@ -2036,6 +2053,25 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     return revisionRoot == newRevisionRootPage
         ? prepareSecondaryIndexPage(IndexType.VECTOR)
         : storageEngineReader.getVectorPage(revisionRoot);
+  }
+
+  @Override
+  public @Nullable ValuePage getValuePage(final RevisionRootPage revisionRoot) {
+    requireNonNull(revisionRoot);
+    // Not the private copy when there is none yet: reading must not make the commit write the page.
+    return revisionRoot == newRevisionRootPage && currentValuePage != null
+        ? currentValuePage
+        : storageEngineReader.getValuePage(revisionRoot);
+  }
+
+  @Override
+  public ValuePage prepareValuePage() {
+    storageEngineReader.assertNotClosed();
+    assertTransactionWritable();
+    final ValuePage page = currentValuePage;
+    return page == null
+        ? prepareSecondaryIndexPage(IndexType.VALUE)
+        : page;
   }
 
   @Override
@@ -4227,6 +4263,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
    */
   private void clearLocalContainerCaches() {
     currentNamePage = null;
+    currentValuePage = null;
     pageContainerCache.clear();
     documentRecordLocationCache.clear();
     mostRecentPageContainer.set(IndexType.DOCUMENT, -1, -1, -1, null);
@@ -4621,6 +4658,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       // CRITICAL: Release current page guard BEFORE TIL.clear()
       // If guard is on a TIL page, the page won't close (guardCount > 0 check)
       currentNamePage = null;
+      currentValuePage = null;
       try {
         storageEngineReader.closeCurrentPageGuard();
       } catch (final RuntimeException | Error failure) {
@@ -4814,8 +4852,8 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
 
   /**
    * Build this revision's FSST symbol table — once, from strings pooled across the whole commit —
-   * store it as a record in the name dictionary's trie, and hand every document page the table plus
-   * its dictionary id before serialization begins.
+   * store it as a record below the value page, and hand every document page the table plus its
+   * dictionary id before serialization begins.
    *
    * <p>
    * This replaces the per-page build that {@code PageKind.serializePage} used to run, which failed in
@@ -4896,22 +4934,19 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       return;
     }
 
-    final NamePage namePage = getNamePage(newRevisionRootPage);
-    final DatabaseType databaseType = databaseTypeOfSession();
-
     // Reuse the previous revision's table when it still compresses this commit's strings well.
     // Vocabulary is extremely stable within a resource, so on a long ingest almost every commit
     // reuses — which skips the five-pass fixed-point build (the most expensive step of FSST-on
     // ingest), stores nothing new, and lets every page of the resource share one parsed table
     // and one matcher through the identity caches.
-    final long previousId = namePage.getLatestFsstSymbolTableId(databaseType);
+    final long previousId = ValuePage.latestSymbolTable(getValuePage(newRevisionRootPage));
     if (previousId > 0) {
       // The insert path usually resolved this exact table already this transaction — reusing
       // ITS byte[] both skips a per-commit trie walk and keeps one array identity flowing to
       // every page, which is what the parse/matcher identity caches key on.
       final byte[] previousTable = insertFsstResolved && insertFsstTableId == previousId
           ? insertFsstTable
-          : namePage.getFsstSymbolTable(previousId, databaseType, this);
+          : ValuePage.symbolTable(previousId, this);
       if (previousTable != null && FSSTCompressor.isCompressionBeneficial(samples, previousTable)) {
         if (LOGGER.isDebugEnabled()) {
           LOGGER.debug("FSST reusing table id {} ({}B)", previousId, previousTable.length);
@@ -4935,7 +4970,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
 
     // Store the table as a versioned record. Appended, never overwritten: pages of earlier
     // revisions keep decoding against the tables they name, no matter how often this rebuilds.
-    final long id = namePage.setFsstSymbolTable(table, databaseType, this, log);
+    final long id = ValuePage.addSymbolTable(table, this);
 
     distributeFsstSymbolTable(table, id);
   }
@@ -5074,18 +5109,16 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   }
 
   /**
-   * Resolve the latest stored table from the new revision root's NamePage, whose bookkeeping is
-   * copied from the previous revision.
+   * Resolve the latest stored table from the value page that the new revision continues. Looking for
+   * it does not make the commit write that page.
    */
   private void loadInsertFsstTable() {
     insertFsstResolved = true;
-    final NamePage namePage = getNamePage(newRevisionRootPage);
-    final DatabaseType databaseType = databaseTypeOfSession();
-    final long previousId = namePage.getLatestFsstSymbolTableId(databaseType);
+    final long previousId = ValuePage.latestSymbolTable(getValuePage(newRevisionRootPage));
     if (previousId <= 0) {
       return;
     }
-    final byte[] table = namePage.getFsstSymbolTable(previousId, databaseType, this);
+    final byte[] table = ValuePage.symbolTable(previousId, this);
     if (table == null || table.length == 0) {
       return;
     }
@@ -5617,6 +5650,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       teardownFailure = retainFirstFailure(teardownFailure, t);
     } finally {
       currentNamePage = null;
+      currentValuePage = null;
       mostRecentPageContainer = null;
       secondMostRecentPageContainer = null;
       mostRecentPathSummaryPageContainer = null;
@@ -5760,6 +5794,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
 
     final PageReference pageReference =
         storageEngineReader.getPageReference(newRevisionRootPage, indexType, indexNumber);
+    if (pageReference == null) {
+      return readPageResolution; // a dictionary that the resource does not have
+    }
     final PageReference reference = storageEngineReader.getReferenceToLeafOfSubtree(pageReference, recordPageKey,
         indexNumber, indexType, newRevisionRootPage);
     if (reference == null) {
@@ -5879,9 +5916,11 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     }
 
     final Function<IndexLogKey, PageContainer> fetchPageContainer = _ -> {
+      // The trie below hangs new references into this page, so it has to be the copy this commit writes.
       if (indexType == IndexType.VECTOR) {
-        // The trie below hangs new references into this page, so it has to be the copy this commit writes.
         prepareSecondaryIndexPage(IndexType.VECTOR);
+      } else if (indexType == IndexType.VALUE) {
+        prepareValuePage();
       }
       final PageReference pageReference =
           storageEngineReader.getPageReference(newRevisionRootPage, indexType, indexNumber);
@@ -6394,11 +6433,8 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     }
     if (listener != null) {
       listener.run();
-      final NamePage names = getNamePage(newRevisionRootPage);
-      final DatabaseType databaseType = databaseTypeOfSession();
-      if (names.hasProjectionValueDictionary(databaseType)) {
-        final DataRecord record =
-            names.getProjectionValueDictionaryRecord(SegmentDictionaryDirectoryNode.DIRECTORY_KEY, databaseType, this);
+      if (ValuePage.hasProjectionValues(getValuePage(newRevisionRootPage))) {
+        final DataRecord record = ValuePage.projectionValue(SegmentDictionaryDirectoryNode.DIRECTORY_KEY, this);
         if (record instanceof SegmentDictionaryDirectoryNode directory) {
           storageEngineReader.installLiveLaneDictionaries(new SegmentScopedReadDictionaries(this, directory));
         }

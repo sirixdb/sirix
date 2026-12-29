@@ -1,6 +1,5 @@
 package io.sirix.index.projection;
 
-import io.sirix.access.DatabaseType;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.node.ValueDictionaryEntryNode;
 
@@ -253,12 +252,11 @@ public final class ProjectionRankPass {
 
   private static MergeResult merge(final JsonNodeTrx wtx, final int column, final List<Path> runs, final Path triples)
       throws IOException {
-    final DatabaseType databaseType = GlobalValueDictionary.databaseTypeOf(wtx.getStorageEngineWriter());
     // The appender re-reads the transaction's writer after every commit: a StorageEngineWriter is
     // bound to a revision, so holding the pre-commit one would stage the next generation against a
     // revision that has already been published.
     final RankPassDictionaryAppender appender =
-        new RankPassDictionaryAppender(column, databaseType, wtx.getStorageEngineWriter(), generation -> {
+        new RankPassDictionaryAppender(column, wtx.getStorageEngineWriter(), generation -> {
           wtx.commit();
           return wtx.getStorageEngineWriter();
         });
@@ -303,9 +301,7 @@ public final class ProjectionRankPass {
       // The separator array is built once the dictionary is complete and before anything reads it:
       // it is what makes a probe decode ONE block instead of one per binary-search step.
       final var storageEngineWriter = wtx.getStorageEngineWriter();
-      GlobalValueDictionary.buildBlockIndex(appender.headerKey(),
-          storageEngineWriter.getNamePage(storageEngineWriter.getActualRevisionRootPage()), databaseType,
-          storageEngineWriter, storageEngineWriter.getLog());
+      GlobalValueDictionary.buildBlockIndex(appender.headerKey(), storageEngineWriter);
     } finally {
       for (final RunCursor cursor : open) {
         cursor.close();

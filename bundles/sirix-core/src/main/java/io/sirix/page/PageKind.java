@@ -5363,11 +5363,11 @@ public enum PageKind {
      * <p>
      * Two cases, discriminated by the leading int: {@code 0} — the page has no symbol table and its
      * strings are stored raw; {@link #FSST_SYMBOL_TABLE_REFERENCE_MARKER} — a {@code varLong}
-     * dictionary id follows, naming a table stored as a record under
-     * {@link NamePage#fsstSymbolTableOffset}. Tables are never embedded in page bytes: a table runs to
-     * a couple of kilobytes and is identical across every page of a revision, so embedding charged that
-     * much per page — several megabytes across a large resource — on top of re-parsing it per page on
-     * read. The id costs two or three bytes.
+     * dictionary id follows, naming a table stored as a record in {@link ValuePage#SYMBOL_TABLES}.
+     * Tables are never embedded in page bytes: a table runs to a couple of kilobytes and is identical
+     * across every page of a revision, so embedding charged that much per page — several megabytes
+     * across a large resource — on top of re-parsing it per page on read. The id costs two or three
+     * bytes.
      *
      * <p>
      * A page holding table bytes without an id is refused outright. Its compressed slots would be
@@ -6291,7 +6291,32 @@ public enum PageKind {
         final SerializationType type) {
       KEYVALUELEAFPAGE.serializePage(resourceConfig, sink, page, type);
     }
+  },
+
+  /**
+   * {@link ValuePage}: symbol tables and whole text values of projections (FMT-274). IDs 22 and 23
+   * are taken by a row form that is in work.
+   */
+  VALUE_PAGE((byte) 24, ValuePage.class) {
+    @Override
+    public Page deserializePage(final ResourceConfiguration resourceConfig, final BytesIn<?> source,
+        final SerializationType type, final ByteHandler.DecompressionResult decompressionResult) {
+      final BinaryEncodingVersion binaryVersion = readVersionAndFlags(source);
+      return switch (binaryVersion) {
+        case V0 -> ValuePage.read(source);
+        default -> throw new IllegalStateException("Unknown binary encoding version: " + binaryVersion);
+      };
+    }
+
+    @Override
+    public void serializePage(final ResourceConfiguration resourceConfig, final BytesOut<?> sink, final Page page,
+        final SerializationType type) {
+      sink.writeByte(VALUE_PAGE.id);
+      writeVersionAndFlags(sink);
+      ((ValuePage) page).write(sink);
+    }
   };
+
 
   private static void writeDelegateType(Page delegate, BytesOut<?> sink) {
     switch (delegate) {

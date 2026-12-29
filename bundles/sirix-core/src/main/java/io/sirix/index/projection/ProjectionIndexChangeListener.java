@@ -4559,9 +4559,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
         heldIndex.append(additions, storageEngineWriter);
         return headerKey;
       }
-      return additions.flushAppend(baseHeader,
-          storageEngineWriter.getNamePage(storageEngineWriter.getActualRevisionRootPage()),
-          GlobalValueDictionary.databaseTypeOf(storageEngineWriter), storageEngineWriter, storageEngineWriter.getLog());
+      return additions.flushAppend(baseHeader, storageEngineWriter);
     }
 
     private boolean hasAdditions() {

@@ -3,6 +3,8 @@
  */
 package io.sirix.page;
 
+import java.util.BitSet;
+
 /**
  * The reservations of the 1.0 on-disk format: values that are reserved for a later release and
  * values that are retired. A 1.0 writer never emits either kind, and a 1.0 reader treats each as a
@@ -123,11 +125,15 @@ public final class FormatReservations {
   public static final byte RESERVED_INDEX_TYPE_ID_ERASURE_LOG = 14;
 
   /**
-   * Reference slot of a revision root page reserved for the root of the erasure log (FMT-225). It is
-   * the first slot behind the {@link RevisionRootPage#REVISION_ROOT_PAGE_REFERENCE_COUNT} slots a 1.0
-   * revision root has.
+   * Reference slot of a revision root page reserved for the root of the erasure log (FMT-225).
    */
   public static final int RESERVED_REVISION_ROOT_SLOT_ERASURE_LOG = 13;
+
+  /**
+   * Reference slot of a revision root page that the shape table of a row form in work takes
+   * (FMT-227). This version has no row form and refuses the slot.
+   */
+  public static final int TAKEN_REVISION_ROOT_SLOT_SHAPE_TABLE = 14;
 
   /**
    * Hash form of a page reference reserved for a 32-byte digest (FMT-225). The forms 1.0 reads are
@@ -289,39 +295,23 @@ public final class FormatReservations {
   }
 
   /**
-   * The message of a refusal of a reference bitmap that names a slot its page does not have. Only the
-   * refusal calls this. A page with exactly {@link #RESERVED_REVISION_ROOT_SLOT_ERASURE_LOG} slots is
-   * a revision root page: every other page with a reference bitmap has
-   * {@code Constants.INP_REFERENCE_COUNT} of them.
+   * Refuse a revision root page whose reference bitmap names a slot that no page of this version has:
+   * the one that is reserved for the erasure log (FMT-225), the one that the shape table of a row
+   * form in work takes (FMT-227), or the retired one (FMT-224). Slots behind the known ones are
+   * refused by the reader of the bitmap.
    *
-   * @param knownSlots the number of reference slots the page has in this version
-   * @param erasureLogSlotNamed whether the bitmap names
-   *        {@link #RESERVED_REVISION_ROOT_SLOT_ERASURE_LOG}
-   * @param unknownSlotMessage the message for a slot this version does not know
-   * @return {@code unknownSlotMessage}, followed by the reservation when the page is a revision root
-   *         page whose bitmap names the reserved slot
+   * @param slots the slots that the page names
    */
-  public static String refusedReferenceSlotMessage(final int knownSlots, final boolean erasureLogSlotNamed,
-      final String unknownSlotMessage) {
-    return withReservation(unknownSlotMessage,
-        "reference slot " + RESERVED_REVISION_ROOT_SLOT_ERASURE_LOG + " of a revision root page",
-        knownSlots == RESERVED_REVISION_ROOT_SLOT_ERASURE_LOG && erasureLogSlotNamed
-            ? "reserved for the erasure log"
-            : "",
-        "page");
+  public static void refuseUnassignedRevisionRootSlots(final BitSet slots) {
+    refuseRevisionRootSlot(slots, RESERVED_REVISION_ROOT_SLOT_ERASURE_LOG, "reserved for the erasure log");
+    refuseRevisionRootSlot(slots, TAKEN_REVISION_ROOT_SLOT_SHAPE_TABLE, "taken by the shape table of a row form");
+    refuseRevisionRootSlot(slots, RETIRED_REVISION_ROOT_SLOT_1, RETIRED);
   }
 
-  /**
-   * Refuse a revision root page whose reference bitmap names the retired slot. As in
-   * {@link #refusedReferenceSlotMessage}, the number of slots tells which page it is.
-   *
-   * @param knownSlots the number of reference slots the page has in this version
-   * @param retiredSlotNamed whether the bitmap names {@link #RETIRED_REVISION_ROOT_SLOT_1}
-   */
-  public static void refuseRetiredReferenceSlot(final int knownSlots, final boolean retiredSlotNamed) {
-    if (retiredSlotNamed && knownSlots == RESERVED_REVISION_ROOT_SLOT_ERASURE_LOG) {
-      throw new IllegalStateException(withReservation("Unknown reference slot " + RETIRED_REVISION_ROOT_SLOT_1,
-          "reference slot " + RETIRED_REVISION_ROOT_SLOT_1 + " of a revision root page", RETIRED, "page"));
+  private static void refuseRevisionRootSlot(final BitSet slots, final int slot, final String reservation) {
+    if (slots.get(slot)) {
+      throw new IllegalStateException(withReservation("Unknown reference slot " + slot,
+          "reference slot " + slot + " of a revision root page", reservation, "page"));
     }
   }
 

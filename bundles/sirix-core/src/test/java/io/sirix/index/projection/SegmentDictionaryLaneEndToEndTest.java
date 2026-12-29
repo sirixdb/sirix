@@ -32,6 +32,7 @@ import io.sirix.node.ValueDictionaryHeaderNode;
 import io.sirix.node.interfaces.DataRecord;
 import io.sirix.page.ChunkedBodyConfig;
 import io.sirix.page.NamePage;
+import io.sirix.page.ValuePage;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -170,8 +171,7 @@ final class SegmentDictionaryLaneEndToEndTest {
 
           // The directory at key 1, naming the same dictionary under the field's path class.
           final NamePage namePage = reader.getNamePage(reader.getActualRevisionRootPage());
-          final DataRecord atKeyOne = namePage.getProjectionValueDictionaryRecord(
-              SegmentDictionaryDirectoryNode.DIRECTORY_KEY, DatabaseType.JSON, reader);
+          final DataRecord atKeyOne = ValuePage.projectionValue(SegmentDictionaryDirectoryNode.DIRECTORY_KEY, reader);
           final SegmentDictionaryDirectoryNode directory =
               assertInstanceOf(SegmentDictionaryDirectoryNode.class, atKeyOne, "the directory lives at key 1");
           assertArrayEquals(new long[] {0L}, directory.segmentStarts());

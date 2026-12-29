@@ -4,9 +4,11 @@ import io.sirix.access.Databases;
 import io.sirix.crash.PowerLossRecorder.Op;
 import io.sirix.crash.PowerLossRecorder.OpKind;
 import io.sirix.crash.PowerLossRecorder.TargetFile;
+import io.sirix.durability.ModelledHistory;
+import io.sirix.durability.Phrases;
 import io.sirix.durability.StoredHistory;
 import io.sirix.durability.StoredHistory.Plan;
-import io.sirix.durability.StoredHistoryCheck;
+import io.sirix.durability.StoredXmlHistory;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
@@ -82,34 +84,66 @@ final class StoredHistoryPowerLossTest {
   @Verifies("TXN-204")
   @Verifies("TXN-401")
   void everyRevisionIsWholeAfterACrashAtAnyWrite(final VersioningType versioning, final int window) throws IOException {
+    histories(versioning, window, false, false);
+  }
+
+  /** The same with compressed texts and with whole values of the projection below the value page. */
+  @ParameterizedTest(name = "{0}, window {1}, XML {2}")
+  @CsvSource({"FULL, 1, false", "DIFFERENTIAL, 3, false", "INCREMENTAL, 8, false", "SLIDING_SNAPSHOT, 2, false",
+      "FULL, 2, true", "DIFFERENTIAL, 8, true", "INCREMENTAL, 3, true", "SLIDING_SNAPSHOT, 3, true"})
+  @Verifies("FMT-275")
+  @Verifies("FMT-276")
+  void everySymbolTableAndValueIsWholeAfterACrashAtAnyWrite(final VersioningType versioning, final int window,
+      final boolean xml) {
+    Phrases.withDictionaries(true, () -> {
+      try {
+        histories(versioning, window, true, xml);
+      } catch (final IOException e) {
+        throw new UncheckedIOException(e);
+      }
+    });
+  }
+
+  private void histories(final VersioningType versioning, final int window, final boolean valuePage, final boolean xml)
+      throws IOException {
     for (int i = 0; i < Math.max(1, COUNT); i++) {
-      crash(new Plan(versioning, window, SEED + i, RECORDS, 9_000), directory.resolve("recorded-" + i));
+      crash(new Plan(versioning, window, SEED + i, RECORDS, 9_000, valuePage), xml, directory.resolve("recorded-" + i));
       PowerLossRecordingStorage.uninstall();
       Databases.clearGlobalCaches();
       recorders.clear();
       smallFiles.clear();
     }
-    System.out.printf("%s, window %d: %d histories from seed %d, %d steps, %d crashed stores read%n", versioning,
-        window, Math.max(1, COUNT), SEED, STEPS, states);
+    System.out.printf("%s, %s, window %d, value page %b: %d histories from seed %d, %d steps, %d crashed stores read%n",
+        xml
+            ? "XML"
+            : "JSON",
+        versioning, window, valuePage, Math.max(1, COUNT), SEED, STEPS, states);
   }
 
-  private void crash(final Plan plan, final Path recorded) throws IOException {
+  private void crash(final Plan plan, final boolean xml, final Path recorded) throws IOException {
     PowerLossRecordingStorage.install(recorded, resource -> recorders.computeIfAbsent(
         recorded.toAbsolutePath().normalize().relativize(resource.toAbsolutePath().normalize()), ignored -> {
           final PowerLossRecorder recorder = new PowerLossRecorder(sequence);
           recorder.setOpListener(op -> remember(recorded, op.seq));
           return recorder;
         }));
-    final StoredHistory history = new StoredHistory(plan, recorded);
+    final ModelledHistory history = xml
+        ? new StoredXmlHistory(plan, plan.symbolTables(), recorded)
+        : new StoredHistory(plan, recorded);
     history.create();
     for (int step = 1; step <= STEPS; step++) {
       Databases.clearGlobalCaches();
-      final StoredHistory before = history.continuedAt(recorded, history.newestRevision());
+      final ModelledHistory before = history.continuedAt(recorded, history.newestRevision());
       final long start = sequence.get();
       final String what = history.step();
       if (COUNT > 0 || step == STEPS) {
         crashDuring(plan + ", step " + step + ": " + what, start, before, history);
       }
+    }
+    if (plan.symbolTables()) {
+      final Phrases.Use use = history.valuePageUse();
+      assertTrue((xml || use.symbolTables() > 0) && use.valueKeys() > 0,
+          plan + ": the store uses its value page, " + use);
     }
   }
 
@@ -150,8 +184,8 @@ final class StoredHistoryPowerLossTest {
     };
   }
 
-  private void crashDuring(final String what, final long start, final StoredHistory before, final StoredHistory after)
-      throws IOException {
+  private void crashDuring(final String what, final long start, final ModelledHistory before,
+      final ModelledHistory after) throws IOException {
     final Map<Path, List<Op>> operations = new HashMap<>();
     recorders.forEach((resource, recorder) -> operations.put(resource, recorder.snapshotOps()));
     final Set<Integer> stored = new HashSet<>();
@@ -216,20 +250,20 @@ final class StoredHistoryPowerLossTest {
     return content;
   }
 
-  private static int recover(final String what, final Path crashed, final StoredHistory before,
-      final StoredHistory after) {
+  private static int recover(final String what, final Path crashed, final ModelledHistory before,
+      final ModelledHistory after) {
     try {
-      final int newest = StoredHistory.recoveredRevision(crashed);
+      final int newest = after.recoveredRevision(crashed);
       assertTrue(newest == before.newestRevision() || newest == after.newestRevision(),
           what + ": the store opened at revision " + newest + " instead of " + before.newestRevision() + " or "
               + after.newestRevision());
-      final StoredHistory history = (newest == after.newestRevision()
+      final ModelledHistory history = (newest == after.newestRevision()
           ? after
           : before).continuedAt(crashed, newest);
-      StoredHistoryCheck.everyRevision(history, crashed, newest, what, true);
+      history.everyRevision(crashed, newest, what, true);
       Databases.clearGlobalCaches();
       final String next = history.step();
-      StoredHistoryCheck.everyRevision(history, crashed, history.newestRevision(), what + ", then " + next, true);
+      history.everyRevision(crashed, history.newestRevision(), what + ", then " + next, true);
       return newest;
     } catch (final RuntimeException e) {
       throw new AssertionError(what + ": the store failed", e);

@@ -1011,8 +1011,9 @@ carries one, and the older fragments a reader needs besides the head, each with 
 key, newest first.
 
 The body of every page that holds its references in a reference delegate (page kinds 2, 4, 5, 6,
-8, 10, 11 and 15 to 19, in the bitmap body, the four-slot body and the full body) and the body of
-a HOT indirect page (kind 13) MUST store its child references as one reference block. No other
+8, 10, 11 and 15 to 19, in the bitmap body, the four-slot body and the full body), the body of the
+value page (kind 24) and the body of a
+HOT indirect page (kind 13) MUST store its child references as one reference block. No other
 form of a stored child reference belongs to the 1.0 format (FMT-404). The block stands where the
 references stood: behind the presence bitmap of a bitmap or full body, behind the slot count of a
 four-slot body and in front of its offsets, and behind the partial keys of a HOT indirect page.
@@ -2141,9 +2142,9 @@ page. Pin the bytes of a reference with a hash in every body.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** **Planned:** ValuePage.java, `PageKind.VALUE_PAGE`, `IndexType.VALUE`.
-- **Verified by:** **Planned:** ValuePageConformanceTest, ValuePagePropertyTest, GoldenFormatTest.
-- **Evidence class:** none yet
+- **Code:** [ValuePage.java](../bundles/sirix-core/src/main/java/io/sirix/page/ValuePage.java); [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`VALUE_PAGE`; [IndexType.java](../bundles/sirix-core/src/main/java/io/sirix/index/IndexType.java):`VALUE`; [RevisionRootPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/RevisionRootPage.java):`getValuePageReference`
+- **Verified by:** [ValuePageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ValuePageConformanceTest.java); [ValuePagePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ValuePagePropertyTest.java); [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java)
+- **Evidence class:** code+test
 - **Gap/note:** Proposed by the project owner, so that the name page holds names only. Until then the symbol tables and the values of projections stood in the name page, at other numbers in JSON than in XML.
 
 A *value page* holds the dictionaries of a resource that are not dictionaries of names. Reference slot
@@ -2167,7 +2168,7 @@ The page is page kind `24`:
 | sub-tries | u16 and that many bytes | the bitmap of the numbers that are there, in the form of the revision root: its length, then its bytes, of which the last is not 0 |
 | references | reference block | the root of each sub-trie that is there, in ascending order of the numbers (FMT-228), each with its checksum (FMT-249) |
 | for each of them: largest key | varint | the largest key that was given out, 1 to 2^63 - 1 |
-| height | 1 | the levels of indirect pages above the record pages, 0 to the number that the page of the largest key needs, which is at most 7 |
+| height | 1 | the levels of indirect pages above the record pages, 0 to the number that the page of the largest key needs, which is at most 6 |
 
 Key 0 of a sub-trie is not a record of the dictionary. Keys are given out in ascending order and never
 twice within the history that a revision reaches. A key can be given out before its record is written, so
@@ -2194,16 +2195,16 @@ every number from 2 to the largest one of the bitmap that is written require a r
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** **Planned:** ValuePage.java, `NodeStorageEngineWriter.prepareValuePage`.
-- **Verified by:** **Planned:** ValuePageStoreConformanceTest, StoredValueHistoryDifferentialTest, ValuePageCrashRecoveryTest.
-- **Evidence class:** none yet
-- **Gap/note:** The symbol tables and the values had these properties below the name page. They are written down here because they moved.
+- **Code:** [ValuePage.java](../bundles/sirix-core/src/main/java/io/sirix/page/ValuePage.java); [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`prepareValuePage`
+- **Verified by:** [ValuePageStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/ValuePageStoreConformanceTest.java); [StoredValueHistoryDifferentialTest.java](../bundles/sirix-core/src/test/java/io/sirix/durability/StoredValueHistoryDifferentialTest.java); [StoredXmlHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/durability/StoredXmlHistoryTest.java); [StoredHistoryPowerLossTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/StoredHistoryPowerLossTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** The symbol tables and the values had these properties below the name page. They are written down here because they moved. A writer of XML counts the name of the node type in every transaction, so each commit of an XML resource changes names and writes a name page, with or without values. That is older than the value page.
 
 *A commit writes what it changes.* A commit that adds a symbol table or a value MUST write exactly one
 value page. A commit that adds neither MUST NOT write one; its revision root names the value page of the
-revision that it is made from. A commit that changes nothing but symbol tables and values MUST NOT write a
-name page, and one that changes names or NAME indexes only MUST NOT write a value page. Looking for a
-table or a value, in a write transaction as well, is not a change.
+revision that it is made from. A table or a value MUST NOT make a commit write a name page, and a name or
+an entry of a NAME index MUST NOT make it write a value page. Looking for a table or a value, in a write
+transaction as well, is not a change.
 
 *Old revisions.* A symbol table and a value are never changed in place. A revision MUST read each text
 with the table and each cell with the value that it was written with, whatever later revisions add. The
@@ -2222,10 +2223,12 @@ that it is read under, and nothing may keep a table or a value in memory under i
 names their records. A process MUST then forget the tables and values it holds in memory of the removed
 revisions, because their keys and their revision numbers are given out again.
 
-*First use.* A reader MUST NOT read the value page before it needs a symbol table or a value. It reads it
+*First use.* A reader MUST NOT read the value page before it needs a symbol table, a value, or its first
+document page: a document page can name whole values instead of texts, and whether the revision has any
+decides how the page is read. The reader reads the value page
 once, and not again as long as the page is in its cache. A reader of a resource without a value page finds this
 out from the revision root and reads no page for it. A reader that needs a table or a value of the value
-page MUST NOT read the name page for it.
+page, or a document page, MUST NOT read the name page for it.
 
 **Acceptance criteria.** For arbitrary histories of commits, rollbacks, reverts, truncations and
 reopenings, in JSON and XML, with and without symbol tables, with projections that keep whole values, under
@@ -2239,9 +2242,9 @@ and neither write, and the pages that the first and the next use of a table and 
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** **Planned:** ValuePage.java.
-- **Verified by:** **Planned:** ValuePageStoreConformanceTest, ValuePageCrashRecoveryTest.
-- **Evidence class:** none yet
+- **Code:** [ValuePage.java](../bundles/sirix-core/src/main/java/io/sirix/page/ValuePage.java); [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`getValuePage`
+- **Verified by:** [ValuePageStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/ValuePageStoreConformanceTest.java); [StoredHistoryPowerLossTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/StoredHistoryPowerLossTest.java)
+- **Evidence class:** code+test
 - **Gap/note:** 1.0 has no eraser. The last clause binds the release that brings one.
 
 The value page is in the data file and is reached from the revision root like every page.
@@ -2261,7 +2264,8 @@ The value page is in the data file and is reached from the revision root like ev
   dictionary is not below the name page any more does not make it free of personal data.
 
 If a page of a sub-trie cannot be read, what names its records cannot be read either, and the read fails
-(FMT-248). Texts without compression, names and other values stay readable.
+(FMT-248). Texts without compression, names and other values stay readable. If the value page itself cannot
+be read, no document page of the revision can: nothing says whether it names whole values.
 
 **Acceptance criteria.** Copy a store with both sub-tries through backup and restore and compare every
 revision. Damage the value page, and a record page of each sub-trie, and require that a read which needs
@@ -2282,8 +2286,8 @@ pages and write the pages that it would without FMT-274, for its creation, for o
 commit and for every read. The numbers of its NAME indexes are not bytes that it did not have before.
 
 A resource with a value page pays for it one reference in every revision root, about 18 bytes with a
-checksum, and one page read at the first use of a table or a value after a start, when the name page would
-have been in memory anyway. A commit that changes names and adds a table or a value writes two small pages
+checksum, and one page read at the first document page, table or value after a start, when the name page would
+have been read for it before and is read later, for the first name. A commit that changes names and adds a table or a value writes two small pages
 where one would hold both; a commit that does only one of the two writes one, and the smaller for it. No other
 read and no other commit may cost more pages. A reader MUST NOT allocate
 for the lookup of a table or a value more than it would without the page.

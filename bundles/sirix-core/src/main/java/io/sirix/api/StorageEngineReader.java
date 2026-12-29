@@ -13,6 +13,7 @@ import io.sirix.page.ValidTimeIndexPage;
 import io.sirix.page.TemporalAggregateIndexPage;
 import io.sirix.page.ChangeLogIndexPage;
 import io.sirix.page.DeweyIDPage;
+import io.sirix.page.ValuePage;
 import io.sirix.page.VectorPage;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.index.hot.page.HOTIndirectPage;
@@ -62,17 +63,17 @@ public interface StorageEngineReader extends AutoCloseable {
    * Writer-side memo hooks for the projection value dictionary's record reads.
    *
    * <p>
-   * The dictionary radix resolves every node it touches through
-   * {@code NamePage#getProjectionValueDictionaryRecord}, and in a WRITER whose intent log no longer
-   * holds the page (async flush released it) each such read decodes a whole durable page — IO,
-   * checksum verify, LZ77 decode, version combine — to detach one record. The radix walks revisit the
-   * same few upper-level nodes constantly (a generation append re-reads the shared path per new
-   * entry), which measured as ~16% of a bulk load's CPU. These hooks let the writer memoize the
-   * DETACHED records by node key, which is sound because the dictionary sub-trie is copy-on-write
-   * with freshly minted keys — the ONE record rewritten under a stable key (the generation header) is
-   * evicted by the put hook. Default no-ops keep read-only transactions — which may share pages and
-   * threads — entirely out of it. A memo is a CACHE, not a side table: every read here must remain
-   * correct when it misses, because the writer override bounds its retention and evicts.
+   * The dictionary radix resolves every node it touches through {@code ValuePage#projectionValue},
+   * and in a WRITER whose intent log no longer holds the page (async flush released it) each such
+   * read decodes a whole durable page — IO, checksum verify, LZ77 decode, version combine — to detach
+   * one record. The radix walks revisit the same few upper-level nodes constantly (a generation
+   * append re-reads the shared path per new entry), which measured as ~16% of a bulk load's CPU.
+   * These hooks let the writer memoize the DETACHED records by node key, which is sound because the
+   * dictionary sub-trie is copy-on-write with freshly minted keys — the ONE record rewritten under a
+   * stable key (the generation header) is evicted by the put hook. Default no-ops keep read-only
+   * transactions — which may share pages and threads — entirely out of it. A memo is a CACHE, not a
+   * side table: every read here must remain correct when it misses, because the writer override
+   * bounds its retention and evicts.
    *
    * @param key the dictionary record's node key
    * @return the memoized record, or {@code null} when absent or unsupported
@@ -417,6 +418,22 @@ public interface StorageEngineReader extends AutoCloseable {
    * @throws SirixIOException if an I/O error occurs
    */
   VectorPage getVectorPage(RevisionRootPage revisionRoot);
+
+  /**
+   * Get the {@link ValuePage} of a revision (FMT-274).
+   *
+   * <p>
+   * A writer returns the page that this transaction changed, or else the one of the revision it is
+   * made from, which must not be changed: asking for the page does not make the commit write it. See
+   * {@link StorageEngineWriter#prepareValuePage()}.
+   *
+   * @param revisionRoot the root of the revision
+   * @return the page, or {@code null} if the revision has no symbol table and no whole text value of
+   *         a projection
+   * @throws SirixIOException if an I/O error occurs
+   */
+  @Nullable
+  ValuePage getValuePage(RevisionRootPage revisionRoot);
 
   /**
    * Get the {@link ProjectionIndexPage} associated with the current revision root.

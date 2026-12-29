@@ -1,0 +1,596 @@
+/*
+ * Copyright (c) 2026, SirixDB. All rights reserved.
+ */
+package io.sirix.access.trx.page;
+
+import io.brackit.query.atomic.QNm;
+import io.sirix.access.DatabaseConfiguration;
+import io.sirix.access.DatabaseType;
+import io.sirix.access.Databases;
+import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.json.objectvalue.StringValue;
+import io.sirix.api.Database;
+import io.sirix.api.NodeReadOnlyTrx;
+import io.sirix.api.NodeTrx;
+import io.sirix.api.ResourceSession;
+import io.sirix.api.StorageEngineReader;
+import io.sirix.api.StorageEngineWriter;
+import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.api.xml.XmlNodeTrx;
+import io.sirix.backup.BackupManager;
+import io.sirix.exception.SirixCorruptionException;
+import io.sirix.format.ParentPageStores;
+import io.sirix.format.ParentPageStores.StoredPage;
+import io.sirix.io.StorageType;
+import io.sirix.io.bytepipe.ByteHandlerPipeline;
+import io.sirix.io.fault.PageReadCounts;
+import io.sirix.node.ValueDictionaryEntryNode;
+import io.sirix.page.PageKind;
+import io.sirix.page.ValuePage;
+import io.sirix.settings.VersioningType;
+import io.sirix.spec.Verifies;
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
+
+import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Random;
+import java.util.TreeMap;
+import java.util.function.Consumer;
+import java.util.stream.Stream;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+/**
+ * FMT-275 and FMT-276 on whole stores of both kinds: when a commit writes a value page, what every
+ * revision finds below it after commits, rollbacks, reverts, truncations and reopenings, what the
+ * first use of it reads, what a copy holds and what a damaged one does.
+ */
+@Isolated
+@Verifies("FMT-275")
+@Verifies("FMT-276")
+final class ValuePageStoreConformanceTest {
+
+  private static final String RESOURCE = ParentPageStores.RESOURCE;
+
+  @TempDir
+  Path directory;
+
+  /** What one revision has below its value page. */
+  private record Below(TreeMap<Long, String> tables, TreeMap<Long, String> values) {
+    Below() {
+      this(new TreeMap<>(), new TreeMap<>());
+    }
+
+    Below copy() {
+      return new Below(new TreeMap<>(tables), new TreeMap<>(values));
+    }
+  }
+
+  @AfterEach
+  void clearCaches() {
+    Databases.clearGlobalCaches();
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // The store
+  // ---------------------------------------------------------------------------------------------
+
+  private Path store() {
+    return directory.resolve("db");
+  }
+
+  private void create(final DatabaseType type, final VersioningType versioning) {
+    final DatabaseConfiguration configuration = new DatabaseConfiguration(store());
+    if (type == DatabaseType.JSON) {
+      Databases.createJsonDatabase(configuration);
+    } else {
+      Databases.createXmlDatabase(configuration);
+    }
+    try (final var database = open(type, store())) {
+      // Without a pipeline the stored image is the image of the page, so a frame names its kind.
+      database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
+                                                   .storageType(StorageType.FILE_CHANNEL)
+                                                   .versioningApproach(versioning)
+                                                   .maxNumberOfRevisionsToRestore(3)
+                                                   .byteHandlerPipeline(new ByteHandlerPipeline())
+                                                   .build());
+    }
+  }
+
+  private static Database<? extends ResourceSession<? extends NodeReadOnlyTrx, ? extends NodeTrx>> open(
+      final DatabaseType type, final Path path) {
+    return type == DatabaseType.JSON
+        ? Databases.openJsonDatabase(path)
+        : Databases.openXmlDatabase(path);
+  }
+
+  /** Opens the store and commits what each of {@code changes} does as one revision. */
+  @SafeVarargs
+  private void commit(final DatabaseType type, final Consumer<NodeTrx>... changes) {
+    try (final var database = open(type, store());
+        final var session = database.beginResourceSession(RESOURCE);
+        final NodeTrx writer = session.beginNodeTrx()) {
+      for (final Consumer<NodeTrx> change : changes) {
+        change.accept(writer);
+        writer.commit();
+      }
+    }
+  }
+
+  /** A field or an element with a name that the store does not have yet. */
+  private static void addName(final NodeTrx transaction, final int number) {
+    if (transaction instanceof final JsonNodeTrx writer) {
+      writer.moveToDocumentRoot();
+      if (!writer.moveToFirstChild()) {
+        writer.insertObjectAsFirstChild();
+      }
+      writer.insertObjectRecordAsFirstChild("name" + number, new StringValue("text"));
+    } else if (transaction instanceof final XmlNodeTrx writer) {
+      writer.moveToDocumentRoot();
+      if (!writer.moveToFirstChild()) {
+        writer.insertElementAsFirstChild(new QNm("root"));
+      }
+      writer.insertElementAsFirstChild(new QNm("name" + number));
+      writer.insertTextAsFirstChild("text");
+    }
+  }
+
+  /** Another text for the first field or element; no new name. */
+  private static void changeText(final NodeTrx transaction, final String text) {
+    if (transaction instanceof final JsonNodeTrx writer) {
+      writer.moveToDocumentRoot();
+      writer.moveToFirstChild();
+      writer.moveToFirstChild();
+      writer.setStringValue(text);
+    } else if (transaction instanceof final XmlNodeTrx writer) {
+      writer.moveToDocumentRoot();
+      writer.moveToFirstChild();
+      writer.moveToFirstChild();
+      writer.moveToFirstChild();
+      writer.setValue(text);
+    }
+  }
+
+  private static byte[] bytes(final String text) {
+    return text.getBytes(StandardCharsets.UTF_8);
+  }
+
+  private static long addTable(final NodeTrx transaction, final String table) {
+    return ValuePage.addSymbolTable(bytes(table), transaction.getStorageEngineWriter());
+  }
+
+  private static long addValue(final NodeTrx transaction, final String value) {
+    final StorageEngineWriter writer = transaction.getStorageEngineWriter();
+    final long key = ValuePage.reserveProjectionValueKeys(1, writer);
+    ValuePage.putProjectionValue(new ValueDictionaryEntryNode(key, bytes(value)), writer);
+    return key;
+  }
+
+  private static @Nullable String table(final StorageEngineReader reader, final long id) {
+    final byte[] table = ValuePage.symbolTable(id, reader);
+    return table == null
+        ? null
+        : new String(table, StandardCharsets.UTF_8);
+  }
+
+  private static @Nullable String value(final StorageEngineReader reader, final long key) {
+    return ValuePage.projectionValue(key, reader) instanceof final ValueDictionaryEntryNode entry
+        ? new String(entry.getValue(), StandardCharsets.UTF_8)
+        : null;
+  }
+
+  private static void same(final Below expected, final StorageEngineReader reader, final String what) {
+    // Two keys more than there are: what a later revision or a rolled back one added is not there.
+    for (long key = 1; key <= expected.tables.size() + 2; key++) {
+      assertEquals(expected.tables.get(key), table(reader, key), what + ", symbol table " + key);
+    }
+    for (long key = 1; key <= expected.values.size() + 2; key++) {
+      assertEquals(expected.values.get(key), value(reader, key), what + ", value " + key);
+    }
+    final ValuePage page = reader.getValuePage(reader.getActualRevisionRootPage());
+    assertEquals(expected.tables.isEmpty() && expected.values.isEmpty(), page == null, what + ", its value page");
+    assertEquals(expected.tables.size(), ValuePage.latestSymbolTable(page), what + ", the latest table");
+    assertEquals(!expected.values.isEmpty(), ValuePage.hasProjectionValues(page), what + ", has values");
+  }
+
+  private static void sameInEveryRevision(final List<Below> model,
+      final ResourceSession<? extends NodeReadOnlyTrx, ? extends NodeTrx> session, final String what) {
+    assertEquals(model.size() - 1, session.getMostRecentRevisionNumber(), what);
+    for (int revision = 1; revision < model.size(); revision++) {
+      try (final StorageEngineReader reader = session.beginStorageEngineReader(revision)) {
+        same(model.get(revision), reader, what + ", revision " + revision);
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Old revisions, rollback, revert, truncation
+  // ---------------------------------------------------------------------------------------------
+
+  static Stream<Arguments> stores() {
+    final List<Arguments> stores = new ArrayList<>();
+    for (final VersioningType versioning : VersioningType.values()) {
+      stores.add(Arguments.of(DatabaseType.JSON, versioning));
+      stores.add(Arguments.of(DatabaseType.XML, versioning));
+    }
+    return stores.stream();
+  }
+
+  /**
+   * The keys follow the model as well: a revert and a truncation give out again what is no longer
+   * there, and the texts under such a key differ, so whoever keeps one in memory too long answers
+   * wrong.
+   */
+  @ParameterizedTest
+  @MethodSource("stores")
+  void everyRevisionHasTheTablesAndValuesOfTheModel(final DatabaseType type, final VersioningType versioning) {
+    for (final long seed : new long[] {1, 2, 3}) {
+      final Random random = new Random(seed);
+      final List<Below> model = new ArrayList<>();
+      model.add(new Below());
+      create(type, versioning);
+      var database = open(type, store());
+      try {
+        var session = database.beginResourceSession(RESOURCE);
+        for (int step = 0; step < 40; step++) {
+          final String what = type + ", " + versioning + ", seed " + seed + ", step " + step;
+          final int action = random.nextInt(10);
+          if (action == 0) {
+            session.close();
+            database.close();
+            Databases.clearGlobalCaches();
+            database = open(type, store());
+            session = database.beginResourceSession(RESOURCE);
+          } else if (action == 1 && model.size() > 2) {
+            final int kept = 1 + random.nextInt(model.size() - 1);
+            try (final NodeTrx writer = session.beginNodeTrx()) {
+              writer.truncateTo(kept);
+            }
+            model.subList(kept + 1, model.size()).clear();
+          } else {
+            try (final NodeTrx writer = session.beginNodeTrx()) {
+              if (random.nextInt(4) == 0) {
+                change(writer, model.getLast().copy(), random, "rolled back " + step);
+                writer.rollback();
+              }
+              Below below = model.getLast().copy();
+              if (action <= 3 && model.size() > 2) {
+                final int target = 1 + random.nextInt(model.size() - 1);
+                writer.revertTo(target);
+                below = model.get(target).copy();
+              }
+              change(writer, below, random, "step " + step);
+              same(below, writer.getStorageEngineWriter(), what + ", in the transaction");
+              writer.commit();
+              model.add(below);
+            }
+          }
+          sameInEveryRevision(model, session, what);
+        }
+        session.close();
+      } finally {
+        database.close();
+        Databases.clearGlobalCaches();
+        Databases.removeDatabase(store());
+      }
+    }
+  }
+
+  private static void change(final NodeTrx writer, final Below below, final Random random, final String text) {
+    addName(writer, random.nextInt(8));
+    for (int i = random.nextInt(3); i > 0; i--) {
+      final long id = addTable(writer, "table " + i + " of " + text);
+      assertEquals(below.tables.size() + 1, id, text);
+      below.tables.put(id, "table " + i + " of " + text);
+    }
+    for (int i = random.nextInt(4); i > 0; i--) {
+      final long key = addValue(writer, "value " + i + " of " + text);
+      assertEquals(below.values.size() + 1, key, text);
+      below.values.put(key, "value " + i + " of " + text);
+    }
+    // The header of a dictionary is rewritten under its key.
+    if (!below.values.isEmpty() && random.nextInt(3) == 0) {
+      ValuePage.putProjectionValue(new ValueDictionaryEntryNode(1, bytes("header of " + text)),
+          writer.getStorageEngineWriter());
+      below.values.put(1L, "header of " + text);
+    }
+  }
+
+  /**
+   * More records than an indirect page has record pages for is out of reach here; more than one page
+   * is not.
+   */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void aSubTrieGrowsOverManyRecordPages(final VersioningType versioning) {
+    create(DatabaseType.JSON, versioning);
+    commit(DatabaseType.JSON, writer -> addName(writer, 1), writer -> {
+      for (int i = 1; i <= 2_500; i++) {
+        assertEquals(i, addValue(writer, "value " + i));
+      }
+    }, writer -> {
+      for (int i = 2_501; i <= 4_000; i++) {
+        assertEquals(i, addValue(writer, "value " + i));
+      }
+      addTable(writer, "table");
+    });
+    Databases.clearGlobalCaches();
+    try (final var database = open(DatabaseType.JSON, store());
+        final var session = database.beginResourceSession(RESOURCE)) {
+      for (final int revision : new int[] {2, 3}) {
+        try (final StorageEngineReader reader = session.beginStorageEngineReader(revision)) {
+          for (int i = 1; i <= 4_000; i++) {
+            assertEquals(revision == 2 && i > 2_500
+                ? null
+                : "value " + i, value(reader, i), "revision " + revision);
+          }
+          assertEquals(revision == 2
+              ? null
+              : "table", table(reader, 1));
+        }
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // What a commit writes
+  // ---------------------------------------------------------------------------------------------
+
+  @ParameterizedTest
+  @EnumSource(DatabaseType.class)
+  void aCommitWritesAValuePageExactlyIfItAddsATableOrAValue(final DatabaseType type) throws IOException {
+    create(type, VersioningType.SLIDING_SNAPSHOT);
+    commit(type, writer -> addName(writer, 1), writer -> addTable(writer, "first"), writer -> addValue(writer, "first"),
+        writer -> addName(writer, 2), writer -> {
+          addTable(writer, "second");
+          addValue(writer, "second");
+          addValue(writer, "third");
+        }, writer -> {
+          addName(writer, 3);
+          addValue(writer, "fourth");
+        }, writer -> changeText(writer, "changed"), writer -> {
+          // Looking is no change, neither for what is there nor for what is not.
+          assertEquals("first", table(writer.getStorageEngineWriter(), 1));
+          assertNull(table(writer.getStorageEngineWriter(), 3));
+          assertEquals("fourth", value(writer.getStorageEngineWriter(), 4));
+          assertNull(value(writer.getStorageEngineWriter(), 5));
+          changeText(writer, "changed again");
+        });
+    final int[][] expected = {{1, 0}, {0, 1}, {0, 1}, {1, 0}, {0, 1}, {1, 1}, {0, 0}, {0, 0}};
+    final List<StoredPage> pages = ParentPageStores.pages(store());
+    for (int commit = 0; commit < expected.length; commit++) {
+      final int revision = commit + 1;
+      final String what = type + ", revision " + revision;
+      // An XML writer counts the name of the node type anew in every transaction, so each of its commits
+      // changes names.
+      assertEquals(type == DatabaseType.XML
+          ? 1
+          : expected[commit][0], count(pages, revision, PageKind.NAMEPAGE), what + ", name pages");
+      assertEquals(expected[commit][1], count(pages, revision, PageKind.VALUE_PAGE), what + ", value pages");
+    }
+  }
+
+  private static long count(final List<StoredPage> pages, final int revision, final PageKind kind) {
+    return pages.stream().filter(page -> page.revision() == revision && page.kind() == kind).count();
+  }
+
+  /** The page stays where it is, in revisions made by a commit and by a revert. */
+  @ParameterizedTest
+  @EnumSource(DatabaseType.class)
+  void aRevisionWithoutAnAdditionNamesTheValuePageOfTheOneItIsMadeFrom(final DatabaseType type) {
+    create(type, VersioningType.DIFFERENTIAL);
+    commit(type, writer -> addName(writer, 1), writer -> addTable(writer, "first"), writer -> addName(writer, 2),
+        writer -> addTable(writer, "second"));
+    try (final var database = open(type, store());
+        final var session = database.beginResourceSession(RESOURCE);
+        final NodeTrx writer = session.beginNodeTrx()) {
+      writer.revertTo(3);
+      writer.commit();
+      writer.revertTo(1);
+      writer.commit();
+      assertEquals(place(session, 2), place(session, 3));
+      assertNotNull(place(session, 2));
+      assertEquals(place(session, 2), place(session, 5));
+      assertNull(place(session, 1));
+      assertNull(place(session, 6));
+    }
+  }
+
+  private static @Nullable Long place(final ResourceSession<? extends NodeReadOnlyTrx, ? extends NodeTrx> session,
+      final int revision) {
+    try (final StorageEngineReader reader = session.beginStorageEngineReader(revision)) {
+      final var reference = reader.getActualRevisionRootPage().getValuePageReference();
+      return reference == null
+          ? null
+          : reference.getKey();
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // What a read reads
+  // ---------------------------------------------------------------------------------------------
+
+  @ParameterizedTest
+  @EnumSource(DatabaseType.class)
+  void theValuePageIsReadAtItsFirstUseAndOnce(final DatabaseType type) {
+    create(type, VersioningType.FULL);
+    commit(type, writer -> addName(writer, 1), writer -> addTable(writer, "table"),
+        writer -> addValue(writer, "value"));
+    Databases.clearGlobalCaches();
+    try (final PageReadCounts counts = PageReadCounts.install();
+        final var database = open(type, store());
+        final var session = database.beginResourceSession(RESOURCE)) {
+      try (final StorageEngineReader reader = session.beginStorageEngineReader(1)) {
+        counts.take();
+        assertNull(table(reader, 1));
+        assertNull(value(reader, 1));
+        assertEquals(Map.of(), counts.take(), "the revision root says that there is nothing");
+      }
+      try (final StorageEngineReader reader = session.beginStorageEngineReader(3)) {
+        assertEquals(0, counts.take().getOrDefault("ValuePage", 0), "a transaction does not read it to begin");
+        assertEquals("table", table(reader, 1));
+        assertEquals(Map.of("ValuePage", 1, "KeyValueLeafPage", 1), counts.take(), "the first table");
+        assertEquals("table", table(reader, 1));
+        assertEquals(Map.of(), counts.take(), "the table again");
+        assertEquals("value", value(reader, 1));
+        assertEquals(Map.of("KeyValueLeafPage", 1), counts.take(), "the first value");
+      }
+      try (final StorageEngineReader reader = session.beginStorageEngineReader(3)) {
+        counts.take();
+        assertEquals("table", table(reader, 1));
+        assertEquals("value", value(reader, 1));
+        assertEquals(Map.of(), counts.take(), "another transaction");
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Copies and damage
+  // ---------------------------------------------------------------------------------------------
+
+  /**
+   * Revision 1 has nothing below a value page, 2 a table, 3 a value as well and 4 one more of both.
+   */
+  private List<Below> fourRevisions(final DatabaseType type) {
+    create(type, VersioningType.INCREMENTAL);
+    commit(type, writer -> addName(writer, 1), writer -> addTable(writer, "a"), writer -> addValue(writer, "b"),
+        writer -> {
+          addTable(writer, "c");
+          addValue(writer, "d");
+        });
+    Databases.clearGlobalCaches();
+    return List.of(new Below(), new Below(), new Below(new TreeMap<>(Map.of(1L, "a")), new TreeMap<>()),
+        new Below(new TreeMap<>(Map.of(1L, "a")), new TreeMap<>(Map.of(1L, "b"))),
+        new Below(new TreeMap<>(Map.of(1L, "a", 2L, "c")), new TreeMap<>(Map.of(1L, "b", 2L, "d"))));
+  }
+
+  @ParameterizedTest
+  @EnumSource(DatabaseType.class)
+  void aBackupAndWhatIsRestoredFromItHaveWhatEveryRevisionHad(final DatabaseType type) {
+    final List<Below> model = fourRevisions(type);
+    BackupManager.backupDatabase(store(), directory.resolve("backup"));
+    BackupManager.restoreDatabase(directory.resolve("backup"), directory.resolve("restored"));
+    // What is read below does not come from the first store.
+    Databases.removeDatabase(store());
+    for (final String copy : new String[] {"backup", "restored"}) {
+      Databases.clearGlobalCaches();
+      try (final var database = open(type, directory.resolve(copy));
+          final var session = database.beginResourceSession(RESOURCE)) {
+        sameInEveryRevision(model, session, copy);
+      }
+    }
+  }
+
+  private enum Damage {
+    VALUE_PAGE, SYMBOL_TABLES, PROJECTION_VALUES
+  }
+
+  @ParameterizedTest
+  @EnumSource(Damage.class)
+  void aDamagedPageIsAnErrorForWhoNeedsItAndForNobodyElse(final Damage damage) throws IOException {
+    final DatabaseType type = DatabaseType.JSON;
+    final List<Below> model = fourRevisions(type);
+    final long damagedAt;
+    try (final var database = open(type, store());
+        final var session = database.beginResourceSession(RESOURCE);
+        final StorageEngineReader reader = session.beginStorageEngineReader(4)) {
+      final ValuePage page = Objects.requireNonNull(reader.getValuePage(reader.getActualRevisionRootPage()));
+      damagedAt = switch (damage) {
+        case VALUE_PAGE -> Objects.requireNonNull(place(session, 4));
+        case SYMBOL_TABLES -> Objects.requireNonNull(page.getSubTrieReference(ValuePage.SYMBOL_TABLES)).getKey();
+        case PROJECTION_VALUES ->
+          Objects.requireNonNull(page.getSubTrieReference(ValuePage.PROJECTION_VALUES)).getKey();
+      };
+    }
+    // The page stands behind its length; the damage is in its first bytes.
+    flip(damagedAt + 6);
+    Databases.clearGlobalCaches();
+    try (final var database = open(type, store()); final var session = database.beginResourceSession(RESOURCE)) {
+      for (int attempt = 0; attempt < 2; attempt++) {
+        try (final StorageEngineReader reader = session.beginStorageEngineReader(4)) {
+          for (int again = 0; again < 2; again++) {
+            if (damage != Damage.PROJECTION_VALUES) {
+              assertThrows(SirixCorruptionException.class, () -> table(reader, 1));
+            } else {
+              assertEquals("a", table(reader, 1));
+            }
+            if (damage != Damage.SYMBOL_TABLES) {
+              assertThrows(SirixCorruptionException.class, () -> value(reader, 1));
+            } else {
+              assertEquals("b", value(reader, 1));
+            }
+          }
+        }
+        for (int revision = 1; revision <= 3; revision++) {
+          try (final StorageEngineReader reader = session.beginStorageEngineReader(revision)) {
+            same(model.get(revision), reader, "revision " + revision);
+          }
+        }
+        if (damage == Damage.VALUE_PAGE) {
+          // Nothing says any more whether the pages of the document name whole values.
+          assertThrows(SirixCorruptionException.class, () -> document(session, 4));
+          assertEquals("text", document(session, 3));
+        } else {
+          assertEquals("text", document(session, 4), "the document names neither a table nor a value");
+        }
+      }
+      // The failure is not kept: once the byte is right again, so is the answer.
+      flip(damagedAt + 6);
+      sameInEveryRevision(model, session, "repaired");
+    }
+  }
+
+  private static String document(final ResourceSession<? extends NodeReadOnlyTrx, ? extends NodeTrx> session,
+      final int revision) {
+    try (final NodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(revision)) {
+      reader.moveTo(2);
+      assertEquals(2, reader.getNodeKey());
+      return reader.getValue();
+    }
+  }
+
+  private void flip(final long offset) throws IOException {
+    final Path file = store().resolve("resources").resolve(RESOURCE).resolve("data").resolve("sirix.data");
+    try (final RandomAccessFile data = new RandomAccessFile(file.toFile(), "rw")) {
+      data.seek(offset);
+      final int octet = data.read();
+      data.seek(offset);
+      data.write(octet ^ 0x55);
+    }
+  }
+
+  /** Bytes, not characters: the texts above would hide a table that is cut at a zero byte. */
+  @ParameterizedTest
+  @EnumSource(DatabaseType.class)
+  void aTableOfAnyBytesComesBackAsItWas(final DatabaseType type) {
+    final byte[] table = new byte[2_000];
+    new Random(7).nextBytes(table);
+    table[0] = 0;
+    table[1_999] = 0;
+    create(type, VersioningType.FULL);
+    commit(type, writer -> ValuePage.addSymbolTable(table, writer.getStorageEngineWriter()));
+    Databases.clearGlobalCaches();
+    try (final var database = open(type, store());
+        final var session = database.beginResourceSession(RESOURCE);
+        final StorageEngineReader reader = session.beginStorageEngineReader()) {
+      assertArrayEquals(table, ValuePage.symbolTable(1, reader));
+    }
+  }
+}

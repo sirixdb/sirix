@@ -53,7 +53,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The global projection value dictionary is a new sub-trie inside {@link NamePage}, and everything
+ * The global projection value dictionary is a sub-trie of {@link ValuePage}, and everything
  * downstream of it — integer group-by, integer distinct folds, integer equality — is only sound if
  * an id keeps meaning the same value for as long as any row group referring to it can be read.
  *
@@ -62,10 +62,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * design:
  *
  * <ul>
- * <li><b>The offset run stays gapless.</b> {@link NamePage} serializes its bookkeeping
- * positionally, so occupying offset 2 on a resource whose offset 1 was never used would make the
- * next commit throw. A resource that never enabled FSST is therefore the interesting case, not the
- * boring one.</li>
+ * <li><b>The dictionary stands alone.</b> A resource without FSST has no symbol tables beside it,
+ * and its commit stores the one sub-trie that is there.</li>
  * <li><b>Keys are addressable.</b> The sub-trie's indirect-page traversal only grows a level when a
  * densely allocated page key crosses a power-of-two boundary, so a dictionary spanning many record
  * pages is the case that catches a key layout the trie cannot address — one that would otherwise
@@ -99,8 +97,7 @@ public final class GlobalValueDictionaryStoreTest {
   }
 
   /**
-   * The gapless-run case. This resource stores no FSST table, so its NamePage holds offset 0 alone;
-   * writing the dictionary at offset 2 has to root offset 1 as well or the commit throws.
+   * This resource stores no symbol table, so its value page holds sub-trie 1 alone.
    */
   @Test
   @DisplayName("a dictionary commits on a resource that never used FSST")
@@ -277,8 +274,7 @@ public final class GlobalValueDictionaryStoreTest {
         intern(additions, "gamma");
         intern(additions, "delta");
         final var writer = wtx.getStorageEngineWriter();
-        assertEquals(headerKey, additions.flushAppend(baseHeader,
-            writer.getNamePage(writer.getActualRevisionRootPage()), DatabaseType.JSON, writer, writer.getLog()));
+        assertEquals(headerKey, additions.flushAppend(baseHeader, writer));
         wtx.commit();
       }
       try (final JsonNodeReadOnlyTrx revisionOne = session.beginNodeReadOnlyTrx(1)) {
@@ -312,13 +308,12 @@ public final class GlobalValueDictionaryStoreTest {
       for (int segmentIndex = 0; segmentIndex < 3; segmentIndex++) {
         try (final JsonNodeTrx wtx = session.beginNodeTrx()) {
           final var writer = wtx.getStorageEngineWriter();
-          final NamePage namePage = writer.getNamePage(writer.getActualRevisionRootPage());
           final ValueDictionaryHeaderNode header = GlobalValueDictionary.header(headerKey, writer);
           final GlobalValueDictionaryWriter additions = new GlobalValueDictionaryWriter();
           for (int i = 0; i <= 128; i++) {
             intern(additions, "segment-" + segmentIndex + "-value-" + i);
           }
-          additions.flushAppend(header, namePage, DatabaseType.JSON, writer, writer.getLog());
+          additions.flushAppend(header, writer);
           forceCollisionBucket(wtx, headerKey, target);
           wtx.commit();
         }
@@ -432,9 +427,8 @@ public final class GlobalValueDictionaryStoreTest {
 
       try (final JsonNodeTrx wtx = session.beginNodeTrx()) {
         final var writer = wtx.getStorageEngineWriter();
-        final NamePage namePage = writer.getNamePage(writer.getActualRevisionRootPage());
-        final int dictionaryOffset = NamePage.projectionValueDictionaryOffset(DatabaseType.JSON);
-        final long maximumBefore = namePage.getMaxNodeKey(dictionaryOffset);
+        final ValuePage valuePage = writer.getValuePage(writer.getActualRevisionRootPage());
+        final long maximumBefore = valuePage.getLargestKey(ValuePage.PROJECTION_VALUES);
         final ValueDictionaryHeaderNode base = GlobalValueDictionary.header(headerKey, writer);
         assertNotNull(base);
         final GlobalValueDictionaryWriter additions = new GlobalValueDictionaryWriter();
@@ -442,12 +436,13 @@ public final class GlobalValueDictionaryStoreTest {
         additions.intern(added, 0, added.length);
         overrideWriterHashes(additions, 1, GlobalValueDictionary.valueHash(anchor, 0, anchor.length),
             LongHashFunction.xx3().hashBytes(anchor));
-        additions.flushAppend(base, namePage, DatabaseType.JSON, writer, writer.getLog());
+        additions.flushAppend(base, writer);
 
-        final long maximumAfter = namePage.getMaxNodeKey(dictionaryOffset);
+        final long maximumAfter =
+            writer.getValuePage(writer.getActualRevisionRootPage()).getLargestKey(ValuePage.PROJECTION_VALUES);
         final ValueDictionaryHeaderNode updated = GlobalValueDictionary.header(headerKey, writer);
         assertNotNull(updated);
-        final int newlyReachable = countReachableRecordsAfter(updated, maximumBefore, namePage, writer);
+        final int newlyReachable = countReachableRecordsAfter(updated, maximumBefore, writer);
         assertEquals((long) newlyReachable * GlobalValueDictionary.PERSISTENT_RECORD_STRIDE,
             maximumAfter - maximumBefore, "reserved key groups must correspond one-for-one with reachable records");
         wtx.commit();
@@ -485,21 +480,19 @@ public final class GlobalValueDictionaryStoreTest {
 
   private static void forceCollisionBucket(final JsonNodeTrx wtx, final long headerKey, final byte[] target) {
     final var writer = wtx.getStorageEngineWriter();
-    final NamePage namePage = writer.getNamePage(writer.getActualRevisionRootPage());
     final ValueDictionaryHeaderNode header = GlobalValueDictionary.header(headerKey, writer);
     final long hash = GlobalValueDictionary.valueHash(target, 0, target.length);
     final int bucket = (int) (hash >>> 40) & 0xFF_FFFF;
     long key = header.getForwardRootKey();
     for (int depth = 0; depth < 3; depth++) {
-      final ValueDictionaryRadixNode node =
-          (ValueDictionaryRadixNode) namePage.getProjectionValueDictionaryRecord(key, DatabaseType.JSON, writer);
+      final ValueDictionaryRadixNode node = (ValueDictionaryRadixNode) ValuePage.projectionValue(key, writer);
       key = node.childKey((bucket >>> (16 - depth * 8)) & 0xFF);
     }
     final int count = header.getEntryCount();
     final long secondary = LongHashFunction.xx3().hashBytes(target);
     final int bucketPages = (count + 127) / 128;
-    long nextKey = namePage.reserveProjectionValueDictionaryKeys(DatabaseType.JSON,
-        (bucketPages + 7L) * GlobalValueDictionary.PERSISTENT_RECORD_STRIDE);
+    long nextKey = ValuePage.reserveProjectionValueKeys(
+        (bucketPages + 7L) * GlobalValueDictionary.PERSISTENT_RECORD_STRIDE, writer);
     long nextBucketKey = 0L;
     for (int end = count; end > 0; end -= 128) {
       final int start = Math.max(0, end - 128);
@@ -510,8 +503,8 @@ public final class GlobalValueDictionaryStoreTest {
         ids[i - start] = i + 1;
       final long bucketKey = nextKey;
       nextKey += GlobalValueDictionary.PERSISTENT_RECORD_STRIDE;
-      namePage.putProjectionValueDictionaryRecord(new ValueDictionaryHashBucketNode(bucketKey, bucket,
-          (byte) Long.BYTES, secondary, nextBucketKey, hashes, ids), DatabaseType.JSON, writer, writer.getLog());
+      ValuePage.putProjectionValue(new ValueDictionaryHashBucketNode(bucketKey, bucket, (byte) Long.BYTES, secondary,
+          nextBucketKey, hashes, ids), writer);
       nextBucketKey = bucketKey;
     }
     final int[] path = new int[Long.BYTES];
@@ -524,59 +517,50 @@ public final class GlobalValueDictionaryStoreTest {
       children[path[depth - 3]] = childKey;
       final long radixKey = nextKey;
       nextKey += GlobalValueDictionary.PERSISTENT_RECORD_STRIDE;
-      namePage.putProjectionValueDictionaryRecord(
-          new ValueDictionaryRadixNode(radixKey, ValueDictionaryRadixNode.FORWARD, (byte) depth, children),
-          DatabaseType.JSON, writer, writer.getLog());
+      ValuePage.putProjectionValue(
+          new ValueDictionaryRadixNode(radixKey, ValueDictionaryRadixNode.FORWARD, (byte) depth, children), writer);
       childKey = radixKey;
     }
     final long[] rootChildren = new long[ValueDictionaryRadixNode.FANOUT];
     rootChildren[path[0]] = childKey;
-    namePage.putProjectionValueDictionaryRecord(
-        new ValueDictionaryRadixNode(key, ValueDictionaryRadixNode.FORWARD, (byte) 3, rootChildren), DatabaseType.JSON,
-        writer, writer.getLog());
+    ValuePage.putProjectionValue(
+        new ValueDictionaryRadixNode(key, ValueDictionaryRadixNode.FORWARD, (byte) 3, rootChildren), writer);
   }
 
   private static void forceSecondaryBucket(final JsonNodeTrx wtx, final long headerKey, final byte[] target,
       final int wrongId, final boolean cyclic) {
     final var writer = wtx.getStorageEngineWriter();
-    final NamePage namePage = writer.getNamePage(writer.getActualRevisionRootPage());
     final long primaryHash = GlobalValueDictionary.valueHash(target, 0, target.length);
     final long secondaryHash = LongHashFunction.xx3().hashBytes(target);
     final int primaryBucket = (int) (primaryHash >>> 40) & 0xFF_FFFF;
-    final long first = namePage.reserveProjectionValueDictionaryKeys(DatabaseType.JSON,
-        8L * GlobalValueDictionary.PERSISTENT_RECORD_STRIDE);
+    final long first =
+        ValuePage.reserveProjectionValueKeys(8L * GlobalValueDictionary.PERSISTENT_RECORD_STRIDE, writer);
     final long bucketKey = first;
-    namePage.putProjectionValueDictionaryRecord(new ValueDictionaryHashBucketNode(bucketKey, primaryBucket,
-        (byte) Long.BYTES, secondaryHash, cyclic
+    ValuePage.putProjectionValue(new ValueDictionaryHashBucketNode(bucketKey, primaryBucket, (byte) Long.BYTES,
+        secondaryHash, cyclic
             ? bucketKey
             : 0L,
-        new long[] {primaryHash}, new int[] {wrongId}), DatabaseType.JSON, writer, writer.getLog());
+        new long[] {primaryHash}, new int[] {wrongId}), writer);
     installSecondaryLeaf(wtx, headerKey, target, bucketKey, first + GlobalValueDictionary.PERSISTENT_RECORD_STRIDE);
   }
 
   private static void forceCollisionTree(final JsonNodeTrx wtx, final long headerKey, final byte[] target,
       final int rootId, final int secondId, final boolean cyclic) {
     final var writer = wtx.getStorageEngineWriter();
-    final NamePage namePage = writer.getNamePage(writer.getActualRevisionRootPage());
     final int collisionRecords = cyclic
         ? 2
         : 1;
-    final long first = namePage.reserveProjectionValueDictionaryKeys(DatabaseType.JSON,
-        (collisionRecords + 7L) * GlobalValueDictionary.PERSISTENT_RECORD_STRIDE);
+    final long first = ValuePage.reserveProjectionValueKeys(
+        (collisionRecords + 7L) * GlobalValueDictionary.PERSISTENT_RECORD_STRIDE, writer);
     final long rootKey = first;
     long next = first + GlobalValueDictionary.PERSISTENT_RECORD_STRIDE;
     if (cyclic) {
       final long secondKey = next;
       next += GlobalValueDictionary.PERSISTENT_RECORD_STRIDE;
-      namePage.putProjectionValueDictionaryRecord(
-          new ValueDictionaryCollisionNode(rootKey, rootId, 2, secondKey, secondKey), DatabaseType.JSON, writer,
-          writer.getLog());
-      namePage.putProjectionValueDictionaryRecord(
-          new ValueDictionaryCollisionNode(secondKey, secondId, 1, rootKey, rootKey), DatabaseType.JSON, writer,
-          writer.getLog());
+      ValuePage.putProjectionValue(new ValueDictionaryCollisionNode(rootKey, rootId, 2, secondKey, secondKey), writer);
+      ValuePage.putProjectionValue(new ValueDictionaryCollisionNode(secondKey, secondId, 1, rootKey, rootKey), writer);
     } else {
-      namePage.putProjectionValueDictionaryRecord(new ValueDictionaryCollisionNode(rootKey, rootId, 1, 0L, 0L),
-          DatabaseType.JSON, writer, writer.getLog());
+      ValuePage.putProjectionValue(new ValueDictionaryCollisionNode(rootKey, rootId, 1, 0L, 0L), writer);
     }
     installSecondaryLeaf(wtx, headerKey, target, rootKey, next);
   }
@@ -584,7 +568,6 @@ public final class GlobalValueDictionaryStoreTest {
   private static void installSecondaryLeaf(final JsonNodeTrx wtx, final long headerKey, final byte[] target,
       final long leafKey, long nextKey) {
     final var writer = wtx.getStorageEngineWriter();
-    final NamePage namePage = writer.getNamePage(writer.getActualRevisionRootPage());
     final ValueDictionaryHeaderNode header = GlobalValueDictionary.header(headerKey, writer);
     assertNotNull(header);
     final long primaryHash = GlobalValueDictionary.valueHash(target, 0, target.length);
@@ -592,8 +575,7 @@ public final class GlobalValueDictionaryStoreTest {
     long primaryLeafKey = header.getForwardRootKey();
     for (int depth = 0; depth < 3; depth++) {
       final ValueDictionaryRadixNode node =
-          (ValueDictionaryRadixNode) namePage.getProjectionValueDictionaryRecord(primaryLeafKey, DatabaseType.JSON,
-              writer);
+          (ValueDictionaryRadixNode) ValuePage.projectionValue(primaryLeafKey, writer);
       primaryLeafKey = node.childKey((primaryBucket >>> (16 - depth * 8)) & 0xFF);
     }
     if (primaryLeafKey == 0L) {
@@ -611,16 +593,14 @@ public final class GlobalValueDictionaryStoreTest {
       children[path[depth - 3]] = childKey;
       final long radixKey = nextKey;
       nextKey += GlobalValueDictionary.PERSISTENT_RECORD_STRIDE;
-      namePage.putProjectionValueDictionaryRecord(
-          new ValueDictionaryRadixNode(radixKey, ValueDictionaryRadixNode.FORWARD, (byte) depth, children),
-          DatabaseType.JSON, writer, writer.getLog());
+      ValuePage.putProjectionValue(
+          new ValueDictionaryRadixNode(radixKey, ValueDictionaryRadixNode.FORWARD, (byte) depth, children), writer);
       childKey = radixKey;
     }
     final long[] rootChildren = new long[ValueDictionaryRadixNode.FANOUT];
     rootChildren[path[0]] = childKey;
-    namePage.putProjectionValueDictionaryRecord(
-        new ValueDictionaryRadixNode(primaryLeafKey, ValueDictionaryRadixNode.FORWARD, (byte) 3, rootChildren),
-        DatabaseType.JSON, writer, writer.getLog());
+    ValuePage.putProjectionValue(
+        new ValueDictionaryRadixNode(primaryLeafKey, ValueDictionaryRadixNode.FORWARD, (byte) 3, rootChildren), writer);
   }
 
   private static void overrideWriterHashes(final GlobalValueDictionaryWriter writer, final int id,
@@ -654,10 +634,10 @@ public final class GlobalValueDictionaryStoreTest {
   }
 
   private static int countReachableRecordsAfter(final ValueDictionaryHeaderNode header, final long exclusiveFloor,
-      final NamePage namePage, final StorageEngineReader reader) {
+      final StorageEngineReader reader) {
     final Set<Long> visited = new HashSet<>();
-    collectReachableRecords(header.getForwardRootKey(), namePage, reader, visited);
-    collectReachableRecords(header.getReverseRootKey(), namePage, reader, visited);
+    collectReachableRecords(header.getForwardRootKey(), reader, visited);
+    collectReachableRecords(header.getReverseRootKey(), reader, visited);
     int count = 0;
     for (final long key : visited) {
       if (key > exclusiveFloor) {
@@ -667,28 +647,28 @@ public final class GlobalValueDictionaryStoreTest {
     return count;
   }
 
-  private static void collectReachableRecords(final long key, final NamePage namePage, final StorageEngineReader reader,
+  private static void collectReachableRecords(final long key, final StorageEngineReader reader,
       final Set<Long> visited) {
     if (key == 0L || !visited.add(key)) {
       return;
     }
-    final DataRecord record = namePage.getProjectionValueDictionaryRecord(key, DatabaseType.JSON, reader);
+    final DataRecord record = ValuePage.projectionValue(key, reader);
     if (record instanceof ValueDictionaryRadixNode radix) {
       for (final long childKey : radix.getSparseChildKeys()) {
-        collectReachableRecords(childKey, namePage, reader, visited);
+        collectReachableRecords(childKey, reader, visited);
       }
     } else if (record instanceof ValueDictionaryHashBucketNode bucket) {
-      collectReachableRecords(bucket.getNextBucketKey(), namePage, reader, visited);
+      collectReachableRecords(bucket.getNextBucketKey(), reader, visited);
     } else if (record instanceof ValueDictionaryCollisionNode collision) {
-      collectReachableRecords(collision.getLeftKey(), namePage, reader, visited);
-      collectReachableRecords(collision.getRightKey(), namePage, reader, visited);
+      collectReachableRecords(collision.getLeftKey(), reader, visited);
+      collectReachableRecords(collision.getRightKey(), reader, visited);
     } else if (record instanceof ValueDictionaryValueBucketNode values) {
       // Both lanes of the sparse directory: packed sub-blocks and individually spilled entries.
       for (int i = 0; i < values.blockCount(); i++) {
-        collectReachableRecords(values.blockKey(i), namePage, reader, visited);
+        collectReachableRecords(values.blockKey(i), reader, visited);
       }
       for (int i = 0; i < values.spillCount(); i++) {
-        collectReachableRecords(values.spillKeyAt(i), namePage, reader, visited);
+        collectReachableRecords(values.spillKeyAt(i), reader, visited);
       }
     } else if (!(record instanceof ValueDictionaryEntryNode) && !(record instanceof ValueDictionaryValueBlockNode)) {
       throw new AssertionError("unexpected dictionary record " + record);
@@ -718,8 +698,7 @@ public final class GlobalValueDictionaryStoreTest {
         final GlobalValueDictionaryWriter additions = new GlobalValueDictionaryWriter();
         intern(additions, "added");
         final var writer = wtx.getStorageEngineWriter();
-        additions.flushAppend(header, writer.getNamePage(writer.getActualRevisionRootPage()), DatabaseType.JSON, writer,
-            writer.getLog());
+        additions.flushAppend(header, writer);
         wtx.commit();
       }
     }
@@ -1013,8 +992,7 @@ public final class GlobalValueDictionaryStoreTest {
 
   private static long flush(final JsonNodeTrx wtx, final GlobalValueDictionaryWriter writer) {
     final var storageEngineWriter = wtx.getStorageEngineWriter();
-    final NamePage namePage = storageEngineWriter.getNamePage(storageEngineWriter.getActualRevisionRootPage());
-    return writer.flush(namePage, DatabaseType.JSON, storageEngineWriter, storageEngineWriter.getLog());
+    return writer.flush(storageEngineWriter);
   }
 
   /** A did-shaped value, spread over the hash space rather than sequential. */

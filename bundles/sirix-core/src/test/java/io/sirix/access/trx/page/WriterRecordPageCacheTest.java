@@ -1,7 +1,6 @@
 package io.sirix.access.trx.page;
 
 import io.sirix.access.DatabaseConfiguration;
-import io.sirix.access.DatabaseType;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.AfterCommitState;
@@ -14,7 +13,7 @@ import io.sirix.index.IndexType;
 import io.sirix.io.StorageType;
 import io.sirix.node.ValueDictionaryEntryNode;
 import io.sirix.page.KeyValueLeafPage;
-import io.sirix.page.NamePage;
+import io.sirix.page.ValuePage;
 import io.sirix.page.PageFragmentKeyImpl;
 import io.sirix.page.PageReference;
 import org.junit.jupiter.api.AfterEach;
@@ -222,14 +221,18 @@ final class WriterRecordPageCacheTest {
   }
 
   private static void put(final NodeStorageEngineWriter writer, final long key, final String value) {
-    final NamePage names = writer.getNamePage(writer.getActualRevisionRootPage());
-    names.putProjectionValueDictionaryRecord(new ValueDictionaryEntryNode(key, value.getBytes(StandardCharsets.UTF_8)),
-        DatabaseType.JSON, writer, writer.getLog());
+    final ValuePage page = writer.getValuePage(writer.getActualRevisionRootPage());
+    final long given = page == null
+        ? 0
+        : page.getLargestKey(ValuePage.PROJECTION_VALUES);
+    if (key > given) {
+      ValuePage.reserveProjectionValueKeys(key - given, writer);
+    }
+    ValuePage.putProjectionValue(new ValueDictionaryEntryNode(key, value.getBytes(StandardCharsets.UTF_8)), writer);
   }
 
   private static String read(final StorageEngineReader reader, final long key) {
-    final ValueDictionaryEntryNode node =
-        reader.getRecord(key, IndexType.NAME, NamePage.projectionValueDictionaryOffset(DatabaseType.JSON));
+    final ValueDictionaryEntryNode node = reader.getRecord(key, IndexType.VALUE, ValuePage.PROJECTION_VALUES);
     assertNotNull(node);
     return new String(node.getValue(), StandardCharsets.UTF_8);
   }

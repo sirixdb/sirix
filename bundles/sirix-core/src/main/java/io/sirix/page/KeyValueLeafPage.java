@@ -4873,7 +4873,8 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     if (lanes.length > NodeHistoryFrame.MAX_LANE_BYTES) {
       return mergeIntoSlots(fragments, revision, references);
     }
-    // Everything that reads the fragments comes first, so nothing can fail while no page owns the frame.
+    // Everything that reads the fragments comes first, so nothing can fail while no page owns the
+    // frame.
     encoder.encodeLanes();
     final MemorySegment frame = NodeHistoryFrame.allocate(Allocators.getInstance(), lanes, newest.recordPageKey,
         revision, newest.areDeweyIDsStored, 0L);
@@ -5021,7 +5022,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     return PageLayout.HEAP_START + cachedHeapEnd + bytes <= MAX_SLOTTED_PAGE_CAPACITY;
   }
 
-  /** Give the page room for {@code bytes} more in its heap, which it {@linkplain #canHold can hold}. */
+  /**
+   * Give the page room for {@code bytes} more in its heap, which it {@linkplain #canHold can hold}.
+   */
   private void growFor(final int bytes) {
     while (slottedPageCapacity < PageLayout.HEAP_START + cachedHeapEnd + bytes) {
       growSlottedPage();
@@ -7169,9 +7172,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    *
    * <p>
    * Handed to the page by whoever holds the context, exactly as the FSST symbol table is: the page
-   * layer cannot reach a dictionary itself, and giving it a reader would recurse into the NamePage
-   * sub-trie the dictionary lives in. Null means every tag keeps its bytes, which is the behaviour
-   * that existed before the trie lane.
+   * layer cannot reach a dictionary itself, and giving it a reader would recurse into the sub-trie of
+   * the ValuePage that the dictionary lives in. Null means every tag keeps its bytes, which is the
+   * behaviour that existed before the trie lane.
    * </p>
    *
    * <p>

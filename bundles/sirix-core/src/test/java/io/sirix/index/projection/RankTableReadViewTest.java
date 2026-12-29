@@ -23,6 +23,7 @@ import io.sirix.node.ValueDictionaryRankTableNode;
 import io.sirix.node.ValueDictionaryValueBlockNode;
 import io.sirix.node.interfaces.DataRecord;
 import io.sirix.page.NamePage;
+import io.sirix.page.ValuePage;
 import io.sirix.service.json.shredder.JsonShredder;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -115,56 +116,54 @@ final class RankTableReadViewTest {
         final StorageEngineWriter writer = wtx.getStorageEngineWriter();
         final NamePage namePage = writer.getNamePage(writer.getActualRevisionRootPage());
         headerKey = flushRankOrdered(sorted, namePage, writer);
-        GlobalValueDictionary.buildBlockIndex(headerKey, namePage, DatabaseType.JSON, writer, writer.getLog());
+        GlobalValueDictionary.buildBlockIndex(headerKey, writer);
 
         // The permutation is checked ONCE, at attach: a repeated rank or a hole never reaches a page,
         // and a refused attach reserves no key (the counter moves by exactly the two probes below).
-        final long keyBefore = namePage.reserveProjectionValueDictionaryKeys(DatabaseType.JSON, 1);
+        final long keyBefore = ValuePage.reserveProjectionValueKeys(1, writer);
         final int[] repeated = rankByMint.clone();
         repeated[2] = repeated[3];
-        assertThrows(IllegalArgumentException.class, () -> GlobalValueDictionary.attachRankTable(headerKey, repeated,
-            namePage, DatabaseType.JSON, writer, writer.getLog()), "a rank assigned to two mints");
+        assertThrows(IllegalArgumentException.class,
+            () -> GlobalValueDictionary.attachRankTable(headerKey, repeated, writer), "a rank assigned to two mints");
         final int[] outOfRange = rankByMint.clone();
         outOfRange[5] = prefix + 1;
-        assertThrows(IllegalArgumentException.class, () -> GlobalValueDictionary.attachRankTable(headerKey, outOfRange,
-            namePage, DatabaseType.JSON, writer, writer.getLog()), "a rank beyond the prefix");
+        assertThrows(IllegalArgumentException.class,
+            () -> GlobalValueDictionary.attachRankTable(headerKey, outOfRange, writer), "a rank beyond the prefix");
         final int[] zero = rankByMint.clone();
         zero[7] = 0;
-        assertThrows(IllegalArgumentException.class, () -> GlobalValueDictionary.attachRankTable(headerKey, zero,
-            namePage, DatabaseType.JSON, writer, writer.getLog()), "rank 0 is not a position");
-        assertThrows(
-            IllegalArgumentException.class, () -> GlobalValueDictionary.attachRankTable(headerKey,
-                Arrays.copyOf(rankByMint, prefix), namePage, DatabaseType.JSON, writer, writer.getLog()),
+        assertThrows(IllegalArgumentException.class,
+            () -> GlobalValueDictionary.attachRankTable(headerKey, zero, writer), "rank 0 is not a position");
+        assertThrows(IllegalArgumentException.class,
+            () -> GlobalValueDictionary.attachRankTable(headerKey, Arrays.copyOf(rankByMint, prefix), writer),
             "one mint short");
         final ValueDictionaryHeaderNode untouched = GlobalValueDictionary.header(headerKey, writer);
         assertNotNull(untouched);
         assertFalse(untouched.hasRankTable(), "a refused attach leaves the header alone");
-        assertEquals(keyBefore + 1, namePage.reserveProjectionValueDictionaryKeys(DatabaseType.JSON, 1),
+        assertEquals(keyBefore + 1, ValuePage.reserveProjectionValueKeys(1, writer),
             "four refused attaches reserved no keys");
 
-        tableKey = GlobalValueDictionary.attachRankTable(headerKey, rankByMint, namePage, DatabaseType.JSON, writer,
-            writer.getLog());
+        tableKey = GlobalValueDictionary.attachRankTable(headerKey, rankByMint, writer);
         assertTrue(tableKey > 0L);
         assertEquals(1, ValueDictionaryRankTableNode.recordCountFor(prefix),
             "the fixture fits one record per run; a wider table is the seal test's job");
-        assertEquals(tableKey + 2, namePage.reserveProjectionValueDictionaryKeys(DatabaseType.JSON, 1),
+        assertEquals(tableKey + 2, ValuePage.reserveProjectionValueKeys(1, writer),
             "a table over one record reserves exactly two keys: the forward run and the inverse run");
 
         // Once tabled, the routes that would silently drop the table refuse instead.
         final IllegalStateException secondIndex =
-            assertThrows(IllegalStateException.class, () -> GlobalValueDictionary.buildBlockIndex(headerKey, namePage,
-                DatabaseType.JSON, writer, writer.getLog()));
+            assertThrows(IllegalStateException.class, () -> GlobalValueDictionary.buildBlockIndex(headerKey, writer));
         assertTrue(secondIndex.getMessage().contains("rank table"), secondIndex.getMessage());
-        assertThrows(IllegalArgumentException.class, () -> GlobalValueDictionary.attachRankTable(headerKey, rankByMint,
-            namePage, DatabaseType.JSON, writer, writer.getLog()), "a second table on the same dictionary");
+        assertThrows(IllegalArgumentException.class,
+            () -> GlobalValueDictionary.attachRankTable(headerKey, rankByMint, writer),
+            "a second table on the same dictionary");
         final GlobalValueDictionaryWriter appender = new GlobalValueDictionaryWriter();
         final byte[] extra = utf8("zz-appended-after-seal");
         appender.intern(extra, 0, extra.length);
         final ValueDictionaryHeaderNode tabled = GlobalValueDictionary.header(headerKey, writer);
         assertNotNull(tabled);
         assertTrue(tabled.hasRankTable());
-        final IllegalArgumentException append = assertThrows(IllegalArgumentException.class,
-            () -> appender.flushAppend(tabled, namePage, DatabaseType.JSON, writer, writer.getLog()));
+        final IllegalArgumentException append =
+            assertThrows(IllegalArgumentException.class, () -> appender.flushAppend(tabled, writer));
         assertTrue(append.getMessage().contains("rank table"), append.getMessage());
         appender.release();
         wtx.commit();
@@ -348,15 +347,13 @@ final class RankTableReadViewTest {
         // prefix in mints, the inverse record right behind it covers the prefix in positions.
         final NamePage namePage = reader.getNamePage(reader.getActualRevisionRootPage());
         final ValueDictionaryRankTableNode forward =
-            (ValueDictionaryRankTableNode) namePage.getProjectionValueDictionaryRecord(tableKey, DatabaseType.JSON,
-                reader);
+            (ValueDictionaryRankTableNode) ValuePage.projectionValue(tableKey, reader);
         assertNotNull(forward);
         assertEquals(1, forward.firstKey());
         assertEquals(prefix, forward.size());
         assertEquals(ValueDictionaryRankTableNode.bitsFor(prefix), forward.bitsPerEntry());
         final ValueDictionaryRankTableNode inverse =
-            (ValueDictionaryRankTableNode) namePage.getProjectionValueDictionaryRecord(tableKey + 1, DatabaseType.JSON,
-                reader);
+            (ValueDictionaryRankTableNode) ValuePage.projectionValue(tableKey + 1, reader);
         assertNotNull(inverse);
         assertEquals(1, inverse.firstKey());
         assertEquals(prefix, inverse.size());
@@ -365,8 +362,7 @@ final class RankTableReadViewTest {
           assertEquals(rankByMint[mint], forward.entryOf(mint));
           assertEquals(mintByRank[mint], inverse.entryOf(mint));
         }
-        assertNull(namePage.getProjectionValueDictionaryRecord(tableKey + 2, DatabaseType.JSON, reader),
-            "nothing is written past the inverse run");
+        assertNull(ValuePage.projectionValue(tableKey + 2, reader), "nothing is written past the inverse run");
       }
     }
   }
@@ -416,9 +412,8 @@ final class RankTableReadViewTest {
         final StorageEngineWriter writer = wtx.getStorageEngineWriter();
         final NamePage namePage = writer.getNamePage(writer.getActualRevisionRootPage());
         headerKey = flushRankOrdered(sorted, namePage, writer);
-        GlobalValueDictionary.buildBlockIndex(headerKey, namePage, DatabaseType.JSON, writer, writer.getLog());
-        GlobalValueDictionary.attachRankTable(headerKey, rankByMint, namePage, DatabaseType.JSON, writer,
-            writer.getLog());
+        GlobalValueDictionary.buildBlockIndex(headerKey, writer);
+        GlobalValueDictionary.attachRankTable(headerKey, rankByMint, writer);
         wtx.commit();
       }
 
@@ -533,15 +528,14 @@ final class RankTableReadViewTest {
         final StorageEngineWriter writer = wtx.getStorageEngineWriter();
         final NamePage namePage = writer.getNamePage(writer.getActualRevisionRootPage());
         headerKey = flushRankOrdered(sorted, namePage, writer);
-        GlobalValueDictionary.buildBlockIndex(headerKey, namePage, DatabaseType.JSON, writer, writer.getLog());
-        GlobalValueDictionary.attachRankTable(headerKey, rankByMint, namePage, DatabaseType.JSON, writer,
-            writer.getLog());
+        GlobalValueDictionary.buildBlockIndex(headerKey, writer);
+        GlobalValueDictionary.attachRankTable(headerKey, rankByMint, writer);
         // A streaming (hashed) dictionary stores in intern order: it has no position space to walk.
         final GlobalValueDictionaryWriter hashed = new GlobalValueDictionaryWriter();
         for (final byte[] value : sorted) {
           hashed.intern(value, 0, value.length);
         }
-        hashedKey = hashed.flush(namePage, DatabaseType.JSON, writer, writer.getLog());
+        hashedKey = hashed.flush(writer);
         hashed.release();
         wtx.commit();
       }
@@ -681,14 +675,13 @@ final class RankTableReadViewTest {
         final StorageEngineWriter writer = wtx.getStorageEngineWriter();
         final NamePage namePage = writer.getNamePage(writer.getActualRevisionRootPage());
         headerKey = flushRankOrdered(sorted, namePage, writer);
-        GlobalValueDictionary.buildBlockIndex(headerKey, namePage, DatabaseType.JSON, writer, writer.getLog());
-        GlobalValueDictionary.attachRankTable(headerKey, rankByMint, namePage, DatabaseType.JSON, writer,
-            writer.getLog());
+        GlobalValueDictionary.buildBlockIndex(headerKey, writer);
+        GlobalValueDictionary.attachRankTable(headerKey, rankByMint, writer);
         final GlobalValueDictionaryWriter hashed = new GlobalValueDictionaryWriter();
         for (final byte[] value : sorted) {
           hashed.intern(value, 0, value.length);
         }
-        hashedKey = hashed.flush(namePage, DatabaseType.JSON, writer, writer.getLog());
+        hashedKey = hashed.flush(writer);
         hashed.release();
         wtx.commit();
       }
@@ -835,12 +828,13 @@ final class RankTableReadViewTest {
         for (final byte[] value : sorted) {
           hashed.intern(value, 0, value.length);
         }
-        final long hashedKey = hashed.flush(namePage, DatabaseType.JSON, writer, writer.getLog());
+        final long hashedKey = hashed.flush(writer);
         hashed.release();
-        assertThrows(IllegalArgumentException.class, () -> GlobalValueDictionary.attachRankTable(hashedKey, identity,
-            namePage, DatabaseType.JSON, writer, writer.getLog()));
-        assertThrows(IllegalArgumentException.class, () -> GlobalValueDictionary.attachRankTable(hashedKey + 100_000L,
-            identity, namePage, DatabaseType.JSON, writer, writer.getLog()), "no header at that key");
+        assertThrows(IllegalArgumentException.class,
+            () -> GlobalValueDictionary.attachRankTable(hashedKey, identity, writer));
+        assertThrows(IllegalArgumentException.class,
+            () -> GlobalValueDictionary.attachRankTable(hashedKey + 100_000L, identity, writer),
+            "no header at that key");
 
         // An ordered base extended by an intern-ordered generation keeps its ordered PREFIX and gains a
         // forward index over the tail. A table on top would drop that index (the header admits no
@@ -851,25 +845,24 @@ final class RankTableReadViewTest {
         tail.intern(appended, 0, appended.length);
         final ValueDictionaryHeaderNode tailedBase = GlobalValueDictionary.header(tailedKey, writer);
         assertNotNull(tailedBase);
-        assertEquals(tailedKey, tail.flushAppend(tailedBase, namePage, DatabaseType.JSON, writer, writer.getLog()));
+        assertEquals(tailedKey, tail.flushAppend(tailedBase, writer));
         tail.release();
         final ValueDictionaryHeaderNode tailed = GlobalValueDictionary.header(tailedKey, writer);
         assertNotNull(tailed);
         assertEquals(sorted.size(), tailed.getOrderedPrefixCount());
         assertEquals(sorted.size() + 1, tailed.getEntryCount());
         assertNotEquals(0L, tailed.getForwardRootKey(), "the appended generation is probed through a forward index");
-        final long keyBefore = namePage.reserveProjectionValueDictionaryKeys(DatabaseType.JSON, 1);
-        assertThrows(IllegalArgumentException.class, () -> GlobalValueDictionary.attachRankTable(tailedKey, identity,
-            namePage, DatabaseType.JSON, writer, writer.getLog()));
-        assertEquals(keyBefore + 1, namePage.reserveProjectionValueDictionaryKeys(DatabaseType.JSON, 1),
+        final long keyBefore = ValuePage.reserveProjectionValueKeys(1, writer);
+        assertThrows(IllegalArgumentException.class,
+            () -> GlobalValueDictionary.attachRankTable(tailedKey, identity, writer));
+        assertEquals(keyBefore + 1, ValuePage.reserveProjectionValueKeys(1, writer),
             "a refused attach reserves no keys");
         final ValueDictionaryHeaderNode stillTailed = GlobalValueDictionary.header(tailedKey, writer);
         assertNotNull(stillTailed);
         assertEquals(tailed, stillTailed, "a refused attach leaves the header untouched");
 
         final long orderedKey = flushRankOrdered(sorted, namePage, writer);
-        final long tableKey = GlobalValueDictionary.attachRankTable(orderedKey, identity, namePage, DatabaseType.JSON,
-            writer, writer.getLog());
+        final long tableKey = GlobalValueDictionary.attachRankTable(orderedKey, identity, writer);
         assertTrue(tableKey > 0L);
         wtx.commit();
 
@@ -924,8 +917,7 @@ final class RankTableReadViewTest {
         final StorageEngineWriter writer = wtx.getStorageEngineWriter();
         final NamePage namePage = writer.getNamePage(writer.getActualRevisionRootPage());
         headerKey = flushRankOrdered(sorted, namePage, writer);
-        tableKey = GlobalValueDictionary.attachRankTable(headerKey, rankByMint, namePage, DatabaseType.JSON, writer,
-            writer.getLog());
+        tableKey = GlobalValueDictionary.attachRankTable(headerKey, rankByMint, writer);
         wtx.commit();
       }
       final byte[] firstValue = sorted.get(rankByMint[1] - 1);
@@ -1001,7 +993,7 @@ final class RankTableReadViewTest {
     try (final JsonNodeTrx wtx = session.beginNodeTrx()) {
       final StorageEngineWriter writer = wtx.getStorageEngineWriter();
       final NamePage namePage = writer.getNamePage(writer.getActualRevisionRootPage());
-      namePage.putProjectionValueDictionaryRecord(record, DatabaseType.JSON, writer, writer.getLog());
+      ValuePage.putProjectionValue(record, writer);
       wtx.commit();
     }
   }
@@ -1064,9 +1056,8 @@ final class RankTableReadViewTest {
           final long headerKey = flushRankOrdered(sorted, namePage, real);
           real.assertTransactionWritable();
           final FailingPersistWriter failing = new FailingPersistWriter(real, failAt);
-          final IllegalStateException injected =
-              assertThrows(IllegalStateException.class, () -> GlobalValueDictionary.attachRankTable(headerKey,
-                  rankByMint, namePage, DatabaseType.JSON, failing, real.getLog()));
+          final IllegalStateException injected = assertThrows(IllegalStateException.class,
+              () -> GlobalValueDictionary.attachRankTable(headerKey, rankByMint, failing));
           assertTrue(injected.getMessage().startsWith("injected"), injected.getMessage());
           assertEquals(failAt, failing.calls(), "the failure fired at the intended persist");
           final SirixIOException poisoned = assertThrows(SirixIOException.class, real::assertTransactionWritable);
@@ -1084,9 +1075,8 @@ final class RankTableReadViewTest {
           final NamePage namePage = real.getNamePage(real.getActualRevisionRootPage());
           final long headerKey = flushRankOrdered(sorted, namePage, real);
           final FailingPersistWriter failing = new FailingPersistWriter(real, failAt);
-          final IllegalStateException injected =
-              assertThrows(IllegalStateException.class, () -> GlobalValueDictionary.buildBlockIndex(headerKey, namePage,
-                  DatabaseType.JSON, failing, real.getLog()));
+          final IllegalStateException injected = assertThrows(IllegalStateException.class,
+              () -> GlobalValueDictionary.buildBlockIndex(headerKey, failing));
           assertTrue(injected.getMessage().startsWith("injected"), injected.getMessage());
           assertEquals(failAt, failing.calls());
           final SirixIOException poisoned = assertThrows(SirixIOException.class, real::assertTransactionWritable);
@@ -1102,10 +1092,9 @@ final class RankTableReadViewTest {
         final NamePage namePage = real.getNamePage(real.getActualRevisionRootPage());
         final long headerKey = flushRankOrdered(sorted, namePage, real);
         final FailingPersistWriter counting = new FailingPersistWriter(real, Integer.MAX_VALUE);
-        GlobalValueDictionary.buildBlockIndex(headerKey, namePage, DatabaseType.JSON, counting, real.getLog());
+        GlobalValueDictionary.buildBlockIndex(headerKey, counting);
         assertEquals(2, counting.calls(), "separator array + header");
-        GlobalValueDictionary.attachRankTable(headerKey, rankByMint, namePage, DatabaseType.JSON, counting,
-            real.getLog());
+        GlobalValueDictionary.attachRankTable(headerKey, rankByMint, counting);
         assertEquals(5, counting.calls(), "+ forward record + inverse record + header");
         real.assertTransactionWritable();
         wtx.commit();
@@ -1162,7 +1151,7 @@ final class RankTableReadViewTest {
       final byte[] value = sorted.get(i);
       assertEquals(i + 1, dictionary.intern(value, 0, value.length), "positions are minted densely from 1");
     }
-    final long headerKey = dictionary.flush(namePage, DatabaseType.JSON, writer, writer.getLog());
+    final long headerKey = dictionary.flush(writer);
     dictionary.release();
     return headerKey;
   }

@@ -1508,8 +1508,8 @@ public enum NodeKind implements DeweyIdSerializer {
 
     private static int[] readPlain(final BytesIn<?> source, final long nodeKey, final int length) {
       if (length <= 0 || length > source.remaining() >>> 2) {
-        throw new IllegalStateException(
-            "The history of node " + nodeKey + " declares " + length + " revisions, " + source.remaining() + " bytes remain");
+        throw new IllegalStateException("The history of node " + nodeKey + " declares " + length + " revisions, "
+            + source.remaining() + " bytes remain");
       }
       final int[] revisions = new int[length];
       for (int i = 0; i < length; i++) {
@@ -1593,9 +1593,9 @@ public enum NodeKind implements DeweyIdSerializer {
    * leaves are typically in the 4–20 KB range.
    */
   /**
-   * One FSST symbol table, held in the name dictionary's trie so that it is copy-on-write versioned
-   * alongside everything else. See {@link FsstSymbolTableNode} for why a symbol table cannot live on
-   * the pages that use it.
+   * One FSST symbol table, held below the value page so that it is copy-on-write versioned alongside
+   * everything else. See {@link FsstSymbolTableNode} for why a symbol table cannot live on the pages
+   * that use it.
    */
   FSST_SYMBOL_TABLE((byte) 36) {
     @Override

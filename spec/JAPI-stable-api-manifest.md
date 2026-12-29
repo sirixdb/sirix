@@ -472,6 +472,7 @@ Source: [StorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/
 [internal] PathSummaryPage getPathSummaryPage(RevisionRootPage revisionRoot);
 [internal] DeweyIDPage getDeweyIDPage(RevisionRootPage revisionRoot);
 [internal] VectorPage getVectorPage(RevisionRootPage revisionRoot);
+[internal] @Nullable ValuePage getValuePage(RevisionRootPage revisionRoot);
 [internal] ProjectionIndexPage getProjectionIndexPage(RevisionRootPage revisionRoot);
 [internal] ValidTimeIndexPage getValidTimeIndexPage(RevisionRootPage revisionRoot);
 [internal] TemporalAggregateIndexPage getTemporalAggregateIndexPage(RevisionRootPage revisionRoot);
@@ -546,6 +547,7 @@ Source: [StorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/
 [internal] void markTransactionRollbackOnly(Throwable cause);
 [internal] void assertTransactionWritable();
 [internal] <P extends Page> P prepareSecondaryIndexPage(IndexType indexType);
+[internal] ValuePage prepareValuePage();
 [internal] default void allocateForDocumentCreation();
 [internal] default KeyValueLeafPage getAllocKvl();
 [internal] default int getAllocSlotOffset();

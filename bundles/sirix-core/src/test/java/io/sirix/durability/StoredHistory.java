@@ -30,6 +30,7 @@ import io.sirix.index.vector.VectorIndex;
 import io.sirix.index.vector.json.JsonVectorIndexImpl;
 import io.sirix.io.StorageType;
 import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.settings.StringCompressionType;
 import io.sirix.settings.VersioningType;
 
 import java.math.BigDecimal;
@@ -46,14 +47,27 @@ import java.util.TreeMap;
  * every revision in plain Java objects. The seed decides everything that is written, so a failure
  * is repeated by its seed.
  */
-public final class StoredHistory {
+public final class StoredHistory implements ModelledHistory {
 
-  /** What decides a history. {@code records} are there after the first commit. */
-  public record Plan(VersioningType versioning, int window, long seed, int records, int longestText) {
+  /**
+   * What decides a history. {@code records} are there after the first commit. With
+   * {@code symbolTables} the texts are compressed, and each record has phrases that give a table
+   * something to learn. The dictionaries of the projection are switched by
+   * {@link Phrases#withDictionaries}.
+   */
+  public record Plan(VersioningType versioning, int window, long seed, int records, int longestText,
+      boolean symbolTables) {
+    public Plan(final VersioningType versioning, final int window, final long seed, final int records,
+        final int longestText) {
+      this(versioning, window, seed, records, longestText, false);
+    }
+
     @Override
     public String toString() {
       return "seed " + seed + ", " + versioning + ", window " + window + ", " + records + " records, text up to "
-          + longestText;
+          + longestText + (symbolTables
+              ? ", with symbol tables"
+              : "");
     }
   }
 
@@ -102,6 +116,7 @@ public final class StoredHistory {
   }
 
   /** This history up to {@code newest}, to be continued in a copy of the store at another place. */
+  @Override
   public StoredHistory continuedAt(final java.nio.file.Path copy, final int newest) {
     final StoredHistory continued = new StoredHistory(plan, copy);
     continued.revisions.addAll(revisions.subList(0, newest + 1));
@@ -114,6 +129,7 @@ public final class StoredHistory {
     return Path.parse(text, PathParser.Type.JSON);
   }
 
+  @Override
   public int newestRevision() {
     return revisions.size() - 1;
   }
@@ -122,12 +138,16 @@ public final class StoredHistory {
   // Writing
   // ---------------------------------------------------------------------------------------------
 
+  @Override
   public void create() {
     Databases.createJsonDatabase(new DatabaseConfiguration(location));
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(location)) {
       database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                                    .storageType(StorageType.FILE_CHANNEL)
                                                    .versioningApproach(plan.versioning)
+                                                   .stringCompressionType(plan.symbolTables
+                                                       ? StringCompressionType.FSST
+                                                       : StringCompressionType.NONE)
                                                    .maxNumberOfRevisionsToRestore(plan.window)
                                                    .useDeweyIDs(random.nextBoolean())
                                                    .storeNodeHistory(true)
@@ -180,8 +200,24 @@ public final class StoredHistory {
     VECTORS.createIndex(writer.getStorageEngineWriter(), VECTOR_DEFINITION, DatabaseType.JSON);
   }
 
+  @Override
+  public long everyRevision(final java.nio.file.Path store, final int newest, final String what,
+      final boolean recovered) {
+    return StoredHistoryCheck.everyRevision(this, store, newest, what, recovered);
+  }
+
+  @Override
+  public Phrases.Use valuePageUse() {
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(location);
+        JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
+      return Phrases.Use.of(reader.getStorageEngineReader());
+    }
+  }
+
   /** Opens a store after a crash, which repairs it, and lets the derived indexes catch up. */
-  public static int recoveredRevision(final java.nio.file.Path crashed) {
+  @Override
+  public int recoveredRevision(final java.nio.file.Path crashed) {
     Databases.clearGlobalCaches();
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(crashed);
         JsonResourceSession session = database.beginResourceSession(RESOURCE)) {
@@ -195,6 +231,7 @@ public final class StoredHistory {
    *
    * @return what it did, for the report of a failure
    */
+  @Override
   public String step() {
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(location);
         JsonResourceSession session = database.beginResourceSession(RESOURCE);
@@ -231,6 +268,10 @@ public final class StoredHistory {
       default -> 1 + random.nextInt(40);
     };
     edit(writer, state, edits);
+    if (plan.symbolTables && kind != 2 && kind != 4) {
+      phrases(writer, state);
+      what.append("new phrases, ");
+    }
     if (random.nextInt(4) == 0) {
       addVector(writer, state);
     }
@@ -270,6 +311,23 @@ public final class StoredHistory {
         default -> number(writer, record.always("hits"), Long.toString(++unique));
       }
     }
+  }
+
+  /** Puts phrases of the era into some records, or into all of them. */
+  private void phrases(final JsonNodeTrx writer, final State state) {
+    final int share = 1 + random.nextInt(3);
+    for (final Node record : state.document.children.getFirst().children) {
+      if (random.nextInt(share) == 0) {
+        for (final Node phrase : record.always("phrases").children) {
+          text(writer, phrase, Phrases.of(random, era()));
+        }
+      }
+    }
+  }
+
+  /** The vocabulary changes with every second revision. */
+  private int era() {
+    return revisions.size() / 2;
   }
 
   private void insert(final JsonNodeTrx writer, final Node array) {
@@ -498,6 +556,13 @@ public final class StoredHistory {
       });
     }
     record.children.add(tags);
+    if (plan.symbolTables) {
+      final Node phrases = new Node("phrases", Kind.ARRAY, null);
+      for (int phrase = 0; phrase < Phrases.PER_RECORD; phrase++) {
+        phrases.children.add(JsonModel.string(null, Phrases.of(random, era())));
+      }
+      record.children.add(phrases);
+    }
     if (random.nextInt(3) == 0) {
       record.children.add(noteValue());
     }

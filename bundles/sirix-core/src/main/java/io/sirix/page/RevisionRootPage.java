@@ -108,11 +108,17 @@ public final class RevisionRootPage extends AbstractForwardingPage {
   private static final int CHANGE_LOG_REFERENCE_OFFSET = 12;
 
   /**
+   * Offset of the value page (FMT-274). Offset 13 is reserved (FMT-225), and offset 14 is taken by
+   * the shape table of a row form that is in work (FMT-227).
+   */
+  private static final int VALUE_REFERENCE_OFFSET = 15;
+
+  /**
    * Number of sibling references held in this revision root page (the highest reference offset plus
    * one). Kept in sync with the {@code *_REFERENCE_OFFSET} constants above and with the
    * {@code BitmapReferencesPage} deserialization in {@code PageKind.REVISIONROOTPAGE}.
    */
-  public static final int REVISION_ROOT_PAGE_REFERENCE_COUNT = 13;
+  public static final int REVISION_ROOT_PAGE_REFERENCE_COUNT = 16;
 
   /**
    * Last allocated node key.
@@ -366,6 +372,21 @@ public final class RevisionRootPage extends AbstractForwardingPage {
 
   public PageReference getChangeLogIndexPageReference() {
     return getOrCreateReference(CHANGE_LOG_REFERENCE_OFFSET);
+  }
+
+  /**
+   * The value page (FMT-274).
+   *
+   * @return its reference, or {@code null} if this revision has no symbol table and no whole text
+   *         value of a projection. Asking does not give the page a slot
+   */
+  public @Nullable PageReference getValuePageReference() {
+    return ((BitmapReferencesPage) delegate).referenceAtOffset(VALUE_REFERENCE_OFFSET);
+  }
+
+  /** The reference of the value page, for the writer that adds the first symbol table or value. */
+  public PageReference getOrCreateValuePageReference() {
+    return getOrCreateReference(VALUE_REFERENCE_OFFSET);
   }
 
   /**

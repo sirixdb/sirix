@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import io.sirix.JsonTestHelper;
 import io.sirix.access.DatabaseConfiguration;
-import io.sirix.access.DatabaseType;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.AfterCommitState;
@@ -25,8 +24,8 @@ import io.sirix.io.StorageType;
 import io.sirix.io.SharedArenas;
 import io.sirix.node.ValueDictionaryHeaderNode;
 import io.sirix.page.KeyValueLeafPage;
-import io.sirix.page.NamePage;
 import io.sirix.settings.VersioningType;
+import io.sirix.page.ValuePage;
 import java.nio.file.Path;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -176,8 +175,10 @@ final class StreamingDictionaryOverflowRetentionTest {
    * written.
    */
   private static long durableDictionaryRecords(final StorageEngineWriter writer) {
-    return writer.getNamePage(writer.getActualRevisionRootPage())
-                 .getMaxNodeKey(NamePage.projectionValueDictionaryOffset(DatabaseType.JSON));
+    final ValuePage page = writer.getValuePage(writer.getActualRevisionRootPage());
+    return page == null
+        ? 0
+        : page.getLargestKey(ValuePage.PROJECTION_VALUES);
   }
 
   private static int residentRecordPages(final StorageEngineWriter writer) {

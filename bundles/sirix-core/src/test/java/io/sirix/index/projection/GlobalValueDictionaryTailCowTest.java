@@ -86,10 +86,9 @@ final class GlobalValueDictionaryTailCowTest {
       final NamePage namePage = writer.getNamePage(writer.getActualRevisionRootPage());
       final long resulting;
       if (id == 1) {
-        resulting = dictionary.flush(namePage, DatabaseType.JSON, writer, writer.getLog());
+        resulting = dictionary.flush(writer);
       } else {
-        dictionary.flushAppend(GlobalValueDictionary.header(headerKey, writer), namePage, DatabaseType.JSON, writer,
-            writer.getLog());
+        dictionary.flushAppend(GlobalValueDictionary.header(headerKey, writer), writer);
         resulting = headerKey;
       }
       wtx.commit();
@@ -102,8 +101,8 @@ final class GlobalValueDictionaryTailCowTest {
       final var reader = rtx.getStorageEngineReader();
       final var header = GlobalValueDictionary.header(headerKey, reader);
       assertNotNull(header, "header must be readable");
-      final ValueDictionaryValueBucketNode bucket = GlobalValueDictionaryRadix.valueBucketOf(header.getReverseRootKey(),
-          0, reader.getNamePage(reader.getActualRevisionRootPage()), DatabaseType.JSON, reader);
+      final ValueDictionaryValueBucketNode bucket =
+          GlobalValueDictionaryRadix.valueBucketOf(header.getReverseRootKey(), 0, reader);
       assertNotNull(bucket, "bucket 0 must exist");
       final List<Long> keys = new ArrayList<>();
       for (int i = 0; i < bucket.blockCount(); i++) {
@@ -181,10 +180,9 @@ final class GlobalValueDictionaryTailCowTest {
       final NamePage namePage = writer.getNamePage(writer.getActualRevisionRootPage());
       final long resulting;
       if (create) {
-        resulting = dictionary.flush(namePage, DatabaseType.JSON, writer, writer.getLog());
+        resulting = dictionary.flush(writer);
       } else {
-        dictionary.flushAppend(GlobalValueDictionary.header(headerKey, writer), namePage, DatabaseType.JSON, writer,
-            writer.getLog());
+        dictionary.flushAppend(GlobalValueDictionary.header(headerKey, writer), writer);
         resulting = headerKey;
       }
       wtx.commit();
@@ -202,8 +200,7 @@ final class GlobalValueDictionaryTailCowTest {
     final var reader = rtx.getStorageEngineReader();
     final var header = GlobalValueDictionary.header(headerKey, reader);
     assertNotNull(header);
-    return GlobalValueDictionaryRadix.valueBucketOf(header.getReverseRootKey(), 0,
-        reader.getNamePage(reader.getActualRevisionRootPage()), DatabaseType.JSON, reader);
+    return GlobalValueDictionaryRadix.valueBucketOf(header.getReverseRootKey(), 0, reader);
   }
 
   private static void createResource(final VersioningType versioning) {
@@ -342,10 +339,9 @@ final class GlobalValueDictionaryTailCowTest {
       final NamePage namePage = writer.getNamePage(writer.getActualRevisionRootPage());
       final long resulting;
       if (id == 1) {
-        resulting = dictionary.flush(namePage, DatabaseType.JSON, writer, writer.getLog());
+        resulting = dictionary.flush(writer);
       } else {
-        dictionary.flushAppend(GlobalValueDictionary.header(headerKey, writer), namePage, DatabaseType.JSON, writer,
-            writer.getLog());
+        dictionary.flushAppend(GlobalValueDictionary.header(headerKey, writer), writer);
         resulting = headerKey;
       }
       wtx.commit();

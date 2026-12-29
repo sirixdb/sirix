@@ -11,7 +11,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.sirix.access.DatabaseConfiguration;
-import io.sirix.access.DatabaseType;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.User;
@@ -30,7 +29,7 @@ import io.sirix.io.StorageType;
 import io.sirix.io.bytepipe.ByteHandlerPipeline;
 import io.sirix.node.json.StringNode;
 import io.sirix.page.KeyValueLeafPage;
-import io.sirix.page.NamePage;
+import io.sirix.page.ValuePage;
 import io.sirix.page.PageConstants;
 import io.sirix.page.PageReference;
 import io.sirix.page.interfaces.Page;
@@ -206,8 +205,7 @@ final class StorageEpochFsstInlineDecisionTest {
       }
       try (final JsonNodeTrx writer = session.beginNodeTrx()) {
         final NodeStorageEngineWriter engine = (NodeStorageEngineWriter) writer.getStorageEngineWriter();
-        final long tableId =
-            engine.getNamePage(engine.getActualRevisionRootPage()).getLatestFsstSymbolTableId(DatabaseType.JSON);
+        final long tableId = ValuePage.latestSymbolTable(engine.getValuePage(engine.getActualRevisionRootPage()));
         final ResourceConfiguration config = session.getResourceConfig();
         final long pageKey = 4000L;
         final KeyValueLeafPage page =
@@ -624,10 +622,9 @@ final class StorageEpochFsstInlineDecisionTest {
   private static byte[] latestTable(final JsonResourceSession session) {
     try (final JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
       final StorageEngineReader engine = reader.getStorageEngineReader();
-      final NamePage names = engine.getNamePage(engine.getActualRevisionRootPage());
-      final long id = names.getLatestFsstSymbolTableId(DatabaseType.JSON);
+      final long id = ValuePage.latestSymbolTable(engine.getValuePage(engine.getActualRevisionRootPage()));
       assertTrue(id > 0, "the first commit must store a symbol table");
-      return names.getFsstSymbolTable(id, DatabaseType.JSON, engine);
+      return ValuePage.symbolTable(id, engine);
     }
   }
 

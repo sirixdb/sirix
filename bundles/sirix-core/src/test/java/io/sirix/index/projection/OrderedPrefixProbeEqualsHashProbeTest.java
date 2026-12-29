@@ -261,14 +261,13 @@ final class OrderedPrefixProbeEqualsHashProbeTest {
     }
     final var storageEngineWriter = wtx.getStorageEngineWriter();
     final NamePage namePage = storageEngineWriter.getNamePage(storageEngineWriter.getActualRevisionRootPage());
-    final long headerKey = writer.flush(namePage, DatabaseType.JSON, storageEngineWriter, storageEngineWriter.getLog());
+    final long headerKey = writer.flush(storageEngineWriter);
     writer.release();
     if (rankOrdered) {
       // The separator array must be BUILT here, or the search silently takes the whole-prefix
       // fallback and every mutation of the range logic passes. That is not hypothetical: both
       // separator mutations survived this test until this call was added.
-      GlobalValueDictionary.buildBlockIndex(headerKey, namePage, DatabaseType.JSON, storageEngineWriter,
-          storageEngineWriter.getLog());
+      GlobalValueDictionary.buildBlockIndex(headerKey, storageEngineWriter);
     }
     return headerKey;
   }

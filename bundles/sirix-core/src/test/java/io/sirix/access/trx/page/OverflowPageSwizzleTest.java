@@ -75,7 +75,7 @@ final class OverflowPageSwizzleTest {
       }
       final var writer = wtx.getStorageEngineWriter();
       final NamePage namePage = writer.getNamePage(writer.getActualRevisionRootPage());
-      final long headerKey = dictionary.flush(namePage, DatabaseType.JSON, writer, writer.getLog());
+      final long headerKey = dictionary.flush(writer);
       wtx.commit();
       return headerKey;
     }

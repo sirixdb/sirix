@@ -11,7 +11,7 @@ import io.sirix.api.StorageEngineWriter;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.node.ValueDictionaryHeaderNode;
-import io.sirix.page.NamePage;
+import io.sirix.page.ValuePage;
 import io.sirix.settings.VersioningType;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -113,8 +113,7 @@ final class GlobalValueDictionaryHeldIndexTest {
     for (int value = 0; value < 300; value++) {
       intern(ordered, "ordered-" + (1_000 + value));
     }
-    final long key = ordered.flush(writer.getNamePage(writer.getActualRevisionRootPage()),
-        GlobalValueDictionary.databaseTypeOf(writer), writer, writer.getLog());
+    final long key = ordered.flush(writer);
     final GlobalValueDictionaryHeldIndex held = new GlobalValueDictionaryHeldIndex(0, header(key), AMPLE);
 
     append(held, "new", 0, 50);
@@ -189,17 +188,15 @@ final class GlobalValueDictionaryHeldIndexTest {
     for (int value = 0; value < values; value++) {
       intern(generation, value("crowd", value));
     }
-    final NamePage namePage = writer.getNamePage(writer.getActualRevisionRootPage());
-    final ValueDictionaryHeaderNode stored =
-        header(generation.flush(namePage, DatabaseType.JSON, writer, writer.getLog()));
+    final ValueDictionaryHeaderNode stored = header(generation.flush(writer));
     long root = 0L;
     int added = 0;
     for (final int until : new int[] {128, 228, values}) {
-      final long before = lastRecordKey(namePage);
+      final long before = lastRecordKey();
       root = GlobalValueDictionaryRadix.appendLookup(root, stored.getReverseRootKey(), values,
-          new SameBucket(generation, added, until), namePage, DatabaseType.JSON, writer, writer.getLog());
+          new SameBucket(generation, added, until), writer);
       if (added == 0) {
-        assertEquals(4, lastRecordKey(namePage) - before, "one bucket and the three nodes above it");
+        assertEquals(4, lastRecordKey() - before, "one bucket and the three nodes above it");
       }
       added = until;
       for (int value = 0; value < values; value++) {
@@ -219,11 +216,9 @@ final class GlobalValueDictionaryHeldIndexTest {
     for (int value = 0; value < values; value++) {
       intern(generation, value("equal", value));
     }
-    final NamePage namePage = writer.getNamePage(writer.getActualRevisionRootPage());
-    final ValueDictionaryHeaderNode stored =
-        header(generation.flush(namePage, DatabaseType.JSON, writer, writer.getLog()));
+    final ValueDictionaryHeaderNode stored = header(generation.flush(writer));
     final long root = GlobalValueDictionaryRadix.appendLookup(0L, stored.getReverseRootKey(), values,
-        new EqualHashes(values), namePage, DatabaseType.JSON, writer, writer.getLog());
+        new EqualHashes(values), writer);
 
     for (int value = 0; value < values; value++) {
       assertEquals(value + 1, probeEqualHashes(root, stored, value("equal", value)));
@@ -234,8 +229,7 @@ final class GlobalValueDictionaryHeldIndexTest {
   private int probeEqualHashes(final long root, final ValueDictionaryHeaderNode stored, final String value) {
     final byte[] utf8 = utf8(value);
     return GlobalValueDictionaryRadix.probe(root, stored.getReverseRootKey(), stored.getEntryCount(), SameBucket.HASH,
-        SameBucket.HASH, utf8, 0, utf8.length, writer.getNamePage(writer.getActualRevisionRootPage()),
-        DatabaseType.JSON, writer).id();
+        SameBucket.HASH, utf8, 0, utf8.length, writer).id();
   }
 
   /**
@@ -293,16 +287,14 @@ final class GlobalValueDictionaryHeldIndexTest {
   private int probeSameBucket(final long root, final ValueDictionaryHeaderNode stored, final String value) {
     final byte[] utf8 = utf8(value);
     return GlobalValueDictionaryRadix.probe(root, stored.getReverseRootKey(), stored.getEntryCount(), SameBucket.HASH,
-        GlobalValueDictionary.secondaryValueHash(utf8, 0, utf8.length), utf8, 0, utf8.length,
-        writer.getNamePage(writer.getActualRevisionRootPage()), DatabaseType.JSON, writer).id();
+        GlobalValueDictionary.secondaryValueHash(utf8, 0, utf8.length), utf8, 0, utf8.length, writer).id();
   }
 
-  private static long lastRecordKey(final NamePage namePage) {
-    return namePage.getMaxNodeKey(NamePage.projectionValueDictionaryOffset(DatabaseType.JSON));
-  }
-
-  private NamePage namePage() {
-    return writer.getNamePage(writer.getActualRevisionRootPage());
+  private long lastRecordKey() {
+    final ValuePage valuePage = writer.getValuePage(writer.getActualRevisionRootPage());
+    return valuePage == null
+        ? 0L
+        : valuePage.getLargestKey(ValuePage.PROJECTION_VALUES);
   }
 
   /**
@@ -311,12 +303,11 @@ final class GlobalValueDictionaryHeldIndexTest {
    * behind it, and FMT-307 clause 2 lets no addressable key stay empty.
    */
   private void assertEveryKeySince(final long before) {
-    final NamePage namePage = namePage();
-    final long after = lastRecordKey(namePage);
+    final long after = lastRecordKey();
     assertTrue(after > before, "a pass that adds entries reserves keys");
     for (long key = before + GlobalValueDictionary.PERSISTENT_RECORD_STRIDE; key <= after; key +=
         GlobalValueDictionary.PERSISTENT_RECORD_STRIDE) {
-      assertNotNull(namePage.getProjectionValueDictionaryRecord(key, DatabaseType.JSON, writer),
+      assertNotNull(ValuePage.projectionValue(key, writer),
           "the pass reserved key " + key + " and wrote no record under it");
     }
   }
@@ -324,13 +315,12 @@ final class GlobalValueDictionaryHeldIndexTest {
   @Test
   @DisplayName("FMT-308: every record key a lookup pass reserves holds a record, whatever shape it writes")
   void everyKeyAPassReservesHoldsARecord() {
-    final NamePage namePage = namePage();
 
     // A pass that extends an index which already has buckets and the nodes above them.
     final ValueDictionaryHeaderNode stored = store("old", 300);
     final GlobalValueDictionaryHeldIndex held = new GlobalValueDictionaryHeldIndex(0, stored, AMPLE);
     append(held, "new", 0, 300);
-    final long beforeExtend = lastRecordKey(namePage);
+    final long beforeExtend = lastRecordKey();
     held.complete(writer);
     assertEveryKeySince(beforeExtend);
     assertComplete(stored.getNodeKey(), "new", 300, 300);
@@ -342,22 +332,22 @@ final class GlobalValueDictionaryHeldIndexTest {
     for (int value = 0; value < values; value++) {
       intern(crowd, value("crowd", value));
     }
-    final ValueDictionaryHeaderNode crowded = header(crowd.flush(namePage, DatabaseType.JSON, writer, writer.getLog()));
+    final ValueDictionaryHeaderNode crowded = header(crowd.flush(writer));
     long root = 0L;
     int added = 0;
     for (final int until : new int[] {128, 228, values}) {
-      final long beforeSlice = lastRecordKey(namePage);
+      final long beforeSlice = lastRecordKey();
       root = GlobalValueDictionaryRadix.appendLookup(root, crowded.getReverseRootKey(), values,
-          new SameBucket(crowd, added, until), namePage, DatabaseType.JSON, writer, writer.getLog());
+          new SameBucket(crowd, added, until), writer);
       assertEveryKeySince(beforeSlice);
       added = until;
     }
     assertEquals(values, probeSameBucket(root, crowded, value("crowd", values - 1)));
 
     // Values whose primary and secondary hash are equal, which the collision tree tells apart.
-    final long beforeEqual = lastRecordKey(namePage);
+    final long beforeEqual = lastRecordKey();
     final long equalRoot = GlobalValueDictionaryRadix.appendLookup(0L, crowded.getReverseRootKey(), values,
-        new EqualHashes(values), namePage, DatabaseType.JSON, writer, writer.getLog());
+        new EqualHashes(values), writer);
     assertEveryKeySince(beforeEqual);
     assertEquals(1, probeEqualHashes(equalRoot, crowded, value("crowd", 0)));
   }
@@ -371,12 +361,12 @@ final class GlobalValueDictionaryHeldIndexTest {
     appendLarge(held, 0, 500, 4 * KIB);
     assertEquals(0, held.heldEntries(), "the flush was indexed at once, so nothing is held");
     final ValueDictionaryHeaderNode indexed = held.indexed();
-    final long before = lastRecordKey(namePage());
+    final long before = lastRecordKey();
 
     held.complete(writer);
 
     assertSame(indexed, held.indexed(), "an empty front has no entry to add and no header to rewrite");
-    assertEquals(before, lastRecordKey(namePage()), "and reserves no record key");
+    assertEquals(before, lastRecordKey(), "and reserves no record key");
     assertEquals(0, held.heldEntries());
 
     append(held, "later", 0, 10);
@@ -501,8 +491,7 @@ final class GlobalValueDictionaryHeldIndexTest {
     for (int value = 0; value < count; value++) {
       intern(generation, value(family, value));
     }
-    return header(generation.flush(writer.getNamePage(writer.getActualRevisionRootPage()),
-        GlobalValueDictionary.databaseTypeOf(writer), writer, writer.getLog()));
+    return header(generation.flush(writer));
   }
 
   private void append(final GlobalValueDictionaryHeldIndex held, final String family, final int from, final int count) {

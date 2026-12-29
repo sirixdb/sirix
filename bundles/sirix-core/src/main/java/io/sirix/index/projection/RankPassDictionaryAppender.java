@@ -1,11 +1,9 @@
 package io.sirix.index.projection;
 
-import io.sirix.access.DatabaseType;
 import io.sirix.api.StorageEngineWriter;
-import io.sirix.cache.TransactionIntentLog;
 import io.sirix.node.ValueDictionaryEntryNode;
 import io.sirix.node.ValueDictionaryHeaderNode;
-import io.sirix.page.NamePage;
+import io.sirix.page.ValuePage;
 
 /**
  * Appends a rank-ordered value stream into one resource-wide dictionary, one bounded generation at
@@ -47,8 +45,6 @@ final class RankPassDictionaryAppender {
 
   private final int column;
 
-  private final DatabaseType databaseType;
-
   private final GenerationBoundary boundary;
 
   private StorageEngineWriter storageEngineWriter;
@@ -66,13 +62,12 @@ final class RankPassDictionaryAppender {
 
   private int previousLength = -1;
 
-  RankPassDictionaryAppender(final int column, final DatabaseType databaseType,
-      final StorageEngineWriter storageEngineWriter, final GenerationBoundary boundary) {
+  RankPassDictionaryAppender(final int column, final StorageEngineWriter storageEngineWriter,
+      final GenerationBoundary boundary) {
     if (column < 0) {
       throw new IllegalArgumentException("column must not be negative: " + column);
     }
     this.column = column;
-    this.databaseType = java.util.Objects.requireNonNull(databaseType, "databaseType must not be null");
     this.storageEngineWriter = java.util.Objects.requireNonNull(storageEngineWriter, "writer must not be null");
     this.boundary = java.util.Objects.requireNonNull(boundary, "boundary must not be null");
     this.generation = newGeneration();
@@ -144,16 +139,14 @@ final class RankPassDictionaryAppender {
   }
 
   private void rotate() {
-    final NamePage namePage = storageEngineWriter.getNamePage(storageEngineWriter.getActualRevisionRootPage());
-    final TransactionIntentLog log = storageEngineWriter.getLog();
     if (headerKey == 0L) {
-      headerKey = generation.flush(namePage, databaseType, storageEngineWriter, log);
+      headerKey = generation.flush(storageEngineWriter);
     } else {
       final ValueDictionaryHeaderNode base = GlobalValueDictionary.header(headerKey, storageEngineWriter);
       if (base == null) {
         throw new IllegalStateException("the dictionary header vanished between generations");
       }
-      headerKey = generation.flushAppend(base, namePage, databaseType, storageEngineWriter, log);
+      headerKey = generation.flushAppend(base, storageEngineWriter);
     }
     generation.release();
     generations++;

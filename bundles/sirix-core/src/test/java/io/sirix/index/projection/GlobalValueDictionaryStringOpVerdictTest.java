@@ -105,7 +105,7 @@ final class GlobalValueDictionaryStringOpVerdictTest {
       }
       final var writer = wtx.getStorageEngineWriter();
       final NamePage namePage = writer.getNamePage(writer.getActualRevisionRootPage());
-      headerKey = dictionary.flush(namePage, DatabaseType.JSON, writer, writer.getLog());
+      headerKey = dictionary.flush(writer);
       wtx.commit();
     }
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(DATABASE_PATH);

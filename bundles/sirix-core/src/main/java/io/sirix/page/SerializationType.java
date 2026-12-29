@@ -73,13 +73,13 @@ public enum SerializationType {
       assert in != null;
 
       final BitSet bitmap = deserializeBitSet(in);
-      if (bitmap.length() > referenceCount) {
-        throw new IllegalStateException(FormatReservations.refusedReferenceSlotMessage(referenceCount,
-            bitmap.get(FormatReservations.RESERVED_REVISION_ROOT_SLOT_ERASURE_LOG),
-            "Unknown reference slot " + (bitmap.length() - 1) + " (known slot count " + referenceCount + ")"));
+      if (referenceCount == RevisionRootPage.REVISION_ROOT_PAGE_REFERENCE_COUNT) {
+        FormatReservations.refuseUnassignedRevisionRootSlots(bitmap);
       }
-      FormatReservations.refuseRetiredReferenceSlot(referenceCount,
-          bitmap.get(FormatReservations.RETIRED_REVISION_ROOT_SLOT_1));
+      if (bitmap.length() > referenceCount) {
+        throw new IllegalStateException(
+            "Unknown reference slot " + (bitmap.length() - 1) + " (known slot count " + referenceCount + ")");
+      }
       final int length = bitmap.cardinality();
       final GapList<PageReference> references = new GapList<>(length);
       readReferenceBlock(in, length, references);

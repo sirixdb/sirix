@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.sirix.access.DatabaseConfiguration;
-import io.sirix.access.DatabaseType;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.User;
@@ -23,7 +22,7 @@ import io.sirix.page.interfaces.Page;
 import java.time.Instant;
 import io.sirix.io.bytepipe.ByteHandlerPipeline;
 import io.sirix.io.bytepipe.DeflateCompressor;
-import io.sirix.page.NamePage;
+import io.sirix.page.ValuePage;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.StringCompressionType;
 import java.io.IOException;
@@ -216,10 +215,9 @@ final class StorageEpochStoreIdentityTest {
           ? 1
           : 0), values.size());
       final StorageEngineReader engine = reader.getStorageEngineReader();
-      final NamePage names = engine.getNamePage(engine.getActualRevisionRootPage());
-      final long id = names.getLatestFsstSymbolTableId(DatabaseType.JSON);
+      final long id = ValuePage.latestSymbolTable(engine.getValuePage(engine.getActualRevisionRootPage()));
       final byte[] table = id > 0
-          ? names.getFsstSymbolTable(id, DatabaseType.JSON, engine)
+          ? ValuePage.symbolTable(id, engine)
           : new byte[0];
       final long rootOffset =
           ((NodeStorageEngineReader) engine).getReader().getRevisionFileData(reader.getRevisionNumber()).offset();

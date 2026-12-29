@@ -116,7 +116,7 @@ public final class FsstRevisionSymbolTableIntegrationTest {
       try (final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx(1)) {
         final var reader = rtx.getStorageEngineReader();
         final NamePage namePage = reader.getNamePage(reader.getActualRevisionRootPage());
-        assertNotNull(namePage.getFsstSymbolTable(1L, DatabaseType.JSON, reader),
+        assertNotNull(ValuePage.symbolTable(1L, reader),
             "no symbol table was stored for revision 1 — the per-revision build never engaged, "
                 + "so this test is passing vacuously on raw strings");
       }

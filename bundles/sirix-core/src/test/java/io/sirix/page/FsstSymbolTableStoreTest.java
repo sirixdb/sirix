@@ -31,17 +31,19 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * FSST symbol tables are stored as records in the name dictionary's trie, and must therefore be
- * versioned like every other record.
+ * FSST symbol tables are stored as records below the value page, and must therefore be versioned
+ * like every other record.
  *
- * <p>This is the property the whole design rests on. A page's FSST-compressed bytes are only
- * meaningful against the exact symbol table they were encoded with, so a table can never be
- * updated in place — doing so would leave every page in every earlier revision decoding its
- * strings against the wrong table and silently returning corrupt values, with no error anywhere.
- * Storing tables as append-only records under copy-on-write is what makes rebuilding safe: the
- * old table stays reachable from the old revision root.
+ * <p>
+ * This is the property the whole design rests on. A page's FSST-compressed bytes are only
+ * meaningful against the exact symbol table they were encoded with, so a table can never be updated
+ * in place — doing so would leave every page in every earlier revision decoding its strings against
+ * the wrong table and silently returning corrupt values, with no error anywhere. Storing tables as
+ * append-only records under copy-on-write is what makes rebuilding safe: the old table stays
+ * reachable from the old revision root.
  *
- * <p>The tests below therefore care less about "can I write and read a table" than about what a
+ * <p>
+ * The tests below therefore care less about "can I write and read a table" than about what a
  * <em>later</em> revision does to an <em>earlier</em> one.
  */
 @DisplayName("FSST symbol tables are versioned records")
@@ -73,10 +75,9 @@ public final class FsstSymbolTableStoreTest {
   void tableRoundTripsAcrossACommit() {
     final long id;
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(DATABASE_PATH);
-         final JsonResourceSession session = database.beginResourceSession(RESOURCE_NAME)) {
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE_NAME)) {
       try (final JsonNodeTrx wtx = session.beginNodeTrx()) {
-        wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"k\":\"v\"}"),
-            JsonNodeTrx.Commit.NO);
+        wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"k\":\"v\"}"), JsonNodeTrx.Commit.NO);
         id = storeTable(wtx, TABLE_A);
         wtx.commit();
       }
@@ -89,9 +90,10 @@ public final class FsstSymbolTableStoreTest {
   /**
    * The one that matters: rebuilding must not disturb what came before.
    *
-   * <p>If {@code setFsstSymbolTable} overwrote rather than appended, the second table would take
-   * the first one's id and every page committed in revision 1 would start decoding against
-   * revision 2's symbols.
+   * <p>
+   * If {@code setFsstSymbolTable} overwrote rather than appended, the second table would take the
+   * first one's id and every page committed in revision 1 would start decoding against revision 2's
+   * symbols.
    */
   @Test
   @DisplayName("a rebuild in a later revision leaves the earlier revision's table intact")
@@ -99,10 +101,9 @@ public final class FsstSymbolTableStoreTest {
     final long idA;
     final long idB;
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(DATABASE_PATH);
-         final JsonResourceSession session = database.beginResourceSession(RESOURCE_NAME)) {
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE_NAME)) {
       try (final JsonNodeTrx wtx = session.beginNodeTrx()) {
-        wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"k\":\"v\"}"),
-            JsonNodeTrx.Commit.NO);
+        wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"k\":\"v\"}"), JsonNodeTrx.Commit.NO);
         idA = storeTable(wtx, TABLE_A);
         wtx.commit();
       }
@@ -132,18 +133,18 @@ public final class FsstSymbolTableStoreTest {
   /**
    * A table written in revision 2 must not be visible from revision 1.
    *
-   * <p>Not pedantry: if it were visible, the store would not be going through the versioned trie
-   * at all — it would be reading some shared mutable state, and the guarantee above would be
-   * accidental rather than structural.
+   * <p>
+   * Not pedantry: if it were visible, the store would not be going through the versioned trie at all
+   * — it would be reading some shared mutable state, and the guarantee above would be accidental
+   * rather than structural.
    */
   @Test
   @DisplayName("a table added later is not visible from the earlier revision")
   void laterTablesAreInvisibleToEarlierRevisions() {
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(DATABASE_PATH);
-         final JsonResourceSession session = database.beginResourceSession(RESOURCE_NAME)) {
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE_NAME)) {
       try (final JsonNodeTrx wtx = session.beginNodeTrx()) {
-        wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"k\":\"v\"}"),
-            JsonNodeTrx.Commit.NO);
+        wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"k\":\"v\"}"), JsonNodeTrx.Commit.NO);
         storeTable(wtx, TABLE_A);
         wtx.commit();
       }
@@ -164,10 +165,9 @@ public final class FsstSymbolTableStoreTest {
   @DisplayName("an empty table is refused rather than stored")
   void emptyTablesAreRefused() {
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(DATABASE_PATH);
-         final JsonResourceSession session = database.beginResourceSession(RESOURCE_NAME)) {
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE_NAME)) {
       try (final JsonNodeTrx wtx = session.beginNodeTrx()) {
-        wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"k\":\"v\"}"),
-            JsonNodeTrx.Commit.NO);
+        wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"k\":\"v\"}"), JsonNodeTrx.Commit.NO);
         // "Do not compress" is expressed by a page omitting the reference. A stored empty table
         // would be a second, redundant way to say it, and one the reader would have to test for
         // on every page.
@@ -180,19 +180,19 @@ public final class FsstSymbolTableStoreTest {
   /**
    * Ids are positive, strictly increasing and never reused — and that is all they promise.
    *
-   * <p>They are not consecutive: {@code createRecord} allocates a key from the same counter and
-   * then discards it for a record that carries its own node key, so the counter moves twice per
-   * table. Asserting {@code 1, 2} would be pinning an implementation detail of a method this one
-   * only borrows; asserting the properties pages actually depend on is what protects them.
+   * <p>
+   * They are not consecutive: {@code createRecord} allocates a key from the same counter and then
+   * discards it for a record that carries its own node key, so the counter moves twice per table.
+   * Asserting {@code 1, 2} would be pinning an implementation detail of a method this one only
+   * borrows; asserting the properties pages actually depend on is what protects them.
    */
   @Test
   @DisplayName("ids are positive, increasing and distinct")
   void idsAreAllocatedInSequence() {
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(DATABASE_PATH);
-         final JsonResourceSession session = database.beginResourceSession(RESOURCE_NAME)) {
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE_NAME)) {
       try (final JsonNodeTrx wtx = session.beginNodeTrx()) {
-        wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"k\":\"v\"}"),
-            JsonNodeTrx.Commit.NO);
+        wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"k\":\"v\"}"), JsonNodeTrx.Commit.NO);
         final long first = storeTable(wtx, TABLE_A);
         final long second = storeTable(wtx, TABLE_B);
         assertTrue(first > 0, "ids must be positive, got " + first);
@@ -208,19 +208,19 @@ public final class FsstSymbolTableStoreTest {
   private static byte[] readTableFromWriter(final JsonNodeTrx wtx, final long id) {
     final var writer = wtx.getStorageEngineWriter();
     final NamePage namePage = writer.getNamePage(writer.getActualRevisionRootPage());
-    return namePage.getFsstSymbolTable(id, DatabaseType.JSON, writer);
+    return ValuePage.symbolTable(id, writer);
   }
 
   private static long storeTable(final JsonNodeTrx wtx, final byte[] table) {
     final var writer = wtx.getStorageEngineWriter();
     final NamePage namePage = writer.getNamePage(writer.getActualRevisionRootPage());
-    return namePage.setFsstSymbolTable(table, DatabaseType.JSON, writer, writer.getLog());
+    return ValuePage.addSymbolTable(table, writer);
   }
 
   private static byte[] readTable(final io.sirix.api.json.JsonNodeReadOnlyTrx rtx, final long id) {
     final var reader = rtx.getStorageEngineReader();
     final NamePage namePage = reader.getNamePage(reader.getActualRevisionRootPage());
-    return namePage.getFsstSymbolTable(id, DatabaseType.JSON, reader);
+    return ValuePage.symbolTable(id, reader);
   }
 
   /** A stand-in for a real table — the store treats the bytes as opaque. */
