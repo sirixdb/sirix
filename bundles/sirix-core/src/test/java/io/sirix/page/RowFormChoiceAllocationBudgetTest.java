@@ -20,6 +20,7 @@ import org.junit.jupiter.api.parallel.Isolated;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
+import java.util.function.IntFunction;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -35,11 +36,27 @@ final class RowFormChoiceAllocationBudgetTest {
 
   private static final int PAGES = 200;
 
-  /** Objects of four records, with a text of its own in each. */
+  /**
+   * What the choice may allocate for a page that names overflow pages, below the top tier: the iterators of its
+   * references, and where both forms are made the bitmap of their slots.
+   */
+  private static final long BYTES_FOR_REFERENCES = 112;
+  private static final long BYTES_FOR_REFERENCES_IN_BOTH_FORMS = 312;
+
+  /** The page of {@link #page(int)} with the names of three overflow pages. */
+  private static KeyValueLeafPage pageWithOverflowPages(final int letters) {
+    final KeyValueLeafPage page = page(letters);
+    for (int i = 1; i <= 3; i++) {
+      page.setPageReference(1_020 + i, new PageReference().setKey(4_096L * i));
+    }
+    return page;
+  }
+
+  /** Objects of four records, with a text of its own in each. The last slots of the page are free. */
   private static KeyValueLeafPage page(final int letters) {
     final Random random = new Random(7);
     final List<RowRecordFixture> records = new ArrayList<>();
-    for (int slot = 0; slot < 1_024; slot += 4) {
+    for (int slot = 0; slot < 1_020; slot += 4) {
       final long[] links = {slot, -1, -1, -1, -1};
       records.add(new RowRecordFixture(slot, 24, new long[] {5_000, slot + 4, slot == 0
           ? -1
@@ -78,7 +95,8 @@ final class RowFormChoiceAllocationBudgetTest {
     return counter.getThreadAllocatedBytes(thread) - before;
   }
 
-  private static void check(final KeyValueLeafPage page, final boolean rows, final boolean both) {
+  private static void check(final KeyValueLeafPage page, final boolean rows, final boolean both,
+      final long more) {
     ZeroAllocationBudget.checkLane(Lane.NO_TOP_TIER);
     final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer(1 << 18);
     final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
@@ -107,38 +125,46 @@ final class RowFormChoiceAllocationBudgetTest {
     if (rows) {
       assertTrue(asked < slotted, asked + " bytes for rows, " + slotted + " for the slotted form");
     } else {
-      assertEquals(slotted, asked, "the choice allocates");
+      assertTrue(asked - slotted <= more * PAGES,
+          () -> "the choice allocates " + (asked - slotted) / (double) PAGES + " bytes for a page");
     }
     page.close();
   }
 
-  /** Whether a page of texts of so many letters takes the row form once its shapes are in the table. */
-  private static boolean takesRows(final int letters) {
+  /** Whether a page takes the row form once its shapes are in the table. */
+  private static boolean takesRows(final KeyValueLeafPage page) {
     final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer(1 << 18);
     final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
-    final KeyValueLeafPage page = page(letters);
     allocated(page, new DocumentPageForms(() -> shapes, new Guess()), sink, 20);
     final boolean rows = sink.toByteArray()[0] == PageKind.ROW_PAGE.getID();
     page.close();
     return rows;
   }
 
+  /** The page with the shortest texts that keeps the slotted form. */
+  private static KeyValueLeafPage slottedPageNearTheLimit(final IntFunction<KeyValueLeafPage> pages) {
+    int letters = 4;
+    while (takesRows(pages.apply(letters))) {
+      letters++;
+    }
+    return pages.apply(letters);
+  }
+
   @Test
   void aPageThatABoundKeepsSlottedAllocatesAsBefore() {
-    check(page(60), false, false);
+    check(page(60), false, false, 0);
+    check(pageWithOverflowPages(60), false, false, BYTES_FOR_REFERENCES);
   }
 
   @Test
   void aPageNearTheLimitAllocatesAsBefore() {
-    int letters = 4;
-    while (takesRows(letters)) {
-      letters++;
-    }
-    check(page(letters), false, true);
+    check(slottedPageNearTheLimit(RowFormChoiceAllocationBudgetTest::page), false, true, 0);
+    check(slottedPageNearTheLimit(RowFormChoiceAllocationBudgetTest::pageWithOverflowPages), false, true,
+        BYTES_FOR_REFERENCES_IN_BOTH_FORMS);
   }
 
   @Test
   void aPageThatBecomesRowsAllocatesLess() {
-    check(page(4), true, false);
+    check(page(4), true, false, 0);
   }
 }

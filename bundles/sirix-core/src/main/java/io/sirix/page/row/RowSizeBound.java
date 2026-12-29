@@ -32,7 +32,7 @@ public final class RowSizeBound {
   private final long[] least = new long[NUMBER_COLUMNS];
   private final long[] most = new long[NUMBER_COLUMNS];
   private final long[] divisors = new long[NUMBER_COLUMNS];
-  private int[] columnOf = new int[0];
+  private final int[] columnOf = new int[RowRecords.SLOTS];
 
   // The times of the path that is being taken, those of the class that came first.
   private int timeClass;
@@ -63,16 +63,14 @@ public final class RowSizeBound {
    *
    * @param values how many there are, at least {@code different}
    * @param all the bytes of all of them
-   * @param different how many different ones
+   * @param different how many different ones, at least one
    * @param bytes the bytes of the different ones
    * @param longest the bytes of the longest
    */
   public void addTexts(final int values, final long all, final int different, final long bytes, final int longest) {
-    if (different > 0) {
-      bits += RowColumnEncoder.keepsTextsInRows(values, different, all, bytes)
-          ? all * Byte.SIZE + ownBits(values, longest)
-          : bytes * Byte.SIZE + dictionaryBits(values, different, bytes);
-    }
+    bits += RowColumnEncoder.keepsTextsInRows(values, different, all, bytes)
+        ? all * Byte.SIZE + ownBits(values, longest)
+        : bytes * Byte.SIZE + dictionaryBits(values, different, bytes);
   }
 
   /** Take some different texts of a path, each of which stands once or more often on the page. */
@@ -147,18 +145,15 @@ public final class RowSizeBound {
    *
    * @param values the numbers
    * @param paths the path of each, above 0
-   * @param classes for each number something that differs for each value class, 0 to 255
-   * @param count how many there are
+   * @param classes for each number something that differs for each value class, not negative
+   * @param count how many there are, at most one for each slot of a page
    */
   public void addNumbers(final long[] values, final int[] paths, final byte[] classes, final int count) {
     Arrays.fill(table, 0);
-    if (columnOf.length < count) {
-      columnOf = new int[Math.max(count, RowRecords.SLOTS)];
-    }
     int columns = 0;
     for (int i = 0; i < count; i++) {
-      final long key = (long) paths[i] << Byte.SIZE | classes[i] & 0xFF;
-      int slot = (int) (key * 0x9E37_79B9_7F4A_7C15L >>> 32) & TABLE - 1;
+      final long key = (long) paths[i] << Byte.SIZE | classes[i];
+      int slot = RowColumns.place(paths[i], classes[i]) & TABLE - 1;
       int stored;
       while ((stored = table[slot]) != 0 && keys[stored - 1] != key) {
         slot = slot + 1 & TABLE - 1;

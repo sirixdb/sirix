@@ -1,0 +1,342 @@
+/*
+ * Copyright (c) 2026, SirixDB. All rights reserved.
+ */
+package io.sirix.page;
+
+import io.sirix.page.pax.StringRegion;
+import io.sirix.page.row.RowPageEncoder;
+import io.sirix.page.row.RowRecordFixture;
+import io.sirix.page.row.RowSizeBound;
+import io.sirix.spec.Verifies;
+import net.jqwik.api.Arbitraries;
+import net.jqwik.api.Arbitrary;
+import net.jqwik.api.ForAll;
+import net.jqwik.api.From;
+import net.jqwik.api.Property;
+import net.jqwik.api.Provide;
+import net.jqwik.api.constraints.IntRange;
+import net.jqwik.api.constraints.Size;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.function.LongFunction;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * FMT-271: a bound of the row form decides about a page unless both forms are nearly equal in size. It must never be
+ * above the size, or a page would get the wrong form, and it must be near it, or pages would be made in both forms for
+ * nothing. What a column of values takes on a page is measured here as the difference to the page that has
+ * {@code null} in its place. The bound has to know all of it but the parts named here.
+ */
+@Verifies("FMT-271")
+final class RowSizeBoundPropertyTest {
+
+  private static final String NO_DAY = "2024-02-30";
+  private static final int INTEGER = 2;
+  private static final int LONG = 3;
+  private static final int NUMBER = 49;
+  private static final int TEXT = 50;
+  private static final int NULL = 51;
+
+  private static final DateTimeFormatter SECONDS = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss");
+  private static final DateTimeFormatter MILLIS = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSS");
+
+  /** A writer has one for all of its pages. */
+  private static final RowSizeBound REUSED = new RowSizeBound();
+
+  /** A field of an object, each on a path of its own: the values of all rows, and what they are. */
+  private record Column(int kind, int tag, List<String> texts, long[] numbers) {
+
+    static Column ofTexts(final List<String> texts) {
+      return new Column(TEXT, 0, texts, new long[0]);
+    }
+
+    static Column ofNumbers(final int tag, final long[] numbers) {
+      return new Column(NUMBER, tag, List.of(), numbers);
+    }
+
+    int size() {
+      return kind == TEXT
+          ? texts.size()
+          : numbers.length;
+    }
+
+    byte[] value(final int row) {
+      return kind == TEXT
+          ? RowRecordFixture.text(texts.get(row))
+          : RowRecordFixture.number(tag, numbers[row]);
+    }
+  }
+
+  /** An object with a field for each column in every row; {@code null} in all fields if there is no value to be. */
+  private static List<RowRecordFixture> records(final List<Column> columns, final boolean values) {
+    final List<RowRecordFixture> records = new ArrayList<>();
+    int slot = 1;
+    for (int row = 0; row < columns.get(0).size(); row++) {
+      final long object = slot;
+      final int fields = columns.size();
+      records.add(new RowRecordFixture(slot++, 24, new long[] {0, -1, -1, object + 1, object + fields}, fields, fields,
+          0, 0, -1, 1, null));
+      for (int field = 0; field < fields; field++) {
+        final Column column = columns.get(field);
+        records.add(new RowRecordFixture(slot++, values
+            ? column.kind()
+            : NULL, new long[] {object, -1, -1, -1, -1}, 0, 0, field + 1, field + 1, -1, 1, values
+                ? column.value(row)
+                : null));
+      }
+    }
+    return records;
+  }
+
+  private static long bodyBytes(final List<RowRecordFixture> records) {
+    try (final KeyValueLeafPage page = RowPageFixture.page(0, 1, records)) {
+      final RowPageEncoder encoder = RowPageEncoder.current();
+      assertNull(encoder.encode(page.getSlottedPage(), 0));
+      return encoder.bodyBytes();
+    }
+  }
+
+  /** What the regions of the slotted form tell of the page. */
+  private static long boundBytes(final List<Column> columns) {
+    final RowSizeBound bound = REUSED;
+    bound.clear();
+    final StringRegion.Encoder texts = new StringRegion.Encoder();
+    final int most = columns.get(0).size() * columns.size();
+    final long[] numbers = new long[most];
+    final int[] paths = new int[most];
+    final byte[] tags = new byte[most];
+    int count = 0;
+    for (int row = 0; row < columns.get(0).size(); row++) {
+      for (int field = 0; field < columns.size(); field++) {
+        final Column column = columns.get(field);
+        if (column.kind() == TEXT) {
+          texts.addValue(field + 1, column.texts().get(row).getBytes(StandardCharsets.UTF_8));
+        } else {
+          numbers[count] = column.numbers()[row];
+          paths[count] = field + 1;
+          tags[count++] = (byte) column.tag();
+        }
+      }
+    }
+    if (columns.stream().anyMatch(column -> column.kind() == TEXT)) {
+      texts.addTo(bound);
+    }
+    if (count > 0) {
+      bound.addNumbers(numbers, paths, tags, count);
+    }
+    return bound.bytes();
+  }
+
+  /**
+   * @param unknown the bytes that the bound cannot know
+   */
+  private static void requireNear(final List<Column> columns, final long unknown) {
+    final long body = bodyBytes(records(columns, true));
+    final long bound = boundBytes(columns);
+    assertTrue(bound <= body, () -> "above the size: " + bound + " of " + body + " " + columns);
+    final long columnBytes = body - bodyBytes(records(columns, false));
+    final long known = bound - new RowSizeBound().bytes();
+    final long missing = columnBytes - known;
+    assertTrue(missing >= 0 && missing <= unknown + 1, // the bits of all columns are rounded up to bytes once
+        () -> "the columns take " + columnBytes + " bytes, the bound knows " + known + " " + columns);
+  }
+
+  private static long sizeOf(final long value) {
+    return value == (byte) value
+        ? 1
+        : value == (short) value
+            ? 2
+            : value == (int) value
+                ? 4
+                : 8;
+  }
+
+  /**
+   * What the bound cannot know of a column of numbers: more than one byte of the smallest, because a page can have a
+   * smaller one that the regions do not tell; up to a byte by which a divisor has to save more than it takes; and that
+   * the words end at a byte.
+   */
+  private static long unknownOf(final long[] numbers) {
+    return sizeOf(least(numbers)) - 1 + 2;
+  }
+
+  /** Where the text of each row starts, which only texts have that are in the rows; and that lanes end at a byte. */
+  private static long unknownOf(final List<String> texts) {
+    long all = 0;
+    long kept = 0;
+    final HashSet<String> different = new HashSet<>();
+    for (final String text : texts) {
+      all += text.length();
+      kept += different.add(text)
+          ? text.length()
+          : 0;
+    }
+    final boolean inTheRows = different.size() == texts.size() || kept * 10 > all * 8;
+    return inTheRows
+        ? 3 + ((texts.size() + 1L) * (Long.SIZE - Long.numberOfLeadingZeros(all)) + 7 >>> 3)
+        : 1;
+  }
+
+  private static long least(final long[] numbers) {
+    long least = Long.MAX_VALUE;
+    for (final long number : numbers) {
+      least = Math.min(least, number);
+    }
+    return least;
+  }
+
+  @Provide
+  Arbitrary<long[]> numbers() {
+    final Arbitrary<Long> starts = Arbitraries.of(0L, -1L, 7L, -128L, 1_000L, 1L << 40, -(1L << 50));
+    final Arbitrary<Long> steps = Arbitraries.of(1L, 1L, 2L, 100L, 3_600L, (1L << 27) - 1, 1L << 27, 1L << 30);
+    final Arbitrary<Integer> ranges = Arbitraries.of(1, 2, 3, 256, 257, 100_000);
+    return starts.flatMap(start -> steps.flatMap(step -> ranges.flatMap(range -> Arbitraries.integers()
+        .between(0, range - 1).list().ofMinSize(1).ofMaxSize(300)
+        .map(rows -> rows.stream().mapToLong(row -> start + step * row).toArray()))));
+  }
+
+  @Property(tries = 400)
+  void theBoundKnowsAColumnOfNumbers(@ForAll("numbers") final long[] numbers) {
+    requireNear(List.of(Column.ofNumbers(LONG, numbers)), unknownOf(numbers));
+  }
+
+  @Property(tries = 100)
+  void theBoundAddsTheColumnsOfAllPaths(@ForAll("numbers") final long[] first, @ForAll("numbers") final long[] second) {
+    final int rows = Math.min(first.length, second.length);
+    final long[] one = Arrays.copyOf(first, rows);
+    final long[] other = Arrays.copyOf(second, rows);
+    requireNear(List.of(Column.ofNumbers(LONG, one), Column.ofNumbers(LONG, other)),
+        unknownOf(one) + unknownOf(other));
+  }
+
+  /** One path can have numbers of two classes, and each has a column. */
+  @Property(tries = 100)
+  void theBoundKnowsTheClassesOfAPathAsColumns(@ForAll("numbers") final long[] numbers) {
+    final long[] small = Arrays.stream(numbers).map(number -> number & 0xFFF).toArray();
+    final RowSizeBound bound = new RowSizeBound();
+    final int[] paths = new int[2 * small.length];
+    final byte[] tags = new byte[2 * small.length];
+    final long[] all = new long[2 * small.length];
+    for (int i = 0; i < all.length; i++) {
+      paths[i] = 1;
+      tags[i] = (byte) (INTEGER + (i & 1));
+      all[i] = (i & 1) == 0
+          ? small[i >> 1]
+          : small[i >> 1] + (1L << 40);
+    }
+    bound.addNumbers(all, paths, tags, all.length);
+    final RowSizeBound one = new RowSizeBound();
+    Arrays.fill(paths, 0, small.length, 1);
+    Arrays.fill(tags, 0, small.length, (byte) LONG);
+    one.addNumbers(small, paths, tags, small.length);
+    // The distance from the smallest number counts, so both columns take the same; bits are rounded up once.
+    assertTrue(Math.abs(bound.valueBytes() - 2 * one.valueBytes()) <= 1);
+  }
+
+  /** The bound may leave out numbers of a page with very many paths, and must not count one of them wrongly. */
+  @Property(tries = 20)
+  void theBoundIsNotAboveTheSizeOfAPageWithManyPaths(@ForAll @IntRange(min = 250, max = 510) final int paths) {
+    final List<Column> columns = new ArrayList<>();
+    for (int path = 0; path < paths; path++) {
+      columns.add(Column.ofNumbers(LONG, new long[] {path * 1_000L, path}));
+    }
+    assertTrue(boundBytes(columns) <= bodyBytes(records(columns, true)));
+  }
+
+  @Provide
+  Arbitrary<List<String>> texts() {
+    final Arbitrary<Integer> lengths = Arbitraries.of(0, 1, 7, 8, 40, 300);
+    final Arbitrary<Integer> words = Arbitraries.of(1, 2, 3, 40, 1_000_000);
+    return lengths.flatMap(length -> words.flatMap(different -> Arbitraries.integers().between(0, different - 1).list()
+        .ofMinSize(1).ofMaxSize(300).map(rows -> rows.stream().map(word -> word + "x".repeat(length)).toList())));
+  }
+
+  @Property(tries = 400)
+  void theBoundKnowsAColumnOfTexts(@ForAll("texts") final List<String> texts) {
+    requireNear(List.of(Column.ofTexts(texts)), unknownOf(texts));
+  }
+
+  /** What has the length of a time, and the hyphen behind the year, is a text if it is none. */
+  @Property(tries = 100)
+  void theBoundKnowsTextsThatAreNearlyTimesAsTexts(
+      @ForAll @Size(min = 1, max = 300) final List<@IntRange(min = 0, max = 9_999) Integer> years,
+      @ForAll @From("nearTimes") final String behindYear) {
+    final List<String> texts = years.stream().map(year -> String.format("%04d", year) + behindYear).toList();
+    requireNear(List.of(Column.ofTexts(texts)), unknownOf(texts));
+  }
+
+  @Provide
+  Arbitrary<String> nearTimes() {
+    return Arbitraries.of("-02-30", "-13-01", "-1x-01", "-ABCDE", "-01-01T24:00:00", "-01-01 10:00:00Z",
+        "-01-01T10:00:60Z", "-01-01T10:00:00.12xZ");
+  }
+
+  /** Paths of any number with numbers of some classes, so that some start at the same place of the table. */
+  @Property(tries = 200)
+  void theBoundCountsEachClassOfAPathOnce(
+      @ForAll @Size(max = 256) final Set<@IntRange(min = 1) Integer> manyPaths,
+      @ForAll @IntRange(min = 1, max = 32) final int classes) {
+    final List<Integer> paths = manyPaths.stream().limit(256 / classes).toList();
+    final int columns = paths.size() * classes;
+    final int[] pathOfNumber = new int[2 * columns];
+    final byte[] classOfNumber = new byte[2 * columns];
+    for (int i = 0; i < 2 * columns; i++) {
+      pathOfNumber[i] = paths.get(i % columns / classes);
+      classOfNumber[i] = (byte) (i % classes);
+    }
+    REUSED.clear();
+    REUSED.addNumbers(new long[2 * columns], pathOfNumber, classOfNumber, 2 * columns);
+    assertEquals(3L * columns, REUSED.valueBytes(), "a descriptor and one byte of a number for each");
+  }
+
+  @Provide
+  Arbitrary<List<String>> times() {
+    final Arbitrary<LongFunction<String>> forms = Arbitraries.of(
+        day -> LocalDate.ofEpochDay(day).toString(),
+        second -> LocalDateTime.ofEpochSecond(second * 3_600, 0, ZoneOffset.UTC).format(SECONDS) + "Z",
+        second -> LocalDateTime.ofEpochSecond(second * 3_600 + 7, 0, ZoneOffset.UTC).format(SECONDS),
+        second -> LocalDateTime.ofEpochSecond(second, 0, ZoneOffset.UTC).format(SECONDS) + "Z",
+        milli -> Instant.ofEpochMilli(milli * 1_000 + 7).atOffset(ZoneOffset.UTC).format(MILLIS) + "Z");
+    return forms.flatMap(form -> Arbitraries.of(1, 2, 40, 20_000).flatMap(range -> Arbitraries.integers()
+        .between(0, range - 1).list().ofMinSize(1).ofMaxSize(300)
+        .map(rows -> rows.stream().map(row -> form.apply(19_000L + row)).toList())));
+  }
+
+  /** A time is a number on a row page: the regions have its text, and the bound knows the number. */
+  @Property(tries = 400)
+  void theBoundKnowsAColumnOfTimes(@ForAll("times") final List<String> times) {
+    requireNear(List.of(Column.ofTexts(times)), Long.BYTES - 1 + 2);
+  }
+
+  /** Texts beside times are a column of their own, and a text that only looks like a time is one of them. */
+  @Property(tries = 200)
+  void theBoundOfTimesAmongTextsIsNotAboveTheSize(@ForAll("times") final List<String> times,
+      @ForAll("texts") final List<String> texts, @ForAll("times") final List<String> others) {
+    final List<String> mixed = new ArrayList<>(times);
+    mixed.addAll(texts);
+    mixed.addAll(others);
+    mixed.add(NO_DAY);
+    final List<String> page = mixed.subList(Math.max(0, mixed.size() - 400), mixed.size());
+    final List<Column> columns = List.of(Column.ofTexts(page));
+    final long body = bodyBytes(records(columns, true));
+    final long bound = boundBytes(columns);
+    assertTrue(bound <= body, () -> bound + " of " + body);
+    // Each different text is there at least once, that of a day which no month has included.
+    final long different = new HashSet<>(page).stream().filter(text -> text.indexOf('-') < 0 || text.equals(NO_DAY))
+        .mapToLong(String::length).sum();
+    assertTrue(bound >= different, () -> bound + " with " + different + " bytes of texts");
+  }
+}
