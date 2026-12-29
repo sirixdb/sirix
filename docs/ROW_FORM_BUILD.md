@@ -742,6 +742,20 @@ same pages again. In another third it spills them. Without that the histories di
 
 <!-- @HIST@ -->
 
+*With packed columns.* Four settings of each versioning type, one for each restore window, have records whose fields can be packed, and changes that take a column out of its form
+and back. In half of the histories three of the fields repeat three texts each, so that every form occurs with and without a dictionary.
+
+| Seeds | Histories | Revisions | Crashes | Complete reads of a revision | Row pages, slotted pages |
+|---|---:|---:|---:|---:|---:|
+| 1 to 17 | 2,582 | 22,971 | 70,124 | 558,295 | 278,700 · 143,771 |
+
+Packed columns that were written: 145,912 with letters, 68,416 with letters in a dictionary, 79,672 with numbers, 69,264 with numbers in a dictionary, 150,454 with decimals.
+
+These histories found no difference. Two more, seed 17 under `INCREMENTAL` with a window of 8, once with slotted pages only, stopped at a move: a link or a count of a record was lost before it. They hold no
+packed column, and `85e3f918`, the head of the writer's branch without packed columns, fails in the same way: 7 of 8 runs over both. The cause is that a JSON move reads links from memory which an automatic flush
+has released. Main has the repair (#1727); with it on that head, the seed passes in 4 of 4. It is not taken over here, because it comes with the next merge of main.
+
+
 These histories found an error that is older than the row form: after a flush the writer could lose the name of a path, and the next insert at the
 path of a removed field failed ([post-mortem](postmortems/path-name-lost-after-flush.md)). It is repaired here; main has the same repair since #1727.
 They also found that a record out of the slots beside the rows referred to a page that the writer had released
