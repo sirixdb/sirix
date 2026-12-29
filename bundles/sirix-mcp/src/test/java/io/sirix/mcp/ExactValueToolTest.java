@@ -83,6 +83,16 @@ class ExactValueToolTest {
     assertThat(((TextContent) diff.content().getFirst()).text()).contains("\"value\":" + number);
   }
 
+  @Test
+  @Verifies("TXN-921")
+  void aBooleanIsUpdatedToTheValueGiven() {
+    for (final String value : new String[] {"false", "true", "false"}) {
+      final CallToolResult result = update(3, value);
+      assertThat(result.isError()).as(result.toString()).isFalse();
+      assertThat(stored()).isEqualTo("[1," + value + ",\"a\",{\"b\":2}]");
+    }
+  }
+
   @ParameterizedTest
   @CsvSource({"2,NaN", "2,Infinity", "2,1f", "2,0x10", "2,1 2", "2,''", "2,true", "3,yes", "3,TRUEE", "3,1", "3,''"})
   @Verifies("TXN-921")
