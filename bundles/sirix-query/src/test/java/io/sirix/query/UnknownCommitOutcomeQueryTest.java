@@ -24,6 +24,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -224,6 +225,74 @@ final class UnknownCommitOutcomeQueryTest {
     // An ordinary store failure is reported by its cause, as before.
     assertSame(device, DocumentFailures.of(new SirixIOException(device)).getCause());
     assertNull(CommitOutcomeUnknownException.findIn(DocumentFailures.of(new SirixIOException(device))));
+  }
+
+  /**
+   * Clause 5: an import builds the new document in a temporary database, which it removes. A failed
+   * barrier in there is an ordinary failure, after which the next import works. Only the target's own
+   * commit can leave an outcome to resolve, and the report then names the target.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"jn", "xn"})
+  void anImportReportsAnUnknownOutcomeOnlyForItsTarget(final String language) {
+    final boolean json = language.equals("jn");
+    final String[] documents = json
+        ? new String[] {"{\"a\":1}", "{\"a\":2}", "{\"a\":3}"}
+        : new String[] {"<r><a/></r>", "<r><b/></r>", "<r><c/></r>"};
+    int ordinary = 0;
+    int unknownOutcomes = 0;
+    int standing = 0;
+    boolean reached = true;
+    for (int barrier = 1; reached; barrier++) {
+      final String name = language + barrier;
+      faults.arm(0, Loss.KEPT);
+      try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory).build();
+          final BasicXmlDBStore xmlStore = BasicXmlDBStore.newBuilder().location(directory).build();
+          final SirixCompileChain chain = SirixCompileChain.createWithNodeAndJsonStore(xmlStore, store);
+          final SirixQueryContext context = SirixQueryContext.createWithJsonStoreAndNodeStoreAndCommitStrategy(xmlStore,
+              store, CommitStrategy.AUTO)) {
+        if (json) {
+          store.create(name, "doc", documents[0]);
+        } else {
+          xmlStore.create(name, "doc", new DocumentParser(documents[0]));
+        }
+        faults.arm(barrier, Loss.KEPT);
+        RuntimeException failure = null;
+        try {
+          new Query(chain, "%s:import('%s','doc','%s')".formatted(language, name, documents[1])).evaluate(context);
+        } catch (final RuntimeException reported) {
+          failure = reported;
+        }
+        reached = faults.fired();
+        assertEquals(0, faults.barriersAfterFailure(), () -> "barriers: " + faults.trace());
+        if (failure == null) {
+          continue;
+        }
+        final CommitOutcomeUnknownException unknown = CommitOutcomeUnknownException.findIn(failure);
+        final Query next = new Query(chain, "%s:import('%s','doc','%s')".formatted(language, name, documents[2]));
+        final int head = json
+            ? store.lookup(name).getDatabase().beginResourceSession("doc").getMostRecentRevisionNumber()
+            : xmlStore.lookup(name).getDatabase().beginResourceSession("doc").getMostRecentRevisionNumber();
+        if (unknown == null && head == 2) {
+          // The close after the commit point failed: the revision stands, the next writer is refused.
+          standing++;
+          assertThrows(RuntimeException.class, () -> next.evaluate(context));
+          assertEquals(0, faults.barriersAfterFailure(), () -> "barriers: " + faults.trace());
+        } else if (unknown == null) {
+          ordinary++;
+          faults.arm(0, Loss.KEPT);
+          next.evaluate(context);
+        } else {
+          assertEquals(1, head);
+          unknownOutcomes++;
+          assertEquals(name, unknown.getDatabaseName(), () -> "barriers: " + faults.trace());
+          assertEquals("doc", unknown.getResourceName());
+          assertEquals(2, unknown.getRevision());
+        }
+      }
+    }
+    assertTrue(ordinary > 0 && unknownOutcomes > 0, ordinary + " and " + unknownOutcomes);
+    assertTrue(standing <= 1, "only the close of the writer follows the commit point: " + standing);
   }
 
   private static void update(final SirixCompileChain chain, final SirixQueryContext context,

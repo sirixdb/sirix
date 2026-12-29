@@ -58,7 +58,8 @@ public final class DurabilityFence {
     private static final long serialVersionUID = 1L;
 
     private BarrierRefusedException(final Throwable firstFailure) {
-      super("A durability barrier of this resource failed before; it is not issued again", firstFailure);
+      super("A durability barrier of this resource failed before; it is not issued again. "
+          + "Close the database and reopen it to write again.", firstFailure);
     }
   }
 
