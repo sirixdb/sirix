@@ -1,6 +1,5 @@
 package io.sirix.page.row;
 
-import io.sirix.cache.Allocators;
 import io.sirix.exception.SirixIOException;
 import io.sirix.node.LE;
 import io.sirix.node.MemorySegmentBytesIn;
@@ -108,39 +107,40 @@ public final class RowPage {
   /** So large may a frame be, for the references. */
   static final int MAX_FRAME_BYTES = 1 << 26;
 
-  private final MemorySegment frame;
+  // A move to a record of another page loads this object from memory. What it reads comes last of each type and the
+  // object has no field that follows from others, so that these fields seldom stand on two cache lines.
   private final int usedBytes;
-  private final long pageKey;
+  private final int fragments;
+  private final int shapes;
+  private final int slots;
   private final long firstKey;
-  private final ShapeTable table;
-  private final long[] entries;
   private final int blocksAt;
   private final int blockShift;
   /** The bits of a slot that say where it is in its block. */
   private final int slotsOfBlock;
-  private final int lanesAt;
-  private final int fragments;
   private final int shapesAt;
-  private final int shapes;
-  private final int slots;
+  /** What the page owns, to read it. */
+  private final MemorySegment frame;
+  private final long[] entries;
+  private final ShapeTable table;
+  private final MemorySegment owned;
 
   /**
    * @param frame has the bodies and the table; the page owns it from here on
    * @param slots how many slots its runs have
    */
   RowPage(final MemorySegment frame, final int usedBytes, final long pageKey, final ShapeTable table,
-      final int blocksAt, final int blockShift, final int lanesAt, final int fragments, final int shapesAt,
-      final int shapes, final int slots) {
-    this.frame = frame;
+      final int blocksAt, final int blockShift, final int fragments, final int shapesAt, final int shapes,
+      final int slots) {
+    this.owned = frame;
+    this.frame = RowFrames.toRead(frame);
     this.usedBytes = usedBytes;
-    this.pageKey = pageKey;
     this.firstKey = pageKey << Integer.numberOfTrailingZeros(RowRecords.SLOTS);
     this.table = table;
     this.entries = table.entries();
     this.blocksAt = blocksAt;
     this.blockShift = blockShift;
     this.slotsOfBlock = (1 << blockShift) - 1;
-    this.lanesAt = lanesAt;
     this.fragments = fragments;
     this.shapesAt = shapesAt;
     this.shapes = shapes;
@@ -164,12 +164,12 @@ public final class RowPage {
 
   /** Give the page memory back. Nobody may read the page any more. */
   public void close() {
-    Allocators.getInstance().release(frame);
+    RowFrames.release(owned);
   }
 
   /** The page key. */
   public long pageKey() {
-    return pageKey;
+    return firstKey >> Integer.numberOfTrailingZeros(RowRecords.SLOTS);
   }
 
   /** The node key of slot 0. */
@@ -210,12 +210,17 @@ public final class RowPage {
   public int fragmentOf(final int slot) {
     final long run = run(slot);
     return run < 0
-        ? ((int) word(shapeAt(shape(run)) + (long) Long.BYTES) - lanesAt) / LANES_BYTES
+        ? ((int) word(shapeAt(shape(run)) + (long) Long.BYTES) - lanesOf(0)) / LANES_BYTES
         : -1;
   }
 
   int lanesOf(final int fragment) {
-    return lanesAt + fragment * LANES_BYTES;
+    return lanesBehind(blocksAt, blockShift) + fragment * LANES_BYTES;
+  }
+
+  /** Where the lanes start that follow the blocks. */
+  static int lanesBehind(final int blocksAt, final int blockShift) {
+    return blocksAt + (RowRecords.SLOTS >>> blockShift) * BLOCK_BYTES;
   }
 
   int usedShapes() {
@@ -424,7 +429,7 @@ public final class RowPage {
   }
 
   SirixIOException damage(final String what) {
-    return damage(pageKey, what);
+    return damage(pageKey(), what);
   }
 
   static SirixIOException damage(final long pageKey, final String what) {
@@ -502,7 +507,7 @@ public final class RowPage {
     final long texts = word(at);
     final long where = word(at + Long.BYTES);
     if (where < 0) {
-      return PackedTexts.find(frame, body, texts, where, rank, pageKey);
+      return PackedTexts.find(frame, body, texts, where, rank, pageKey());
     }
     final long bit = (where & BIT_MASK) + (long) rank * ((int) (where >>> VALUE_STRIDE_SHIFT) & SEVEN_BITS);
     final long code = bits(body, bit, (int) (where >>> VALUE_WIDTH_SHIFT) & SEVEN_BITS);
@@ -627,7 +632,7 @@ public final class RowPage {
     if (found == PackedTexts.PACKED) {
       final long at = valueOf(reference);
       return PackedTexts.decimalNumber(frame, bodyOf(reference), word(at), word(at + Long.BYTES), rankOf(reference),
-          pageKey);
+          pageKey());
     }
     final int length = (int) (found >>> 32);
     if (!RowRecords.isNumberOfBytes(frame, (int) found, length)) {

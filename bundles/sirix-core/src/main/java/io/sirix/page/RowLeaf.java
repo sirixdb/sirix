@@ -1,11 +1,11 @@
 package io.sirix.page;
 
 import io.sirix.api.StorageEngineReader;
-import io.sirix.cache.Allocators;
 import io.sirix.cache.FrameSlotAllocator;
 import io.sirix.cache.MemorySegmentAllocator;
 import io.sirix.index.IndexType;
 import io.sirix.page.interfaces.KeyValuePage;
+import io.sirix.page.row.RowFrames;
 import io.sirix.page.row.RowPage;
 import io.sirix.page.row.RowPageDecoder;
 import io.sirix.page.row.RowPageOpener;
@@ -63,6 +63,11 @@ final class RowLeaf {
 
   boolean isOpen() {
     return rows != null;
+  }
+
+  /** The rows, {@code null} as long as the page is not opened. */
+  @Nullable RowPage openRows() {
+    return rows;
   }
 
   RowPage rows(final long pageKey) {
@@ -137,7 +142,7 @@ final class RowLeaf {
     }
     final MemorySegment body = image;
     if (body != null) {
-      Allocators.getInstance().release(body);
+      RowFrames.release(body);
       image = null;
     }
     if (rest != null) {

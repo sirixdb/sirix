@@ -581,6 +581,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    */
   private @Nullable RowLeaf rowLeaf;
 
+  /** The rows of {@link #rowLeaf} once they can be read. A move to a record asks for them, so they are one step away. */
+  private @Nullable RowPage readableRows;
+
   // ==================== CACHED PAGE HEADER VALUES ====================
   // Mirror of header fields from slottedPage MemorySegment.
   // All hot-path reads use these Java fields (zero MemorySegment overhead).
@@ -4782,6 +4785,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     final KeyValueLeafPage page = new KeyValueLeafPage(recordPageKey, revision, IndexType.DOCUMENT, resourceConfig,
         resourceConfig.areDeweyIDsStored, resourceConfig.recordPersister, references, null, null, -1);
     page.rowLeaf = rowLeaf;
+    page.readableRows = rowLeaf.openRows();
     return page;
   }
 
@@ -4819,6 +4823,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     }
     try {
       leaf.open(recordPageKey, shapes, references);
+      readableRows = leaf.openRows();
     } catch (final RuntimeException | Error failure) {
       close();
       throw failure;
@@ -4832,10 +4837,17 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * overflow page.
    */
   public @Nullable RowPage rows() {
+    if (slottedPage != null) {
+      return null;
+    }
+    final RowPage readable = readableRows;
+    if (readable != null) {
+      return readable;
+    }
     final RowLeaf leaf = rowLeaf;
-    return slottedPage != null || leaf == null
+    return leaf == null
         ? null
-        : leaf.rows(recordPageKey);
+        : leaf.rows(recordPageKey); // says that the page was not opened
   }
 
   /**
@@ -6438,6 +6450,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       slottedPageCapacity = 0;
     }
     if (rowLeaf != null) {
+      readableRows = null;
       rowLeaf.close();
       rowLeaf = null;
     }

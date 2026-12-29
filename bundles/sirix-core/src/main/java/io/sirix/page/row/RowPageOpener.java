@@ -1,6 +1,5 @@
 package io.sirix.page.row;
 
-import io.sirix.cache.Allocators;
 import io.sirix.node.LE;
 
 import org.jspecify.annotations.Nullable;
@@ -110,11 +109,11 @@ public final class RowPageOpener {
     final boolean fits = used <= image.byteSize();
     frame = fits
         ? image
-        : Allocators.getInstance().allocate(used);
+        : RowFrames.allocate(used);
     // Nothing from here on can fail: every check is made.
     if (!fits) {
       MemorySegment.copy(image, 0, frame, 0, bodyBytes);
-      Allocators.getInstance().release(image);
+      RowFrames.release(image);
     }
     MemorySegment.copy(texts, 0, frame, ValueLayout.JAVA_BYTE, bodyBytes, textsEnd - bodyBytes);
     writeLanes(bodyBytes, textsEnd);
@@ -175,7 +174,7 @@ public final class RowPageOpener {
       throw new IllegalArgumentException("The fragments of page " + pageKey + " have " + bytes + " bytes");
     }
     final int used = place((int) bytes, kept, values);
-    frame = Allocators.getInstance().allocate(used);
+    frame = RowFrames.allocate(used);
     copyFragments(fragments);
     writeBlocks();
     return page(used, pageKey, table, kept);
@@ -299,7 +298,7 @@ public final class RowPageOpener {
     blockShift = runs > ROWS_OF_LARGE_BLOCKS
         ? 5
         : 6;
-    lanesAt = blocksAt + (RowRecords.SLOTS >>> blockShift) * BLOCK_BYTES;
+    lanesAt = RowPage.lanesBehind(blocksAt, blockShift);
     shapesAt = lanesAt + fragments * LANES_BYTES;
     valuesAt = shapesAt + (shapes + 1) * SHAPE_BYTES;
     runsAt = valuesAt + values * VALUE_BYTES;
@@ -371,6 +370,6 @@ public final class RowPageOpener {
   private RowPage page(final int used, final long pageKey, final ShapeTable table, final int fragments) {
     final MemorySegment made = frame;
     frame = MemorySegment.NULL; // the page owns it
-    return new RowPage(made, used, pageKey, table, blocksAt, blockShift, lanesAt, fragments, shapesAt, shapes, slots);
+    return new RowPage(made, used, pageKey, table, blocksAt, blockShift, fragments, shapesAt, shapes, slots);
   }
 }

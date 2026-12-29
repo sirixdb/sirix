@@ -5,14 +5,13 @@ package io.sirix.page;
 
 import io.sirix.BinaryEncodingVersion;
 import io.sirix.access.ResourceConfiguration;
-import io.sirix.cache.Allocators;
-import io.sirix.cache.MemorySegmentAllocator;
 import io.sirix.exception.SirixIOException;
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesIn;
 import io.sirix.node.BytesOut;
 import io.sirix.node.Utils;
 import io.sirix.page.pax.VarInt;
+import io.sirix.page.row.RowFrames;
 import io.sirix.page.row.RowPageDecoder;
 import io.sirix.page.row.RowPageEncoder;
 import io.sirix.page.row.RowPageOpener;
@@ -176,15 +175,14 @@ final class RowPageImage {
   static KeyValueLeafPage readPage(final ResourceConfiguration config, final BytesIn<?> source) {
     final RowPageImage front = readFront(source);
     final int bodyBytes = bodyBytes(source, front.pageKey);
-    final MemorySegmentAllocator allocator = Allocators.getInstance();
-    final MemorySegment frame = allocator.allocate(RowPageOpener.frameBytes(bodyBytes));
+    final MemorySegment frame = RowFrames.allocate(RowPageOpener.frameBytes(bodyBytes));
     try {
       source.read(frame, 0, bodyBytes);
       return KeyValueLeafPage.ofRows(front.pageKey, front.revision, config, front.references.isEmpty()
           ? new ConcurrentHashMap<>()
           : front.references, new RowLeaf(frame, bodyBytes));
     } catch (final RuntimeException | Error failure) {
-      allocator.release(frame);
+      RowFrames.release(frame);
       throw failure;
     }
   }
