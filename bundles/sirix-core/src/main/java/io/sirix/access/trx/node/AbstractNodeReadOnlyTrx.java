@@ -1223,6 +1223,20 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   }
 
   /**
+   * What answers a question about the current record, or {@code null} if {@link #rowRecord} does. One question tells
+   * both: to ask for the row first and for the view after it costs each read of a slot a second look.
+   */
+  protected final @Nullable ImmutableNode viewUnlessOnRow() {
+    if (currentNode != null) {
+      return currentNode;
+    }
+    if (SINGLETON_ENABLED && singletonMode) {
+      return currentSingleton;
+    }
+    throw new IllegalStateException("An open cursor must have a current node");
+  }
+
+  /**
    * {@link #rowWithoutView} for somebody who takes the value out of the page. Whoever asks for the value a second time
    * gets the view, which keeps it, so that a value is read twice at most.
    */
@@ -1843,7 +1857,11 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
 
   @Override
   public final StructNode getStructuralNodeView() {
-    return getCurrentNodeView() instanceof StructNode structNode
+    return structural(getCurrentNodeView());
+  }
+
+  private StructNode structural(final ImmutableNode view) {
+    return view instanceof StructNode structNode
         ? structNode
         : getStructuralNode();
   }
@@ -2097,9 +2115,10 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   @Override
   public long getChildCount() {
     assertNotClosed();
-    return isOnRow()
+    final ImmutableNode view = viewUnlessOnRow();
+    return view == null
         ? rowRecord.childCount()
-        : getStructuralNodeView().getChildCount();
+        : structural(view).getChildCount();
   }
 
   @Override
@@ -2118,9 +2137,10 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
       // JAPI-112: no number, for any node kind, on a resource without counts.
       throw DescendantCountSupport.refusal(resourceConfig);
     }
-    return isOnRow()
+    final ImmutableNode view = viewUnlessOnRow();
+    return view == null
         ? rowRecord.descendantCount()
-        : getStructuralNodeView().getDescendantCount();
+        : structural(view).getDescendantCount();
   }
 
   @Override
@@ -2171,17 +2191,19 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   @Override
   public int getPreviousRevisionNumber() {
     assertNotClosed();
-    return isOnRow()
+    final ImmutableNode view = viewUnlessOnRow();
+    return view == null
         ? rowRecord.previousRevision()
-        : getCurrentNodeView().getPreviousRevisionNumber();
+        : view.getPreviousRevisionNumber();
   }
 
   @Override
   public int getLastModifiedRevisionNumber() {
     assertNotClosed();
-    return isOnRow()
+    final ImmutableNode view = viewUnlessOnRow();
+    return view == null
         ? rowRecord.lastModifiedRevision()
-        : getCurrentNodeView().getLastModifiedRevisionNumber();
+        : view.getLastModifiedRevisionNumber();
   }
 
   @Override
