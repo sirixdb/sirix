@@ -1092,10 +1092,10 @@ public final class NumberRegionSimd {
    *
    * <p>
    * The loop keeps the smallest distance from {@code lo} and the smallest one to {@code hi}, each
-   * less 2^63, so that the signed order of the lanes is the unsigned order of the distances. A value
-   * outside the interval is farther than {@code span} from both ends, behind every match, and needs
-   * no mask. A value that is not current is replaced by {@code lo - 1}, which is outside unless the
-   * interval holds every long; the caller keeps that one away.
+   * with its top bit flipped, so that the signed order of the lanes is the unsigned order of the
+   * distances. A value outside the interval is farther than {@code span} from both ends, behind every
+   * match, and needs no mask. A value that is not current is replaced by {@code lo - 1}, which is
+   * outside unless the interval holds every long; the caller keeps that one away.
    *
    * <p>
    * Do not call a masked {@code lanewise} here: depending on what else the process has compiled,
@@ -1108,9 +1108,9 @@ public final class NumberRegionSimd {
       final BitUnpackSimd.Plan plan, final long base, final int start, final int groupsEnd, final long lo,
       final long span, final long[] liveBits, final long[] out) {
     final long packedLo = lo - base;
-    final LongVector lowEndV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, packedLo + Long.MIN_VALUE);
-    final LongVector highEndV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, packedLo + span + Long.MIN_VALUE);
-    final LongVector spanV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, span + Long.MIN_VALUE);
+    final LongVector lowEndV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, packedLo ^ Long.MIN_VALUE);
+    final LongVector highEndV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, packedLo + span ^ Long.MIN_VALUE);
+    final LongVector spanV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, span ^ Long.MIN_VALUE);
     final LongVector outsideV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, packedLo - 1L);
     LongVector fromLowV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, Long.MAX_VALUE);
     LongVector toHighV = fromLowV;
@@ -1129,8 +1129,8 @@ public final class NumberRegionSimd {
     }
     if (count != 0L) {
       out[AGG_COUNT] = count;
-      out[AGG_MIN] = lo + (LaneExtremes.min(fromLowV, LANES) - Long.MIN_VALUE);
-      out[AGG_MAX] = lo + span - (LaneExtremes.min(toHighV, LANES) - Long.MIN_VALUE);
+      out[AGG_MIN] = lo + (LaneExtremes.min(fromLowV, LANES) ^ Long.MIN_VALUE);
+      out[AGG_MAX] = lo + span - (LaneExtremes.min(toHighV, LANES) ^ Long.MIN_VALUE);
     }
     return groupsEnd;
   }
