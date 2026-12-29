@@ -3,6 +3,7 @@
  */
 package io.sirix.page.row;
 
+import it.unimi.dsi.fastutil.ints.IntArrays;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.foreign.MemorySegment;
@@ -22,7 +23,6 @@ public final class RowSlots {
 
   private static final int NOT_YET = 0;
   private static final int NOWHERE = -1;
-  private static final int[] NO_NAMES = new int[0];
 
   /**
    * For each shape of the page how many of its records were looked at, and the first that has the
@@ -35,10 +35,8 @@ public final class RowSlots {
     private int[] found = new int[32];
 
     private void reset(final int shapes) {
-      if (looked.length < shapes) {
-        looked = new int[Math.max(shapes, 2 * looked.length)];
-        found = new int[looked.length];
-      }
+      looked = IntArrays.grow(looked, shapes, 0);
+      found = IntArrays.grow(found, shapes, 0);
       Arrays.fill(looked, 0, shapes, NOT_YET);
       Arrays.fill(found, 0, shapes, NOWHERE);
     }
@@ -263,7 +261,7 @@ public final class RowSlots {
     final Names names = Names.SCRATCH.get();
     names.reset(page.usedShapes());
     final long[] entries = page.entries();
-    int[] found = NO_NAMES;
+    int[] found = new int[8];
     int count = 0;
     for (int slot = 0; slot < RowRecords.SLOTS;) {
       final long run = page.run(slot);
@@ -276,37 +274,32 @@ public final class RowSlots {
       final int rowSlot = RowPage.rowSlot(run);
       final int end = RowPage.last(run) - rowSlot + 1;
       final int from = slot - rowSlot;
-      // Rows of a shape have the same names; only one that lacks its front may have hidden some before.
-      if (names.looked[shape] < end || from > names.found[shape]) {
-        for (int record = from; record < end; record++) {
-          final int at = entry + record * ShapeEntry.LONGS;
-          if (!RowRecordKinds.has(ShapeEntry.kind(entries[at]), RowRecordKinds.NAME)) {
-            continue;
-          }
-          final int name = ShapeEntry.nameKey(entries[at + ShapeEntry.NAME]);
-          if (indexOf(found, count, name) < 0) {
-            if (count == found.length) {
-              found = Arrays.copyOf(found, Math.max(8, 2 * count));
-            }
-            found[count++] = name;
-          }
+      // Rows of a shape have the same names, so what one had from its front on is not looked at again.
+      for (int record = Math.max(from, names.looked[shape]); record < end; record++) {
+        final int at = entry + record * ShapeEntry.LONGS;
+        if (!RowRecordKinds.has(ShapeEntry.kind(entries[at]), RowRecordKinds.NAME)) {
+          continue;
         }
-        if (from == 0) {
-          names.looked[shape] = Math.max(names.looked[shape], end);
-          names.found[shape] = RowRecords.SLOTS;
+        final int name = ShapeEntry.nameKey(entries[at + ShapeEntry.NAME]);
+        if (!isAmong(found, count, name)) {
+          found = IntArrays.grow(found, count + 1, count);
+          found[count++] = name;
         }
+      }
+      if (from == 0) {
+        names.looked[shape] = Math.max(names.looked[shape], end);
       }
       slot = rowSlot + end;
     }
     return Arrays.copyOf(found, count);
   }
 
-  private static int indexOf(final int[] names, final int count, final int name) {
+  private static boolean isAmong(final int[] names, final int count, final int name) {
     for (int i = 0; i < count; i++) {
       if (names[i] == name) {
-        return i;
+        return true;
       }
     }
-    return -1;
+    return false;
   }
 }
