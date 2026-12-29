@@ -16,6 +16,8 @@
   its form, for every way that writes pages; what is compared; what becomes of a row page that changes; and that a page
   in the spill file of a transaction adds no shape before it is stored. A
   text that was compressed with FSST no longer keeps a page in the slotted form by itself.
+- Amend [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write): it says that the
+  path summary stays consistent also after a transaction has written pages before its commit.
 - Add [FMT-249](FMT-disk-format.md#fmt-249--which-references-carry-a-checksum) and amend FMT-228 to FMT-230: the
   children of HOT nodes, older fragments and overflow pages have a checksum in the reference that names them.
 - Add [FMT-248](FMT-disk-format.md#fmt-248--a-page-that-cannot-be-read): a read that needs an unreadable page fails.

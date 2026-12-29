@@ -95,6 +95,67 @@ final class PathSummaryRenameRemoveTest {
   }
 
   @Test
+  @DisplayName("TXN-911: a new attribute can come back after a flush, a new sibling path and its removal")
+  void insertAnAttributeAgainThatWasFlushedAndRemoved() {
+    withXml((database, writer) -> {
+      final long flushed = insertAttributeOfSecondA(writer, "y");
+      writer.getStorageEngineWriter().asyncFlushStorageEpoch();
+      insertAttributeOfSecondA(writer, "z");
+      assertTrue(writer.moveTo(flushed));
+      writer.remove();
+      assertXmlConsistent(database, writer, "after the removal");
+      insertAttributeOfSecondA(writer, "y");
+      assertXmlConsistent(database, writer, "after the second insert");
+    });
+  }
+
+  private static long insertAttributeOfSecondA(final XmlNodeTrx writer, final String name) {
+    assertTrue(writer.moveTo(SECOND_A));
+    writer.insertAttribute(new QNm(name), "2");
+    return writer.getNodeKey();
+  }
+
+  @Test
+  @DisplayName("TXN-911: a new member can come back after a flush, a new sibling path and its removal")
+  void insertAMemberAgainThatWasFlushedAndRemoved() {
+    final Path path = directory.resolve("json");
+    Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
+      database.createResource(ResourceConfiguration.newBuilder(RESOURCE).buildPathSummary(true).build());
+      try (final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+          final JsonNodeTrx writer = session.beginNodeTrx()) {
+        writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{}"), JsonNodeTrx.Commit.NO);
+        final long flushed = insertFirstMember(writer, "f");
+        writer.getStorageEngineWriter().asyncFlushStorageEpoch();
+        insertFirstMember(writer, "h");
+        assertTrue(writer.moveTo(flushed));
+        writer.remove();
+        assertJsonConsistent(database, writer, "after the removal");
+        insertFirstMember(writer, "f");
+        assertJsonConsistent(database, writer, "after the second insert");
+        writer.commit();
+        assertJsonConsistent(database, writer, "after the commit");
+      }
+    }
+  }
+
+  private static long insertFirstMember(final JsonNodeTrx writer, final String name) {
+    writer.moveToDocumentRoot();
+    assertTrue(writer.moveToFirstChild());
+    final long object = writer.getNodeKey();
+    writer.insertObjectRecordAsFirstChild(name, new NumberValue(2));
+    assertTrue(writer.moveTo(object));
+    assertTrue(writer.moveToFirstChild());
+    return writer.getNodeKey();
+  }
+
+  private static void assertJsonConsistent(final Database<JsonResourceSession> database, final JsonNodeTrx writer,
+      final String context) {
+    PathSummaryOracle.assertConsistent(writer, writer.getPathSummary(), true, context);
+    PathSummaryOracle.assertJsonMatchesFresh(database, writer, context);
+  }
+
+  @Test
   @DisplayName("TXN-911: the rename alone gives the renamed attribute its own path class and keeps the counts")
   void renameOfASharedAttributeSplitsItsPathClass() {
     withXml((database, writer) -> {

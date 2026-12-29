@@ -169,6 +169,15 @@ out of the table once a later page may have a higher number. So a spilled page h
 - Behind a byte pipeline the numbers cannot be reached: such a row page is read and encoded again. A page that found no room among the
   numbers of the second set is asked again too.
 
+A load of 6,000 objects whose transaction may keep 32 pages in memory, for each page, against the base. Counted as the
+[table below](#what-a-commit-costs):
+
+| Data | Instructions, million | L1 data misses, thousand | Allocated bytes | Stored bytes |
+|---|---:|---:|---:|---:|
+| SH1 events | 142.1 → 74.7 (−47.4 %) | 191.2 → 166.0 | 223,876 → 204,080 | 2,300 → 1,005 |
+| Generated contracts | 135.0 → 115.4 (−14.5 %) | 180.5 → 197.5 | 215,029 → 208,890 | 5,384 → 4,981 |
+@60K@
+
 An earlier state of this branch added the shapes when the page was spilled
 ([post-mortem](postmortems/spilled-page-shapes.md)). A flush into the data file (`KEEP_OPEN_ASYNC_FLUSH`, the parallel import) still does:
 its images are stored where they are, so their numbers are final, and a shape of an image that is replaced later stays in the table.
@@ -177,7 +186,7 @@ its images are stored where they are, so their numbers are final, and a shape of
 
 Counts and not times. *Base* is `2e59ba5c`, where every page is slotted.
 
-| Data and work, per | Instructions, million | L1 misses, thousand | Allocated bytes | Stored bytes |
+| Data and work, per | Instructions, million | L1 data misses, thousand | Allocated bytes | Stored bytes |
 |---|---:|---:|---:|---:|
 | SH1 events: rows. One record per commit, a commit | 53.6 → 29.4 (−45.1 %) | 62.3 → 51.7 | 539,422 → 395,026 | 4,245 → 3,485 |
 | One record on each page, a page | 68.8 → 20.1 (−70.8 %) | 49.7 → 25.9 | 218,813 → 54,664 | 1,104 → 460 |
@@ -192,10 +201,14 @@ Counts and not times. *Base* is `2e59ba5c`, where every page is slotted.
 | Every tenth object, a page of the store | 65.4 → 64.7 (−1.0 %) | 70.4 → 57.6 | 241,892 → 114,664 | 4,726 → 4,364 |
 | Load, a page | 65.3 → 67.8 (+3.9 %) | 164.8 → 164.1 | 231,676 → 231,749 | 16,972 → 16,961 |
 
-Callgrind counted the native code of the first compiler, which gives the same code in both builds; L1 misses are data and
-instructions together. The optimising compiler moves the shares by a few points.
+Callgrind counted the native code of the first compiler, which gives the same code in both builds. The optimising compiler moves the shares by a few points.
 
-Five numbers are above the base. All have one of three reasons:
+Misses of the instruction cache are fewer for small commits and for one record on each page (7 to 34 %). They are above the base in three rows:
+every tenth object of the generated contracts (163.1 → 189.2 thousand for each page, +16.0 %), and the loads of SH1 (+1.2 %) and of JSONBench
+posts (+0.5 %). There the code of both forms runs in turn, for the first of the reasons below, and in SH1 for the last pages of each load,
+which are small.
+
+Five numbers of the table are above the base. All have one of three reasons:
 
 - **Pages near the limit are made in both forms.** The rule compares two sizes, and where they are nearly equal no bound can tell which is
   smaller. This is the load of generated contracts (+12.8 %; 92 of 100 pages lie there) and of JSONBench posts

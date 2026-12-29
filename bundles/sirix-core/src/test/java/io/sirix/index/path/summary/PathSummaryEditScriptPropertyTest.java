@@ -48,13 +48,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <p>
  * A script is a random document and a short list of steps: inserts, renames, moves, removals,
- * commits and a commit with the resource closed and opened again. Every step names its records by a
+ * flushes as a large transaction makes them before its commit, commits and a commit with the resource
+ * closed and opened again. Every step names its records by a
  * position in document order and takes the first record from there on that fits it; a step that no
  * record fits is left out, so any list is a legal script and a failing one shrinks. Names come from
  * small alphabets, so that records share path classes and renames split and merge them.
  *
  * <p>
- * After the import and after every step the maintained path summary must equal the one a fresh
+ * After the import and after every step, or in half of the scripts only after the last one, because a
+ * check reads every name and the writer remembers what was read, the maintained path summary must equal the one a fresh
  * resource builds for the same document (the same paths, kinds, levels, reference counts and
  * children, and every record assigned the same path), and every link it stores must resolve in both
  * directions ({@link PathSummaryOracle}). After a reopen the same holds for the summary read from
@@ -76,7 +78,7 @@ class PathSummaryEditScriptPropertyTest {
   private static final int MEMBER_NAMES = 5;
 
   private enum Op {
-    INSERT, RENAME, MOVE, REMOVE, COMMIT, REOPEN
+    INSERT, RENAME, MOVE, REMOVE, FLUSH, COMMIT, REOPEN
   }
 
   private enum Position {
@@ -170,7 +172,7 @@ class PathSummaryEditScriptPropertyTest {
 
   @Property(tries = 100)
   void xmlStepsKeepThePathSummaryEqualToAFreshBuild(@ForAll("xmlDocuments") final String document,
-      @ForAll("steps") final List<Step> steps) {
+      @ForAll("steps") final List<Step> steps, @ForAll final boolean checkEachStep) {
     final Path directory = temporaryDirectory();
     try {
       Databases.createXmlDatabase(new DatabaseConfiguration(directory));
@@ -180,7 +182,9 @@ class PathSummaryEditScriptPropertyTest {
         XmlNodeTrx writer = session.beginNodeTrx();
         try {
           writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader(document), XmlNodeTrx.Commit.No);
-          assertXml(database, writer, "after the import of " + document);
+          if (checkEachStep) {
+            assertXml(database, writer, "after the import of " + document);
+          }
           for (int i = 0; i < steps.size(); i++) {
             final Step step = steps.get(i);
             final String context = "after step " + i + " " + step + " of " + steps + " on " + document;
@@ -196,6 +200,9 @@ class PathSummaryEditScriptPropertyTest {
               }
               writer = session.beginNodeTrx();
               applied = true;
+            } else if (step.op() == Op.FLUSH) {
+              writer.getStorageEngineWriter().asyncFlushStorageEpoch();
+              applied = true;
             } else if (step.op() == Op.COMMIT) {
               writer.commit();
               applied = true;
@@ -206,7 +213,7 @@ class PathSummaryEditScriptPropertyTest {
                       .collect(step.op(), applied
                           ? "applied"
                           : "left out");
-            if (applied) {
+            if (applied && (checkEachStep || i == steps.size() - 1)) {
               assertXml(database, writer, context);
             }
           }
@@ -436,7 +443,7 @@ class PathSummaryEditScriptPropertyTest {
 
   @Property(tries = 100)
   void jsonStepsKeepThePathSummaryEqualToAFreshBuild(@ForAll("jsonDocuments") final String document,
-      @ForAll("steps") final List<Step> steps) {
+      @ForAll("steps") final List<Step> steps, @ForAll final boolean checkEachStep) {
     final Path directory = temporaryDirectory();
     try {
       Databases.createJsonDatabase(new DatabaseConfiguration(directory));
@@ -446,7 +453,9 @@ class PathSummaryEditScriptPropertyTest {
         JsonNodeTrx writer = session.beginNodeTrx();
         try {
           writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(document), JsonNodeTrx.Commit.NO);
-          assertJson(database, writer, "after the import of " + document);
+          if (checkEachStep) {
+            assertJson(database, writer, "after the import of " + document);
+          }
           for (int i = 0; i < steps.size(); i++) {
             final Step step = steps.get(i);
             final String context = "after step " + i + " " + step + " of " + steps + " on " + document;
@@ -462,6 +471,9 @@ class PathSummaryEditScriptPropertyTest {
               }
               writer = session.beginNodeTrx();
               applied = true;
+            } else if (step.op() == Op.FLUSH) {
+              writer.getStorageEngineWriter().asyncFlushStorageEpoch();
+              applied = true;
             } else if (step.op() == Op.COMMIT) {
               writer.commit();
               applied = true;
@@ -472,7 +484,7 @@ class PathSummaryEditScriptPropertyTest {
                       .collect(step.op(), applied
                           ? "applied"
                           : "left out");
-            if (applied) {
+            if (applied && (checkEachStep || i == steps.size() - 1)) {
               assertJson(database, writer, context);
             }
           }
@@ -730,7 +742,7 @@ class PathSummaryEditScriptPropertyTest {
   Arbitrary<List<Step>> steps() {
     final Arbitrary<Integer> position = Arbitraries.integers().between(0, 39);
     final Arbitrary<Op> op = Arbitraries.frequency(Tuple.of(4, Op.INSERT), Tuple.of(4, Op.RENAME), Tuple.of(3, Op.MOVE),
-        Tuple.of(3, Op.REMOVE), Tuple.of(1, Op.COMMIT), Tuple.of(1, Op.REOPEN));
+        Tuple.of(3, Op.REMOVE), Tuple.of(3, Op.FLUSH), Tuple.of(1, Op.COMMIT), Tuple.of(1, Op.REOPEN));
     return Combinators.combine(op, position, position, Arbitraries.integers().between(0, 2),
         Arbitraries.integers().between(0, 23)).as(Step::new).list().ofMaxSize(MAX_STEPS);
   }
