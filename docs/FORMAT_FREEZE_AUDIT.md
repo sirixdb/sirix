@@ -77,13 +77,19 @@ record in the store of orders hashes about 300 pages with 1.86 MB. That took 21 
 most of it because the library reads a memory segment through a virtual call for each 8 bytes. `SegmentXxh3` computes the
 same XXH3-64 in a loop over the segment itself, for every page longer than 240 bytes and with or without M1:
 
-| Commit to the store of orders | Main | With M1, hash of the library | With M1, own loop |
-|---|---:|---:|---:|
-| 1 record, instructions | 34.93 million | 42.26 million (+21 %) | 36.48 million (+4.4 %) |
-| 200 records, instructions | 770.1 million | 839.3 million (+9.0 %) | 819.7 million (+6.4 %) |
+| Commit to the store of orders | Main | With M1, hash of the library | With M1, own loop | Own loop, ordered search |
+|---|---:|---:|---:|---:|
+| 1 record, instructions | 34.93 million | 42.26 million (+21 %) | 36.48 million (+4.4 %) | 35.91 million (+2.8 %) |
+| 1 record after 700 commits | 31.43 million | 39.39 million (+25 %) | 33.47 million (+6.5 %) | 32.93 million (+4.8 %) |
+| 200 records, instructions | 770.1 million | 839.3 million (+9.0 %) | 819.7 million (+6.4 %) | 772.6 million (+0.3 %) |
+| 5,000 records, instructions | 8,545 million | not counted | 9,036 million (+5.7 %) | N5000 |
 
-After 700 commits in the same process one record takes 31.43 million on main, 33.47 million with M1 (+6.5 %) and 31.46
-million when the hash is not verified. So the rest is the price of M1 for a commit, about two million instructions. The
+The last column has another cause and is no repair of M1: a commit looked up each key of a leaf that leaves the versioning
+window in the newer leaves, one search per key, and a search in packed keys (part 6) costs more than in main's leaves. The keys
+ascend, so `HOTLeafPage.findEntryFrom` goes on behind the key before.
+
+The rest is the price of M1. After 700 commits one record takes 31.46 million instructions with the own loop when the hash is
+not verified, and two million more when it is; with 200 records it is 7 of 820 million. The
 table above was counted with the hash of the library, so the reads cost less now than it says.
 
 Decoding a parent page allocates 16 bytes more for each older fragment it names, because the entry holds the

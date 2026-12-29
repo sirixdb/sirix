@@ -189,26 +189,37 @@ repeated key bytes of the same leaves. No part stores more in the joined format 
 
 ## Work of reads
 
-Orders with 100,000 records and 20 commits, main → joined, per call. Instructions come from callgrind (the container
-has no processor counters), without the JIT compiler's threads. Bytes are allocated by the calling thread at the last
-revision. The last column is read calls and bytes of a read with empty caches at the last revision; it contains the
-classes the JVM loads for it, a few calls more or less.
+Orders with 100,000 records and 20 commits, main `1162284379` → joined, per call, counted on 2026-12-29. Instructions come
+from callgrind (the container has no processor counters), without the JIT compiler's threads. Bytes are allocated by the
+calling thread at the last revision. The last column is the read calls and bytes of a read with empty caches at the last
+revision.
 
 | Read | Instructions, first revision | Instructions, last revision | Allocated | Empty cache: calls / bytes |
 |---|---:|---:|---:|---:|
-| Point read of a number | 15,244 → 15,314 (+0.5 %) | 15,319 → 15,513 (+1.3 %) | 4,419 → 4,419 | 15.6 / 21,624 → 15.6 / 11,565 |
-| Point read of a text | 19,093 → 20,179 (+5.7 %) | 19,598 → 20,006 (+2.1 %) | 4,789 → 4,796 | 17.7 / 25,410 → 17.7 / 17,537 |
-| Range of 1,000 records | 3.630 → 3.562 million (−1.9 %) | 3.604 → 3.694 million (+2.5 %) | 405,054 → 405,054 | 20.0 / 47,346 → 19.8 / 16,450 |
-| Scan of a value index | 277.593 → 261.715 million (−5.7 %) | 298.337 → 259.619 million (−13.0 %) | 34,323,560 → 34,323,560 | 964 / 3,649,653 → 964 / 1,866,780 |
-| Range over valid times | 74.285 → 48.148 million (−35.2 %) | 74.235 → 48.885 million (−34.1 %) | 712,886 → 711,284 | 263 / 894,516 → 265 / 268,235 |
-| Grouping over a projection | 15.073 → 15.129 million (+0.4 %) | 16.510 → 16.509 million (0.0 %) | 88,877 → 88,954 | 165 / 472,366 → 155 / 449,571 |
-| All revisions of one record (query) | not counted | 19.70 → 19.85 million (+0.7 %) | 134,734 → 134,527 | 161 / 557,308 → 155 / 425,928 |
-| Commit of 1 record | | 35.12 → 34.71 million (−1.2 %) | 3,913,966 → 3,807,711 | |
-| Commit of 200 records | | 844.2 → 841.5 million (−0.3 %) | 78,594,747 → 75,787,118 | |
+| Point read of a number | 14,597 → 14,824 (+1.6 %) | 14,851 → 15,022 (+1.2 %) | 4,256 → 4,255 | 13 / 23,598 → 13 / 13,701 |
+| Point read of a text | 18,615 → 19,800 (+6.4 %) | 18,966 → 19,493 (+2.8 %) | 4,626 → 4,628 | 14 / 25,795 → 14 / 18,038 |
+| Point read of an absent number | 10,481 → 10,510 (+0.3 %) | 10,761 → 10,641 (−1.1 %) | 3,636 → 3,642 | 41 / 164,008 → 41 / 44,488 |
+| Range of 1,000 records | 3.625 → 3.545 million (−2.2 %) | 3.620 → 3.685 million (+1.8 %) | 404,910 → 404,910 | 17 / 48,266 → 17 / 18,767 |
+| Scan of a value index | 277.5 → 260.0 million (−6.3 %) | 298.4 → 260.4 million (−12.7 %) | 34,323,416 → 34,323,416 | 989 / 3,678,234 → 987 / 1,895,138 |
+| Path index, name index | 62.2 → 60.0 million each (−3.5 %) | 69.9 → 69.9 million each (0.0 %) | 12,072,672 → 12,072,672 | 23 / 176,818 → 21 / 176,803 |
+| Range over valid times | 69.6 → 48.0 million (−31.0 %) | 69.6 → 49.3 million (−29.2 %) | 711,704 → 711,584 | 320 / 929,615 → 278 / 260,063 |
+| Grouping over a projection | 15.09 → 15.17 million (+0.5 %) | 16.49 → 16.41 million (−0.4 %) | 92,724 → 92,529 | 9 / 7,178 → 9 / 7,178 |
+| Range sum over a projection | 2.362 → 2.059 million (−12.8 %) | 2.353 → 2.072 million (−11.9 %) | 99,360 → 99,168 | as above |
 
-Alone, part 6 made a commit 1.3 to 1.6 % more expensive. In the joined format that is gone, probably because part 1
-leaves part 6 fewer leaves to encode; the shares were not counted apart. One process per figure: a point read has compiled forms
-that differ by some percent, in both arms.
+One process per figure: a point read has compiled forms that differ by some percent, in both arms.
+
+| Commit to the same store | Instructions | Allocated |
+|---|---:|---:|
+| 1 record | 34.93 → 35.91 million (+2.8 %) | 4,067,557 → 3,978,230 (−2.2 %) |
+| 1 record, after 700 commits in the process | 31.43 → 32.93 million (+4.8 %) | 4,113,721 → 4,029,250 (−2.1 %) |
+| 200 records | 770.1 → 772.6 million (+0.3 %) | 76,858,821 → 72,388,810 (−5.8 %) |
+| 5,000 records | N5000 | A5000 |
+
+The checksum of every reference (M1) is what a small commit costs more: it reads about 300 older pages with 1.86 MB, and
+hashing them takes two million instructions. Less these, the commit of one record is cheaper than on main
+([numbers](FORMAT_FREEZE_AUDIT.md#0-state-of-the-repairs)). In the first count of the joined branch a commit of 200 records
+took 9.0 % more. Two causes are removed: the hash of the library, which called a method for each 8 bytes, and a search of the
+whole leaf for each entry that a commit carries forward.
 
 ## What costs more than on main
 
@@ -359,6 +370,12 @@ recovery it checks every revision, does one more step and checks again.
 | Power loss, long | 11, 21, 31 | 12 | 2,006 stores after a crash | 120 s, 3 processes |
 
 Every run covers the four versioning types; the first five also cover the restore windows 1, 2, 3 and 8. All pass.
+
+After the last change of what a commit writes (the ordered search of the entries that are carried forward), all of it ran again
+on 2026-12-29 and passed: the default suites, JSON seeds 100, 200, 300 and 1000, seed 2000 with 300 records and 15 revisions,
+XML seeds 1798525748, 1798525892 and 1798526030, power loss seeds 11, 21 and 31. That is 400 histories with every revision read
+back after every commit, 16 more with 2,434 stores after a crash, 25 minutes beside other work.
+
 `ExactOrRefusedTest` adds 51 values that only look like a time or are odd doubles: each is stored exactly or not in the narrow
 form. `FormatDamageFuzz` damaged 1,700 places (seeds 11, 99, and 77 on a store with `FULL`): 1,053 were refused or declined, 647
 changed no answer, none gave a wrong one. The commands are in [VERIFICATION.md](VERIFICATION.md).
