@@ -124,7 +124,9 @@ fixture archives again for FMT-249" and "Store a checksum in every reference to 
 main one place conflicts: `VersioningType.olderFragmentKeys`. Keep the method and take main's
 `new PageFragmentKeyImpl(newestFragment.getRevision(), reference.getKey(), ...)` for the newest fragment. This was tried
 again on 2026-12-29: nothing of M1 is left in the main sources, they compile, and the 77 tests of the reference block, the
-fragment chains and the [random histories](FORMAT_INTEGRATION.md#proof-that-nothing-is-lost) pass.
+fragment chains and the [random histories](FORMAT_INTEGRATION.md#proof-that-nothing-is-lost) pass. With the first of the six
+reverts, which came later, main and test sources compile too, and the reference block, the fragments and the histories pass.
+The fixture archives conflict, as they must: write them again.
 
 **The damage runs again,** same tool, seeds and trials as in [section 6](#6-the-damage-runs), over a store
 that each build wrote itself:
