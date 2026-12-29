@@ -10,6 +10,7 @@ import io.sirix.access.trx.node.json.objectvalue.StringValue;
 import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.api.Database;
 import io.sirix.api.StorageEngineReader;
+import io.sirix.api.StorageEngineWriter;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.cache.IndexLogKey;
@@ -45,6 +46,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -331,6 +333,12 @@ final class NodeHistoryRunsStoreConformanceTest {
           assertTrue(page.getSlotMemoryByteSize() < 5_000,
               "fixture: 200 lists of some 40 revisions are joined, the page has " + page.getSlotMemoryByteSize());
         }
+        if (versioning == VersioningType.FULL) {
+          // The one strategy whose page under modification holds the entries that nobody changed.
+          script.touch(first, first + 1, 1);
+          assertCommonListsAreKept(script);
+          script.rollback();
+        }
         for (int revision = 1; revision < revisions; revision++) {
           assertRevision(published, session, revision, "open");
         }
@@ -343,6 +351,19 @@ final class NodeHistoryRunsStoreConformanceTest {
         assertRevision(published, session, revision, "reopened");
       }
     }
+  }
+
+  /** The lookups of the transaction leave the decoded common lists in the page under modification, once. */
+  private static void assertCommonListsAreKept(final Script script) {
+    final StorageEngineWriter engine = script.writer.getStorageEngineWriter();
+    final KeyValueLeafPage page = engine.getModifiedPageForRead(0, IndexType.RECORD_TO_REVISIONS, 0);
+    assertNotNull(page, "fixture: the first history page is under modification");
+    final long before = page.nonFrameRetainedBytes();
+    assertHistories(script.histories, engine, "the writer in a page under modification");
+    final long kept = page.nonFrameRetainedBytes();
+    assertTrue(kept > before, "a decoded common list stays with the page: " + before + " bytes, then " + kept);
+    assertHistories(script.histories, engine, "the writer again");
+    assertEquals(kept, page.nonFrameRetainedBytes(), "nothing is added for lists the page has");
   }
 
   /**
