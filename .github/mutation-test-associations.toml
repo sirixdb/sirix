@@ -15,11 +15,11 @@ tests = ["io.sirix.access.node.json.HalfSurrogatePairTest"]
 
 [[association]]
 class = "io.sirix.access.trx.node.json.objectvalue.ByteStringValue"
-tests = ["io.sirix.access.node.json.HalfSurrogatePairTest"]
+tests = ["io.sirix.access.node.json.HalfSurrogatePairTest", "io.sirix.access.trx.node.json.MemberValueFormsTest"]
 
 [[association]]
 class = "io.sirix.access.trx.node.json.objectvalue.NumberValue"
-tests = ["io.sirix.access.trx.node.json.UnstorableNumberTest"]
+tests = ["io.sirix.access.trx.node.json.UnstorableNumberTest", "io.sirix.access.trx.node.json.MemberValueFormsTest"]
 
 [[association]]
 class = "io.sirix.exception.UnstorableTextException"
