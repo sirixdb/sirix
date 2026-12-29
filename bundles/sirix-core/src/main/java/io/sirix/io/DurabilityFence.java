@@ -3,6 +3,7 @@
  */
 package io.sirix.io;
 
+import io.sirix.access.ResourceConfiguration;
 import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.page.StoreFeatures;
@@ -22,6 +23,7 @@ import java.nio.channels.WritableByteChannel;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static java.util.Objects.requireNonNull;
@@ -65,6 +67,16 @@ public final class DurabilityFence {
 
   private static final ConcurrentHashMap<Path, DurabilityFence> REGISTRY = new ConcurrentHashMap<>();
 
+  /**
+   * How many fences keep a published root; an opening skips the look-up while it is zero. It is never
+   * zero while a registered fence keeps one: it is raised before the root can be read and lowered
+   * after the fence has left the registry, and {@link #moveUnder} and {@link #discardUnder} exclude
+   * each other, so that a fence which was counted out is not registered again. The size of the map
+   * would not do: it adds up several counters without a snapshot, so a fence that comes or goes
+   * elsewhere could hide this one, and every healthy writer registers a fence.
+   */
+  private static final AtomicInteger KEPT_ROOTS = new AtomicInteger();
+
   /** The commit whose outcome is unknown; immutable so one read gives a consistent view. */
   private record UnknownOutcome(String databaseName, String resourceName, int revision, long commitTimestampMicros,
       Throwable cause) {
@@ -104,6 +116,9 @@ public final class DurabilityFence {
   /** See {@link #isHistoryInDoubt()}. */
   private volatile boolean historyInDoubt;
 
+  /** Whether the fence has left the registry; guarded by this fence. */
+  private boolean retired;
+
   private DurabilityFence() {}
 
   /**
@@ -126,22 +141,48 @@ public final class DurabilityFence {
    *
    * @param directory a resource's storage directory, or a directory above it
    */
-  public static void discardUnder(final Path directory) {
+  public static synchronized void discardUnder(final Path directory) {
     final Path root = key(directory);
-    REGISTRY.keySet().removeIf(path -> path.startsWith(root));
+    for (final var entry : REGISTRY.entrySet()) {
+      if (entry.getKey().startsWith(root) && REGISTRY.remove(entry.getKey(), entry.getValue())) {
+        entry.getValue().retire();
+      }
+    }
   }
 
-  public static void moveUnder(final Path from, final Path to) {
+  /**
+   * Lets every fence at or below {@code from} follow its resource to {@code to}.
+   *
+   * @param from the old directory of a resource, or a directory above it
+   * @param to the new directory
+   */
+  public static synchronized void moveUnder(final Path from, final Path to) {
     final Path source = key(from);
     final Path target = key(to);
     final var entries = new ArrayList<>(REGISTRY.entrySet());
     for (final var entry : entries) {
       if (entry.getKey().startsWith(source)) {
         final Path destination = target.resolve(source.relativize(entry.getKey()));
-        REGISTRY.put(destination, entry.getValue());
+        final DurabilityFence replaced = REGISTRY.put(destination, entry.getValue());
         REGISTRY.remove(entry.getKey(), entry.getValue());
+        if (replaced != null) {
+          replaced.retire();
+        }
       }
     }
+  }
+
+  /** Runs after the fence has left the registry. */
+  private synchronized void retire() {
+    retired = true;
+    if (publishedRoot.get() != null) {
+      KEPT_ROOTS.decrementAndGet();
+    }
+  }
+
+  /** The number of registered fences that keep a published root. */
+  static int keptRoots() {
+    return KEPT_ROOTS.get();
   }
 
   private static Path key(final Path directory) {
@@ -266,12 +307,16 @@ public final class DurabilityFence {
    * starts from the root that was published when the resource was fenced. {@code spec: TXN-705}
    * clause 3
    *
-   * @param storageDirectory the directory holding the resource's data and revisions files
+   * @param resourceDirectory the directory of the resource
    * @param beaconRoot the root the beacons name
    * @return a root of its own with the published values, or {@code beaconRoot} without a fence
    */
-  public static UberPage openingRoot(final Path storageDirectory, final UberPage beaconRoot) {
-    final PublishedRoot published = publishedRoot(storageDirectory);
+  public static UberPage openingRoot(final Path resourceDirectory, final UberPage beaconRoot) {
+    if (KEPT_ROOTS.get() == 0) {
+      return beaconRoot;
+    }
+    final PublishedRoot published =
+        publishedRoot(resourceDirectory.resolve(ResourceConfiguration.ResourcePaths.DATA.getPath()));
     return published == null
         ? beaconRoot
         : published.toUberPage();
@@ -298,8 +343,15 @@ public final class DurabilityFence {
   /**
    * Runs before the fence becomes visible. The first root stays: a fenced resource publishes nothing.
    */
-  private void keepPublished(final UberPage published) {
-    publishedRoot.compareAndSet(null, PublishedRoot.of(requireNonNull(published, "published")));
+  private synchronized void keepPublished(final UberPage published) {
+    final PublishedRoot root = PublishedRoot.of(requireNonNull(published, "published"));
+    if (publishedRoot.get() != null) {
+      return;
+    }
+    if (!retired) {
+      KEPT_ROOTS.incrementAndGet();
+    }
+    publishedRoot.set(root);
   }
 
   /**

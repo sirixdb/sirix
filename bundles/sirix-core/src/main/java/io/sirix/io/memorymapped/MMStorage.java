@@ -103,10 +103,10 @@ public final class MMStorage implements IOStorage {
   private final Path dataFilePath;
 
   /**
-   * The key of this resource's {@link DurabilityFence}, normalized once: a writer is opened per
-   * commit.
+   * The key of this resource's {@link DurabilityFence}, normalized once by the first writer: a writer
+   * is opened per commit. Guarded by {@link #semaphore}.
    */
-  private final Path fenceDirectory;
+  private @Nullable Path fenceDirectory;
 
   private final SpillChannelHolder spillChannelHolder = new SpillChannelHolder();
 
@@ -240,13 +240,11 @@ public final class MMStorage implements IOStorage {
         ? ResourceFormatCompatibility.verify(resourceConfig)
         : compatibility;
     verified.requireResource(resourceConfig.resourcePath);
-    this.openingUberPage = DurabilityFence.openingRoot(
-        resourceConfig.resourcePath.resolve(ResourceConfiguration.ResourcePaths.DATA.getPath()), verified.uberPage());
+    this.openingUberPage = DurabilityFence.openingRoot(resourceConfig.resourcePath, verified.uberPage());
     this.openingUberPage.getFeatures().requireReadable();
-    final Path file = resourceConfig.resourcePath;
-    revisionsFilePath = file.resolve(ResourceConfiguration.ResourcePaths.DATA.getPath()).resolve(REVISIONS_FILENAME);
-    dataFilePath = file.resolve(ResourceConfiguration.ResourcePaths.DATA.getPath()).resolve(FILENAME);
-    fenceDirectory = dataFilePath.toAbsolutePath().normalize().getParent();
+    final Path dataDirectory = resourceConfig.resourcePath.resolve(ResourceConfiguration.ResourcePaths.DATA.getPath());
+    revisionsFilePath = dataDirectory.resolve(REVISIONS_FILENAME);
+    dataFilePath = dataDirectory.resolve(FILENAME);
     byteHandlerPipeline = resourceConfig.byteHandlePipeline;
     this.cache = cache;
     this.revisionIndexHolder = revisionIndexHolder;
@@ -417,7 +415,12 @@ public final class MMStorage implements IOStorage {
 
       createRevisionsOffsetFileIfItDoesNotExist(revisionsOffsetFilePath);
       // Looked up for each writer: a fence ends with the open database, this storage may not.
-      final DurabilityFence fence = DurabilityFence.of(fenceDirectory);
+      Path fenceKey = fenceDirectory;
+      if (fenceKey == null) {
+        fenceKey = dataFilePath.toAbsolutePath().normalize().getParent();
+        fenceDirectory = fenceKey;
+      }
+      final DurabilityFence fence = DurabilityFence.of(fenceKey);
       final var dataFileChannel =
           StorageChannels.writerChannel(fence, dataFilePath, createDataFileChannel(dataFilePath), false);
       // Write-through channels — see FileChannelStorage.createWriter for the rationale (the MM

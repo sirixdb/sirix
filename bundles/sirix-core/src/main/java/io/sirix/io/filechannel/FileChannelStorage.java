@@ -238,8 +238,7 @@ public final class FileChannelStorage implements IOStorage {
         ? ResourceFormatCompatibility.verify(resourceConfig)
         : compatibility;
     verified.requireResource(resourceConfig.resourcePath);
-    this.openingUberPage = DurabilityFence.openingRoot(
-        resourceConfig.resourcePath.resolve(ResourceConfiguration.ResourcePaths.DATA.getPath()), verified.uberPage());
+    this.openingUberPage = DurabilityFence.openingRoot(resourceConfig.resourcePath, verified.uberPage());
     this.openingUberPage.getFeatures().requireReadable();
     final Path dataDirectory = resourceConfig.resourcePath.resolve(ResourceConfiguration.ResourcePaths.DATA.getPath());
     dataFile = dataDirectory.resolve(FILENAME);

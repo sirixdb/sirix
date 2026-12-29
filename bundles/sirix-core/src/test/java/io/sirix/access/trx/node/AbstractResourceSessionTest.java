@@ -151,6 +151,15 @@ final class AbstractResourceSessionTest {
     assertNobodyWaited();
   }
 
+  /** Each commit asks for its marker several times; the path is built once. */
+  @Test
+  void aSessionBuildsThePathOfItsMarkerOnce() {
+    final AbstractResourceSession<?, ?> session = session();
+    final Path marker = session.getCommitFile();
+    assertEquals(configuration.resourcePath.resolve("log").resolve(".commit"), marker);
+    assertSame(marker, session.getCommitFile());
+  }
+
   private void failABarrier(final IOException failure) throws IOException {
     final FileChannel device = mock(FileChannel.class);
     doThrow(failure).when(device).force(anyBoolean());

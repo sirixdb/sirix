@@ -11,6 +11,7 @@ import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -24,6 +25,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Instant;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -47,6 +49,7 @@ import static org.mockito.Mockito.when;
  * never issued again on the same resource, through whichever channel of that resource it is asked
  * for, until the fence of the resource is discarded.
  */
+@Isolated
 @Verifies("TXN-705")
 final class DurabilityFenceTest {
 
@@ -227,9 +230,9 @@ final class DurabilityFenceTest {
   void theFenceKeepsThePublishedRootUntilItEnds(final boolean truncation) {
     final Path resource = directory.resolve("a").resolve("data");
     final UberPage beacon = new UberPage(9);
-    assertSame(beacon, DurabilityFence.openingRoot(resource, beacon));
+    assertSame(beacon, DurabilityFence.openingRoot(resource.getParent(), beacon));
     final DurabilityFence fence = DurabilityFence.of(resource);
-    assertSame(beacon, DurabilityFence.openingRoot(resource, beacon), "a resource without a failure");
+    assertSame(beacon, DurabilityFence.openingRoot(resource.getParent(), beacon), "a resource without a failure");
     assertFalse(DurabilityFence.keepsPublishedRoot(resource));
 
     final UberPage published = new UberPage(4, StoreFeatures.NONE);
@@ -241,14 +244,14 @@ final class DurabilityFenceTest {
       fence.commitOutcomeUnknown("shop", "orders", 5, 1L, new UberPage(5), new IOException("later"));
     }
     published.addFeatures(StoreFeatures.CONDITIONAL_WRITE_METADATA_FEATURES);
-    final UberPage first = DurabilityFence.openingRoot(resource, beacon);
+    final UberPage first = DurabilityFence.openingRoot(resource.getParent(), beacon);
     first.addFeatures(StoreFeatures.CONDITIONAL_WRITE_METADATA_FEATURES);
     first.setBootstrap(true);
 
     final Path moved = directory.resolve("b").resolve("data");
     DurabilityFence.moveUnder(resource.getParent(), moved.getParent());
-    assertSame(beacon, DurabilityFence.openingRoot(resource, beacon), "the name is free again");
-    final UberPage second = DurabilityFence.openingRoot(moved, beacon);
+    assertSame(beacon, DurabilityFence.openingRoot(resource.getParent(), beacon), "the name is free again");
+    final UberPage second = DurabilityFence.openingRoot(moved.getParent(), beacon);
     assertNotSame(first, second);
     assertEquals(3, second.getRevisionNumber());
     assertEquals(StoreFeatures.NONE, second.getFeatures());
@@ -256,8 +259,76 @@ final class DurabilityFenceTest {
     assertTrue(DurabilityFence.keepsPublishedRoot(moved));
 
     DurabilityFence.discardUnder(moved.getParent());
-    assertSame(beacon, DurabilityFence.openingRoot(moved, beacon));
+    assertSame(beacon, DurabilityFence.openingRoot(moved.getParent(), beacon));
     assertFalse(DurabilityFence.keepsPublishedRoot(moved));
+  }
+
+  /**
+   * The published root of a fenced resource is found although fences of other resources come and go
+   * at the same time: a session that opens in such a moment must not believe the beacons.
+   */
+  @Test
+  void aFenceThatStaysIsNeverMissedWhileOthersComeAndGo() throws InterruptedException {
+    final Path staying = directory.resolve("staying");
+    final UberPage published = new UberPage(4);
+    final UberPage beacon = new UberPage(9);
+    DurabilityFence.of(staying.resolve("data")).leaveHistoryInDoubt(published);
+    final AtomicBoolean finished = new AtomicBoolean();
+    final Thread others = new Thread(() -> {
+      try {
+        for (int i = 0; i < 20_000; i++) {
+          final Path passing = directory.resolve("passing-" + (i & 7));
+          DurabilityFence.of(passing.resolve("data")).leaveHistoryInDoubt(published);
+          if ((i & 1) == 0) {
+            DurabilityFence.moveUnder(passing, directory.resolve("moved"));
+          }
+          DurabilityFence.discardUnder(passing);
+          DurabilityFence.discardUnder(directory.resolve("moved"));
+        }
+      } finally {
+        finished.set(true);
+      }
+    });
+    others.start();
+    long opened = 0;
+    long missed = 0;
+    while (!finished.get() || opened == 0) {
+      if (DurabilityFence.openingRoot(staying, beacon).getRevisionNumber() != 3) {
+        missed++;
+      }
+      opened++;
+    }
+    others.join();
+    assertEquals(0, missed, "openings that took the beacons of a fenced resource");
+    assertEquals(3, DurabilityFence.openingRoot(staying, beacon).getRevisionNumber());
+  }
+
+  /** The number that lets an opening skip the look-up counts each fence with a root exactly once. */
+  @Test
+  void eachFenceThatKeepsARootIsCountedOnceUntilItHasLeft() {
+    final int before = DurabilityFence.keptRoots();
+    final Path first = directory.resolve("first").resolve("data");
+    final Path second = directory.resolve("second").resolve("data");
+    final DurabilityFence healthy = DurabilityFence.of(first);
+    assertEquals(before, DurabilityFence.keptRoots(), "a healthy writer keeps no root");
+    healthy.leaveHistoryInDoubt(new UberPage(4));
+    healthy.leaveHistoryInDoubt(new UberPage(5));
+    DurabilityFence.of(second).commitOutcomeUnknown("shop", "orders", 4, 0L, new UberPage(4), new IOException("EIO"));
+    assertEquals(before + 2, DurabilityFence.keptRoots());
+
+    DurabilityFence.moveUnder(first, second);
+    assertEquals(before + 1, DurabilityFence.keptRoots(), "the fence that was at the target has left");
+    DurabilityFence.discardUnder(first);
+    assertEquals(before + 1, DurabilityFence.keptRoots(), "nothing is at the old name");
+    assertSame(healthy, DurabilityFence.of(second));
+
+    DurabilityFence.discardUnder(second);
+    assertEquals(before, DurabilityFence.keptRoots());
+    healthy.leaveHistoryInDoubt(new UberPage(4));
+    final DurabilityFence ended = DurabilityFence.of(first);
+    DurabilityFence.discardUnder(first);
+    ended.leaveHistoryInDoubt(new UberPage(4));
+    assertEquals(before, DurabilityFence.keptRoots(), "a fence that has left is not counted any more");
   }
 
   /** A resource whose very first commit is uncertain has published nothing. */
@@ -265,7 +336,7 @@ final class DurabilityFenceTest {
   void theFenceOfAFirstCommitKeepsAnEmptyRoot() {
     final Path resource = directory.resolve("a").resolve("data");
     DurabilityFence.of(resource).commitOutcomeUnknown("shop", "orders", 0, 0L, new UberPage(), new IOException("EIO"));
-    assertTrue(DurabilityFence.openingRoot(resource, new UberPage(1)).isBootstrap());
+    assertTrue(DurabilityFence.openingRoot(resource.getParent(), new UberPage(1)).isBootstrap());
   }
 
   @Test

@@ -240,12 +240,20 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
 
   private final RecoveryIdentity recoveryIdentity;
 
+  /** The recovery marker of a resource, below the resource's directory. */
+  private static final Path COMMIT_MARKER =
+      ResourceConfiguration.ResourcePaths.TRANSACTION_INTENT_LOG.getPath().resolve(".commit");
+
   /**
-   * The directory whose {@link DurabilityFence} fences this resource, or {@code null} for
-   * {@code IN_MEMORY}, which has no durability to lose. The fence is looked up by this key each time,
-   * so that discarding it ends it for every session. {@code spec: TXN-705}
+   * The directory whose {@link DurabilityFence} fences this resource: {@code null} until the fence is
+   * first asked for, and always for {@code IN_MEMORY}, which has no durability to lose. The fence is
+   * looked up by this key each time, so that discarding it ends it for every session.
+   * {@code spec: TXN-705}
    */
-  private final @Nullable Path durabilityFenceDirectory;
+  private @Nullable Path durabilityFenceDirectory;
+
+  /** The recovery marker of this resource, {@code null} until it is first asked for. */
+  private @Nullable Path commitFile;
 
   public static void forgetCommitRecovery(final Path resource) {
     // One marker per resource: deletion must not scan unrelated recovery owners.
@@ -253,7 +261,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
   }
 
   private static Path commitFile(final Path resource) {
-    return resource.resolve(ResourceConfiguration.ResourcePaths.TRANSACTION_INTENT_LOG.getPath()).resolve(".commit");
+    return resource.resolve(COMMIT_MARKER);
   }
 
   // Volatile publishes the callback; test callbacks synchronize their own captured state.
@@ -525,7 +533,6 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     this.resourceStore = requireNonNull(resourceStore);
     resourceConfig = requireNonNull(resourceConf);
     recoveryIdentity = new RecoveryIdentity(resourceConf.getDatabaseId(), resourceConf.getID());
-    durabilityFenceDirectory = durabilityFenceDirectory(resourceConf);
     this.bufferManager = requireNonNull(bufferManager);
     this.storage = requireNonNull(storage);
     this.storageEngineWriterFactory = storageEngineWriterFactory;
@@ -596,6 +603,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     resourceConfig = sharedSession.resourceConfig;
     recoveryIdentity = sharedSession.recoveryIdentity;
     durabilityFenceDirectory = sharedSession.durabilityFenceDirectory;
+    commitFile = sharedSession.commitFile;
     bufferManager = sharedSession.bufferManager;
     storage = sharedSession.storage;
     storageEngineWriterFactory = sharedSession.storageEngineWriterFactory;
@@ -1078,19 +1086,20 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     storageEngineWriterMap.remove(transactionID);
   }
 
-  private static @Nullable Path durabilityFenceDirectory(final ResourceConfiguration resourceConfig) {
-    // A configuration without a location has no files either.
-    return resourceConfig.getStorageType() == StorageType.IN_MEMORY || resourceConfig.resourcePath == null
-        ? null
-        : resourceConfig.resourcePath.resolve(ResourceConfiguration.ResourcePaths.DATA.getPath())
-                                     .toAbsolutePath()
-                                     .normalize();
-  }
-
   private @Nullable DurabilityFence durabilityFence() {
-    return durabilityFenceDirectory == null
-        ? null
-        : DurabilityFence.of(durabilityFenceDirectory);
+    Path directory = durabilityFenceDirectory;
+    if (directory == null) {
+      // A configuration without a location has no files either.
+      if (resourceConfig.getStorageType() == StorageType.IN_MEMORY || resourceConfig.resourcePath == null) {
+        return null;
+      }
+      // Two threads may both build it: the paths are immutable and equal.
+      directory = resourceConfig.resourcePath.resolve(ResourceConfiguration.ResourcePaths.DATA.getPath())
+                                             .toAbsolutePath()
+                                             .normalize();
+      durabilityFenceDirectory = directory;
+    }
+    return DurabilityFence.of(directory);
   }
 
   @Override
@@ -1650,7 +1659,13 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
    */
   @Override
   public Path getCommitFile() {
-    return commitFile(resourceConfig.resourcePath);
+    Path marker = commitFile;
+    if (marker == null) {
+      // Two threads may both build it: the paths are immutable and equal.
+      marker = commitFile(resourceConfig.resourcePath);
+      commitFile = marker;
+    }
+    return marker;
   }
 
   @Override

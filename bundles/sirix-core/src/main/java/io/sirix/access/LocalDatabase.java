@@ -981,8 +981,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
     final long incarnationId = config.getIncarnationId();
     final int headRevision;
     try (final UberPage beaconRoot = InterruptedFirstCommitRecovery.probeUberPage(config);
-        final UberPage publishedRoot = DurabilityFence.openingRoot(
-            config.resourcePath.resolve(ResourceConfiguration.ResourcePaths.DATA.getPath()), beaconRoot)) {
+        final UberPage publishedRoot = DurabilityFence.openingRoot(config.resourcePath, beaconRoot)) {
       headRevision = publishedRoot.getRevisionNumber();
     }
     if (incarnationId == expectedIncarnationId && headRevision == expectedHeadRevision) {
@@ -1346,7 +1345,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
     this.writeLocks.removeWriteLock(resourceFile);
 
     // Construct the path used as key in the cache repositories
-    // This matches StorageType.getIntegerRevisionFileDataAsyncCache and getRevisionIndexHolder
+    // This matches the key StorageType uses for both repositories
     final var cacheKey =
         resourceFile.resolve(ResourceConfiguration.ResourcePaths.DATA.getPath()).resolve(IOStorage.FILENAME);
 
