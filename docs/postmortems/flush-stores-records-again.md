@@ -109,7 +109,7 @@ of TXN-314. The dead share of that import falls from 35 % to 21.5 %, and what is
 |---|---|---|
 | random histories against a model outside the store (`FlushHistory`: JSON and XML, all four versioning types, flushes at random places, paths that appear and disappear, renames, more paths than a page holds, abort, reopen); every revision and its path summary, computed from the document, after a reopen | 2,000, and 100 in every test run | pass |
 | the same with a power loss at every write and every sync: of the writes no sync covers none, all, half, or all with the last one torn (`FlushPowerLossSimulationTest`) | 128 with 16,788 crash states | pass |
-| a build in which every record a flush or commit places moves the records of its page, over the tests of the node transactions, shredders, path summary and flushes | 1,710 tests, 4.6 million moves | pass |
+| a build in which every record a flush or commit places moves the records of its page, over the tests of the node transactions, shredders, path summary and flushes | 1,710 tests, 4.7 million moves, assertions on | pass |
 
 ## Counts against main
 
