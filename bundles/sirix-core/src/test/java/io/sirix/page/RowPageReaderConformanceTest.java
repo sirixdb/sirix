@@ -433,13 +433,32 @@ final class RowPageReaderConformanceTest {
 
   @Test
   void aBodyLargerThanTheLimitIsRefusedAndNotWritten() {
+    // More than a page can have today: 1,024 texts of 255 bytes.
+    final RowPageEncoder encoder = RowPageEncoder.current();
+    assertEquals("the row form is larger than a page may be", encoder.encode(slottedTexts(1_024 * 255), 0));
+    // A byte of text is a byte of the body.
+    final int fewer = 1_024 * 250;
+    assertNull(encoder.encode(slottedTexts(fewer), 0));
+    final int largest = fewer + 262_080 - encoder.bodyBytes();
+    assertNull(encoder.encode(slottedTexts(largest), 0));
+    assertEquals(262_080, encoder.bodyBytes());
+    assertEquals("the row form is larger than a page may be", encoder.encode(slottedTexts(largest + 1), 0));
+    final byte[] image = new byte[5 + 262_081];
+    image[0] = 22;
+    final String message = String.valueOf(
+        assertThrows(SirixIOException.class, () -> RowPageReaderPropertyTest.read(image)).getMessage());
+    assertEquals("Damaged row page 0: its body has 262081 bytes, the limit is 262080", message);
+    RowPageReaderPropertyTest.read(Arrays.copyOf(image, image.length - 1)).close();
+  }
+
+  /** The slotted form of 1,024 texts of about the same length, each different. */
+  private static MemorySegment slottedTexts(final int bytesOfTexts) {
     final Random random = new Random(1);
     final MemorySegment frame = MemorySegment.ofArray(new long[80_000]);
     PageLayout.initializePage(frame, 0, 1, IndexType.DOCUMENT.getID(), false);
     int heapEnd = 0;
-    // More than a page can have today: 1,024 texts of 255 bytes.
     for (int slot = 0; slot < 1_024; slot++) {
-      final byte[] text = new byte[255];
+      final byte[] text = new byte[(bytesOfTexts + slot) / 1_024];
       random.nextBytes(text);
       final byte[] record = new RowRecordFixture(slot, 30, new long[] {9_000, -1, -1, -1, -1}, 0, 0, 0, 0, -1, 1,
           RowRecordFixture.text(text)).image(0);
@@ -450,13 +469,7 @@ final class RowPageReaderConformanceTest {
     }
     PageLayout.setPopulatedCount(frame, 1_024);
     PageLayout.setHeapEnd(frame, heapEnd);
-    assertEquals("the row form is larger than a page may be", RowPageEncoder.current().encode(frame, 0));
-    final byte[] image = new byte[5 + 262_081];
-    image[0] = 22;
-    final String message = String.valueOf(
-        assertThrows(SirixIOException.class, () -> RowPageReaderPropertyTest.read(image)).getMessage());
-    assertEquals("Damaged row page 0: its body has 262081 bytes, the limit is 262080", message);
-    RowPageReaderPropertyTest.read(Arrays.copyOf(image, image.length - 1)).close();
+    return frame;
   }
 
   /** A text goes into an array that has room for it, also one without a byte to spare, and into no other. */

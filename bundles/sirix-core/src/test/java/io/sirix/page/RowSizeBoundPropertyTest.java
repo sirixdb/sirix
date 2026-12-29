@@ -17,6 +17,7 @@ import net.jqwik.api.Provide;
 import net.jqwik.api.constraints.IntRange;
 import net.jqwik.api.constraints.Size;
 
+import java.lang.foreign.MemorySegment;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -152,6 +153,30 @@ final class RowSizeBoundPropertyTest {
     final long missing = columnBytes - known;
     assertTrue(missing >= 0 && missing <= unknown + 1, // the bits of all columns are rounded up to bytes once
         () -> "the columns take " + columnBytes + " bytes, the bound knows " + known + " " + columns);
+    requireStop(columns, (int) body, REUSED.valueBytes(), unknown);
+  }
+
+  /**
+   * The encoder gives a page up when it is certain to be too large and not before: one that has exactly the bytes it
+   * may have is made. What the bound knows is asked in front of the texts, and what the columns take behind them.
+   */
+  private static void requireStop(final List<Column> columns, final int body, final long valueBytes,
+      final long unknown) {
+    // The words of the rows and of each column can end at a byte of their own.
+    final long open = unknown + 3 + 2L * columns.size();
+    try (final KeyValueLeafPage page = RowPageFixture.page(0, 1, records(columns, true))) {
+      final RowPageEncoder encoder = RowPageEncoder.current();
+      final MemorySegment slotted = page.getSlottedPage();
+      assertNull(encoder.encode(slotted, 0, null, body, valueBytes), "a page of the size it may have");
+      assertEquals(body, encoder.bodyBytes());
+      assertEquals(RowPageEncoder.TOO_LARGE, encoder.encode(slotted, 0, null, body - 1 - open, 0));
+      final int behindTheTexts = encoder.bodyBytes();
+      assertTrue(behindTheTexts < body, "the words were written");
+      assertEquals(RowPageEncoder.TOO_LARGE, encoder.encode(slotted, 0, null, body - 1 - open, valueBytes));
+      if (valueBytes > open) { // else the rows alone are too large
+        assertTrue(encoder.bodyBytes() < behindTheTexts, "the columns were described");
+      }
+    }
   }
 
   private static long sizeOf(final long value) {
@@ -334,9 +359,11 @@ final class RowSizeBoundPropertyTest {
     final long body = bodyBytes(records(columns, true));
     final long bound = boundBytes(columns);
     assertTrue(bound <= body, () -> bound + " of " + body);
-    // Each different text is there at least once, that of a day which no month has included.
-    final long different = new HashSet<>(page).stream().filter(text -> text.indexOf('-') < 0 || text.equals(NO_DAY))
-        .mapToLong(String::length).sum();
-    assertTrue(bound >= different, () -> bound + " with " + different + " bytes of texts");
+    // Each different text is there at least once, that of a day which no month has included, and a bit or more says
+    // where it starts or ends.
+    final List<String> different =
+        new HashSet<>(page).stream().filter(text -> text.indexOf('-') < 0 || text.equals(NO_DAY)).toList();
+    final long least = different.stream().mapToLong(String::length).sum() + different.size() / Byte.SIZE;
+    assertTrue(bound >= least, () -> bound + " with " + least + " bytes of texts");
   }
 }
