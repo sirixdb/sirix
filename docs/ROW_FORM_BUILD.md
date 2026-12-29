@@ -663,6 +663,15 @@ these members no longer show their form without hashes. The other choice, a seco
 The suite of the joined branch also found that rows were joined without the refusal of a chain that is longer than the restore window (VER-307;
 [post-mortem](postmortems/row-pages-longer-chain-than-window.md)).
 
+### The suites on the final code
+
+All test classes of `sirix-core` and `sirix-query` ran on the final code of the writer, in 40 and 30 processes: 26,030 and 6,498 tests passed. This way has none of the
+options that the build gives to some lanes. The tests that need them failed there, and passed in Gradle: all 17 lanes of the core with allocation budgets, startup options and
+the identity of stores, and those of the query module. Two more depend on the machine or the order:
+
+- `ResourceReplacementTest`, one name, needs a locale with UTF-8.
+- `LoadIntegrationTest` (2) fails when certain other classes ran in its process before, passes alone, and does the same on the joined format branch without the writer.
+
 ## Mutation testing
 
 PIT over the classes of the row form made about 2,425 mutants. All but 18 are found by a test.
