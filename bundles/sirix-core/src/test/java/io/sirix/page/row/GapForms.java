@@ -39,6 +39,9 @@ import java.util.TreeMap;
  */
 public final class GapForms {
 
+  /** With {@code -Dgap.proposal=true} simple and packed are exactly the layouts that docs/ENCODING_GAP.md proposes. */
+  private static final boolean PROPOSAL = Boolean.getBoolean("gap.proposal");
+
   /** What a form allows for a column of texts or of number bytes. */
   private static final int PLAIN = 0;
   private static final int PAGE_TABLE = 1;
@@ -358,9 +361,20 @@ public final class GapForms {
           for (int kind = valueClass == ValueClass.TEXT
               ? GapColumn.DIGITS
               : GapColumn.DECIMALS; kind <= last; kind++) {
-            final byte[] stored = GapColumn.encode(all, kind);
+            if (PROPOSAL && kind > (valueClass == ValueClass.TEXT
+                ? GapColumn.LETTERS
+                : GapColumn.DECIMALS)) {
+              break;
+            }
+            final byte[] stored = PROPOSAL
+                ? GapProposal.encode(all, kind == GapColumn.LETTERS
+                    ? GapProposal.LETTERS
+                    : GapProposal.NUMBERS)
+                : GapColumn.encode(all, kind);
             if (stored != null && stored.length < least) {
-              final byte[][] back = GapColumn.decode(stored, values);
+              final byte[][] back = PROPOSAL
+                  ? GapProposal.decode(stored, values)
+                  : GapColumn.decode(stored, values);
               if (!Arrays.deepEquals(back, all)) {
                 throw new IllegalStateException("form " + kind + " gives other values");
               }
@@ -518,7 +532,9 @@ public final class GapForms {
         }
         final byte[] image = frames.image(frame);
         final GapPage page = open(image, frames.length(frame), work.page, shapes);
-        work.trainPageTable();
+        if (!PROPOSAL) {
+          work.trainPageTable();
+        }
         final byte[] plain = work.body(PLAIN);
         if (!Arrays.equals(plain, 0, plain.length, image, frames.length(frame) - page.bodyBytes, frames.length(frame))) {
           throw new IllegalStateException("page " + GapCensus.pageKeyOf(image) + " is encoded again with other bytes");
@@ -530,7 +546,7 @@ public final class GapForms {
         pages.print(GapCensus.pageKeyOf(image) + "," + frames.commit(frame) + "," + frames.length(frame) + ","
             + page.records() + "," + page.directory.rows + "," + texts);
         for (int form = 0; form < FORMS.length; form++) {
-          final byte[] body = form == PLAIN
+          final byte[] body = form == PLAIN || PROPOSAL && form != SIMPLE && form != PACKED
               ? plain
               : work.body(form, plain);
           files[form].writeInt(body.length);
