@@ -29,9 +29,12 @@ import org.junit.jupiter.params.provider.MethodSource;
 /** A move gives the subtree DeweyIDs in document order, whatever the writer did before it. */
 final class XmlMovedSubtreeDeweyIDsTest {
 
+  /** Longer than a page, so its record lies outside of it. */
+  private static final String LONG = "long text ".repeat(40_000);
+
   /** Several elements with attributes and namespaces on one level, and some without. */
   private static final String DOCUMENT = "<r><from><a x='1' y='2' xmlns:p='urn:p' xmlns:q='urn:q'><b z='3'/><c/>"
-      + "<d z='4' w='5'/></a><e v='6'><f u='7' xmlns:s='urn:s'/>text<g/></e><h/></from><to><i/><j/></to></r>";
+      + "<d z='4' w='5'/></a><e v='6'><f u='7' xmlns:s='urn:s'/>text" + LONG + "<g/></e><h/></from><to><i/><j/></to></r>";
 
   @TempDir
   Path directory;

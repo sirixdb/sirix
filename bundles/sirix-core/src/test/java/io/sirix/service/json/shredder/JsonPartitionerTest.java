@@ -580,6 +580,40 @@ final class JsonPartitionerTest {
     assertNotNull(failure.getMessage());
   }
 
+  @Test
+  void theRefusalSaysWhetherTheInputEndsInAString() throws IOException {
+    for (final String json : new String[] {"{\"a\":\"unterminated", "{\"a\":\"terminated\""}) {
+      final Path file = write(json);
+      final String message = assertThrows(SirixIOException.class, () -> JsonPartitioner.plan(file, 4)).getMessage();
+      assertEquals(json.endsWith("unterminated"), message.contains("inside a string literal"), message);
+    }
+  }
+
+  @Test
+  void aFileThatIsOnlyAByteOrderMarkHoldsNoRecord() throws IOException {
+    assertEquals(0L, JsonPartitioner.plan(writeBytes("\uFEFF"), 4).recordCount());
+  }
+
+  /** Every depth below and above the depths the records array is looked for at. */
+  @Test
+  void keysAtEveryDepthArePlanned() throws IOException {
+    for (int depth = 1; depth < 20; depth++) {
+      final String json = "{\"a\":".repeat(depth) + "[{\"b\":1},{\"b\":2}]" + "}".repeat(depth);
+      final Path file = write(json);
+      final Plan plan = JsonPartitioner.plan(file, 4);
+      assertTrue(plan.partitions().size() >= 1, json);
+    }
+  }
+
+  /** What stands between the last record and the end of the array belongs to no record. */
+  @Test
+  void aSolePartitionEndsWithItsLastRecord() throws IOException {
+    for (final String tail : new String[] {"", ",", "  ", " , "}) {
+      final Path file = write("[{\"a\":1},{\"b\":2}" + tail + "]");
+      assertEquals(records("[{\"a\":1},{\"b\":2}]"), readAll(file, JsonPartitioner.plan(file, 1)), tail);
+    }
+  }
+
   // ==================== Argument validation ====================
 
   @Test

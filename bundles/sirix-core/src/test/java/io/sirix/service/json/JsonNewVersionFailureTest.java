@@ -165,7 +165,8 @@ final class JsonNewVersionFailureTest {
         });
   }
 
-  private static final Pattern EDIT = Pattern.compile("insert|set[A-Z].*Value|setObjectKeyName|replace|remove|moveSubtree");
+  private static final Pattern EDIT =
+      Pattern.compile("insert|set[A-Z].*Value|setObjectKeyName|replace|remove|moveSubtree");
 
   private static <T> T proxy(final Class<T> type, final T target, final BiFunction<String, Object, Object> after,
       final Consumer<String> before) {

@@ -101,8 +101,9 @@ final class Utf8PropertyTest {
   void everyHalfHasTheFormOfItsNumber() {
     for (int half = Character.MIN_SURROGATE; half <= Character.MAX_SURROGATE; half++) {
       final byte[] form = Utf8.encodeAny("a" + (char) half + "\u00E9?");
-      assertEquals("61" + Integer.toHexString(0xE08080 | (half & 0xF000) << 4 | (half & 0xFC0) << 2 | half & 0x3F)
-          + "c3a93f", HexFormat.of().formatHex(form));
+      assertEquals(
+          "61" + Integer.toHexString(0xE08080 | (half & 0xF000) << 4 | (half & 0xFC0) << 2 | half & 0x3F) + "c3a93f",
+          HexFormat.of().formatHex(form));
       assertThrows(CharacterCodingException.class, () -> Utf8.decode(form));
     }
   }

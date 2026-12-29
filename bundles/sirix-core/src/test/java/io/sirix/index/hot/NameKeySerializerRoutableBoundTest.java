@@ -93,8 +93,8 @@ final class NameKeySerializerRoutableBoundTest {
 
   /** A name past the bound keeps the longest run of whole characters, whatever stands at the cut. */
   @ParameterizedTest
-  @ValueSource(strings = {"\0", "a", "\u0080", "\u07FF", "\u0800", "\uFFFF", "\uD800\uDC00", "\uDBFF\uDFFF",
-      "\0\u0080", "\u0800\0", "\0\uD83D\uDE00\0a"})
+  @ValueSource(strings = {"\0", "a", "\u0080", "\u07FF", "\u0800", "\uFFFF", "\uD800\uDC00", "\uDBFF\uDFFF", "\0\u0080",
+      "\u0800\0", "\0\uD83D\uDE00\0a"})
   @Verifies("FMT-305")
   void theCutKeepsAsManyWholeCharactersAsFit(final String unit) {
     for (int head = 0; head < 8; head++) {

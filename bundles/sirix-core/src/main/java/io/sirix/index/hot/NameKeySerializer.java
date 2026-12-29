@@ -190,7 +190,9 @@ public final class NameKeySerializer implements HOTKeySerializer<QNm> {
     return prefix;
   }
 
-  /** The bytes of a character by its first one: ASCII, {@link #NUL} and {@link #EMPTY_NAME} are one. */
+  /**
+   * The bytes of a character by its first one: ASCII, {@link #NUL} and {@link #EMPTY_NAME} are one.
+   */
   private static int utf8Width(final int leadingByte) {
     final int leadingOnes = Integer.numberOfLeadingZeros(~(leadingByte << Integer.SIZE - Byte.SIZE));
     return leadingOnes >= 2 && leadingOnes <= 4
