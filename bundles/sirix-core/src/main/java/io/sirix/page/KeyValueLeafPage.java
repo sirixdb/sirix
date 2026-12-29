@@ -3012,10 +3012,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     if (page == null || getSlotNodeKindId(slotNumber) != FUSED_OBJECT_NAMED_STRING_KIND_ID) {
       return false;
     }
-    return isNamedStringValueElsewhere(page, scanRecordBase(page, slotNumber), slotNumber);
-  }
-
-  private boolean isNamedStringValueElsewhere(final MemorySegment page, final long recordBase, final int slotNumber) {
+    final long recordBase = scanRecordBase(page, slotNumber);
     final int fieldOffset =
         page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDSTR_PAYLOAD) & 0xFF;
     final long payloadStart = recordBase + 1 + NodeFieldLayout.OBJECT_NAMED_STRING_FIELD_COUNT + fieldOffset;
@@ -3036,10 +3033,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     if (page == null || getSlotNodeKindId(slotNumber) != FUSED_OBJECT_NAMED_NUMBER_KIND_ID) {
       return false;
     }
-    return isNamedNumberValueElsewhere(page, scanRecordBase(page, slotNumber), slotNumber);
-  }
-
-  private boolean isNamedNumberValueElsewhere(final MemorySegment page, final long recordBase, final int slotNumber) {
+    final long recordBase = scanRecordBase(page, slotNumber);
     final int fieldOffset =
         page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDNUM_PAYLOAD) & 0xFF;
     final long payloadStart = recordBase + 1 + NodeFieldLayout.OBJECT_NAMED_NUMBER_FIELD_COUNT + fieldOffset;
@@ -3063,16 +3057,39 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
   /**
    * The same question for a slot of the slotted page whose chunk is expanded and whose directory
-   * entry the caller has read already: neither the bitmap nor the entry is read again.
+   * entry the caller has read already: neither the bitmap nor the entry is read again. The two
+   * methods above keep their own code, because a shared step makes them dearer for compiled callers.
    *
+   * @param slotNumber the slot
    * @param recordBase absolute offset of the record in the slotted page
    * @param nodeKindId the kind the directory entry names
    */
   public boolean isFusedOverflowDescriptor(final int slotNumber, final long recordBase, final int nodeKindId) {
-    return nodeKindId == FUSED_OBJECT_NAMED_STRING_KIND_ID
-        && isNamedStringValueElsewhere(slottedPage, recordBase, slotNumber)
-        || nodeKindId == FUSED_OBJECT_NAMED_NUMBER_KIND_ID
-            && isNamedNumberValueElsewhere(slottedPage, recordBase, slotNumber);
+    final MemorySegment page = slottedPage;
+    final int fieldCount;
+    final int payloadField;
+    final byte overflow;
+    if (nodeKindId == FUSED_OBJECT_NAMED_STRING_KIND_ID) {
+      fieldCount = NodeFieldLayout.OBJECT_NAMED_STRING_FIELD_COUNT;
+      payloadField = NodeFieldLayout.OBJNAMEDSTR_PAYLOAD;
+      overflow = ObjectNamedStringNode.PAYLOAD_FLAG_OVERFLOW;
+    } else if (nodeKindId == FUSED_OBJECT_NAMED_NUMBER_KIND_ID) {
+      fieldCount = NodeFieldLayout.OBJECT_NAMED_NUMBER_FIELD_COUNT;
+      payloadField = NodeFieldLayout.OBJNAMEDNUM_PAYLOAD;
+      overflow = ObjectNamedNumberNode.PAYLOAD_TYPE_OVERFLOW;
+    } else {
+      return false;
+    }
+    final int fieldOffset = page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + payloadField) & 0xFF;
+    if (page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + fieldCount + fieldOffset) != overflow) {
+      return false;
+    }
+    final long recordKey = (recordPageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slotNumber;
+    if (references.get(recordKey) == null) {
+      throw new IllegalStateException(
+          "Overflow descriptor for record " + recordKey + " has no same-page companion reference");
+    }
+    return true;
   }
 
   private static boolean isFusedObjectNamedStringOverflowDescriptor(final MemorySegment record, final long recordBase,
