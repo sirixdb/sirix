@@ -80,6 +80,42 @@ Bytes the calling thread allocated per operation, smallest of 41 runs after warm
 `RuntimeRequirementsAllocationBudgetTest` holds the repeated check at zero objects. Bytes per commit
 and page reads cannot change: no code on those paths was touched.
 
+## "Here is the new version. What changed?"
+
+What existed on `main` for a caller who holds the complete new document:
+
+| Way | JSON | XML |
+|---|---|---|
+| Java, `sirix-core` | No. `JsonFMSEImport` wrote only to a resource named `shredded` and swallowed errors. | No. `FMSEImport` is built the same way. |
+| Query | Two calls: `jn:import`, then `jn:diff` with revision numbers that have to be asked for | Two calls: `xn:import`, then `xn:diff`, which returns an update script |
+| REST | No route of its own. `PUT` on an existing resource starts a new history, so the old version is gone. The two queries work. | the same |
+| Shell | the two queries | the two queries |
+| MCP server | No tool. `sirix_query` runs the two queries. | no: the server is for JSON |
+
+For JSON the smallest addition is one static method, `JsonNewVersion.store(session, document)`
+([JAPI-118](../spec/JAPI-java-api.md#japi-118--a-new-version-in-one-call)). It is `jn:import` followed by
+`BasicJsonDiff`; the function and the method share the import.
+
+`jn:import` matched old and new nodes by similarity only. A changed price could come back as "removed"
+and "added", and its history ended there. Fields have names, so they are now matched by name first
+([JAPI-308](../spec/JAPI-java-api.md#japi-308--a-new-version-keeps-the-identity-of-its-fields)). This is a
+commit of its own and can be reverted alone.
+
+Bytes the calling thread allocated for the comparison, the edits and the commit, smallest of 6 to 30
+runs. An object of objects with three fields each, two fields changed in every tenth:
+
+| Fields | `main` | here |
+|---|---|---|
+| 3 | 472,384 | 472,528 |
+| 300 | 4,802,504 | 4,798,936 |
+| 3,000 | 46,015,344 | 46,028,592 |
+
+No read, no ordinary commit and no query other than `jn:import` runs this code.
+
+**XML is described, not built.** `XmlNewVersion.store(session, document)` would be the same composition
+around `FMSE`. What is missing is the answer: `sirix-core` has no difference format for XML, and the
+update script is made in `sirix-query`. See the decisions.
+
 ## Decisions for the maintainer
 
 Each row names what was done and the price of the alternative.
@@ -91,3 +127,8 @@ Each row names what was done and the price of the alternative.
 | Logging backend in the libraries | `sirix-core` still brings Logback and one `logback.xml`. A program with its own `logback.xml` still sees Logback's report about two files. | Bring `slf4j-api` only. A program then chooses its backend and has no conflict; without one, SLF4J prints one notice and errors of the engine are lost. Every packaged server and shell needs its own backend. |
 | The `sun.misc.Unsafe` warning | It stays. It comes from `zero-allocation-hashing`, which computes the page checksums. | Another XXH3 library or an own one. The warning goes, and so does the risk that a later JDK removes the methods. The checksum is on the path of every page read and write, so the change needs a measurement on a quiet machine. |
 | Signing | A local publication is unsigned, except in the release rehearsal, which asks for signatures. | Sign always. Nobody without a key can try `main` in another project. |
+| Which node is a changed field? | A field of a kept object keeps its node if name and JSON type stay. | Similarity only, as on `main`. Shorter code, but the answer to "what changed" is a deletion and an insertion, and the history of the field ends. |
+| Elements of an array | Matched by similarity; an element that changed by half or more becomes a new node. | A key named by the caller, such as `id`. Orders in a list would keep their history whatever changes. It needs an option on the resource or the call, and rules for missing and repeated keys. |
+| A stable method for a new version | `JsonNewVersion.store` is listed as stable. | List it as expert until 1.1. The name could still change, and nobody could rely on it in 1.0. |
+| The difference of XML in Java | Not built. | (a) Move the update script to `sirix-core`: quick, but the caller gets a program, not data. (b) A format like the one of JSON, with paths for attributes and mixed text: useful to every client, and a new contract to specify and keep. Recommended: (b), after 1.0. |
+| A REST route for a new version | Not built. | `PUT` with a parameter that keeps the history. One request for clients of any language; it needs its own rules for conditional writes. |
