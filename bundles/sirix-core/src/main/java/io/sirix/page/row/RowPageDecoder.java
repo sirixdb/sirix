@@ -3,7 +3,9 @@
  */
 package io.sirix.page.row;
 
-import io.sirix.page.pax.HeapBits;
+import org.jspecify.annotations.Nullable;
+
+import java.lang.foreign.MemorySegment;
 
 import static io.sirix.page.row.RowRecordKinds.CONTAINER;
 import static io.sirix.page.row.RowRecordKinds.REMOVED;
@@ -26,6 +28,9 @@ public final class RowPageDecoder {
   final RowPageDirectory directory = new RowPageDirectory();
   final RowRecords records = new RowRecords();
   private int nextListed;
+  /** The body, made again only for another array. */
+  private MemorySegment source = MemorySegment.NULL;
+  private byte @Nullable [] arrayOfSource;
 
   private RowPageDecoder() {}
 
@@ -48,6 +53,10 @@ public final class RowPageDecoder {
     directory.open(body, length, pageKey, table);
     records.firstKey = directory.firstKey;
     records.textArray = body;
+    if (arrayOfSource != body) {
+      arrayOfSource = body;
+      source = MemorySegment.ofArray(body);
+    }
     nextListed = 0;
     for (int row = 0; row < directory.rows; row++) {
       decodeRow(row);
@@ -135,9 +144,9 @@ public final class RowPageDecoder {
     directory.findText(place, rank);
     records.textAt[record] = directory.textAt;
     records.textLength[record] = directory.textLength;
-    if (valueClass == ValueClass.NUMBER_BYTES && (directory.textLength == 0
-        || !RowRecords.isTagOfBytes((int) HeapBits.decodeAt(directory.body, (long) directory.textAt << 3, Byte.SIZE)))) {
-      throw directory.damage("the bytes of a number do not start with a tag that has bytes");
+    if (valueClass == ValueClass.NUMBER_BYTES
+        && !RowRecords.isNumberOfBytes(source, directory.textAt, directory.textLength)) {
+      throw directory.damage(RowRecords.NOT_ONE_NUMBER);
     }
   }
 

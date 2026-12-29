@@ -2275,7 +2275,7 @@ nothing about it.
 | 6 | text `YYYY-MM-DD hh:mm:ss` | the same |
 | 7 | text `YYYY-MM-DDThh:mm:ssZ` | the same |
 | 8 | integer: number tag 3 | the number |
-| 9 | any other number | as a text: the tag and the bytes behind it, tags 1, 4 and 5 |
+| 9 | any other number | as a text: the tag and the bytes behind it (FMT-219), tags 1, 4 and 5 |
 | 10 | overflow text | nothing: the value is in the overflow page of the record |
 | 11 | number tag 0 | the eight stored bytes as an integer |
 | 12 | text `YYYY-MM-DDThh:mm:ss.fffZ` | two fields: days since 0000-03-01 times 2^27, plus the millisecond of the day |
@@ -2518,7 +2518,7 @@ Count the pages read for the tables of many revisions that are asked for in turn
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [RowPageDirectory.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageDirectory.java); [RowPageDecoder.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageDecoder.java); [ShapeReader.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/ShapeReader.java) **Planned:** RowPageCheck.java.
-- **Verified by:** [ShapeTablePageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeTablePageConformanceTest.java) **Planned:** RowPageDamageConformanceTest.java.
+- **Verified by:** [RowPageDamageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageDamageConformanceTest.java); [ShapeTablePageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeTablePageConformanceTest.java); [RowPageReaderConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageReaderConformanceTest.java); [NumberOfBytesTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/NumberOfBytesTest.java)
 - **Evidence class:** code+test
 - **Gap/note:** The page checksum (FMT-202, FMT-249) finds accidental damage first. These rules hold when it is off or matches. They cannot tell a changed letter of a text from the right one; the checksum can.
 
@@ -2546,7 +2546,8 @@ page when one does not hold:
 
 *When a value is read.* A reader MUST check at the latest then that a code is within its dictionary,
 that a text lies within *own texts* and does not end before it starts, that a target is a node key,
-and that a number is one that its class has (FMT-263).
+that a number is one that its class has (FMT-263), and that the bytes of class 9 are one number of FMT-219 from
+the first to the last.
 
 *Whole check.* A tool that checks pages MUST decode every record, encode them again and compare the two
 images. A page that passes is the one the writer gives for its records and has one form (FMT-404). A
@@ -2571,7 +2572,7 @@ exception, no access outside the image and no allocation beyond that of the unda
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [FormatReservations.java](../bundles/sirix-core/src/main/java/io/sirix/page/FormatReservations.java)
-- **Verified by:** [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`rowFormReservationsArePinned`; [FormatReservationsTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/FormatReservationsTest.java) **Planned:** RowPageDamageConformanceTest.java.
+- **Verified by:** [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`rowFormReservationsArePinned`; [RowPageDamageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageDamageConformanceTest.java); [FormatReservationsTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/FormatReservationsTest.java)
 - **Evidence class:** code+test
 - **Gap/note:** The class of the values and their purpose are fixed here; what they mean in detail is not.
 
@@ -2657,7 +2658,7 @@ shapes byte for byte with those of a build in which the feature cannot be reache
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [RowPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPage.java); [RowPageOpener.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageOpener.java); [RowRecord.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowRecord.java); [RowLeaf.java](../bundles/sirix-core/src/main/java/io/sirix/page/RowLeaf.java); [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java); [AbstractNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeReadOnlyTrx.java)
-- **Verified by:** [RowPageReaderConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageReaderConformanceTest.java); [RowPageReaderPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageReaderPropertyTest.java); [RowLeafConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowLeafConformanceTest.java); [RowFragmentMergePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowFragmentMergePropertyTest.java); [RowCursorConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/RowCursorConformanceTest.java); [RowReadAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowReadAllocationBudgetTest.java); [RowPageColumnsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/RowPageColumnsConformanceTest.java); [RowPageQueryConformanceTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/RowPageQueryConformanceTest.java); [RowReadWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/RowReadWorkBudgetTest.java)
+- **Verified by:** [RowPageReaderConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageReaderConformanceTest.java); [RowPageReaderPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageReaderPropertyTest.java); [RowLeafConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowLeafConformanceTest.java); [RowFragmentMergePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowFragmentMergePropertyTest.java); [RowCursorConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/RowCursorConformanceTest.java); [RowReadAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowReadAllocationBudgetTest.java); [RowPageColumnsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/RowPageColumnsConformanceTest.java); [RowPageQueryConformanceTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/RowPageQueryConformanceTest.java); [RowReadWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/RowReadWorkBudgetTest.java); [RowPageMemoryConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageMemoryConformanceTest.java); [ScratchBytesTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ScratchBytesTest.java)
 - **Evidence class:** code+test
 - **Gap/note:** The reader exists, the writer does not: a store gets row pages through a switch of the tests only. The scans of the query module read a row page through its slotted form (rule 11) until they can read rows. The place where every other reader of loaded pages stands is listed in [ROW_FORM_BUILD.md](../docs/ROW_FORM_BUILD.md).
 
@@ -2735,7 +2736,7 @@ every accessor with the view of the slotted form, for pages written by hand and 
 through a cursor over a store. Rule 2: a page with a slot in each state. Rule 3: the memory
 of a page before and after opening and closing, tables of two pages that differ only in the records of a shape, and each damaged
 page of FMT-268. Rule 4: a page with the number behind the last one. Rule 5: moves to every slot in random
-order, with 1, 5, 6, 96, 97 and 1,024 rows. Rule 6: arbitrary chains of 1 to 8 fragments of both forms against a model that
+order, with 1, 5, 6, 64, 65 and 1,024 rows. Rule 6: arbitrary chains of 1 to 8 fragments of both forms against a model that
 applies them slot by slot, under all four versioning types. Rule 10: change one record and compare
 all others with their images. Rule 11: compare every public method of a page that reads slots with the page in the slotted
 form, and require that a store with row pages gives the answers of the same store without. Rule 12: a reader of

@@ -198,8 +198,8 @@ final class RowPageDamageConformanceTest {
       gaps         | 0100020000>0200020000,00084000>0100000c00 | it lists a gap that is none
       gaps         | 0100020000>0200020000,00084000>0100010400 | it lists a gap that is none
       divisor      | 010000000004>ffffffffff07 | a number is larger than a number can be
-      float        | 2801>2802                 | the bytes of a number do not start with a tag that has bytes
-      float        | 2801>0001                 | the bytes of a number do not start with a tag that has bytes
+      float        | 2801>2802                 | the bytes of a number are not one number
+      float        | 2801>0001                 | the bytes of a number are not one number
       """)
   void openingAPageFindsWhatNoReaderMayFollow(final String page, final String changes, final String reason) {
     final List<RowRecordFixture> records = records(page);

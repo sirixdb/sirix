@@ -20,7 +20,6 @@ import io.sirix.page.row.RowRecord;
 import io.sirix.page.row.RowRecordFixture;
 import io.sirix.page.row.ShapeAppender;
 import io.sirix.page.row.ShapeTable;
-import io.sirix.page.row.ValueClass;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
@@ -86,7 +85,7 @@ final class RowReadAllocationBudgetTest {
       }
       default -> {
         sum += rows.copyText(record.valueReference(), text) + record.nameKey() + record.pathNodeKey();
-        if (record.valueClass() == ValueClass.TEXT && rows.isText(record.valueReference(), text)) {
+        if (rows.isText(record.valueReference(), text)) {
           sum++;
         }
       }

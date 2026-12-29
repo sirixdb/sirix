@@ -177,6 +177,23 @@ Absolute numbers per operation, after the first use of a thread. The test holds 
 A resource session takes 24 bytes more, once when it is opened. The first shape that a process adds to a
 table takes room for 512 records, 18 kB, and the table doubles from there.
 
+### Memory of an open page
+
+`RowPageMemoryConformanceTest` holds each number and that all of it comes back when the page is closed.
+
+| Part | Bytes |
+|---|---:|
+| each body, as it is stored | its length, rounded up to 64 |
+| blocks | 1,024 with at most 64 rows, else 2,048 |
+| lanes of each body | 128 |
+| each shape that the page uses, and one more | 16 |
+| each value of these shapes | 16 |
+| each row in a block in which more than five start, and one more for the block | 8 |
+
+A body is read to a place with room for half as much again and 1,152 bytes. If the table does not fit in there, the page
+moves to a larger place. A page of 1,024 records without a common shape is an example; the writer declines such a page.
+The bodies of a merged page have at most 32 MB together. If there are more, the page is made in the slotted form.
+
 ## Differences from the prototype
 
 - **Links and counts that lead further than 64 node keys are listed on the page and are not part of the
@@ -256,7 +273,7 @@ bytes but not in content.
 
 ### Where the lean page lookup meets this
 
-The branch `claude/lean-page-lookup-cursors-4qmunu` (JAPI-114, read at `1b088b90`, not merged) replaces the page
+The branch `claude/lean-page-lookup-cursors-4qmunu` (its document is `docs/CURSOR_PAGE_LOOKUP.md`; read at `1b088b90`, not merged) replaces the page
 lookup of a cursor. Both fit together. These places will conflict, all in the cursor and the reader:
 
 - **`AbstractNodeReadOnlyTrx.bindRecord`** takes the place of `moveToSingleton`, `moveToSingletonFromPage` and

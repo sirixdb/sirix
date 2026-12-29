@@ -9,6 +9,7 @@ import io.sirix.page.interfaces.KeyValuePage;
 import io.sirix.page.row.RowPage;
 import io.sirix.page.row.RowPageDecoder;
 import io.sirix.page.row.RowPageOpener;
+import io.sirix.page.row.ScratchBytes;
 import io.sirix.page.row.ShapeTable;
 import io.sirix.settings.Constants;
 import io.sirix.settings.VersioningType;
@@ -178,7 +179,7 @@ final class RowLeaf {
     final List<RowPage> pages = new ArrayList<>(fragments.size());
     final long[] live = new long[fragments.size() * WORDS];
     final long[] taken = new long[WORDS];
-    final long[] says = new long[WORDS];
+    final long[] says = new long[WORDS]; // by any fragment so far, the one at hand included
     final boolean fits = bodyBytes(fragments) <= RowPageOpener.MAX_MERGED_BYTES;
     KeyValueLeafPage rest = null;
     try {
@@ -191,7 +192,6 @@ final class RowLeaf {
         final RowPage rows = fits
             ? fragment.rows()
             : null; // and the slots that the page then makes of its rows are copied
-        Arrays.fill(says, 0);
         if (rows != null) {
           rows.addCoveredTo(says);
           for (int word = 0; word < WORDS; word++) {
@@ -277,9 +277,7 @@ final class RowLeaf {
     private final int[] kindOf = new int[PageLayout.SLOT_COUNT];
 
     private int reserve(final int slot, final int bytes, final int kind) {
-      if (heapEnd + bytes > heap.length) {
-        heap = Arrays.copyOf(heap, Math.max(heapEnd + bytes, 2 * heap.length));
-      }
+      heap = ScratchBytes.withRoom(heap, heapEnd + bytes);
       final int at = heapEnd;
       placeOf[slot] = at;
       lengthOf[slot] = bytes;
@@ -291,9 +289,7 @@ final class RowLeaf {
     private void addRows(final RowPage rows) {
       for (int fragment = 0; fragment < rows.fragments(); fragment++) {
         final int bytes = rows.bodyBytes(fragment);
-        if (body.length < bytes + Long.BYTES) {
-          body = new byte[Math.max(bytes + Long.BYTES, 2 * body.length)];
-        }
+        body = ScratchBytes.withRoom(body, bytes + Long.BYTES);
         rows.copyBody(fragment, body);
         final RowPageDecoder decoder = RowPageDecoder.current();
         decoder.decode(body, bytes, rows.pageKey(), rows.shapes());
@@ -302,9 +298,7 @@ final class RowLeaf {
           if (rows.fragmentOf(slot) != fragment) {
             continue;
           }
-          if (record.length < decoder.maxBytes(i)) {
-            record = new byte[2 * decoder.maxBytes(i)];
-          }
+          record = ScratchBytes.withRoom(record, decoder.maxBytes(i));
           final int length = decoder.writeRecord(i, record);
           final int at = reserve(slot, length, decoder.directoryKind(i)); // may replace the heap
           System.arraycopy(record, 0, heap, at, length);
@@ -315,13 +309,16 @@ final class RowLeaf {
     private void addSlots(final KeyValueLeafPage page) {
       final MemorySegment slots = page.getSlottedPage();
       final OverflowSlotSidecar sidecar = page.overflowSlotSidecar();
-      for (int slot = 0; slot < PageLayout.SLOT_COUNT; slot++) {
-        if (PageLayout.isSlotPopulated(slots, slot)) {
-          final int length = PageLayout.getDirDataLength(slots, slot);
-          add(slots, PageLayout.heapAbsoluteOffset(PageLayout.getDirHeapOffset(slots, slot)), length, slot,
-              PageLayout.getDirNodeKindId(slots, slot));
-        } else if (sidecar != null && sidecar.has(slot)) {
-          add(sidecar.segment(slot), sidecar.offset(slot), sidecar.imageLength(slot), slot, sidecar.kind(slot));
+      for (final int slot : page.populatedSlots()) {
+        add(slots, PageLayout.heapAbsoluteOffset(PageLayout.getDirHeapOffset(slots, slot)),
+            PageLayout.getDirDataLength(slots, slot), slot, PageLayout.getDirNodeKindId(slots, slot));
+      }
+      if (sidecar != null) {
+        for (int word = 0; word < WORDS; word++) {
+          for (long there = sidecar.bitmapWord(word); there != 0; there &= there - 1) {
+            final int slot = (word << 6) + Long.numberOfTrailingZeros(there);
+            add(sidecar.segment(slot), sidecar.offset(slot), sidecar.imageLength(slot), slot, sidecar.kind(slot));
+          }
         }
       }
     }

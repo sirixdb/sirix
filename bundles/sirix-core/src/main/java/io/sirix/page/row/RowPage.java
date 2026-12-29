@@ -41,9 +41,8 @@ public final class RowPage {
   static final int RUN_FIRST_SHIFT = 50;
   static final int TEN_BITS = 0x3FF;
 
-  // A block: where rows start, where its runs are if they are not here, the run in front, five runs.
+  // A block: where rows start, which is its first long, where its runs are if they are not here, the run in front, five runs.
   static final int BLOCK_BYTES = 64;
-  static final int BLOCK_STARTS = 0;
   static final int BLOCK_ELSEWHERE = 8;
   static final int BLOCK_RUNS = 16;
   static final int RUNS_IN_BLOCK = 5;
@@ -236,7 +235,7 @@ public final class RowPage {
   long run(final int slot) {
     final long block = blocksAt + (long) (slot >>> blockShift) * BLOCK_BYTES;
     // Bits behind the slot are shifted out. A shift takes its count modulo 64, and so does a block.
-    final int upToSlot = Long.bitCount(word(block + BLOCK_STARTS) << ~slotInBlock(slot));
+    final int upToSlot = Long.bitCount(word(block) << ~slotInBlock(slot));
     final long elsewhere = word(block + BLOCK_ELSEWHERE);
     final long run = word((elsewhere == 0
         ? block + BLOCK_RUNS
@@ -576,8 +575,8 @@ public final class RowPage {
   private Number bytesNumber(final long reference) {
     final long found = findText(reference);
     final int length = (int) (found >>> 32);
-    if (length == 0 || !RowRecords.isTagOfBytes(frame.get(ValueLayout.JAVA_BYTE, (int) found))) {
-      throw damage("the bytes of a number do not start with a tag that has bytes");
+    if (!RowRecords.isNumberOfBytes(frame, (int) found, length)) {
+      throw damage(RowRecords.NOT_ONE_NUMBER);
     }
     return NodeKind.deserializeNumber(new MemorySegmentBytesIn(frame.asSlice((int) found, length)));
   }

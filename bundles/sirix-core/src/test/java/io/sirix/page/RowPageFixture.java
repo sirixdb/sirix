@@ -5,10 +5,15 @@ package io.sirix.page;
 
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.index.IndexType;
+import io.sirix.node.Bytes;
+import io.sirix.node.BytesOut;
+import io.sirix.node.NodeKind;
 import io.sirix.page.row.RowRecordFixture;
 
 import java.io.ByteArrayOutputStream;
 import java.lang.foreign.MemorySegment;
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -282,10 +287,16 @@ final class RowPageFixture {
       return raw;
     }
     if (choice == 2) {
-      final byte[] raw = new byte[2 + random.nextInt(12)];
-      random.nextBytes(raw);
-      raw[0] = new byte[] {1, 4, 5}[random.nextInt(3)];
-      return raw;
+      final BytesOut<?> out = Bytes.elasticOffHeapByteBuffer();
+      final BigInteger digits = new BigInteger(random.nextInt(12) == 0
+          ? 1_200
+          : 1 + random.nextInt(90), random).subtract(BigInteger.valueOf(random.nextInt(9)));
+      NodeKind.serializeNumber(switch (random.nextInt(3)) {
+        case 0 -> random.nextFloat();
+        case 1 -> digits;
+        default -> new BigDecimal(digits, random.nextInt(3) * 70 - 20);
+      }, out);
+      return out.toByteArray();
     }
     if (choice < 6) {
       return RowRecordFixture.number(3, switch (random.nextInt(4)) {

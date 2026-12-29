@@ -138,11 +138,6 @@ public final class RowRecord {
     return ShapeEntry.kind(head);
   }
 
-  /** The class of the value, {@link ValueClass#NONE} for a kind without one. */
-  public int valueClass() {
-    return ShapeEntry.valueClass(head);
-  }
-
   /** The path node key of a kind that has one. */
   public int pathNodeKey() {
     return ShapeEntry.pathNodeKey(head);

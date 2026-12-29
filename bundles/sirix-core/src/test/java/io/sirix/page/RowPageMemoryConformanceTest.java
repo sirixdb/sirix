@@ -1,0 +1,433 @@
+/*
+ * Copyright (c) 2026, SirixDB. All rights reserved.
+ */
+package io.sirix.page;
+
+import io.sirix.cache.Allocators;
+import io.sirix.cache.FrameSlotAllocator;
+import io.sirix.page.row.RowPage;
+import io.sirix.page.row.RowPageOpener;
+import io.sirix.page.row.RowRecord;
+import io.sirix.page.row.RowRecordFixture;
+import io.sirix.page.row.ShapeAppender;
+import io.sirix.page.row.ShapeTable;
+import io.sirix.spec.Verifies;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import java.lang.foreign.Arena;
+import java.lang.foreign.MemorySegment;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.Random;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * FMT-272, rules 3, 5 and 6: the memory of an opened page and of a merged one, byte for byte as
+ * docs/ROW_FORM_BUILD.md gives it, that all of it comes back, and the limits of a merge.
+ */
+@Isolated
+@Verifies("FMT-272")
+final class RowPageMemoryConformanceTest {
+
+  private static final int CLASSES = FrameSlotAllocator.SIZE_CLASSES.length;
+
+  private static int[] liveFrames() {
+    final FrameSlotAllocator allocator = assertInstanceOf(FrameSlotAllocator.class, Allocators.getInstance());
+    final int[] live = new int[CLASSES];
+    for (int i = 0; i < CLASSES; i++) {
+      live[i] = allocator.liveSlotCount(i);
+    }
+    return live;
+  }
+
+  private static int aligned(final int bytes) {
+    return (bytes + 63) / 64 * 64;
+  }
+
+  /** The bytes of the table for rows of {@code width} slots, one behind the other from slot 0 on. */
+  private static int tableBytes(final int rows, final int width, final int bodies, final int shapes,
+      final int values) {
+    final int slotsOfBlock = rows > 64
+        ? 32
+        : 64;
+    final int[] starts = new int[1_024 / slotsOfBlock];
+    for (int row = 0; row < rows; row++) {
+      starts[row * width / slotsOfBlock]++;
+    }
+    final int crowded = Arrays.stream(starts).filter(count -> count > 5).map(count -> count + 1).sum();
+    return 64 * starts.length + 128 * bodies + 16 * (shapes + 1) + 16 * values + 8 * crowded;
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {1, 5, 6, 64, 65, 128, 170, 1_024})
+  void theTableHasTheDocumentedSize(final int rows) {
+    final int fields = Math.min(20, 1_024 / rows - 1);
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] image = RowPageReaderConformanceTest.image(0, RowPageReaderConformanceTest.objects(rows, fields), shapes);
+    final KeyValueLeafPage page = RowPageReaderPropertyTest.open(image, shapes.table());
+    final RowPage opened = page.rows();
+    final int kinds = shapes.table().size();
+    assertEquals(tableBytes(rows, fields + 1, 1, kinds, kinds * fields), opened.tableBytes());
+    assertEquals(aligned(opened.bodyBytes(0)) + opened.tableBytes(), opened.usedBytes());
+    page.close();
+  }
+
+  /** The place where the body is read to has room for half the body, the lanes and a byte for each slot. */
+  @Test
+  void aStoredBodyIsReadToAPlaceWithRoomForItsTable() {
+    assertEquals(10_000 + 5_000 + 128 + 1_024, RowPageOpener.frameBytes(10_000));
+  }
+
+  /** A body with exactly the room for its table keeps its place, and its last bytes stay inside. */
+  @ParameterizedTest
+  @ValueSource(ints = {1, 40, 1_024})
+  void aPlaceWithoutAByteToSpareIsEnough(final int rows) {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final List<RowRecordFixture> records = RowPageReaderConformanceTest.objects(rows, Math.min(9, 1_024 / rows - 1));
+    final byte[] image = RowPageReaderConformanceTest.image(0, records, shapes);
+    final KeyValueLeafPage page = RowPageReaderPropertyTest.open(image, shapes.table());
+    final int used = page.rows().usedBytes();
+    final int bodyBytes = page.rows().bodyBytes(0);
+    final byte[] body = new byte[bodyBytes];
+    page.rows().copyBody(0, body);
+    page.close();
+    try (final Arena arena = Arena.ofConfined()) {
+      final MemorySegment place = arena.allocate(used, 64);
+      MemorySegment.copy(MemorySegment.ofArray(body), 0, place, 0, bodyBytes);
+      final RowPage opened = RowPageOpener.current().open(place, bodyBytes, 0, shapes.table());
+      assertEquals(used, opened.frameBytes(), "it took another place");
+      final RowRecord reader = new RowRecord();
+      for (final RowRecordFixture record : records) {
+        RowPageReaderPropertyTest.requireRecord(opened, reader, record, 0);
+      }
+    }
+  }
+
+  /** 1,024 records that have nothing in common: each has a shape, and the table is larger than the body. */
+  private static List<RowRecordFixture> strangers() {
+    final List<RowRecordFixture> records = new ArrayList<>();
+    for (int slot = 0; slot < 1_024; slot++) {
+      records.add(new RowRecordFixture(slot, 51, new long[] {900_000 + slot, -1, -1, -1, -1}, 0, 0, slot, slot, -1, 1, null));
+    }
+    return records;
+  }
+
+  @Test
+  void aPageWithAShapeForEachRecordIsRead() {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] image = RowPageReaderConformanceTest.image(0, strangers(), shapes);
+    assertEquals(1_024, shapes.table().size());
+    final KeyValueLeafPage page = RowPageReaderPropertyTest.read(image);
+    final long before = page.getActualMemorySize();
+    page.openRows(shapes.table());
+    assertTrue(page.rows().usedBytes() > before, "the table was meant not to fit");
+    final RowRecord reader = new RowRecord();
+    for (final RowRecordFixture record : strangers()) {
+      RowPageReaderPropertyTest.requireRecord(page.rows(), reader, record, 0);
+    }
+    page.close();
+  }
+
+  private static KeyValueLeafPage merged(final ShapeAppender shapes) {
+    final KeyValueLeafPage slots = RowPageFixture.page(0, 3, List.of(RowRecordFixture.removed(1_000)));
+    final KeyValueLeafPage rows = RowPageReaderPropertyTest.open(
+        RowPageReaderConformanceTest.image(0, RowPageReaderConformanceTest.objects(40, 9), shapes), shapes.table());
+    final KeyValueLeafPage page = RowLeaf.merge(List.of(slots, rows), 3);
+    slots.close();
+    rows.close();
+    assertNotNull(page.rows());
+    assertNotNull(page.slottedRest());
+    return page;
+  }
+
+  /** Closing a page gives back every frame, and before that the page says of which classes they are. */
+  @Test
+  void aClosedPageGivesBackTheFramesThatItNamed() {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] small = RowPageReaderConformanceTest.image(0, RowPageReaderConformanceTest.objects(40, 9), shapes);
+    final byte[] large = RowPageReaderConformanceTest.image(0, strangers(), shapes);
+    final ShapeTable table = shapes.table();
+    final List<Supplier<KeyValueLeafPage>> pages = List.of(() -> RowPageReaderPropertyTest.read(small),
+        () -> RowPageReaderPropertyTest.read(large), () -> RowPageReaderPropertyTest.open(small, table),
+        () -> RowPageReaderPropertyTest.open(large, table), () -> merged(new ShapeAppender(ShapeTable.EMPTY)), () -> {
+          final KeyValueLeafPage expanded = RowPageReaderPropertyTest.open(large, table);
+          expanded.getSlottedPage();
+          return expanded;
+        });
+    for (int i = 0; i < pages.size(); i++) {
+      final int[] before = liveFrames();
+      final KeyValueLeafPage page = pages.get(i).get();
+      final int[] open = liveFrames();
+      assertFalse(Arrays.equals(before, open), "page " + i + " has no frame");
+      for (int size = 0; size < CLASSES; size++) {
+        assertEquals(open[size] > before[size], page.holdsFrameOfClass(size), "page " + i + ", class " + size);
+      }
+      page.close();
+      assertArrayEquals(before, liveFrames(), "page " + i);
+    }
+  }
+
+  @Test
+  void aMergeThatIsRefusedGivesItsFramesBack() {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final KeyValueLeafPage slots = RowPageFixture.page(0, 3, List.of(RowRecordFixture.removed(1_000)));
+    final KeyValueLeafPage foreign = RowPageReaderPropertyTest.open(
+        RowPageReaderConformanceTest.image(4, RowPageReaderConformanceTest.objects(1, 2), shapes), shapes.table());
+    final int[] before = liveFrames();
+    final String message = String.valueOf(assertThrows(IllegalArgumentException.class,
+        () -> RowLeaf.merge(List.of(slots, foreign), 3)).getMessage());
+    assertEquals("Fragment 1 of page 0 is one of page 4", message);
+    assertArrayEquals(before, liveFrames());
+    slots.close();
+    foreign.close();
+  }
+
+  /** The older fragment keeps 39 rows, each in one piece: more pieces would need a larger table. */
+  @Test
+  void aMergedPageHasTheDocumentedSize() {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final List<RowRecordFixture> records = RowPageReaderConformanceTest.objects(40, 9);
+    final KeyValueLeafPage old = RowPageReaderPropertyTest.open(
+        RowPageReaderConformanceTest.image(0, records, shapes), shapes.table());
+    final KeyValueLeafPage newer = RowPageReaderPropertyTest.open(
+        RowPageReaderConformanceTest.image(0, records.subList(0, 10), shapes), shapes.table());
+    final KeyValueLeafPage page = RowLeaf.merge(List.of(newer, old), 2);
+    final RowPage opened = page.rows();
+    // One shape, but each of the two bodies has its own values for it.
+    assertEquals(1, shapes.table().size());
+    assertEquals(tableBytes(40, 10, 2, 2, 18), opened.tableBytes());
+    assertEquals(aligned(opened.bodyBytes(0)) + aligned(opened.bodyBytes(1)) + opened.tableBytes(), opened.usedBytes());
+    assertEquals(400, opened.coveredSlots());
+    page.close();
+    old.close();
+    newer.close();
+  }
+
+  /** Each fragment comes with the table of its revision; the merged page needs that of the newest. */
+  @Test
+  void aMergedPageKnowsTheShapesOfEveryFragment() {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final List<RowRecordFixture> first = RowPageReaderConformanceTest.objects(1, 3);
+    final byte[] early = RowPageReaderConformanceTest.image(0, first, shapes);
+    final ShapeTable shorter = shapes.table();
+    final RowRecordFixture later = new RowRecordFixture(900, 51, new long[] {9_000, -1, -1, -1, -1}, 0, 0, 7, 7, -1, 1,
+        null);
+    final byte[] late = RowPageReaderConformanceTest.image(0, List.of(later), shapes);
+    final KeyValueLeafPage one = RowPageReaderPropertyTest.open(early, shorter);
+    final ShapeTable longer = shapes.table();
+    final KeyValueLeafPage two = RowPageReaderPropertyTest.open(late, longer);
+    assertTrue(shorter.size() < longer.size());
+    for (final List<KeyValueLeafPage> order : List.of(List.of(one, two), List.of(two, one))) {
+      final KeyValueLeafPage page = RowLeaf.merge(order, 2);
+      assertSame(longer, page.rows().shapes());
+      final RowRecord reader = new RowRecord();
+      RowPageReaderPropertyTest.requireRecord(page.rows(), reader, first.get(2), 0);
+      RowPageReaderPropertyTest.requireRecord(page.rows(), reader, later, 0);
+      page.close();
+    }
+    one.close();
+    two.close();
+  }
+
+  /** The caller may name slots as live that no row covers. */
+  @Test
+  void aLiveSlotWithoutARowIsIgnored() {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final List<RowRecordFixture> records = List.of(RowRecordFixture.removed(1), RowRecordFixture.removed(70),
+        RowRecordFixture.removed(1_022));
+    final KeyValueLeafPage page = RowPageReaderPropertyTest.open(
+        RowPageReaderConformanceTest.image(0, records, shapes), shapes.table());
+    final long[] live = new long[16];
+    Arrays.fill(live, -1);
+    final RowPage merged = RowPageOpener.current().merge(List.of(page.rows()), live);
+    assertNotNull(merged);
+    assertEquals(3, merged.coveredSlots());
+    for (int slot = 0; slot < 1_024; slot++) {
+      assertEquals(slot == 1 || slot == 70 || slot == 1_022, merged.covers(slot));
+    }
+    merged.close();
+    assertNull(RowPageOpener.current().merge(List.of(page.rows()), new long[16]));
+    page.close();
+  }
+
+  /** A page with texts from slot 5 on, whose body has more than {@code bytes - 64} and at most {@code bytes}. */
+  private static KeyValueLeafPage pageOf(final int bytes, final ShapeAppender shapes) {
+    final Random random = new Random(bytes);
+    int left = bytes - bytes / 100 - 200;
+    while (true) {
+      final List<RowRecordFixture> records = new ArrayList<>();
+      for (int rest = left, slot = 5; rest > 0; rest -= 900, slot++) {
+        final byte[] text = new byte[Math.min(rest, 900)];
+        random.nextBytes(text);
+        records.add(text(slot, text));
+      }
+      final KeyValueLeafPage page = RowPageReaderPropertyTest.open(
+          RowPageReaderConformanceTest.image(0, records, shapes), shapes.table());
+      final int found = page.rows().bodyBytes(0);
+      if (found > bytes - 64 && found <= bytes) {
+        return page;
+      }
+      page.close();
+      left += bytes - 20 - found;
+    }
+  }
+
+  private static RowRecordFixture text(final int slot, final byte[] text) {
+    return new RowRecordFixture(slot, 30, new long[] {9_000, -1, -1, -1, -1}, 0, 0, 0, 0, -1, 1,
+        RowRecordFixture.text(text));
+  }
+
+  /** The bodies of a merged page have at most 32 MB. */
+  @Test
+  void theLargestMergeIsMadeAndTheNextOneRefused() {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final int bodyBytes = 1 << 16;
+    final int pages = RowPageOpener.MAX_MERGED_BYTES / bodyBytes;
+    final KeyValueLeafPage page = pageOf(bodyBytes, shapes);
+    final List<RowPage> fragments = new ArrayList<>(Collections.nCopies(pages, page.rows()));
+    // One slot may be live in one fragment only, but the size does not depend on that.
+    final long[] live = new long[(pages + 1) * 16];
+    for (int i = 0; i < pages; i++) {
+      live[i * 16] = 1L << 5;
+    }
+    final RowPage largest = RowPageOpener.current().merge(fragments, live);
+    assertNotNull(largest);
+    assertEquals(pages, largest.fragments());
+    largest.close();
+    final KeyValueLeafPage more = pageOf(400, shapes);
+    fragments.add(more.rows());
+    live[pages * 16] = 1L << 5;
+    final int[] before = liveFrames();
+    assertThrows(IllegalArgumentException.class, () -> RowPageOpener.current().merge(fragments, live));
+    assertArrayEquals(before, liveFrames());
+    more.close();
+    page.close();
+  }
+
+  /** Fragments that are larger than one row page may be: the page has every record, in the slotted form. */
+  @Test
+  void aMergeOfMoreThanARowPageCanHaveKeepsEveryRecord() {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final List<KeyValueLeafPage> fragments = new ArrayList<>();
+    // Every text is small, but each of the 400 fragments has 95 kB of them for the same 100 slots.
+    final byte[] text = new byte[950];
+    new Random(1).nextBytes(text);
+    final List<RowRecordFixture> records = new ArrayList<>();
+    for (int i = 0; i < 100; i++) {
+      final byte[] own = text.clone();
+      own[0] = (byte) i;
+      records.add(text(100 + i, own));
+    }
+    final KeyValueLeafPage many = RowPageReaderPropertyTest.open(
+        RowPageReaderConformanceTest.image(0, records, shapes), shapes.table());
+    final KeyValueLeafPage first = RowPageReaderPropertyTest.open(
+        RowPageReaderConformanceTest.image(0, List.of(text(7, text)), shapes), shapes.table());
+    fragments.add(first);
+    fragments.addAll(Collections.nCopies(400, many));
+    final KeyValueLeafPage page = RowLeaf.merge(fragments, 9);
+    assertFalse(page.holdsRows());
+    assertEquals(101, page.size());
+    assertArrayEquals(text(7, text).image(0), page.getSlotAsByteArray(7));
+    for (final RowRecordFixture record : records) {
+      assertArrayEquals(record.image(0), page.getSlotAsByteArray(record.slot()));
+    }
+    page.close();
+    many.close();
+    first.close();
+  }
+
+  /** The first page that a thread opens and gives the slotted form has a large body. */
+  @Test
+  void theFirstPageOfAThreadMayBeLarge() throws InterruptedException {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final Random random = new Random(5);
+    final List<RowRecordFixture> records = new ArrayList<>();
+    for (int slot = 0; slot < 150; slot++) {
+      final byte[] text = new byte[950];
+      random.nextBytes(text);
+      records.add(text(slot, text));
+    }
+    final byte[] image = RowPageReaderConformanceTest.image(0, records, shapes);
+    final AtomicReference<Throwable> failure = new AtomicReference<>();
+    final Thread thread = new Thread(() -> {
+      final KeyValueLeafPage page = RowPageReaderPropertyTest.open(image, shapes.table());
+      for (final RowRecordFixture record : records) {
+        assertArrayEquals(record.image(0), page.getSlotAsByteArray(record.slot()));
+      }
+      page.close();
+    });
+    thread.setUncaughtExceptionHandler((_, thrown) -> failure.set(thrown));
+    thread.start();
+    thread.join();
+    assertNull(failure.get());
+  }
+
+  /** Slots of slotted fragments that have no room together in one frame are still there. */
+  @Test
+  void slotsThatDoNotFitIntoOneFrameAreKept() {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final KeyValueLeafPage rows = RowPageReaderPropertyTest.open(
+        RowPageReaderConformanceTest.image(0, RowPageReaderConformanceTest.objects(1, 3), shapes), shapes.table());
+    final Random random = new Random(3);
+    final List<KeyValueLeafPage> fragments = new ArrayList<>(List.of(rows));
+    final List<RowRecordFixture> all = new ArrayList<>();
+    for (int fragment = 0; fragment < 3; fragment++) {
+      final List<RowRecordFixture> records = new ArrayList<>();
+      for (int i = 0; i < 150; i++) {
+        final byte[] text = new byte[1_000];
+        random.nextBytes(text);
+        records.add(text(100 + 150 * fragment + i, text));
+      }
+      all.addAll(records);
+      fragments.add(RowPageFixture.page(0, 1, records));
+    }
+    final List<RowRecordFixture> small = new ArrayList<>();
+    for (int slot = 600; slot < 1_000; slot++) {
+      // A value, and a value that is in an overflow page while the record has to stay with the page.
+      small.add(slot % 2 == 0
+          ? new RowRecordFixture(slot, 48, new long[] {9_000, -1, -1, -1, -1}, 0, 0, 3, 4, -1, 1, new byte[] {1})
+          : new RowRecordFixture(slot, 50, new long[] {9_000, -1, -1, -1, -1}, 0, 0, 3, 4, -1, 1, new byte[] {2, 0}));
+    }
+    all.addAll(small);
+    fragments.add(RowPageFixture.page(0, 1, small));
+    final KeyValueLeafPage page = RowLeaf.merge(fragments, 9);
+    assertEquals(854, page.size());
+    for (final RowRecordFixture record : small) {
+      if (record.kind() == 50) {
+        assertArrayEquals(record.image(0), page.getSlotAsByteArray(record.slot()), "slot " + record.slot());
+        assertEquals(8L * record.slot() + 512, page.getPageReference(record.slot()).getKey());
+      }
+    }
+    int inOverflowPages = 0;
+    for (final RowRecordFixture record : all) {
+      final byte[] slot = page.getSlotAsByteArray(record.slot());
+      if (slot != null) {
+        assertArrayEquals(record.image(0), slot);
+      } else {
+        final PageReference reference = page.getPageReference(record.slot());
+        assertNotNull(reference, "slot " + record.slot() + " is lost");
+        assertInstanceOf(OverflowPage.class, reference.getPage());
+        inOverflowPages++;
+      }
+    }
+    assertTrue(inOverflowPages > 100, "everything had room");
+    page.close();
+    fragments.forEach(KeyValueLeafPage::close);
+  }
+}

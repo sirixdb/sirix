@@ -54,6 +54,8 @@ final class RowRecords {
   private static final int TEXT_RAW = 0;
   private static final int TEXT_OVERFLOW = 2;
   // The first byte of a stored number (FMT-219).
+  static final String NOT_ONE_NUMBER = "the bytes of a number are not one number";
+
   private static final int NUMBER_DOUBLE = 0;
   private static final int NUMBER_FLOAT = 1;
   private static final int NUMBER_INTEGER = 2;
@@ -340,6 +342,7 @@ final class RowRecords {
         valueClass[record] = ValueClass.NUMBER_BYTES;
         textAt[record] = at - 1;
         textLength[record] = (int) (end - at + 1);
+        exact &= isNumberOfBytes(source, at - 1, textLength[record]);
         at = end;
       }
       case NUMBER_OVERFLOW -> valueClass[record] = ValueClass.OVERFLOW_NUMBER;
@@ -347,9 +350,41 @@ final class RowRecords {
     }
   }
 
-  /** Whether a number of this tag is stored as its bytes. */
-  static boolean isTagOfBytes(final int tag) {
-    return tag == NUMBER_FLOAT || tag == NUMBER_BIG_INTEGER || tag == NUMBER_BIG_DECIMAL;
+  /**
+   * Whether bytes are one number of FMT-219 that is stored as its bytes, from the first to the last: tag 1 and
+   * 4 bytes; or tag 4 or 5, a length and that many bytes; and for tag 5 a scale behind them.
+   */
+  static boolean isNumberOfBytes(final MemorySegment bytes, final long start, final int length) {
+    if (length < 3) {
+      return false;
+    }
+    final byte tag = bytes.get(ValueLayout.JAVA_BYTE, start);
+    if (tag == NUMBER_FLOAT) {
+      return length == 1 + Float.BYTES;
+    }
+    final long limit = start + length;
+    final long digitsAt = varintEnd(bytes, start + 1, limit);
+    long digits = 0;
+    for (long at = digitsAt - 1; at > start; at--) {
+      digits = digits << 7 | bytes.get(ValueLayout.JAVA_BYTE, at) & 0x7F;
+    }
+    if (digits == 0) {
+      return false;
+    }
+    final long end = digitsAt + digits;
+    return tag == NUMBER_BIG_INTEGER
+        ? end == limit
+        : tag == NUMBER_BIG_DECIMAL && varintEnd(bytes, end, limit) == limit;
+  }
+
+  /** The place behind a varint of at most five bytes, or -1 if there is none in front of {@code limit}. */
+  private static long varintEnd(final MemorySegment bytes, final long start, final long limit) {
+    for (long at = start; at < limit && at < start + 5; at++) {
+      if (bytes.get(ValueLayout.JAVA_BYTE, at) >= 0) {
+        return at + 1;
+      }
+    }
+    return -1;
   }
 
   private void readText(final int record, final int form) {
