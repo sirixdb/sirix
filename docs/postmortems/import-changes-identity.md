@@ -129,11 +129,11 @@ are the values read from the store. No object is made for a node or a pair.
 
 ## Mutation testing
 
-On the lines changed for the faults 2 and 3, `pr_mutation.py run` generated 735 mutants at commit
-1a07c2c: 731 detected, 4 not. Two of the four showed that the limit of 4,096 words had neither a rule
-nor a test; both exist now, and each test fails with its mutant put in by hand. The other two are
-equivalent and have an entry in `.github/mutation-dispositions.toml`. The three mutants of the first
-fault are killed.
+On the lines changed for the faults 2 and 3, `pr_mutation.py run` generated 740 mutants at commit
+83dcc86: 738 are detected, and two are equivalent and have an entry in
+`.github/mutation-dispositions.toml`. Runs before it had survivors that showed rules without a test, and
+two without a text: the limit of 4,096 words and the outermost node that is kept. The three mutants of
+the first fault are killed.
 
 ## Merge with the branch `claude/stranger-first-hour-t9w11z`
 
