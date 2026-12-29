@@ -2,9 +2,10 @@
 
 > **Archive note (2026-09-04).** `io/sirix/access/trx/page/HOTTrieWriter.java` was removed in
 > `09a20540c`; its role now sits in `HOTTrieReader` (descent and read paths) plus
-> `io/sirix/index/hot/AbstractHOTIndexWriter` (trie mutation). The `HOTTrieWriter` file and line
-> references below are historical and are deliberately left un-anchored — this document records the
-> reasoning as it stood at the time.
+> `io/sirix/index/hot/AbstractHOTIndexWriter` (trie mutation). The `HOTTrieWriter` members named
+> below are historical: they are written `HOTTrieWriter.member`, not as a citation of code that exists
+> ([CONV-106](../spec/CONV-conventions.md#conv-106--documents-cite-code-by-symbol)) — this document
+> records the reasoning as it stood at the time.
 
 **Status:** Stage E deliverable. Empirical observation of Stage D's post-mutation validation
 gate over the 50K microbench-pattern reproducer with `hot.strict.binna=true`.
@@ -195,7 +196,7 @@ empirical data refines the diagnosis:
 
 2. **I4 first-failure at idx 1750** — also happy-path. The `addEntryWithPDep` partial-
    key repositioning leaves the smallest stored partial non-zero in some cases. Investigate
-   the PDEP repositioning logic in `HOTTrieWriter.java:1430-1448`.
+   the PDEP repositioning logic in `HOTTrieWriter.addEntryWithPDep`.
 
 3. **Recovery paths are minor contributors**: 65 firings across 50K inserts. The campaign
    was patching the wrong subsystem. Phase 3 / Phase 4 / fresh-polarity are bonus correctness;
@@ -217,25 +218,25 @@ empirical data refines the diagnosis:
 
 Per §7, Stage F's design doc should focus on:
 
-1. **`addEntryWithPDep` (HOTTrieWriter.java:1354)** — verify that:
+1. **`HOTTrieWriter.addEntryWithPDep`** — verify that:
    - `splitChildRepositioned` and the repositioned siblings preserve I4 (smallest stored
      partial = 0).
    - The new partials produce a valid disc-bit layout where `parent.MSB < child.MSB`
      for any indirect child (I11).
    - Slot ordering after `sortChildrenAndPartialsByPartial` preserves I8.
 
-2. **`splitParentAndRecurse` (HOTTrieWriter.java:4319)** — verify that:
+2. **`HOTTrieWriter.splitParentAndRecurse`** — verify that:
    - The half-split partition + buildCompressedHalf rebuild preserves I8 across the parent
      of the integration target.
    - Specifically: does the post-split parent always have its `firstKey` strictly increasing
      across slots? The first-failure at idx 500 says NO.
 
-3. **`buildCompressedHalf` SingleMask main path (HOTTrieWriter.java:4663-4898)** — verify that:
+3. **`HOTTrieWriter.buildCompressedHalf` SingleMask main path** — verify that:
    - The PEXT+PDEP repositioning produces partials where the smallest is 0 (I4).
    - The resulting node's MSB is greater than every child indirect's MSB (I11).
    - The post-`sortChildrenAndPartialsByPartial` ordering preserves first-key ordering (I8).
 
-4. **`splitToWithInsert` fall-back branch (HOTLeafPage.java:1031-1037 / handleLeafSplitAndInsertInternal)** —
+4. **`splitToWithInsert` fall-back branch (`HOTLeafPage.splitToWithInsert` / `HOTTrieWriter.handleLeafSplitAndInsertInternal`)** —
    when explicit-bit split degenerates and falls back to MSDB, the resulting halves are NOT
    β-constant at the originally-requested ancestor bit. This is a known correctness gap.
    **Stage F decides**: accept the fall-back (current behavior, leads to leaf-insert-precondition

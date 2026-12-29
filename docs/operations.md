@@ -44,7 +44,7 @@ several JDK-internal exports that must be opened. These flags **are not optional
 --add-opens=java.base/java.util=ALL-UNNAMED
 ```
 
-The same set is applied in the project's Gradle build (`build.gradle:215`) and
+The same set is applied in the project's Gradle build (`jvmArgs` in the root `build.gradle`) and
 in the REST API CI workflow (`.github/workflows/gradle.yml`).
 
 Notes:
@@ -499,7 +499,7 @@ a durable backend that cannot truncate still refuses unsafe admission.
 
 ## 11. Quick-start: launch the REST API server
 
-For the local Docker first run, see the [README](../README.md#using-docker-and-the-rest-api).
+For the local Docker first run, see the [README](../README.md#time-travel-in-60-seconds).
 For fat-JAR startup with or without Keycloak and the Docker Compose workflow, see
 the [quickstart](QUICKSTART.md). Use this guide's [heap and GC guidance](#3-heap-sizing-and-gc-choice)
 and [cache budgets](#4-cache-budgets) when sizing a production deployment.

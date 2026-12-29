@@ -9,14 +9,14 @@
 1. [What Is a Cost-Based Optimizer and Why Do We Need One?](#1-what-is-a-cost-based-optimizer-and-why-do-we-need-one)
 2. [Architecture Overview](#2-architecture-overview)
 3. [The Cost-Based Pipeline](#3-the-cost-based-pipeline)
-4. [Stage 1: JQGM Rewrite Rules (Logical Optimization)](#4-stage-1-jqgm-rewrite-rules-logical-optimization)
-5. [Stage 2: Cost-Based Analysis](#5-stage-2-cost-based-analysis)
-6. [Stage 3: Join Reordering](#6-stage-3-join-reordering)
-7. [Stages 4-5: Mesh Population & Selection](#7-stages-4-5-mesh-population--selection)
-8. [Stage 6: Index Decomposition (Rules 5-6)](#8-stage-6-index-decomposition-rules-5-6)
-9. [Stage 7: Cost-Driven Routing](#9-stage-7-cost-driven-routing)
-10. [Stages 8-9: Vectorized Execution](#10-stages-8-9-vectorized-execution)
-11. [Stage 10: Index Matching (Physical Rewrite)](#11-stage-10-index-matching-physical-rewrite)
+4. [JQGM Rewrite Rules (Logical Optimization)](#4-jqgm-rewrite-rules-logical-optimization)
+5. [Cost-Based Analysis](#5-cost-based-analysis)
+6. [Join Reordering](#6-join-reordering)
+7. [Mesh Population & Selection](#7-mesh-population--selection)
+8. [Index Decomposition (Rules 5-6)](#8-index-decomposition-rules-5-6)
+9. [Cost-Driven Routing](#9-cost-driven-routing)
+10. [Vectorized Execution (Not in the Pipeline)](#10-vectorized-execution-not-in-the-pipeline)
+11. [Index Matching (Physical Rewrite)](#11-index-matching-physical-rewrite)
 12. [Statistics Infrastructure](#12-statistics-infrastructure)
 13. [Adaptive Re-Optimization](#13-adaptive-re-optimization)
 14. [Plan Cache](#14-plan-cache)
@@ -176,28 +176,61 @@ This is analogous to how HTTP headers carry metadata alongside the request body 
 
 The optimizer is a **pipeline** of stages. Each stage implements the `Stage` interface with a single method: `AST rewrite(StaticContext sctx, AST ast)`. The stages run sequentially, each receiving the AST from the previous stage and returning a (possibly modified) AST.
 
-**`SirixOptimizer`** (`SirixOptimizer.java`) assembles and runs the pipeline. Its constructor owns
-the installed stage list; the numbering below is the cost-based design outline used by this guide,
-not a count of installed stages:
+**`SirixOptimizer`** (`SirixOptimizer.java`) assembles and runs the pipeline. It extends Brackit's
+`TopDownOptimizer`: the stages of the query library come first, Sirix puts two of its own among them and
+appends the rest. The sections below explain the stages of the cost-based part, and name a stage by its
+class; its position is in the inventory and nowhere else.
 
-```
- Stage  Class                      What It Does (One Sentence)
- ─────  ─────                      ─────────────────────────────
-   1    JqgmRewriteStage           Reorganize the query logically (push predicates down, fuse joins)
-   2    CostBasedStage             Estimate how much each operation costs and whether indexes help
-   3    JoinReorderStage           Find the cheapest order to join multiple tables/collections
-   4    MeshPopulationStage        Record all the alternative plans we've considered
-   5    MeshSelectionStage         Pick the winner from each set of alternatives
-   6    IndexDecompositionStage    Restructure joins to exploit index boundaries
-   7    CostDrivenRoutingStage     Tell downstream stages "don't use the index here, it's too expensive"
-   8    VectorizedDetectionStage   Disabled; vectorized execution uses Brackit's SPI
-   9    VectorizedRoutingStage     Disabled; see the registration rationale in SirixOptimizer
-  10    IndexMatching              Actually rewrite the AST to use specific indexes
-```
+### Stage Inventory
 
-### Sirix Stages Before the Cost-Based Pipeline
+These are the stages of a default `SirixOptimizer`, in the order in which they run.
+`OptimizerStageInventoryTest` compares the table with the pipeline that is really built
+([CONV-108](../spec/CONV-conventions.md#conv-108--the-documented-optimizer-pipeline-is-the-one-that-is-built)):
+who adds, removes, renames or moves a stage changes the table in the same pull request.
 
-`JoinKeyPreferenceStage` is not appended after Brackit's stages like the cost-based stages above;
+| # | Stage | From | Join budget can skip it | What it does |
+|---|---|---|---|---|
+| 1 | `HashMembershipStage` | Sirix | no | Marks a single-equality semi-join or anti-join for a hash membership test, before Brackit turns the nested FLWOR into a per-row join |
+| 2 | `Simplification` | Brackit | no | Folds constants and merges path steps |
+| 3 | `Pipelining` | Brackit | no | Turns FLWOR expressions into top-down operator pipelines |
+| 4 | `Reordering` | Brackit | no | Splits conjunctions and pulls selections up |
+| 5 | `JoinKeyPreferenceStage` | Sirix | no | Puts an equality first in the selection chain, so that the join gets a hash key |
+| 6 | `JoinRecognition` | Brackit | no | Rewrites loops with a comparison between them to joins |
+| 7 | `Unnest` | Brackit | no | Unnests `let`-bound subqueries through left joins |
+| 8 | `FinalizePipeline` | Brackit | no | Merges the remaining predicates, removes trivial left joins and prepares grouping aggregates |
+| 9 | `VectorizedGroupByDetection` | Brackit | no | Annotates the shapes that a registered `VectorizedExecutor` can run |
+| 10 | `Finalize` | Brackit | no | Removes needless sorting and deduplication of path results |
+| 11 | `AstDumpStage` | Sirix | no | Prints the tree with `-Dsirix.debug.ast=true`; does nothing otherwise |
+| 12 | `ArrayCountToSizeStage` | Sirix | no | Rewrites `count(E[])` to the stored size of the array |
+| 13 | `JqgmRewriteStage` | Sirix | no | Reorganizes the query logically: annotates predicates and fuses joins ([section 4](#4-jqgm-rewrite-rules-logical-optimization)) |
+| 14 | `CostBasedStage` | Sirix | no | Estimates cardinalities and costs, and decides whether an index helps ([section 5](#5-cost-based-analysis)) |
+| 15 | `JoinReorderStage` | Sirix | yes | Finds the cheapest order of the joins ([section 6](#6-join-reordering)) |
+| 16 | `MeshPopulationStage` | Sirix | yes | Records the alternative plans ([section 7](#7-mesh-population--selection)) |
+| 17 | `MeshSelectionStage` | Sirix | yes | Applies the cheapest alternative of each set ([section 7](#7-mesh-population--selection)) |
+| 18 | `IndexDecompositionStage` | Sirix | no | Restructures joins at index boundaries ([section 8](#8-index-decomposition-rules-5-6)) |
+| 19 | `CostDrivenRoutingStage` | Sirix | no | Closes the index gate where a scan is cheaper ([section 9](#9-cost-driven-routing)) |
+| 20 | `SirixOptimizer lambda` | Sirix | no | Runs the walker `JsonValidTimeStep`, which folds valid-time predicates into an index access |
+| 21 | `IndexRoutedSourceStage` | Sirix | no | Admits a loop over `jn:open-bitemporal` as a projection scan with a row mask |
+| 22 | `GroupAggregateDetectionStage` | Sirix | no | Detects grouped aggregates that a projection can answer |
+| 23 | `CorrelatedGroupAggregateDetectionStage` | Sirix | no | Detects grouped aggregates whose source depends on an outer loop |
+| 24 | `JoinedGroupAggregateDetectionStage` | Sirix | no | Detects grouped aggregates over an equality join of columns |
+| 25 | `RowMaterializeDetectionStage` | Sirix | no | Detects record constructors whose fields a projection covers |
+| 26 | `SortedScanDetectionStage` | Sirix | no | Detects ordered scans over projected fields |
+| 27 | `ComputedAggregateDetectionStage` | Sirix | no | Detects aggregates over arithmetic on projected fields |
+| 28 | `IndexMatching` | Sirix | no | Rewrites the tree to use CAS, PATH and NAME indexes ([section 11](#11-index-matching-physical-rewrite)) |
+| 29 | `CheapFirstConjunctStage` | Sirix | no | Puts the cheap conjuncts of the remaining predicates first |
+| 30 | `LetMaterializationStage` | Sirix | no | Marks pure `let` initializers that are used repeatedly, to be computed once per tuple |
+
+The join budget is `sirix.optimizer.maxJoinRelations`, default 12; see
+[Deterministic Work Budgets](#deterministic-work-budgets). Some stages are only installed while a
+switch is on, which is the default: `JoinRecognition` and `JoinKeyPreferenceStage` (Brackit's join
+detection, and `sirix.optimizer.joinKeyPreference` for the second), `Unnest` (Brackit's unnesting) and
+`CheapFirstConjunctStage`. `VectorizedDetectionStage` and `VectorizedRoutingStage` exist as classes but
+are not installed ([section 10](#10-vectorized-execution-not-in-the-pipeline)).
+
+### Sirix Stages Among Brackit's
+
+`JoinKeyPreferenceStage` is not appended after Brackit's stages like the cost-based stages;
 it is inserted into Brackit's own stage list directly before its `JoinRecognition`, because it has to order the
 selection chain below a binding *before* Brackit picks the join condition. The join is then keyed on
 an eligible equality — a hash join — instead of on whichever comparison happens to head that chain,
@@ -225,21 +258,31 @@ The subsequent stage is described in the
 ### Why This Order?
 
 The ordering is deliberate:
-- **Logical rewrites first** (Stage 1): Simplify the query before analyzing costs, so the cost model sees a cleaner structure.
-- **Cost analysis before join reordering** (Stages 2-3): The join reorderer needs cardinality estimates to compare join orders. Those estimates come from Stage 2.
-- **Mesh before decomposition** (Stages 4-6): The Mesh records the alternative plans. Decomposition happens after the best alternative is selected, so it only restructures the chosen plan.
-- **Routing before index matching** (Stages 7, 10): The routing stage supplies `INDEX_GATE_CLOSED`; [The Cost Gate Check](#the-cost-gate-check) describes its consumers.
+- **Logical rewrites first** (`JqgmRewriteStage`): Simplify the query before analyzing costs, so the cost model sees a cleaner structure.
+- **Cost analysis before join reordering** (`CostBasedStage`, `JoinReorderStage`): The join reorderer needs cardinality estimates to compare join orders. Those estimates come from `CostBasedStage`.
+- **Mesh before decomposition** (`MeshPopulationStage`, `MeshSelectionStage`, `IndexDecompositionStage`): The Mesh records the alternative plans. Decomposition happens after the best alternative is selected, so it only restructures the chosen plan.
+- **Routing before index matching** (`CostDrivenRoutingStage`, `IndexMatching`): The routing stage supplies `INDEX_GATE_CLOSED`; [The Cost Gate Check](#the-cost-gate-check) describes its consumers.
+- **Valid-time folding before the detection stages** (the lambda, then `IndexRoutedSourceStage`): the source path that `IndexRoutedSourceStage` supplies is what `GroupAggregateDetectionStage` requires.
+- **Detection of covered plans before index matching**: a plan that a projection answers alone is recognized before `IndexMatching` replaces its source.
 
 ### Deterministic Work Budgets
 
-The optimizer sheds exploratory join/mesh stages according to query shape, rather than elapsed
-time. The `MAX_JOIN_RELATIONS_FOR_REORDER` javadoc in `SirixOptimizer` owns that threshold, its
-configuration and its limits. `BindingDependencies` separately bounds each residual term's
-dependency proof. Neither budget imposes a timeout on total compilation.
+The optimizer sheds the exploratory join and mesh stages according to the shape of the query, not the
+time that has passed. When the tree holds more `ForBind` and `Join` nodes than
+`sirix.optimizer.maxJoinRelations` allows (default 12), it skips every stage that implements
+`BudgetSheddable`: `JoinReorderStage`, `MeshPopulationStage` and `MeshSelectionStage`. It counts once,
+when it reaches the first of them, because `JqgmRewriteStage` and Brackit's join recognition have formed
+the joins by then. All other stages always run. Skipping can therefore change the order of the joins, never
+the result and never which index a query uses, and the same query gets the same plan on every machine.
+
+The budget replaced a limit of 50 ms on the clock, which could drop a stage on a slow machine. It does
+not limit the time of a whole compilation. The javadoc of `MAX_JOIN_RELATIONS_FOR_REORDER` in
+`SirixOptimizer` derives the default. `BindingDependencies` separately bounds each residual term's
+dependency proof.
 
 ---
 
-## 4. Stage 1: JQGM Rewrite Rules (Logical Optimization)
+## 4. JQGM Rewrite Rules (Logical Optimization)
 
 ### What Are Logical Rewrites?
 
@@ -247,11 +290,11 @@ Logical rewrites transform a query into an **equivalent but more efficient form*
 
 **`JqgmRewriteStage`** (`JqgmRewriteStage.java`) applies three rewrite "walkers" (tree visitors) based on the JQGM model from Weiner et al.:
 
-### Rule 1: Join Fusion (`JoinFusionWalker.java`, 194 lines)
+### Rule 1: Join Fusion (`JoinFusionWalker.java`)
 
-**Problem**: The parser may produce a chain of binary (two-input) joins: `A JOIN B`, then the result `JOIN C`. But the join reorderer (Stage 3) needs to see all three relations at once to find the optimal order.
+**Problem**: The parser may produce a chain of binary (two-input) joins: `A JOIN B`, then the result `JOIN C`. But the join reorderer (`JoinReorderStage`) needs to see all three relations at once to find the optimal order.
 
-**Solution**: Walk the AST looking for adjacent joins that share variables. Annotate them with a shared `JOIN_FUSION_GROUP_ID` so Stage 3 treats them as one n-way join.
+**Solution**: Walk the AST looking for adjacent joins that share variables. Annotate them with a shared `JOIN_FUSION_GROUP_ID` so `JoinReorderStage` treats them as one n-way join.
 
 **Example**:
 ```
@@ -259,7 +302,7 @@ Before: Join(Join(A, B), C)   -- two separate binary joins
 After:  Join(A, B, C)         -- fused: reorderer can consider all 3! = 6 orderings
 ```
 
-### Rule 2: Select-Join Fusion (`SelectJoinFusionWalker.java`, 96 lines)
+### Rule 2: Select-Join Fusion (`SelectJoinFusionWalker.java`)
 
 **Problem**: A WHERE predicate sitting above a join could be pushed into the join condition, filtering rows earlier and reducing intermediate result sizes.
 
@@ -267,7 +310,7 @@ After:  Join(A, B, C)         -- fused: reorderer can consider all 3! = 6 orderi
 
 **Analogy**: Instead of inviting 1000 people to a party and then checking IDs at the door, check IDs before they enter the bus (push the filter earlier in the pipeline).
 
-### Rule 3: Select-Access Fusion (`SelectAccessFusionWalker.java`, 211 lines)
+### Rule 3: Select-Access Fusion (`SelectAccessFusionWalker.java`)
 
 **Problem**: Predicate metadata must be available to cost analysis alongside the field access.
 
@@ -275,11 +318,11 @@ After:  Join(A, B, C)         -- fused: reorderer can consider all 3! = 6 orderi
 
 ---
 
-## 5. Stage 2: Cost-Based Analysis
+## 5. Cost-Based Analysis
 
 ### What Happens Here
 
-This is the **core** of the optimizer. `CostBasedStage` (`CostBasedStage.java`, 477 lines) answers the fundamental question: **for each data access in the query, is it cheaper to scan all records or use an index?**
+This is the **core** of the optimizer. `CostBasedStage` (`CostBasedStage.java`) answers the fundamental question: **for each data access in the query, is it cheaper to scan all records or use an index?**
 
 For each ForBind/LetBind node (which represents a loop over data), it:
 
@@ -290,7 +333,7 @@ For each ForBind/LetBind node (which represents a loop over data), it:
 5. **Calculates costs** — sequential scan cost vs. index scan cost
 6. **Annotates the AST** with the decision
 
-### The Cost Model (`JsonCostModel.java`, 229 lines)
+### The Cost Model (`JsonCostModel.java`)
 
 The cost model assigns a **numeric cost** to each physical operation. Costs are unitless — they only need to be **comparable** to each other (like comparing GPS route times).
 
@@ -322,7 +365,7 @@ The index is 15,000x cheaper. But for a query matching 90% of rows:
 
 Here the sequential scan wins because the index reads almost as many pages but adds traversal overhead.
 
-### Selectivity Estimation (`SelectivityEstimator.java`, 302 lines)
+### Selectivity Estimation (`SelectivityEstimator.java`)
 
 **Selectivity** is the fraction of rows that pass a predicate. If `price > 50` matches 30% of products, the selectivity is 0.30. This is crucial because it determines how many rows an index scan actually reads.
 
@@ -341,7 +384,7 @@ When a histogram is available for the field, the estimator uses the actual value
 - **AND**: `price > 50 AND category = 'books'` — are these independent? Naive multiplication (0.33 × 0.01 = 0.0033) often **underestimates** because predicates may be correlated (expensive products are often in specific categories). We use **SQL Server's exponential backoff**: sort selectivities ascending, then `s[0] × s[1]^(1/2) × s[2]^(1/3) × ...`. This dampens the effect of additional predicates.
 - **OR**: `price < 10 OR price > 9990` — uses **inclusion-exclusion**: `P(A∪B) = P(A) + P(B) - P(A)×P(B)`. This prevents overestimation from naive addition.
 
-### Cardinality Estimation (`CardinalityEstimator.java`, 191 lines)
+### Cardinality Estimation (`CardinalityEstimator.java`)
 
 **Cardinality** = the number of rows a pipeline stage produces. The estimator walks the FLWOR expression tree and calculates how many rows each node outputs:
 
@@ -354,11 +397,11 @@ When a histogram is available for the field, the estimator uses the actual value
 | OrderBy | `inputCard` | Sorting doesn't change the count |
 | Join | `leftCard × rightCard × 0.1` | Default assumption: 10% of cross-product rows match |
 
-These estimates feed into join reordering (Stage 3), where the optimizer needs to know how many rows each side of a join produces to pick the cheapest join order.
+These estimates feed into join reordering (`JoinReorderStage`), where the optimizer needs to know how many rows each side of a join produces to pick the cheapest join order.
 
 ---
 
-## 6. Stage 3: Join Reordering
+## 6. Join Reordering
 
 ### Why Join Order Matters
 
@@ -370,7 +413,7 @@ Consider joining three tables A (1000 rows), B (10 rows), C (100 rows):
 
 The third order is almost 2x cheaper! With 10 tables, there are 10! = 3.6 million possible orderings. Brute-force enumeration is impossible for large joins.
 
-### The DPhyp Algorithm (`AdaptiveJoinOrderOptimizer.java`, 300 lines)
+### The DPhyp Algorithm (`AdaptiveJoinOrderOptimizer.java`)
 
 We use **DPhyp** (Dynamic Programming via Hypergraph Partitioning), the same algorithm used in HyPer and Umbra — two of the fastest analytical databases in existence.
 
@@ -389,7 +432,7 @@ We use **DPhyp** (Dynamic Programming via Hypergraph Partitioning), the same alg
 
 ### GOO Fallback for Large Joins
 
-For queries with >20 relations (e.g., auto-generated BI queries), DPhyp's 3^n becomes impractical. We fall back to **GOO** (Greedy Operator Ordering):
+For queries with >20 relations (e.g., auto-generated BI queries), DPhyp's 3^n becomes impractical, and `AdaptiveJoinOrderOptimizer` falls back to **GOO** (Greedy Operator Ordering). With the default join budget of 12 the pipeline never gets that far: a query with more than 12 join relations keeps its join order, because `JoinReorderStage` is skipped. GOO runs only when `sirix.optimizer.maxJoinRelations` is raised above 20:
 
 1. Start with one plan per relation.
 2. Find the cheapest connected pair to merge.
@@ -398,13 +441,13 @@ For queries with >20 relations (e.g., auto-generated BI queries), DPhyp's 3^n be
 
 GOO is O(n^3) — always fast, but not guaranteed optimal. In practice, the difference from DPhyp is small for most query shapes.
 
-### The DpTable (`DpTable.java`, 127 lines)
+### The DpTable (`DpTable.java`)
 
 The DP memoization table uses **open-addressing with Fibonacci hashing** — a hash table where collisions are resolved by probing subsequent slots. Fibonacci hashing (`key × 0x9E3779B97F4A7C15L >>> shift`) provides excellent distribution for bitmask keys, minimizing cache misses.
 
 ---
 
-## 7. Stages 4-5: Mesh Population & Selection
+## 7. Mesh Population & Selection
 
 ### What Is the Mesh?
 
@@ -428,24 +471,24 @@ EquivalenceClass #1: "How to join products × orders"
   └── Alternative B: Orders first, then products  (cost: 3,200)  ← winner
 ```
 
-### Stage 4: MeshPopulationStage (`MeshPopulationStage.java`, 179 lines)
+### MeshPopulationStage (`MeshPopulationStage.java`)
 
 Walks the AST and creates equivalence classes:
 - For each ForBind with `PREFER_INDEX` annotations: creates class with seq scan + index scan alternatives
 - For each Join with cost annotations: creates class with current order + swapped order alternatives
-- Tags each AST node with its `MESH_CLASS_ID` for Stage 5 to find
+- Tags each AST node with its `MESH_CLASS_ID` for `MeshSelectionStage` to find
 
-### Stage 5: MeshSelectionStage (`MeshSelectionStage.java`, 145 lines)
+### MeshSelectionStage (`MeshSelectionStage.java`)
 
 Walks the AST **bottom-up** (children before parents) and applies the best plan from each equivalence class:
 
 **Why bottom-up?** Because a parent's cost depends on its children's costs. If child node "access products" switches from sequential scan (cost 110,000) to index scan (cost 7.34), the parent join's total cost changes dramatically. By resolving children first, parent decisions see accurate child costs.
 
-For joins, if the best plan has a different ordering than the current AST, Stage 5 **physically swaps the join children** — this is one of the few places where the optimizer actually restructures the AST rather than just annotating it.
+For joins, if the best plan has a different ordering than the current AST, `MeshSelectionStage` **physically swaps the join children** — this is one of the few places where the optimizer actually restructures the AST rather than just annotating it.
 
 ---
 
-## 8. Stage 6: Index Decomposition (Rules 5-6)
+## 8. Index Decomposition (Rules 5-6)
 
 ### The Problem
 
@@ -484,23 +527,23 @@ Why two phases? Because the Walker base class traverses the tree top-down and ma
 
 ---
 
-## 9. Stage 7: Cost-Driven Routing
+## 9. Cost-Driven Routing
 
 ### The Gate Metaphor
 
-**`CostDrivenRoutingStage`** (`CostDrivenRoutingStage.java`, 72 lines) translates the cost model's recommendations into **gate signals** that control index matching in Stage 10.
+**`CostDrivenRoutingStage`** (`CostDrivenRoutingStage.java`) translates the cost model's recommendations into **gate signals** that control `IndexMatching`.
 
 Think of it like traffic lights at an intersection:
 - **Green light** (`PREFER_INDEX=true`): "Go ahead and use the index."
 - **Red light** (`INDEX_GATE_CLOSED=true`): "Don't use the index — sequential scan is cheaper."
 
-When Stage 2 annotates a ForBind with `PREFER_INDEX=false`, Stage 7 propagates `INDEX_GATE_CLOSED=true` to **all descendant nodes**. [The Cost Gate Check](#the-cost-gate-check) owns the description of how the index walkers consume that signal.
+When `CostBasedStage` annotates a ForBind with `PREFER_INDEX=false`, `CostDrivenRoutingStage` propagates `INDEX_GATE_CLOSED=true` to **all descendant nodes**. [The Cost Gate Check](#the-cost-gate-check) owns the description of how the index walkers consume that signal.
 
 ---
 
-## 10. Stages 8-9: Vectorized Execution
+## 10. Vectorized Execution (Not in the Pipeline)
 
-These two Sirix stages are currently disabled; the constructor of `SirixOptimizer` explains why
+`VectorizedDetectionStage` and `VectorizedRoutingStage` are not installed; the constructor of `SirixOptimizer` explains why
 execution uses Brackit's vectorized SPI instead. The sections below describe the retained classes.
 
 ### What Is Vectorized Execution?
@@ -512,17 +555,17 @@ For simple scan-filter-project queries (no joins, no grouping), vectorized execu
 - Better CPU cache utilization (batch fits in L1/L2)
 - SIMD instructions process 4-16 comparisons in a single CPU cycle
 
-### Stage 8: VectorizedDetectionStage
+### VectorizedDetectionStage
 
 Identifies scan-filter-project pipelines eligible for SIMD: a ForBind over `jn:doc()` with simple equality/range predicates and field projections. Complex queries (joins, grouping, subqueries) aren't eligible.
 
-### Stage 9: VectorizedRoutingStage (`VectorizedRoutingStage.java`, 458 lines)
+### VectorizedRoutingStage (`VectorizedRoutingStage.java`)
 
 Replaces eligible pipeline subtrees with `VectorizedPipelineExpr` AST nodes. These nodes bypass the normal tuple-at-a-time execution and use columnar batch processing with FSST-aware string comparison (FSST = Fast Static Symbol Table, a string compression scheme).
 
 ---
 
-## 11. Stage 10: Index Matching (Physical Rewrite)
+## 11. Index Matching (Physical Rewrite)
 
 ### What Happens Here
 
@@ -558,7 +601,7 @@ if (CostProperties.isIndexGateClosed(astNode)) {
 }
 ```
 
-This is how Stages 2-7 communicate their cost decisions to Stage 10.
+This is how the cost-based stages communicate their decisions to `IndexMatching`.
 Valid-time and CAS row-source walkers use structural admission rules instead.
 
 ---
@@ -573,7 +616,7 @@ Without statistics, the optimizer uses **default estimates** (1% for equality, 3
 
 Bad estimates lead to bad plans. Statistics fix this.
 
-### Histograms (`Histogram.java`, 504 lines)
+### Histograms (`Histogram.java`)
 
 A **histogram** summarizes the distribution of values in a field. SirixDB supports two types:
 
@@ -649,7 +692,7 @@ This ensures that the next query after a data modification gets fresh statistics
 
 Even with good statistics, cardinality estimates can be wrong. The optimizer might estimate that `price > 9990` matches 10 rows, but at runtime it matches 10,000. If this happens repeatedly, the cached plan is suboptimal.
 
-### The Solution: CardinalityTracker (`CardinalityTracker.java`, 113 lines)
+### The Solution: CardinalityTracker (`CardinalityTracker.java`)
 
 After query execution, callers can report the actual result count. The `CardinalityTracker` compares it to the optimizer's estimate and detects **persistent drift**:
 
@@ -675,7 +718,7 @@ tracker.record("query@v0", 100, 5200, planCache);   // ratio 52 — mismatch #3 
 
 Optimization is relatively fast (typically <5ms), but some applications execute the same query thousands of times per second (dashboards, monitoring, APIs). Caching the optimized AST eliminates redundant optimization work.
 
-**`PlanCache`** (`PlanCache.java`, 162 lines) is a simple LRU cache:
+**`PlanCache`** (`PlanCache.java`) is a simple LRU cache:
 
 - **Key**: `queryText + "@v" + indexSchemaVersion` — the version suffix ensures plans are invalidated when indexes are created or dropped
 - **Capacity**: 128 plans (LRU eviction)
@@ -707,7 +750,7 @@ sdb:explain('for $x in jn:doc("db","res")[] where $x.price > 50 return $x', true
 sdb:explain('for $x in jn:doc("db","res")[] where $x.price > 50 return $x', 'candidates')
 ```
 
-### For Developers: QueryPlan API (`QueryPlan.java`, 277 lines)
+### For Developers: QueryPlan API (`QueryPlan.java`)
 
 ```java
 QueryPlan plan = QueryPlan.explain(query, jsonStore, xmlStore);
@@ -730,13 +773,13 @@ plan.toVerboseJSON()               // Both parsed and optimized
 plan.toCandidatesJSON()            // Plan + all Mesh alternatives
 ```
 
-**Note**: `usesIndex()` and `prefersIndex()` can differ! The cost model might prefer an index (`PREFER_INDEX=true`), but no matching CAS/PATH/NAME index exists for the specific predicate pattern, so `IndexMatching` (Stage 10) doesn't create an `IndexExpr`. `prefersIndex()` reflects the recommendation; `usesIndex()` reflects reality.
+**Note**: `usesIndex()` and `prefersIndex()` can differ! The cost model might prefer an index (`PREFER_INDEX=true`), but no matching CAS/PATH/NAME index exists for the specific predicate pattern, so `IndexMatching` doesn't create an `IndexExpr`. `prefersIndex()` reflects the recommendation; `usesIndex()` reflects reality.
 
 ---
 
 ## 16. Runtime Integration
 
-### SirixPipelineStrategy (`SirixPipelineStrategy.java`, 42 lines)
+### SirixPipelineStrategy (`SirixPipelineStrategy.java`)
 
 Extends Brackit's join compilation to support optimizer annotations:
 
@@ -746,7 +789,7 @@ When `INTERSECTION_JOIN=true` is detected on a Join node, forces `skipSort=true`
 
 **`IndexExpr`** (`IndexExpr.java`): Executes PATH, CAS, and NAME lookups through `IndexController` and materializes their results. Its revision, catalogue, and fallback contract is documented in [Runtime revision routing for CAS lookups](RUNTIME_REVISION_CAS.md).
 
-**`VectorizedPipelineExpr`** (`VectorizedPipelineExpr.java`, 343 lines): Replaces simple scan-filter-project pipelines with batch-oriented columnar execution using SIMD instructions.
+**`VectorizedPipelineExpr`** (`VectorizedPipelineExpr.java`): Replaces simple scan-filter-project pipelines with batch-oriented columnar execution using SIMD instructions.
 
 ---
 
@@ -754,7 +797,7 @@ When `INTERSECTION_JOIN=true` is detected on a Join node, forces `skipSort=true`
 
 ### Four-Tier Approach
 
-**33 test files, ~8,300 lines** organized by scope:
+The tests are organized by scope:
 
 | Tier | What It Tests | Example | Count |
 |------|--------------|---------|-------|
@@ -789,7 +832,7 @@ This catches a class of bugs where the optimizer makes a correct decision but th
 | **AST** | Abstract Syntax Tree — tree representation of a parsed query |
 | **Cardinality** | Number of rows a query operation produces |
 | **CAS Index** | Content And Structure — typed value/path index; see [Secondary indexes](ARCHITECTURE.md#secondary-index-types) for storage |
-| **Circuit Breaker** | Timeout that aborts optimization if it takes too long |
+| **Join budget** | Number of join relations (default 12) above which the exploratory join and mesh stages are skipped; see [Deterministic Work Budgets](#deterministic-work-budgets) |
 | **DPhyp** | Dynamic Programming via Hypergraph Partitioning — optimal join ordering algorithm |
 | **Equi-depth** | Histogram where each bucket has the same number of values |
 | **Equi-width** | Histogram where each bucket spans the same value range |
@@ -838,16 +881,30 @@ bundles/sirix-query/src/main/java/io/sirix/query/
 │       ├── PlanCache.java              ← LRU cache: queryText+schemaVersion → optimized AST
 │       ├── CardinalityTracker.java     ← Detects estimate-vs-actual drift, invalidates stale plans
 │       │
-│       │  ── Stages ──
-│       ├── JqgmRewriteStage.java       ← Stage 1: Logical rewrites (Rules 1-3)
-│       ├── CostBasedStage.java         ← Stage 2: Cost analysis + histogram auto-collection
-│       ├── JoinReorderStage.java       ← Stage 3: DPhyp/GOO join ordering
-│       ├── MeshPopulationStage.java    ← Stage 4: Record plan alternatives in Mesh
-│       ├── MeshSelectionStage.java     ← Stage 5: Pick best plan per equivalence class
-│       ├── IndexDecompositionStage.java ← Stage 6: Rules 5-6 (join restructuring at index boundaries)
-│       ├── CostDrivenRoutingStage.java ← Stage 7: Propagate INDEX_GATE_CLOSED flags
-│       ├── VectorizedDetectionStage.java ← Disabled stage 8; see SirixOptimizer
-│       ├── VectorizedRoutingStage.java ← Disabled stage 9; see SirixOptimizer
+│       │  ── Stages (order and full list: section 3, Stage Inventory) ──
+│       ├── HashMembershipStage.java    ← Semi-join and anti-join as a hash membership test
+│       ├── JoinKeyPreferenceStage.java ← Prefer an equality as the join key
+│       ├── AstDumpStage.java           ← Debug output of the tree
+│       ├── ArrayCountToSizeStage.java  ← count(E[]) → stored array size
+│       ├── JqgmRewriteStage.java       ← Logical rewrites (Rules 1-3)
+│       ├── CostBasedStage.java         ← Cost analysis + histogram auto-collection
+│       ├── JoinReorderStage.java       ← DPhyp/GOO join ordering
+│       ├── MeshPopulationStage.java    ← Record plan alternatives in Mesh
+│       ├── MeshSelectionStage.java     ← Pick best plan per equivalence class
+│       ├── IndexDecompositionStage.java ← Rules 5-6 (join restructuring at index boundaries)
+│       ├── CostDrivenRoutingStage.java ← Propagate INDEX_GATE_CLOSED flags
+│       ├── IndexRoutedSourceStage.java ← jn:open-bitemporal as a projection scan
+│       ├── GroupAggregateDetectionStage.java           ← Grouped aggregates over a projection
+│       ├── CorrelatedGroupAggregateDetectionStage.java ← … with a source that depends on an outer loop
+│       ├── JoinedGroupAggregateDetectionStage.java     ← … over an equality join of columns
+│       ├── RowMaterializeDetectionStage.java           ← Record constructors over covered fields
+│       ├── SortedScanDetectionStage.java               ← Ordered scans over projected fields
+│       ├── ComputedAggregateDetectionStage.java        ← Aggregates over arithmetic
+│       ├── CheapFirstConjunctStage.java                ← Cheap conjuncts first
+│       ├── LetMaterializationStage.java                ← Compute a repeated pure let once
+│       ├── BudgetSheddable.java        ← Marks the stages that the join budget can skip
+│       ├── VectorizedDetectionStage.java ← Not installed; see SirixOptimizer
+│       ├── VectorizedRoutingStage.java ← Not installed; see SirixOptimizer
 │       │
 │       │  ── Join Ordering ──
 │       ├── join/
@@ -883,7 +940,7 @@ bundles/sirix-query/src/main/java/io/sirix/query/
 │               ├── JoinFusionWalker.java         ← Rule 1: Fuse adjacent binary joins
 │               ├── SelectJoinFusionWalker.java    ← Rule 2: Push predicates into joins
 │               ├── SelectAccessFusionWalker.java  ← Rule 3: Push predicates into access ops
-│               ├── JoinCommutativityWalker.java   ← Rule 4: Swap join sides by cost
+│               ├── JoinCommutativityWalker.java   ← Rule 4: Swap join sides by cost (used by no stage)
 │               ├── JoinDecompositionWalker.java   ← Rules 5-6: Annotate index decomposition
 │               ├── CostBasedJoinReorder.java      ← Extract join groups for DPhyp
 │               ├── AbstractJsonPathWalker.java    ← Base class for index matching
