@@ -185,7 +185,14 @@ them; each stored page of every history also goes through the encoder and back.
 - The default suite runs one history for each setting. `-Dsirix.rowform.histories=N` runs N, and
   `-Dsirix.rowform.firstSeed` says where to begin. The first difference prints seed, revision and node.
 
-@HISTORIES@
+| Run | Seeds | Histories | Revisions | Crashes | Complete reads of a revision | Time |
+|---|---|---:|---:|---:|---:|---:|
+| default suite | 1 | 36 | 305 | 128 | 4,170 | 15 s |
+| long run, two processes side by side | 2 to 76 and 102 to 176 | 5,400 | 48,265 | 87,510 | 888,317 | 23 min |
+
+No difference was found. An earlier long run had stopped at pages that hold no record and only name an overflow
+page. The encoder declines such a page, as it has to, and the check of the test wanted a row form for it. The
+case is now a test of its own (`aFragmentThatOnlyNamesAnOverflowPage`), and the numbers are those of the run after that.
 
 Two defects of today's code came up. They have nothing to do with the row form, and the histories step around them
 unless `-Dsirix.rowform.knownDefects=true` is given:
@@ -200,6 +207,17 @@ unless `-Dsirix.rowform.knownDefects=true` is given:
    #1682). Example: store `["x",["y",<text of 1,009 bytes>]]`, commit, reopen, remove the inner array:
    `NegativeArraySizeException`.
 
+## Mutation testing
+
+PIT over the classes of the row form made about 2,425 mutants. All but 18 are found by a test.
+17 of these change nothing that can be observed; each has an entry with its reason in
+[`.github/mutation-dispositions.toml`](../.github/mutation-dispositions.toml). The entries were checked against
+a local report, and only the lane of a pull request can confirm them.
+
+One is open: in `RowLaneEncoder.choose`, `<=` in place of `<` compares one more width of a lane before
+it stops, or a few in a page with less than eight rows. The bytes are the same. That is more work and
+therefore not equivalent, and no test counts it. The lane will ask for a decision.
+
 ## What the next session must know
 
 - FMT-272 is the list of rules for the reader. It has no code and no test yet.
@@ -208,4 +226,6 @@ unless `-Dsirix.rowform.knownDefects=true` is given:
 - Take the exception for `FULL` out of `ModelHistory` once the base has main's repair.
 - The regions of the slotted form serve today's scans. Until scans can read rows, a store in
   the row form loses them.
+- `RowPageEncoder.encodeAgain` throws when a decoded record cannot be read back from its own image. No page reaches
+  this today, because the decoder refuses such a record before.
 - Nothing here has been timed. The counts are above; the paired timing needs a quiet machine.

@@ -2969,3 +2969,242 @@ checked_at = "b17362bacec32de657d0b4426bd79d91c48d0f50"
 justification = """The condition is KeyValueLeafPage.DEBUG_MEMORY_LEAKS, a constant that a diagnostic
 property sets, and all it guards is one line in the log about a record that a page does not have. The method
 returns null behind it either way. The repair of FMT-248 only moved these lines to the left."""
+
+# Row form of document pages (FMT-260 to FMT-273): PIT over its classes with their test classes.
+[[mutant]]
+class = "io.sirix.page.row.RowPageDirectory"
+method = "checkLinks"
+descriptor = "()V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [89]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "8de3c1de12fef0fc65c800f9d8fb11a2cf77dfaf"
+justification = """The condition is next < outliers and the row of outlier next is this row. With <= the entry behind the
+list is looked at once, when all outliers are used up. The page is refused either way with the same
+message: if the two bytes there are another row, by this condition; if they are this row, next becomes
+outliers + 1, no later comparison and no later step brings it back, and the check behind the loop refuses
+it. The two bytes lie in the image or in the slack of eight bytes that every body has behind it."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowRecords"
+method = "parse"
+descriptor = "(Lio/sirix/page/row/RowRecords;Ljava/lang/foreign/MemorySegment;[I)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanTrueReturnValsMutator"
+indexes = [73]
+description = "replaced boolean return with true for io/sirix/page/row/RowRecords::parse"
+kind = "equivalent"
+checked_at = "8de3c1de12fef0fc65c800f9d8fb11a2cf77dfaf"
+justification = """This return belongs to the method for a whole page, which only RowPageEncoder.encodeAgain calls, with the
+images that RowRecords.write gave for a page that RowPageDecoder has read completely. The decoder has
+refused every value, kind, revision and link that has no exact image, so each record parses and the
+method returns true for every page that the contract admits. The caller turns false into an error of the
+program, so that a change that breaks this rule stops there and stores nothing."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowRecords"
+method = "readUnsigned"
+descriptor = "()J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [13]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "8de3c1de12fef0fc65c800f9d8fb11a2cf77dfaf"
+justification = """The shift starts at 0 and grows by 7: 0, 7, ..., 56, 63, 70. It is never 64, the only value for which
+shift < 64 and shift <= 64 differ. Both loops take at most ten bytes, and refuse the same images."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowColumnEncoder"
+method = "findDifferent"
+descriptor = "(ILjava/lang/foreign/MemorySegment;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [131]
+description = "Replaced integer addition with subtraction"
+kind = "equivalent"
+checked_at = "8de3c1de12fef0fc65c800f9d8fb11a2cf77dfaf"
+justification = """The table is searched from the place of the hash until an equal entry or a free place. The mask is a
+power of two less one, so stepping back visits every place as stepping on does, and every search and
+every entry of one table steps the same way. The table is cleared before each use and never full. An
+entry is therefore found exactly when it was entered, numbers are given in the order of first use, and
+the bytes are the same. A step costs the same in both directions, and neither is the longer one."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowColumnEncoder"
+method = "writeDictionary"
+descriptor = "(ILjava/lang/foreign/MemorySegment;Lio/sirix/page/row/RowBytes;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [31]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "8de3c1de12fef0fc65c800f9d8fb11a2cf77dfaf"
+justification = """The first loop writes one offset more, behind the last one. appendLane then packs found + 1 offsets as
+before, so the additional one is never stored, and the next dictionary writes its offsets before it reads
+them. It reads different[first + found], which lies in the array: a dictionary is only written when a
+text occurs twice, so found is less than the number of values of the column. It is one addition more for
+a dictionary, whatever its size."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowBodyEncoder"
+method = "writeGaps"
+descriptor = "(Lio/sirix/page/row/RowRecords;)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [118]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "8de3c1de12fef0fc65c800f9d8fb11a2cf77dfaf"
+justification = """The loop fills one entry more of a lane whose first rows.rows entries are stored, so the image is the
+same. firstRecord has an entry behind the last row, which is the number of records. A page with a gap has
+fewer than 1,024 records, so the slot read there lies in the array, and so does the entry written.
+Working memory is written before it is read by every lane. It is one copy more for a page, whatever its
+size."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowSplitter"
+method = "describe"
+descriptor = "(Lio/sirix/page/row/RowRecords;II)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [173]
+description = "Replaced integer addition with subtraction"
+kind = "equivalent"
+checked_at = "8de3c1de12fef0fc65c800f9d8fb11a2cf77dfaf"
+justification = """ShapeEntry.HEAD is 0: the four longs of an entry are named, and the first of them is the head. Adding 0
+to an index and subtracting it give the same index for every entry, so the same long is read or written
+with one integer operation in both programs."""
+
+[[mutant]]
+class = "io.sirix.page.row.ShapeReader"
+method = "readFields"
+descriptor = "(IIIIII)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [218]
+description = "Replaced integer addition with subtraction"
+kind = "equivalent"
+checked_at = "8de3c1de12fef0fc65c800f9d8fb11a2cf77dfaf"
+justification = """ShapeEntry.HEAD is 0: the four longs of an entry are named, and the first of them is the head. Adding 0
+to an index and subtracting it give the same index for every entry, so the same long is read or written
+with one integer operation in both programs."""
+
+[[mutant]]
+class = "io.sirix.page.row.ShapeAppender"
+method = "addNew"
+descriptor = "(Lio/sirix/page/row/ShapeBatch;)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanFalseReturnValsMutator"
+indexes = [103]
+description = "replaced boolean return with false for io/sirix/page/row/ShapeAppender::addNew"
+kind = "equivalent"
+checked_at = "8de3c1de12fef0fc65c800f9d8fb11a2cf77dfaf"
+justification = """The source says return false inside a synchronized block, where the constant is pushed before the monitor
+is left. The mutator sees a return behind an instruction that is not a constant and replaces false with
+false. The method returns the same value, and leaves the monitor and the batch in the same state."""
+
+[[mutant]]
+class = "io.sirix.page.row.ShapeAppender"
+method = "append"
+descriptor = "([JI)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanFalseReturnValsMutator"
+indexes = [53]
+description = "replaced boolean return with false for io/sirix/page/row/ShapeAppender::append"
+kind = "equivalent"
+checked_at = "8de3c1de12fef0fc65c800f9d8fb11a2cf77dfaf"
+justification = """The source says return false inside a synchronized block, where the constant is pushed before the monitor
+is left. The mutator sees a return behind an instruction that is not a constant and replaces false with
+false. The method returns the same value, and leaves the monitor and the store in the same state."""
+
+[[mutant]]
+class = "io.sirix.page.row.ShapeStore"
+method = "copy"
+descriptor = "(III)Lio/sirix/page/row/ShapeStore;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [76]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "8de3c1de12fef0fc65c800f9d8fb11a2cf77dfaf"
+justification = """The mutant enters shape keptShapes into the index of the copy before that shape is there. A copy has room
+for at least one shape more, so the arrays are long enough. The index only says where to look: a shape is
+found when its number is below the number of visible shapes and its hash and every field are equal. The
+next append gives this number to a shape, so the early entry names a shape that exists by then and is
+compared like any other. No answer, number or stored byte differs. It is one entry more for a copy,
+whatever its size."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowPageDecoder"
+method = "decodeRow"
+descriptor = "(I)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [127]
+description = "Replaced integer addition with subtraction"
+kind = "equivalent"
+checked_at = "8de3c1de12fef0fc65c800f9d8fb11a2cf77dfaf"
+justification = """ShapeEntry.HEAD is 0: the four longs of an entry are named, and the first of them is the head. Adding 0
+to an index and subtracting it give the same index for every entry, so the same long is read or written
+with one integer operation in both programs."""
+
+[[mutant]]
+class = "io.sirix.page.row.ShapeCodec"
+method = "write"
+descriptor = "([JII[BI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [26]
+description = "Replaced integer addition with subtraction"
+kind = "equivalent"
+checked_at = "8de3c1de12fef0fc65c800f9d8fb11a2cf77dfaf"
+justification = """ShapeEntry.HEAD is 0: the four longs of an entry are named, and the first of them is the head. Adding 0
+to an index and subtracting it give the same index for every entry, so the same long is read or written
+with one integer operation in both programs."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowColumns"
+method = "addShape"
+descriptor = "([JIII)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [18]
+description = "Replaced integer addition with subtraction"
+kind = "equivalent"
+checked_at = "8de3c1de12fef0fc65c800f9d8fb11a2cf77dfaf"
+justification = """ShapeEntry.HEAD is 0: the four longs of an entry are named, and the first of them is the head. Adding 0
+to an index and subtracting it give the same index for every entry, so the same long is read or written
+with one integer operation in both programs."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowColumns"
+method = "column"
+descriptor = "(II)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [47]
+description = "Replaced integer addition with subtraction"
+kind = "equivalent"
+checked_at = "8de3c1de12fef0fc65c800f9d8fb11a2cf77dfaf"
+justification = """The table is searched from the place of the hash until an equal entry or a free place. The mask is a
+power of two less one, so stepping back visits every place as stepping on does, and every search and
+every entry of one table steps the same way. The table is cleared before each use and never full. An
+entry is therefore found exactly when it was entered, numbers are given in the order of first use, and
+the bytes are the same. A step costs the same in both directions, and neither is the longer one."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowColumns"
+method = "place"
+descriptor = "(II)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [7]
+description = "Replaced integer addition with subtraction"
+kind = "equivalent"
+checked_at = "8de3c1de12fef0fc65c800f9d8fb11a2cf77dfaf"
+justification = """The value only says where the search for a column starts; path and class are compared for every entry
+that it meets. Classes are below 31, so 31 path + class and 31 path - class both give different numbers
+to different pairs, and the factor and the shift behind them spread the one as the other. The order of
+the columns is the order of first use, so the bytes are the same, with the same number of operations."""
+
+[[mutant]]
+class = "io.sirix.access.trx.page.ResourceShapes"
+method = "read"
+descriptor = "(Lio/sirix/page/PageReference;Lio/sirix/io/Reader;Lio/sirix/access/ResourceConfiguration;)Lio/sirix/page/row/ShapeTable;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [81]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "8de3c1de12fef0fc65c800f9d8fb11a2cf77dfaf"
+justification = """The two differ only for a table that was read with as many shapes as the newest one in memory and is not
+that table. Every page of a shape table adds at least one shape to the one before it, so two tables of
+one history never have the same size, and tables of a history that was cut off are forgotten at the
+truncation. The table with the size of the newest one is the newest one, and kept(head) has returned it
+before."""

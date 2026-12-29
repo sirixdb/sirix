@@ -58,7 +58,8 @@ public final class ShapeCredits {
   private static int find(final long[] table, final long hash) {
     final int first = bucket(hash);
     for (int at = first; at < first + WAYS; at++) {
-      if ((table[at] & CREDIT) != 0 && (table[at] & ~CREDIT) == (hash & ~CREDIT)) {
+      // An empty place equals a hash whose high bits are 0. It holds nothing, and it is where that shape goes.
+      if ((table[at] & ~CREDIT) == (hash & ~CREDIT)) {
         return at;
       }
     }

@@ -60,6 +60,19 @@ final class ShapeCreditsTest {
     }
   }
 
+  /** Also when the hash of the first one looks like an empty place. */
+  @Test
+  void ofFourEqualAccountsTheFirstGivesWay() {
+    final ShapeCredits credits = new ShapeCredits();
+    for (int shape = 0; shape < 5; shape++) {
+      credits.add(hash(9, shape), 10);
+    }
+    assertEquals(100, credits.missing(hash(9, 0), 100));
+    for (int shape = 1; shape < 5; shape++) {
+      assertEquals(90, credits.missing(hash(9, shape), 100), "shape " + shape);
+    }
+  }
+
   @Test
   void anAccountDoesNotOverflow() {
     final ShapeCredits credits = new ShapeCredits();
