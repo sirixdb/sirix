@@ -63,7 +63,9 @@ JSON are sampled for one, before this change as well.
 
 One of the 144 JSON histories failed in the first run, on a thread race that is older than this change
 ([below](#found-on-the-way)). No answer was wrong. The whole series ran again without a failure; the table
-counts the second run.
+counts the second run. A later repeat failed once in the harness: it asked for the index of an older revision
+while the resource that holds this index was still being truncated in the background, and got none. No answer
+was wrong. The harness now waits for that truncation, and further repeats had no failure.
 
 ## Counts
 
