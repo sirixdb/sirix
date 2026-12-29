@@ -19,6 +19,8 @@ import static io.sirix.page.NodeHistoryPageFixture.read;
 import static io.sirix.page.NodeHistoryPageFixture.record;
 import static io.sirix.page.NodeHistoryPageFixture.workingPage;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * FMT-244: how many lists the writer of a node-history page decodes to find those that it can join.
@@ -156,6 +158,20 @@ final class NodeHistoryJoinWorkBudgetTest {
     }
   }
 
+  /** The five are spread over the whole page, so two alike lists at its ends are found. */
+  @Test
+  void theFirstAndTheLastListAreLookedAt() {
+    for (final int count : new int[] {9, 33, 1_024}) {
+      final Object[] entries = new Object[SLOTS];
+      for (int i = 0; i < count; i++) {
+        entries[i] = i == 0 || i == count - 1
+            ? member(1 + i, common(0))
+            : unlike(1 + i % 700, 20 + i / 700);
+      }
+      assertJoined(1, count - 2, entries, written(entries));
+    }
+  }
+
   @Test
   void aPageOfAlikeListsDecodesEachOfThemOnceMore() {
     for (final int count : new int[] {4, 5, 9, 200}) {
@@ -197,6 +213,58 @@ final class NodeHistoryJoinWorkBudgetTest {
     }
     assertEquals(2 * 2 * (1 + 4), changed(groups(60, 50), unlikeChanges(4, 15)).decoded,
         "short lists are not looked at");
+  }
+
+  /** Of common lists that as many nodes have the first two are taken, the first one first. */
+  @Test
+  void amongEqualGroupsTheFirstOnesCount() {
+    for (int group = 0; group < 3; group++) {
+      final Object[] entries = groups(20, 20, 20);
+      final int slot = 20 * group + 3;
+      final int[] longer = Arrays.copyOf((int[]) entries[slot], 202);
+      longer[201] = longer[200] + 5;
+      final Written written = changed(entries, Map.of(slot, longer));
+      // The change leaves 19 in its group: the other two come first, and the last one is no choice.
+      assertEquals(2 * 2 * 2, written.decoded, "group " + group);
+      assertJoined(3, 1, entries, written);
+    }
+    for (int group = 0; group < 3; group++) {
+      final int[] sizes = {20, 20, 20};
+      sizes[group]++;
+      final Object[] entries = groups(sizes);
+      final int slot = 20 * group + 3;
+      final int[] longer = Arrays.copyOf((int[]) entries[slot], 202);
+      longer[201] = longer[200] + 5;
+      final Written written = changed(entries, Map.of(slot, longer));
+      // Now all three have 20.
+      assertEquals(new int[] {2, 4, 8}[group], written.decoded, "one of three equal groups: " + group);
+      assertJoined(3, group == 2
+          ? 1
+          : 0, entries, written);
+    }
+  }
+
+  @Test
+  void joiningTellsWhetherAListJoined() {
+    assertTrue(joins(groups(30)));
+    final Object[] unlike = new Object[SLOTS];
+    for (int i = 0; i < 30; i++) {
+      unlike[i] = unlike(1 + i, 20);
+    }
+    assertFalse(joins(unlike), "without a change the page is not laid out again");
+  }
+
+  private static boolean joins(final Object[] entries) {
+    final KeyValueLeafPage page = workingPage(UNSALTED, PAGE_KEY, 900, entries, false);
+    try {
+      NodeHistoryPageFixture.write(UNSALTED, page); // which puts the records into their slots
+      final NodeHistoryEncoder encoder = NodeHistoryEncoder.begin();
+      encoder.add(page);
+      encoder.shape();
+      return new NodeHistoryJoiner().join(encoder);
+    } finally {
+      page.close();
+    }
   }
 
   /** @param bytes the packed bytes of one of the lists; the others have 16 */

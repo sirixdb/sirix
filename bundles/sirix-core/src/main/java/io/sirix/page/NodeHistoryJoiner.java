@@ -140,7 +140,7 @@ final class NodeHistoryJoiner {
     final int longLists = page.longLists();
     final int commonsBefore = page.commons();
     if (commonsBefore == 0
-        ? longLists < LEAST_LISTS || page.longBytes() < longLists * LEAST_AVERAGE_BYTES
+        ? !isWorthALook(longLists, page.longBytes())
         : longLists == 0) {
       return false;
     }
@@ -156,7 +156,7 @@ final class NodeHistoryJoiner {
     chooseKnown(page, commonsBefore);
     // Most changes leave a list close to the common list that it had, and then nothing else is tried.
     joinKnown(page, CLOSE_SHIFT);
-    for (int round = 0; round < MOST_ROUNDS && isWorthALook(page) && findCommon(page); round++) {
+    for (int round = 0; round < MOST_ROUNDS && isWorthALook(lefts, bytesLeft(page)) && findCommon(page); round++) {
       if (!joinNew(page)) {
         break;
       }
@@ -165,18 +165,19 @@ final class NodeHistoryJoiner {
     return lefts < longLists;
   }
 
-  private boolean isWorthALook(final NodeHistoryEncoder page) {
-    if (lefts < LEAST_LISTS) {
-      return false;
-    }
+  private static boolean isWorthALook(final int lists, final int bytes) {
+    return lists >= LEAST_LISTS && bytes >= lists * LEAST_AVERAGE_BYTES;
+  }
+
+  private int bytesLeft(final NodeHistoryEncoder page) {
     int bytes = 0;
     for (int i = 0; i < lefts; i++) {
       bytes += page.packedBytes(left[i]);
     }
-    return bytes >= lefts * LEAST_AVERAGE_BYTES;
+    return bytes;
   }
 
-  /** The common lists that the most lists of the page have joined. */
+  /** The common lists that the most lists of the page have joined; of equal ones the first. */
   private void chooseKnown(final NodeHistoryEncoder page, final int commons) {
     knowns = 0;
     if (commons == 0) {
