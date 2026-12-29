@@ -349,6 +349,57 @@ final class ImportIdentityConformanceTest {
     assertSame(before, "yes#2", "yes");
   }
 
+  /** What was put around the content is new, the outermost element or array is not. */
+  @ParameterizedTest
+  @EnumSource(Format.class)
+  void theOutermostNodeStaysWhenTheDocumentBecomesAPartOfItself(final Format format) {
+    final String text = "public order in every street";
+    final boolean xml = format == Format.XML;
+    final Identity identity = load(format, VersioningType.SLIDING_SNAPSHOT, xml
+        ? "<l><p>" + text + "</p></l>"
+        : "[\"" + text + "\"]",
+        xml
+            ? "<l><l><p>" + text + "</p></l></l>"
+            : "[[\"" + text + "\"]]");
+
+    final Place before = requireNonNull(identity.before().get(text));
+    final Place after = requireNonNull(identity.after().get(text));
+    assertEquals(before.key(), after.key());
+    assertNotEquals(before.section(), after.section());
+  }
+
+  /** The only "p" on both sides, on the other side of a kept neighbour and beside a removed one. */
+  @Test
+  void theOnlyOpenChildOfANameIsTheSameOneAcrossAKeptNeighbour() {
+    final Identity identity = load(Format.XML, VersioningType.SLIDING_SNAPSHOT,
+        "<l><h>noon</h><p>fee</p><i>public order in every street</i></l>",
+        "<l><i>public order in every street</i><p>court</p></l>");
+
+    assertSame(identity, "fee", "court");
+  }
+
+  /** Six equal texts among entries that are all new stay in their part; another part lost its two. */
+  @Test
+  void equalTextsStayInTheirPartWithoutANeighbourToTellThemApart() {
+    final String text = "the fee is due on the first day of each month and paid to the clerk of the court";
+    final String repeated = "<p>" + text + "</p>";
+    final StringBuilder stored = new StringBuilder();
+    final StringBuilder imported = new StringBuilder();
+    for (int i = 0; i < 6; i++) {
+      stored.append("<p>old").append((char) ('a' + i)).append("</p>").append(repeated);
+      imported.append("<p>new").append((char) ('a' + i)).append("</p>").append(repeated);
+    }
+    final String other = "<a>" + "<p>lawns and gardens after dark</p>";
+    final Identity identity = load(Format.XML, VersioningType.SLIDING_SNAPSHOT,
+        "<l>" + other + repeated + repeated + "</a><b>" + stored + "<p>oldz</p></b></l>",
+        "<l>" + other + "</a><b>" + imported + "<p>newz</p></b></l>");
+
+    assertSame(identity, text + "#3", text);
+    for (int i = 2; i <= 6; i++) {
+      assertSame(identity, text + '#' + (i + 2), text + '#' + i);
+    }
+  }
+
   /** The change is in the only part that is not as it was, whatever stands before that part. */
   @Test
   void theFirstOfTwoEqualTextsIsTheChangedOneInANestedPart() {

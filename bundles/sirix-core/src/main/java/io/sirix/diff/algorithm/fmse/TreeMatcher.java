@@ -320,19 +320,17 @@ public final class TreeMatcher {
 
   /** Matches texts that share most of their words, wherever they are. */
   private void matchSimilarTexts() {
-    oldOpen.clear();
-    newOpen.clear();
-    collectTexts(oldTree, newOfOld, oldOpen);
-    collectTexts(newTree, oldOfNew, newOpen);
-    similarPairs.find(oldOpen, newOpen, SIMILAR);
+    similarPairs.find(openTexts(oldTree, newOfOld), openTexts(newTree, oldOfNew), SIMILAR);
   }
 
-  private static void collectTexts(final TreeSnapshot tree, final int[] partners, final IntArrayList texts) {
+  private static IntArrayList openTexts(final TreeSnapshot tree, final int[] partners) {
+    final IntArrayList texts = new IntArrayList();
     for (int node = 1; node < tree.size(); node++) {
       if (partners[node] == UNMATCHED && tree.end(node) == node + 1 && tree.weight(node) >= SIGNIFICANT) {
         texts.add(node);
       }
     }
+    return texts;
   }
 
   /**
@@ -541,9 +539,9 @@ public final class TreeMatcher {
       if (!fromTheEnds) {
         return;
       }
-      position = beside < 0
-          ? 0
-          : oldChildren.size() - 1;
+      position = beside == newChildren.size()
+          ? oldChildren.size() - 1
+          : 0;
     } else {
       final int neighbour = oldOfNew[newChildren.getInt(beside)];
       if (neighbour == UNMATCHED || oldTree.parent(neighbour) != oldParent) {
