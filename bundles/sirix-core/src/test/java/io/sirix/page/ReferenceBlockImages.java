@@ -29,7 +29,7 @@ public final class ReferenceBlockImages {
 
   /** Append one older fragment to {@code reference}, whose hash is of its head alone. */
   public static PageReference fragment(final PageReference reference, final int revision, final long key) {
-    return reference.addPageFragment(new PageFragmentKeyImpl(revision, key, 0, 0));
+    return reference.addPageFragment(new PageFragmentKeyImpl(revision, key));
   }
 
   public static boolean isRegular(final long key) {

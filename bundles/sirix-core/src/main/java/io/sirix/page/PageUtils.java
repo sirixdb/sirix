@@ -1,5 +1,6 @@
 package io.sirix.page;
 
+import io.sirix.index.hot.page.HOTIndirectPage;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.access.DatabaseType;
 import io.sirix.access.ResourceConfiguration;
@@ -162,6 +163,19 @@ public final class PageUtils {
     if (page instanceof FullReferencesPage frp) {
       for (int i = 0, n = frp.getReferencesCount(); i < n; i++) {
         final PageReference ref = frp.referenceAt(i);
+        if (ref != null) {
+          ref.setDatabaseId(databaseId);
+          ref.setResourceId(resourceId);
+        }
+      }
+      return;
+    }
+
+    // Every step down an index that misses the cache reads one of these, and getReferences() makes a
+    // list of its children.
+    if (page instanceof HOTIndirectPage parent) {
+      for (int i = 0, n = parent.getNumChildren(); i < n; i++) {
+        final PageReference ref = parent.getChildReference(i);
         if (ref != null) {
           ref.setDatabaseId(databaseId);
           ref.setResourceId(resourceId);

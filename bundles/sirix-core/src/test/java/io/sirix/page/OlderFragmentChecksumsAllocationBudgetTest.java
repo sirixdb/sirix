@@ -160,7 +160,7 @@ final class OlderFragmentChecksumsAllocationBudgetTest {
   private static PageReference reference(final int older) {
     final PageReference reference = new PageReference().setKey(8L * 1_000);
     for (int i = 1; i <= older; i++) {
-      reference.addPageFragment(new PageFragmentKeyImpl(1_000 - i, 8L * (1_000 - i), 0, 0));
+      reference.addPageFragment(new PageFragmentKeyImpl(1_000 - i, 8L * (1_000 - i)));
     }
     assertEquals(older, List.copyOf(reference.getPageFragments()).size());
     return reference;

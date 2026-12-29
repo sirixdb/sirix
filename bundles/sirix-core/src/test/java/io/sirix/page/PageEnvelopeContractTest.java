@@ -148,9 +148,10 @@ public final class PageEnvelopeContractTest {
                                                                                         .contains(requiredMessage));
     final byte[] unknownFlag = oldBytes.clone();
     // 0x40 announces the checksum list of a kind that is stored as a fragment (FMT-249).
-    unknownFlag[2] |= page instanceof HOTLeafPage
+    final byte unknown = (byte) (page instanceof HOTLeafPage
         ? 0x20
-        : 0x40;
+        : 0x40);
+    unknownFlag[2] |= unknown;
     final BytesIn<?> unknownFlagSource = Bytes.wrapForRead(unknownFlag);
     assertTrue(assertThrows(unsupportedType,
         () -> persister.deserializePage(CONFIG, unknownFlagSource, SerializationType.DATA)).getMessage()

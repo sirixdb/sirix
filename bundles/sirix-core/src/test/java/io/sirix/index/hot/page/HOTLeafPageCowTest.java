@@ -116,7 +116,7 @@ final class HOTLeafPageCowTest {
     final HOTLeafPage source = newPopulatedLeaf(indexType, 1);
     final HOTLeafPage failingFragment = mock(HOTLeafPage.class);
     final StorageEngineReader reader = mock(StorageEngineReader.class);
-    final List<PageFragmentKey> originalFragments = List.of(new PageFragmentKeyImpl(1, 16L, 1L, 1L));
+    final List<PageFragmentKey> originalFragments = List.of(new PageFragmentKeyImpl(1, 16L));
     final PageReference reference = new PageReference().setKey(17L).setPageFragments(originalFragments);
     final List<HOTLeafPage> fragments = List.of(failingFragment);
     final AssertionError carryFailure = new AssertionError("injected carry-forward failure");
@@ -178,7 +178,7 @@ final class HOTLeafPageCowTest {
     final HOTLeafPage source = newPopulatedLeaf(IndexType.PATH, 1);
     final HOTLeafPage olderFragment = newPopulatedLeaf(IndexType.PATH, 1);
     final StorageEngineReader reader = mock(StorageEngineReader.class);
-    final List<PageFragmentKey> originalFragments = List.of(new PageFragmentKeyImpl(1, 16L, 1L, 1L));
+    final List<PageFragmentKey> originalFragments = List.of(new PageFragmentKeyImpl(1, 16L));
     final PageReference reference = new PageReference().setKey(17L).setPageFragments(originalFragments);
     final List<HOTLeafPage> fragments = List.of(olderFragment);
     final IllegalStateException releaseFailure = new IllegalStateException("injected fragment release failure");

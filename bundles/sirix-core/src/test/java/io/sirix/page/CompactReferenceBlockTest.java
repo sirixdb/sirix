@@ -95,22 +95,6 @@ final class CompactReferenceBlockTest {
     assertImage("0000", fullBody(new PageReference[Constants.INP_REFERENCE_COUNT]));
   }
 
-  /**
-   * Fragments of several resources in turn: neighbours of one resource may share what they say of it.
-   */
-  @Test
-  void anOlderFragmentNamesItsDatabaseAndItsResource() {
-    final long[][] owners = {{5, 6}, {5, 7}, {8, 7}, {8, 7}, {0, 0}, {0, 7}, {5, 0}, {5, 6}};
-    final List<PageFragmentKeyImpl> fragments = new ArrayList<>();
-    for (final long[] owner : owners) {
-      fragments.add(new PageFragmentKeyImpl(3, 160, owner[0], owner[1]));
-    }
-    for (int i = 0; i < owners.length; i++) {
-      assertEquals(owners[i][0], fragments.get(i).databaseId(), "fragment " + i);
-      assertEquals(owners[i][1], fragments.get(i).resourceId(), "fragment " + i);
-    }
-  }
-
   @Test
   void aChildWithoutAKeyTakesOneByte() {
     final List<PageReference> references = List.of(new PageReference(), reference(16));

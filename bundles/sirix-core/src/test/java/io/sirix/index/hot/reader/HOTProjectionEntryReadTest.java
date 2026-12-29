@@ -945,7 +945,7 @@ final class HOTProjectionEntryReadTest {
         return images.get(offset);
       });
       for (int revision = headRevision - 1; revision >= 1; revision--) {
-        chain.addPageFragment(new PageFragmentKeyImpl(revision, revision, 0, 0));
+        chain.addPageFragment(new PageFragmentKeyImpl(revision, revision));
       }
       storage = new NodeStorageEngineReader(1, session, new UberPage(), headRevision, disk, buffers,
           mock(RevisionRootPageReader.class), null);

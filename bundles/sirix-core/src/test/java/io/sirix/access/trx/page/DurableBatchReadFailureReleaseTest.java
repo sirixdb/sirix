@@ -201,9 +201,9 @@ final class DurableBatchReadFailureReleaseTest {
   private PageReference chainFailingAtItsLastFragment(final HOTLeafPage head, final HOTLeafPage first,
       final HOTLeafPage second, final SirixIOException injected) {
     final PageReference chain = new PageReference().setKey(100L);
-    chain.addPageFragment(new PageFragmentKeyImpl(3, 200L, 0L, 0L));
-    chain.addPageFragment(new PageFragmentKeyImpl(2, 300L, 0L, 0L));
-    chain.addPageFragment(new PageFragmentKeyImpl(1, 400L, 0L, 0L));
+    chain.addPageFragment(new PageFragmentKeyImpl(3, 200L));
+    chain.addPageFragment(new PageFragmentKeyImpl(2, 300L));
+    chain.addPageFragment(new PageFragmentKeyImpl(1, 400L));
     when(disk.read(any(PageReference[].class), any(ResourceConfiguration.class))).thenReturn(null);
     when(disk.read(any(PageReference.class), any(ResourceConfiguration.class))).thenAnswer(invocation -> {
       final long key = invocation.<PageReference>getArgument(0).getKey();

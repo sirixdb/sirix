@@ -583,8 +583,7 @@ final class RestoreWindowConformanceTest {
     final List<KeyValueLeafPage> pages = pages(config, fragments);
     try {
       final PageReference reference = new PageReference().setKey(99L);
-      final List<PageFragmentKey> chain =
-          List.of(new PageFragmentKeyImpl(fragments - 1, 88L, DATABASE_ID, RESOURCE_ID));
+      final List<PageFragmentKey> chain = List.of(new PageFragmentKeyImpl(fragments - 1, 88L));
       reference.setPageFragments(new ArrayList<>(chain));
       final TransactionIntentLog log = mock(TransactionIntentLog.class);
 
@@ -618,10 +617,10 @@ final class RestoreWindowConformanceTest {
     final List<KeyValueLeafPage> pages = pages(config, fragments);
     final List<PageFragmentKey> older = new ArrayList<>();
     for (int revision = fragments - 1; revision >= 1; revision--) {
-      older.add(new PageFragmentKeyImpl(revision, 10L * revision, DATABASE_ID, RESOURCE_ID));
+      older.add(new PageFragmentKeyImpl(revision, 10L * revision));
     }
     final List<PageFragmentKey> expected = new ArrayList<>();
-    expected.add(new PageFragmentKeyImpl(fragments, 10L * fragments, DATABASE_ID, RESOURCE_ID));
+    expected.add(new PageFragmentKeyImpl(fragments, 10L * fragments));
     expected.addAll(older);
     PageContainer container = null;
     try {

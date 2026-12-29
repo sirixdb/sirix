@@ -443,15 +443,14 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   /** ACTIVE -> RETIRED -> RELEASING -> RELEASED; retirement prevents any new map access. */
   private final AtomicInteger sideReferenceLifecycle = new AtomicInteger(SIDE_REFERENCES_ACTIVE);
 
-  /** Expected side references of a compact raw image; fastutil resizes past it on demand. */
-  private static final int COMPACT_SIDE_REFERENCE_CAPACITY = 2;
+  /**
+   * Side references a leaf is made for. Few leaves have any, and every commit makes some leaves for
+   * each page it changes; the table grows past it on demand.
+   */
+  private static final int SIDE_REFERENCE_CAPACITY = 2;
 
   /** Fastutil table scan with no values-view, iterator, list, or lambda allocation per epoch. */
   private static final class SideReferenceMap extends Long2ObjectOpenHashMap<PageReference> {
-    SideReferenceMap() {
-      super();
-    }
-
     SideReferenceMap(final int expected) {
       super(expected);
     }
@@ -641,7 +640,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     this.usedSlotMemorySize = 0;
     this.commonPrefix = EMPTY_PREFIX;
     this.commonPrefixLen = 0;
-    this.pageReferences = new SideReferenceMap();
+    this.pageReferences = new SideReferenceMap(SIDE_REFERENCE_CAPACITY);
 
     // Every Java-heap object needed to own the frame is allocated before allocator.allocate().
     // From acquisition through publication, only primitive/field stores remain.
@@ -721,10 +720,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
         ? commonPrefix
         : EMPTY_PREFIX;
     this.commonPrefixLen = commonPrefixLen;
-    // A decoder-only image rarely carries side references; the map still grows on demand.
-    this.pageReferences = binarySearchOnly
-        ? new SideReferenceMap(COMPACT_SIDE_REFERENCE_CAPACITY)
-        : new SideReferenceMap();
+    this.pageReferences = new SideReferenceMap(SIDE_REFERENCE_CAPACITY);
     final MemorySegment suppliedMemory = Objects.requireNonNull(slotMemory);
     // Compute the allocator binding before entering the seqlock publication window. A zero-copy
     // leaf then corrects the binding through setStampBaseSegment before it is published.
@@ -3824,6 +3820,9 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
       // page can never contain this marker, and map replacement/removal does not mutate the shared ref.
       beginSideReferenceRead();
       try {
+        if (pageReferences.size() > SIDE_REFERENCE_CAPACITY) {
+          copy.pageReferences = new SideReferenceMap(pageReferences.size());
+        }
         for (var entry : pageReferences.long2ObjectEntrySet()) {
           final PageReference reference = entry.getValue();
           if (reference.hasPendingPageWrite()) {

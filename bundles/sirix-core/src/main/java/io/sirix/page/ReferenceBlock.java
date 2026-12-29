@@ -6,6 +6,7 @@ import io.sirix.page.interfaces.PageFragmentKey;
 import io.sirix.page.pax.VarInt;
 import io.sirix.settings.Constants;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -294,6 +295,7 @@ final class ReferenceBlock {
     if (!raw && !allRegular) {
       throw refusal("fragment distances for the head key " + headKey + ", which is not regular");
     }
+    final List<PageFragmentKey> fragments = new ArrayList<>((int) count);
     long previousKey = headKey;
     long revision = 0;
     for (int index = 0; index < count; index++) {
@@ -325,13 +327,13 @@ final class ReferenceBlock {
         }
         key = previousKey - (distance << 3);
       }
-      // Database and resource IDs are set by PageUtils.fixupPageReferenceIds once the page is read.
-      reference.addPageFragment(new PageFragmentKeyImpl((int) revision, key, 0, 0));
+      fragments.add(new PageFragmentKeyImpl((int) revision, key));
       previousKey = key;
     }
     if (raw && allRegular) {
       throw refusal("raw fragment keys although the head key and every fragment key are regular");
     }
+    reference.setPageFragments(fragments);
   }
 
   private static long readUnsigned(final BytesIn<?> in) {

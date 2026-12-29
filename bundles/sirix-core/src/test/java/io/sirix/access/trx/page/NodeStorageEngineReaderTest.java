@@ -89,7 +89,7 @@ public final class NodeStorageEngineReaderTest {
         when(storage.read(any(PageReference[].class), eq(config))).thenReturn(new KeyValueLeafPage[] {older});
         final PageReference reference = new PageReference().setKey(4096);
         if (chain) {
-          reference.setPageFragments(List.of(new PageFragmentKeyImpl(1, 8192, 0L, 0L)));
+          reference.setPageFragments(List.of(new PageFragmentKeyImpl(1, 8192)));
         }
         try {
           final IllegalStateException failure =
@@ -195,8 +195,7 @@ public final class NodeStorageEngineReaderTest {
       });
 
       final PageReference chainReference =
-          new PageReference().setKey(headOffset)
-                             .setPageFragments(List.of(new PageFragmentKeyImpl(1, fragmentOffset, 0L, 0L)));
+          new PageReference().setKey(headOffset).setPageFragments(List.of(new PageFragmentKeyImpl(1, fragmentOffset)));
       try (final var trx = new NodeStorageEngineReader(1, resourceManagerMock, new UberPage(), 3, pageReader,
           bufferManager, mock(RevisionRootPageReader.class), mock(TransactionIntentLog.class))) {
         final SirixIOException failure =
