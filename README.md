@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-<a href="https://demo.sirix.io"><b>🟢 Live Demo</b></a> · <a href="docs/WHY-SIRIX.md"><b>Why SirixDB</b></a> · <a href="docs/README.md"><b>Docs</b></a> · <a href="https://sirix.io"><b>Website</b></a> · <a href="https://discord.gg/yC33wVpv7t"><b>Discord</b></a> · <a href="https://sirix.discourse.group/"><b>Forum</b></a>
+<a href="https://demo.sirix.io"><b>🟢 Live Demo</b></a> · <a href="docs/FIRST_PROGRAM.md"><b>Your first program</b></a> · <a href="docs/WHY-SIRIX.md"><b>Why SirixDB</b></a> · <a href="docs/README.md"><b>Docs</b></a> · <a href="https://sirix.io"><b>Website</b></a> · <a href="https://discord.gg/yC33wVpv7t"><b>Discord</b></a> · <a href="https://sirix.discourse.group/"><b>Forum</b></a>
 </p>
 
 <p align="center"><i>Status: <b>1.0.0-beta</b> — usable today and actively developed. The on-disk format and public APIs are stabilizing toward a 1.0 release; feedback from real use is exactly what we're looking for.</i></p>
@@ -93,7 +93,9 @@ curl 'localhost:9443/shop/doc/diff?first-revision=1&second-revision=2'
 Stop the server with `docker stop sirix-first-run`. The data lives inside this disposable container
 and is removed with it.
 
-**Where to go next:** [`docs/QUICKSTART.md`](docs/QUICKSTART.md) continues with queries, more
+**Where to go next:** [Your first program](docs/FIRST_PROGRAM.md) is a small Java project to copy: it
+stores a document, changes it, shows what changed and asks what was known on an earlier day, without
+Docker or a server. [`docs/QUICKSTART.md`](docs/QUICKSTART.md) continues with queries, more
 updates, history and diffs. For grouped JSON revision comparisons and subtree navigation, see the
 [diff-annotated read guide](docs/DIFF_READ.md) (newer than the image above: build from source). The
 [OpenAPI specification](bundles/sirix-rest-api/src/main/resources/openapi.yaml) defines the endpoint
@@ -444,7 +446,31 @@ Register that binary in your MCP client with `--database-path /path/to/data` (ad
 implementation("io.sirix:sirix-core:1.0.0-beta7")
 ```
 
-Use **JDK 25** and Maven 3.9 or newer. The
+Start with [Your first program](docs/FIRST_PROGRAM.md): a project for Maven and Gradle with JSON and
+XML, one JVM option (`--add-modules=jdk.incubator.vector`), and the dependency `sirix-query` for
+queries. In versions after 1.0.0-beta7, `JsonNewVersion.store(session, document)` takes a whole new JSON
+document and returns what changed.
+
+**XML works the same way.** This changes one sentence of a law and reads what it said before
+([whole program](docs/examples/first-program/src/main/java/LawHistory.java)):
+
+```java
+try (var writer = session.beginNodeTrx()) {
+  writer.moveTo(sentence);                    // the key of the text node
+  writer.setValue("Shops close at 22:00.");
+  writer.commit();                            // revision 2
+}
+try (var reader = session.beginNodeReadOnlyTrx(1)) {
+  reader.moveTo(sentence);
+  System.out.println(reader.getValue());      // Shops close at 20:00.
+}
+```
+
+**Version 1.0 cannot erase data from old revisions.** A deleted value stays readable in the revisions
+that had it; to remove it from disk you have to drop or replace the whole resource with its history
+([Preparing for erasure](docs/ERASURE_PREPARATION.md)).
+
+A second, smaller example needs **JDK 25** and Maven 3.9 or newer. The
 [runnable example](docs/examples/embedded/src/main/java/io/sirix/examples/EmbeddedFirstRun.java)
 creates an isolated temporary database, commits two revisions and verifies the
 original value survives. Its standalone Maven project is in
@@ -453,7 +479,7 @@ original value survives. Its standalone Maven project is in
 ```bash
 git clone https://github.com/sirixdb/sirix.git
 cd sirix
-MAVEN_OPTS="--enable-preview --enable-native-access=ALL-UNNAMED --add-modules=jdk.incubator.vector --add-exports=java.base/jdk.internal.ref=ALL-UNNAMED --add-exports=java.base/sun.nio.ch=ALL-UNNAMED --add-exports=jdk.unsupported/sun.misc=ALL-UNNAMED" mvn -f docs/examples/embedded/pom.xml compile exec:java
+MAVEN_OPTS="--add-modules=jdk.incubator.vector --enable-native-access=ALL-UNNAMED" mvn -f docs/examples/embedded/pom.xml compile exec:java
 ```
 
 Expected output includes `hello`, then `updated`, then the database path. Dependencies
@@ -837,17 +863,8 @@ cd sirix
 - Java 25+
 - Gradle 9.1+ (or use included wrapper)
 
-**JVM flags** (required for running):
-```
---enable-preview
---add-exports=java.base/jdk.internal.ref=ALL-UNNAMED
---add-exports=java.base/sun.nio.ch=ALL-UNNAMED
---add-exports=jdk.unsupported/sun.misc=ALL-UNNAMED
---add-opens=java.base/java.lang=ALL-UNNAMED
---add-opens=java.base/java.lang.reflect=ALL-UNNAMED
---add-opens=java.base/java.io=ALL-UNNAMED
---add-opens=java.base/java.util=ALL-UNNAMED
-```
+**JVM option** (required for running): `--add-modules=jdk.incubator.vector`. The
+[operations guide](docs/operations.md#2-jvm-options) says where to add it.
 
 **Build native binaries**:
 

@@ -2,6 +2,17 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [JAPI-118](JAPI-java-api.md#japi-118--a-new-version-in-one-call) and
+  [JAPI-308](JAPI-java-api.md#japi-308--a-new-version-keeps-the-identity-of-its-fields). One call stores
+  a complete new JSON document as the next revision and returns the difference. In an import, a field
+  that keeps its name and its JSON type keeps its node key, so its history goes on when the value
+  changes. This changes the difference and the node keys after `jn:import`, not its document, and no
+  stored byte changes its form.
+- Add [JAPI-114](JAPI-java-api.md#japi-114--one-jvm-option) to
+  [JAPI-117](JAPI-java-api.md#japi-117--one-dependency-is-enough-to-compile). A program needs one JVM
+  option, `--add-modules=jdk.incubator.vector`; the first call names it when it is missing; the
+  library leaves standard output to the program; `sirix-query` alone is enough to compile. No stored
+  byte changes.
 - Add [TXN-912](TXN-transactions-durability.md#txn-912--a-write-takes-effect-or-is-refused). A call that
   returns normally has taken effect, however large the value and however full the page, and a commit
   stores what the transaction read. A change that cannot be stored is refused with an exception that

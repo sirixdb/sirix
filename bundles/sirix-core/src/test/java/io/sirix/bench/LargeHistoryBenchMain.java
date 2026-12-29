@@ -50,11 +50,10 @@ import java.util.Locale;
  * a single colon-joined line works):
  * 
  * <pre>
- *   javac --enable-preview --release 25 --add-modules jdk.incubator.vector \
+ *   javac --release 25 --add-modules jdk.incubator.vector \
  *     -cp "$(cat /tmp/sirix-test-cp.txt)" -d /tmp/wave4-d/classes \
  *     bundles/sirix-core/src/test/java/io/sirix/bench/LargeHistoryBenchMain.java
- *   java --enable-preview --add-modules jdk.incubator.vector --enable-native-access=ALL-UNNAMED \
- *     --add-opens java.base/sun.nio.ch=ALL-UNNAMED --add-opens java.base/java.nio=ALL-UNNAMED \
+ *   java --add-modules jdk.incubator.vector --enable-native-access=ALL-UNNAMED \
  *     -Xms1g -Xmx4g -cp "/tmp/wave4-d/classes:$(cat /tmp/sirix-test-cp.txt)" \
  *     io.sirix.bench.LargeHistoryBenchMain 10000
  * </pre>

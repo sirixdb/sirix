@@ -27,8 +27,11 @@ here, so the index stays a complete map of the directory. A new document needs a
 
 | Doc | Status | What it covers |
 |-----|--------|----------------|
+| [FIRST_PROGRAM.md](FIRST_PROGRAM.md) | Guide | Your first Java program: store a document, change it, see what changed, ask with both dates; JSON and XML, Maven and Gradle. |
+| [examples/first-program](examples/first-program/README.md) | Guide | The project of that page, ready to copy: commands and what each program shows. |
 | [QUICKSTART.md](QUICKSTART.md) | Guide | Start the REST server, query versioned data, diff and revert an edit. |
 | [AGENT_QUICKSTART.md](AGENT_QUICKSTART.md) | Guide | Reversible JVM, REST and JSONiq workflows, timestamp selection and retention. |
+| [FIRST_HOUR.md](FIRST_HOUR.md) | Report | How far a stranger gets in one hour, which start options are needed, and open decisions. |
 | [DIFF_READ.md](DIFF_READ.md) | Guide | The diff-annotated JSON resource read: requesting two revisions at once, navigating collapsed subtrees and grouped changes, the three change sources and what this staged delivery does and does not verify. |
 | [WHY-SIRIX.md](WHY-SIRIX.md) | Guide | Why a versioned document store: history as the data model, what it buys a caller, and where the trade-offs sit. |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Guide | How SirixDB works: the node-tree encoding, copy-on-write page layout, sliding-snapshot versioning, indexes, and the bitemporal model. The best single doc for understanding the system. |
