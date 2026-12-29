@@ -5,11 +5,16 @@ package io.sirix.query.scan;
 
 import com.sun.management.ThreadMXBean;
 import io.brackit.query.Query;
-import io.brackit.query.jdm.Sequence;
 import io.sirix.access.Databases;
 import io.sirix.access.trx.page.RowPagesSwitch;
+import io.sirix.api.Database;
+import io.sirix.api.json.JsonNodeReadOnlyTrx;
+import io.sirix.api.json.JsonResourceSession;
 import io.sirix.budget.EngineWorkCounters;
+import io.sirix.cache.IndexLogKey;
+import io.sirix.index.IndexType;
 import io.sirix.index.projection.ProjectionIndexCatalog;
+import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.RowPagesInStores;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
@@ -23,6 +28,7 @@ import io.sirix.query.bench.jsonbench.JsonBenchLoadMain;
 import io.sirix.query.bench.jsonbench.JsonBenchQueries;
 import io.sirix.query.bench.jsonbench.JsonBenchSchema;
 import io.sirix.query.json.BasicJsonDBStore;
+import io.sirix.settings.Constants;
 
 import java.io.IOException;
 import java.io.PrintWriter;
@@ -41,10 +47,12 @@ import java.util.concurrent.TimeUnit;
  *
  * <pre>
  *   RowScanCounts load SLOTTED|ROWS SH1|CLICKBENCH|JSONBENCH STORE SOURCE
+ *   RowScanCounts forms STORE DATABASE RESOURCE
  *   RowScanCounts allocation|callgrind WORKLOAD STORE QUERIES|all WARMUP
  * </pre>
  *
- * {@code allocation} prints for each query, once with empty caches and once with what WARMUP runs left, the bytes
+ * {@code forms} says how many pages of the last revision of a store have which form, so that no table compares a
+ * store with itself. {@code allocation} prints for each query, once with empty caches and once with what WARMUP runs left, the bytes
  * that the process allocates, the reads from the store and the pages that made their slotted form.
  * {@code callgrind} has to run under {@code valgrind --tool=callgrind --instr-atstart=no} and writes one dump
  * for each of these runs. Start it with one processor ({@code -XX:ActiveProcessorCount=1}): the work must not depend on
@@ -57,6 +65,8 @@ public final class RowScanCounts {
   public static void main(final String[] arguments) throws Exception {
     if (arguments[0].equals("load")) {
       load(arguments);
+    } else if (arguments[0].equals("forms")) {
+      forms(arguments);
     } else {
       count(arguments);
     }
@@ -87,6 +97,29 @@ public final class RowScanCounts {
     }
   }
 
+  private static void forms(final String[] arguments) {
+    int rows = 0;
+    int slotted = 0;
+    try (final Database<JsonResourceSession> database =
+        Databases.openJsonDatabase(Path.of(arguments[1]).resolve(arguments[2]));
+        final JsonResourceSession session = database.beginResourceSession(arguments[3]);
+        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx()) {
+      final long pages = (cursor.getMaxNodeKey() >>> Constants.NDP_NODE_COUNT_EXPONENT) + 1;
+      for (long key = 0; key < pages; key++) {
+        final var found = cursor.getStorageEngineReader().getRecordPage(
+            new IndexLogKey(IndexType.DOCUMENT, key, 0, cursor.getRevisionNumber()));
+        if (found != null && found.page() instanceof KeyValueLeafPage page) {
+          if (page.holdsRows()) {
+            rows++;
+          } else {
+            slotted++;
+          }
+        }
+      }
+    }
+    System.out.println("forms " + arguments[1] + ": " + rows + " of rows, " + slotted + " slotted");
+  }
+
   private static Map<Integer, String> queries(final String workload) {
     final Map<Integer, String> queries = new LinkedHashMap<>();
     switch (workload) {
@@ -114,19 +147,19 @@ public final class RowScanCounts {
     }
     final int warmup = Integer.parseInt(arguments[4]);
     final ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
-    for (final Map.Entry<Integer, String> query : queries.entrySet()) {
-      for (final boolean cold : new boolean[] {true, false}) {
-        try (var store = BasicJsonDBStore.newBuilder().location(Path.of(arguments[2])).build();
-            var context = SirixQueryContext.createWithJsonStore(store);
-            var chain = SirixCompileChain.createWithJsonStore(store)) {
+    try (var store = BasicJsonDBStore.newBuilder().location(Path.of(arguments[2])).build();
+        var context = SirixQueryContext.createWithJsonStore(store)) {
+      for (final Map.Entry<Integer, String> query : queries.entrySet()) {
+        for (final boolean cold : new boolean[] {true, false}) {
+          long best = Long.MAX_VALUE;
           for (int run = 0; run < warmup; run++) {
-            if (cold) {
-              clear();
-            }
-            answer(chain, context, query.getValue());
+            final long from = threads.getCurrentThreadCpuTime();
+            answer(store, context, query.getValue());
+            best = Math.min(best, threads.getCurrentThreadCpuTime() - from);
           }
           if (cold) {
-            clear();
+            ProjectionIndexCatalog.clearCache();
+            Databases.clearGlobalCaches();
           }
           System.gc();
           final long reads = EngineWorkCounters.SCRATCH_READ_BORROWS.read();
@@ -136,7 +169,7 @@ public final class RowScanCounts {
             control("--instr=on");
           }
           final long start = System.nanoTime();
-          final String answer = answer(chain, context, query.getValue());
+          final String answer = answer(store, context, query.getValue());
           final long nanos = System.nanoTime() - start;
           if (callgrind) {
             control("--dump=" + arguments[1] + '-' + query.getKey() + (cold
@@ -144,28 +177,24 @@ public final class RowScanCounts {
                 : "-warm"));
             control("--instr=off");
           }
-          System.out.printf("count %s %d %s bytes %d reads %d expanded %d micros %d answer %08x %d%n", arguments[1],
+          System.out.printf("count %s %d %s bytes %d reads %d expanded %d micros %d best %d answer %08x %d%n", arguments[1],
               query.getKey(), cold
                   ? "cold"
                   : "warm",
               threads.getTotalThreadAllocatedBytes() - bytes, EngineWorkCounters.SCRATCH_READ_BORROWS.read() - reads,
-              RowPagesInStores.expandedPages() - expanded, nanos / 1_000, answer.hashCode(), answer.length());
+              RowPagesInStores.expandedPages() - expanded, nanos / 1_000, best / 1_000,
+              answer.hashCode(), answer.length());
         }
       }
     }
   }
 
-  private static void clear() {
-    ProjectionIndexCatalog.clearCache();
-    Databases.clearGlobalCaches();
-  }
-
-  private static String answer(final SirixCompileChain chain, final SirixQueryContext context, final String query)
+  /** With a chain of its own, because the executor of a chain keeps the results of the queries it has answered. */
+  private static String answer(final BasicJsonDBStore store, final SirixQueryContext context, final String query)
       throws IOException {
-    final Sequence result = new Query(chain, query).execute(context);
     final StringWriter text = new StringWriter();
-    try (final PrintWriter out = new PrintWriter(text)) {
-      new SirixStringSerializer(out).serialize(result);
+    try (var chain = SirixCompileChain.createWithJsonStore(store); final PrintWriter out = new PrintWriter(text)) {
+      new SirixStringSerializer(out).serialize(new Query(chain, query).execute(context));
     }
     return text.toString();
   }

@@ -123,11 +123,11 @@ final class RowPageQueryConformanceTest {
     for (final String query : QUERIES) {
       Databases.clearGlobalCaches();
       try (var store = BasicJsonDBStore.newBuilder().location(location).build();
-          var context = SirixQueryContext.createWithJsonStore(store);
-          var chain = SirixCompileChain.createWithJsonStore(store)) {
+          var context = SirixQueryContext.createWithJsonStore(store)) {
         for (int i = 0; i < 2; i++) {
           final StringWriter answer = new StringWriter();
-          try (PrintWriter out = new PrintWriter(answer)) {
+          // The executor of a chain keeps the results of its queries, so the second run needs one of its own to scan.
+          try (var chain = SirixCompileChain.createWithJsonStore(store); PrintWriter out = new PrintWriter(answer)) {
             new StringSerializer(out).serialize(new Query(chain, query).execute(context));
           }
           answers.add(query + "\n  = " + answer);
