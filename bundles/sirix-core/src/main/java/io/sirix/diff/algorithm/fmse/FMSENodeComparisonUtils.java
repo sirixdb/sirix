@@ -4,6 +4,8 @@ import io.sirix.access.Utils;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.brackit.query.atomic.QNm;
 
+import org.jspecify.annotations.Nullable;
+
 import java.util.Objects;
 
 class FMSENodeComparisonUtils {
@@ -138,41 +140,71 @@ class FMSENodeComparisonUtils {
     return true;
   }
 
+  /** What the id attributes above two nodes say about them. */
+  enum AncestorIds {
+    /** The nearest ids are the same: both nodes belong to the same identified element. */
+    SAME,
+
+    /** The nearest ids differ, or only one of the nodes is below an identified element. */
+    DIFFERENT,
+
+    /** Neither node is below an identified element. */
+    ABSENT
+  }
+
   /**
-   * Check if one of the ancestors has an id.
+   * Compares the nearest ancestors that carry an id.
    *
    * @param oldKey start key in old revision
    * @param newKey start key in new revision
-   * @return {@code true} if all ancestors up to the start keys of the FMSE-algorithm, {@code false}
-   *         otherwise
+   * @param id name of the id attribute
+   * @return what the ids say
    */
-  boolean checkIfAncestorIdsMatch(final long oldKey, final long newKey, final QNm id) {
+  AncestorIds compareAncestorIds(final long oldKey, final long newKey, final QNm id) {
     assert oldKey >= 0;
     assert newKey >= 0;
-    oldRtx.moveTo(oldKey);
-    newRtx.moveTo(newKey);
-    boolean retVal = false;
-    if (oldRtx.hasParent() && newRtx.hasParent()) {
-      do {
-        oldRtx.moveToParent();
-        newRtx.moveToParent();
-
-        if (oldRtx.isElement() && newRtx.isElement() && oldRtx.moveToAttributeByName(id)
-            && newRtx.moveToAttributeByName(id)) {
-          if (newRtx.getValue().equals(oldRtx.getValue()))
-            retVal = true;
-        } else {
-          retVal = false;
-          break;
-        }
-      } while (oldRtx.getNodeKey() != oldStartKey && newRtx.getNodeKey() != newStartKey && oldRtx.hasParent()
-          && newRtx.hasParent());
+    final String oldId = nearestAncestorId(oldRtx, oldKey, oldStartKey, id);
+    final String newId = nearestAncestorId(newRtx, newKey, newStartKey, id);
+    if (oldId == null && newId == null) {
+      return AncestorIds.ABSENT;
     }
+    return Objects.equals(oldId, newId)
+        ? AncestorIds.SAME
+        : AncestorIds.DIFFERENT;
+  }
 
-    oldRtx.moveTo(oldKey);
-    newRtx.moveTo(newKey);
+  /** The id of the nearest ancestor that has one, up to the start of the import, or {@code null}. */
+  private static @Nullable String nearestAncestorId(final XmlNodeReadOnlyTrx rtx, final long key, final long startKey,
+      final QNm id) {
+    String value = null;
+    rtx.moveTo(key);
+    while (value == null && rtx.getNodeKey() != startKey && rtx.hasParent()) {
+      rtx.moveToParent();
+      value = idOf(rtx, id);
+    }
+    rtx.moveTo(key);
+    return value;
+  }
 
-    return retVal;
+  /**
+   * Reads the id of the current element and leaves the cursor on it. The lookup of an attribute moves
+   * the cursor to it, and the parent of that attribute is the element again: a caller that climbs
+   * from there does not get any higher.
+   *
+   * @param rtx the cursor
+   * @param id name of the id attribute
+   * @return the id, or {@code null} if the current node is no element or has none
+   */
+  static @Nullable String idOf(final XmlNodeReadOnlyTrx rtx, final QNm id) {
+    if (!rtx.isElement()) {
+      return null;
+    }
+    final long element = rtx.getNodeKey();
+    final String value = rtx.moveToAttributeByName(id)
+        ? rtx.getValue()
+        : null;
+    rtx.moveTo(element);
+    return value;
   }
 
   /**

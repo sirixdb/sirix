@@ -1,6 +1,7 @@
 package io.sirix.diff.algorithm.fmse;
 
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
+import io.sirix.diff.algorithm.fmse.FMSENodeComparisonUtils.AncestorIds;
 import io.sirix.node.NodeKind;
 import io.brackit.query.atomic.QNm;
 import io.sirix.index.path.summary.PathSummaryReader;
@@ -109,10 +110,6 @@ final class LeafNodeComparator implements NodeComparator<Long> {
       }
     }
 
-    if (ratio > FMESF && mId != null
-        && nodeComparisonUtils.checkIfAncestorIdsMatch(oldRtx.getNodeKey(), newRtx.getNodeKey(), mId))
-      ratio = 1;
-
     // Old.
     oldRtx.moveTo(firstNode);
 
@@ -123,9 +120,12 @@ final class LeafNodeComparator implements NodeComparator<Long> {
   }
 
   private double adaptRatioByUsingThePathChecks(final Path paths) {
+    final AncestorIds ids = paths == Path.PATH_LENGTH_IS_NOT_EQUAL || mId == null
+        ? AncestorIds.ABSENT
+        : nodeComparisonUtils.compareAncestorIds(oldRtx.getNodeKey(), newRtx.getNodeKey(), mId);
     double ratio;
-    if (paths != Path.PATH_LENGTH_IS_NOT_EQUAL && mId != null) {
-      ratio = nodeComparisonUtils.checkIfAncestorIdsMatch(oldRtx.getNodeKey(), newRtx.getNodeKey(), mId)
+    if (ids != AncestorIds.ABSENT) {
+      ratio = ids == AncestorIds.SAME
           ? 1
           : 0;
     } else if (paths == Path.MATCHES) {

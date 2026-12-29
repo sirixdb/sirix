@@ -18,32 +18,27 @@ import io.sirix.node.json.ObjectNamedNullNode;
 import io.sirix.node.json.ObjectNamedNumberNode;
 import io.sirix.node.json.ObjectNamedObjectNode;
 import io.sirix.node.json.ObjectNamedStringNode;
-import it.unimi.dsi.fastutil.longs.Long2BooleanOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 
 import static java.util.Objects.requireNonNull;
 
 /**
- * JSON FMSE visitor that initializes the {@code inOrder} and {@code descendants} data structures
- * during post-order traversal. Uses fastutil primitive collections for HFT-grade performance.
+ * JSON FMSE visitor that counts the descendants of each node during a post-order traversal. Uses
+ * fastutil primitive collections for HFT-grade performance.
  */
 public final class JsonFMSEVisitor extends AbstractJsonNodeVisitor {
 
   private final JsonNodeReadOnlyTrx rtx;
-  private final Long2BooleanOpenHashMap inOrder;
   private final Long2LongOpenHashMap descendants;
 
   /**
    * Constructor.
    *
-   * @param rtx         the read-only transaction cursor
-   * @param inOrder     map tracking whether nodes are "in order"
+   * @param rtx the read-only transaction cursor
    * @param descendants map tracking descendant counts per node
    */
-  public JsonFMSEVisitor(final JsonNodeReadOnlyTrx rtx, final Long2BooleanOpenHashMap inOrder,
-      final Long2LongOpenHashMap descendants) {
+  public JsonFMSEVisitor(final JsonNodeReadOnlyTrx rtx, final Long2LongOpenHashMap descendants) {
     this.rtx = requireNonNull(rtx);
-    this.inOrder = requireNonNull(inOrder);
     this.descendants = requireNonNull(descendants);
   }
 
@@ -132,14 +127,13 @@ public final class JsonFMSEVisitor extends AbstractJsonNodeVisitor {
 
   private VisitResultType visitLeafNode(final ImmutableNode node) {
     rtx.moveTo(node.getNodeKey());
-    inOrder.put(rtx.getNodeKey(), false);
     descendants.put(rtx.getNodeKey(), 1L);
     return VisitResultType.CONTINUE;
   }
 
   /**
-   * Count descendants of the current inner node. Inner node children (OBJECT, ARRAY, OBJECT_KEY)
-   * get +1 for themselves, mirroring the XML pattern where ELEMENT children get +1.
+   * Count descendants of the current inner node. Inner node children (OBJECT, ARRAY, OBJECT_KEY) get
+   * +1 for themselves, mirroring the XML pattern where ELEMENT children get +1.
    */
   private void countDescendants() {
     long desc = 0;
@@ -155,7 +149,6 @@ public final class JsonFMSEVisitor extends AbstractJsonNodeVisitor {
       } while (rtx.hasRightSibling() && rtx.moveToRightSibling());
     }
     rtx.moveTo(nodeKey);
-    inOrder.put(rtx.getNodeKey(), false);
     descendants.put(rtx.getNodeKey(), desc);
   }
 }

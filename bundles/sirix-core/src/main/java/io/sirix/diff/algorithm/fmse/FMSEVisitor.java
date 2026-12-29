@@ -46,9 +46,6 @@ public final class FMSEVisitor extends AbstractXmlNodeVisitor {
   /** {@link XmlNodeReadOnlyTrx} reference. */
   private final XmlNodeReadOnlyTrx rtx;
 
-  /** Determines if nodes are in order. */
-  private final Map<Long, Boolean> inOrder;
-
   /** Descendant count per node. */
   private final Map<Long, Long> descendants;
 
@@ -56,15 +53,12 @@ public final class FMSEVisitor extends AbstractXmlNodeVisitor {
    * Constructor.
    *
    * @param readTransaction the transaction cursor
-   * @param inOrder {@link Map} reference to track ordered nodes
    * @param descendants {@link Map} reference to track descendants per node
    * @throws SirixException if setting up sirix fails
    * @throws NullPointerException if one of the arguments is {@code null}
    */
-  public FMSEVisitor(final XmlNodeReadOnlyTrx readTransaction, final Map<Long, Boolean> inOrder,
-      final Map<Long, Long> descendants) {
+  public FMSEVisitor(final XmlNodeReadOnlyTrx readTransaction, final Map<Long, Long> descendants) {
     rtx = requireNonNull(readTransaction);
-    this.inOrder = requireNonNull(inOrder);
     this.descendants = requireNonNull(descendants);
   }
 
@@ -90,7 +84,6 @@ public final class FMSEVisitor extends AbstractXmlNodeVisitor {
    * Fill data structures.
    */
   private void fillStructuralDataStructures() {
-    inOrder.put(rtx.getNodeKey(), true);
     descendants.put(rtx.getNodeKey(), 1L);
   }
 
@@ -112,7 +105,6 @@ public final class FMSEVisitor extends AbstractXmlNodeVisitor {
       } while (rtx.hasRightSibling() && rtx.moveToRightSibling());
     }
     rtx.moveTo(nodeKey);
-    inOrder.put(rtx.getNodeKey(), false);
     this.descendants.put(rtx.getNodeKey(), descendants);
   }
 
@@ -140,7 +132,6 @@ public final class FMSEVisitor extends AbstractXmlNodeVisitor {
   private VisitResultType visiLeafNode(final ImmutableNode node) {
     final long nodeKey = node.getNodeKey();
     rtx.moveTo(nodeKey);
-    inOrder.put(rtx.getNodeKey(), false);
     descendants.put(rtx.getNodeKey(), 1L);
     return VisitResultType.CONTINUE;
   }

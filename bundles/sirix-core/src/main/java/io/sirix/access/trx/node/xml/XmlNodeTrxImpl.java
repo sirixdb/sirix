@@ -1917,6 +1917,18 @@ final class XmlNodeTrxImpl extends
     }
   }
 
+  /** {@link QNm#equals} leaves the prefix out, but the prefix is stored and serialized. */
+  private static boolean isSameName(final QNm first, final QNm second) {
+    return first.equals(second) && prefixOf(first).equals(prefixOf(second));
+  }
+
+  private static String prefixOf(final QNm name) {
+    final String prefix = name.getPrefix();
+    return prefix == null
+        ? ""
+        : prefix;
+  }
+
   @Override
   public XmlNodeTrx setName(final QNm name) {
     requireNonNull(name);
@@ -1930,7 +1942,7 @@ final class XmlNodeTrxImpl extends
       final NodeKind currentKind = getKind();
       if (currentKind == NodeKind.ELEMENT || currentKind == NodeKind.ATTRIBUTE || currentKind == NodeKind.NAMESPACE
           || currentKind == NodeKind.PROCESSING_INSTRUCTION) {
-        if (!getName().equals(name)) {
+        if (!isSameName(getName(), name)) {
           checkAccessAndCommit();
 
           if (currentKind == NodeKind.ELEMENT) {

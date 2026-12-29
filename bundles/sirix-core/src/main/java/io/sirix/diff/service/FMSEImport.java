@@ -34,14 +34,12 @@ import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.diff.algorithm.fmse.DefaultNodeComparisonFactory;
 import io.sirix.diff.algorithm.fmse.FMSE;
-import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.service.InsertPosition;
 import io.sirix.service.xml.shredder.XmlShredder;
 import io.sirix.utils.SirixFiles;
 import io.brackit.query.atomic.QNm;
-import io.sirix.utils.LogWrapper;
-import org.slf4j.LoggerFactory;
+import org.jspecify.annotations.Nullable;
 
 import static java.util.Objects.requireNonNull;
 
@@ -52,9 +50,6 @@ import static java.util.Objects.requireNonNull;
  *
  */
 public final class FMSEImport {
-
-  /** {@link LogWrapper} reference. */
-  private static final LogWrapper LOGWRAPPER = new LogWrapper(LoggerFactory.getLogger(FMSEImport.class));
 
   /**
    * Shredder new revision as temporal resource.
@@ -114,27 +109,34 @@ public final class FMSEImport {
     importData(resOldRev, resNewRev, null);
   }
 
-  private void importData(final Path resOldRev, final Path resNewRev, final QNm idName) {
+  private void importData(final Path resOldRev, final Path resNewRev, final @Nullable QNm idName) {
+    requireNonNull(resOldRev, "resOldRev");
+    requireNonNull(resNewRev, "resNewRev");
+    final Path temporary = createTemporaryDirectory(resNewRev);
     try {
-      final var newRevTarget = Files.createTempDirectory(resNewRev.getFileName().toString());
-      if (Files.exists(newRevTarget)) {
-        SirixFiles.recursiveRemove(newRevTarget);
-      }
-      shredder(requireNonNull(resNewRev), newRevTarget);
-
+      final Path newRevTarget = temporary.resolve("database");
+      shredder(resNewRev, newRevTarget);
       try (final var databaseOld = Databases.openXmlDatabase(resOldRev);
           final var resMgrOld = databaseOld.beginResourceSession("shredded");
           final var wtx = resMgrOld.beginNodeTrx();
           final var databaseNew = Databases.openXmlDatabase(newRevTarget);
           final var resourceNew = databaseNew.beginResourceSession("shredded");
           final var rtx = resourceNew.beginNodeReadOnlyTrx();
-          final var fmes = idName == null
+          final var fmse = idName == null
               ? FMSE.createInstance(new DefaultNodeComparisonFactory())
               : FMSE.createWithIdentifier(idName, new DefaultNodeComparisonFactory())) {
-        fmes.diff(wtx, rtx);
+        fmse.diff(wtx, rtx);
       }
-    } catch (final SirixException | IOException e) {
-      LOGWRAPPER.error(e.getMessage(), e);
+    } finally {
+      SirixFiles.recursiveRemove(temporary);
+    }
+  }
+
+  private static Path createTemporaryDirectory(final Path source) {
+    try {
+      return Files.createTempDirectory(source.getFileName().toString());
+    } catch (final IOException failure) {
+      throw new SirixIOException(failure);
     }
   }
 

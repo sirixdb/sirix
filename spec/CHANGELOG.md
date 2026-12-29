@@ -27,6 +27,10 @@
   their texts denote the same decimal number, whatever Java class, scale or notation they are stored
   in. [JAPI-301](JAPI-java-api.md#japi-301--json-type-changing-value-replacement) and
   [REST-302](REST-api.md#rest-302--change-entries-are-a-function-of-the-two-revisions) use the rule.
+- Add [JAPI-308](JAPI-java-api.md#japi-308--an-import-ends-and-holds-exactly-the-imported-document):
+  an import (`xn:import`, `jn:import` and the importers of the Java API) ends, its revision holds
+  exactly the new document, every older revision stays as it was, and a failed import says so.
+  `XmlNodeTrx.setName` stores a changed prefix.
 - Amend [REST-308](REST-api.md#rest-308--change-sources-and-identical-results) and
   [REST-309](REST-api.md#rest-309--work-response-size-and-allocation-budgets-of-the-diff-read): a pair
   of revisions across which the document's page trie changed its height keeps the bounds that depend

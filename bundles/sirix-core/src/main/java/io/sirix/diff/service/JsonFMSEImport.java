@@ -5,13 +5,10 @@ import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.diff.algorithm.fmse.json.JsonFMSE;
-import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.service.InsertPosition;
 import io.sirix.service.json.shredder.JsonShredder;
-import io.sirix.utils.LogWrapper;
 import io.sirix.utils.SirixFiles;
-import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -24,8 +21,6 @@ import static java.util.Objects.requireNonNull;
  * resource, then diffs it against the old revision using {@link JsonFMSE}.
  */
 public final class JsonFMSEImport {
-
-  private static final LogWrapper LOGWRAPPER = new LogWrapper(LoggerFactory.getLogger(JsonFMSEImport.class));
 
   /**
    * Shred new JSON revision as a temporal resource.
@@ -68,13 +63,12 @@ public final class JsonFMSEImport {
    * @param resNewRev path to the new JSON file
    */
   public void jsonDataImport(final Path resOldRev, final Path resNewRev) {
+    requireNonNull(resOldRev, "resOldRev");
+    requireNonNull(resNewRev, "resNewRev");
+    final Path temporary = createTemporaryDirectory(resNewRev);
     try {
-      final var newRevTarget = Files.createTempDirectory(resNewRev.getFileName().toString());
-      if (Files.exists(newRevTarget)) {
-        SirixFiles.recursiveRemove(newRevTarget);
-      }
-      shredder(requireNonNull(resNewRev), newRevTarget);
-
+      final Path newRevTarget = temporary.resolve("database");
+      shredder(resNewRev, newRevTarget);
       try (final var databaseOld = Databases.openJsonDatabase(resOldRev);
           final var resMgrOld = databaseOld.beginResourceSession("shredded");
           final var wtx = resMgrOld.beginNodeTrx();
@@ -84,8 +78,17 @@ public final class JsonFMSEImport {
           final var fmse = JsonFMSE.createInstance()) {
         fmse.diff(wtx, rtx);
       }
-    } catch (final SirixException | IOException e) {
-      LOGWRAPPER.error(e.getMessage(), e);
+    } finally {
+      SirixFiles.recursiveRemove(temporary);
     }
   }
+
+  private static Path createTemporaryDirectory(final Path source) {
+    try {
+      return Files.createTempDirectory(source.getFileName().toString());
+    } catch (final IOException failure) {
+      throw new SirixIOException(failure);
+    }
+  }
+
 }

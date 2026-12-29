@@ -87,9 +87,14 @@ final class InnerNodeComparator implements NodeComparator<Long> {
 
     boolean retVal = false;
 
-    if (idName != null && oldRtx.isElement() && newRtx.isElement() && oldRtx.moveToAttributeByName(idName)
-        && newRtx.moveToAttributeByName(idName)) {
-      retVal = newRtx.getValue().equals(oldRtx.getValue());
+    final String oldId = idName == null
+        ? null
+        : FMSENodeComparisonUtils.idOf(oldRtx, idName);
+    final String newId = oldId == null
+        ? null
+        : FMSENodeComparisonUtils.idOf(newRtx, idName);
+    if (newId != null) {
+      retVal = newId.equals(oldId);
     } else if ((oldRtx.hasFirstChild() || oldRtx.hasAttributes() || oldRtx.hasNamespaces())
         && (newRtx.hasFirstChild() || newRtx.hasAttributes() || newRtx.hasNamespaces())) {
       final long common = matching.containedDescendants(firstNode, secondNode);
