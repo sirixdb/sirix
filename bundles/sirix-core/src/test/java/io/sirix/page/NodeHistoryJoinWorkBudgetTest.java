@@ -5,12 +5,16 @@ package io.sirix.page;
 
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesOut;
+import io.sirix.node.RevisionListCodec;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
+import java.lang.foreign.MemorySegment;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 import java.util.stream.IntStream;
 import static io.sirix.page.NodeHistoryPageFixture.SLOTS;
 import static io.sirix.page.NodeHistoryPageFixture.UNSALTED;
@@ -18,6 +22,7 @@ import static io.sirix.page.NodeHistoryPageFixture.assertSays;
 import static io.sirix.page.NodeHistoryPageFixture.read;
 import static io.sirix.page.NodeHistoryPageFixture.record;
 import static io.sirix.page.NodeHistoryPageFixture.workingPage;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -317,6 +322,255 @@ final class NodeHistoryJoinWorkBudgetTest {
       assertJoined(alone == 2
           ? 2
           : 1, 0, entries, written);
+    }
+  }
+
+  /** The first list of a page may be like no other. */
+  @Test
+  void aGroupIsFoundBehindAListThatIsNotInIt() {
+    final Object[] entries = groups(9);
+    entries[0] = unlike(1, 60);
+    assertJoined(1, 1, entries, written(entries));
+  }
+
+  /** Two lists are alike when they share four of their last eight revisions, and then only. */
+  @Test
+  void alikeMeansFourOfTheLastEightRevisions() {
+    final int[] end = {900_000, 900_010, 900_020, 900_030, 900_040, 900_050, 900_060, 900_070};
+    // The places among the last eight at which the second list has a revision of its own.
+    assertAlike(true, end, apart(end, 0, 2, 4, 6));
+    assertAlike(true, end, apart(end, 4, 5, 6, 7));
+    assertAlike(false, end, apart(end, 0, 2, 4, 6, 7));
+    // A fourth one that is the ninth from the end in one of the lists does not count.
+    final int[] ninth = apart(end, 1, 3, 5, 7);
+    final int[] longer = IntStream.concat(Arrays.stream(ninth), IntStream.of(900_100)).toArray();
+    assertAlike(false, end, longer);
+    assertAlike(false, longer, end);
+  }
+
+  private static int[] apart(final int[] end, final int... places) {
+    final int[] other = end.clone();
+    for (final int place : places) {
+      other[place]++;
+    }
+    return other;
+  }
+
+  /** Two lists with these ends are the first and the last one of a page of unlike lists. */
+  private static void assertAlike(final boolean alike, final int[] end, final int[] another) {
+    final Object[] entries = new Object[SLOTS];
+    for (int i = 0; i < 9; i++) {
+      final IntStream start = Arrays.stream(unlike(1 + i, 20));
+      entries[i] = (i == 0
+          ? IntStream.concat(start, Arrays.stream(end))
+          : i == 8
+              ? IntStream.concat(start, Arrays.stream(another))
+              : start).toArray();
+    }
+    assertEquals(alike
+        ? SAMPLES
+        : FIRST_SAMPLES, written(entries).decoded);
+  }
+
+  /** What only the oldest nodes can have, and have, is common as well. */
+  @Test
+  void changesFromBeforeMostNodesCameAreCommon() {
+    final int[] common = common(0);
+    final Object[] entries = new Object[SLOTS];
+    for (int i = 0; i < 9; i++) {
+      final int first = i < 2
+          ? 1 + i
+          : common[79] + 1 + i % 2;
+      entries[4 * i] = behind(first, common);
+    }
+    entries[40] = behind(common[79] - 1, common);
+    assertJoined(1, 0, entries, written(entries));
+  }
+
+  private static int[] behind(final int first, final int[] common) {
+    return member(first, Arrays.stream(common).filter(revision -> revision > first).toArray());
+  }
+
+  /** The common list says no more than what comes behind the first revision of a node. */
+  @Test
+  void theFirstRevisionsOfNodesAreNotInTheCommonList() {
+    final Object[] entries = groups(9);
+    final KeyValueLeafPage page = read(UNSALTED, written(entries).image);
+    try {
+      final MemorySegment frame = page.getSlottedPage();
+      final long range = NodeHistoryFrame.commonListRange(frame, 0);
+      assertArrayEquals(common(0), RevisionListCodec.decode(frame, range & 0xFFFF_FFFFL, range >>> Integer.SIZE));
+    } finally {
+      page.close();
+    }
+  }
+
+  /** A lookup decodes the common list too, so it has at most twice the revisions of the list. */
+  @Test
+  void aCommonListHasAtMostTwiceTheRevisionsOfAList() {
+    final int[] common = common(0);
+    for (final int count : new int[] {99, 100}) {
+      final Object[] entries = groups(20);
+      final int[] late = Arrays.copyOfRange(common, common.length - count, common.length);
+      late[0]--;
+      entries[500] = late;
+      assertJoined(1, count == 100
+          ? 0
+          : 1, entries, written(entries));
+    }
+  }
+
+  /** The list with this packed length: gaps of random sizes, and the last ones as they fit. */
+  private static int[] listOf(final int packedBytes) {
+    for (int seed = 1; seed < 500; seed++) {
+      int[] list = unlike(2_000 + seed, 2 * packedBytes);
+      for (int bytes = NodeHistoryImage.packed(list).length; bytes > packedBytes;) {
+        list = Arrays.copyOf(list, list.length - Math.max(1, (bytes - packedBytes) / 2));
+        bytes = NodeHistoryImage.packed(list).length;
+      }
+      if (NodeHistoryImage.packed(list).length == packedBytes) {
+        return list;
+      }
+    }
+    throw new AssertionError("no list of " + packedBytes + " bytes");
+  }
+
+  /** A list whose gaps take four bits at most, so that it is as short as a long list can be. */
+  private static int[] close(final int seed, final int count) {
+    final Random random = new Random(seed);
+    final int[] list = new int[count];
+    int revision = 200;
+    for (int i = 0; i < count; i++) {
+      revision += 1 + random.nextInt(16);
+      list[i] = revision;
+    }
+    return list;
+  }
+
+  /** An own part and its common list have at most 1,015 bytes together. */
+  @Test
+  void aJoinedListAndItsCommonListFillASlotToTheLastByte() {
+    boolean toTheLastByte = false;
+    boolean beyondIt = false;
+    for (int commonBytes = 1_000; commonBytes < 1_012; commonBytes++) {
+      final int[] common = listOf(commonBytes);
+      final Object[] entries = new Object[SLOTS];
+      int alone = 0;
+      for (int i = 0; i < 9; i++) {
+        final int missed = 40 * i + 5;
+        final int misses = 2 + i % 3;
+        entries[i] = member(1 + i,
+            IntStream.range(0, common.length)
+                     .filter(at -> at < missed || at >= missed + misses)
+                     .map(at -> common[at])
+                     .toArray());
+        final int own =
+            NodeHistoryImage.packed(member(1 + i, Arrays.copyOfRange(common, missed, missed + misses))).length;
+        toTheLastByte |= own + commonBytes == 1_015;
+        beyondIt |= own + commonBytes == 1_016;
+        alone += own + commonBytes > 1_015
+            ? 1
+            : 0;
+      }
+      assertJoined(alone == 9
+          ? 0
+          : 1, alone, entries, written(entries));
+    }
+    assertTrue(toTheLastByte && beyondIt, "fixture: lists on both sides of the limit");
+  }
+
+  /** A common list is stored only for more bytes than it costs: its own, and six beside them. */
+  @Test
+  void aCommonListThatSavesNothingIsNotStored() {
+    boolean atTheLimit = false;
+    boolean beyondIt = false;
+    for (int seed = 1; seed < 400 && !(atTheLimit && beyondIt); seed++) {
+      for (int count = 10; count < 24; count++) {
+        final int[] common = close(seed, count);
+        final Object[] entries = {member(common[0] - 3, common), unlike(3, 60), member(common[0] - 5, common), unlike(4, 60)};
+        final int commonBytes = NodeHistoryImage.packed(common).length;
+        final int gain = 2 * (NodeHistoryImage.packed((int[]) entries[0]).length - 3 - 1); // own parts of 3 bytes
+        if (gain != commonBytes + 6 && gain != commonBytes + 7 && gain != commonBytes + 8) {
+          continue;
+        }
+        final Object[] slots = Arrays.copyOf(entries, SLOTS);
+        final Written written = written(slots);
+        if (gain == commonBytes + 6) {
+          atTheLimit = true;
+          assertJoined(0, 4, slots, written);
+          // Four samples, and each list once to see what it would gain. That ends the search.
+          assertEquals(4 + 4, written.decoded);
+        } else {
+          beyondIt = true;
+          assertJoined(1, 2, slots, written);
+        }
+      }
+    }
+    assertTrue(atTheLimit && beyondIt, "fixture: a list that saves nothing and one that saves a byte or two");
+  }
+
+  /**
+   * A page under modification holds the common list once for each node. Lists join as long as the
+   * record images of all slots take three quarters of the largest page, to the byte.
+   */
+  @Test
+  void joinedListsTakeThreeQuartersOfALargePageAtMost() {
+    final int[] common = unlike(1_000, 240);
+    final int commonBytes = NodeHistoryImage.packed(common).length;
+    final int nodes = 940;
+    final Set<Integer> firsts = new HashSet<>();
+    final Object[] entries = new Object[SLOTS];
+    final int[] growth = new int[nodes];
+    final Random random = new Random(7);
+    int room = KeyValueLeafPage.MAX_SLOTTED_PAGE_CAPACITY / 4 * 3;
+    for (int i = 0; i < nodes; i++) {
+      int first = 1;
+      while (!firsts.add(first)) {
+        first = common[10] + random.nextInt(common[115] - common[10]);
+      }
+      final int[] list = behind(first, common);
+      entries[i] = list;
+      final int bytes = NodeHistoryImage.packed(list).length;
+      final int own = NodeHistoryImage.packed(new int[] {list[0]}).length;
+      growth[i] = Math.max(Short.BYTES + own + commonBytes - bytes, 0);
+      room -= NodeHistoryFrame.REVISIONS_IMAGE_HEADER + bytes;
+    }
+    boolean toTheLastByte = false;
+    boolean oneByteTooMany = false;
+    for (int more = 20; more < 900 && !(toTheLastByte && oneByteTooMany); more++) {
+      // A list that is like no other takes the bytes that make the difference.
+      int left = room - NodeHistoryFrame.REVISIONS_IMAGE_HEADER - more;
+      int joined = 0;
+      boolean exact = false;
+      boolean beyond = false;
+      for (int i = 0; i < nodes; i++) {
+        exact |= growth[i] == left && left > 0;
+        beyond |= growth[i] == left + 1;
+        if (growth[i] <= left) {
+          left -= growth[i];
+          joined++;
+        }
+      }
+      if (exact || beyond) {
+        toTheLastByte |= exact;
+        oneByteTooMany |= beyond;
+        entries[nodes] = listOf(more);
+        assertEquals(joined, joinedToTheFirstCommonList(entries), more + " bytes in the last list");
+      }
+    }
+    assertTrue(toTheLastByte && oneByteTooMany, "fixture: lists on both sides of the limit, " + room + " bytes left for " + Arrays.stream(growth).sum());
+  }
+
+  private static int joinedToTheFirstCommonList(final Object[] entries) {
+    final KeyValueLeafPage page = read(UNSALTED, written(entries).image);
+    try {
+      assertSays(entries, page);
+      final MemorySegment frame = page.getSlottedPage();
+      return (int) IntStream.range(0, NodeHistoryFrame.joinedLists(frame))
+                            .filter(joined -> NodeHistoryFrame.commonNumber(frame, joined) == 0)
+                            .count();
+    } finally {
+      page.close();
     }
   }
 

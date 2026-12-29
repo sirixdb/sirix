@@ -357,9 +357,8 @@ final class NodeHistoryJoiner {
   private void joinKnown(final NodeHistoryEncoder page, final int shift) {
     for (int i = 0; i < knowns && lefts > 0; i++) {
       decodeKnown(page, known[i], common);
-      if (splitAll(page, page.commonBytes(known[i]), shift) > 0) {
-        joinSplit(page, known[i]);
-      }
+      splitAll(page, page.commonBytes(known[i]), shift);
+      joinSplit(page, known[i]);
     }
   }
 
