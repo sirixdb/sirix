@@ -788,7 +788,7 @@ its mean (it did once here, 652 ± 1431 µs on a probe whose real value is ~26 �
 directly with `-v EXTRA` and read the per-iteration lines before believing it:
 
 ```
-java --add-modules=jdk.incubator.vector --enable-preview --enable-native-access=ALL-UNNAMED \
+java --add-modules=jdk.incubator.vector --enable-native-access=ALL-UNNAMED \
     -jar bundles/sirix-benchmarks/build/libs/sirix-benchmarks-*-jmh.jar \
     'DurableCommitBenchmark.serialize' -wi 5 -i 12 -f 1 -v EXTRA
 ```

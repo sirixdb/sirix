@@ -89,6 +89,8 @@ For jars that are not on Maven Central yet, publish them into a directory
 (`./gradlew publishToMavenLocal -Dmaven.repo.local=/tmp/jars`) and set
 `SMOKE_REPOSITORY=file:///tmp/jars`; while the build depends on a snapshot, also set
 `SMOKE_EXTRA_REPOSITORY=https://central.sonatype.com/repository/maven-snapshots/`.
+Local publication skips signing by default and needs no GPG key. To rehearse signed publication
+as the release workflow does, add `-PsignLocalPublication=true` and provide a local GPG signing key.
 
 The scripts have their own tests, with stand-in artifacts that each misbehave in one way, and the
 workflow's own steps are run against stand-in tools that record what they are asked to do.

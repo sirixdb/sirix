@@ -259,9 +259,10 @@ How the official Docker image differs from running the fat jar yourself:
 
 ## Troubleshooting
 
-- **`Unsupported class file major version` / preview-feature errors** — your
-  `java` is not version 25. The fat jar requires the JDK major version it was
-  built with.
+- **`Unsupported class file major version`** — check `java -version` against the
+  [supported environment](operations.md#1-supported-environment). Older jars built with
+  preview features require the exact JDK major version they were built with; current builds
+  follow the [JVM options guide](operations.md#2-jvm-options).
 - **Startup error mentioning OpenID Connect discovery** — Keycloak isn't up
   (or the `keycloak.url` is wrong). Start it (`docker compose up -d keycloak`)
   or use `auth.mode=none` for local development.
