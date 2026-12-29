@@ -258,6 +258,54 @@ final class ImportIdentityConformanceTest {
     assertEquals(renamed.before(), renamed.after());
   }
 
+  /** Two fines exchange their amounts, and their texts: each value stays in its field. */
+  @Test
+  void aMemberOfAKeptObjectIsKnownByItsName() {
+    final String first = "noise at night";
+    final String second = "litter left behind";
+    final Identity identity = load(Format.JSON, VersioningType.INCREMENTAL,
+        "[{\"law\":\"public order in every street and square of our old town\",\"fine\":5,\"for\":\"" + first
+            + "\"},{\"law\":\"how parks lawns gardens may be used after dark each summer\",\"fine\":7,\"for\":\""
+            + second + "\"}]",
+        "[{\"law\":\"public order in every street and square of our old town\",\"fine\":7,\"for\":\"" + second
+            + "\"},{\"law\":\"how parks lawns gardens may be used after dark each summer\",\"fine\":5,\"for\":\""
+            + first + "\"}]");
+
+    assertSame(identity, "5", "7");
+    assertSame(identity, "7", "5");
+    assertSame(identity, first, second);
+    assertSame(identity, second, first);
+  }
+
+  /** The rule goes on in the members that are objects, and leaves a member with a new name alone. */
+  @Test
+  void aNestedMemberIsKnownByItsName() {
+    final String text = "the text of the first paragraph";
+    final Identity identity = load(Format.JSON, VersioningType.FULL,
+        "{\"a\":{\"x\":{\"y\":\"" + text + "\"}},\"list\":[\"what the list says\"]}",
+        "{\"b\":{\"x\":{\"y\":\"" + text + "\"}},\"a\":{\"x\":{\"y\":\"none\"}},\"rows\":[\"what the list says\"]}");
+
+    assertSame(identity, text, "none");
+    assertNew(identity, text);
+    assertSame(identity, "what the list says", "what the list says");
+  }
+
+  /**
+   * A name that is there twice stands for its first member, and a value of another type is another
+   * one.
+   */
+  @Test
+  void theFirstMemberOfANameAndTheTypeOfItsValueDecide() {
+    final Identity twice =
+        load(Format.JSON, VersioningType.DIFFERENTIAL, "{\"n\":1,\"n\":2}", "{\"n\":2,\"n\":3,\"n\":4}");
+    assertSame(twice, "1", "2");
+
+    final Identity type =
+        load(Format.JSON, VersioningType.DIFFERENTIAL, "{\"n\":\"one\",\"m\":2}", "{\"n\":1,\"m\":2}");
+    assertNew(type, "1");
+    assertSame(type, "2", "2");
+  }
+
   /** What stands before the root element belongs to the document, too. */
   @Test
   void commentsAndInstructionsBeforeTheRootElementAreImported() {

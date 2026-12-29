@@ -16,7 +16,8 @@ import static java.util.Objects.requireNonNull;
  * array;</li>
  * <li>equal subtrees that occur once in each document, the largest ones first (the hashes of XyDiff
  * and the top-down phase of GumTree);</li>
- * <li>children of matched parents: equal ones beside a matched neighbour, then similar ones;</li>
+ * <li>children of matched parents: members of a JSON object by their names, whatever they were
+ * matched with before, then equal ones beside a matched neighbour, then similar ones;</li>
  * <li>equal subtrees that repeat, below matched parents first, and similar texts anywhere;</li>
  * <li>children of matched parents again: less similar ones, a changed name, the only child of its
  * name on both sides, and last the position between two matched neighbours;</li>
@@ -140,6 +141,36 @@ public final class TreeMatcher {
     matchRepeatedSubtrees(0);
     matchParents();
     matchChildren(true);
+  }
+
+  /**
+   * Matches the members of two matched JSON objects that have the same name and type, the first ones
+   * of each name. A member belongs to its own object before anything else, so it leaves a partner
+   * that it has in another place.
+   */
+  private void matchMembers(final int oldObject, final int newObject) {
+    for (int member = oldObject + 1; member < oldTree.end(oldObject); member = oldTree.end(member)) {
+      heads.putIfAbsent(oldTree.name(member), member);
+    }
+    for (int member = newObject + 1; member < newTree.end(newObject); member = newTree.end(member)) {
+      final int oldMember = heads.remove(newTree.name(member));
+      if (oldMember != UNMATCHED && oldTree.label(oldMember) == newTree.label(member)) {
+        unlink(oldOfNew[member], newOfOld[oldMember]);
+        link(oldMember, member);
+      }
+    }
+    for (int member = oldObject + 1; member < oldTree.end(oldObject); member = oldTree.end(member)) {
+      heads.remove(oldTree.name(member));
+    }
+  }
+
+  private void unlink(final int oldNode, final int newNode) {
+    if (oldNode != UNMATCHED) {
+      newOfOld[oldNode] = UNMATCHED;
+    }
+    if (newNode != UNMATCHED) {
+      oldOfNew[newNode] = UNMATCHED;
+    }
   }
 
   /** The outermost element, object or array stays the same one, however much changed in it. */
@@ -431,6 +462,9 @@ public final class TreeMatcher {
   }
 
   private void matchChildren(final int oldParent, final int newParent, final boolean weakEvidence) {
+    if (newTree.isObject(newParent)) {
+      matchMembers(oldParent, newParent);
+    }
     collectChildren(newTree, newParent, newChildren);
     collectOpen(newChildren, oldOfNew, newOpen);
     if (newOpen.isEmpty()) {

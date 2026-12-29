@@ -25,6 +25,9 @@ import org.jspecify.annotations.Nullable;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongSet;
+import it.unimi.dsi.fastutil.longs.LongSets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -35,7 +38,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
  * JAPI-309, clause 1: a subtree that occurs once in the stored and once in the new document, and
- * that is not too small to say something, keeps the keys of all its nodes. The subtrees are
+ * that is not too small to say something, keeps the keys of all its nodes. Clause 6: the members of
+ * a JSON object that is kept are kept by their names, and this comes first. The subtrees are
  * compared as text, without the hashes and steps of the import.
  */
 @Verifies("JAPI-309")
@@ -82,7 +86,8 @@ final class ImportIdentityPropertyTest {
         }
         try (final XmlNodeReadOnlyTrx before = session.beginNodeReadOnlyTrx(1);
             final XmlNodeReadOnlyTrx after = session.beginNodeReadOnlyTrx(2)) {
-          assertUniqueSubtreesKept(subtrees(before, () -> describe(before)), subtrees(after, () -> describe(after)));
+          assertUniqueSubtreesKept(subtrees(before, () -> describe(before)), subtrees(after, () -> describe(after)),
+              LongSets.EMPTY_SET);
         }
       }
     } finally {
@@ -119,7 +124,8 @@ final class ImportIdentityPropertyTest {
         }
         try (final JsonNodeReadOnlyTrx before = session.beginNodeReadOnlyTrx(1);
             final JsonNodeReadOnlyTrx after = session.beginNodeReadOnlyTrx(2)) {
-          assertUniqueSubtreesKept(subtrees(before, () -> describe(before)), subtrees(after, () -> describe(after)));
+          assertUniqueSubtreesKept(subtrees(before, () -> describe(before)), subtrees(after, () -> describe(after)),
+              membersKeptByName(before, after));
         }
       }
     } finally {
@@ -128,10 +134,48 @@ final class ImportIdentityPropertyTest {
     }
   }
 
-  private static void assertUniqueSubtreesKept(final Map<String, Subtree> before, final Map<String, Subtree> after) {
+  /**
+   * Checks clause 6 for each object that is in both revisions, and returns the members it is about.
+   */
+  private static LongSet membersKeptByName(final JsonNodeReadOnlyTrx before, final JsonNodeReadOnlyTrx after) {
+    final LongSet kept = new LongOpenHashSet();
+    for (long key = 1; key <= before.getMaxNodeKey(); key++) {
+      if (before.moveTo(key) && after.moveTo(key) && isObject(before) && isObject(after)) {
+        final long object = key;
+        final Map<String, Long> newMembers = members(after);
+        members(before).forEach((name, member) -> {
+          final Long newMember = newMembers.get(name);
+          if (newMember != null && before.moveTo(member) && after.moveTo(newMember)
+              && before.getKind() == after.getKind()) {
+            assertEquals(member, newMember, () -> name + " of the object " + object);
+            kept.add(member.longValue());
+          }
+        });
+      }
+    }
+    return kept;
+  }
+
+  private static boolean isObject(final JsonNodeReadOnlyTrx reader) {
+    return reader.getKind() == NodeKind.OBJECT || reader.getKind() == NodeKind.OBJECT_NAMED_OBJECT;
+  }
+
+  /** The first member of each name of the current object. */
+  private static Map<String, Long> members(final JsonNodeReadOnlyTrx reader) {
+    final Map<String, Long> members = new HashMap<>();
+    for (boolean more = reader.moveToFirstChild(); more; more = reader.moveToRightSibling()) {
+      members.putIfAbsent(reader.getName().getLocalName(), reader.getNodeKey());
+    }
+    return members;
+  }
+
+  private static void assertUniqueSubtreesKept(final Map<String, Subtree> before, final Map<String, Subtree> after,
+      final LongSet keptByName) {
     before.forEach((text, subtree) -> {
       final Subtree partner = after.get(text);
-      if (partner != null && partner.keys() != null && subtree.keys() != null) {
+      if (partner != null && partner.keys() != null && subtree.keys() != null
+          && !keptByName.contains(subtree.keys().getFirst().longValue())
+          && !keptByName.contains(partner.keys().getFirst().longValue())) {
         assertEquals(subtree.keys(), partner.keys(), text);
       }
     });

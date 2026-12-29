@@ -380,7 +380,8 @@ a transaction across resources.
 `jn:import($database, $resource, $new-version)` is the JSON counterpart of
 `xn:import`: it compares a full new document against the latest stored revision with FMSE,
 applies the tree edit, and commits exactly one new revision. A part that occurs once in both versions
-retains its node keys, also when it moved or entries were inserted before it. For repeated and
+retains its node keys, also when it moved or entries were inserted before it. In JSON, a member of
+an object that is kept retains its node key by its name, whatever its value is. For repeated and
 changed content the import decides by similarity and then by position, so that identity is a good
 guess and not a fact ([JAPI-309](spec/JAPI-java-api.md#japi-309--an-import-keeps-the-identity-of-what-did-not-change)).
 Earlier revisions remain available. The database and resource must already exist.

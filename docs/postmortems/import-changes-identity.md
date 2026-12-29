@@ -106,6 +106,11 @@ are the values read from the store. No object is made for a node or a pair.
   lower bar lets "yes" move through the document; a higher one loses short headings.
 - *The thresholds* are 0.5 of the words anywhere and 0.3 among the children of one parent; a
   word with a letter counts as much as four numbers. They were set on the cases above, not derived.
+- *In JSON a name comes before the content (rule 6).* If an object is kept, its member `price` stays the
+  same node, also if the old value is now in another member. This is the rule of the branch
+  `claude/stranger-first-hour-t9w11z`, taken over here. The price: a value that moved to another member
+  of the same or of another object is no moved node. Two objects of an array that exchange their
+  contents are matched by what they contain first, and only then by the names in them.
 - *An id on one side only decides nothing.* Two different ids still forbid a match, and the same unique
   id forces one. [The first repair](import-with-id-never-ends.md) had kept texts apart in that case;
   the price is that adding ids to a document would end the history of every text in it.

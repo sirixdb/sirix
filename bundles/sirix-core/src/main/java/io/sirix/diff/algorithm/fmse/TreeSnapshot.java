@@ -1,5 +1,6 @@
 package io.sirix.diff.algorithm.fmse;
 
+import io.sirix.node.NodeKind;
 import io.sirix.api.NodeCursor;
 
 import java.util.Arrays;
@@ -171,6 +172,17 @@ public final class TreeSnapshot {
   /** Hash of kind and name. */
   long label(final int node) {
     return labels[node];
+  }
+
+  /** Hash of the name alone, or the one of no name. */
+  long name(final int node) {
+    return labels[node] >>> Byte.SIZE;
+  }
+
+  /** Whether a node is a JSON object. */
+  boolean isObject(final int node) {
+    final int kind = kind(node);
+    return kind == NodeKind.OBJECT.getId() || kind == NodeKind.OBJECT_NAMED_OBJECT.getId();
   }
 
   /** Id of the kind of a node. */
