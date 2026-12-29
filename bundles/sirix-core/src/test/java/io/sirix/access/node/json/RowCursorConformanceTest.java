@@ -15,7 +15,6 @@ import io.sirix.access.trx.node.json.objectvalue.NumberValue;
 import io.sirix.access.trx.node.json.objectvalue.ObjectRecordValue;
 import io.sirix.access.trx.node.json.objectvalue.ObjectValue;
 import io.sirix.access.trx.node.json.objectvalue.StringValue;
-import io.sirix.access.trx.page.RowPagesSwitch;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
@@ -27,7 +26,7 @@ import io.sirix.node.NodeKind;
 import io.sirix.node.interfaces.DataRecord;
 import io.sirix.node.interfaces.Node;
 import io.sirix.page.KeyValueLeafPage;
-import io.sirix.page.RowPagesInStores;
+import io.sirix.page.ForcedForms;
 import io.sirix.page.row.ShapeAppender;
 import io.sirix.page.row.ShapeFixture;
 import io.sirix.page.row.ShapeTable;
@@ -274,10 +273,10 @@ final class RowCursorConformanceTest {
                  .flatMap(versioning -> Stream.of(Arguments.of(versioning, true), Arguments.of(versioning, false)));
   }
 
-  private static RowPagesSwitch rows(final boolean all) {
+  private static ForcedForms rows(final boolean all) {
     return all
-        ? RowPagesSwitch.on()
-        : RowPagesSwitch.on((pageKey, revision) -> (pageKey + revision) % 2 == 0);
+        ? ForcedForms.rows()
+        : ForcedForms.on((pageKey, revision) -> (pageKey + revision) % 2 == 0);
   }
 
   @ParameterizedTest
@@ -285,13 +284,15 @@ final class RowCursorConformanceTest {
   void aCursorGivesTheAnswersOfAStoreWithoutRowPages(final VersioningType versioning, final boolean all) {
     final Path slotted = directory.resolve("slotted");
     final Path rows = directory.resolve("rows");
-    write(slotted, versioning, 7, REVISIONS);
-    final long rowPages = RowPagesInStores.rowPages();
-    try (final RowPagesSwitch _ = rows(all)) {
+    try (final ForcedForms _ = ForcedForms.slotted()) {
+      write(slotted, versioning, 7, REVISIONS);
+    }
+    final long rowPages = ForcedForms.rowPages();
+    try (final ForcedForms _ = rows(all)) {
       write(rows, versioning, 7, REVISIONS);
     }
-    assertTrue(RowPagesInStores.rowPages() > rowPages + 8, "too few row pages: " + RowPagesInStores.declined());
-    final long expanded = RowPagesInStores.expandedPages();
+    assertTrue(ForcedForms.rowPages() > rowPages + 8, "too few row pages: " + ForcedForms.declined());
+    final long expanded = ForcedForms.expandedPages();
     final Set<NodeKind> seen = EnumSet.noneOf(NodeKind.class);
     final Random random = new Random(11);
     try (final Database<JsonResourceSession> expectedDatabase = Databases.openJsonDatabase(slotted);
@@ -344,7 +345,7 @@ final class RowCursorConformanceTest {
     }
     assertEquals(0, guards());
     assertEquals(KINDS, seen);
-    assertEquals(expanded, RowPagesInStores.expandedPages(), "row pages that the cursor had to expand");
+    assertEquals(expanded, ForcedForms.expandedPages(), "row pages that the cursor had to expand");
   }
 
   /** The texts and numbers of fields that a caller reads into its own memory, with too little of it, too. */
@@ -417,8 +418,10 @@ final class RowCursorConformanceTest {
   void eachAnswerIsTheSameWhenItIsAskedFirst() {
     final Path slotted = directory.resolve("slotted");
     final Path rows = directory.resolve("rows");
-    write(slotted, VersioningType.FULL, 7, 2);
-    try (final RowPagesSwitch _ = RowPagesSwitch.on()) {
+    try (final ForcedForms _ = ForcedForms.slotted()) {
+      write(slotted, VersioningType.FULL, 7, 2);
+    }
+    try (final ForcedForms _ = ForcedForms.rows()) {
       write(rows, VersioningType.FULL, 7, 2);
     }
     final int[] asked = new int[256];
@@ -491,7 +494,7 @@ final class RowCursorConformanceTest {
   @Test
   void aViewSpeaksOfItsOwnRecordWhenTheCursorHasGoneOn() {
     final Path path = directory.resolve("views");
-    try (final RowPagesSwitch _ = RowPagesSwitch.on()) {
+    try (final ForcedForms _ = ForcedForms.rows()) {
       write(path, VersioningType.FULL, 5, 1);
     }
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
@@ -548,7 +551,7 @@ final class RowCursorConformanceTest {
   @Test
   void aPageWithAnUnknownShapeIsRefusedAndTheOthersAreRead() {
     final Path path = directory.resolve("unknown");
-    try (final RowPagesSwitch _ = RowPagesSwitch.on(new RowPagesInStores.Choice() {
+    try (final ForcedForms _ = ForcedForms.on(new ForcedForms.Choice() {
       @Override
       public boolean takesRows(final long pageKey, final int revision) {
         return true;
@@ -593,8 +596,8 @@ final class RowCursorConformanceTest {
   @Test
   void aDamagedLinkFailsTheMoveAndTheCursorStaysWhereItWas() {
     final Path path = directory.resolve("link");
-    final AtomicReference<RowPagesInStores.DamagedLink> damage = new AtomicReference<>();
-    try (final RowPagesSwitch _ = RowPagesSwitch.on(new RowPagesInStores.Choice() {
+    final AtomicReference<ForcedForms.DamagedLink> damage = new AtomicReference<>();
+    try (final ForcedForms _ = ForcedForms.on(new ForcedForms.Choice() {
       @Override
       public boolean takesRows(final long pageKey, final int revision) {
         return true;
@@ -605,7 +608,7 @@ final class RowCursorConformanceTest {
         if (pageKey != 1) {
           return image;
         }
-        damage.set(RowPagesInStores.withDamagedLink(image, shapes, 50));
+        damage.set(ForcedForms.withDamagedLink(image, shapes, 50));
         return damage.get().image();
       }
     })) {

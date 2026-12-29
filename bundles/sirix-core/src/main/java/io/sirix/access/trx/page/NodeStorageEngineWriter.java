@@ -85,6 +85,7 @@ import io.sirix.index.hot.HOTCommitNormalizer;
 import io.sirix.index.hot.page.HOTIndirectPage;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.page.IndirectPage;
+import io.sirix.page.DocumentPageForms;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.pax.GlobalStringDictionaries;
 import io.sirix.index.projection.ProjectionIndexCatalog;
@@ -149,7 +150,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
-import java.util.function.BiFunction;
 import java.util.function.LongConsumer;
 import java.util.function.LongFunction;
 import java.util.concurrent.ForkJoinPool;
@@ -252,14 +252,6 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   private final Writer storagePageReaderWriter;
 
   /**
-   * The development switch of the row form: a test puts something between a new writer and its storage
-   * that stores document pages in the row form. No property and no public method reaches it, and it goes
-   * before the format is frozen (docs/ROW_FORM_BUILD.md).
-   */
-  static final AtomicReference<@Nullable BiFunction<Writer, NodeStorageEngineWriter, Writer>> STORAGE_OF_TESTS =
-      new AtomicReference<>();
-
-  /**
    * First cleanup failure that happened after the last commit crossed its commit point, or
    * {@code null}. Volatile because the asynchronous commit pipeline hardens on a background thread.
    * {@code spec: TXN-307}
@@ -300,6 +292,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
 
   /** The shapes this transaction adds, once it needs the table. */
   private volatile @Nullable ShapeAppender shapeAppender;
+
+  /** Gives document pages their form when their images are made; {@code null} for a resource without a row form. */
+  private final @Nullable DocumentPageForms documentPageForms;
 
   /** Told each encoded document leaf's key, so a segment-scoped dictionary knows when it may seal. */
   private volatile @Nullable LongConsumer documentPageEncodedListener;
@@ -1155,10 +1150,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       final NodeStorageEngineReader storageEngineReader, final IndexController<?, ?> indexController,
       final int representRevision, final boolean isBoundToNodeTrx) {
     this.keyedTrieWriter = new KeyedTrieWriter();
-    final BiFunction<Writer, NodeStorageEngineWriter, Writer> between = STORAGE_OF_TESTS.get();
-    storagePageReaderWriter = between == null
-        ? requireNonNull(writer)
-        : between.apply(writer, this);
+    storagePageReaderWriter = requireNonNull(writer);
     this.log = requireNonNull(log);
     newRevisionRootPage = requireNonNull(revisionRootPage);
     this.storageEngineReader = requireNonNull(storageEngineReader);
@@ -1169,6 +1161,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     this.isBoundToNodeTrx = isBoundToNodeTrx;
     pinnedTrieSpillShadowReference.setDatabaseId(storageEngineReader.getDatabaseId())
                                   .setResourceId(storageEngineReader.getResourceId());
+    this.documentPageForms = databaseTypeOfSession() == DatabaseType.JSON
+        ? new DocumentPageForms(this::shapeAppender, storageEngineReader.guessOfForms())
+        : null;
     // Immutable per-resource configuration, resolved once — the insert hot path only branches
     // on a final field.
     this.insertFsstEnabled =
@@ -2513,6 +2508,10 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
           recordPinnedTrieFullEpochState();
         }
         spillEligiblePinnedTriePages();
+        if (documentPageForms != null) {
+          // The workers add shapes. Only this thread may read, so the table is read now.
+          shapeAppender();
+        }
       }
 
       injectAsyncFlushFault("prepare");
@@ -2907,6 +2906,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
           page.setFsstSymbolTableId(commitFsstTableId);
         }
         if (bindTable || hasSpilledCarriers(page)) {
+          page.setDocumentPageForms(documentPageForms);
           prepareFinalCommitKeyValuePage(config, page);
           page.commit(this);
           requireNoSpillKeys(reference, page);
@@ -4128,6 +4128,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
               ? kvl
               : kvl.deepCopy();
           try {
+            serializationCopy.setDocumentPageForms(documentPageForms);
             if (!serializeDisposableSnapshotKeyValuePage(config, serializationCopy, carriersKnownResolved)) {
               // Overlong records still carrying NULL disk keys and identity encodings larger than
               // the disposable native frame cannot enter this window. Mark the slot so
@@ -5191,8 +5192,10 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
    * </p>
    */
   private void prepareAndNoteKeyValuePage(final ResourceConfiguration resourceConfig, final Page page) {
+    final KeyValueLeafPage leaf = (KeyValueLeafPage) page;
+    leaf.setDocumentPageForms(documentPageForms);
     prepareFinalCommitKeyValuePage(resourceConfig, page);
-    noteDocumentPageEncoded((KeyValueLeafPage) page);
+    noteDocumentPageEncoded(leaf);
   }
 
   /**

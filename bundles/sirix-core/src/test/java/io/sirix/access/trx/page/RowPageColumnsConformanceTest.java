@@ -13,6 +13,7 @@ import io.sirix.cache.IndexLogKey;
 import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexType;
 import io.sirix.node.NodeKind;
+import io.sirix.page.ForcedForms;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageReference;
 import io.sirix.page.RegionsOnlyPage;
@@ -138,9 +139,13 @@ class RowPageColumnsConformanceTest {
   @ParameterizedTest
   @EnumSource(VersioningType.class)
   void aReadOfColumnsAloneSaysThatAPageOfRowsHasNone(final VersioningType versioning) throws IOException {
-    check(store("slotted", versioning), false);
+    final Path slotted;
+    try (final ForcedForms _ = ForcedForms.slotted()) {
+      slotted = store("slotted", versioning);
+    }
+    check(slotted, false);
     final Path rows;
-    try (final RowPagesSwitch _ = RowPagesSwitch.on()) {
+    try (final ForcedForms _ = ForcedForms.rows()) {
       rows = store("rows", versioning);
     }
     check(rows, true);
@@ -152,7 +157,7 @@ class RowPageColumnsConformanceTest {
   @Verifies("FMT-245")
   void aRowPageOfAnotherPlaceIsRefused(final VersioningType versioning) {
     final Path file;
-    try (final RowPagesSwitch _ = RowPagesSwitch.on()) {
+    try (final ForcedForms _ = ForcedForms.rows()) {
       file = store("foreign", versioning);
     }
     // The first revision has one image for a page, the second has two under most kinds of versioning.

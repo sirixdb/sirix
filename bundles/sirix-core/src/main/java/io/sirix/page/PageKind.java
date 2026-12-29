@@ -82,6 +82,8 @@ import io.sirix.page.pax.GlobalStringDictionaries;
 import io.sirix.page.pax.ResolvedGlobalStrings;
 import io.sirix.page.pax.StringRegion;
 import io.sirix.page.pax.TemporalTextCodec;
+import io.sirix.page.pax.VarInt;
+import io.sirix.page.row.RowSizeBound;
 import io.sirix.settings.Constants;
 import io.sirix.settings.Fixed;
 import io.sirix.settings.RegionCompressionType;
@@ -93,6 +95,8 @@ import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
 import io.sirix.node.BytesOut;
 import io.sirix.node.BytesIn;
 import io.sirix.node.MemorySegmentBytesIn;
+import io.sirix.node.PooledBytesOut;
+import io.sirix.node.PooledGrowingSegment;
 import io.sirix.node.SegmentAccess;
 
 import java.io.ByteArrayOutputStream;
@@ -1828,8 +1832,6 @@ public enum PageKind {
       // optional logical-slot sidecar flag.
       final boolean chunkedBody = ChunkedBodyConfig.enabled();
 
-      final Map<Long, PageReference> references = keyValueLeafPage.getReferencesMap();
-
       // Compress strings BEFORE addReferences() serializes them. The symbol table is no longer
       // built here — NodeStorageEngineWriter.buildRevisionFsstSymbolTable builds one per commit
       // from strings pooled across all pages and hands it to each page before serialization. A
@@ -1859,54 +1861,71 @@ public enum PageKind {
                 : slot0.length));
       }
 
-      byte envelopeFlags = chunkedBody
-          ? ChunkedBodyConfig.FLAG_CHUNKED_BODY
-          : (byte) 0;
-      if (keyValueLeafPage.getSideSlotCount() != 0) {
-        envelopeFlags |= FLAG_OVERFLOW_SLOT_SIDECAR;
-      }
-      sink.writeByte(KEYVALUELEAFPAGE.id);
-      writeVersionAndFlags(sink, envelopeFlags);
-
-      // Write metadata
-      Utils.putVarLong(sink, keyValueLeafPage.getPageKey());
-      sink.writeInt(keyValueLeafPage.getRevision());
-      sink.writeByte(keyValueLeafPage.getIndexType().getID());
-
-      // Write compact on-disk format: header+bitmap, compact dir, heap (no 8KB slot directory)
       final MemorySegment slottedPage = keyValueLeafPage.getSlottedPage();
-
-      // Debug: verify cached header fields match segment values
-      assert keyValueLeafPage.getCachedPopulatedCount() >= 0 : "negative populatedCount";
-      keyValueLeafPage.assertNoDrift();
-
-      // [DIAG] per-section byte counting when -Dsirix.pageSectionDiag=true
-      final boolean sectionDiag = PAGE_SECTION_DIAG;
-      final long diagStart = sectionDiag
-          ? sink.writePosition()
-          : 0L;
-
-      // 1. Write header (32B) + bitmap (128B) — 160 bytes (on-disk format, never changes)
-      final byte pageFlags = PageLayout.getFlags(slottedPage);
-      PageLayout.setFlags(slottedPage, references.isEmpty()
-          ? (byte) (pageFlags | PageLayout.FLAG_COMPLETE_COLUMN_COVERAGE)
-          : (byte) (pageFlags & ~PageLayout.FLAG_COMPLETE_COLUMN_COVERAGE));
-      sink.writeSegment(slottedPage, 0, PageLayout.OFF_HEAP_END);
-      sink.writeInt(PageLayout.getHeapUsed(slottedPage));
-      if (disposableWriterTable == null) {
-        PageLayout.initializeSalt(slottedPage, resourceConfig.saltRecordPages);
-        sink.writeSegment(slottedPage, PageLayout.OFF_HEAP_USED,
-            (long) PageLayout.DISK_HEADER_BITMAP_SIZE - PageLayout.OFF_HEAP_USED);
+      final RowFormChoice choice =
+          RowFormChoice.begin(keyValueLeafPage, resourceConfig, resourceConfig.saltRecordPages);
+      if (choice == null) {
+        writeSlottedPage(resourceConfig, sink, keyValueLeafPage, slottedPage, disposableWriterTable, chunkedBody, null);
       } else {
-        // The snapshot caller can still refuse this encoding. Keep its logical frame intact.
-        sink.writeSegment(slottedPage, PageLayout.OFF_HEAP_USED, (long) PageLayout.OFF_SALT - PageLayout.OFF_HEAP_USED);
-        sink.writeLong(PageLayout.saltForWrite(slottedPage, resourceConfig.saltRecordPages));
-        sink.writeSegment(slottedPage, PageLayout.HEADER_SIZE, PageLayout.BITMAP_SIZE);
+        boolean rows = false;
+        try {
+          rows = choice.isRowsFirst() && choice.isCertain(leastSlottedBytes(keyValueLeafPage, 0))
+              || !writeSlottedPage(resourceConfig, sink, keyValueLeafPage, slottedPage, disposableWriterTable,
+                  chunkedBody, choice);
+          if (rows) {
+            choice.write(sink, saltOf(slottedPage, resourceConfig, disposableWriterTable == null));
+          }
+          choice.end(rows);
+        } finally {
+          choice.release();
+        }
       }
+      finishEncoding(resourceConfig, sink, keyValueLeafPage, disposableWriterTable == null, encodeStartNanos,
+          encodeStartPosition);
+    }
 
-      final long afterHeaderBitmap = sectionDiag
-          ? sink.writePosition()
-          : 0L;
+    /** The salt of a row page. It is kept only on a frame the caller still owns. */
+    private static long saltOf(final MemorySegment slottedPage, final ResourceConfiguration resourceConfig,
+        final boolean ownsFrame) {
+      if (ownsFrame) {
+        PageLayout.initializeSalt(slottedPage, resourceConfig.saltRecordPages);
+      }
+      return PageLayout.saltForWrite(slottedPage, resourceConfig.saltRecordPages);
+    }
+
+    /**
+     * The fields of the slotted form that every page has: page kind, version, flags, revision and index type; header,
+     * bitmap and salt; the body with its counts, codec and lengths, of which a chunked one has more; the number of
+     * regions; the bitmap and number of the overflow pages; the marker of the symbol table.
+     */
+    private static final int LEAST_SLOTTED_BYTES = 3 + Integer.BYTES + 1 + PageLayout.DISK_HEADER_BITMAP_SIZE
+        + (4 * Integer.BYTES + 2) + Integer.BYTES + (Short.BYTES + Integer.BYTES) + Integer.BYTES;
+
+    /**
+     * Fewer bytes than this the slotted form of a page does not have.
+     *
+     * @param regionBytes the bytes of its regions, without their number
+     */
+    private static long leastSlottedBytes(final KeyValueLeafPage page, final long regionBytes) {
+      final Map<Long, PageReference> references = page.getReferencesMap();
+      return LEAST_SLOTTED_BYTES + VarInt.sizeOfUnsigned(page.getPageKey()) + regionBytes + (references.isEmpty()
+          ? 0
+          : 1 + references.size()
+              * (long) (Long.BYTES + OverflowReferences.hashBytes(OverflowReferences.form(references.values()))));
+    }
+
+    /**
+     * Write a page in the slotted form.
+     *
+     * @param choice asks for the row form when enough is known; {@code null} if the slotted form is certain
+     * @return {@code false} if the page takes the row form. The sink is then where it was
+     */
+    private static boolean writeSlottedPage(final ResourceConfiguration resourceConfig, final BytesOut<?> sink,
+        final KeyValueLeafPage keyValueLeafPage, final MemorySegment slottedPage,
+        final @Nullable RegionTable disposableWriterTable, final boolean chunkedBody,
+        final @Nullable RowFormChoice choice) {
+      final long start = sink.writePosition();
+      final Map<Long, PageReference> references = keyValueLeafPage.getReferencesMap();
 
       // 2. Single-pass bitmap scan: collect per-slot (kindId, fieldCount, heapOffset, dataLength)
       // into thread-local scratch. Defers compact-dir + heap emission to the
@@ -1953,93 +1972,159 @@ public enum PageKind {
       final int[] slotRegionAbsIdx = SLOT_REGION_ABS_IDX_SCRATCH.get();
       Arrays.fill(slotRegionAbsIdx, -1);
       final RegionTable regionTable = buildRegionTable(keyValueLeafPage, slottedPage, resourceConfig, populatedCount,
-          slotKindIds, slotBits, slotRegionAbsIdx, disposableWriterTable);
+          slotKindIds, slotBits, slotRegionAbsIdx, disposableWriterTable, choice == null
+              ? null
+              : choice.bound());
+      final boolean ownsTable = regionTable != null && disposableWriterTable == null;
 
-      // Encoding. Always attempts offset-table dedup + compressed heap; falls
-      // back to the plain-heap marker (templateCount=0) when dedup aborts
-      // (e.g. > 255 unique templates, or raw slab bytes without any offset
-      // table structure).
-      //
-      // Wire layout:
-      // compactDir | onDiskHeapSize | templateCount(byte)
-      // | if templateCount > 0: templatePoolBytes(int) | pool | slotIds
-      // | compressedLen(int) | codec(byte) | compressed bytes
-      // | if templateCount == 0: heapBytes (inline, uncompressed)
+      // The bytes of the regions go behind the body. For a page that was encoded as rows they come first: they
+      // are often enough to know that the page takes the row form, and the body is not needed then.
+      PooledGrowingSegment regionWire = null;
+      boolean installed = false;
       try {
+        if (regionTable != null && choice != null && choice.isRowsFirst()) {
+          regionWire = PooledGrowingSegment.forPage();
+          regionTable.write(new PooledBytesOut(regionWire),
+              resourceConfig.regionCompressionType == RegionCompressionType.LZ77);
+          if (choice.isCertain(leastSlottedBytes(keyValueLeafPage, regionWire.position() - Integer.BYTES))) {
+            return false;
+          }
+        }
+
+        byte envelopeFlags = chunkedBody
+            ? ChunkedBodyConfig.FLAG_CHUNKED_BODY
+            : (byte) 0;
+        if (keyValueLeafPage.getSideSlotCount() != 0) {
+          envelopeFlags |= FLAG_OVERFLOW_SLOT_SIDECAR;
+        }
+        sink.writeByte(KEYVALUELEAFPAGE.id);
+        writeVersionAndFlags(sink, envelopeFlags);
+
+        // Write metadata
+        Utils.putVarLong(sink, keyValueLeafPage.getPageKey());
+        sink.writeInt(keyValueLeafPage.getRevision());
+        sink.writeByte(keyValueLeafPage.getIndexType().getID());
+
+        // Write compact on-disk format: header+bitmap, compact dir, heap (no 8KB slot directory)
+        // Debug: verify cached header fields match segment values
+        assert keyValueLeafPage.getCachedPopulatedCount() >= 0 : "negative populatedCount";
+        keyValueLeafPage.assertNoDrift();
+
+        // [DIAG] per-section byte counting when -Dsirix.pageSectionDiag=true
+        final boolean sectionDiag = PAGE_SECTION_DIAG;
+        final long diagStart = sectionDiag
+            ? sink.writePosition()
+            : 0L;
+
+        // 1. Write header (32B) + bitmap (128B) — 160 bytes (on-disk format, never changes)
+        final byte pageFlags = PageLayout.getFlags(slottedPage);
+        PageLayout.setFlags(slottedPage, references.isEmpty()
+            ? (byte) (pageFlags | PageLayout.FLAG_COMPLETE_COLUMN_COVERAGE)
+            : (byte) (pageFlags & ~PageLayout.FLAG_COMPLETE_COLUMN_COVERAGE));
+        sink.writeSegment(slottedPage, 0, PageLayout.OFF_HEAP_END);
+        sink.writeInt(PageLayout.getHeapUsed(slottedPage));
+        if (disposableWriterTable == null) {
+          PageLayout.initializeSalt(slottedPage, resourceConfig.saltRecordPages);
+          sink.writeSegment(slottedPage, PageLayout.OFF_HEAP_USED,
+              (long) PageLayout.DISK_HEADER_BITMAP_SIZE - PageLayout.OFF_HEAP_USED);
+        } else {
+          // The snapshot caller can still refuse this encoding. Keep its logical frame intact.
+          sink.writeSegment(slottedPage, PageLayout.OFF_HEAP_USED, (long) PageLayout.OFF_SALT - PageLayout.OFF_HEAP_USED);
+          sink.writeLong(PageLayout.saltForWrite(slottedPage, resourceConfig.saltRecordPages));
+          sink.writeSegment(slottedPage, PageLayout.HEADER_SIZE, PageLayout.BITMAP_SIZE);
+        }
+
+        final long afterHeaderBitmap = sectionDiag
+            ? sink.writePosition()
+            : 0L;
+
+        // Encoding. Always attempts offset-table dedup + compressed heap; falls
+        // back to the plain-heap marker (templateCount=0) when dedup aborts
+        // (e.g. > 255 unique templates, or raw slab bytes without any offset
+        // table structure).
+        //
+        // Wire layout:
+        // compactDir | onDiskHeapSize | templateCount(byte)
+        // | if templateCount > 0: templatePoolBytes(int) | pool | slotIds
+        // | compressedLen(int) | codec(byte) | compressed bytes
+        // | if templateCount == 0: heapBytes (inline, uncompressed)
         final boolean nameKeyRegionPresent =
             regionTable != null && regionTable.payload(RegionTable.KIND_OBJECT_KEY_NAMEKEY) != null;
         writeEncodedBody(sink, slottedPage, populatedCount, slotKindIds, slotFieldCounts, slotHeapOffs, slotDataLens,
             slotBits, slotRegionAbsIdx, keyValueLeafPage.areDeweyIDsStored(), chunkedBody,
             keyValueLeafPage.getFsstSymbolTableId(), nameKeyRegionPresent, keyValueLeafPage.getIndexType().getID(),
             regionTable);
-      } catch (final RuntimeException | Error failure) {
-        // A normal table is not page-owned until the install below. If body encoding fails first,
-        // return every pooled region frame immediately; the disposable variant is owned by its
-        // caller's try-with-resources.
-        if (regionTable != null && disposableWriterTable == null) {
-          try {
-            regionTable.close();
-          } catch (final RuntimeException | Error cleanupFailure) {
-            if (cleanupFailure != failure) {
-              failure.addSuppressed(cleanupFailure);
+
+        final long afterEncodedBody = sectionDiag
+            ? sink.writePosition()
+            : 0L;
+
+        // PAX region table after the heap on the wire, unchanged.
+        if (regionTable == null) {
+          sink.writeInt(0);
+        } else {
+          if (sectionDiag) {
+            for (byte kind = 0; kind < RegionTable.KIND_COUNT; kind++) {
+              final MemorySegment payload = regionTable.payload(kind);
+              if (payload != null) {
+                PageSectionDiag.recordRegion(kind, (int) payload.byteSize());
+              }
             }
           }
+          if (regionWire == null) {
+            regionTable.write(sink, resourceConfig.regionCompressionType == RegionCompressionType.LZ77);
+          } else {
+            sink.writeSegment(regionWire.getCurrentSegment(), 0, regionWire.position());
+          }
         }
-        throw failure;
-      }
 
-      final long afterEncodedBody = sectionDiag
-          ? sink.writePosition()
-          : 0L;
+        final long afterRegionTable = sectionDiag
+            ? sink.writePosition()
+            : 0L;
 
-      // PAX region table after the heap on the wire, unchanged.
-      if (regionTable == null) {
-        sink.writeInt(0);
-      } else {
-        if (disposableWriterTable == null) {
-          keyValueLeafPage.setRegionTable(regionTable);
+        // Write overlong entries
+        writeOverlongEntries(sink, references);
+
+        if (keyValueLeafPage.getSideSlotCount() != 0) {
+          writeOverflowSlotSidecar(sink, keyValueLeafPage);
         }
+
+        final long afterOverlong = sectionDiag
+            ? sink.writePosition()
+            : 0L;
+
+        // Write FSST symbol table
+        writeFsstSymbolTable(sink, keyValueLeafPage, chunkedBody);
+
+        final long afterFsst = sectionDiag
+            ? sink.writePosition()
+            : 0L;
+
         if (sectionDiag) {
-          for (byte kind = 0; kind < RegionTable.KIND_COUNT; kind++) {
-            final MemorySegment payload = regionTable.payload(kind);
-            if (payload != null) {
-              PageSectionDiag.recordRegion(kind, (int) payload.byteSize());
-            }
-          }
+          PageSectionDiag.record(afterHeaderBitmap - diagStart, afterEncodedBody - afterHeaderBitmap,
+              afterRegionTable - afterEncodedBody, afterOverlong - afterRegionTable, afterFsst - afterOverlong);
+          PageSectionDiag.recordRecords(populatedCount);
         }
-        regionTable.write(sink, resourceConfig.regionCompressionType == RegionCompressionType.LZ77);
+
+        if (choice != null && choice.takesRows(sink.writePosition() - start)) {
+          sink.writePosition(start);
+          return false;
+        }
+        if (ownsTable) {
+          keyValueLeafPage.setRegionTable(regionTable);
+          installed = true;
+        }
+        return true;
+      } finally {
+        if (regionWire != null) {
+          regionWire.close();
+        }
+        // The page takes over the regions of its slotted form. Else every region frame goes back now, also after a
+        // failure. The disposable table belongs to the caller.
+        if (ownsTable && !installed) {
+          regionTable.close();
+        }
       }
-
-      final long afterRegionTable = sectionDiag
-          ? sink.writePosition()
-          : 0L;
-
-      // Write overlong entries
-      writeOverlongEntries(sink, references);
-
-      if (keyValueLeafPage.getSideSlotCount() != 0) {
-        writeOverflowSlotSidecar(sink, keyValueLeafPage);
-      }
-
-      final long afterOverlong = sectionDiag
-          ? sink.writePosition()
-          : 0L;
-
-      // Write FSST symbol table
-      writeFsstSymbolTable(sink, keyValueLeafPage, chunkedBody);
-
-      final long afterFsst = sectionDiag
-          ? sink.writePosition()
-          : 0L;
-
-      if (sectionDiag) {
-        PageSectionDiag.record(afterHeaderBitmap - diagStart, afterEncodedBody - afterHeaderBitmap,
-            afterRegionTable - afterEncodedBody, afterOverlong - afterRegionTable, afterFsst - afterOverlong);
-        PageSectionDiag.recordRecords(populatedCount);
-      }
-
-      finishEncoding(resourceConfig, sink, keyValueLeafPage, disposableWriterTable == null, encodeStartNanos,
-          encodeStartPosition);
     }
 
     /** Write the page as runs (FMT-241). The salt is kept only on a frame the caller still owns. */
@@ -4191,7 +4276,8 @@ public enum PageKind {
      */
     private static RegionTable buildRegionTable(final KeyValueLeafPage page, final MemorySegment slottedPage,
         final ResourceConfiguration resourceConfig, final int populatedCount, final int[] slotKindIds,
-        final short[] slotBits, final int[] slotRegionAbsIdx, final @Nullable RegionTable disposableWriterTable) {
+        final short[] slotBits, final int[] slotRegionAbsIdx, final @Nullable RegionTable disposableWriterTable,
+        final @Nullable RowSizeBound rowSize) {
       // A sidecar is deliberately a pathological dense/fragmented-page fallback. Until every PAX
       // region builder consumes a single merged logical-slot iterator, emitting regions from only
       // the inline bitmap would make the page look complete while silently omitting side values.
@@ -4574,6 +4660,19 @@ public enum PageKind {
 
       if (count == 0 && okCount == 0 && stringCount == 0 && boolCount == 0) {
         return null;
+      }
+      if (rowSize != null) {
+        // Before the elements of arrays come to the texts: those have no path of their own.
+        if (stringEncPath != null && stringAllPathNodeKeysValid) {
+          stringEncPath.addTo(rowSize);
+        }
+        if (count > 0 && numberAllPathNodeKeysValid) {
+          final byte[] numberTags = NUMBER_TAG_SCRATCH.get();
+          for (int i = 0; i < count; i++) {
+            numberTags[i] = page.getFusedObjectNamedNumberTagFromSlot(numberSlots[i]);
+          }
+          rowSize.addNumbers(valBuf, numberPathBuf, numberTags, count);
+        }
       }
       final RegionTable table = disposableWriterTable == null
           ? new RegionTable()
@@ -7180,6 +7279,9 @@ public enum PageKind {
   /** Contributor slot lists recorded by {@code buildRegionTable}, one per region kind. */
   private static final ThreadLocal<int[]> NUMBER_REGION_SLOT_SCRATCH =
       ThreadLocal.withInitial(() -> new int[PageLayout.SLOT_COUNT]);
+
+  private static final ThreadLocal<byte[]> NUMBER_TAG_SCRATCH =
+      ThreadLocal.withInitial(() -> new byte[PageLayout.SLOT_COUNT]);
 
   private static final ThreadLocal<int[]> STRING_REGION_SLOT_SCRATCH =
       ThreadLocal.withInitial(() -> new int[PageLayout.SLOT_COUNT]);

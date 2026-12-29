@@ -10,6 +10,8 @@ import org.jspecify.annotations.Nullable;
 
 import io.sirix.node.LE;
 import io.sirix.page.PageSectionDiag;
+import io.sirix.page.row.RowSizeBound;
+import io.sirix.page.row.TimestampText;
 
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
@@ -1932,6 +1934,36 @@ public final class StringRegion {
       tagCompressed[tag] = Arrays.copyOf(tagCompressed[tag], grown);
     }
 
+    /**
+     * Tell the least size of a row page what texts were added (FMT-265). The tags have to be paths and the texts
+     * as they were before a compression.
+     */
+    public void addTo(final RowSizeBound bound) {
+      for (int tag = 0; tag < tagOrder.size(); tag++) {
+        final int[] lengths = tagLengths[tag];
+        final int entries = tagDictSize[tag];
+        int different = 0;
+        long bytes = 0;
+        int longest = 0;
+        for (int entry = 0; entry < entries; entry++) {
+          final int length = lengths[entry];
+          // A time is a number on a row page, in another column.
+          if (length > TimestampText.BEHIND_YEAR && TimestampText.mayBeTime(length,
+              tagStores[tag][entry].byteAt(tagOffsets[tag][entry] + TimestampText.BEHIND_YEAR))) {
+            continue;
+          }
+          different++;
+          bytes += length;
+          longest = Math.max(longest, length);
+        }
+        if (different == entries) {
+          bound.addTexts(tagDictIds[tag].size(), different, bytes, longest);
+        } else {
+          bound.addSomeTexts(different, bytes, longest);
+        }
+      }
+    }
+
     /** Package-private white-box check for the one-canonical-store-range sharing invariant. */
     boolean sharesCanonicalValueWith(final int parentNameKey, final int dictId, final Encoder alternate,
         final int alternateParentNameKey, final int alternateDictId) {
@@ -2775,6 +2807,10 @@ public final class StringRegion {
         System.arraycopy(source, sourceOffset, bytes, offset, sourceLength);
         length = required;
         return offset;
+      }
+
+      private byte byteAt(final int offset) {
+        return bytes[offset];
       }
 
       private boolean equalsRange(final int offset, final byte[] other, final int otherOffset, final int rangeLength) {

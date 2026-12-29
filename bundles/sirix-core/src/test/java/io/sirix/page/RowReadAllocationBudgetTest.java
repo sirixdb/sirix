@@ -7,7 +7,6 @@ import com.sun.management.ThreadMXBean;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
-import io.sirix.access.trx.page.RowPagesSwitch;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
@@ -147,7 +146,7 @@ final class RowReadAllocationBudgetTest {
   void aCursorThatStaysOnAPageOfRowsAllocatesNothing() throws Exception {
     final Path file = directory.resolve("db");
     Databases.createJsonDatabase(new DatabaseConfiguration(file));
-    try (final RowPagesSwitch _ = RowPagesSwitch.on();
+    try (final ForcedForms _ = ForcedForms.rows();
         final Database<JsonResourceSession> database = Databases.openJsonDatabase(file)) {
       database.createResource(ResourceConfiguration.newBuilder("r").build());
       try (final JsonResourceSession session = database.beginResourceSession("r");

@@ -4,14 +4,13 @@
 package io.sirix.budget;
 
 import io.sirix.access.Databases;
-import io.sirix.access.trx.page.RowPagesSwitch;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.format.ParentPageStores;
 import io.sirix.format.ParentPageStores.StoredPage;
 import io.sirix.page.PageKind;
-import io.sirix.page.RowPagesInStores;
+import io.sirix.page.ForcedForms;
 import io.sirix.settings.Constants;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
@@ -126,14 +125,16 @@ final class RowReadWorkBudgetTest {
   void aReaderOfRowPagesReadsNoOtherPages(final VersioningType versioning) throws IOException {
     final Path slotted = directory.resolve("slotted");
     final Path rows = directory.resolve("rows");
-    RowReadCounts.write(slotted, versioning, RECORDS);
-    final long stored = RowPagesInStores.rowPages();
-    try (final RowPagesSwitch _ = RowPagesSwitch.on()) {
+    try (final ForcedForms _ = ForcedForms.slotted()) {
+      RowReadCounts.write(slotted, versioning, RECORDS);
+    }
+    final long stored = ForcedForms.rowPages();
+    try (final ForcedForms _ = ForcedForms.rows()) {
       RowReadCounts.write(rows, versioning, RECORDS);
     }
-    assertTrue(RowPagesInStores.rowPages() - stored >= 8, "too few row pages: " + RowPagesInStores.declined());
+    assertTrue(ForcedForms.rowPages() - stored >= 8, "too few row pages: " + ForcedForms.declined());
     final int segments = segmentsOfTheShapeTable(rows);
-    final long expanded = RowPagesInStores.expandedPages();
+    final long expanded = ForcedForms.expandedPages();
     final Map<String, ToLongFunction<JsonNodeReadOnlyTrx>> operations = new LinkedHashMap<>();
     operations.put("point read", RowReadWorkBudgetTest::pointRead);
     operations.put("walk of an object", RowReadWorkBudgetTest::walkOfAnObject);
@@ -148,6 +149,6 @@ final class RowReadWorkBudgetTest {
       assertEquals(0, expected[2], name + " again");
       assertEquals(0, counted[2], name + " again");
     });
-    assertEquals(expanded, RowPagesInStores.expandedPages(), "row pages that somebody expanded");
+    assertEquals(expanded, ForcedForms.expandedPages(), "row pages that somebody expanded");
   }
 }

@@ -87,6 +87,7 @@ import io.sirix.node.json.StringNode;
 import io.sirix.page.CASPage;
 import io.sirix.page.ChunkedBodyConfig;
 import io.sirix.page.DeweyIDPage;
+import io.sirix.page.DocumentPageForms;
 import io.sirix.page.FlyweightNodeFactory;
 import io.sirix.cache.FrameReusedException;
 import io.sirix.cache.ProjectionBlobCache;
@@ -1890,6 +1891,11 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     return resourceSession == null
         ? new ResourceShapes()
         : resourceSession.getShapes();
+  }
+
+  /** What the writers of the resource have learned about the form of its document pages. */
+  DocumentPageForms.Guess guessOfForms() {
+    return resourceShapes().guess();
   }
 
   /** Adds shapes to the table that a revision root names. */

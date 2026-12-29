@@ -24,6 +24,9 @@ public final class TimestampText {
   /** The longest text of a time. */
   public static final int MAX_LENGTH = 24;
 
+  /** The byte behind the year of every form. */
+  public static final int BEHIND_YEAR = 4;
+
   private static final int DATE_LENGTH = 10;
   private static final int SECONDS_LENGTH = 19;
   private static final int SECONDS_Z_LENGTH = 20;
@@ -75,6 +78,15 @@ public final class TimestampText {
           : ValueClass.TEXT;
       default -> ValueClass.TEXT;
     };
+  }
+
+  /**
+   * Whether a text could have a time class, told from its length and the byte behind the year. A text for which
+   * this says no has none.
+   */
+  public static boolean mayBeTime(final int length, final byte behindYear) {
+    return behindYear == '-' && (length == DATE_LENGTH || length == SECONDS_LENGTH || length == SECONDS_Z_LENGTH
+        || length == MAX_LENGTH);
   }
 
   private static boolean endsInZ(final MemorySegment source, final long offset, final int length) {

@@ -46,8 +46,12 @@ final class RowBodyEncoder {
   /** Values of one kind for each row. */
   private final long[] perRow = new long[RowPageLayout.MAX_ROWS];
 
-  /** Encode the records, of which there is at least one. */
-  void encode(final RowRecords records) {
+  /**
+   * Encode the records, of which there is at least one.
+   *
+   * @return {@code false} if the body has more than {@code mostBytes}; there is none then
+   */
+  boolean encode(final RowRecords records, final long mostBytes) {
     rows.split(records);
     values.collect(records, rows);
     out.size = 0;
@@ -75,6 +79,9 @@ final class RowBodyEncoder {
       flags |= RowPageLayout.FLAG_OWN_TEXTS;
     }
     values.describe(out);
+    if (out.size + values.leastBytesOfValues() > mostBytes) {
+      return false;
+    }
     writeRowWords();
     for (int shape = 0; shape < shapes; shape++) {
       writeValueWords(shape);
@@ -82,6 +89,7 @@ final class RowBodyEncoder {
     values.writeTexts(rows, records.texts, out);
     out.set(0, flags | (rows.rows - 1L) << RowPageLayout.ROWS_SHIFT | (shapes - 1L) << RowPageLayout.SHAPES_SHIFT
         | (long) records.slot[0] << RowPageLayout.FIRST_SLOT_SHIFT, Long.BYTES);
+    return true;
   }
 
   /** Put the numbers of the shapes into the body. */

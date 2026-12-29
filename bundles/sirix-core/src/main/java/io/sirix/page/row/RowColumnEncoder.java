@@ -164,6 +164,20 @@ final class RowColumnEncoder {
     }
   }
 
+  /** The bytes that the words of the values, the dictionaries and the texts take at least, once described. */
+  long leastBytesOfValues() {
+    long bits = 0;
+    long texts = ownBytes;
+    for (int column = 0; column < columns.columns; column++) {
+      bits += (long) columns.valuesOfColumn[column] * widthOfColumn[column];
+      if (ValueClass.isBytes(columns.classOfColumn[column]) && !ownTexts[column]) {
+        bits += (differentOfColumn[column] + 1L) * offsetBits(column);
+        texts += bytesOfDictionary[column];
+      }
+    }
+    return texts + (bits + 7 >>> 3);
+  }
+
   private int offsetBits(final int column) {
     return Math.max(1, bits(bytesOfDictionary[column]));
   }
@@ -212,14 +226,34 @@ final class RowColumnEncoder {
   private long commonDivisor(final int first, final int end, final long least) {
     long common = 0;
     for (int value = first; value < end && common != 1; value++) {
-      long rest = numbers[value] - least;
-      while (rest != 0) {
-        final long next = common % rest;
-        common = rest;
-        rest = next;
-      }
+      common = commonDivisor(common, numbers[value] - least);
     }
     return common;
+  }
+
+  /** The largest divisor of two numbers, with a sign that means nothing; that of 0 and a number is the number. */
+  static long commonDivisor(final long one, final long other) {
+    long common = one;
+    long rest = other;
+    while (rest != 0) {
+      final long next = common % rest;
+      common = rest;
+      rest = next;
+    }
+    return common;
+  }
+
+  /**
+   * The bits that a column of whole numbers takes at least, without its descriptor.
+   *
+   * @param range the largest less the smallest number
+   * @param common the largest divisor of all distances from the smallest number
+   */
+  static long leastNumberBits(final long range, final long common, final int values) {
+    final long all = (long) numberBits(range) * values;
+    return range > 0 && common > 1 && common <= RowPageLayout.MAX_DIVISOR
+        ? Math.min(all, (long) numberBits(range / common) * values + Integer.SIZE)
+        : all;
   }
 
   /** Write the dictionaries, and behind them the texts that the rows keep. */

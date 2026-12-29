@@ -10,11 +10,13 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.format.ParentPageStores;
 import io.sirix.format.ParentPageStores.StoredPage;
 import io.sirix.format.ParentPageStores.Transactions;
+import io.sirix.page.ForcedForms;
 import io.sirix.page.PageKind;
 import io.sirix.page.row.ShapeFixture;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -40,6 +42,19 @@ final class ShapeTableUnusedWorkBudgetTest {
 
   @TempDir
   Path directory;
+
+  private ForcedForms forms;
+
+  /** The shapes here are those of the test. */
+  @BeforeEach
+  void keepThePagesSlotted() {
+    forms = ForcedForms.slotted();
+  }
+
+  @AfterEach
+  void letTheWriterChoose() {
+    forms.close();
+  }
 
   @AfterEach
   void closeStores() {

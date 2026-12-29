@@ -29,7 +29,7 @@ import io.sirix.index.IndexType;
 import io.sirix.index.SearchMode;
 import io.sirix.index.path.json.JsonPCRCollector;
 import io.sirix.index.redblacktree.keyvalue.NodeReferences;
-import io.sirix.page.RowPagesInStores;
+import io.sirix.page.ForcedForms;
 import io.sirix.page.row.ShapeFixture;
 import io.sirix.page.row.ShapeFixture.Shape;
 import io.sirix.service.json.shredder.JsonShredder;
@@ -499,7 +499,7 @@ final class ModelHistory {
     revision.shapes.forEach((number, shape) -> assertEquals(shape, number < table.size()
         ? table.get(number)
         : null, () -> "shape " + number));
-    if (RowPagesInStores.rowPages() == 0) {
+    if (ForcedForms.rowPages() == 0) {
       assertEquals(revision.shapes.size(), table.size(), "shapes that nobody added");
     }
     if (revision.table == null) {

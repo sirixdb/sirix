@@ -16,6 +16,7 @@ import io.sirix.backup.BackupManager;
 import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexType;
 import io.sirix.io.StorageType;
+import io.sirix.page.ForcedForms;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageReference;
 import io.sirix.page.RevisionRootPage;
@@ -29,6 +30,7 @@ import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -59,6 +61,19 @@ final class ShapeTableStoreConformanceTest {
 
   @TempDir
   Path directory;
+
+  private ForcedForms forms;
+
+  /** The shapes here are those of the test. */
+  @BeforeEach
+  void keepThePagesSlotted() {
+    forms = ForcedForms.slotted();
+  }
+
+  @AfterEach
+  void letTheWriterChoose() {
+    forms.close();
+  }
 
   @AfterEach
   void clearGlobalCaches() {

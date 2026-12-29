@@ -18,6 +18,7 @@ import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexType;
 import io.sirix.node.NodeKind;
 import io.sirix.node.interfaces.DataRecord;
+import io.sirix.page.ForcedForms;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.row.ShapeTable;
 import io.sirix.service.json.shredder.JsonShredder;
@@ -68,7 +69,7 @@ final class RowPageOwnershipConformanceTest {
   private Path store(final VersioningType versioning) {
     final Path file = directory.resolve(versioning.name());
     Databases.createJsonDatabase(new DatabaseConfiguration(file));
-    try (final RowPagesSwitch _ = RowPagesSwitch.on();
+    try (final ForcedForms _ = ForcedForms.rows();
         final Database<JsonResourceSession> database = Databases.openJsonDatabase(file)) {
       database.createResource(ResourceConfiguration.newBuilder("r").versioningApproach(versioning).build());
       try (final JsonResourceSession session = database.beginResourceSession("r");

@@ -3523,6 +3523,14 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     return Long.MIN_VALUE; // Sentinel: caller falls back to full path
   }
 
+  /** The type tag (FMT-219) of a number that {@link #getFusedObjectNamedNumberValueLongFromSlot} gave. */
+  byte getFusedObjectNamedNumberTagFromSlot(final int slotNumber) {
+    final MemorySegment segment = Objects.requireNonNull(scanRecordSegment(slotNumber));
+    final long fields = scanRecordBase(segment, slotNumber) + 1;
+    return segment.get(ValueLayout.JAVA_BYTE, fields + NodeFieldLayout.OBJECT_NAMED_NUMBER_FIELD_COUNT
+        + (segment.get(ValueLayout.JAVA_BYTE, fields + NodeFieldLayout.OBJNAMEDNUM_PAYLOAD) & 0xFF));
+  }
+
   /** Written to {@code scaleOut[0]} when a slot holds no decimal this column can carry exactly. */
   public static final int DECIMAL_SCALE_UNAVAILABLE = Integer.MIN_VALUE;
 
@@ -6513,6 +6521,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     resolvedGlobalStrings = null;
     hasGlobalStringTags = false;
     globalStringDictionaries = null;
+    documentPageForms = null;
   }
 
   /**
@@ -6551,6 +6560,15 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    */
   public void setGlobalStringDictionaries(final @Nullable GlobalStringDictionaries resolver) {
     this.globalStringDictionaries = resolver;
+  }
+
+  /** Have the page asked for its form when its image is made next (FMT-265). */
+  public void setDocumentPageForms(final @Nullable DocumentPageForms forms) {
+    this.documentPageForms = forms;
+  }
+
+  @Nullable DocumentPageForms documentPageForms() {
+    return documentPageForms;
   }
 
   /** The resolver this page was given, or {@code null}; consulted by the string-region ENCODER. */
@@ -7245,6 +7263,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * </p>
    */
   private volatile @Nullable GlobalStringDictionaries globalStringDictionaries;
+
+  /** Of the writer that stores the page. Set and read by the thread that makes its image. */
+  private @Nullable DocumentPageForms documentPageForms;
 
   /**
    * True when this page's string region stores at least one tag as global dictionary ids.

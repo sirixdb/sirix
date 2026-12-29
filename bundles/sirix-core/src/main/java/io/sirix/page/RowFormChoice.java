@@ -6,30 +6,224 @@ package io.sirix.page;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.index.IndexType;
+import io.sirix.io.IOStorage;
 import io.sirix.node.BytesOut;
 import io.sirix.page.row.RowPageEncoder;
+import io.sirix.page.row.RowSizeBound;
 import io.sirix.page.row.ShapeAppender;
-
+import io.sirix.settings.Constants;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Map;
 
+import static java.util.Objects.requireNonNull;
+
 /**
  * The choice between the two forms of a document page (FMT-265). It never fails a commit because a
  * page does not fit the row form; it does when the page contradicts itself.
+ *
+ * <p>
+ * The rule compares the images of both forms. {@link #write} does that. The writer of a store works on one
+ * object for each page it encodes and stops as soon as the answer is certain: a lower bound of the slotted
+ * form can be enough for the row form, and a lower bound of the row form for the slotted one. The answer,
+ * the shapes and their accounts are those of {@link #write}.
  */
 final class RowFormChoice {
 
   /** The row form and what the page pays for its shapes take at most so many tenths of the slotted form. */
   private static final int MOST_TENTHS = 9;
 
+  /** So many bytes of the slotted form that every page with a row form takes it. */
+  private static final long ALWAYS = Long.MAX_VALUE / 16;
+
+  private static final String TOO_LARGE = "the row form does not save a tenth";
+  private static final String TABLE_FULL = "the shape table is full";
+
+  private static final ThreadLocal<RowFormChoice> SCRATCH = ThreadLocal.withInitial(RowFormChoice::new);
+
+  private final RowPageEncoder encoder = RowPageEncoder.current();
+  private final RowSizeBound bound = new RowSizeBound();
+
+  // The page that is being encoded.
+  private @Nullable DocumentPageForms forms;
+  private DocumentPageForms.@Nullable Rule rule;
+  private @Nullable KeyValueLeafPage page;
+  private int records;
+  private boolean forced;
+  private boolean rowsFirst;
+  private boolean bounded;
+  private boolean encoded;
+  private @Nullable String declined;
+  /** The bytes of the image in front of the body. */
+  private long front;
+
   private RowFormChoice() {}
+
+  /**
+   * Begin with a page whose records are all in its frame.
+   *
+   * @param salted whether the page gets a salt
+   * @return the choice, which belongs to this thread and has to be ended by {@link #end}, or {@code null} if the page
+   *         keeps the slotted form without being asked
+   */
+  static @Nullable RowFormChoice begin(final KeyValueLeafPage page, final ResourceConfiguration config,
+      final boolean salted) {
+    final DocumentPageForms forms = page.documentPageForms();
+    if (forms == null || !hasRowForm(page, config) || hasReferenceWithoutPlace(page.getReferencesMap())) {
+      return null;
+    }
+    final DocumentPageForms.Rule rule = DocumentPageForms.ruleOfTests;
+    final int form = rule == null
+        ? 0
+        : rule.form(page.getPageKey(), page.getRevision());
+    if (form < 0) {
+      rule.stored(page, false, null);
+      return null;
+    }
+    final RowFormChoice choice = SCRATCH.get();
+    choice.forms = forms;
+    choice.rule = rule;
+    choice.page = page;
+    choice.forced = form > 0;
+    choice.records = page.getCachedPopulatedCount();
+    choice.rowsFirst = choice.forced || forms.guess().rowsFirst(choice.records);
+    choice.bounded = false;
+    choice.encoded = false;
+    choice.declined = null;
+    choice.front = RowPageImage.bytes(page.getPageKey(), page.getRevision(), salted
+        ? 1
+        : 0, page.getReferencesMap(), 0);
+    return choice;
+  }
+
+  /** Whether the row form is made in front of the slotted one, and can still be the answer. */
+  boolean isRowsFirst() {
+    return rowsFirst && declined == null;
+  }
+
+  /** The least size of the row page, to be told what the slotted form finds; {@code null} if it is not needed. */
+  @Nullable RowSizeBound bound() {
+    // The regions have the texts as they are stored. What they were before a compression, nobody knows there.
+    bounded = !rowsFirst && requirePage().getFsstSymbolTable() == null;
+    if (!bounded) {
+      return null;
+    }
+    bound.clear();
+    return bound;
+  }
+
+  /**
+   * Whether the page takes the row form already because its slotted form has at least {@code slottedBytes}. It has no
+   * image then, and the shapes are added.
+   */
+  boolean isCertain(final long slottedBytes) {
+    if (!encoded && declined == null) {
+      declined = encode(Long.MAX_VALUE);
+    }
+    return declined == null
+        && encoder.wouldPayForShapes(requireForms().shapes(), saved(front + encoder.bodyBytes(), forced
+            ? ALWAYS
+            : slottedBytes))
+        && addShapes();
+  }
+
+  /**
+   * The answer of the rule. If it is yes the shapes are added.
+   *
+   * @param slottedBytes the bytes of the image of the page in the slotted form
+   */
+  boolean takesRows(final long slottedBytes) {
+    if (declined != null) {
+      return false;
+    }
+    final long most = saved(front, slottedBytes);
+    if (!encoded) {
+      if (bounded && bound.bytes() > most) {
+        declined = TOO_LARGE;
+        return false;
+      }
+      declined = encode(most);
+      if (declined != null) {
+        return false;
+      }
+    }
+    if (!encoder.paysForShapes(requireForms().shapes(), most - encoder.bodyBytes())) {
+      declined = TOO_LARGE;
+      return false;
+    }
+    return addShapes();
+  }
+
+  private @Nullable String encode(final long mostBytes) {
+    encoded = true;
+    final KeyValueLeafPage current = requirePage();
+    current.ensureAllChunks();
+    return encode(encoder, current, mostBytes);
+  }
+
+  private boolean addShapes() {
+    if (encoder.addShapes(requireForms().shapes())) {
+      return true;
+    }
+    declined = TABLE_FULL;
+    return false;
+  }
+
+  /** Write the image after one of the questions was answered with yes. */
+  void write(final BytesOut<?> sink, final long salt) {
+    final KeyValueLeafPage current = requirePage();
+    final long start = sink.writePosition();
+    RowPageImage.write(sink, current.getPageKey(), current.getRevision(), salt, current.getReferencesMap(), encoder);
+    if (rule != null) {
+      rule.change(current, sink, start, requireForms().shapes());
+    }
+  }
+
+  /** The page is written, in the row form or not. */
+  void end(final boolean rows) {
+    requireForms().guess().learn(records, rows);
+    if (rule != null) {
+      rule.stored(requirePage(), rows, declined);
+    }
+    release();
+  }
+
+  /** Forget the page, whether it was written or not. */
+  void release() {
+    forms = null;
+    rule = null;
+    page = null;
+  }
+
+  private DocumentPageForms requireForms() {
+    return requireNonNull(forms);
+  }
+
+  private KeyValueLeafPage requirePage() {
+    return requireNonNull(page);
+  }
+
+  private static boolean hasRowForm(final KeyValueLeafPage page, final ResourceConfiguration config) {
+    return page.getIndexType() == IndexType.DOCUMENT && config.hashType == HashType.NONE && !config.areDeweyIDsStored;
+  }
+
+  /** Whether an overflow page is not in the data file yet, so that the image to be made is never stored. */
+  private static boolean hasReferenceWithoutPlace(final Map<Long, PageReference> references) {
+    if (!references.isEmpty()) {
+      for (final PageReference reference : references.values()) {
+        if (reference.getKey() == Constants.NULL_ID_LONG || IOStorage.isSpillKey(reference.getKey())) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
 
   /**
    * Write a page in the row form if the rules say so.
    *
    * @param sink gets the image, or nothing
-   * @param page the page as it is before it is written: every record in the heap, no text compressed
+   * @param page the page as it is before it is written: every record in the heap
    * @param salt the salt of the page, 0 for none
    * @param shapes adds the shapes of the page, in the row form only
    * @param slottedBytes the bytes of the image of the page in the slotted form
@@ -39,29 +233,23 @@ final class RowFormChoice {
    */
   static @Nullable String write(final BytesOut<?> sink, final ResourceConfiguration config,
       final KeyValueLeafPage page, final long salt, final ShapeAppender shapes, final long slottedBytes) {
-    if (page.getIndexType() != IndexType.DOCUMENT || config.hashType != HashType.NONE || config.areDeweyIDsStored) {
+    if (!hasRowForm(page, config)) {
       return "the resource or the index has no row form";
-    }
-    final long pageKey = page.getPageKey();
-    if (page.getSideSlotCount() != 0 || pageKey > RowPageImage.MAX_PAGE_KEY) {
-      return "the page has records beside its heap, or its key is too large";
     }
     page.ensureAllChunks();
     final RowPageEncoder encoder = RowPageEncoder.current();
-    String reason = encoder.encode(page.getSlottedPage(), pageKey);
-    if (reason == null) {
-      reason = compareReferences(page, encoder);
-    }
+    final String reason = encode(encoder, page, Long.MAX_VALUE);
     if (reason != null) {
       return reason;
     }
+    final long pageKey = page.getPageKey();
     final Map<Long, PageReference> references = page.getReferencesMap();
     final long bytes = RowPageImage.bytes(pageKey, page.getRevision(), salt, references, encoder.bodyBytes());
     if (!encoder.paysForShapes(shapes, saved(bytes, slottedBytes))) {
-      return "the row form does not save a tenth";
+      return TOO_LARGE;
     }
     if (!encoder.addShapes(shapes)) {
-      return "the shape table is full";
+      return TABLE_FULL;
     }
     RowPageImage.write(sink, pageKey, page.getRevision(), salt, references, encoder);
     return null;
@@ -70,6 +258,19 @@ final class RowFormChoice {
   /** How many bytes a row page may still spend on shapes, below 0 if it is too large itself. */
   static long saved(final long rowBytes, final long slottedBytes) {
     return slottedBytes * MOST_TENTHS / 10 - rowBytes;
+  }
+
+  private static @Nullable String encode(final RowPageEncoder encoder, final KeyValueLeafPage page,
+      final long mostBytes) {
+    if (page.getSideSlotCount() != 0 || page.getPageKey() > RowPageImage.MAX_PAGE_KEY) {
+      return "the page has records beside its heap, or its key is too large";
+    }
+    final String reason = encoder.encode(page.getSlottedPage(), page.getPageKey(), page.getFsstSymbolTable() == null
+        ? null
+        : page.parsedFsstSymbols(), mostBytes);
+    return reason != null
+        ? reason
+        : compareReferences(page, encoder);
   }
 
   private static @Nullable String compareReferences(final KeyValueLeafPage page, final RowPageEncoder encoder) {

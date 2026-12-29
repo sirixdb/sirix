@@ -90,6 +90,22 @@ public final class ShapeAppender {
    * @param saved the bytes that the page may spend on shapes; below 0 it is not even small enough without
    */
   boolean isWorth(final ShapeBatch batch, final long saved, final RowBytes scratch) {
+    final long missing = missing(batch, scratch);
+    if (missing <= saved) {
+      return true;
+    }
+    if (saved > 0) {
+      for (int shape = 0; shape < batch.size; shape++) {
+        if (batch.numbers[shape] == ShapeBatch.NEW) {
+          credits.add(batch.hashes[shape], (int) Math.ceilDiv(saved * batch.missing[shape], missing));
+        }
+      }
+    }
+    return false;
+  }
+
+  /** What the shapes of a page that the table does not have still count for. It looks and changes nothing. */
+  long missing(final ShapeBatch batch, final RowBytes scratch) {
     find(batch);
     long missing = 0;
     for (int shape = 0; shape < batch.size; shape++) {
@@ -102,17 +118,7 @@ public final class ShapeAppender {
         missing += batch.missing[shape];
       }
     }
-    if (missing <= saved) {
-      return true;
-    }
-    if (saved > 0) {
-      for (int shape = 0; shape < batch.size; shape++) {
-        if (batch.numbers[shape] == ShapeBatch.NEW) {
-          credits.add(batch.hashes[shape], (int) Math.ceilDiv(saved * batch.missing[shape], missing));
-        }
-      }
-    }
-    return false;
+    return missing;
   }
 
   /**

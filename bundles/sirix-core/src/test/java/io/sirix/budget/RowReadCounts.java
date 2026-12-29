@@ -28,6 +28,7 @@ import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.SplittableRandom;
 import java.util.concurrent.TimeUnit;
@@ -240,6 +241,20 @@ public final class RowReadCounts {
     return sum;
   }
 
+  /** By name, for this class is also compiled against commits that have no rows. All their pages are slotted. */
+  private static AutoCloseable form(final String form) throws ReflectiveOperationException {
+    final Class<?> forms;
+    try {
+      forms = Class.forName("io.sirix.page.ForcedForms");
+    } catch (final ClassNotFoundException e) {
+      if (form.equals("ROWS")) {
+        throw e;
+      }
+      return () -> {};
+    }
+    return (AutoCloseable) forms.getMethod(form.toLowerCase(Locale.ROOT)).invoke(null);
+  }
+
   public static void main(final String[] arguments) throws Exception {
     if (arguments.length != 7) {
       throw new IllegalArgumentException(
@@ -251,14 +266,7 @@ public final class RowReadCounts {
     final int batches = Integer.parseInt(arguments[6]);
     final Path directory = Files.createTempDirectory("row-read-counts");
     final Path file = directory.resolve("db");
-    if (arguments[1].equals("ROWS")) {
-      // By name, for this class is also compiled against commits that have no rows.
-      try (final AutoCloseable _ = (AutoCloseable) Class.forName("io.sirix.access.trx.page.RowPagesSwitch")
-                                                        .getMethod("on")
-                                                        .invoke(null)) {
-        write(file, versioning, Integer.parseInt(arguments[4]));
-      }
-    } else {
+    try (final AutoCloseable _ = form(arguments[1])) {
       write(file, versioning, Integer.parseInt(arguments[4]));
     }
     long sum = 0;

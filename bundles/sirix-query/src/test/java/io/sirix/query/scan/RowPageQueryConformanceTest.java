@@ -6,9 +6,8 @@ package io.sirix.query.scan;
 import io.brackit.query.Query;
 import io.brackit.query.util.serialize.StringSerializer;
 import io.sirix.access.Databases;
-import io.sirix.access.trx.page.RowPagesSwitch;
 import io.sirix.index.projection.ProjectionIndexCatalog;
-import io.sirix.page.RowPagesInStores;
+import io.sirix.page.ForcedForms;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.json.BasicJsonDBStore;
@@ -142,22 +141,24 @@ final class RowPageQueryConformanceTest {
     final Path slotted = directory.resolve("slotted");
     final Path rows = directory.resolve("rows");
     final List<String> load = List.of("jn:store('db','r','" + document() + "')");
-    run(slotted, versioning, load);
-    run(slotted, versioning, UPDATES.subList(0, 1));
-    run(slotted, versioning, UPDATES.subList(1, 2));
-    final long rowPages = RowPagesInStores.rowPages();
-    try (final RowPagesSwitch _ = RowPagesSwitch.on()) {
+    try (final ForcedForms _ = ForcedForms.slotted()) {
+      run(slotted, versioning, load);
+      run(slotted, versioning, UPDATES.subList(0, 1));
+      run(slotted, versioning, UPDATES.subList(1, 2));
+    }
+    final long rowPages = ForcedForms.rowPages();
+    try (final ForcedForms _ = ForcedForms.rows()) {
       run(rows, versioning, load);
       run(rows, versioning, UPDATES.subList(0, 1));
       run(rows, versioning, UPDATES.subList(1, 2));
     }
-    assertTrue(RowPagesInStores.rowPages() > rowPages + 10, "too few row pages: " + RowPagesInStores.declined());
+    assertTrue(ForcedForms.rowPages() > rowPages + 10, "too few row pages: " + ForcedForms.declined());
     final List<String> expected = answers(slotted);
-    final long expanded = RowPagesInStores.expandedPages();
+    final long expanded = ForcedForms.expandedPages();
     final List<String> answers = answers(rows);
     for (int i = 0; i < expected.size(); i++) {
       assertEquals(expected.get(i), answers.get(i));
     }
-    assertTrue(RowPagesInStores.expandedPages() > expanded, "no scan came to a row page");
+    assertTrue(ForcedForms.expandedPages() > expanded, "no scan came to a row page");
   }
 }

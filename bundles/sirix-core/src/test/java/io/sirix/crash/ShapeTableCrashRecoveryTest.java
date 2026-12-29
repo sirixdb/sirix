@@ -12,11 +12,13 @@ import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.io.StorageType;
+import io.sirix.page.ForcedForms;
 import io.sirix.page.row.ShapeFixture;
 import io.sirix.page.row.ShapeFixture.Shape;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -50,6 +52,19 @@ final class ShapeTableCrashRecoveryTest {
 
   @TempDir
   Path directory;
+
+  private ForcedForms forms;
+
+  /** The shapes here are those of the test. */
+  @BeforeEach
+  void keepThePagesSlotted() {
+    forms = ForcedForms.slotted();
+  }
+
+  @AfterEach
+  void letTheWriterChoose() {
+    forms.close();
+  }
 
   @AfterEach
   void clearGlobalCaches() {
