@@ -699,39 +699,39 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
       return moveToItemList(nodeKey);
     }
 
-    // Self-move: the cursor already sits on this node, so re-resolving it would repeat the whole
-    // singleton bind -- page lookup, slot lookup, kind decode, flyweight rebind -- to arrive back
-    // where it already is. Re-anchoring at a known node key is how the query layer keeps its place
-    // (JsonDBObject.moveRtx does it on entry to every field access, and a scan does that once per
-    // record), which put moveRtx at 71.8% inclusive of a warm filter scan.
+    // A write transaction must resolve through its transaction-intent log on EVERY move, also to the
+    // node it stands on: after an async epoch rotation the TIL container is copied on write to a NEW
+    // modified-page instance while the superseded frozen instance stays OPEN for the background flush,
+    // so a cursor that reuses its page keeps serving the frozen one for the rest of the epoch --
+    // splitting reads from writes and durably corrupting the sibling chain (#1077). See the same
+    // warning in moveToSingletonWrite. Skipping a self-move of a writer broke DiffFileCreationTest,
+    // HashTest and OverallTest exactly that way.
+    //
+    // Asked first, so that a writer passes none of the tests of a reader.
+    final StorageEngineWriter writer = cachedWriter;
+    if (writer != null) {
+      return SINGLETON_ENABLED && cachedNodeReader != null
+          ? moveToSingletonWrite(nodeKey, writer)
+          : moveToLegacy(nodeKey);
+    }
+
+    // Self-move of a READ-ONLY transaction: the cursor already sits on this node, so re-resolving it
+    // would repeat the whole singleton bind -- page lookup, slot lookup, kind decode, flyweight rebind
+    // -- to arrive back where it already is. Re-anchoring at a known node key is how the query layer
+    // keeps its place (JsonDBObject.moveRtx does it on entry to every field access, and a scan does
+    // that once per record), which put moveRtx at 71.8% inclusive of a warm filter scan.
     //
     // Placed AFTER the fused-synthetic-child reset and invalidateStructKeys() above, so the
     // observable side effects of a moveTo still happen -- only the redundant re-bind is skipped.
-    //
-    // READ-ONLY transactions only (cachedWriter == null). A write transaction must resolve through
-    // its transaction-intent log on EVERY move: after an async epoch rotation the TIL container is
-    // copied on write to a NEW modified-page instance while the superseded frozen instance stays
-    // OPEN for the background flush, so an isClosed()-based reuse check keeps serving the frozen
-    // page for the rest of the epoch -- splitting reads from writes and durably corrupting the
-    // sibling chain (#1077). See the same warning in moveToSingletonWrite. Applying this
-    // short-circuit to writers broke DiffFileCreationTest, HashTest and OverallTest exactly that
-    // way. A read-only transaction has no TIL, and its guard keeps the bound page alive, so
-    // reusing the binding is sound there and nobody has to ask whether the page is closed.
-    if (cachedWriter == null && nodeKey == currentNodeKey && currentPage != null
-        && (currentSingleton != null || currentNode != null)) {
+    // There is no TIL here, and the guard keeps the bound page alive, so reusing the binding is sound
+    // and nobody has to ask whether the page is closed.
+    if (nodeKey == currentNodeKey && currentPage != null && (currentSingleton != null || currentNode != null)) {
       return true;
     }
 
-    // Use singleton mode for READ-ONLY transactions (cachedWriter == null).
-    // Write transactions fall through to moveToLegacy for now — the writer's overridden
-    // getRecord() provides TIL-aware page resolution that moveToSingleton needs.
-    if (SINGLETON_ENABLED && cachedNodeReader != null && cachedWriter == null) {
-      return moveToSingleton(nodeKey, cachedNodeReader);
-    }
-
-    // Write path: use moveToSingletonWrite for TIL-aware singleton mode
-    if (SINGLETON_ENABLED && cachedWriter != null && cachedNodeReader != null) {
-      return moveToSingletonWrite(nodeKey, cachedWriter);
+    final NodeStorageEngineReader reader = cachedNodeReader;
+    if (SINGLETON_ENABLED && reader != null) {
+      return moveToSingleton(nodeKey, reader);
     }
 
     // Fallback to traditional object mode
