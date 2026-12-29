@@ -221,7 +221,7 @@ Each can be decided otherwise until the format is frozen.
 
 ## Found on the way
 
-Two faults that are older than the value page. Neither loses data. They are written down here and not
+Three faults that are older than the value page. None loses data. They are written down here and not
 repaired in this change.
 
 - **Closing a database can fail with `Derived maintainer did not stop; sessions remain open`.**
@@ -235,6 +235,14 @@ repaired in this change.
   resource has a projection and a value of the record was changed earlier in the same transaction. One of 60
   random histories, the same one with and without the value page. The transaction fails and nothing is stored.
   The XML histories above therefore move no record when they have a projection.
+- **The mutation lane never passes a change of more than 400 lines that has a `for` loop.** The filter of the
+  changed lines runs before the filters of PIT, which drop mutants that cannot matter: the counter of a loop,
+  the loop over a collection, `return null` for `return null`. A part therefore records such a mutant of
+  another part's line as removed, the part that has the line never sees it, and `judge` in
+  [pr_mutation.py](../.github/scripts/pr_mutation.py) reports that no part measured it. For this change: 224
+  mutants on the changed lines, 222 detected, 2 [reviewed as equivalent](../.github/mutation-dispositions.toml),
+  none failing, and 14 reported in this way. 13 are of the kinds named above; the last, a condition in
+  `NodeStorageEngineReader`, was made by hand and `ValuePageStoreConformanceTest` fails with it.
 
 An XML resource writes a name page in every commit, because each write transaction counts the name of the
 type `xs:untyped`. The saving of a values-only commit is therefore one of JSON. That was so before.
