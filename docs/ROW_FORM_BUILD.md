@@ -315,13 +315,19 @@ The measurement that led to these forms, with the ones that were not built, is `
 - **`PackedLane`** is the view for scans, reused from column to column: `find` codes a constant once and says whether to compare codes or bytes, `selectText` does both,
   `textOfRow` gives place and length without decoding, `numbers` and `decimals` give numbers without a text in between.
 
-**What the scans have to change.** `RowLanes` of `claude/row-form-scans-kdilzk` (head `bcd7d2f7`) reads both longs itself where it opens a column (`texts` and
-`where`). With `where < 0` the column is packed, and a `PackedLane` has to answer instead: text columns, and decimals of class 9 too. Git does not report this
-place, and without the change such a column is misread. `RowComparison` compares values of class 9 by the place that `RowPage.findText` gives. A packed decimal has no place in the
-frame, and the answer is `PackedTexts.PACKED`; one side can be packed and the other not. `PackedTexts.write` puts the stored bytes of such a value into an array that the comparison can keep,
-without an allocation. Texts of class 3 have a place in both forms and need nothing. Merging both branches reports `RowPage.java`. These conflict between that branch and the writer's
-already: `DiffReadPageCandidates`, `CoreDiffReadFixture`, `RowLeafConformanceTest`, `RowPageQueryConformanceTest`, `spec/FMT-disk-format.md`, `docs/README.md`,
-`docs/VERIFICATION.md` and this document.
+**What the scans have to change.** The head of `claude/row-form-scans-kdilzk` that this was compared with is `06e45dfa`. It holds no code of packed columns. Three places there misread a packed column, **and Git reports none of them**:
+
+- `RowLanes` reads both longs itself where it opens a column (`texts` and `where`). With `where < 0` the column is packed, and a `PackedLane` has to answer instead: text columns, and decimals of class 9 too.
+- `RowComparison` compares values of class 9 by the place that `RowPage.findText` gives. A packed decimal has no place in the frame, and the answer is `PackedTexts.PACKED`; one side can be packed and the
+  other not. `PackedTexts.write` puts the stored bytes of such a value into an array that the comparison can keep, without an allocation.
+- `RowSlots.placeOfBytes` gives the same answer for a decimal to its callers. They need `PackedTexts.write` too.
+
+Texts of class 3 have a place in both forms and need nothing.
+
+That branch also has a new reader of rows, so four files of code conflict: `RowPage`, `RowRecord`, `StringNode` and `ObjectNamedStringNode`. The moves and fields can be those of the new reader. From here these parts have to stay:
+`RowPage.findText` asks `where < 0` first, as do the readers of a number; `RowRecord.findOfRow` with `textsOfRows`, which is set back to 0 wherever the record gets another shape; the two nodes take a text by `RowRecord.text` and
+`copyText`, not by a reference; and `RowPage` takes and gives back its memory by `RowFrames`, because a page can need more than the largest frame of the allocator ([post-mortem](postmortems/row-page-larger-than-a-frame.md)). Held reads have to be counted again after that with `GapTextReads`, because
+lines depend on the order of the fields. The other conflicts are in `ForcedForms` and `RowPageReaderConformanceTest` of the tests, `spec/FMT-disk-format.md`, `.github/mutation-dispositions.toml` and this document.
 
 **The frozen corpus** has the packed columns since the merge of the writer's head `2c854b21`: `json-packed-texts` holds numbers, letters and decimals, each with and without a
 dictionary, and a divisor (`row-text:*` in the [inventory](../spec/FMT-corpus-inventory.md)). The scanner reads the descriptors of the bytes and not the names of constants, so the bits are called
