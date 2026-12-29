@@ -4847,11 +4847,6 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     return commonLists;
   }
 
-  /** The configuration of the resource that this page belongs to. */
-  ResourceConfiguration resourceConfig() {
-    return resourceConfig;
-  }
-
   /** Make a page of rows, which owns {@code rowLeaf} and what it holds from here on. */
   static KeyValueLeafPage ofRows(final long recordPageKey, final int revision,
       final ResourceConfiguration resourceConfig, final Map<Long, PageReference> references, final RowLeaf rowLeaf) {
@@ -4867,6 +4862,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     return RowLeaf.merge(fragments, revision, shapes);
   }
 
+  /** The configuration of the resource that this page belongs to. */
   @Nullable ResourceConfiguration resourceConfig() {
     return resourceConfig;
   }
@@ -5171,12 +5167,16 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     if (code != 0) {
       copyNodeHistoryRun(source, shape, code, start, Constants.NDP_NODE_COUNT, wanted);
     }
-    // The header gets its counters once: the runs advance the cached ones alone.
+    writeHeapCounters();
+    clearSerializedCache();
+    addedReferences = false;
+  }
+
+  /** The counters of the page header from the cached ones, which a bulk copy advances alone. */
+  private void writeHeapCounters() {
     updateHeapEnd(cachedHeapEnd);
     updateHeapUsed(cachedHeapUsed);
     updatePopulatedCount(cachedPopulatedCount);
-    clearSerializedCache();
-    addedReferences = false;
   }
 
   /** Give the wanted slots from {@code start} to {@code end} the entry with this code. */

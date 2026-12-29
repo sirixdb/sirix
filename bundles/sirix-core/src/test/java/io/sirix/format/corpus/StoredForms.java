@@ -180,7 +180,7 @@ final class StoredForms {
     add("StringCompressionType." + configuration.stringCompressionType.name());
     configuration.byteHandlePipeline.getComponents()
                                     .forEach(handler -> add(
-                                        "ByteHandlerKind." + ByteHandlerKind.getKind(handler.getClass()).name()));
+                                        "ByteHandlerKind." + ByteHandlerKind.of(handler).name()));
   }
 
   /** The uber page of the primary beacon. */
