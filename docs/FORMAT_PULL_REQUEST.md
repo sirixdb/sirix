@@ -118,4 +118,21 @@ Decided already, with their dates, on the condition that nothing gets measurably
 
 ## Validation
 
-VALIDATION
+Run on 2026-12-28 and 2026-12-29 on JDK 25, one Gradle task at a time, Error Prone on for all sources and tests.
+
+| Lane | Result |
+| --- | --- |
+| `:sirix-core:test`, the three lanes `non-index`, `remaining-index` and `hot-property` | passes; 18,718 tests in the first |
+| Isolated startup, allocation and work budgets of the core | pass: 76 in `zeroAllocationBudgetTest`, 53 in `topTierAllocationBudgetTest`, 60 in `hotLeafNarrowVectorAllocationTest` |
+| `:sirix-core:durabilityTest --rerun -Dsirix.crash.run=true` with `durability.py` | 24 tests pass |
+| `:sirix-query:test` and its isolated lanes | passes |
+| `:sirix-rest-api:test` against Keycloak, `offlineTest` | 1,382 and 1,218 tests pass |
+| MCP, Kotlin API, CLI, benchmarks, changed-lines plugin | 134, 12, 90, 6 tests and the plugin's pass |
+| Script tests, format of the changelog fragments, documentation index, pinned vectors, private text | pass |
+| `spotlessCheck` | passes |
+| Traceability | two defects, both on main: FMT-307 and FMT-308 have the unknown status `implemented` |
+| Changed-source mutation | MUTATION |
+
+Tests of main whose **input** had to change, with their assertions as they were: `RestoreWindowConformanceTest` and
+`XmlTemporalFunctionsTest` wrote a settings file without its checksum (CONF-114), and the first also stored node histories
+that go down, which VER-207 excludes. `RestoreWindowHistories` has the ascending ones.
