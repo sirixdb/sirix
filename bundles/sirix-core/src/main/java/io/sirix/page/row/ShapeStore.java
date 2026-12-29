@@ -3,6 +3,8 @@
  */
 package io.sirix.page.row;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.util.Arrays;
 
 /**
@@ -12,16 +14,42 @@ import java.util.Arrays;
  * <p>
  * Writers of a store hold its monitor. A writer whose table does not end where the store ends takes
  * a copy: somebody else, such as a transaction that was rolled back, has added shapes behind it.
+ *
+ * <p>
+ * The store of a {@link ShapeLoader} has a place in the directory for every shape of the table and takes them in the order in
+ * which they are asked for. Nobody looks for a shape by its records there, so it has no {@link #slots}.
  */
 final class ShapeStore {
 
   private static final int FIRST_SHAPES = 64;
   private static final int FIRST_RECORDS = 512;
+  private static final int FIRST_FIELDS = 64;
+  private static final int FIRST_LOADED_RECORDS = 128;
+  private static final VarHandle DIRECTORY = MethodHandles.arrayElementVarHandle(long[].class);
+
+  /** Marks a shape of which some record has something in the list of its page. */
+  private static final int LISTED = 1 << 15;
+
+  /** What {@link #fieldOfValue} has for a value in an overflow page, which is in no column. */
+  static final int NO_FIELD = -1;
+  static final int FIELD_SHIFT = 7;
+  static final int CLASS_MASK = (1 << FIELD_SHIFT) - 1;
 
   /** {@link ShapeEntry} records of all shapes, one shape behind the other. */
   final long[] entries;
-  /** For each shape: its first record above bit 32, its records above bit 16, its values below. */
+  /**
+   * For each shape: its first record above bit 32, its records above bit 16, its values below, with a mark for a shape
+   * that has something in the list of its pages. It is 0 for a shape that is not loaded.
+   */
   final long[] directory;
+  /**
+   * For each value, those of one shape behind those of the other, its field above {@link #FIELD_SHIFT} bits and its class
+   * below. A field is a path node key with a value class, which makes a column of a page (FMT-262). A reader that numbers the
+   * columns of a page reads four bytes for a value here, and in {@link #entries} it would read half a cache line.
+   */
+  final int[] fieldOfValue;
+  /** For each shape its first value in {@link #fieldOfValue}. */
+  final int[] firstValue;
   /** For each shape its {@link ShapeCodec#hash}. */
   final long[] hashes;
   /** Open addressing by hash: the number of a shape plus 1, 0 for a free slot. */
@@ -30,16 +58,66 @@ final class ShapeStore {
   /** The shapes and records in the store; guarded by the monitor. */
   int shapes;
   int records;
+  private int values;
 
-  private ShapeStore(final int shapes, final int records) {
+  /** How many fields there are. The fields of shapes that a copy did not take are still counted. */
+  int fields;
+  private long[] keyOfField = new long[FIRST_FIELDS];
+  /** Open addressing: a field plus 1, 0 for a free slot. */
+  private int[] slotsOfFields = new int[2 * FIRST_FIELDS];
+
+  private ShapeStore(final int shapes, final int records, final boolean isSearched) {
     entries = new long[records * ShapeEntry.LONGS];
     directory = new long[shapes];
-    hashes = new long[shapes];
-    slots = new int[2 * shapes];
+    // A shape has at most as many values as records.
+    fieldOfValue = new int[records];
+    firstValue = new int[shapes];
+    hashes = new long[isSearched
+        ? shapes
+        : 0];
+    slots = new int[2 * hashes.length];
   }
 
   static ShapeStore empty() {
-    return new ShapeStore(FIRST_SHAPES, FIRST_RECORDS);
+    return new ShapeStore(FIRST_SHAPES, FIRST_RECORDS, true);
+  }
+
+  /** A store without a shape that has room for so many. */
+  static ShapeStore withRoom(final int shapes, final int records) {
+    return new ShapeStore(roomFor(FIRST_SHAPES, shapes), roomFor(FIRST_RECORDS, records), true);
+  }
+
+  /** A store for the shapes of a table with so many, none of which is loaded. */
+  static ShapeStore toLoad(final int shapes) {
+    return new ShapeStore(shapes, FIRST_LOADED_RECORDS, false);
+  }
+
+  /** Whether a shape is loaded. Who learns it here sees the shape. */
+  boolean has(final int shape) {
+    return (long) DIRECTORY.getAcquire(directory, shape) != 0;
+  }
+
+  /** This store with room for more records: a larger copy, in which every shape stands where it stands here. */
+  ShapeStore withRoomForLoaded(final int moreRecords, final int expectedRecords) {
+    if (records + moreRecords <= fieldOfValue.length) {
+      return this;
+    }
+    final ShapeStore copy = new ShapeStore(directory.length,
+        Math.max(records + moreRecords, expectedRecords > fieldOfValue.length
+            ? expectedRecords
+            : 2 * fieldOfValue.length), false);
+    System.arraycopy(entries, 0, copy.entries, 0, records * ShapeEntry.LONGS);
+    System.arraycopy(directory, 0, copy.directory, 0, directory.length);
+    System.arraycopy(fieldOfValue, 0, copy.fieldOfValue, 0, values);
+    System.arraycopy(firstValue, 0, copy.firstValue, 0, firstValue.length);
+    copy.records = records;
+    copy.shapes = shapes;
+    copy.values = values;
+    copy.fields = fields;
+    // The larger store alone is written from here on, and readers of a store do not look at these.
+    copy.keyOfField = keyOfField;
+    copy.slotsOfFields = slotsOfFields;
+    return copy;
   }
 
   /** A larger store with the first shapes of this one. */
@@ -48,10 +126,19 @@ final class ShapeStore {
         ? 0
         : endOf(directory[keptShapes - 1]);
     final ShapeStore copy =
-        new ShapeStore(roomFor(FIRST_SHAPES, neededShapes), roomFor(FIRST_RECORDS, neededRecords));
+        new ShapeStore(roomFor(FIRST_SHAPES, neededShapes), roomFor(FIRST_RECORDS, neededRecords), true);
     System.arraycopy(entries, 0, copy.entries, 0, keptRecords * ShapeEntry.LONGS);
     System.arraycopy(directory, 0, copy.directory, 0, keptShapes);
     System.arraycopy(hashes, 0, copy.hashes, 0, keptShapes);
+    final int keptValues = keptShapes == 0
+        ? 0
+        : firstValue[keptShapes - 1] + valuesOf(directory[keptShapes - 1]);
+    System.arraycopy(fieldOfValue, 0, copy.fieldOfValue, 0, keptValues);
+    System.arraycopy(firstValue, 0, copy.firstValue, 0, keptShapes);
+    copy.values = keptValues;
+    copy.fields = fields;
+    copy.keyOfField = keyOfField.clone();
+    copy.slotsOfFields = slotsOfFields.clone();
     for (int shape = 0; shape < keptShapes; shape++) {
       copy.index(shape);
     }
@@ -71,19 +158,69 @@ final class ShapeStore {
 
   /** Append a shape that is not in the store; the caller holds the monitor and has made room. */
   void append(final long[] source, final int first, final int shapeRecords, final long hash) {
+    final int shape = shapes;
+    put(shape, source, first, shapeRecords);
+    hashes[shape] = hash;
+    index(shape);
+  }
+
+  /** Take a shape that the store does not have; the caller holds the monitor and has made room. */
+  void put(final int shape, final long[] source, final int first, final int shapeRecords) {
     final int longs = shapeRecords * ShapeEntry.LONGS;
     System.arraycopy(source, first, entries, records * ShapeEntry.LONGS, longs);
-    int values = 0;
+    int next = values;
+    int listed = 0;
     for (int at = first; at < first + longs; at += ShapeEntry.LONGS) {
-      if (ShapeEntry.valueClass(source[at]) != ValueClass.NONE) {
-        values++;
+      final int valueClass = ShapeEntry.valueClass(source[at]);
+      if (valueClass != ValueClass.NONE) {
+        fieldOfValue[next++] = ValueClass.isOverflow(valueClass)
+            ? NO_FIELD
+            : field(ShapeEntry.pathNodeKey(source[at]), valueClass) << FIELD_SHIFT | valueClass;
       }
+      listed |= ShapeEntry.listed(source, at);
     }
-    directory[shapes] = (long) records << 32 | (long) shapeRecords << 16 | values;
-    hashes[shapes] = hash;
-    index(shapes);
+    firstValue[shape] = values;
+    final long found = (long) records << 32 | (long) shapeRecords << 16 | (listed == 0
+        ? 0
+        : LISTED) | next - values;
+    values = next;
     records += shapeRecords;
     shapes++;
+    DIRECTORY.setRelease(directory, shape, found);
+  }
+
+  /** The number of a field, which is a new one if no shape before has had it. */
+  private int field(final int path, final int valueClass) {
+    final long key = (long) path << FIELD_SHIFT | valueClass;
+    int slot = slotOf(key);
+    for (int stored; (stored = slotsOfFields[slot]) != 0; slot = slot + 1 & slotsOfFields.length - 1) {
+      if (keyOfField[stored - 1] == key) {
+        return stored - 1;
+      }
+    }
+    if (fields == keyOfField.length) {
+      keyOfField = Arrays.copyOf(keyOfField, 2 * fields);
+      slotsOfFields = new int[4 * fields];
+      for (int known = 0; known < fields; known++) {
+        slotsOfFields[freeSlot(keyOfField[known])] = known + 1;
+      }
+      slot = freeSlot(key);
+    }
+    keyOfField[fields] = key;
+    slotsOfFields[slot] = fields + 1;
+    return fields++;
+  }
+
+  private int freeSlot(final long key) {
+    int slot = slotOf(key);
+    while (slotsOfFields[slot] != 0) {
+      slot = slot + 1 & slotsOfFields.length - 1;
+    }
+    return slot;
+  }
+
+  private int slotOf(final long key) {
+    return (int) (key * 0x9E37_79B9_7F4A_7C15L >>> 32) & slotsOfFields.length - 1;
   }
 
   private void index(final int shape) {
@@ -122,7 +259,11 @@ final class ShapeStore {
   }
 
   static int valuesOf(final long directoryEntry) {
-    return (int) directoryEntry & 0xFFFF;
+    return (int) directoryEntry & LISTED - 1;
+  }
+
+  static boolean hasListed(final long directoryEntry) {
+    return (directoryEntry & LISTED) != 0;
   }
 
   static int firstLongOf(final long directoryEntry) {

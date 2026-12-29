@@ -96,12 +96,14 @@ final class RowLeaf {
     rows = opened;
     // Each reference is that of an overflow value or of a slot without a row, and no value lacks one.
     int values = 0;
-    for (final long key : references.keySet()) {
-      final int slot = StorageEngineReader.recordPageOffset(key);
-      if (opened.hasOverflowValue(slot)) {
-        values++;
-      } else if (opened.covers(slot)) {
-        throw RowPageImage.disagree(pageKey, slot);
+    if (!references.isEmpty()) {
+      for (final long key : references.keySet()) {
+        final int slot = StorageEngineReader.recordPageOffset(key);
+        if (opened.hasOverflowValue(slot)) {
+          values++;
+        } else if (opened.covers(slot)) {
+          throw RowPageImage.disagree(pageKey, slot);
+        }
       }
     }
     if (values != opener.overflowValues()) {

@@ -486,6 +486,8 @@ public final class EngineWorkCounters {
       "one load of up to eight bytes from the memory of an opened row page", RowFormDiagnostics::pageLongs);
   public static final WorkCounter ROW_LANE_WIDTHS = rowForm("rowform.laneWidths",
       "one width of a link lane compared with the best form so far", RowFormDiagnostics::laneWidths);
+  public static final WorkCounter ROW_PLACES_OF_VALUES = rowForm("rowform.placesOfValues",
+      "the place of one value written into the table of an opened row page", RowFormDiagnostics::placesOfValues);
   public static final List<WorkCounter> ROW_READS =
       List.of(ROW_PAGE_LOOKUPS, ROW_LOOKUPS, ROW_LONG_WAYS, ROW_SHAPE_LONGS, ROW_PAGE_LONGS);
 

@@ -55,7 +55,7 @@ final class ShapeTablePageConformanceTest {
     assertEquals(OBJECT_BYTES, HexFormat.of().formatHex(OBJECT.bytes()));
     final byte[] image = ShapeFixture.image(segment(OBJECT_BYTES + "0105", 2));
     assertEquals("170000" + "00" + "02" + OBJECT_BYTES + "0105", HexFormat.of().formatHex(image));
-    final ShapeTable table = ShapeTable.read(ShapeTable.EMPTY, reference(1, 2), at -> ShapeFixture.page(image));
+    final ShapeTable table = ShapeFixture.read(ShapeTable.EMPTY, reference(1, 2), at -> ShapeFixture.page(image));
     assertEquals(
         List.of(OBJECT, new Shape(List.of(new Entry(5, 0, ShapeFixture.NONE, ShapeFixture.NONE, ShapeFixture.NONE,
             ShapeFixture.NONE, ShapeFixture.NONE, 0, 0, 0, 0)))),
@@ -129,7 +129,7 @@ final class ShapeTablePageConformanceTest {
   void aBrokenRuleIsRefusedWithItsReason(final String shape, final String reason) {
     final ShapeTablePage page = segment(shape.replace(" ", ""), 1);
     final String message = String.valueOf(assertThrows(IllegalStateException.class,
-        () -> ShapeTable.read(ShapeTable.EMPTY, reference(1, 2), at -> page)).getMessage());
+        () -> ShapeFixture.read(ShapeTable.EMPTY, reference(1, 2), at -> page)).getMessage());
     assertTrue(message.startsWith("Damaged shape table: ") && message.contains(reason), message);
   }
 
@@ -140,12 +140,12 @@ final class ShapeTablePageConformanceTest {
     final ShapeTablePage page =
         new ShapeTablePage(List.of(), new int[0], new int[0], 1, largest.bytes());
     assertEquals(List.of(largest),
-        ShapeFixture.shapes(ShapeTable.read(ShapeTable.EMPTY, reference(1, 2), at -> page)));
+        ShapeFixture.shapes(ShapeFixture.read(ShapeTable.EMPTY, reference(1, 2), at -> page)));
   }
 
   @Test
   void twoEqualShapesAreRefused() {
-    final String message = String.valueOf(assertThrows(IllegalStateException.class, () -> ShapeTable.read(ShapeTable.EMPTY,
+    final String message = String.valueOf(assertThrows(IllegalStateException.class, () -> ShapeFixture.read(ShapeTable.EMPTY,
         reference(1, 2), at -> segment(OBJECT_BYTES + "0105" + OBJECT_BYTES, 3))).getMessage());
     assertTrue(message.contains("shape 2 is an earlier one once more"), message);
   }
@@ -183,10 +183,10 @@ final class ShapeTablePageConformanceTest {
         final ShapeTablePage page = new ShapeTablePage(List.of(), new int[0], new int[0], 1, shape.bytes());
         if (descendants <= rest) {
           assertEquals(List.of(shape),
-              ShapeFixture.shapes(ShapeTable.read(ShapeTable.EMPTY, reference(1, 2), at -> page)));
+              ShapeFixture.shapes(ShapeFixture.read(ShapeTable.EMPTY, reference(1, 2), at -> page)));
         } else {
           final String message = String.valueOf(assertThrows(IllegalStateException.class,
-              () -> ShapeTable.read(ShapeTable.EMPTY, reference(1, 2), at -> page)).getMessage());
+              () -> ShapeFixture.read(ShapeTable.EMPTY, reference(1, 2), at -> page)).getMessage());
           assertTrue(message.contains("descendant count is stored as"), message);
         }
       }
@@ -208,7 +208,7 @@ final class ShapeTablePageConformanceTest {
     }
     final ShapeTablePage full =
         new ShapeTablePage(List.of(), new int[0], new int[0], 1_024, bytes.toByteArray());
-    final ShapeTable table = ShapeTable.read(ShapeTable.EMPTY, reference(1, 2), at -> full);
+    final ShapeTable table = ShapeFixture.read(ShapeTable.EMPTY, reference(1, 2), at -> full);
     assertEquals(1_024, table.size());
     final ShapeAppender appender = new ShapeAppender(table);
     assertEquals(-1, ShapeFixture.add(appender, ShapeFixture.named(1)));
@@ -217,7 +217,7 @@ final class ShapeTablePageConformanceTest {
     final ShapeTablePage tooLong =
         new ShapeTablePage(List.of(), new int[0], new int[0], 1_025, bytes.toByteArray());
     final String message = String.valueOf(assertThrows(IllegalStateException.class,
-        () -> ShapeTable.read(ShapeTable.EMPTY, reference(1, 2), at -> tooLong)).getMessage());
+        () -> ShapeFixture.read(ShapeTable.EMPTY, reference(1, 2), at -> tooLong)).getMessage());
     assertTrue(message.contains("one more than the table can have"), message);
   }
 
@@ -235,10 +235,10 @@ final class ShapeTablePageConformanceTest {
           ? newest
           : first;
       if (i == 0) {
-        assertEquals(2, ShapeTable.read(ShapeTable.EMPTY, head, source).size());
+        assertEquals(2, ShapeFixture.read(ShapeTable.EMPTY, head, source).size());
       } else {
         final String message = String.valueOf(assertThrows(IllegalStateException.class,
-            () -> ShapeTable.read(ShapeTable.EMPTY, head, source)).getMessage());
+            () -> ShapeFixture.read(ShapeTable.EMPTY, head, source)).getMessage());
         assertTrue(message.contains("the page at 3 is not segment 0 of the page at 1"), message);
       }
     }
@@ -246,7 +246,7 @@ final class ShapeTablePageConformanceTest {
         HexFormat.of().parseHex(OBJECT_BYTES));
     final ShapeTablePage newest = new ShapeTablePage(List.of(older), new int[] {1},
         new int[] {OBJECT_BYTES.length() / 2}, 1, new byte[] {1, 29});
-    assertThrows(IllegalStateException.class, () -> ShapeTable.read(ShapeTable.EMPTY, head, at -> at.getKey() == head.getKey()
+    assertThrows(IllegalStateException.class, () -> ShapeFixture.read(ShapeTable.EMPTY, head, at -> at.getKey() == head.getKey()
         ? newest
         : behindOther));
   }

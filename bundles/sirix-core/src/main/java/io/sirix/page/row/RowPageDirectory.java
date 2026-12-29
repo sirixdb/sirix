@@ -31,6 +31,12 @@ final class RowPageDirectory {
   /** No code of a lane has a meaning of its own. */
   private static final int NO_CODE = -1;
   private static final int NO_PLACE = -1;
+  static final int ALL_PLACES = -1;
+
+  // What a column needs in a group: its width, and two marks.
+  private static final int WORD_WIDTH = 0xFF;
+  private static final int WORD_OWN_TEXTS = 1 << 8;
+  private static final int WORD_IN_USE = 1 << 9;
   /** A text start, a text end and an offset of a dictionary have at most this many bits. */
   private static final int MAX_POSITION_BITS = Integer.SIZE - 1;
   private static final int REVISION_BITS = Integer.SIZE;
@@ -49,7 +55,12 @@ final class RowPageDirectory {
   final int[] firstLongOfShape = new int[MAX_SHAPES];
   final int[] recordsOfShape = new int[MAX_SHAPES];
   private final int[] rowsOfShape = new int[MAX_SHAPES];
+  private final int[] firstValueOfShape = new int[MAX_SHAPES];
+  private final int[] valuesOfShape = new int[MAX_SHAPES];
+  private int[] fieldsOfValues = new int[0];
+  private int fields;
   private final boolean[] listedOfShape = new boolean[MAX_SHAPES];
+  private boolean anyListed;
   private final int[] sorted = new int[MAX_SHAPES];
 
   int rows;
@@ -78,6 +89,7 @@ final class RowPageDirectory {
   private int listedSize;
 
   final RowColumns columns = new RowColumns();
+  private final int[] wordOfColumn = new int[RowRecords.SLOTS];
   final int[] widthOfColumn = new int[RowRecords.SLOTS];
   private final long[] baseOfColumn = new long[RowRecords.SLOTS];
   private final long[] divisorOfColumn = new long[RowRecords.SLOTS];
@@ -88,7 +100,12 @@ final class RowPageDirectory {
   private final int[] different = new int[RowRecords.SLOTS];
   private final int[] textsAt = new int[RowRecords.SLOTS];
 
-  // Where the values of a place are.
+  /** Where the first group of each shape is. */
+  private final int[] groupsAt = new int[MAX_SHAPES];
+  private int groupEnd;
+  private int groupWidth;
+
+  // Where the values of a place are, of those that were asked for.
   private final long[] placeBit = new long[RowRecords.SLOTS];
   private final int[] placeStride = new int[RowRecords.SLOTS];
   /** For own texts the bit of the text start of the group. */
@@ -138,7 +155,7 @@ final class RowPageDirectory {
     readColumns();
     placeRowWords();
     for (int shape = 0; shape < shapes; shape++) {
-      placeValueWords(shape);
+      readValueWords(shape);
     }
     readDictionaries();
     if (has(RowPageLayout.FLAG_OWN_TEXTS)) {
@@ -212,7 +229,7 @@ final class RowPageDirectory {
 
   private void readShapes(final ShapeTable table) {
     require(shapes <= rows, "it has more shapes than rows");
-    entries = table.entries();
+    anyListed = false;
     for (int shape = 0; shape < shapes; shape++) {
       final int number = readUnsigned(RowPageLayout.SHAPE_NUMBER_BYTES, "shapes");
       if (number >= table.size()) {
@@ -220,9 +237,21 @@ final class RowPageDirectory {
       }
       shapeNumber[shape] = number;
       sorted[shape] = number;
-      firstLongOfShape[shape] = table.firstLong(number);
-      recordsOfShape[shape] = table.records(number);
       rowsOfShape[shape] = 0;
+    }
+    final ShapeStore store = table.with(shapeNumber, shapes);
+    entries = store.entries;
+    fieldsOfValues = store.fieldOfValue;
+    fields = store.fields;
+    for (int shape = 0; shape < shapes; shape++) {
+      final int number = shapeNumber[shape];
+      final long found = store.directory[number];
+      firstLongOfShape[shape] = ShapeStore.firstLongOf(found);
+      recordsOfShape[shape] = ShapeStore.recordsOf(found);
+      firstValueOfShape[shape] = store.firstValue[number];
+      valuesOfShape[shape] = ShapeStore.valuesOf(found);
+      listedOfShape[shape] = ShapeStore.hasListed(found);
+      anyListed |= listedOfShape[shape];
     }
     Arrays.sort(sorted, 0, shapes);
     for (int shape = 1; shape < shapes; shape++) {
@@ -354,20 +383,14 @@ final class RowPageDirectory {
       require(listed > 0, "its list of values has an impossible length");
       listedAt = take((long) listed * (Short.BYTES + listedSize), "listed values");
     }
-    for (int shape = 0; shape < shapes; shape++) {
-      listedOfShape[shape] = false;
-      for (int record = 0; record < recordsOfShape[shape]; record++) {
-        listedOfShape[shape] |= listedOf(firstLongOfShape[shape] + record * ShapeEntry.LONGS) != 0;
-      }
-    }
     int next = 0;
-    for (int row = 0; row < rows; row++) {
+    for (int row = 0; row < rows && anyListed; row++) {
       final int shape = shapeOfRow[row];
       if (!listedOfShape[shape]) {
         continue;
       }
       for (int record = 0; record < recordsOfShape[shape]; record++) {
-        int missing = listedOf(firstLongOfShape[shape] + record * ShapeEntry.LONGS);
+        int missing = ShapeEntry.listed(entries, firstLongOfShape[shape] + record * ShapeEntry.LONGS);
         for (; missing != 0; missing &= missing - 1) {
           final int what = Integer.numberOfTrailingZeros(missing);
           final int key = slotOfRow[row] + record << RowPageLayout.LISTED_SLOT_SHIFT | what;
@@ -385,35 +408,16 @@ final class RowPageDirectory {
     require(next == listed, "its list of values does not fit its shapes");
   }
 
-  /** What a record has in the list, a bit for each kind of value. */
-  int listedOf(final int entry) {
-    final long name = entries[entry + ShapeEntry.NAME];
-    final long links = entries[entry + ShapeEntry.LINKS];
-    final long counts = entries[entry + ShapeEntry.COUNTS];
-    return bit(RowRecords.PARENT, ShapeEntry.parent(name) == ShapeEntry.LISTED)
-        | bit(RowRecords.RIGHT, ShapeEntry.rightSibling(name) == ShapeEntry.LISTED)
-        | bit(RowRecords.LEFT, ShapeEntry.leftSibling(links) == ShapeEntry.LISTED)
-        | bit(RowRecords.FIRST, ShapeEntry.firstChild(links) == ShapeEntry.LISTED)
-        | bit(RowRecords.LAST, ShapeEntry.lastChild(links) == ShapeEntry.LISTED)
-        | bit(RowPageLayout.LISTED_CHILDREN, ShapeEntry.childCount(counts) == ShapeEntry.COUNT_LISTED)
-        | bit(RowPageLayout.LISTED_DESCENDANTS, ShapeEntry.descendantCount(counts) == ShapeEntry.COUNT_LISTED);
-  }
-
-  private static int bit(final int what, final boolean set) {
-    return set
-        ? 1 << what
-        : 0;
-  }
-
   /** A value of the list, by its place. */
   long listedValue(final int index) {
     return signed(listedAt + listed * Short.BYTES + index * listedSize, listedSize);
   }
 
   private void readColumns() {
-    columns.clear();
+    columns.clear(fields);
     for (int shape = 0; shape < shapes; shape++) {
-      columns.addShape(entries, firstLongOfShape[shape], recordsOfShape[shape], rowsOfShape[shape]);
+      final int first = firstValueOfShape[shape];
+      columns.addShape(fieldsOfValues, first, first + valuesOfShape[shape], rowsOfShape[shape]);
     }
     startWidth = 0;
     if (has(RowPageLayout.FLAG_OWN_TEXTS)) {
@@ -429,6 +433,9 @@ final class RowPageDirectory {
       } else {
         readNumberColumn(column);
       }
+      wordOfColumn[column] = WORD_IN_USE | widthOfColumn[column] | (ownTexts[column]
+          ? WORD_OWN_TEXTS
+          : 0);
     }
     require(own == has(RowPageLayout.FLAG_OWN_TEXTS), "its flags and its columns differ on own texts");
   }
@@ -493,33 +500,59 @@ final class RowPageDirectory {
     }
   }
 
-  private void placeValueWords(final int shape) {
+  /** Find where the groups of a shape are. The places in them are found when somebody asks for them. */
+  private void readValueWords(final int shape) {
+    groupsAt[shape] = at;
     final int last = columns.firstPlace[shape + 1];
-    int from = columns.firstPlace[shape];
-    while (from < last) {
-      // First the width of the group, which is the distance of two rows, then the places.
-      int width = 0;
-      int fields = 0;
-      boolean withStart = false;
-      int to = from;
-      for (; to < last; to++) {
-        final int column = columns.columnOfPlace[to];
-        if (column == RowColumns.NO_COLUMN) {
-          continue;
-        }
-        final boolean start = ownTexts[column] && !withStart;
-        final int needed = widthOfColumn[column] + (start
-            ? startWidth
-            : 0);
-        if (fields > 0 && width + needed > GROUP_BITS) {
-          break;
-        }
-        withStart |= start;
-        width += needed;
-        fields++;
+    for (int from = columns.firstPlace[shape]; from < last; from = groupEnd) {
+      measureGroup(from, last);
+      takeLane(rowsOfShape[shape], groupWidth, "value words");
+    }
+  }
+
+  /** Find the {@link #groupEnd} of the group that starts with a place, and its {@link #groupWidth}: the distance of two rows. */
+  private void measureGroup(final int from, final int last) {
+    int width = 0;
+    int marks = 0;
+    int to = from;
+    for (; to < last; to++) {
+      final int column = columns.columnOfPlace[to];
+      if (column == RowColumns.NO_COLUMN) {
+        continue;
       }
-      placeGroup(from, to, width, (long) takeLane(rowsOfShape[shape], width, "value words") << 3);
-      from = to;
+      // The first text of its own that a group has brings the start of the texts with it.
+      final int word = wordOfColumn[column];
+      final int more = (word & WORD_WIDTH) + ((word & ~marks & WORD_OWN_TEXTS) != 0
+          ? startWidth
+          : 0);
+      // A single value may be wider than a group.
+      if (width + more > GROUP_BITS && (marks & WORD_IN_USE) != 0) {
+        break;
+      }
+      marks |= word;
+      width += more;
+    }
+    groupEnd = to;
+    groupWidth = width;
+  }
+
+  /**
+   * Find the places of the values of a shape, for {@link #writeValue}, {@link #number} and {@link #findText}.
+   *
+   * @param wanted a place of the shape, so that only those in its group are found, or {@link #ALL_PLACES}
+   */
+  void placeValues(final int shape, final int wanted) {
+    final int last = columns.firstPlace[shape + 1];
+    int groupAt = groupsAt[shape];
+    for (int from = columns.firstPlace[shape]; from < last; from = groupEnd) {
+      measureGroup(from, last);
+      if (wanted < groupEnd) {
+        placeGroup(from, groupEnd, groupWidth, (long) groupAt << 3);
+        if (wanted != ALL_PLACES) {
+          return;
+        }
+      }
+      groupAt += (int) RowPageLayout.laneBytes(rowsOfShape[shape], groupWidth);
     }
   }
 
@@ -686,6 +719,20 @@ final class RowPageDirectory {
             | (long) Integer.numberOfTrailingZeros(listedSize) << RowPage.LISTED_SIZE_SHIFT;
   }
 
+  /**
+   * Write the places of the values of a shape as a {@link RowPage} has them.
+   *
+   * @param offset where the first of them belongs
+   */
+  void writeValues(final int shape, final MemorySegment target, final long offset) {
+    placeValues(shape, ALL_PLACES);
+    final int first = columns.firstPlace[shape];
+    final int last = columns.firstPlace[shape + 1];
+    for (int place = first; place < last; place++) {
+      writeValue(place, target, offset + (long) (place - first) * RowPage.VALUE_BYTES);
+    }
+  }
+
   /** How many records of a shape have their value in an overflow page. */
   int overflowValues(final int shape) {
     int values = 0;
@@ -697,8 +744,9 @@ final class RowPageDirectory {
     return values;
   }
 
-  /** Write the two longs that a {@link RowPage} has for a value. */
+  /** Write the two longs that a {@link RowPage} has for a value whose place was found. */
   void writeValue(final int place, final MemorySegment target, final long offset) {
+    RowFormDiagnostics.placeOfValue();
     final int column = columns.columnOfPlace[place];
     long base = 0;
     long where = 0;
@@ -795,7 +843,7 @@ final class RowPageDirectory {
       throw damage("a number is larger than a number can be");
     }
     final long number = baseOfColumn[column] + code * divisorOfColumn[column];
-    final int valueClass = columns.classOfPlace[place];
+    final int valueClass = columns.classOfColumn[column];
     final boolean possible = switch (valueClass) {
       case ValueClass.INTEGER -> number == (int) number;
       case ValueClass.BOOLEAN -> number >>> 1 == 0;

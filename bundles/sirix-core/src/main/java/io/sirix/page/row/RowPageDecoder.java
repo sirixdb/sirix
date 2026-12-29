@@ -57,6 +57,9 @@ public final class RowPageDecoder {
       arrayOfSource = body;
       source = MemorySegment.ofArray(body);
     }
+    for (int shape = 0; shape < directory.shapes; shape++) {
+      directory.placeValues(shape, RowPageDirectory.ALL_PLACES);
+    }
     nextListed = 0;
     for (int row = 0; row < directory.rows; row++) {
       decodeRow(row);

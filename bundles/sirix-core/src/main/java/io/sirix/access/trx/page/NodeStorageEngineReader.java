@@ -2099,7 +2099,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   /** Adds shapes to the table that a revision root names. */
   ShapeAppender shapeAppender(final RevisionRootPage root) {
     final ResourceShapes tables = resourceShapes();
-    return tables.appender(shapes(tables, root));
+    return tables.appender(root.getShapeTableReference(), shapes(tables, root));
   }
 
   /**

@@ -5,9 +5,12 @@ package io.sirix.query.scan;
 
 import com.sun.management.ThreadMXBean;
 import io.brackit.query.Query;
+import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
+import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
+import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.budget.EngineWorkCounters;
 import io.sirix.cache.IndexLogKey;
@@ -27,7 +30,9 @@ import io.sirix.query.bench.jsonbench.JsonBenchLoadMain;
 import io.sirix.query.bench.jsonbench.JsonBenchQueries;
 import io.sirix.query.bench.jsonbench.JsonBenchSchema;
 import io.sirix.query.json.BasicJsonDBStore;
+import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.Constants;
+import io.sirix.settings.VersioningType;
 
 import java.io.IOException;
 import java.io.PrintWriter;
@@ -45,11 +50,15 @@ import java.util.concurrent.TimeUnit;
  * <em>Work</em>): the tables of docs/ROW_FORM_BUILD.md.
  *
  * <pre>
- *   RowScanCounts load SLOTTED|ROWS|WRITER SH1|CLICKBENCH|JSONBENCH STORE SOURCE
+ *   RowScanCounts load SLOTTED|ROWS|WRITER SH1|CLICKBENCH|JSONBENCH|NUMBERS STORE SOURCE
  *   RowScanCounts forms STORE DATABASE RESOURCE
  *   RowScanCounts allocation|callgrind WORKLOAD STORE QUERIES|all WARMUP [cold|warm]
  * </pre>
  *
+ * The source of {@code NUMBERS} is a versioning type. Its records have 40 fields, and five commits change one number in some of
+ * them, so that most pages are read from several fragments.
+ *
+ * <p>
  * {@code forms} says how many pages of the last revision of a store have which form, so that no
  * table compares a store with itself. {@code allocation} prints for each query, once with empty
  * caches and once with what WARMUP runs left, the bytes that the process allocates, the reads from
@@ -61,6 +70,11 @@ import java.util.concurrent.TimeUnit;
 public final class RowScanCounts {
 
   private static final int RUNS_IN_DUMPS = 6;
+  private static final int NUMBERS_RECORDS = 10_000;
+  private static final int NUMBERS_FIELDS = 40;
+  private static final int NUMBERS_COMMITS = 5;
+  /** A page has about 25 records, so each commit changes about one on each page. */
+  private static final int NUMBERS_STEP = 23;
 
   private RowScanCounts() {}
 
@@ -96,7 +110,66 @@ public final class RowScanCounts {
       case "SH1SMALL" -> BitemporalSirixLoadMain.main(new String[] {"development", source, store.toString()});
       case "CLICKBENCH" -> ClickBenchLoadMain.main(new String[] {store.toString(), source});
       case "JSONBENCH" -> JsonBenchLoadMain.main(new String[] {store.toString(), source});
+      case "NUMBERS" -> loadNumbers(store, VersioningType.valueOf(source));
       default -> throw new IllegalArgumentException("unknown workload " + workload);
+    }
+  }
+
+  private static String records() {
+    final StringBuilder json = new StringBuilder(NUMBERS_RECORDS * NUMBERS_FIELDS * 12).append('[');
+    for (int i = 0; i < NUMBERS_RECORDS; i++) {
+      json.append(i == 0
+          ? "{"
+          : ",{");
+      for (int field = 0; field < NUMBERS_FIELDS; field++) {
+        json.append(field == 0
+            ? "\""
+            : ",\"").append('f').append(field).append("\":");
+        switch (field % 4) {
+          case 0 -> json.append((i * 7_919L + field * 31L) % 10_007);
+          case 1 -> json.append(1_700_000_000_000L + i * 1_000L + field);
+          case 2 -> json.append("\"word ").append((i + field) % 11).append('"');
+          default -> json.append("\"text ").append(i * 104_729L % 1_000_003).append('"');
+        }
+      }
+      json.append('}');
+    }
+    return json.append(']').toString();
+  }
+
+  private static void loadNumbers(final Path store, final VersioningType versioning) {
+    final Path location = store.resolve("db");
+    Databases.createJsonDatabase(new DatabaseConfiguration(location));
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(location)) {
+      database.createResource(ResourceConfiguration.newBuilder("r")
+                                                   .versioningApproach(versioning)
+                                                   .maxNumberOfRevisionsToRestore(4)
+                                                   .buildPathSummary(true)
+                                                   .build());
+      try (final JsonResourceSession session = database.beginResourceSession("r");
+          final JsonNodeTrx writer = session.beginNodeTrx()) {
+        writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(records()));
+        for (int commit = 0; commit < NUMBERS_COMMITS; commit++) {
+          changeNumbers(writer, commit);
+          writer.commit();
+        }
+      }
+    }
+  }
+
+  /** Change the first field of some records. */
+  private static void changeNumbers(final JsonNodeTrx writer, final int commit) {
+    writer.moveToDocumentRoot();
+    writer.moveToFirstChild();
+    boolean found = writer.moveToFirstChild();
+    for (int record = 0; found; record++) {
+      final long key = writer.getNodeKey();
+      if (record % NUMBERS_STEP == commit * 4) {
+        writer.moveToFirstChild();
+        writer.setNumberValue(record + commit);
+        writer.moveTo(key);
+      }
+      found = writer.moveToRightSibling();
     }
   }
 
@@ -136,6 +209,13 @@ public final class RowScanCounts {
         JsonBenchQueries.all()
                         .forEach(query -> queries.put(query.index(),
                             JsonBenchQueries.wrap(JsonBenchSchema.DATABASE, JsonBenchSchema.RESOURCE, query.jsoniq())));
+      case "NUMBERS" -> {
+        final String record = "jn:doc('db','r')[]";
+        queries.put(1, "avg(for $r in " + record + " return $r.f8)");
+        queries.put(2, "count(for $r in " + record + " where $r.f12 gt 7000 return $r)");
+        queries.put(3, "sum(for $r in " + record + " return $r.f13)");
+        queries.put(4, "avg(for $r in " + record + " return $r.f0)");
+      }
       default -> throw new IllegalArgumentException("unknown workload " + workload);
     }
     return queries;

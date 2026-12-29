@@ -3,6 +3,7 @@
  */
 package io.sirix.page.row;
 
+import com.sun.management.ThreadMXBean;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
@@ -14,6 +15,8 @@ import io.sirix.budget.ZeroAllocationBudget;
 import io.sirix.budget.ZeroAllocationBudget.Lane;
 import io.sirix.budget.ZeroAllocationBudget.Windows;
 import io.sirix.io.StorageType;
+import io.sirix.page.PageReference;
+import io.sirix.page.ShapeTablePage;
 import io.sirix.page.SlottedPages;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
@@ -26,6 +29,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** FMT-267 and FMT-271: a read of a loaded table and the lookup of a known shape allocate 0 bytes. */
 @Isolated
@@ -155,5 +159,43 @@ final class ShapeTableAllocationBudgetTest {
           }
           return declined;
         });
+  }
+
+  /**
+   * A thousand shapes of 48 records take 1.6 MB in memory and more than 100 kB as they are stored. A reader of a page that names the
+   * first of them pays 12 bytes for the place of each shape and for the pieces in which it reads (FMT-267).
+   */
+  @Test
+  void aPageThatNamesOneShapeOfAThousandDoesNotPayForTheOthers() {
+    final int shapes = 1_000;
+    final ShapeAppender appender = new ShapeAppender(ShapeTable.EMPTY);
+    for (int name = 0; name < shapes; name++) {
+      final List<ShapeFixture.Entry> entries = new ArrayList<>();
+      for (int record = 0; record < 48; record++) {
+        entries.add(ShapeFixture.Entry.leaf(51, 0, record == 0
+            ? ShapeFixture.LANE
+            : -record, record == 0
+                ? ShapeFixture.LANE
+                : ShapeFixture.NONE, record == 0
+                    ? ShapeFixture.LANE
+                    : ShapeFixture.NONE, name + record, 1));
+      }
+      assertEquals(name, ShapeFixture.add(appender, new ShapeFixture.Shape(entries)));
+    }
+    final ShapeTablePage page = appender.page();
+    assertTrue(page.storedShapes().byteSize() > 100_000);
+    final PageReference head = new PageReference().setKey(4_096);
+    head.setHash(1);
+    final ThreadMXBean counter = ZeroAllocationBudget.counter();
+    final long thread = Thread.currentThread().threadId();
+    long least = Long.MAX_VALUE;
+    for (int i = 0; i < 20; i++) {
+      final long before = counter.getThreadAllocatedBytes(thread);
+      final ShapeTable table = ShapeTable.of(ShapeTable.EMPTY, page, head, reference -> page);
+      final int records = table.records(0);
+      least = Math.min(least, counter.getThreadAllocatedBytes(thread) - before);
+      assertEquals(48, records);
+    }
+    assertTrue(least <= 28_000, least + " bytes for one shape");
   }
 }

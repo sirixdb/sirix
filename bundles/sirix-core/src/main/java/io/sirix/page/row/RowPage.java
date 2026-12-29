@@ -58,6 +58,9 @@ public final class RowPage {
 
   // A shape: two longs, the first with the entries and the values, the second with the lanes and the body.
   static final int SHAPE_BYTES = 16;
+  /** Says that the shapes of the page are those of its body in the same order, so that no list of them is needed. */
+  private static final int NUMBER_OF_SHAPE = (1 << Byte.SIZE * RowPageLayout.SHAPE_NUMBER_BYTES) - 1;
+  static final int SHAPES_AS_IN_BODY = 0;
 
   // A lane: its base and one long.
   static final int LANE_BYTES = 16;
@@ -127,28 +130,37 @@ public final class RowPage {
   private final int fragments;
   final int shapesAt;
   private final int shapes;
+  private final int sourcesAt;
   private final int slots;
   private boolean closed;
+  /** Whether the places of the values are in the table (FMT-272, rule 3). Who sees this sees them. */
+  private volatile boolean valuesWritten;
+  /** Whether a scan has come to the page. It decides what is done and not what is answered, so it may be lost. */
+  private boolean scanned;
 
   /**
    * @param frame has the bodies and the table; the page owns it from here on
+   * @param entries has the shapes of the page, at the places that the frame says
+   * @param sourcesAt where the frame has for each shape which one of its body it is, or {@link #SHAPES_AS_IN_BODY}
    * @param slots how many slots its runs have
    */
   RowPage(final MemorySegment frame, final int usedBytes, final long pageKey, final ShapeTable table,
+      final long[] entries,
       final int blocksAt, final int blockShift, final int lanesAt, final int fragments, final int shapesAt,
-      final int shapes, final int slots) {
+      final int shapes, final int sourcesAt, final int slots) {
     this.frame = frame;
     this.usedBytes = usedBytes;
     this.pageKey = pageKey;
     this.firstKey = pageKey << Integer.numberOfTrailingZeros(RowRecords.SLOTS);
     this.table = table;
-    this.entries = table.entries();
+    this.entries = entries;
     this.blocksAt = blocksAt;
     this.blockShift = blockShift;
     this.lanesAt = lanesAt;
     this.fragments = fragments;
     this.shapesAt = shapesAt;
     this.shapes = shapes;
+    this.sourcesAt = sourcesAt;
     this.slots = slots;
   }
 
@@ -222,7 +234,7 @@ public final class RowPage {
   public int fragmentOf(final int slot) {
     final long run = run(slot);
     return run < 0
-        ? ((int) word(shapeAt(shape(run)) + (long) Long.BYTES) - lanesAt) / LANES_BYTES
+        ? fragmentOfShape(shape(run))
         : -1;
   }
 
@@ -236,6 +248,54 @@ public final class RowPage {
 
   int shapeAt(final int shape) {
     return shapesAt + shape * SHAPE_BYTES;
+  }
+
+  /** The fragment whose body has the rows of a shape. */
+  int fragmentOfShape(final int shape) {
+    return ((int) word(shapeAt(shape) + (long) Long.BYTES) - lanesAt) / LANES_BYTES;
+  }
+
+  /** Which shape of its body a shape of the page is. A merge leaves out those without a live row. */
+  int shapeInBody(final int shape) {
+    return sourcesAt == SHAPES_AS_IN_BODY
+        ? shape
+        : frame.get(LE.CHAR, sourcesAt + (long) shape * Character.BYTES);
+  }
+
+  /** The number of a shape in the shape table. The frame has something behind each body, so four bytes can be read. */
+  int shapeNumber(final int shape) {
+    final int bodyAt = (int) (word(shapeAt(shape) + (long) Long.BYTES) >>> 32);
+    return frame.get(LE.INT, bodyAt + RowPageLayout.HEADER_BYTES
+        + (long) shapeInBody(shape) * RowPageLayout.SHAPE_NUMBER_BYTES) & NUMBER_OF_SHAPE;
+  }
+
+  /** Where the places of the values of a shape are. */
+  int valuesOfShape(final int shape) {
+    return (int) (word(shapeAt(shape)) >>> 32);
+  }
+
+  /** Whether the places of all values are in the table. */
+  boolean hasValues() {
+    return valuesWritten;
+  }
+
+  /** Whoever reads a value by its record calls this once when it comes to the page, which it holds. */
+  void requireValues() {
+    if (!valuesWritten) {
+      RowPageOpener.current().writeValues(this);
+    }
+  }
+
+  void valuesAreWritten() {
+    valuesWritten = true;
+  }
+
+  boolean wasScanned() {
+    return scanned;
+  }
+
+  void scanned() {
+    scanned = true;
   }
 
   /** How many slots a row covers, removed markers included. */

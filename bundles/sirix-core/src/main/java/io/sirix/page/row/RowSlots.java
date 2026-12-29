@@ -115,6 +115,7 @@ public final class RowSlots {
    * Where the page has the value of a record that has one there, for the methods of {@link RowPage}.
    */
   public static long valueReference(final RowPage page, final long run, final int slot) {
+    page.requireValues();
     final long shape = page.shapeAt(RowPage.shape(run));
     final long entryAndValues = page.word(shape);
     final long head = page.entries()[(int) entryAndValues + (slot - RowPage.rowSlot(run)) * ShapeEntry.LONGS];

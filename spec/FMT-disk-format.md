@@ -2605,8 +2605,8 @@ every file, the page reads and the page writes of the same resource without the 
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [ShapeTable.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/ShapeTable.java); [ResourceShapes.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/ResourceShapes.java); [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java); [StorageEngineWriterFactory.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/StorageEngineWriterFactory.java)
-- **Verified by:** [ShapeTableStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/ShapeTableStoreConformanceTest.java); [ShapeTableHistoryPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeTableHistoryPropertyTest.java); [ShapeTableCrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/ShapeTableCrashRecoveryTest.java); [ResourceShapesTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/ResourceShapesTest.java); [ShapeTableAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeTableAllocationBudgetTest.java); [ShapeAppenderTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeAppenderTest.java); [RowFormShapeLifeConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/RowFormShapeLifeConformanceTest.java)
+- **Code:** [ShapeTable.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/ShapeTable.java); [ShapeLoader.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/ShapeLoader.java); [ResourceShapes.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/ResourceShapes.java); [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java); [StorageEngineWriterFactory.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/StorageEngineWriterFactory.java)
+- **Verified by:** [ShapeTableStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/ShapeTableStoreConformanceTest.java); [ShapeLoadingConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeLoadingConformanceTest.java); [ShapeTableHistoryPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeTableHistoryPropertyTest.java); [ShapeTableCrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/ShapeTableCrashRecoveryTest.java); [ResourceShapesTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/ResourceShapesTest.java); [ShapeTableAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeTableAllocationBudgetTest.java); [ShapeAppenderTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeAppenderTest.java); [RowFormShapeLifeConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/RowFormShapeLifeConformanceTest.java)
 - **Evidence class:** code+test
 - **Gap/note:** The document pages add their shapes when they are written (FMT-265). Some tests add shapes of their own through the storage-engine writer.
 
@@ -2637,12 +2637,18 @@ between would lose their numbers to others.
 every page that names them, and their numbers are given again. A process MUST then forget the shapes it
 holds in memory, together with its cached pages.
 
-*Readers.* One table in memory serves all transactions of a resource, whatever revision they read. It is
-read on the first need and not when the resource or a transaction is opened. When a revision has more
-shapes than the table in memory, only the segments that it does not have are read. A process
-keeps the table with the most shapes, whatever older ones are read, and up to 64 others; a table that it
-keeps is not read again, also not when several transactions ask for it at the same time. A reader of a loaded table takes no
-lock and allocates nothing.
+*Readers.* One table in memory serves all transactions of a resource, whatever revision they read. Opening a
+resource or a transaction reads nothing of it. The newest page of a table is read when the first page of a
+revision that names a shape is opened, because it says where the other segments are. An older segment is read
+when a page names a shape of it, and never before. In a segment that was read the shapes are taken up to the
+largest number that was asked for; the others stay as they were stored. So what a cold read spends on shapes
+grows with the shapes that its pages name and not with those that the resource has.
+A segment that a table in memory has too is not read again. A process keeps the table with the most shapes,
+whatever older ones are read, and up to 64 others; a page of a table that it keeps is not read again, also not when
+several transactions ask for it at the same time. A reader of shapes that are loaded takes no lock and allocates
+nothing. A read that fails leaves the table as it was, and the next one tries again.
+A writer that adds shapes MUST know all of them, because no two shapes of a table are equal. It loads
+the whole table once.
 A page that names a number that the table of its revision does not have is damaged (FMT-268).
 
 **Acceptance criteria.** For arbitrary histories of commits that add shapes, commits that do not,
@@ -2652,6 +2658,10 @@ sync of the data file and require that the reopened store has the table of the l
 and gives the numbers after it again. Let a reader of an old and one of a new revision read while a
 writer adds shapes. Count locks and allocations of a read: none.
 Count the pages read for the tables of many revisions that are asked for in turn, and by two threads at once.
+Ask tables of several segments for shapes in any order, by several threads too, and compare with the model: each
+segment is read once, and one of which no shape was asked for is not read. Open a page that names the first shape of
+a table of a thousand and bound what is allocated. Merge fragments that were opened with tables of different
+revisions, which loaded their shapes in different orders.
 
 ### FMT-268 — Refusal of a damaged row page or shape table
 
@@ -2696,11 +2706,15 @@ the first to the last.
 images. A page that passes is the one the writer gives for its records and has one form (FMT-404). A
 reader does not need to find out that a writer could have chosen a shorter form.
 
-*Shape table.* A shape-table page is checked by itself when it is read, and against the pages it names
-when the table is made. A reader MUST check every field of FMT-266 before it uses a shape: limits, minimal
+*Shape table.* The fields in front of the shapes are checked when the page is read, and against the page that names it
+when a shape of it is asked for. A reader MUST check every field of a shape before it uses the shape (FMT-267 says when it
+is loaded): limits, minimal
 varints, known kinds, classes that fit the kind, distances that lead to a record of the shape, to
 the slot behind it or at most 64 away, a parent *as the root* only behind the first record, counts within the bounds of
-FMT-261, the order and number of kinds that FMT-266 allows, no two equal shapes, sizes of older segments that agree with their pages, and the exact end.
+FMT-261, and the order and number of kinds that FMT-266 allows. With the last shape of a segment it MUST check the exact end.
+That no two shapes are equal is checked by whoever loads the whole table, thus by every writer that adds a shape. Two equal shapes
+do not make an answer wrong. A page is refused for damage in a shape that it names, or in front of that shape in its segment, and
+not for damage in another segment. A tool that checks a shape-table page MUST check all its shapes.
 
 **Acceptance criteria.** For each rule write an image that breaks only this rule and require the
 refusal with its reason. For pages with every section and for shape-table pages change each byte to
@@ -2837,6 +2851,12 @@ how many pages were encoded in both forms, and the allocated bytes.
    however many records a shape has. Body and table are page memory: they are in one block, are counted in the memory of the page and are released with it.
    Opening leaves nothing on the heap that grows with the page.
 
+   The table has room for the place of each value, but opening a page MUST NOT write these places, nor merging one: a page is often
+   read for a few columns only. They are written when a cursor, or somebody who wants a record by its key, first
+   finds one on the page, all of them and once, by whoever holds the page. A scan that needs one lane asks
+   for the place of that lane alone (rule 9 of FMT-274). When the places are written MUST NOT show in an answer, whichever threads
+   come to the page first and at the same time.
+
 4. *Unknown shape.* A page that names a number that the table of its revision does not have MUST be
    refused when it is opened, with the page key, the number and the size of the table. It is not kept in a
    cache, and every other page stays readable.
@@ -2896,7 +2916,7 @@ how many pages were encoded in both forms, and the allocated bytes.
 text allocates the text and nothing else. A copy of a record allocates the node, and the guard of the page when that is not the page
 the reader holds. It reads nothing of the record before it is asked, and then only what it is asked for. A text that repeats on the page is found without reading the
 descriptor of its dictionary. A reader of row pages reads the pages that a reader of the slotted form reads,
-and once for each opened resource the segments of the shape table. Reading a page of the slotted form takes no instruction, no byte and no
+and once for each opened resource the segments of the shape table that have a shape of the page. Reading a page of the slotted form takes no instruction, no byte and no
 page read more than in a build without row pages, but for one test of a field where a page is loaded.
 A cursor that holds a row page reads nothing from it for a move inside the row on which it stands, nor for a move to the
 next row when that has the same shape and the same length. A row is looked up only for a move to any other row, and a link is read only
@@ -3002,8 +3022,13 @@ name or a path, not for one node key.
    so is one with an array in a field that is compared, for then the elements decide. A scan
    MUST NOT take a field for missing because it is in another row, on another page or in another fragment.
 
+9. *A page that is read for a few columns.* A scan that comes to a page whose places of values are not written (rule 3 of FMT-272)
+   MUST find the place of a lane from the values of its shape and the descriptors of the columns, and MUST NOT write a place
+   of a value that it does not ask for. What it has found out about the page is gone when it goes to the next one. A scan
+   that comes back to a page after another one was opened in between has all places written, so that no scan after it looks for one.
+
 *Work.* A scan of a store with row pages reads the pages that it reads in a store without, and expands none. The
-reference to the shape table and the table itself are read once when a resource is opened. A scan knows from the
+reference to the shape table is read with the revision root, and of the table what the pages name (FMT-267). A scan knows from the
 reference that the store has row pages, and does not ask such a page for columns first. For a page and a path,
 with *S* shapes on the page and lanes of *R* rows, it reads at most
 
@@ -3014,7 +3039,9 @@ with *S* shapes on the page and lanes of *R* rows, it reads at most
 | each lane | 1 for its descriptor and ⌈*R* · *s* / 512⌉ + 1 for its values |
 | a dictionary that is tested | its offsets and its texts |
 
-and allocates nothing for a page, a lane or a value; a text that becomes part of the answer is allocated
+once the places of the values are written. The first scan after a page was loaded writes one place for each lane that it reads, reads the
+body again if another page was opened in between, and follows for each lane the values of its shape up to the one that it wants. It
+allocates nothing for a page, a lane or a value; a text that becomes part of the answer is allocated
 once for each entry of a dictionary, not for each row. A page without the path costs the first line of this table.
 A page of the slotted form costs what it cost before this requirement.
 
@@ -3022,7 +3049,9 @@ A page of the slotted form costs what it cost before this requirement.
 loop over the values, with none, some and all rows live, at both ends of the number range. Rule 5: each class with texts of its
 own form, of another, shorter, longer, and at both ends. Rules 1, 3, 7 and 8: every query of the
 query tests on a store of each form, under all four versioning types, and random histories with stores that
-mix both forms. Rule 6 and the table: fill every byte of the page that is not in the table with other values
+mix both forms. Rule 9: count the places that are written for a page of many columns by one scan, by scans of two pages in turn, by a second scan
+and by a cursor, for pages of one and of several fragments, and compare what lanes, cursor and copies answer whichever of them comes first
+and with several threads at once. Rule 6 and the table: fill every byte of the page that is not in the table with other values
 and require the same answer. Work: budgets for page reads, expansions and allocated bytes.
 
 ### FMT-301 — HOT fanout legality

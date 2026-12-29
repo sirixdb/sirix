@@ -114,6 +114,29 @@ public final class ShapeEntry {
     return (short) (name >>> 48);
   }
 
+  /**
+   * What a record of this shape has in the list of a page (FMT-262), a bit for each kind of value.
+   *
+   * @param entries the records of a shape table
+   * @param entry the first long of the record
+   */
+  static int listed(final long[] entries, final int entry) {
+    final long name = entries[entry + NAME];
+    final long links = entries[entry + LINKS];
+    final long counts = entries[entry + COUNTS];
+    return bit(RowRecords.PARENT, parent(name) == LISTED) | bit(RowRecords.RIGHT, rightSibling(name) == LISTED)
+        | bit(RowRecords.LEFT, leftSibling(links) == LISTED) | bit(RowRecords.FIRST, firstChild(links) == LISTED)
+        | bit(RowRecords.LAST, lastChild(links) == LISTED)
+        | bit(RowPageLayout.LISTED_CHILDREN, childCount(counts) == COUNT_LISTED)
+        | bit(RowPageLayout.LISTED_DESCENDANTS, descendantCount(counts) == COUNT_LISTED);
+  }
+
+  private static int bit(final int what, final boolean set) {
+    return set
+        ? 1 << what
+        : 0;
+  }
+
   /** The left sibling; {@code links} is the third long of a record. */
   public static int leftSibling(final long links) {
     return (short) links;

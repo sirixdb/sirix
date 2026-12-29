@@ -155,7 +155,7 @@ public final class RowLanes {
     opened = next;
     otherCount = 0;
     if (entries != next.entries()) {
-      // Another table can have other shapes at the same place.
+      // Another table can have other shapes at the same place, and one that has loaded shapes stands in a larger array.
       entries = next.entries();
       templates.clear();
       templatesWithField = 0;
@@ -170,7 +170,7 @@ public final class RowLanes {
     boolean elsewhere = false;
     boolean oneByOne = false;
     for (int shape = 0; shape < usedShapes; shape++) {
-      final long known = templateOf((int) next.word(next.shapeAt(shape)));
+      final long known = templateOf(next, shape);
       final int at = (int) (known >> 32);
       recordsOf[shape] = (int) known;
       covered += (int) known;
@@ -186,6 +186,9 @@ public final class RowLanes {
     }
     groups = found;
     hasName = elsewhere || found != 0;
+    if (found != 0 && !next.hasValues()) {
+      RowPageOpener.current().beginScan(next);
+    }
     if (found != 0 && (oneByOne || !takeAllRows(usedShapes, covered))) {
       findRows();
     }
@@ -221,31 +224,16 @@ public final class RowLanes {
   // ==================== WHAT IS KNOWN OF A SHAPE ====================
 
   /** What {@link #templates} has for a shape. */
-  private long templateOf(final int firstLong) {
+  private long templateOf(final RowPage page, final int shape) {
+    final int firstLong = (int) page.word(page.shapeAt(shape));
     final long known = templates.get(firstLong);
     if (known != UNKNOWN) {
       return known;
     }
-    final int records = recordsOf(firstLong);
+    final int records = page.shapes().records(page.shapeNumber(shape));
     final long made = (long) makeTemplate(firstLong, records) << 32 | records;
     templates.put(firstLong, made);
     return made;
-  }
-
-  private int recordsOf(final int firstLong) {
-    final RowPage page = page();
-    final ShapeTable table = page.shapes();
-    int low = 0;
-    int high = table.size() - 1;
-    while (low < high) {
-      final int middle = low + high >>> 1;
-      if (table.firstLong(middle) < firstLong) {
-        low = middle + 1;
-      } else {
-        high = middle;
-      }
-    }
-    return table.records(low);
   }
 
   private int makeTemplate(final int firstLong, final int records) {
@@ -552,6 +540,9 @@ public final class RowLanes {
     valueClass = ShapeEntry.valueClass(head);
     if (valueClass == ValueClass.NONE) {
       return ValueClass.NONE;
+    }
+    if (!page.hasValues()) {
+      RowPageOpener.current().writeValue(page, shapes[group], ShapeEntry.valueIndex(head));
     }
     final int value = (int) (page.word(shape) >>> 32) + ShapeEntry.valueIndex(head) * RowPage.VALUE_BYTES;
     body = page.word(shape + Long.BYTES) >>> 32;

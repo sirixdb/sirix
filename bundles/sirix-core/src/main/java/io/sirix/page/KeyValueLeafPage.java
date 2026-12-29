@@ -8556,7 +8556,10 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
   @Override
   public List<PageReference> getReferences() {
-    return List.of(references.values().toArray(new PageReference[0]));
+    // Asked for each page that is loaded, and few pages have one.
+    return references.isEmpty()
+        ? List.of()
+        : List.of(references.values().toArray(new PageReference[0]));
   }
 
   @Override
