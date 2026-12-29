@@ -3,6 +3,7 @@
  */
 package io.sirix.page;
 
+import com.sun.management.ThreadMXBean;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesOut;
@@ -18,10 +19,13 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.foreign.MemorySegment;
+import java.lang.management.ManagementFactory;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Random;
+import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -37,6 +41,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class SpilledPageConformanceTest {
 
   private static final byte ROW_PAGE = PageKind.ROW_PAGE.getID();
+  private static final ThreadMXBean THREADS = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+
   /** Without salts, which are random, images can be compared. */
   private static final ResourceConfiguration CONFIG =
       ResourceConfiguration.newBuilder("rows").saltRecordPages(false).build();
@@ -132,6 +138,150 @@ final class SpilledPageConformanceTest {
     assertArrayEquals(expected, image);
     other.close();
     page.close();
+  }
+
+  /** The commit copies the pages of a spill file in any order. */
+  @ParameterizedTest
+  @ValueSource(longs = {0, 1, 2, 3, 4, 5, 6, 7})
+  void theOrderInWhichPagesAreStoredDoesNotMatter(final long order) {
+    final ShapeAppender table = table(4);
+    final DocumentPageForms spill = new DocumentPageForms(() -> table, new Guess()).ofSpilledPages(table.table());
+    final List<KeyValueLeafPage> pages = new ArrayList<>();
+    final List<byte[]> images = new ArrayList<>();
+    for (int i = 0; i < 9; i++) {
+      pages.add(objects(i, i + 1, 200));
+      images.add(written(pages.get(i), spill));
+    }
+    final List<Integer> stored = new ArrayList<>(IntStream.range(0, 9).boxed().toList());
+    if (order > 0) {
+      Collections.shuffle(stored, new Random(order));
+    }
+    for (final int i : stored) {
+      final byte[] expected = RowPageRoundTrip.encode(CONFIG, pages.get(i), table);
+      assertTrue(spill.store(MemorySegment.ofArray(images.get(i)), table));
+      assertArrayEquals(expected, images.get(i), "page " + i);
+    }
+    pages.forEach(KeyValueLeafPage::close);
+  }
+
+  @Test
+  void aShapeThatTheTableHadBeforeKeepsItsNumber() {
+    final ShapeAppender table = table(300);
+    final KeyValueLeafPage page = objects(0, 1, 200);
+    final byte[] expected = RowPageRoundTrip.encode(CONFIG, page, table);
+    final DocumentPageForms spill = new DocumentPageForms(() -> table, new Guess()).ofSpilledPages(table.table());
+    final byte[] image = written(page, spill);
+    assertArrayEquals(expected, image);
+    assertTrue(spill.store(MemorySegment.ofArray(image), table));
+    assertArrayEquals(expected, image);
+    page.close();
+  }
+
+  /** What a spill file remembers has the size of its own shapes and not of all that the table had before. */
+  @Test
+  void theMemoryForTheNumbersDoesNotGrowWithTheTable() {
+    final KeyValueLeafPage page = objects(0, 1, 200);
+    final long[] allocated = new long[2];
+    for (int warmUp = 0; warmUp < 3; warmUp++) {
+      for (int large = 0; large < 2; large++) {
+        final ShapeAppender table = table(large == 0
+            ? 10
+            : 30_000);
+        final DocumentPageForms spill = new DocumentPageForms(() -> table, new Guess()).ofSpilledPages(table.table());
+        final byte[] image = written(page, spill);
+        RowPageRoundTrip.encode(CONFIG, page, table);
+        final MemorySegment stored = MemorySegment.ofArray(image);
+        final long before = THREADS.getCurrentThreadAllocatedBytes();
+        assertTrue(spill.store(stored, table));
+        allocated[large] = THREADS.getCurrentThreadAllocatedBytes() - before;
+      }
+    }
+    assertEquals(allocated[0], allocated[1]);
+    page.close();
+  }
+
+  /** A page whose rows are far below the limit has no slotted form made, whether its shapes are new or not. */
+  @Test
+  void aSpilledPageThatIsClearIsMadeInOneForm() {
+    final ShapeAppender table = table(0);
+    try (final ForcedForms _ = ForcedForms.counted()) {
+      final DocumentPageForms spill = new DocumentPageForms(() -> table, new Guess()).ofSpilledPages(table.table());
+      final long both = ForcedForms.bothForms();
+      final long rows = ForcedForms.rowPages();
+      for (int i = 0; i < 6; i++) {
+        final KeyValueLeafPage page = regularObjects(1 + i);
+        assertEquals(ROW_PAGE, written(page, spill)[0]);
+        page.close();
+      }
+      assertEquals(6, ForcedForms.rowPages() - rows);
+      assertEquals(0, ForcedForms.bothForms() - both);
+    }
+  }
+
+  /** Objects with three fields, one after the other. */
+  private static KeyValueLeafPage regularObjects(final long pageKey) {
+    final Random random = new Random(pageKey);
+    final List<RowRecordFixture> records = new ArrayList<>();
+    final long first = pageKey << 10;
+    for (int slot = 0; slot + 4 <= PageLayout.SLOT_COUNT; slot += 4) {
+      final long object = first + slot;
+      records.add(new RowRecordFixture(slot, 24, new long[] {first - 1, object - 4, object + 4, object + 1, object + 3},
+          3, 3, 0, 0, -1, 1, null));
+      for (int field = 1; field <= 3; field++) {
+        final long[] links = {object, field == 1
+            ? -1
+            : object + field - 1, field == 3
+                ? -1
+                : object + field + 1, -1, -1};
+        records.add(new RowRecordFixture(slot + field, field == 2
+            ? 50
+            : 49, links, 0, 0, field, field, -1, 1, field == 2
+                ? RowRecordFixture.text(slot % 12 == 0
+                    ? "open"
+                    : "closed")
+                : RowRecordFixture.number(3, random.nextInt(1_000_000))));
+      }
+    }
+    return RowPageFixture.page(pageKey, 1, records);
+  }
+
+  /** FMT-265 lets a page have nine tenths of its slotted form, and one byte more is too much; spilled or not. */
+  @Test
+  void aSpilledPageOfExactlyNineTenthsGetsTheRowForm() {
+    int atTheLimit = 0;
+    int above = 0;
+    final ShapeAppender table = table(0);
+    for (int count = 1; count <= 300; count++) {
+      for (int length = 0; length < 60; length += 7) {
+        final KeyValueLeafPage page = texts(count, length);
+        final long saved = 9L * written(page, null).length / 10 - RowPageRoundTrip.encode(CONFIG, page, table).length;
+        if (saved == 0 || saved == -1) {
+          final DocumentPageForms spill =
+              new DocumentPageForms(() -> table, new Guess()).ofSpilledPages(table.table());
+          assertEquals(saved == 0, written(page, spill)[0] == ROW_PAGE, count + " texts of " + length);
+          atTheLimit += saved == 0
+              ? 1
+              : 0;
+          above += saved == 0
+              ? 0
+              : 1;
+        }
+        page.close();
+      }
+    }
+    assertTrue(atTheLimit > 0 && above > 0, atTheLimit + " pages at the limit, " + above + " above it");
+  }
+
+  private static KeyValueLeafPage texts(final int count, final int length) {
+    final Random random = new Random(31L * count + length);
+    final List<RowRecordFixture> records = new ArrayList<>();
+    for (int i = 0; i < count; i++) {
+      final byte[] text = new byte[length + random.nextInt(4)];
+      random.nextBytes(text);
+      records.add(new RowRecordFixture(i, 30, new long[] {5_000, -1, -1, -1, -1}, 0, 0, 0, 0, -1, 1,
+          RowRecordFixture.text(text)));
+    }
+    return RowPageFixture.page(0, 1, records);
   }
 
   /** The table itself would decline the page, and put what it would have saved on an account. */

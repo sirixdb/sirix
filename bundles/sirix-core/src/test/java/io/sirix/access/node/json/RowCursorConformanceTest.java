@@ -458,12 +458,16 @@ final class RowCursorConformanceTest {
         if (expected.isStringValue()) {
           final byte[] value = expected.getValue().getBytes(StandardCharsets.UTF_8);
           for (final boolean isSame : new boolean[] {true, false}) {
-            askEverything(cursor, other);
-            assertTrue(cursor.moveTo(key));
-            assertEquals(isSame, cursor.valueEquals(isSame
+            final byte[] text = isSame
                 ? value
-                : Arrays.copyOf(value, value.length + 1)), where);
+                : Arrays.copyOf(value, value.length + 1);
+            for (final JsonNodeReadOnlyTrx each : List.of(expected, cursor)) {
+              askEverything(each, other);
+              assertTrue(each.moveTo(key));
+              assertEquals(isSame, each.valueEquals(text), where);
+            }
           }
+          expected.moveTo(key);
         }
         final Object expectedView = view(expected);
         for (final Method accessor : accessorsOf(expectedView.getClass())) {

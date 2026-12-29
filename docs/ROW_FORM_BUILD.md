@@ -147,8 +147,8 @@ demand behave in the same way.
 - **An early stop.** A page that the bound does not tell is encoded as rows, but the encoder stops as soon as its size is certain to be over
   the limit: after the links and before the texts, and again before the words of the values.
 - **The answer is that of the rule.** `RowFormWriterPropertyTest` runs the writer and the plain way, which makes both images of every page, over the same
-  sequences of pages and compares the forms, bytes, shapes and accounts. 11,520 pages on the last run, no difference;
-  531 of them within 3 % of the limit, 731 that needed the credit of other pages, 3,419 with compressed texts.
+  sequences of pages and compares the forms, bytes, shapes and accounts. 46,080 pages on the last run, no difference;
+  2,201 of them within 3 % of the limit, 3,191 that needed the credit of other pages, 13,914 with compressed texts.
 
 ### When a row page is changed
 
