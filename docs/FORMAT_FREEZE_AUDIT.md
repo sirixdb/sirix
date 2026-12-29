@@ -82,7 +82,7 @@ same XXH3-64 in a loop over the segment itself, for every page longer than 240 b
 | 1 record, instructions | 34.93 million | 42.26 million (+21 %) | 36.48 million (+4.4 %) | 35.91 million (+2.8 %) |
 | 1 record after 700 commits | 31.43 million | 39.39 million (+25 %) | 33.47 million (+6.5 %) | 32.93 million (+4.8 %) |
 | 200 records, instructions | 770.1 million | 839.3 million (+9.0 %) | 819.7 million (+6.4 %) | 772.6 million (+0.3 %) |
-| 5,000 records, instructions | 8,545 million | not counted | 9,036 million (+5.7 %) | N5000 |
+| 5,000 records, instructions | 8,545 million | not counted | 9,036 million (+5.7 %) | 8,756 million (+2.5 %) |
 
 The last column has another cause and is no repair of M1: a commit looked up each key of a leaf that leaves the versioning
 window in the newer leaves, one search per key, and a search in packed keys (part 6) costs more than in main's leaves. The keys
@@ -92,9 +92,10 @@ The rest is the price of M1. After 700 commits one record takes 31.46 million in
 not verified, and two million more when it is; with 200 records it is 7 of 820 million. The
 table above was counted with the hash of the library, so the reads cost less now than it says.
 
-Decoding a parent page allocates 16 bytes more for each older fragment it names, because the entry holds the
-hash: 217,560 → 250,328 bytes for a full page with two fragments per reference, and nothing more without
-fragments. The kit `parent-page` of the driver names this as a regression.
+Decoding a parent page allocated 16 bytes more for each older fragment it names, because the entry holds the
+hash: 217,560 → 250,328 bytes for a full page with two fragments per reference. That is repaired on 2026-12-29:
+each entry also held the identifiers of its resource, 16 bytes that are the same in all of them, and now they share
+one object. A decode allocates what it does on main again.
 
 *Can the hash be taken over bytes that are read anyway?* Yes. It covers the stored frame, which the reader loads
 whole when it verifies; the one path that loads parts of a frame is used only with verification off.
@@ -110,11 +111,10 @@ before M1:
 bundles/sirix-benchmarks/scripts/format-integration-timing.sh <directory> checksums
 ```
 
-The stage ends as FAILED even when every timing passes: the kit for parent pages also counts the bytes a decode
-allocates, after its timings, and takes the 16 bytes for each older fragment above as a regression. The timings are in
-the ledger all the same. A small trial of the stage with that kit alone ran to its end on a shared cloud machine.
+A small trial of the stage with the kit for parent pages alone ran to its end on a shared cloud machine.
 
-*To take it out:* revert five commits, newest first: "test(format): an overflow page of the background flush keeps its
+*To take it out:* revert six commits, newest first: "perf: a fragment entry with its checksum takes no more memory",
+"test(format): an overflow page of the background flush keeps its
 checksum", "test(format): checksums of fragments read past the caches
 and of projection fragments", "Expect the checksum form in the stored bytes of the kill-switch page", "Write both
 fixture archives again for FMT-249" and "Store a checksum in every reference to a page", and take
