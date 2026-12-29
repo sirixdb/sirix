@@ -5,6 +5,7 @@ package io.sirix.node;
 
 import io.sirix.page.pax.BitUnpackSimd;
 import io.sirix.page.pax.HeapBits;
+import io.sirix.utils.NativeVectors;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.foreign.MemorySegment;
@@ -176,7 +177,7 @@ public final class RevisionListCodec {
    */
   private int repetition(final int[] revisions, final int count, final int from, final int size) {
     final int limit = Math.min(count - from, MAX_GROUPS * BLOCK);
-    final int longest = Math.min(BLOCK, limit - LEAST_REPEATED);
+    final int longest = longestPeriod(limit);
     if (longest <= 0) {
       return 0;
     }
@@ -216,12 +217,21 @@ public final class RevisionListCodec {
   }
 
   /**
-   * The periods with which the last gaps of the measured group can repeat, judged by two bits of
-   * each: all periods at once, because most lists have none.
+   * The longest period that is looked at when {@code limit} gaps are left: a repetition holds one
+   * period and covers {@link #LEAST_REPEATED} gaps more. Not positive when none is.
+   */
+  static int longestPeriod(final int limit) {
+    return Math.min(BLOCK, limit - LEAST_REPEATED);
+  }
+
+  /**
+   * The periods with which the last {@link #CHECKED_GAPS} gaps of the group that
+   * {@link #measureBlock} took last can repeat, judged by two bits of each: all periods at once,
+   * because most lists have none.
    *
    * @return a word with bit 62 - 2 p for each period p from 1 to 31 that may hold
    */
-  private long periodCandidates() {
+  long periodCandidates() {
     final long bits = sketch;
     long candidates = LOW_BIT_OF_PAIRS >>> 2;
     for (int behind = 0; behind < 2 * CHECKED_GAPS; behind += 2) {
@@ -260,7 +270,7 @@ public final class RevisionListCodec {
    *
    * @return its bytes behind the head
    */
-  private int measureBlock(final int[] revisions, final int from, final int size) {
+  int measureBlock(final int[] revisions, final int from, final int size) {
     Arrays.fill(gapsOfWidth, 0);
     int widestGap = 0;
     long pairs = 0;
@@ -395,7 +405,7 @@ public final class RevisionListCodec {
     at += varintBytes(first);
     revisions[0] = (int) first;
     final boolean vectors =
-        count >= LEAST_FOR_VECTORS && BitUnpackSimd.vectorProfitable(count) && RevisionGapVectors.supported();
+        count >= LEAST_FOR_VECTORS && BitUnpackSimd.vectorProfitable(count) && NativeVectors.WIDTH_256;
     long revision = first;
     for (int block = 1; block < count;) {
       final int rest = count - block;
@@ -813,6 +823,7 @@ public final class RevisionListCodec {
       distance <<= 1;
       growth <<= 1;
     }
+    assert distance >= REPEAT_DISTANCE : "a repetition is copied from " + distance + " revisions before";
     for (; i < to; i++) {
       revisions[i] = revisions[i - distance] + growth;
     }

@@ -4,7 +4,6 @@
 package io.sirix.node;
 
 import io.sirix.page.pax.BitUnpackSimd;
-import io.sirix.utils.NativeVectors;
 import jdk.incubator.vector.IntVector;
 import jdk.incubator.vector.LongVector;
 import jdk.incubator.vector.VectorMask;
@@ -56,11 +55,6 @@ final class RevisionGapVectors {
   private static final IntVector ONES = IntVector.fromArray(INTS, new int[] {1, 2, 3, 4, 5, 6, 7, 8}, 0);
 
   private RevisionGapVectors() {}
-
-  /** Whether the machine has the vectors for it. */
-  static boolean supported() {
-    return NativeVectors.WIDTH_256;
-  }
 
   /**
    * Turn the first gaps of a block into revisions.
