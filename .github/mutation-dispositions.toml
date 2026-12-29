@@ -2027,6 +2027,22 @@ meets equal values, and < and <= take the same branch at each step: same result,
 steps, no other effect. JsonNetOperationsTest and JsonDiffReplayPropertyTest run the search over
 several groups and orders."""
 
+# VER-208: the one exit of a ranged axis that yields no transaction.
+[[mutant]]
+class = "io.sirix.axis.temporal.FutureAxis"
+method = "computeNext"
+descriptor = "()Lio/sirix/api/NodeReadOnlyTrx;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
+indexes = [114]
+description = "replaced return value with null for io/sirix/axis/temporal/FutureAxis::computeNext"
+kind = "equivalent"
+checked_at = "52aacc02ea3b735ea87a0edd6d4da98e8fba9ef5"
+justification = """VER-208: the mutated statement is `return endOfData();`, the only exit of
+computeNext that yields no transaction. AbstractComputingIterator.endOfData() is final, sets the
+iterator state to DONE and always returns null. The mutant keeps that call and replaces only the
+returned value with null, the value it already is. State, result, the transactions closed before
+the statement and the work done are identical for every input."""
+
 # FMT-218: the log line of the catch arm that turns an unusable commit file into a recomputed diff.
 [[mutant]]
 class = "io.sirix.rest.crud.DiffHandler"
@@ -2343,10 +2359,10 @@ class = "io.sirix.axis.temporal.PastAxis"
 method = "computeNext"
 descriptor = "()Lio/sirix/api/NodeReadOnlyTrx;"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
-indexes = [63]
+indexes = [101]
 description = "replaced return value with null for io/sirix/axis/temporal/PastAxis::computeNext"
 kind = "equivalent"
-checked_at = "d6f21b53fbd8ca7d8fc89d18299f1dd3247a6837"
+checked_at = "52aacc02ea3b735ea87a0edd6d4da98e8fba9ef5"
 justification = """VER-208: the mutated statement is `return endOfData();`, the only exit of
 computeNext that yields no transaction. AbstractComputingIterator.endOfData() is final, sets the
 iterator state to DONE and always returns null. The mutant keeps that call and replaces only the
@@ -3345,20 +3361,6 @@ description = "changed conditional boundary"
 kind = "equivalent"
 checked_at = "4aa577204a30214d1300b7d2465c4c14fa643590"
 justification = """RevisionListCodec.count returns at least 1 or -1, never 0, so "> 0" and ">= 0" decode the same lists."""
-
-[[mutant]]
-class = "io.sirix.axis.temporal.FutureAxis"
-method = "computeNext"
-descriptor = "()Lio/sirix/api/NodeReadOnlyTrx;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
-indexes = [104]
-description = "replaced return value with null for io/sirix/axis/temporal/FutureAxis::computeNext"
-kind = "equivalent"
-checked_at = "4aa577204a30214d1300b7d2465c4c14fa643590"
-justification = """VER-208: the mutated statement is `return endOfData();`, the only exit of computeNext that yields no
-transaction. AbstractComputingIterator.endOfData() is final, sets the iterator state to DONE and always returns
-null. The mutant keeps that call and replaces only the returned value with null, the value it already is. State,
-result, the transactions closed before the statement and the work done are identical for every input."""
 
 [[mutant]]
 class = "io.sirix.page.NodeHistoryEncoder"

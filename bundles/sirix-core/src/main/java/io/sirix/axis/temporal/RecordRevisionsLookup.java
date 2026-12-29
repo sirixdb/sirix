@@ -54,6 +54,23 @@ public final class RecordRevisionsLookup {
     return complete(rtx.getStorageEngineReader(), nodeKey);
   }
 
+  /**
+   * The first revision that holds {@code nodeKey}, for a node the cursor's revision holds; it is
+   * {@code unknown} when the resource stores no history of the node. A node is created once (VER-104)
+   * and a revert republishes the entry of its target, so the first revision stands first in the
+   * stored entry of every revision that holds the node: this is one lookup, also after a revert
+   * (VER-207).
+   */
+  public static int firstRevisionOf(final NodeReadOnlyTrx rtx, final long nodeKey, final int unknown) {
+    if (!rtx.getResourceSession().getResourceConfig().storeNodeHistory()) {
+      return unknown;
+    }
+    final int[] stored = storedRevisions(rtx.getStorageEngineReader(), nodeKey);
+    return stored == null
+        ? unknown
+        : stored[0];
+  }
+
   /** As {@link #revisionsFor(NodeReadOnlyTrx, long)}, for the revision {@code reader} reads. */
   public static int @Nullable [] revisionsFor(final StorageEngineReader reader, final long nodeKey) {
     if (!reader.getResourceSession().getResourceConfig().storeNodeHistory()) {
@@ -82,7 +99,7 @@ public final class RecordRevisionsLookup {
   private static int @Nullable [] complete(final StorageEngineReader reader, final long nodeKey) {
     final int[] stored = storedRevisions(reader, nodeKey);
     // Without a revert this is a field read of the root the reader holds: no page, no allocation.
-    final RevertLineage lineage = RevertLineage.of(reader);
+    final RevertLineage lineage = RevertLineage.forOneKey(reader);
     if (lineage == null) {
       return stored;
     }

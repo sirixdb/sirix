@@ -15,21 +15,29 @@ import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.axis.temporal.RecordRevisionsLookup;
 import io.sirix.page.pax.PreparedLongReader;
 import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.exception.SirixRevisionPrunedException;
+import io.sirix.io.IOStorage;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
+import io.sirix.utils.CommitTimestamps;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -191,6 +199,65 @@ final class NodeHistoryAcrossRevertsConformanceTest {
       final long boundBytes = (3L + 4L) * (Integer.BYTES + Long.BYTES) + 2L * Long.BYTES;
       assertEquals(boundBytes, reader.historyBytes(), "the reader bound the complete history of each member");
       assertEquals(openReaders, openStorageReaders(session), "binding closes the readers it opened");
+    }
+  }
+
+  /**
+   * The revision before a revert is needed to complete a history. When retention has pruned it
+   * (VER-303), a history read says so, and a prepared reader reads the values revision by revision.
+   */
+  @Test
+  void aPrunedRevisionBeforeARevertEndsAHistoryReadButNotAPreparedReader() throws IOException {
+    final Path path = temporary.resolve("pruned");
+    final long c = 3;
+    final long d = 4;
+    final Path revisions;
+    final long timestampMicros;
+    try (final Database<JsonResourceSession> database = RevertScript.createJson(path, VersioningType.FULL);
+        final JsonResourceSession session = database.beginResourceSession(RevertScript.RESOURCE);
+        final JsonNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[{\"c\":10,\"d\":7}]"), JsonNodeTrx.Commit.NO);
+      writer.commit(); // 1
+      for (int revision = 2; revision <= 3; revision++) {
+        assertTrue(writer.moveTo(c));
+        writer.setNumberValue(10 * revision);
+        writer.commit();
+      }
+      writer.revertTo(1);
+      writer.commit(); // 4
+      assertTrue(writer.moveTo(c));
+      writer.setNumberValue(50);
+      writer.commit(); // 5
+      revisions = session.getResourceConfig().getResource().resolve("data").resolve(IOStorage.REVISIONS_FILENAME);
+      try (final JsonNodeReadOnlyTrx third = session.beginNodeReadOnlyTrx(3)) {
+        timestampMicros = CommitTimestamps.toEpochMicros(third.getRevisionTimestamp());
+      }
+    }
+    final ByteBuffer tombstone = ByteBuffer.allocate(IOStorage.REVISIONS_FILE_RECORD_SIZE);
+    try (final FileChannel channel = FileChannel.open(revisions, StandardOpenOption.WRITE)) {
+      IOStorage.writePrunedRevisionRecord(tombstone, timestampMicros);
+      channel.write(tombstone.flip(), IOStorage.revisionsFileOffset(3));
+    }
+    Databases.clearGlobalCaches();
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
+        final JsonResourceSession session = database.beginResourceSession(RevertScript.RESOURCE);
+        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx();
+        final StorageEngineReader pin = session.beginStorageEngineReader()) {
+      assertThrows(SirixRevisionPrunedException.class, () -> session.getRecordChangeRevisions(c));
+      assertTrue(cursor.moveTo(c));
+      final int openReaders = openStorageReaders(session);
+      final PreparedLongReader reader =
+          PreparedLongReader.forPersistentMembers(pin, cursor.getNameKey(), cursor.getPathNodeKey(), 1 << 16, c, d);
+      final long[] values = {0, 10, 20, 0, 10, 50};
+      for (final int revision : new int[] {5, 4, 2, 1}) {
+        assertTrue(reader.tryRead(c, revision), "c at revision " + revision);
+        assertEquals(values[revision], reader.value(), "c at revision " + revision);
+        assertTrue(reader.tryRead(d, revision), "d at revision " + revision);
+        assertEquals(7, reader.value(), "d at revision " + revision);
+      }
+      assertThrows(SirixRevisionPrunedException.class, () -> reader.tryRead(c, 3));
+      assertEquals(0, reader.historyBytes(), "no incomplete history is bound");
+      assertEquals(openReaders, openStorageReaders(session), "a refused history closes the readers it opened");
     }
   }
 

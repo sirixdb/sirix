@@ -38,6 +38,7 @@ public final class PrefetchedAllTimeAxis<R extends NodeReadOnlyTrx & NodeCursor,
   private final int maxRevision;
   private RevisionPrefetcher<R, W> prefetcher;
   private boolean hasMoved;
+  private final RevertRevisions reverts = new RevertRevisions();
   private boolean drained;
 
   public PrefetchedAllTimeAxis(final ResourceSession<R, W> resourceSession, final R rtx) {
@@ -86,19 +87,19 @@ public final class PrefetchedAllTimeAxis<R extends NodeReadOnlyTrx & NodeCursor,
       // VER-208: the node was there and is gone. Only a revert can bring it back, so the walk
       // continues at the next revision that published one; without a revert it ends here.
       final int next;
-      try (R rtx = result.rtx) {
-        next = RevertRevisions.nextAfter(rtx, rtx.getRevisionNumber(), maxRevision);
+      try (result.rtx) {
+        // What was fetched ahead lies inside the gap or past the end: release it first, so that a
+        // failure below leaves nothing open.
+        prefetcher.close();
+        next = reverts.nextAfter(result.rtx, result.rtx.getRevisionNumber(), maxRevision);
       }
       if (next == RevertRevisions.NONE) {
         break;
       }
-      // Release what was fetched ahead inside the gap, then fetch from the revert on.
-      prefetcher.close();
       prefetcher = ascendingFrom(next);
     }
-    // The end: release what was fetched ahead and not consumed.
+    // The end: nothing is fetched ahead any more, or it was released at the gap.
     drained = true;
-    prefetcher.close();
     return endOfData();
   }
 

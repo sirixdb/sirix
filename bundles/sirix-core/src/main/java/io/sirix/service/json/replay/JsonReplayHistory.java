@@ -6,7 +6,6 @@ import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.index.IndexType;
 import io.sirix.node.RevisionReferencesNode;
 import io.sirix.node.interfaces.DataRecord;
-import it.unimi.dsi.fastutil.ints.IntArrayList;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Arrays;
@@ -21,11 +20,10 @@ public final class JsonReplayHistory {
       return;
     }
     final int offset = manifest.targetRevision() - manifest.destinationRevision();
-    final int start = offset + 1;
     try (final var base = source.getResourceSession().beginNodeReadOnlyTrx(manifest.baseRevision());
-        final var boundary = offset == 0
+        final var earlier = offset == 0
             ? null
-            : source.getResourceSession().beginNodeReadOnlyTrx(start)) {
+            : new JsonReplayEarlierStates(source, offset + 1)) {
       final var oldReader = base.getStorageEngineReader();
       final var newReader = source.getStorageEngineReader();
       final var oldRoot = oldReader.getActualRevisionRootPage();
@@ -49,8 +47,11 @@ public final class JsonReplayHistory {
         if (old != null && Arrays.equals(old.getRevisions(), current.getRevisions())) {
           return;
         }
-        final int[] mapped = mapRevisions(key, current.getRevisions(), offset, start, boundary);
-        if (mapped.length > 0) {
+        // A copy of every revision numbers them as its source does.
+        final int[] mapped = earlier == null
+            ? current.getRevisions().clone()
+            : earlier.map(key, current.getRevisions());
+        if (mapped != null) {
           target.persistRecord(new RevisionReferencesNode(key, mapped), IndexType.RECORD_TO_REVISIONS, 0);
         } else if (target.getRecord(key, IndexType.RECORD_TO_REVISIONS, 0) != null) {
           target.removeRecord(key, IndexType.RECORD_TO_REVISIONS, 0);
@@ -62,28 +63,6 @@ public final class JsonReplayHistory {
       target.getActualRevisionRootPage()
             .setMaxNodeKeyInRecordToRevisionsIndex(newRoot.getMaxNodeKeyInRecordToRevisionsIndex());
     }
-  }
-
-  private static int[] mapRevisions(final long key, final int[] revisions, final int offset, final int start,
-      final @Nullable JsonNodeReadOnlyTrx boundary) {
-    if (offset == 0) {
-      return revisions.clone();
-    }
-    int firstVisible = 0;
-    while (firstVisible < revisions.length && revisions[firstVisible] < start) {
-      firstVisible++;
-    }
-    final var visible = new IntArrayList(revisions.length - firstVisible + 1);
-    // The copied snapshot makes an older live identity first available at revision one.
-    // An actual event at that boundary already represents that availability.
-    if (firstVisible > 0 && (firstVisible == revisions.length || revisions[firstVisible] > start) && boundary != null
-        && boundary.moveTo(key)) {
-      visible.add(1);
-    }
-    for (int index = firstVisible; index < revisions.length; index++) {
-      visible.add(revisions[index] - offset);
-    }
-    return visible.toIntArray();
   }
 
   private static @Nullable RevisionReferencesNode history(final StorageEngineReader reader, final long key) {

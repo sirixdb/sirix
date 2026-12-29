@@ -9,4 +9,6 @@ section: Fixed
   ([VER-207](spec/VER-versioning-bitemporal.md#ver-207--node-history-across-reverts)); nothing
   stored changes, and a history without a revert costs one lookup as before. Also fixed: a commit
   that wrote a node twice listed its revision twice, and the history scans of an XML resource
-  created with `storeNodeHistory` visited nothing.
+  created with `storeNodeHistory` visited nothing. `sdb:item-history` on a resource without a stored
+  history (XML, and JSON with `storeNodeHistory` off) omitted the revisions a revert changed; it now
+  reports them. `sdb:is-deleted` opens one revision instead of two.

@@ -16,6 +16,7 @@ import io.sirix.axis.temporal.FutureAxis;
 import io.sirix.axis.temporal.PastAxis;
 import io.sirix.axis.temporal.RecordRevisionsLookup;
 import io.sirix.index.IndexType;
+import io.sirix.node.interfaces.DataRecord;
 import io.sirix.io.StorageType;
 import io.sirix.node.RevisionReferencesNode;
 import io.sirix.spec.Verifies;
@@ -123,6 +124,38 @@ final class NodeHistoryReadWorkBudgetTest {
     looked.work()
           .assertAtLeast(PAGE_READS, stored.work().of(PAGE_READS) + 1,
               "the control: completing a history reads the revision before the revert as well");
+  }
+
+  /** VER-207: a revert does not make the first revision of a node dearer than its stored entry. */
+  @Test
+  void afterARevertTheFirstRevisionCostsTheStoredLookup() throws Exception {
+    final Path path = write(directory.resolve("first-revision"), true);
+
+    final WorkCapture.Captured<DataRecord> stored = cold(path, session -> {
+      try (final JsonNodeReadOnlyTrx at = session.beginNodeReadOnlyTrx()) {
+        assertTrue(at.moveTo(FIRST_MEMBER));
+        return CAPTURE.call(
+            () -> at.getStorageEngineReader().getRecord(FIRST_MEMBER, IndexType.RECORD_TO_REVISIONS, 0));
+      }
+    });
+    // An all-time axis looks the first revision up when it is created and opens nothing yet.
+    final WorkCapture.Captured<AllTimeAxis<JsonNodeReadOnlyTrx, JsonNodeTrx>> looked = cold(path, session -> {
+      try (final JsonNodeReadOnlyTrx at = session.beginNodeReadOnlyTrx()) {
+        assertTrue(at.moveTo(FIRST_MEMBER));
+        final WorkCapture.Captured<AllTimeAxis<JsonNodeReadOnlyTrx, JsonNodeTrx>> created =
+            CAPTURE.call(() -> new AllTimeAxis<>(session, at));
+        try (final AllTimeAxis<JsonNodeReadOnlyTrx, JsonNodeTrx> axis = created.result();
+            final JsonNodeReadOnlyTrx first = axis.next()) {
+          assertEquals(1, first.getRevisionNumber());
+        }
+        return created;
+      }
+    });
+    assertNotNull(stored.result());
+    stored.work().assertAtLeast(PAGE_READS, 1, "the control must read the index from storage");
+    looked.work()
+          .assertExactly(PAGE_READS, stored.work().of(PAGE_READS),
+              "the first revision is read from the stored entry, without the revisions before the reverts");
   }
 
   @Test
