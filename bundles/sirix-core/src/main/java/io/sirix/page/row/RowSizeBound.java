@@ -37,7 +37,8 @@ public final class RowSizeBound {
   // The texts of the path that is being taken, as long as they may be a packed column (FMT-278).
   private final PackedColumnEncoder packed = new PackedColumnEncoder();
   private final RowBytes texts = new RowBytes(1 << 12);
-  private MemorySegment textMemory = MemorySegment.ofArray(texts.bytes);
+  private byte[] textArray = texts.bytes;
+  private MemorySegment textMemory = MemorySegment.ofArray(textArray); // asking it for its array allocates
   private final long[] textAt = new long[RowRecords.SLOTS];
   private final int[] textLength = new int[RowRecords.SLOTS];
   private final int[] inOrder = new int[RowRecords.SLOTS];
@@ -103,8 +104,9 @@ public final class RowSizeBound {
     if (taken != different || !areNumbers && (!haveOneLength || different < 2 && isAll)) {
       return plain;
     }
-    if (textMemory.heapBase().orElse(null) != texts.bytes) {
-      textMemory = MemorySegment.ofArray(texts.bytes);
+    if (textArray != texts.bytes) {
+      textArray = texts.bytes;
+      textMemory = MemorySegment.ofArray(textArray);
     }
     if (!isAll) {
       // The column can have more texts, and then other heads.
