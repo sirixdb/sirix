@@ -37,14 +37,17 @@ def callgrind_dumps(directory: Path) -> Figures:
     """The totals of every dump in a directory by the operation its trigger names.
 
     A dump has a file per thread. The threads of an operation are added up without those of the JIT
-    compilers: they work on whatever became hot, in one operation or in the next.
+    compilers: they work on whatever became hot, in one operation or in the next. A thread keeps its
+    number, and one dump that names its loop gives it away: a dump taken while one method is being
+    compiled does not name it.
     """
-    dumps: Figures = {}
-    numbers: dict[str, str] = {}
+    dumped = []
+    compilers = set()
     for path in sorted(directory.glob("callgrind.out*")):
         if path.name == "callgrind.out" and path.stat().st_size == 0:
             continue  # opened at the start; with a file per thread nothing is written to it
-        operation, events, totals, compiler = None, None, None, False
+        number, _, thread = path.name.removeprefix("callgrind.out").partition("-")
+        operation, events, totals = None, None, None
         with path.open(encoding="utf-8", errors="replace") as lines:
             for line in lines:
                 if line.startswith("desc: Trigger: "):
@@ -54,13 +57,17 @@ def callgrind_dumps(directory: Path) -> Figures:
                     events = line.split()[1:]
                 elif line.startswith(("summary: ", "totals: ")):
                     totals = [int(value) for value in line.split()[1:]]
-                elif line.startswith("fn=") and COMPILER in line:
-                    compiler = True
+                elif line.startswith(("fn=", "cfn=")) and COMPILER in line:
+                    compilers.add(thread)
         if events is None or totals is None:
             raise ReportError(f"{path}: not a callgrind profile")
-        if operation in (None, "termination", "settle") or compiler:
+        dumped.append((path, number, thread, operation, events, totals))
+
+    dumps: Figures = {}
+    numbers: dict[str, str] = {}
+    for path, number, thread, operation, events, totals in dumped:
+        if operation in (None, "termination", "settle") or thread in compilers:
             continue
-        number = path.name.removeprefix("callgrind.out").partition("-")[0]
         if numbers.setdefault(operation, number) != number:
             raise ReportError(f"{path}: a second dump of {operation}")
         sums = dumps.setdefault(operation, dict.fromkeys(events, 0))

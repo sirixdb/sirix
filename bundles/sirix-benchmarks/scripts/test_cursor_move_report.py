@@ -76,6 +76,23 @@ class CursorMoveReportTest(unittest.TestCase):
         self.assertEqual(0, status)
         self.assertIn("| move | 1000 → 1000 | +0.0 % |", out)
 
+    def test_a_compiler_thread_is_known_by_any_of_its_dumps(self):
+        """A compilation that outlasts an operation leaves a dump that does not name the thread's loop."""
+        self.shapes(101_000, 101_000)
+        shape = self.directory / "baseline-JSON-FULL-READ-RANDOM"
+        for name, operation, function, instructions in (
+            ("callgrind.out.1-10", "nothing", "(9) Compile::Optimize()", 90_000),
+            ("callgrind.out.2-10", "move", "(4) CompileBroker::compiler_thread_loop()", 500),
+        ):
+            (shape / name).write_text(
+                f"desc: Trigger: Client Request: {operation}\n{EVENTS}fn={function}\n1 {instructions}\n"
+                f"totals: {instructions}\n",
+                encoding="utf-8",
+            )
+        status, out, _ = self.run_tool("counts", self.directory)
+        self.assertEqual(0, status)
+        self.assertIn("| move | 1000 → 1000 | +0.0 % |", out)
+
     def test_only_the_empty_file_callgrind_opens_first_is_passed_over(self):
         self.shapes(101_000, 101_000)
         shape = self.directory / "candidate-JSON-FULL-READ-RANDOM"
