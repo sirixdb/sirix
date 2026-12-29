@@ -1,0 +1,145 @@
+/*
+ * Copyright (c) 2026, SirixDB. All rights reserved.
+ */
+package io.sirix.access.node.xml;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import io.sirix.access.DatabaseConfiguration;
+import io.sirix.access.Databases;
+import io.sirix.access.ResourceConfiguration;
+import io.sirix.api.Database;
+import io.sirix.api.xml.XmlNodeReadOnlyTrx;
+import io.sirix.api.xml.XmlNodeTrx;
+import io.sirix.api.xml.XmlResourceSession;
+import io.sirix.node.SirixDeweyID;
+import io.sirix.service.xml.shredder.XmlShredder;
+import io.sirix.spec.Verifies;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Consumer;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+
+/** A move gives the subtree DeweyIDs in document order, whatever the writer did before it. */
+final class XmlMovedSubtreeDeweyIDsTest {
+
+  /** Several elements with attributes and namespaces on one level, and some without. */
+  private static final String DOCUMENT = "<r><from><a x='1' y='2' xmlns:p='urn:p' xmlns:q='urn:q'><b z='3'/><c/>"
+      + "<d z='4' w='5'/></a><e v='6'><f u='7' xmlns:s='urn:s'/>text<g/></e><h/></from><to><i/><j/></to></r>";
+
+  @TempDir
+  Path directory;
+
+  static Stream<Arguments> writers() {
+    return Stream.of(before("nothing", _ -> {
+    }), before("a commit", XmlNodeTrx::commit), before("two commits", writer -> {
+      writer.commit();
+      writer.insertCommentAsFirstChild("c");
+      writer.commit();
+    }), before("a rollback", writer -> {
+      writer.commit();
+      writer.insertCommentAsFirstChild("c");
+      writer.rollback();
+    }), before("a revert", writer -> {
+      writer.commit();
+      writer.insertCommentAsFirstChild("c");
+      writer.commit();
+      writer.revertTo(1);
+    }));
+  }
+
+  private static Arguments before(final String name, final Consumer<XmlNodeTrx> steps) {
+    return Arguments.of(name, steps);
+  }
+
+  @ParameterizedTest(name = "after {0}")
+  @MethodSource("writers")
+  @Verifies("TXN-921")
+  void idsFollowTheDocumentAfterAMove(final String name, final Consumer<XmlNodeTrx> steps) {
+    final Path path = directory.resolve("store");
+    Databases.createXmlDatabase(new DatabaseConfiguration(path));
+    try (final Database<XmlResourceSession> database = Databases.openXmlDatabase(path)) {
+      database.createResource(ResourceConfiguration.newBuilder("data").useDeweyIDs(true).build());
+      try (final XmlResourceSession session = database.beginResourceSession("data");
+          final XmlNodeTrx writer = session.beginNodeTrx()) {
+        writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader(DOCUMENT), XmlNodeTrx.Commit.No);
+        final long root = writer.getNodeKey();
+        steps.accept(writer);
+        for (int position = 0; position < 3; position++) {
+          final long from = child(writer, child(writer, root, "from"), "a", "e", "h");
+          final long to = child(writer, root, "to");
+          switch (position) {
+            case 0 -> {
+              writer.moveTo(to);
+              writer.moveSubtreeToFirstChild(from);
+            }
+            case 1 -> {
+              writer.moveTo(child(writer, to, "j"));
+              writer.moveSubtreeToLeftSibling(from);
+            }
+            default -> {
+              writer.moveTo(child(writer, to, "j"));
+              writer.moveSubtreeToRightSibling(from);
+            }
+          }
+          check(writer, root);
+          writer.commit();
+          try (final XmlNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
+            check(reader, root);
+          }
+        }
+      }
+    }
+  }
+
+  /** The first child of {@code parent} with one of the names. */
+  private static long child(final XmlNodeTrx writer, final long parent, final String... names) {
+    writer.moveTo(parent);
+    assertTrue(writer.moveToFirstChild());
+    do {
+      if (writer.isElement() && List.of(names).contains(writer.getName().getLocalName())) {
+        return writer.getNodeKey();
+      }
+    } while (writer.moveToRightSibling());
+    throw new AssertionError("no child " + List.of(names));
+  }
+
+  private static void check(final XmlNodeReadOnlyTrx reader, final long root) {
+    final List<SirixDeweyID> ids = new ArrayList<>();
+    reader.moveTo(root);
+    collect(reader, ids);
+    assertEquals(ids.stream().sorted().distinct().toList(), ids);
+    for (int i = 1; i < ids.size(); i++) {
+      assertTrue(ids.getFirst().isAncestorOf(ids.get(i)), () -> "below the root: " + ids);
+    }
+  }
+
+  private static void collect(final XmlNodeReadOnlyTrx reader, final List<SirixDeweyID> ids) {
+    final long key = reader.getNodeKey();
+    ids.add(reader.getDeweyID());
+    if (reader.isElement()) {
+      for (int i = 0; i < reader.getNamespaceCount(); i++) {
+        reader.moveToNamespace(i);
+        ids.add(reader.getDeweyID());
+        reader.moveTo(key);
+      }
+      for (int i = 0; i < reader.getAttributeCount(); i++) {
+        reader.moveToAttribute(i);
+        ids.add(reader.getDeweyID());
+        reader.moveTo(key);
+      }
+    }
+    if (reader.moveToFirstChild()) {
+      do {
+        collect(reader, ids);
+      } while (reader.moveToRightSibling());
+    }
+    reader.moveTo(key);
+  }
+}
