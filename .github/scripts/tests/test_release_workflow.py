@@ -652,7 +652,8 @@ class RehearsalTest(WorkflowCase):
         self.assertEqual([['gradlew', 'classes', 'testClasses', ':sirix-benchmarks:jmhClasses', '--no-daemon'],
                           ['gpg', '--batch', '--passphrase', '', '--quick-generate-key',
                            'Rehearsal <rehearsal@example.invalid>', 'default', 'default', '1d'],
-                          ['gradlew', 'publishToMavenLocal', f'-Dmaven.repo.local={self.temp}/jars', '--no-daemon']],
+                          ['gradlew', 'publishToMavenLocal', '-PsignLocalPublication=true',
+                           f'-Dmaven.repo.local={self.temp}/jars', '--no-daemon']],
                          jars.calls)
         self.assertEqual({'deployment': ''}, jars.outputs)
 

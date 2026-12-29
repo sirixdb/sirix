@@ -788,7 +788,7 @@ its mean (it did once here, 652 ± 1431 µs on a probe whose real value is ~26 �
 directly with `-v EXTRA` and read the per-iteration lines before believing it:
 
 ```
-java --add-modules=jdk.incubator.vector --enable-preview --enable-native-access=ALL-UNNAMED \
+java --add-modules=jdk.incubator.vector --enable-native-access=ALL-UNNAMED \
     -jar bundles/sirix-benchmarks/build/libs/sirix-benchmarks-*-jmh.jar \
     'DurableCommitBenchmark.serialize' -wi 5 -i 12 -f 1 -v EXTRA
 ```
@@ -1021,11 +1021,10 @@ docker run -d --name sirix-bench-pg -e POSTGRES_PASSWORD=bench -p 15432:5432 \
 # scripts: /tmp/wave5-b/pg/{01-schema,02-w1,03-reads}.sql, w1-client.sql, run-pg.sh
 
 # SirixDB (embedded, prebuilt classes; classpath captured in /tmp/sirix-test-cp.txt)
-javac --enable-preview --release 25 --add-modules jdk.incubator.vector \
+javac --release 25 --add-modules jdk.incubator.vector \
   -cp "$(cat /tmp/sirix-test-cp.txt)" -d /tmp/wave5-b/classes \
   /tmp/wave5-b/SirixVersionedDocBench.java
-java --enable-preview --add-modules jdk.incubator.vector --enable-native-access=ALL-UNNAMED \
-  --add-opens java.base/sun.nio.ch=ALL-UNNAMED --add-opens java.base/java.nio=ALL-UNNAMED \
+java --add-modules jdk.incubator.vector --enable-native-access=ALL-UNNAMED \
   -Xms1g -Xmx4g -cp "/tmp/wave5-b/classes:$(cat /tmp/sirix-test-cp.txt)" \
   SirixVersionedDocBench /tmp/wave5-b/run 5000 full   # and: ... 5000 lean
 
