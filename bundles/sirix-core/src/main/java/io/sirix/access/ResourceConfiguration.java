@@ -1176,7 +1176,25 @@ public final class ResourceConfiguration {
 
   private static ResourceConfiguration deserialize(final Path file, final boolean forTool) {
     final Path configFile = file.resolve(ResourcePaths.CONFIG_BINARY.getPath());
-    try (final JsonReader jsonReader = new JsonReader(new StringReader(readVerifiedText(configFile)))) {
+    final byte[] content;
+    try {
+      content = Files.readAllBytes(configFile);
+    } catch (final IOException unreadable) {
+      throw new SirixIOException(unreadable);
+    }
+    try {
+      return deserialize(file, forTool, configFile, content);
+    } catch (final RuntimeException refusal) {
+      // Every open reads the settings, so the version is looked for on its own only on this path.
+      requireSupportedBinaryEncoding(content, configFile);
+      throw refusal;
+    }
+  }
+
+  private static ResourceConfiguration deserialize(final Path file, final boolean forTool, final Path configFile,
+      final byte[] content) {
+    try (final JsonReader jsonReader =
+        new JsonReader(new StringReader(TextFileChecksum.openJson(content, configFile)))) {
       jsonReader.beginObject();
       // Binary encoding version.
       expectField(jsonReader, JSONNAMES[0], configFile);
@@ -1428,15 +1446,9 @@ public final class ResourceConfiguration {
   }
 
   /**
-   * The text of a settings file whose checksum holds (CONF-114). Another format version is named
-   * first: how its files end is not ours to judge.
+   * Refuses settings of another format version, wherever they name it. That goes before any other
+   * refusal (CONF-114): how files of another version look and end is not ours to judge.
    */
-  private static String readVerifiedText(final Path configFile) throws IOException {
-    final byte[] content = Files.readAllBytes(configFile);
-    requireSupportedBinaryEncoding(content, configFile);
-    return TextFileChecksum.openJson(content, configFile);
-  }
-
   private static void requireSupportedBinaryEncoding(final byte[] content, final Path configFile) {
     try (final JsonReader reader =
         new JsonReader(new InputStreamReader(new ByteArrayInputStream(content), StandardCharsets.UTF_8))) {

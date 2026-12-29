@@ -411,6 +411,7 @@ def zeroAllocationBudgetTest = tasks.register('zeroAllocationBudgetTest', Test) 
         includeTestsMatching 'io.sirix.index.projection.ProjectionIntegerFormsAllocationTest'
         includeTestsMatching 'io.sirix.index.changelog.ChangeLogLookupAllocationBudgetTest'
         includeTestsMatching 'io.sirix.index.hot.page.HOTCarryForwardAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.access.ResourceSettingsReadAllocationBudgetTest'
         includeTestsMatching 'io.sirix.index.hot.NarrowSubsetSearchAllocationTest'
         includeTestsMatching 'io.sirix.index.hot.HOTSubInsertAllocationTest'
     }
@@ -755,6 +756,7 @@ tasks.named('test', Test).configure {
     exclude 'io/sirix/index/projection/ProjectionIntegerFormsAllocationTest*.class'
     exclude 'io/sirix/index/changelog/ChangeLogLookupAllocationBudgetTest*.class'
     exclude 'io/sirix/index/hot/page/HOTCarryForwardAllocationBudgetTest*.class'
+    exclude 'io/sirix/access/ResourceSettingsReadAllocationBudgetTest*.class'
     exclude 'io/sirix/page/HOTLeafRefusalAllocationTest*.class'
     exclude 'io/sirix/index/hot/page/HOTLeafLookupAllocationTest*.class'
     exclude 'io/sirix/index/hot/page/HOTNodeLookupAllocationTest*.class'
