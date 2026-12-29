@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.HashSet;
 import java.util.List;
+import java.util.Random;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -96,23 +97,43 @@ final class WordHashesTest {
     assertEquals(WordHashes.hash("court"), WordHashes.hash(new StringBuilder("court")));
   }
 
-  /** The hashes are cut to their lower half and combined by addition, so each bit has to reach it. */
+  /**
+   * The hashes are cut to their lower half, so each bit of a value has to reach each bit of its hash.
+   */
   @Test
-  void everyBitOfAValueReachesTheLowerHalfOfItsHash() {
-    for (int shift = 0; shift <= 48; shift += 16) {
-      final IntOpenHashSet halves = new IntOpenHashSet();
-      for (long value = 0; value < 4096; value++) {
-        halves.add((int) WordHashes.mix(value << shift));
+  void everyBitOfAValueChangesEveryBitOfItsHashInHalfOfTheCases() {
+    final Random random = new Random(1);
+    final int tries = 2_000;
+    for (int input = 0; input < Long.SIZE; input++) {
+      final int[] changed = new int[Long.SIZE];
+      for (int i = 0; i < tries; i++) {
+        final long value = random.nextLong();
+        final long difference = WordHashes.mix(value) ^ WordHashes.mix(value ^ 1L << input);
+        for (int output = 0; output < Long.SIZE; output++) {
+          changed[output] += (int) (difference >>> output & 1);
+        }
       }
-      // Of 4,096 random numbers of 32 bits two are the same in one of 500 trials.
-      assertEquals(4096, halves.size(), "shift " + shift);
+      for (int output = 0; output < Long.SIZE; output++) {
+        final double share = (double) changed[output] / tries;
+        assertEquals(0.5, share, 0.1, "bit " + input + " to bit " + output);
+      }
     }
-    final IntOpenHashSet lastCharacters = new IntOpenHashSet();
+  }
+
+  @Test
+  void theHashOfSmallNumbersAndSimilarTextsIsSpread() {
+    final IntOpenHashSet halves = new IntOpenHashSet();
+    for (long value = 0; value < 4096; value++) {
+      halves.add((int) WordHashes.mix(value));
+    }
+    // Of 4,096 random numbers of 32 bits two are the same in one of 500 trials.
+    assertEquals(4096, halves.size());
+    final IntOpenHashSet texts = new IntOpenHashSet();
     for (char first = 'a'; first <= 'z'; first++) {
       for (char last = 'a'; last <= 'z'; last++) {
-        lastCharacters.add((int) WordHashes.hash(first + " long text that ends with " + last));
+        texts.add((int) WordHashes.hash(first + " long text that ends with " + last));
       }
     }
-    assertEquals(26 * 26, lastCharacters.size());
+    assertEquals(26 * 26, texts.size());
   }
 }

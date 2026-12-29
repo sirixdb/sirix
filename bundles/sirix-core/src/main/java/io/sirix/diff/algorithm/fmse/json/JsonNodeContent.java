@@ -49,9 +49,7 @@ final class JsonNodeContent implements NodeContent {
         letters = WordHashes.letters(value);
       }
       case NUMBER_VALUE, OBJECT_NAMED_NUMBER -> content = WordHashes.hash(rtx.getNumberValue().toString());
-      case BOOLEAN_VALUE, OBJECT_NAMED_BOOLEAN -> content = rtx.getBooleanValue()
-          ? 1
-          : 2;
+      case BOOLEAN_VALUE, OBJECT_NAMED_BOOLEAN -> content = WordHashes.hash(Boolean.toString(rtx.getBooleanValue()));
       // $CASES-OMITTED$
       default -> {
         // The document, an object, an array and null have no content of their own.

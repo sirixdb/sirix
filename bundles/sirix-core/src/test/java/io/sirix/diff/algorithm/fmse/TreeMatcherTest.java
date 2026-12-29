@@ -117,8 +117,8 @@ final class TreeMatcherTest {
   @ParameterizedTest
   @CsvSource({"abcde fghijk, true", "abcde fghij, false"})
   void aSubtreeOfWeightTwelveIsTheSameWhereverItIs(final String text, final boolean significant) {
-    final Matching matching = match("<l><a>" + FEE + "<i/>" + text + "</a><b>" + COURT + "</b></l>",
-        "<l><a>" + FEE + "<i/>" + text + " more</a><b>" + COURT + "<i/>" + text + "</b></l>");
+    final Matching matching = match("<l>" + FEE + "<i/>" + text + "<i/>no<b>" + COURT + "</b></l>",
+        "<l>" + FEE + "<i/>" + text + " more<i/>yes<b>" + COURT + "<i/>" + text + "</b></l>");
 
     assertEquals(significant
         ? text
@@ -230,6 +230,82 @@ final class TreeMatcherTest {
     assertEquals(matching.storedAbove(FEE, 1), matching.above(FEE, 1));
   }
 
+  /** Attributes say something from ten letters and the element itself, a weight of twelve, on. */
+  @ParameterizedTest
+  @CsvSource({"abcdefghijk, true", "abcdefghij, false"})
+  void attributesOfWeightTwelveTellNestedElementsApart(final String outer, final boolean told) {
+    final Matching matching =
+        match("<l><b>" + COURT + "</b><a><s t=\"" + outer + "\"><s t=\"y\">" + FEE + "</s></s></a></l>",
+            "<l><b>" + COURT + "<s t=\"" + outer + "\">" + FEE + "</s></b></l>");
+
+    assertEquals(matching.storedAbove(FEE, told
+        ? 2
+        : 1), matching.above(FEE, 1));
+  }
+
+  /** None of the nested elements has the attributes of the new one: the nearest one is it. */
+  @Test
+  void ofNestedElementsWithOtherAttributesTheNearestOneIsIt() {
+    final Matching matching =
+        match("<l><b>" + COURT + "</b><a><s t=\"of these fees\"><s t=\"when to enter\">" + FEE + "</s></s></a></l>",
+            "<l><b>" + COURT + "<s t=\"buildings at night\">" + FEE + "</s></b></l>");
+
+    assertEquals(matching.storedAbove(FEE, 1), matching.above(FEE, 1));
+  }
+
+  /**
+   * The kept text weighs 20, its element and the one around that 1 each; what is new weighs 2 and the
+   * letters.
+   */
+  @ParameterizedTest
+  @CsvSource({"20, true", "21, false"})
+  void theElementsInAParentCountForIt(final int letters, final boolean kept) {
+    final String text = "abcdefghij klmnopqrs";
+    final Matching matching =
+        match("<l><a>" + FEE + "</a><b><s><p>" + text + "</p><i/>" + CLERK + CLERK + "</s></b></l>",
+            "<l><a>" + FEE + "<s><p>" + text + "</p><q>" + "z".repeat(letters) + "</q></s></a><b/></l>");
+
+    assertEquals(kept, matching.above(text, 2) == matching.storedAbove(text, 2));
+  }
+
+  /** A text that changed by a word is in its element as a whole. */
+  @Test
+  void aMovedElementIsTheSameWhenAWordOfEachTextChanged() {
+    final Matching matching = match("<l><a><s><p>" + FEE + "</p><p>" + COURT + "</p></s></a><b>" + CLERK + "</b></l>",
+        "<l><a/><b>" + CLERK + "<s><p>" + FEE + " now</p><p>" + COURT + " now</p></s></b></l>");
+
+    assertEquals(matching.storedAbove(FEE, 2), matching.above(FEE + " now", 2));
+  }
+
+  /** Half of the words in another place are more than a third of them in the same one. */
+  @Test
+  void aTextIsTheMoreSimilarOneAlsoInAnotherPlace() {
+    final String text = "red green blue black white brown";
+    final Matching matching = match("<l>" + FEE + "<i/>" + text + "<i/>zebra<b>" + COURT + "</b></l>",
+        "<l>" + FEE + "<i/>red green one two three four<i/>horse<b>" + COURT + "<i/>" + text + " pink</b></l>");
+
+    assertEquals(text, matching.text(text + " pink"));
+    assertNotEquals(text, matching.text("red green one two three four"));
+  }
+
+  /** A child that got another name is no longer in the way of the only one that is left. */
+  @Test
+  void aRenamedChildIsNotCountedAmongThoseThatAreLeft() {
+    final Matching matching = match("<l><a>one</a>" + FEE + "<a>two</a></l>", "<l><a>new</a>" + FEE + "<b>one</b></l>");
+
+    assertEquals("one", matching.text("one"));
+    assertEquals("two", matching.text("new"));
+  }
+
+  /** What a parent found last tells about its children is used. */
+  @Test
+  void theChildrenOfAParentThatWasFoundLastAreMatched() {
+    final Matching matching = match("<l><a><s><p>no</p><q>1</q></s></a><b/><s>" + FEE + "</s></l>",
+        "<l><s>" + FEE + "</s><b><s><p>no</p><q>2</q></s></b></l>");
+
+    assertEquals("1", matching.text("2"));
+  }
+
   @Test
   void theOutermostElementIsTheSameWhateverIsInIt() {
     final Matching matching =
@@ -249,8 +325,13 @@ final class TreeMatcherTest {
         "<l><a/><b>" + FEE + "<p>new</p>" + COURT + "</b></l>");
     assertEquals("one", right.text("new"));
 
+    // Only what stands in the gap: CLERK, which is before it, stayed.
+    final Matching later = match("<l><a>" + FEE + "</a><b>" + CLERK + "<p>one</p><p>two</p>" + COURT + "</b></l>",
+        "<l><a/><b>" + CLERK + "<i/>" + FEE + "<p>new</p>" + COURT + "</b></l>");
+    assertEquals("one", later.text("new"));
+
     // Beside FEE and at the end nothing is known of the place.
-    final Matching none = match("<l><a>" + FEE + "</a><b>" + COURT + "<p>one</p><p>two</p></b></l>",
+    final Matching none = match("<l><a>" + FEE + "</a><b><p>one</p><p>two</p>" + COURT + "</b></l>",
         "<l><a/><b>" + COURT + "<i/>" + FEE + "<p>new</p><p>more</p></b></l>");
     assertEquals(null, none.text("new"));
     assertEquals(null, none.text("more"));

@@ -16,14 +16,14 @@ import static java.util.Objects.requireNonNull;
  * array;</li>
  * <li>equal subtrees that occur once in each document, the largest ones first (the hashes of XyDiff
  * and the top-down phase of GumTree);</li>
- * <li>parents that share most of their matched content (the bottom-up phase of GumTree, the
- * criterion for inner nodes of Chawathe et al.);</li>
  * <li>children of matched parents: equal ones beside a matched neighbour, then similar ones;</li>
  * <li>equal subtrees that repeat, below matched parents first, and similar texts anywhere;</li>
  * <li>children of matched parents again: less similar ones, a changed name, the only child of its
  * name on both sides, and last the position between two matched neighbours;</li>
- * <li>small equal subtrees that are left, anywhere, the parents they make known, and the children
- * of these.</li>
+ * <li>small equal subtrees that are left, anywhere;</li>
+ * <li>parents that share most of their matched content (the bottom-up phase of GumTree, the
+ * criterion for inner nodes of Chawathe et al.), and once more the children of matched
+ * parents.</li>
  * </ol>
  */
 public final class TreeMatcher {
@@ -61,6 +61,17 @@ public final class TreeMatcher {
    */
   private final int[] shared;
 
+  /** Scratch: for each new node the weight of its matched content. */
+  private final int[] matched;
+
+  /** Scratch: for each new node its partner, or else the one of its first matched descendant. */
+  private final int[] anchors;
+
+  /**
+   * Scratch: for each stored node the weight of its votes while one new parent is looked at, or zero.
+   */
+  private final int[] votes;
+
   private final SimilarPairs similarPairs;
 
   /** Scratch: all children of the two parents, and those without a partner. */
@@ -72,11 +83,14 @@ public final class TreeMatcher {
 
   private final IntArrayList newOpen = new IntArrayList();
 
-  /** Scratch: a position for a hash. */
-  private final Long2IntOpenHashMap heads = new Long2IntOpenHashMap();
+  /**
+   * Scratch: a position for a hash. Its entries are removed one by one: to clear it takes its
+   * capacity.
+   */
+  private final Long2IntOpenHashMap heads = positions();
 
   /** Scratch: the only open new child for a name. */
-  private final Long2IntOpenHashMap onlyNew = new Long2IntOpenHashMap();
+  private final Long2IntOpenHashMap onlyNew = positions();
 
   /** Scratch: for each stored node the next one with the same hash. */
   private final int[] next;
@@ -88,10 +102,11 @@ public final class TreeMatcher {
     oldOfNew = new int[newTree.size()];
     shared = new int[newTree.size()];
     next = new int[oldTree.size()];
+    matched = new int[newTree.size()];
+    anchors = new int[newTree.size()];
+    votes = new int[oldTree.size()];
     Arrays.fill(newOfOld, UNMATCHED);
     Arrays.fill(oldOfNew, UNMATCHED);
-    heads.defaultReturnValue(UNMATCHED);
-    onlyNew.defaultReturnValue(UNMATCHED);
     similarPairs = new SimilarPairs(oldTree, newTree, this::mayMatch, this::link);
   }
 
@@ -109,13 +124,15 @@ public final class TreeMatcher {
   }
 
   private void run() {
-    link(0, 0);
+    matchSubtrees(0, 0);
+    if (oldTree.subtree(0) == newTree.subtree(0)) {
+      return;
+    }
     if (oldTree.hasIds() && newTree.hasIds()) {
       matchIds();
     }
     matchDocumentRoots();
     matchUniqueSubtrees();
-    matchParents();
     matchChildren(false);
     matchRepeatedSubtrees(SIGNIFICANT);
     matchSimilarTexts();
@@ -157,9 +174,9 @@ public final class TreeMatcher {
    */
   private void matchSubtrees(final int oldRoot, final int newRoot) {
     link(oldRoot, newRoot);
-    if (oldTree.body(oldRoot) == newTree.body(newRoot)) {
-      // The sizes differ only if two different subtrees have the same hash.
-      final int size = Math.min(oldTree.end(oldRoot) - oldRoot, newTree.end(newRoot) - newRoot);
+    final int size = newTree.end(newRoot) - newRoot;
+    // The sizes differ only if two different subtrees have the same hash.
+    if (oldTree.body(oldRoot) == newTree.body(newRoot) && oldTree.end(oldRoot) - oldRoot == size) {
       for (int i = 1; i < size; i++) {
         if (mayMatch(oldRoot + i, newRoot + i)) {
           link(oldRoot + i, newRoot + i);
@@ -171,7 +188,7 @@ public final class TreeMatcher {
   private void matchIds() {
     final Long2IntOpenHashMap oldIds = positionsOfIds(oldTree);
     final Long2IntOpenHashMap newIds = positionsOfIds(newTree);
-    for (int node = 1; node < newTree.size(); node++) {
+    for (int node = newTree.size() - 1; node != 0; node--) {
       if (newTree.hasOwnId(node) && newIds.get(newTree.id(node)) == node) {
         final int oldNode = oldIds.get(newTree.id(node));
         if (oldNode != UNMATCHED) {
@@ -181,10 +198,16 @@ public final class TreeMatcher {
     }
   }
 
-  private static Long2IntOpenHashMap positionsOfIds(final TreeSnapshot tree) {
+  /** An empty map from hashes to positions. */
+  private static Long2IntOpenHashMap positions() {
     final Long2IntOpenHashMap positions = new Long2IntOpenHashMap();
     positions.defaultReturnValue(UNMATCHED);
-    for (int node = 1; node < tree.size(); node++) {
+    return positions;
+  }
+
+  private static Long2IntOpenHashMap positionsOfIds(final TreeSnapshot tree) {
+    final Long2IntOpenHashMap positions = positions();
+    for (int node = tree.size() - 1; node != 0; node--) {
       if (tree.hasOwnId(node)) {
         putIfOnly(positions, tree.id(node), node);
       }
@@ -214,8 +237,7 @@ public final class TreeMatcher {
   }
 
   private static Long2IntOpenHashMap uniqueSubtrees(final TreeSnapshot tree, final int[] partners) {
-    final Long2IntOpenHashMap subtrees = new Long2IntOpenHashMap();
-    subtrees.defaultReturnValue(UNMATCHED);
+    final Long2IntOpenHashMap subtrees = positions();
     for (int node = 1; node < tree.size(); node++) {
       if (partners[node] == UNMATCHED && tree.weight(node) >= SIGNIFICANT) {
         putIfOnly(subtrees, tree.subtree(node), node);
@@ -234,10 +256,10 @@ public final class TreeMatcher {
   }
 
   private void matchRepeatedSubtrees(final int weight, final boolean sameParent) {
-    heads.clear();
-    for (int node = oldTree.size() - 1; node > 0; node--) {
+    final Long2IntOpenHashMap first = positions();
+    for (int node = oldTree.size() - 1; node != 0; node--) {
       if (newOfOld[node] == UNMATCHED && oldTree.weight(node) >= weight) {
-        next[node] = heads.put(inContext(oldTree, node, sameParent
+        next[node] = first.put(inContext(oldTree, node, sameParent
             ? oldTree.parent(node)
             : 0), node);
       }
@@ -246,11 +268,11 @@ public final class TreeMatcher {
       final long hash = inContext(newTree, node, sameParent
           ? oldOfNew[newTree.parent(node)]
           : 0);
-      int oldNode = heads.get(hash);
+      int oldNode = first.get(hash);
       while (oldNode != UNMATCHED && newOfOld[oldNode] != UNMATCHED) {
         // A taken one is passed once and not for each equal one that follows.
         oldNode = next[oldNode];
-        heads.put(hash, oldNode);
+        first.put(hash, oldNode);
       }
       if (oldNode != UNMATCHED && mayMatch(oldNode, node)) {
         matchSubtrees(oldNode, node);
@@ -289,14 +311,8 @@ public final class TreeMatcher {
    * with the same share the first one.
    */
   private void matchParents() {
-    /* For each new node: the weight of its matched content. */
-    final int[] matched = new int[newTree.size()];
-    /* For each new node without a partner: the partner of its heaviest matched descendant. */
-    final int[] anchors = new int[newTree.size()];
-    /* For each stored node: the weight of its votes, while one new parent is looked at. */
-    final int[] votes = new int[oldTree.size()];
     final IntArrayList candidates = new IntArrayList();
-    for (int node = newTree.size() - 1; node > 0; node--) {
+    for (int node = newTree.size() - 1; node != 0; node--) {
       final int end = newTree.end(node);
       final int partner = oldOfNew[node];
       if (end == node + 1) {
@@ -306,7 +322,6 @@ public final class TreeMatcher {
             : newTree.weight(node);
         continue;
       }
-      int heaviest = 0;
       int anchor = UNMATCHED;
       int content = 0;
       // What is left when the children are taken off: the node itself with its attributes.
@@ -316,8 +331,7 @@ public final class TreeMatcher {
       }
       for (int child = node + 1; child < end; child = newTree.end(child)) {
         content += matched[child];
-        if (matched[child] > heaviest) {
-          heaviest = matched[child];
+        if (anchor == UNMATCHED) {
           anchor = anchors[child];
         }
         if (partner == UNMATCHED && anchors[child] != UNMATCHED) {
@@ -331,7 +345,7 @@ public final class TreeMatcher {
         }
       }
       if (partner == UNMATCHED) {
-        takeBest(node, own, votes, candidates);
+        takeBest(node, own, candidates);
       }
       matched[node] = content + ownShare(oldOfNew[node], node, own);
       anchors[node] = oldOfNew[node] == UNMATCHED
@@ -350,7 +364,7 @@ public final class TreeMatcher {
         : 1;
   }
 
-  private void takeBest(final int node, final int own, final int[] votes, final IntArrayList candidates) {
+  private void takeBest(final int node, final int own, final IntArrayList candidates) {
     int best = UNMATCHED;
     int most = 0;
     for (int i = 0; i < candidates.size(); i++) {
@@ -503,7 +517,6 @@ public final class TreeMatcher {
 
   /** Matches the open children with the same hash other than zero, the first with the first. */
   private void pairInOrder(final Hash hash) {
-    heads.clear();
     for (int i = oldOpen.size() - 1; i >= 0; i--) {
       final int oldNode = oldOpen.getInt(i);
       next[oldNode] = heads.put(hash.of(oldTree, oldNode), oldNode);
@@ -518,6 +531,9 @@ public final class TreeMatcher {
         matchSubtrees(oldNode, node);
       }
     }
+    for (int i = 0; i < oldOpen.size(); i++) {
+      heads.remove(hash.of(oldTree, oldOpen.getInt(i)));
+    }
   }
 
   /** Matches children with the same content whose name changed. No content is no evidence. */
@@ -529,11 +545,9 @@ public final class TreeMatcher {
 
   /** Matches the only open child of a name with the only one on the other side. */
   private void matchOnlyOnes() {
-    heads.clear();
     for (int i = 0; i < oldOpen.size(); i++) {
       putIfOnly(heads, oldTree.label(oldOpen.getInt(i)), oldOpen.getInt(i));
     }
-    onlyNew.clear();
     for (int i = 0; i < newOpen.size(); i++) {
       putIfOnly(onlyNew, newTree.label(newOpen.getInt(i)), newOpen.getInt(i));
     }
@@ -544,11 +558,17 @@ public final class TreeMatcher {
         link(oldNode, node);
       }
     }
+    for (int i = 0; i < oldOpen.size(); i++) {
+      heads.remove(oldTree.label(oldOpen.getInt(i)));
+    }
+    for (int i = 0; i < newOpen.size(); i++) {
+      onlyNew.remove(newTree.label(newOpen.getInt(i)));
+    }
   }
 
   /** Matches children of the same name that stand between the same two matched children. */
   private void matchPositions(final int oldParent) {
-    for (int i = 0; i < newChildren.size();) {
+    for (int i = 0; i != newChildren.size();) {
       newOpen.clear();
       final int from = i;
       while (i < newChildren.size() && oldOfNew[newChildren.getInt(i)] == UNMATCHED) {

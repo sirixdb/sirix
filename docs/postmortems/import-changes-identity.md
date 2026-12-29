@@ -60,7 +60,7 @@ Times are of a shared machine and only tell the order of magnitude. n = 400 entr
   | JSON, a moved subtree | 231 of 600 | 600 of 600 | 774 | 1 | 340.7 ms | 8.6 ms | 223.2 MB | 1.4 MB |
   | JSON, one changed word | 399 of 399 | 399 of 399 | 1 | 1 | 6.1 ms | 2.9 ms | 4.5 MB | 0.8 MB |
   | Law, Title 16 | none, it failed | 7,039 of 7,039 texts, 682 of 682 sections | none | 12 | 53.9 s | 0.8 s | 49,190 MB | 101 MB |
-  | Law, a bill and its act | 57 of 3,808 texts, 18 of 481 sections | 3,802 of 3,808 texts, 480 of 481 sections | 258 | 3,114 | 579 s | 1.2 s | 471,694 MB | 67 MB |
+  | Law, a bill and its act | 57 of 3,808 texts, 18 of 481 sections | 3,803 of 3,808 texts, 481 of 481 sections | 258 | 3,086 | 579 s | 1.6 s | 471,694 MB | 110 MB |
 
 The script of the bill was shorter before because one operation inserted nearly the whole act anew. The
 two times of the old import on law texts were taken while other work ran. A list of 1,000 entries is
@@ -72,9 +72,11 @@ bill and the act it became, with about 4,900 changed lines; both come from the p
 are in the public domain in the United States as edicts of government; to be safe, no text of it is
 stored here.
 
-On 1,100 random pairs of documents, 800 in XML and 300 in JSON, no document keeps fewer texts than
-before: together 8,504 of 8,540 are kept, and 7,106 were. One XML document keeps fewer elements, because a
-long text moved to another branch there and the elements around it follow it.
+On 1,800 random pairs of documents, 1,200 in XML and 600 in JSON, no document keeps fewer texts than
+before: together 13,153 of 13,213 are kept, and 10,936 were. The steps of the matching were chosen with
+1,100 of these pairs; the other 700 were looked at afterwards and show the same. One XML document keeps
+47 elements and texts where it kept 48: a long text moved to another branch, and the element around it
+follows it.
 
 ## Allocation
 
@@ -82,10 +84,10 @@ Bytes for one node of the two documents, for an import of a list over an equal o
 
   | Entries | XML, bytes in all | for a node | JSON, bytes in all | for a node |
   | --- | --- | --- | --- | --- |
-  | 100 | 242,896 | 607 | 122,944 | 614 |
-  | 400 | 1,001,560 | 625 | 483,176 | 603 |
-  | 1,600 | 3,797,656 | 593 | 1,864,000 | 582 |
-  | 3,200 | 7,831,816 | 611 | 3,848,840 | 601 |
+  | 100 | 240,112 | 594 | 115,040 | 563 |
+  | 400 | 911,432 | 568 | 457,144 | 568 |
+  | 1,600 | 3,601,336 | 562 | 1,822,640 | 568 |
+  | 3,200 | 7,190,712 | 561 | 3,652,520 | 570 |
 
 Before, an XML import of 400 equal entries took about 6,800 bytes for a node. The budget is 1,024. It is
 measured in a clean JVM: in the common one, tests that mock classes of the engine had rewritten them, and

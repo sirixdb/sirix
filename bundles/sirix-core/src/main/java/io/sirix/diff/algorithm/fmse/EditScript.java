@@ -125,11 +125,18 @@ public abstract class EditScript {
         }
       }
     }
-    if (!ordered) {
-      retainIncreasingSubsequence();
+    // The partners of the children that are not moved, in order.
+    final int[] fixed;
+    final int fixedCount;
+    if (ordered) {
+      fixed = staying.elements();
+      fixedCount = staying.size();
+    } else {
+      fixedCount = findIncreasingSubsequence();
+      fixed = tails;
     }
 
-    int nextStaying = 0;
+    int nextFixed = 0;
     long left = NO_KEY;
     for (int child = node + 1; child < end; child = newTree.end(child)) {
       final int stored = oldOfNew[child];
@@ -140,8 +147,8 @@ public abstract class EditScript {
         } else {
           left = insertSubtree(newTree.key(child), key, left);
         }
-      } else if (nextStaying < staying.size() && staying.getInt(nextStaying) == stored) {
-        nextStaying++;
+      } else if (nextFixed < fixedCount && fixed[nextFixed] == stored) {
+        nextFixed++;
         left = oldTree.key(stored);
       } else {
         move(oldTree.key(stored), key, left);
@@ -151,9 +158,12 @@ public abstract class EditScript {
   }
 
   /**
-   * Reduces {@link #staying} to a longest increasing subsequence, so that the fewest children move.
+   * Puts a longest increasing subsequence of {@link #staying} into {@link #tails}, so that the fewest
+   * children move.
+   *
+   * @return its length
    */
-  private void retainIncreasingSubsequence() {
+  private int findIncreasingSubsequence() {
     final int size = staying.size();
     tails = IntArrays.grow(tails, size, 0);
     predecessors = IntArrays.grow(predecessors, size, 0);
@@ -181,8 +191,7 @@ public abstract class EditScript {
     for (int i = length - 1, last = tails[length - 1]; i >= 0; i--, last = predecessors[last]) {
       tails[i] = staying.getInt(last);
     }
-    staying.clear();
-    staying.addElements(0, tails, 0, length);
+    return length;
   }
 
   /**

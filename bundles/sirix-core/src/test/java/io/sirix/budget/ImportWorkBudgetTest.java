@@ -9,6 +9,7 @@ import io.sirix.diff.importing.ImportFixture;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -129,6 +130,19 @@ final class ImportWorkBudgetTest {
     final List<String> removed = new ArrayList<>(stored);
     removed.remove(ENTRIES / 2);
     assertEquals(Map.of("remove", 1), load(xml, stored, removed).changes, "a removed entry");
+  }
+
+  /**
+   * One changed entry alone is decided by its place, without a look at its words. In JSON each value
+   * is read once for its hash and once for the update, in both documents.
+   */
+  @Test
+  void theOnlyChangedEntryIsNotReadForItsWords() {
+    final List<String> stored = texts(ENTRIES);
+    final List<String> changed = new ArrayList<>(stored);
+    changed.set(ENTRIES / 2, "no");
+
+    assertEquals(4 * ENTRIES, load(false, stored, changed).valuesRead);
   }
 
   /** Attributes and namespace declarations that did not change are left alone. */

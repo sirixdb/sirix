@@ -23,7 +23,7 @@ public final class WordHashes {
    * @return the spread value
    */
   public static long mix(final long value) {
-    long mixed = value + 0x9E3779B97F4A7C15L;
+    long mixed = value ^ 0x9E3779B97F4A7C15L;
     mixed = (mixed ^ (mixed >>> 30)) * 0xBF58476D1CE4E5B9L;
     mixed = (mixed ^ (mixed >>> 27)) * 0x94D049BB133111EBL;
     return mixed ^ (mixed >>> 31);
@@ -37,7 +37,6 @@ public final class WordHashes {
     long hash = text.length();
     for (int i = 0; i < text.length(); i++) {
       hash = (hash ^ text.charAt(i)) * 0x9FB21C651E98DF25L;
-      hash ^= hash >>> 32;
     }
     return mix(hash);
   }
@@ -78,7 +77,7 @@ public final class WordHashes {
       } else if (Character.isLetterOrDigit(current)) {
         hash = (open
             ? hash
-            : 0) * WORD_FACTOR + current;
+            : 0) * WORD_FACTOR ^ current;
         letter = open && letter || Character.isLetter(current);
         open = true;
       }

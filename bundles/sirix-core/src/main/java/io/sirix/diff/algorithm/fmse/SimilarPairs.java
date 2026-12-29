@@ -120,7 +120,7 @@ final class SimilarPairs {
         final int similarity = similarity(best[i], item);
         if (similarity >= least) {
           // The most similar pair first, then in document order.
-          pairs.add((long) (ONE - similarity) << 32 | candidates.size());
+          pairs.add((long) (ONE - similarity) << 32 | pairs.size());
           candidates.add((long) item << 32 | best[i]);
         }
       }

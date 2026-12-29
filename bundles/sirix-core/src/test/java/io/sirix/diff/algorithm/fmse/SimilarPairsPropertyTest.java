@@ -128,13 +128,15 @@ final class SimilarPairsPropertyTest {
   /** Equal ones are paired in document order, and better ones that come late are not missed. */
   @Example
   void amongEqualOnesTheOrderOfTheDocumentDecides() throws IOException {
-    final List<String> stored =
-        List.of("duty one", "duty two", "duty three", "duty four", "duty five", "duty fee six", "duty fee seven");
+    for (final String word : List.of("fee", "court", "person", "clerk", "judge", "noon", "book", "tax")) {
+      final List<String> stored = List.of("duty one", "duty two", "duty three", "duty four", "duty five",
+          "duty " + word + " six", "duty " + word + " seven");
 
-    assertEquals(IntStream.range(0, 4).mapToObj(i -> new Pair(i, i)).toList(),
-        find(stored.subList(0, 5), Collections.nCopies(4, "duty"), Set.of(), 50));
-    assertEquals(List.of(new Pair(5, 0), new Pair(6, 1), new Pair(0, 2), new Pair(1, 3)),
-        find(stored, Collections.nCopies(4, "duty fee"), Set.of(), 50));
+      assertEquals(IntStream.range(0, 4).mapToObj(i -> new Pair(i, i)).toList(),
+          find(stored.subList(0, 5), Collections.nCopies(4, "duty"), Set.of(), 50), word);
+      assertEquals(List.of(new Pair(5, 0), new Pair(6, 1), new Pair(0, 2), new Pair(1, 3)),
+          find(stored, Collections.nCopies(4, "duty " + word), Set.of(), 50), word);
+    }
   }
 
   /** Of many texts with a word in common the most similar one is taken, wherever it stands. */
