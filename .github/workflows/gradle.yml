@@ -298,7 +298,7 @@ jobs:
       - name: Refuse a change of a frozen file
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: python3 .github/scripts/frozen_corpus.py check --base-sha "$BASE_SHA"
+        run: python3 .github/scripts/frozen_corpus.py check
 
   PrivateText:
     name: Private text gate

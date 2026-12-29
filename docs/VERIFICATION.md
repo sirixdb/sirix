@@ -986,7 +986,7 @@ until then the test writes the stores with the current code and reads them back.
 # Once, by the maintainer, when the format is final and no row of the inventory is open
 ./gradlew :sirix-core:freezeFormatCorpus -Prelease=1.0
 # The guard of the frozen files
-python3 .github/scripts/frozen_corpus.py check --base-sha "$(git rev-parse origin/main)"
+BASE_SHA="$(git rev-parse origin/main)" python3 .github/scripts/frozen_corpus.py check
 ```
 
 ## Evidence manifest

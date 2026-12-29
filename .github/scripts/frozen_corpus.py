@@ -8,6 +8,7 @@ allowed: that is how the maintainer freezes a release.
 """
 import argparse
 import hashlib
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -66,25 +67,18 @@ def wrong_sums(root):
     return problems
 
 
-def base_sha(value):
-    """Accept only a full commit ID, never Git revision syntax."""
-    match = re.fullmatch(r'[0-9a-f]{40}', value)
-    if match is None:
-        raise argparse.ArgumentTypeError('must be exactly 40 lower-case hexadecimal digits')
-    return match.group(0)
-
-
 def main(arguments=None):
     """Run the check; exit 1 when a frozen file changed or a digest is wrong."""
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(required=True)
     check = commands.add_parser('check', help='refuse a change of a frozen file')
-    check.add_argument('--base-sha', required=True, type=base_sha,
-                       help='the base commit of the pull request')
     check.add_argument('--root', default='.', help='the repository')
     options = parser.parse_args(arguments)
-    problems = changed_frozen_files(options.root, options.base_sha) + wrong_sums(options.root)
+    base = re.fullmatch(r'[0-9a-f]{40}', os.environ.get('BASE_SHA', ''))
+    if base is None:
+        parser.error('BASE_SHA must be set to exactly 40 lower-case hexadecimal digits')
+    problems = changed_frozen_files(options.root, base.group(0)) + wrong_sums(options.root)
     for problem in problems:
         print(problem)
     if not problems:

@@ -3,8 +3,10 @@ import contextlib
 import hashlib
 import importlib.util
 import io
+import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -59,8 +61,9 @@ class FrozenCorpusTest(unittest.TestCase):
     def check(self, base):
         """The exit status and the lines of a run."""
         output = io.StringIO()
-        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
-            status = frozen_corpus.main(['check', '--base-sha', base, '--root', str(self.root)])
+        with mock.patch.dict(os.environ, {'BASE_SHA': base}), \
+                contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            status = frozen_corpus.main(['check', '--root', str(self.root)])
         return status, output.getvalue().splitlines()
 
     def test_a_repository_without_a_corpus_passes(self):
@@ -200,14 +203,14 @@ class FrozenCorpusTest(unittest.TestCase):
         base = self.commit()
         self.freeze('1.0', store=b'two')
         self.commit()
-        with contextlib.chdir(self.root), contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(1, frozen_corpus.main(['check', '--base-sha', base]))
+        with mock.patch.dict(os.environ, {'BASE_SHA': base}), \
+                contextlib.chdir(self.root), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(1, frozen_corpus.main(['check']))
 
-    def test_a_command_line_without_a_base_or_a_command_is_refused(self):
-        for arguments in ([], ['check']):
-            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as refused:
-                frozen_corpus.main(arguments)
-            self.assertEqual(2, refused.exception.code)
+    def test_a_command_line_without_a_command_is_refused(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as refused:
+            frozen_corpus.main([])
+        self.assertEqual(2, refused.exception.code)
 
     def test_a_base_that_does_not_exist_is_an_error(self):
         self.commit()
@@ -217,33 +220,46 @@ class FrozenCorpusTest(unittest.TestCase):
     def test_invalid_base_ids_are_refused_before_starting_any_process(self):
         # FMT-408 defines the accepted ID form, independently of Git's ref parser.
         # Reject accepting a branch/abbreviation or allowing a partial regex match.
-        invalid = ('main', 'abcdef0', '-' + 'a' * 39, 'a' * 40 + '\n',
+        invalid = (None, 'main', 'abcdef0', '-' + 'a' * 39, 'a' * 40 + '\n',
                    'ABCDEF0123' * 4, '', 'a' * 39, 'a' * 41, 'g' * 40)
         for value in invalid:
             with self.subTest(value=value):
                 error = io.StringIO()
-                with mock.patch.object(subprocess, 'Popen',
+                with mock.patch.dict(os.environ), \
+                        mock.patch.object(subprocess, 'Popen',
                                        side_effect=AssertionError('invalid base started a process')) as process, \
                         contextlib.redirect_stderr(error), \
                         self.assertRaises(SystemExit) as refused:
-                    frozen_corpus.main(['check', '--base-sha=' + value,
-                                        '--root', str(self.root)])
+                    if value is None:
+                        os.environ.pop('BASE_SHA', None)
+                    else:
+                        os.environ['BASE_SHA'] = value
+                    frozen_corpus.main(['check', '--root', str(self.root)])
                 self.assertEqual(2, refused.exception.code)
-                self.assertIn('--base-sha', error.getvalue())
+                self.assertIn('BASE_SHA', error.getvalue())
                 self.assertIn('40 lower-case hexadecimal digits', error.getvalue())
                 process.assert_not_called()
 
-    def test_full_base_id_works_with_both_argument_spellings(self):
+    def test_full_base_id_from_environment_works_as_a_command(self):
         base = self.commit()
         self.write('README.md', b'A changed repository\n')
         self.commit()
+        result = subprocess.run([sys.executable, str(SCRIPT), 'check'], cwd=self.root,
+                                env={**os.environ, 'BASE_SHA': base}, capture_output=True, text=True)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual('No frozen file changed.\n', result.stdout)
+
+    def test_the_removed_base_option_is_refused(self):
+        base = self.commit()
         for arguments in (['--base-sha', base], ['--base-sha=' + base]):
-            with self.subTest(arguments=arguments):
-                output = io.StringIO()
-                with contextlib.redirect_stdout(output):
-                    status = frozen_corpus.main(['check', *arguments, '--root', str(self.root)])
-                self.assertEqual(0, status)
-                self.assertEqual('No frozen file changed.\n', output.getvalue())
+            with self.subTest(arguments=arguments), \
+                    mock.patch.dict(os.environ, {'BASE_SHA': base}), \
+                    mock.patch.object(subprocess, 'Popen') as process, \
+                    contextlib.redirect_stderr(io.StringIO()), \
+                    self.assertRaises(SystemExit) as refused:
+                frozen_corpus.main(['check', *arguments, '--root', str(self.root)])
+            self.assertEqual(2, refused.exception.code)
+            process.assert_not_called()
 
 
 if __name__ == '__main__':
