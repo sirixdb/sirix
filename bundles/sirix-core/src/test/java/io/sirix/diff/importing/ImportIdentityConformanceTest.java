@@ -11,7 +11,10 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -19,6 +22,7 @@ import java.util.stream.IntStream;
 import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 /** JAPI-309 by example, for XML and JSON. */
 @Verifies("JAPI-309")
@@ -165,6 +169,32 @@ final class ImportIdentityConformanceTest {
     assertSame(identity, "the fee of a person", "something else now");
   }
 
+  @Test
+  void anIdHoldsItsElementWhenTheContentsChangePlaces() {
+    final Identity identity = ImportFixture.xmlWithId(directory,
+        "<l><s id=\"a\"><p id=\"b\">the duty of the court</p></s><s id=\"c\"><p id=\"d\">the fee of a person</p></s></l>",
+        "<l><s id=\"c\"><p id=\"b\">the fee of a person</p></s><s id=\"a\"><p id=\"d\">the duty of the court</p></s></l>");
+
+    final Place duty = requireNonNull(identity.before().get("the duty of the court"));
+    final Place fee = requireNonNull(identity.before().get("the fee of a person"));
+    final Place newDuty = requireNonNull(identity.after().get("the duty of the court"));
+    final Place newFee = requireNonNull(identity.after().get("the fee of a person"));
+    assertEquals(duty.parent(), newFee.parent());
+    assertEquals(fee.parent(), newDuty.parent());
+    assertEquals(fee.section(), newFee.section());
+    assertEquals(duty.section(), newDuty.section());
+  }
+
+  @Test
+  void whatIsBelowAnIdBelongsToIt() {
+    final Identity identity = ImportFixture.xmlWithId(directory,
+        "<l><s id=\"a\"><q><p>the duty of the court</p></q></s><s>the fee of a person</s></l>",
+        "<l><s id=\"b\"><q><p>the duty of the court</p></q></s><s>the fee of a person</s></l>");
+
+    assertNew(identity, "the duty of the court");
+    assertSame(identity, "the fee of a person", "the fee of a person");
+  }
+
   /** The text has the history of the element it is in, and that is another one now. */
   @Test
   void anEqualTextUnderAnotherIdIsAnotherText() {
@@ -195,6 +225,174 @@ final class ImportIdentityConformanceTest {
         list(format, List.of("four", "two", "three", "one")));
 
     List.of("one", "two", "three", "four").forEach(text -> assertSame(identity, text, text));
+  }
+
+  @ParameterizedTest
+  @EnumSource(Format.class)
+  void aNewNameDoesNotMakeAnotherEntry(final Format format) {
+    final boolean xml = format == Format.XML;
+    final Identity identity = load(format, VersioningType.FULL, xml
+        ? "<l><a>duty</a><b>the fee of a person</b><c>end</c><!--duty--></l>"
+        : "{\"a\":\"duty\",\"b\":\"the fee of a person\",\"c\":\"end\"}",
+        xml
+            ? "<l><x>end</x><y>the fee of a person</y><z>duty</z><!--end--></l>"
+            : "{\"x\":\"end\",\"y\":\"the fee of a person\",\"z\":\"duty\"}");
+
+    for (final String text : List.of("duty", "the fee of a person", "end")) {
+      assertSame(identity, text, text);
+    }
+  }
+
+  /** The question is the same one, so its answer is. */
+  @ParameterizedTest
+  @EnumSource(Format.class)
+  void aRepeatedTextStaysBesideTheSameText(final Format format) {
+    final Identity after = load(format, VersioningType.SLIDING_SNAPSHOT,
+        list(format, List.of("is a fee due", "yes", "may a court act", "yes", "has a person a duty", "yes")),
+        list(format, List.of("is this new", "yes", "is a fee due", "yes", "may a court act", "yes",
+            "has a person a duty", "yes")));
+
+    assertNew(after, "yes");
+    assertSame(after, "yes", "yes#2");
+    assertSame(after, "yes#2", "yes#3");
+    assertSame(after, "yes#3", "yes#4");
+
+    final Identity before = load(format, VersioningType.SLIDING_SNAPSHOT,
+        list(format, List.of("yes", "is a fee due", "yes", "may a court act")),
+        list(format, List.of("yes", "may a court act", "yes", "is this new")));
+
+    assertSame(before, "yes#2", "yes");
+  }
+
+  /** Of equal sections the one that was in the same chapter is the same one. */
+  @ParameterizedTest
+  @CsvSource({"XML, false", "XML, true", "JSON, false", "JSON, true"})
+  void eachOfSeveralEqualSectionsKeepsItsNodes(final Format format, final boolean chapterIsKnown) {
+    final String repeated = section(format, "form", "the form is set out in a schedule", "sign here");
+    final String first = section(format, "fees", "a fee is due for each act", "it may be low");
+    final String last = section(format, "end", chapterIsKnown
+        ? "this act ends here and it may start again when the court and all of the clerks have agreed to that"
+        : "this act ends here", "or not");
+    final Identity identity =
+        load(format, VersioningType.INCREMENTAL, chapters(format, List.of(repeated, first), List.of(repeated, last)),
+            chapters(format, List.of(first), List.of(last, repeated, repeated)));
+
+    if (chapterIsKnown) {
+      assertSame(identity, "sign here", "sign here#2");
+      assertSame(identity, "sign here#2", "sign here");
+    }
+    assertEquals(Set.copyOf(identity.before().values()), Set.copyOf(identity.after().values()));
+  }
+
+  /** The children in a gap between kept neighbours, at the start and at the end, in order. */
+  @ParameterizedTest
+  @CsvSource(delimiter = ';',
+      value = {"one,two,three,four; one,p,q,four; two=p three=q", "one,two,three; p,q,three; one=p two=q",
+          "one,two,three; one,p,q; two=p three=q", "one,two,three,four; one,p,q,r,four; two=p three=q",
+          "one,two,three,four,five; one,p,three,q,five; two=p four=q", "one,two,three,four; one,p,q,three,four; two=p",
+          "one,two; two,p; one=p"})
+  void withoutAWordInCommonThePlaceDecides(final String stored, final String imported, final String pairs) {
+    for (final Format format : Format.values()) {
+      final Identity identity = load(format, VersioningType.FULL, list(format, List.of(stored.split(","))),
+          list(format, List.of(imported.split(","))));
+
+      for (final String pair : pairs.split(" ")) {
+        assertSame(identity, pair.split("=")[0], pair.split("=")[1]);
+      }
+      for (final String text : imported.split(",")) {
+        if (!stored.contains(text) && !pairs.contains("=" + text)) {
+          assertNew(identity, text);
+        }
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Format.class)
+  void theMostSimilarNeighbourIsTheSameOneAfterAnExchange(final Format format) {
+    final Identity identity = load(format, VersioningType.FULL,
+        list(format, List.of("the court may hear a person", "the court may set a fee")),
+        list(format, List.of("the court must set a low fee", "the court must hear a person")));
+
+    assertSame(identity, "the court may hear a person", "the court must hear a person");
+    assertSame(identity, "the court may set a fee", "the court must set a low fee");
+  }
+
+  private static final List<String> LONG_TEXTS = List.of("a fee is due for each act", "the court has a duty to hear",
+      "no person may be late", "this part ends at noon", "a clerk keeps the books", "what is lost is lost");
+
+  /** Two sections of three texts each become two others. The heavier part has the history. */
+  @ParameterizedTest
+  @CsvSource({"XML, 4", "XML, 2", "JSON, 4", "JSON, 2"})
+  void aSectionIsWhereMostOfItsTextsAre(final Format format, final int border) {
+    final Identity identity =
+        load(format, VersioningType.FULL, chapters(format, texts(format, 0, 3), texts(format, 3, 6)),
+            chapters(format, texts(format, 0, border), texts(format, border, 6)));
+
+    for (int i = 0; i < 6; i++) {
+      assertEquals(key(identity.before(), i), key(identity.after(), i));
+    }
+    assertEquals(section(identity.before(), 0), section(identity.after(), 0));
+    assertEquals(section(identity.before(), 5), section(identity.after(), 5));
+  }
+
+  /** One of the two new sections has two texts of the old one, and the other has one. */
+  @ParameterizedTest
+  @CsvSource({"XML, 1", "XML, 2", "JSON, 1", "JSON, 2"})
+  void theLargerPartOfADividedSectionIsTheSection(final Format format, final int border) {
+    final Identity identity = load(format, VersioningType.FULL, format == Format.XML
+        ? "<law><chapter>" + String.join("", texts(format, 0, 3)) + "</chapter></law>"
+        : "[[" + String.join(",", texts(format, 0, 3)) + "]]",
+        chapters(format, texts(format, 0, border), texts(format, border, 3)));
+
+    final int larger = border == 1
+        ? 2
+        : 0;
+    final int smaller = 2 - larger;
+    assertEquals(section(identity.before(), larger), section(identity.after(), larger));
+    assertNotEquals(section(identity.before(), smaller), section(identity.after(), smaller));
+  }
+
+  /** One text that moved into a section of other texts does not take its old section along. */
+  @ParameterizedTest
+  @EnumSource(Format.class)
+  void aSmallPartDoesNotTakeItsSectionAlong(final Format format) {
+    final List<String> arrived = new ArrayList<>(texts(format, 0, 1));
+    for (final String text : List.of("words unlike all others", "nobody wrote them before", "so they are new")) {
+      arrived.add(item(format, text));
+    }
+    final String end = item(format, "end");
+    final Identity identity = load(format, VersioningType.FULL,
+        chapters(format, List.of(part(format, texts(format, 0, 5)), end), texts(format, 5, 6)),
+        chapters(format, List.of(end), List.of(texts(format, 5, 6).getFirst(), part(format, arrived))));
+
+    assertEquals(key(identity.before(), 0), key(identity.after(), 0));
+    assertNotEquals(section(identity.before(), 0), section(identity.after(), 0));
+  }
+
+  private static String item(final Format format, final String text) {
+    return format == Format.XML
+        ? "<p>" + text + "</p>"
+        : '"' + text + '"';
+  }
+
+  private static List<String> texts(final Format format, final int from, final int to) {
+    return LONG_TEXTS.subList(from, to).stream().map(text -> item(format, text)).toList();
+  }
+
+  private static String part(final Format format, final List<String> items) {
+    return format == Format.XML
+        ? "<part>" + String.join("", items) + "</part>"
+        : "[" + String.join(",", items) + "]";
+  }
+
+  private static long key(final Map<String, Place> places, final int text) {
+    return requireNonNull(places.get(LONG_TEXTS.get(text))).key();
+  }
+
+  /** The key of the section, of which a text of an XML document is a grandchild. */
+  private static long section(final Map<String, Place> places, final int text) {
+    return requireNonNull(places.get(LONG_TEXTS.get(text))).section();
   }
 
   private static void assertSame(final Identity identity, final String before, final String after) {

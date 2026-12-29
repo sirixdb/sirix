@@ -11,6 +11,9 @@ public final class WordHashes {
   /** A word with a letter says more than a number, which is often only the position in a list. */
   private static final int LETTER_WEIGHT = 4;
 
+  /** Large, because a small factor gives short words like "Aa" and "BB" the same hash. */
+  private static final int WORD_FACTOR = 0x9E3779B1;
+
   private WordHashes() {}
 
   /**
@@ -75,7 +78,7 @@ public final class WordHashes {
       } else if (Character.isLetterOrDigit(current)) {
         hash = (open
             ? hash
-            : 0) * 31 + current;
+            : 0) * WORD_FACTOR + current;
         letter = open && letter || Character.isLetter(current);
         open = true;
       }

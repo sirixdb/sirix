@@ -12,6 +12,7 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
+import io.sirix.axis.DescendantAxis;
 import io.sirix.diff.algorithm.fmse.FMSE;
 import io.sirix.diff.algorithm.fmse.json.JsonFMSE;
 import io.sirix.node.NodeKind;
@@ -32,7 +33,6 @@ import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
 
 /** Stores a document, imports another one over it, and tells which node holds which text. */
 public final class ImportFixture {
@@ -43,11 +43,16 @@ public final class ImportFixture {
 
   private ImportFixture() {}
 
-  /** The node of a text and the element, object or array around it. */
-  public record Place(long key, long parent) {
+  /**
+   * The node of a text, the element, object or array around it, and the section: for XML what is
+   * around the element of the text, for JSON the same as the parent.
+   */
+  public record Place(long key, long parent, long section) {
   }
 
-  /** The places of all texts, before and after the import. Every text occurs once in a document. */
+  /**
+   * The places of all texts, before and after the import. The second "yes" of a document is "yes#2".
+   */
   public record Identity(Map<String, Place> before, Map<String, Place> after) {
   }
 
@@ -170,9 +175,14 @@ public final class ImportFixture {
   private static Map<String, Place> places(final XmlResourceSession session, final int revision) {
     final Map<String, Place> places = new LinkedHashMap<>();
     try (final XmlNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(revision)) {
-      for (long key = 1; key <= reader.getMaxNodeKey(); key++) {
-        if (reader.moveTo(key) && reader.getKind() == NodeKind.TEXT) {
-          assertNull(places.put(reader.getValue(), new Place(key, reader.getParentKey())), reader.getValue());
+      for (final var axis = new DescendantAxis(reader); axis.hasNext();) {
+        final long key = axis.nextLong();
+        if (reader.getKind() == NodeKind.TEXT) {
+          final String text = reader.getValue();
+          final long parent = reader.getParentKey();
+          reader.moveTo(parent);
+          put(places, text, new Place(key, parent, reader.getParentKey()));
+          reader.moveTo(key);
         }
       }
     }
@@ -182,13 +192,21 @@ public final class ImportFixture {
   private static Map<String, Place> places(final JsonResourceSession session, final int revision) {
     final Map<String, Place> places = new LinkedHashMap<>();
     try (final JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(revision)) {
-      for (long key = 1; key <= reader.getMaxNodeKey(); key++) {
-        if (reader.moveTo(key)
-            && (reader.getKind() == NodeKind.STRING_VALUE || reader.getKind() == NodeKind.OBJECT_NAMED_STRING)) {
-          assertNull(places.put(reader.getValue(), new Place(key, reader.getParentKey())), reader.getValue());
+      for (final var axis = new DescendantAxis(reader); axis.hasNext();) {
+        final long key = axis.nextLong();
+        if (reader.getKind() == NodeKind.STRING_VALUE || reader.getKind() == NodeKind.OBJECT_NAMED_STRING) {
+          put(places, reader.getValue(), new Place(key, reader.getParentKey(), reader.getParentKey()));
         }
       }
     }
     return places;
+  }
+
+  private static void put(final Map<String, Place> places, final String text, final Place place) {
+    String name = text;
+    for (int i = 2; places.containsKey(name); i++) {
+      name = text + '#' + i;
+    }
+    places.put(name, place);
   }
 }

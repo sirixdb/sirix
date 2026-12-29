@@ -60,7 +60,7 @@ Times are of a shared machine and only tell the order of magnitude. n = 400 entr
   | JSON, a moved subtree | 231 of 600 | 600 of 600 | 774 | 1 | 340.7 ms | 8.6 ms | 223.2 MB | 1.4 MB |
   | JSON, one changed word | 399 of 399 | 399 of 399 | 1 | 1 | 6.1 ms | 2.9 ms | 4.5 MB | 0.8 MB |
   | Law, Title 16 | none, it failed | 7,039 of 7,039 texts, 682 of 682 sections | none | 12 | 53.9 s | 0.8 s | 49,190 MB | 101 MB |
-  | Law, a bill and its act | 57 of 3,808 texts, 18 of 481 sections | 3,802 of 3,808 texts, 480 of 481 sections | 258 | 3,098 | 579 s | 1.2 s | 471,694 MB | 67 MB |
+  | Law, a bill and its act | 57 of 3,808 texts, 18 of 481 sections | 3,802 of 3,808 texts, 480 of 481 sections | 258 | 3,114 | 579 s | 1.2 s | 471,694 MB | 67 MB |
 
 The script of the bill was shorter before because one operation inserted nearly the whole act anew. The
 two times of the old import on law texts were taken while other work ran. A list of 1,000 entries is

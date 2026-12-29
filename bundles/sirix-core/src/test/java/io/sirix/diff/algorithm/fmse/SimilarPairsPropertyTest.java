@@ -1,0 +1,231 @@
+package io.sirix.diff.algorithm.fmse;
+
+import io.sirix.access.DatabaseConfiguration;
+import io.sirix.access.Databases;
+import io.sirix.access.ResourceConfiguration;
+import io.sirix.api.xml.XmlNodeReadOnlyTrx;
+import io.sirix.api.xml.XmlNodeTrx;
+import io.sirix.api.xml.XmlResourceSession;
+import io.sirix.service.InsertPosition;
+import io.sirix.service.xml.shredder.XmlShredder;
+import io.sirix.spec.Verifies;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import net.jqwik.api.Example;
+import net.jqwik.api.ForAll;
+import net.jqwik.api.Property;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Random;
+import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+/**
+ * JAPI-309, clause 3: texts are matched by the words they have in common, the most similar ones
+ * first. The model compares every text with every other one.
+ */
+@Verifies("JAPI-309")
+final class SimilarPairsPropertyTest {
+
+  private static final List<String> WORDS =
+      List.of("the", "court", "may", "fee", "duty", "act", "person", "1", "2", "30", "law");
+
+  /** Positions of a stored and a new text in their lists. */
+  private record Pair(int stored, int imported) {
+  }
+
+  /** A pair with the weight of the common words, doubled, and of all words. */
+  private record Candidate(Pair pair, int common, int total) {
+    private boolean isAtLeast(final int percent) {
+      return total > 0 && 100L * common >= (long) percent * total;
+    }
+  }
+
+  @Property(tries = 200)
+  void pairsAreThoseOfAComparisonOfAllTexts(@ForAll final long seed) throws IOException {
+    final Random random = new Random(seed);
+    // As many stored texts as are looked at for one new text, so the choice of candidates is no matter.
+    final List<String> stored = texts(random, 1 + random.nextInt(4));
+    final List<String> imported = texts(random, 1 + random.nextInt(12));
+    final Set<Pair> forbidden = new HashSet<>();
+    for (int i = random.nextInt(4); i > 0; i--) {
+      forbidden.add(new Pair(random.nextInt(stored.size()), random.nextInt(imported.size())));
+    }
+
+    for (final int percent : new int[] {30, 50}) {
+      assertEquals(model(stored, imported, forbidden, percent), find(stored, imported, forbidden, percent));
+    }
+  }
+
+  /** Three of ten words, and one word less. */
+  @Example
+  void theThresholdIsPartOfTheSimilarTexts() throws IOException {
+    final List<String> stored = List.of("a b c d e f g h i j");
+
+    assertEquals(List.of(new Pair(0, 0)), find(stored, List.of("a b c q r s t u v w"), Set.of(), 30));
+    assertEquals(List.of(), find(stored, List.of("a b p q r s t u v w"), Set.of(), 30));
+    assertEquals(List.of(new Pair(0, 0)), find(stored, List.of("a b c d e s t u v w"), Set.of(), 50));
+  }
+
+  /** The words that every text has propose nothing, the one that few have finds the partner. */
+  @Example
+  void aRareWordFindsItsTextAmongManyWithTheSameCommonWords() throws IOException {
+    final List<String> stored = IntStream.range(0, 300).mapToObj(i -> "the court may act " + word(i)).toList();
+    final List<String> imported = new ArrayList<>(stored);
+    Collections.shuffle(imported, new Random(5));
+    imported.replaceAll(text -> text.replace("may", "must"));
+
+    final List<Pair> expected =
+        IntStream.range(0, imported.size())
+                 .mapToObj(i -> new Pair(stored.indexOf(imported.get(i).replace("must", "may")), i))
+                 .toList();
+    assertEquals(expected, find(stored, imported, Set.of(), 50));
+  }
+
+  /** Texts of common words only: the least common of them proposes the candidates. */
+  @Example
+  void theLeastCommonWordFindsATextWhenAllWordsAreCommon() throws IOException {
+    final List<String> stored = new ArrayList<>(Collections.nCopies(200, "the court may act"));
+    stored.addAll(Collections.nCopies(80, "the person may pay"));
+
+    // The first text with "person", although the first ones with "the" and "may" stand before it.
+    assertEquals(List.of(new Pair(200, 0)), find(stored, List.of("the person may pay less"), Set.of(), 50));
+  }
+
+  /** Of many texts with a word in common the most similar one is taken, wherever it stands. */
+  @Example
+  void theMostSimilarOfManyCandidatesWins() throws IOException {
+    for (int position = 0; position < 12; position++) {
+      final List<String> stored = new ArrayList<>(Collections.nCopies(12, "duty of a judge in time"));
+      stored.set(position, "duty of a clerk in time");
+
+      assertEquals(List.of(new Pair(position, 0)), find(stored, List.of("duty of a clerk in time now"), Set.of(), 50),
+          "position " + position);
+    }
+  }
+
+  private static String word(final int number) {
+    return "w" + Integer.toString(number, 26)
+                        .chars()
+                        .mapToObj(c -> Character.toString(c < 'a'
+                            ? c - '0' + 'A'
+                            : c))
+                        .collect(Collectors.joining());
+  }
+
+  private static List<String> texts(final Random random, final int count) {
+    return IntStream.range(0, count)
+                    .mapToObj(i -> random.ints(1 + random.nextInt(8), 0, WORDS.size())
+                                         .mapToObj(WORDS::get)
+                                         .collect(Collectors.joining(" ")))
+                    .toList();
+  }
+
+  private static List<Pair> model(final List<String> stored, final List<String> imported, final Set<Pair> forbidden,
+      final int percent) {
+    final List<Candidate> candidates = new ArrayList<>();
+    for (int i = 0; i < imported.size(); i++) {
+      for (int j = 0; j < stored.size(); j++) {
+        final Candidate candidate = compare(stored.get(j), imported.get(i), new Pair(j, i));
+        if (candidate.common() > 0 && candidate.isAtLeast(percent) && !forbidden.contains(candidate.pair())) {
+          candidates.add(candidate);
+        }
+      }
+    }
+    candidates.sort(Comparator.<Candidate>comparingDouble(candidate -> -(double) candidate.common() / candidate.total())
+                              .thenComparingInt(candidate -> candidate.pair().imported())
+                              .thenComparingInt(candidate -> candidate.pair().stored()));
+    final List<Pair> pairs = new ArrayList<>();
+    for (final Candidate candidate : candidates) {
+      if (pairs.stream().noneMatch(pair -> shareANode(pair, candidate.pair()))) {
+        pairs.add(candidate.pair());
+      }
+    }
+    pairs.sort(Comparator.comparingInt(Pair::imported));
+    return pairs;
+  }
+
+  private static boolean shareANode(final Pair one, final Pair other) {
+    return one.stored() == other.stored() || one.imported() == other.imported();
+  }
+
+  /** A word with a letter counts as much as four numbers. */
+  private static Candidate compare(final String stored, final String imported, final Pair pair) {
+    final List<String> left = new ArrayList<>(List.of(stored.split(" ")));
+    int common = 0;
+    int total = left.stream().mapToInt(SimilarPairsPropertyTest::weight).sum();
+    for (final String word : imported.split(" ")) {
+      total += weight(word);
+      if (left.remove(word)) {
+        common += 2 * weight(word);
+      }
+    }
+    return new Candidate(pair, common, total);
+  }
+
+  private static int weight(final String word) {
+    return Character.isDigit(word.charAt(0))
+        ? 1
+        : 4;
+  }
+
+  private static List<Pair> find(final List<String> stored, final List<String> imported, final Set<Pair> forbidden,
+      final int percent) throws IOException {
+    final Path directory = Files.createTempDirectory("similar-pairs").resolve("database");
+    Databases.createXmlDatabase(new DatabaseConfiguration(directory));
+    try (final var database = Databases.openXmlDatabase(directory)) {
+      for (final List<String> texts : List.of(stored, imported)) {
+        final String resource = texts == stored
+            ? "stored"
+            : "imported";
+        database.createResource(ResourceConfiguration.newBuilder(resource).build());
+        try (final XmlResourceSession session = database.beginResourceSession(resource);
+            final XmlNodeTrx writer = session.beginNodeTrx()) {
+          final String document =
+              texts.stream().map(text -> "<p>" + text + "</p>").collect(Collectors.joining("", "<l>", "</l>"));
+          new XmlShredder.Builder(writer, XmlShredder.createStringReader(document),
+              InsertPosition.AS_FIRST_CHILD).commitAfterwards().build().call();
+        }
+      }
+      try (final XmlResourceSession oldSession = database.beginResourceSession("stored");
+          final XmlResourceSession newSession = database.beginResourceSession("imported");
+          final XmlNodeReadOnlyTrx oldReader = oldSession.beginNodeReadOnlyTrx();
+          final XmlNodeReadOnlyTrx newReader = newSession.beginNodeReadOnlyTrx()) {
+        final Set<Integer> oldTaken = new HashSet<>();
+        final List<Pair> pairs = new ArrayList<>();
+        // The root, the list, and for each text its paragraph and itself.
+        new SimilarPairs(TreeSnapshot.of(oldReader, new XmlNodeContent(oldReader, null)),
+            TreeSnapshot.of(newReader, new XmlNodeContent(newReader, null)), (oldNode, newNode) -> {
+              final Pair pair = new Pair((oldNode - 3) / 2, (newNode - 3) / 2);
+              return !oldTaken.contains(oldNode) && !forbidden.contains(pair)
+                  && pairs.stream().noneMatch(taken -> taken.imported() == pair.imported());
+            }, (oldNode, newNode) -> {
+              oldTaken.add(oldNode);
+              pairs.add(new Pair((oldNode - 3) / 2, (newNode - 3) / 2));
+            }).find(positions(stored), positions(imported), percent / 100.0);
+        pairs.sort(Comparator.comparingInt(Pair::imported));
+        return pairs;
+      }
+    } finally {
+      Databases.removeDatabase(directory);
+      Files.deleteIfExists(directory.getParent());
+    }
+  }
+
+  private static IntArrayList positions(final List<String> texts) {
+    final IntArrayList positions = new IntArrayList();
+    for (int i = 0; i < texts.size(); i++) {
+      positions.add(3 + 2 * i);
+    }
+    return positions;
+  }
+}

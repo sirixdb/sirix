@@ -103,7 +103,8 @@ final class SimilarPairs {
       scores = new int[oldNodes.size()];
     }
     pairs.clear();
-    final int least = (int) Math.ceil(threshold * ONE);
+    // Rounded down as every similarity is, so that a share of exactly the threshold is enough.
+    final int least = (int) (threshold * ONE);
     for (int item = 0; item < newNodes.size(); item++) {
       propose(item, size);
       final int count = selectBest(oldNodes, newNodes.getInt(item));
@@ -151,10 +152,7 @@ final class SimilarPairs {
     for (int i = newBags.start(item); i < newBags.end(item); i++) {
       final int word = newBags.words.getInt(i);
       final int from = lowerBound((long) word << 32, size);
-      int to = from;
-      while (to < size && (int) (postings[to] >>> 32) == word && to - from <= COMMON_WORD) {
-        to++;
-      }
+      final int to = lowerBound((long) word << 32 | 0xFFFFFFFFL, size);
       if (to == from) {
         continue;
       }
@@ -167,7 +165,7 @@ final class SimilarPairs {
       }
     }
     if (!proposed && rarest >= 0) {
-      score(rarest, rarest + rarestCount, 1);
+      score(rarest, rarest + COMMON_WORD, 1);
     }
   }
 
