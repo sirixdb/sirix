@@ -6,6 +6,8 @@ package io.sirix.page;
 import io.sirix.cache.Allocators;
 import io.sirix.cache.FrameSlotAllocator;
 import io.sirix.exception.SirixIOException;
+import io.sirix.node.BytesIn;
+import io.sirix.node.MemorySegmentBytesIn;
 import io.sirix.page.row.RowPage;
 import io.sirix.page.row.RowPageOpener;
 import io.sirix.page.row.RowRecord;
@@ -181,6 +183,28 @@ final class RowPageMemoryConformanceTest {
       }
       page.close();
       assertArrayEquals(before, liveFrames(), "page " + i);
+    }
+  }
+
+  /** The bytes of a page can end before the page does, or their storage can fail while they are taken over. */
+  @Test
+  void aPageWhoseBytesCannotBeReadGivesItsFrameBack() {
+    final byte[] image = RowPageReaderConformanceTest.image(0, RowPageReaderConformanceTest.objects(40, 9),
+        new ShapeAppender(ShapeTable.EMPTY));
+    for (final Throwable failure : List.of(new IllegalStateException("the storage fails"), new OutOfMemoryError("no buffer"))) {
+      final BytesIn<MemorySegment> source = new MemorySegmentBytesIn(MemorySegment.ofArray(image)) {
+        @Override
+        public void read(final MemorySegment target, final long offset, final int length) {
+          if (failure instanceof final Error error) {
+            throw error;
+          }
+          throw (RuntimeException) failure;
+        }
+      };
+      source.readByte(); // the page kind
+      final int[] before = liveFrames();
+      assertSame(failure, assertThrows(Throwable.class, () -> RowPageImage.readPage(RowPageFixture.CONFIG, source)));
+      assertArrayEquals(before, liveFrames());
     }
   }
 
