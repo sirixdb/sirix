@@ -183,6 +183,26 @@ final class FreshlyInsertedCursorSelfMoveTest {
   }
 
   @Test
+  void anAllocationThatWasRemovedAgainIsNotAdopted() throws ReflectiveOperationException {
+    try (final var database = JsonTestHelper.getDatabase(PATHS.PATH1.getFile());
+        final var session = database.beginResourceSession(JsonTestHelper.RESOURCE);
+        final var trx = session.beginNodeTrx()) {
+      final long arrayKey = trx.insertArrayAsFirstChild().getNodeKey();
+      final long insertedKey = trx.insertNumberValueAsFirstChild(1).getNodeKey();
+      trx.remove();
+      assertTrue(trx.moveTo(arrayKey));
+      final InternalNodeReadOnlyTrx<?> delegate =
+          (InternalNodeReadOnlyTrx<?>) ((JsonNodeTrxImpl) trx).nodeReadOnlyTrxDelegate();
+      final StorageEngineWriter writer =
+          (StorageEngineWriter) readObject(AbstractNodeTrxImpl.class, trx, "storageEngineWriter");
+      assertEquals(insertedKey, writer.getAllocNodeKey(), "it is still the latest allocation");
+      assertFalse(delegate.tryMoveToLastAllocatedDocumentNode(writer, insertedKey));
+      assertEquals(arrayKey, delegate.getNodeKey(), "the cursor stands where it stood");
+      trx.commit();
+    }
+  }
+
+  @Test
   void freshAllocationBindImmediatelyDecodesInsertTimeFsstString() {
     final String resource = "fresh-allocation-fsst";
     try (final var database = JsonTestHelper.getDatabase(PATHS.PATH1.getFile())) {

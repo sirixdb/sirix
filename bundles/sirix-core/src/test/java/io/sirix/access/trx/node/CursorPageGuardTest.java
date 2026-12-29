@@ -4,6 +4,7 @@ import io.sirix.access.trx.node.CursorStore.Format;
 import io.sirix.api.NodeCursor;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
+import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.cache.PageGuard;
 import io.sirix.index.IndexType;
 import io.sirix.node.NodeKind;
@@ -24,6 +25,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
+import java.math.BigInteger;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -330,11 +332,19 @@ final class CursorPageGuardTest {
     final String text = "long ".repeat(4_000);
     final String digits = "7".repeat(9_000);
     final String object =
-        "{\"short\":\"abc\",\"text\":\"" + text + "\",\"one\":1,\"number\":" + digits + ",\"last\":\"xyz\"}";
+        "{\"short\":\"abc\",\"text\":\"" + text + "\",\"one\":1,\"number\":2,\"last\":\"xyz\"}";
     // The same object on the first record page and on a later one.
     try (CursorStore store = CursorStore.createJson(directory, versioning,
         "[" + object + ",0".repeat(2 * CursorStore.PAGE_SPAN) + "," + object + "]")) {
       final long[] all = store.keys();
+      try (NodeCursor writer = store.writer()) {
+        // Not in the document: the importer makes a string of a number of this length.
+        for (final long number : new long[] {all[6], all[all.length - 2]}) {
+          assertTrue(writer.moveTo(number));
+          ((JsonNodeTrx) writer).setNumberValue(new BigInteger(digits));
+        }
+        CursorStore.commit(writer);
+      }
       membersAreRead(store, Arrays.copyOfRange(all, 2, 8), text, digits);
       membersAreRead(store, Arrays.copyOfRange(all, all.length - 6, all.length), text, digits);
     }
@@ -375,6 +385,7 @@ final class CursorPageGuardTest {
             ? -1
             : keys[at], cursor.getLeftSiblingKey());
         assertEquals(names.get(at), json.getName().getLocalName());
+        assertEquals(at == 2 || at == 3, json.isNumberValue());
         assertEquals(values.get(at), json.isStringValue()
             ? json.getValue()
             : json.getNumberValue().toString());
