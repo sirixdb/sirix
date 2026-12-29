@@ -230,6 +230,24 @@ final class CorpusMembers {
     return records;
   }
 
+  /** Records whose texts and decimal numbers are packed (FMT-278): different ones, and few that repeat. */
+  private static JsonArray packable(final int count) {
+    final SplittableRandom random = new SplittableRandom(SEED);
+    final JsonArray records = new JsonArray(count);
+    for (int i = 0; i < count; i++) {
+      final JsonObject record = new JsonObject();
+      record.addProperty("digest", "%016x%016x".formatted(random.nextLong(), random.nextLong()));
+      record.addProperty("account", Long.toString(10_000_000_000_000L + random.nextInt(1 << 30)));
+      record.addProperty("steps", Long.toString(random.nextInt(1 << 20) * 1_000L));
+      record.addProperty("price", BigDecimal.valueOf(random.nextLong(1L << 40), 2));
+      record.addProperty("group", "%016x%016x".formatted(Long.rotateLeft(SEED, i % 3), Long.rotateRight(SEED, i % 3)));
+      record.addProperty("branch", Long.toString(SEED >>> i % 3));
+      record.addProperty("rate", BigDecimal.valueOf(SEED >>> i % 3, 4));
+      records.add(record);
+    }
+    return records;
+  }
+
   /** The changes every setting is tried with: update, insert, delete, in revisions of their own. */
   private static void change(final JsonHistory history, final int records) {
     history.set(7, "name", "changed").set(records - 1, "id", -1).commit();
@@ -301,6 +319,12 @@ final class CorpusMembers {
       history.set(17, "text", "y".repeat(100_000)).set(18, "id", BigInteger.TWO.pow(20_000)).commit();
       history.append(JsonHistory.record("{\"id\":1,\"another\":{\"list\":[[],{},[true,null,2,\"three\"]]}}")).commit();
       history.set(396, "group", "changed").commit();
+    }));
+    members.add(json("json-packed-texts", settings -> settings, history -> {
+      history.load(packable(300)).commit();
+      history.set(7, "account", "10000000000007").set(8, "digest", "00112233445566778899aabbccddeeff").commit();
+      history.set(9, "account", "no number").set(10, "digest", "short").commit();
+      history.set(9, "account", "10000000000009").set(10, "digest", "ffeeddccbbaa99887766554433221100").commit();
     }));
     // Without change files: their reader refuses a number of more than 1,024 digits.
     members.add(json("json-huge-number", settings -> settings.storeDiffs(false), history -> {

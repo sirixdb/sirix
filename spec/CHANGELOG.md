@@ -2,6 +2,9 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [FMT-278](FMT-disk-format.md#fmt-278--packed-text-columns): a text column of a row page can have the numbers or the
+  letters of its texts in bits. Bits 1 and 6 of a text descriptor, which FMT-262 and FMT-269 kept free, say so. Amend FMT-272, rule 3: every thread can read and
+  release a page that another one opened, whatever its size.
 - Add [FMT-260](FMT-disk-format.md#fmt-260--row-page) to
   [FMT-273](FMT-disk-format.md#fmt-273--no-record-is-lost-by-the-row-form): the row form of document pages. A
   page says what its rows have in common once, by the number of a shape in a table of the resource, and packs the

@@ -9,9 +9,11 @@ import io.sirix.index.IndexType;
 import io.sirix.node.Bytes;
 import io.sirix.node.NodeKind;
 import io.sirix.node.interfaces.FlyweightNode;
+import io.sirix.page.row.RowFrames;
 import io.sirix.page.row.RowPage;
 import io.sirix.page.row.RowPageDecoder;
 import io.sirix.page.row.RowPageEncoder;
+import io.sirix.page.row.RowPageOpener;
 import io.sirix.page.row.RowRecord;
 import io.sirix.page.row.RowRecordFixture;
 import io.sirix.page.row.ShapeAppender;
@@ -28,6 +30,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
 
@@ -36,12 +39,37 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** FMT-272, rules 2 to 5: the states of a slot, opening, shapes that are not known, and the lookup. */
 @Verifies("FMT-272")
 final class RowPageReaderConformanceTest {
+
+  /** A page that nobody has opened has no rows to give, and says so to who asks for them. */
+  @Test
+  void thePageHasItsRowsFromTheOpeningOn() {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final KeyValueLeafPage page = RowPageReaderPropertyTest.read(image(0, objects(2, 2), shapes));
+    try {
+      final String message = String.valueOf(assertThrows(IllegalStateException.class, page::rows).getMessage());
+      assertTrue(message.contains("cannot be used"), message);
+      page.openRows(shapes.table());
+      assertNotNull(page.rows());
+    } finally {
+      page.close();
+    }
+    final int front = 5; // the page kind and what a page of rows has in front of its body
+    final byte[] body = image(0, objects(2, 2), shapes);
+    final MemorySegment frame = RowFrames.allocate(RowPageOpener.frameBytes(body.length));
+    MemorySegment.copy(body, front, frame, ValueLayout.JAVA_BYTE, 0, body.length - front);
+    final RowLeaf leaf = new RowLeaf(frame, body.length - front);
+    assertNull(leaf.openRows());
+    leaf.open(0, shapes.table(), Map.of());
+    assertSame(leaf.rows(0), leaf.openRows());
+    leaf.close();
+  }
 
   static byte[] image(final long pageKey, final List<RowRecordFixture> records, final ShapeAppender shapes) {
     final KeyValueLeafPage page = RowPageFixture.page(pageKey, 9, records);

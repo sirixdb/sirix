@@ -17,6 +17,8 @@ final class RowColumnEncoder {
 
   private static final int VALUES = RowRecords.SLOTS;
   private static final int TEXT_TABLE = 2 * VALUES;
+  /** Descriptor, scales, base and divisor of a packed column. */
+  private static final int MOST_DESCRIPTION = 2 + 2 + Long.BYTES + Integer.BYTES;
 
   final RowColumns columns = new RowColumns();
   final int[] widthOfColumn = new int[VALUES];
@@ -34,6 +36,8 @@ final class RowColumnEncoder {
   /** Different texts of the columns with a dictionary, in the place of their column. */
   private final int[] different = new int[VALUES];
   private final int[] differentOfColumn = new int[VALUES];
+  /** The numbers of the values in ascending order: every value of a column in its turn. */
+  private final int[] allValues = new int[VALUES];
   private final long[] bytesOfDictionary = new long[VALUES];
   private final int[] tableOfTexts = new int[TEXT_TABLE];
   private final long[] offsets = new long[VALUES + 1];
@@ -41,8 +45,23 @@ final class RowColumnEncoder {
   /** The own texts of the page and how many bits a start takes; no bits without own texts. */
   int startBits;
   private long ownBytes;
+
+  private final PackedColumnEncoder packed = new PackedColumnEncoder();
+  /** The packed form of each text column, {@link PackedColumnEncoder#NONE} for a plain one. */
+  private final int[] formOfColumn = new int[VALUES];
+  /** The descriptors of the packed columns, and what stands where a plain one has its dictionary. */
+  private final RowBytes descriptions = new RowBytes(MOST_DESCRIPTION * 64);
+  private final RowBytes lanes = new RowBytes(1 << 12);
+  private final int[] descriptionEnd = new int[VALUES];
+  private final int[] laneEnd = new int[VALUES];
   /** The bytes of all texts of the page; the body has at most these. */
   long bytesOfTexts;
+
+  RowColumnEncoder() {
+    for (int value = 0; value < VALUES; value++) {
+      allValues[value] = value;
+    }
+  }
 
   /** Find the columns and put every value into its own. */
   void collect(final RowRecords records, final RowSplitter rows) {
@@ -79,12 +98,17 @@ final class RowColumnEncoder {
   /** Decide which texts the rows keep, lay these out and write the width of their starts. */
   void placeTexts(final RowSplitter rows, final MemorySegment texts, final RowBytes out) {
     boolean own = false;
+    descriptions.size = 0;
+    lanes.size = 0;
     for (int column = 0; column < columns.columns; column++) {
       ownTexts[column] = false;
+      formOfColumn[column] = PackedColumnEncoder.NONE;
       if (ValueClass.isBytes(columns.classOfColumn[column])) {
         findDifferent(column, texts);
         own |= ownTexts[column];
       }
+      descriptionEnd[column] = descriptions.size;
+      laneEnd[column] = lanes.size;
     }
     ownBytes = 0;
     startBits = 0;
@@ -126,6 +150,7 @@ final class RowColumnEncoder {
     int found = 0;
     long all = 0;
     long kept = 0;
+    int longest = 0;
     for (int value = first; value < first + values; value++) {
       final int length = lengths[value];
       int slot = (int) RowBytes.hash(texts, numbers[value], length) & mask;
@@ -142,11 +167,19 @@ final class RowColumnEncoder {
         stored = found;
         tableOfTexts[slot] = stored;
         kept += length;
+        longest = Math.max(longest, length);
       }
       codes[value] = stored - 1;
       all += length;
     }
-    if (keepsTextsInRows(values, found, all, kept)) {
+    final boolean own = keepsTextsInRows(values, found, all, kept);
+    packed.choose(columns.classOfColumn[column] == ValueClass.NUMBER_BYTES, texts, numbers, lengths, different, first,
+        found, values, own
+            ? ownBits(values, all, longest)
+            : dictionaryBits(values, found, kept));
+    if (packed.form != PackedColumnEncoder.NONE) {
+      pack(column, found, texts);
+    } else if (own) {
       ownTexts[column] = true;
       widthOfColumn[column] = 1;
     } else {
@@ -156,11 +189,65 @@ final class RowColumnEncoder {
     }
   }
 
+  /**
+   * What a column with own texts counts with when it is compared with a packed form. Its words really depend on the
+   * other texts of the rows.
+   */
+  static long ownBits(final int values, final long all, final int longest) {
+    return Byte.SIZE * (2 + all) + (long) values * Math.max(1, bits(longest));
+  }
+
+  /** What a column with a dictionary counts with. */
+  static long dictionaryBits(final int values, final int different, final long bytesOfDifferent) {
+    return Byte.SIZE
+        * (5 + bytesOfDifferent + RowPageLayout.laneBytes(different + 1, Math.max(1, bits(bytesOfDifferent))))
+        + (long) values * bits(different - 1L);
+  }
+
+  /** Give a column the packed form that was found, and write what does not stand in the words of its values. */
+  private void pack(final int column, final int found, final MemorySegment texts) {
+    final int first = columns.firstValue[column];
+    final int values = columns.valuesOfColumn[column];
+    formOfColumn[column] = packed.form;
+    descriptions.reserve(MOST_DESCRIPTION);
+    packed.describe(found, descriptions);
+    switch (packed.form) {
+      case PackedColumnEncoder.NUMBERS -> {
+        for (int value = first; value < first + values; value++) {
+          codes[value] = packed.code((int) codes[value]);
+        }
+        widthOfColumn[column] = packed.width;
+      }
+      case PackedColumnEncoder.NUMBERS_IN_DICTIONARY -> {
+        widthOfColumn[column] = bits(found - 1L);
+        packed.writeNumbers(found, lanes);
+      }
+      case PackedColumnEncoder.LETTERS_IN_DICTIONARY -> {
+        widthOfColumn[column] = bits(found - 1L);
+        packed.writeLetters(texts, numbers, different, first, found, lanes);
+      }
+      default -> { // the place of a text follows from the place of its value
+        Arrays.fill(codes, first, first + values, 0);
+        widthOfColumn[column] = 0;
+        packed.writeLetters(texts, numbers, allValues, first, values, lanes);
+      }
+    }
+  }
+
+  private static int end(final int[] ends, final int column) {
+    return column < 0
+        ? 0
+        : ends[column];
+  }
+
   /** Write the descriptor of every column and turn numbers into codes. */
   void describe(final RowBytes out) {
     for (int column = 0; column < columns.columns; column++) {
       if (!ValueClass.isBytes(columns.classOfColumn[column])) {
         describeNumbers(column, out);
+      } else if (formOfColumn[column] != PackedColumnEncoder.NONE) {
+        final int from = end(descriptionEnd, column - 1);
+        out.appendBytes(descriptions.bytes, from, descriptionEnd[column] - from);
       } else if (ownTexts[column]) {
         out.append(RowPageLayout.TEXT_OWN | widthOfColumn[column] << RowPageLayout.COLUMN_WIDTH_SHIFT, 2);
       } else {
@@ -174,15 +261,20 @@ final class RowColumnEncoder {
   /** The bytes that the words of the values, the dictionaries and the texts take at least, once described. */
   long leastBytesOfValues() {
     long bits = 0;
-    long texts = ownBytes;
+    long texts = ownBytes + lanes.size;
     for (int column = 0; column < columns.columns; column++) {
       bits += (long) columns.valuesOfColumn[column] * widthOfColumn[column];
-      if (ValueClass.isBytes(columns.classOfColumn[column]) && !ownTexts[column]) {
+      if (hasPlainDictionary(column)) {
         bits += (differentOfColumn[column] + 1L) * offsetBits(column);
         texts += bytesOfDictionary[column];
       }
     }
     return texts + (bits + 7 >>> 3);
+  }
+
+  private boolean hasPlainDictionary(final int column) {
+    return ValueClass.isBytes(columns.classOfColumn[column]) && !ownTexts[column]
+        && formOfColumn[column] == PackedColumnEncoder.NONE;
   }
 
   private int offsetBits(final int column) {
@@ -263,11 +355,14 @@ final class RowColumnEncoder {
         : all;
   }
 
-  /** Write the dictionaries, and behind them the texts that the rows keep. */
+  /** Write the dictionaries and the packed lanes, and behind them the texts that the rows keep. */
   void writeTexts(final RowSplitter rows, final MemorySegment texts, final RowBytes out) {
     for (int column = 0; column < columns.columns; column++) {
-      if (ValueClass.isBytes(columns.classOfColumn[column]) && !ownTexts[column]) {
+      if (hasPlainDictionary(column)) {
         writeDictionary(column, texts, out);
+      } else if (formOfColumn[column] != PackedColumnEncoder.NONE) {
+        final int from = end(laneEnd, column - 1);
+        out.appendBytes(lanes.bytes, from, laneEnd[column] - from);
       }
     }
     if (startBits == 0) {

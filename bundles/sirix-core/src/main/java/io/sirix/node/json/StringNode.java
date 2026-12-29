@@ -437,7 +437,7 @@ public final class StringNode extends AbstractFlyweightNode
     if (page == null) {
       if (!valueParsed && lazySource instanceof RowRecord record) {
         final RowRecord row = record.at(nodeKey);
-        return row.page().isText(row.valueReference(), expected);
+        return row.isText(expected);
       }
       if (!valueParsed && lazySource instanceof RowPage rows) {
         return rows.isTextOfCopy(lazyOffset, nodeKey, expected);

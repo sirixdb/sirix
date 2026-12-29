@@ -310,7 +310,7 @@ public final class JsonNodeReadOnlyTrxImpl extends
     if (view == null) {
       if (expected != null && (kind == NodeKind.STRING_VALUE || kind == NodeKind.OBJECT_NAMED_STRING)) {
         final RowRecord row = currentRow();
-        return row.page().isText(row.valueReference(), expected);
+        return row.isText(expected);
       }
     } else if (kind == NodeKind.STRING_VALUE) {
       // Only the standalone string node has an in-place comparison today; everything else of a slot takes

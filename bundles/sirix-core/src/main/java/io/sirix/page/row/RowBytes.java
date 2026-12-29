@@ -57,6 +57,12 @@ final class RowBytes {
     size += length;
   }
 
+  /** Append bytes that another buffer has. The caller has made room. */
+  void appendBytes(final byte[] source, final int from, final int count) {
+    System.arraycopy(source, from, bytes, size, count);
+    size += count;
+  }
+
   /** A hash of a text. */
   static long hash(final MemorySegment source, final long offset, final int length) {
     long hash = length * 0x9E37_79B9_7F4A_7C15L;

@@ -3662,10 +3662,10 @@ class = "io.sirix.page.row.RowColumnEncoder"
 method = "findDifferent"
 descriptor = "(ILjava/lang/foreign/MemorySegment;)V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
-indexes = [131]
+indexes = [135]
 description = "Replaced integer addition with subtraction"
 kind = "equivalent"
-checked_at = "8de3c1de12fef0fc65c800f9d8fb11a2cf77dfaf"
+checked_at = "e5477418b0b5815d07d620c1997cb78bbbef22fd"
 justification = """The table is searched from the place of the hash until an equal entry or a free place. The mask is a
 power of two less one, so stepping back visits every place as stepping on does, and every search and
 every entry of one table steps the same way. The table is cleared before each use and never full. An

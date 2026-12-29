@@ -196,19 +196,6 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    */
   private final AtomicInteger guardCount = new AtomicInteger(0);
 
-  /**
-   * DIAGNOSTIC: Stack trace of where this page was created (only captured when
-   * DEBUG_MEMORY_LEAKS=true). Used to trace where leaked pages come from.
-   */
-  private final StackTraceElement[] creationStackTrace;
-
-  /**
-   * DIAGNOSTIC: Where and on which thread this page was closed (only captured when
-   * DEBUG_MEMORY_LEAKS=true). Lets a reader that observes a closed page report WHO freed it out from
-   * under it (use-after-free triage).
-   */
-  private volatile Throwable closeSite;
-
   /** Diagnostic accessor for the close-site capture (null unless DEBUG_MEMORY_LEAKS). */
   public Throwable getCloseSite() {
     return closeSite;
@@ -271,12 +258,6 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       }
     }
   }
-
-  /**
-   * Non-null only when {@link #DEBUG_MEMORY_LEAKS} is on; the page sets {@code .closed} on this state
-   * in {@link #close()} so the Cleaner action skips the leak log.
-   */
-  private final LeakDetectorState leakDetectorState;
 
   /**
    * Get the creation stack trace for leak diagnostics.
@@ -586,6 +567,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * no slotted frame until somebody needs one, see {@link #slottedForm()}.
    */
   private @Nullable RowLeaf rowLeaf;
+
+  /** The rows of {@link #rowLeaf} once they can be read. A move to a record asks for them, so they are one step away. */
+  private @Nullable RowPage readableRows;
 
   // ==================== CACHED PAGE HEADER VALUES ====================
   // Mirror of header fields from slottedPage MemorySegment.
@@ -4898,6 +4882,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     final KeyValueLeafPage page = new KeyValueLeafPage(recordPageKey, revision, IndexType.DOCUMENT, resourceConfig,
         resourceConfig.areDeweyIDsStored, resourceConfig.recordPersister, references, null, null, -1);
     page.rowLeaf = rowLeaf;
+    page.readableRows = rowLeaf.openRows();
     return page;
   }
 
@@ -4931,6 +4916,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     }
     try {
       leaf.open(recordPageKey, shapes, references);
+      readableRows = leaf.openRows();
     } catch (final RuntimeException | Error failure) {
       close();
       throw failure;
@@ -4944,10 +4930,17 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * overflow page.
    */
   public @Nullable RowPage rows() {
-    final RowLeaf leaf = rowLeaf;
-    return slottedPage != null || leaf == null
-        ? null
-        : leaf.rows(recordPageKey);
+    if (slottedPage != null) {
+      return null;
+    }
+    final RowPage readable = readableRows;
+    if (readable == null) {
+      final RowLeaf leaf = rowLeaf;
+      if (leaf != null) {
+        leaf.rows(recordPageKey); // says that the page was not opened
+      }
+    }
+    return readable;
   }
 
   /**
@@ -6553,6 +6546,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       slottedPageCapacity = 0;
     }
     if (rowLeaf != null) {
+      readableRows = null;
       rowLeaf.close();
       rowLeaf = null;
     }
@@ -7534,6 +7528,28 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * </p>
    */
   private volatile @Nullable ResolvedGlobalStrings resolvedGlobalStrings;
+
+  // The diagnostic fields come last: the JVM lays references out in this order, and in front they would push what every
+  // move reads (the frame, the rows) onto another cache line than the counters.
+
+  /**
+   * DIAGNOSTIC: Stack trace of where this page was created (only captured when
+   * DEBUG_MEMORY_LEAKS=true). Used to trace where leaked pages come from.
+   */
+  private final StackTraceElement[] creationStackTrace;
+
+  /**
+   * DIAGNOSTIC: Where and on which thread this page was closed (only captured when
+   * DEBUG_MEMORY_LEAKS=true). Lets a reader that observes a closed page report WHO freed it out from
+   * under it (use-after-free triage).
+   */
+  private volatile Throwable closeSite;
+
+  /**
+   * Non-null only when {@link #DEBUG_MEMORY_LEAKS} is on; the page sets {@code .closed} on this state
+   * in {@link #close()} so the Cleaner action skips the leak log.
+   */
+  private final LeakDetectorState leakDetectorState;
 
   /**
    * Drop the cached string-region parsed header and payload so the next reader rebuilds. Called from

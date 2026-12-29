@@ -382,7 +382,6 @@ public final class GoldenFormatTest {
   public void rowFormReservationsArePinned() {
     assertEquals(0x04, FormatReservations.RESERVED_ROW_PAGE_FLAG_COMPRESSED_BODY);
     assertEquals(1, FormatReservations.RESERVED_ROW_PAGE_TEXT_CODED_BIT);
-    assertEquals(2, FormatReservations.RESERVED_ROW_PAGE_TEXT_DECIMAL_BIT);
     assertEquals(14, FormatReservations.RESERVED_VALUE_CLASS_TIME_MICROSECONDS);
     assertEquals(15, FormatReservations.RESERVED_VALUE_CLASS_TIME_WITH_OFFSET);
     assertEquals(16, FormatReservations.RESERVED_VALUE_CLASS_PER_VALUE);
@@ -391,9 +390,7 @@ public final class GoldenFormatTest {
     assertEquals(PageKind.ROW_PAGE, PageKind.getKind((byte) 22));
     assertEquals("compressed bodies", purpose(FormatReservations.refusedCompressedRowPageMessage(), notYet));
     assertEquals("texts coded with a symbol table",
-        purpose(FormatReservations.refusedTextColumnMessage(1), notYet));
-    assertEquals("decimal numbers with a common scale",
-        purpose(FormatReservations.refusedTextColumnMessage(2), notYet));
+        purpose(FormatReservations.refusedTextColumnMessage(), notYet));
     assertEquals("times with microseconds", purpose(FormatReservations.refusedValueClassMessage(14), notYet));
     assertEquals("times with a zone offset", purpose(FormatReservations.refusedValueClassMessage(15), notYet));
     assertEquals("fields whose class is stated for each value",

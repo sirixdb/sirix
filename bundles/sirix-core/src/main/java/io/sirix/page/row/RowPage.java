@@ -1,6 +1,5 @@
 package io.sirix.page.row;
 
-import io.sirix.cache.Allocators;
 import io.sirix.exception.SirixIOException;
 import io.sirix.node.LE;
 import io.sirix.node.MemorySegmentBytesIn;
@@ -78,6 +77,8 @@ public final class RowPage {
   static final int LANES_REVISIONS = 64;
   static final int LANES_BODY = 96;
   static final int LANES_BODY_BYTES = 100;
+  /** Where the texts end that the page has behind the body, or the body if it has none. */
+  static final int LANES_TEXTS_END = 104;
 
 
   static final int SIX_BITS = 0x3F;
@@ -114,38 +115,39 @@ public final class RowPage {
   private static final int SHORT_TEXT = 64;
   private static final VarHandle LONG_LE = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
 
+  // A move to a record of another page loads this object from memory. What it reads comes last of each type and the
+  // object has no field that follows from others, so that these fields seldom stand on two cache lines.
   // The fields without an access modifier are read by RowRecord#moveToRow, which has to be one piece.
-  final MemorySegment frame;
   private final int usedBytes;
-  private final long pageKey;
-  final long firstKey;
-  private final ShapeTable table;
-  final long[] entries;
-  final int blocksAt;
-  final int blockShift;
-  private final int lanesAt;
   private final int fragments;
-  final int shapesAt;
   private final int shapes;
   private final int slots;
+  final long firstKey;
+  final int blocksAt;
+  final int blockShift;
+  final int shapesAt;
   private boolean closed;
+  /** What the page owns, to read it. */
+  final MemorySegment frame;
+  final long[] entries;
+  private final ShapeTable table;
+  private final MemorySegment owned;
 
   /**
    * @param frame has the bodies and the table; the page owns it from here on
    * @param slots how many slots its runs have
    */
   RowPage(final MemorySegment frame, final int usedBytes, final long pageKey, final ShapeTable table,
-      final int blocksAt, final int blockShift, final int lanesAt, final int fragments, final int shapesAt,
-      final int shapes, final int slots) {
-    this.frame = frame;
+      final int blocksAt, final int blockShift, final int fragments, final int shapesAt, final int shapes,
+      final int slots) {
+    this.owned = frame;
+    this.frame = RowFrames.toRead(frame);
     this.usedBytes = usedBytes;
-    this.pageKey = pageKey;
     this.firstKey = pageKey << Integer.numberOfTrailingZeros(RowRecords.SLOTS);
     this.table = table;
     this.entries = table.entries();
     this.blocksAt = blocksAt;
     this.blockShift = blockShift;
-    this.lanesAt = lanesAt;
     this.fragments = fragments;
     this.shapesAt = shapesAt;
     this.shapes = shapes;
@@ -171,12 +173,12 @@ public final class RowPage {
   public void close() {
     closed = true;
     VarHandle.fullFence(); // whoever reads what the next owner of the memory writes sees the line above as well
-    Allocators.getInstance().release(frame);
+    RowFrames.release(owned);
   }
 
   /** The page key. */
   public long pageKey() {
-    return pageKey;
+    return firstKey >> Integer.numberOfTrailingZeros(RowRecords.SLOTS);
   }
 
   /** The node key of slot 0. */
@@ -222,12 +224,17 @@ public final class RowPage {
   public int fragmentOf(final int slot) {
     final long run = run(slot);
     return run < 0
-        ? ((int) word(shapeAt(shape(run)) + (long) Long.BYTES) - lanesAt) / LANES_BYTES
+        ? ((int) word(shapeAt(shape(run)) + (long) Long.BYTES) - lanesOf(0)) / LANES_BYTES
         : -1;
   }
 
   int lanesOf(final int fragment) {
-    return lanesAt + fragment * LANES_BYTES;
+    return lanesBehind(blocksAt, blockShift) + fragment * LANES_BYTES;
+  }
+
+  /** Where the lanes start that follow the blocks. */
+  static int lanesBehind(final int blocksAt, final int blockShift) {
+    return blocksAt + (RowRecords.SLOTS >>> blockShift) * BLOCK_BYTES;
   }
 
   int usedShapes() {
@@ -303,6 +310,10 @@ public final class RowPage {
 
   static int last(final long run) {
     return (int) (run >>> RUN_LAST_SHIFT) & TEN_BITS;
+  }
+
+  static boolean isOfOneShape(final long run, final long other) {
+    return ((run ^ other) & (long) TEN_BITS << RUN_SHAPE_SHIFT) == 0;
   }
 
   static int shape(final long run) {
@@ -507,7 +518,7 @@ public final class RowPage {
     VarHandle.loadLoadFence();
     if (closed) {
       throw new IllegalStateException(
-          "Page " + pageKey + " was given back. A copy of a record that outlives its page has to be unbound before");
+          "Page " + pageKey() + " was given back. A copy of a record that outlives its page has to be unbound before");
     }
   }
 
@@ -889,6 +900,10 @@ public final class RowPage {
   }
 
   SirixIOException damage(final String what) {
+    return damage(pageKey(), what);
+  }
+
+  static SirixIOException damage(final long pageKey, final String what) {
     return new SirixIOException("Damaged row page " + pageKey + ": " + what);
   }
 
@@ -897,11 +912,11 @@ public final class RowPage {
         | (long) (body >>> BODY_ALIGNMENT_SHIFT) << REFERENCE_BODY_SHIFT;
   }
 
-  private static long valueOf(final long reference) {
+  static long valueOf(final long reference) {
     return (reference >>> REFERENCE_VALUE_SHIFT & (1L << REFERENCE_BODY_SHIFT - REFERENCE_VALUE_SHIFT) - 1) << VALUE_ALIGNMENT_SHIFT;
   }
 
-  private static long bodyOf(final long reference) {
+  static long bodyOf(final long reference) {
     return (reference >>> REFERENCE_BODY_SHIFT & (1L << REFERENCE_CLASS_SHIFT - REFERENCE_BODY_SHIFT) - 1) << BODY_ALIGNMENT_SHIFT;
   }
 
@@ -909,7 +924,7 @@ public final class RowPage {
     return (int) reference & TEN_BITS;
   }
 
-  private static int classOf(final long reference) {
+  static int classOf(final long reference) {
     return (int) (reference >>> REFERENCE_CLASS_SHIFT);
   }
 
@@ -955,7 +970,15 @@ public final class RowPage {
     return number;
   }
 
-  /** Find a value of a text column: its place in the frame, and in the high 32 bits its length. */
+  /** The bytes of a body and of the texts that the page has behind it. */
+  int heldBytes(final int fragment) {
+    return frame.get(LE.INT, lanesOf(fragment) + (long) LANES_TEXTS_END);
+  }
+
+  /**
+   * Find a value of a text column: its place in the frame, and in the high 32 bits its length, or
+   * {@link PackedTexts#PACKED} for a number that the page has only as a number.
+   */
   private long findText(final long reference) {
     return findText(valueOf(reference), bodyOf(reference), rankOf(reference));
   }
@@ -964,6 +987,9 @@ public final class RowPage {
     final MemorySegment here = frame; // the checks of the segment are made once then
     final long texts = load(here, at);
     final long where = load(here, at + Long.BYTES);
+    if (where < 0) {
+      return PackedTexts.find(here, body, texts, where, rank, pageKey());
+    }
     final long bit = (where & BIT_MASK) + (long) rank * ((int) (where >>> VALUE_STRIDE_SHIFT) & SEVEN_BITS);
     final long code = bits(here, body, bit, (int) (where >>> VALUE_WIDTH_SHIFT) & SEVEN_BITS);
     if (texts < 0) {
@@ -1055,20 +1081,37 @@ public final class RowPage {
 
   /** Whether the text of a record is this one. Nothing is allocated unless it is a time of this length. */
   public boolean isText(final long reference, final byte[] expected) {
-    final int valueClass = classOf(reference);
+    return isText(classOf(reference), valueOf(reference), bodyOf(reference), rankOf(reference), expected);
+  }
+
+  boolean isText(final int valueClass, final long at, final long body, final int rank, final byte[] expected) {
     if (valueClass != ValueClass.TEXT) {
-      return TimestampText.length(valueClass) == expected.length && Arrays.equals(text(reference), expected);
+      return TimestampText.length(valueClass) == expected.length
+          && Arrays.equals(text(valueClass, at, body, rank), expected);
     }
-    final long found = findText(reference);
-    if ((int) (found >>> 32) != expected.length) {
-      return false;
+    final long found = findText(at, body, rank);
+    return (int) (found >>> 32) == expected.length && hasBytes((int) found, expected);
+  }
+
+  /** Whether these bytes stand at a place of the frame. Eight are compared at a time, the last ones twice. */
+  private boolean hasBytes(final long at, final byte[] expected) {
+    final MemorySegment here = frame; // the checks of the segment are made once then
+    if (expected.length >>> 3 == 0) {
+      for (int i = 0; i < expected.length; i++) {
+        if (here.get(ValueLayout.JAVA_BYTE, at + i) != expected[i]) {
+          return false;
+        }
+      }
+      return true;
     }
-    for (int i = 0; i < expected.length; i++) {
-      if (frame.get(ValueLayout.JAVA_BYTE, (int) found + (long) i) != expected[i]) {
+    int from = 0;
+    for (int words = expected.length - 1 >>> 3; words != 0; words--, from += Long.BYTES) {
+      if (load(here, at + from) != (long) LONG_LE.get(expected, from)) {
         return false;
       }
     }
-    return true;
+    final int last = expected.length - Long.BYTES;
+    return load(here, at + last) == (long) LONG_LE.get(expected, last);
   }
 
   /**
@@ -1085,12 +1128,16 @@ public final class RowPage {
       case ValueClass.INTEGER -> (int) number(valueClass, at, body, rank);
       case ValueClass.LONG -> number(valueClass, at, body, rank);
       case ValueClass.DOUBLE -> Double.longBitsToDouble(number(valueClass, at, body, rank));
-      default -> bytesNumber(findText(at, body, rank));
+      default -> bytesNumber(at, body, rank);
     };
   }
 
   /** A number that is stored as its tag and its bytes. */
-  private Number bytesNumber(final long found) {
+  private Number bytesNumber(final long at, final long body, final int rank) {
+    final long found = findText(at, body, rank);
+    if (found == PackedTexts.PACKED) {
+      return PackedTexts.decimalNumber(frame, body, load(frame, at), load(frame, at + Long.BYTES), rank, pageKey());
+    }
     final int length = (int) (found >>> 32);
     if (!RowRecords.isNumberOfBytes(frame, (int) found, length)) {
       throw damage(RowRecords.NOT_ONE_NUMBER);

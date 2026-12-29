@@ -203,12 +203,6 @@ public final class FormatReservations {
    */
   public static final int RESERVED_ROW_PAGE_TEXT_CODED_BIT = 0x0001;
 
-  /**
-   * The bit of a text-column descriptor of a row page that is reserved for decimal numbers with a
-   * common scale (FMT-269).
-   */
-  public static final int RESERVED_ROW_PAGE_TEXT_DECIMAL_BIT = 0x0002;
-
   /** Value class of a shape reserved for a time with microseconds (FMT-269). */
   public static final int RESERVED_VALUE_CLASS_TIME_MICROSECONDS = 14;
 
@@ -348,19 +342,14 @@ public final class FormatReservations {
   }
 
   /**
-   * The message of a refusal of a text column of a row page with a reserved bit (FMT-269). Only the
-   * refusal calls this.
+   * The message of a refusal of a text column of a row page with
+   * {@link #RESERVED_ROW_PAGE_TEXT_CODED_BIT} (FMT-269). Only the refusal calls this.
    *
-   * @param descriptor the descriptor of the column, with {@link #RESERVED_ROW_PAGE_TEXT_CODED_BIT} or
-   *        {@link #RESERVED_ROW_PAGE_TEXT_DECIMAL_BIT}
    * @return the message
    */
-  public static String refusedTextColumnMessage(final int descriptor) {
-    return (descriptor & RESERVED_ROW_PAGE_TEXT_CODED_BIT) != 0
-        ? withReservation("A text column is coded", "bit 0 of a text descriptor of a row page",
-            "reserved for texts coded with a symbol table", "page")
-        : withReservation("A text column has decimal numbers", "bit 1 of a text descriptor of a row page",
-            "reserved for decimal numbers with a common scale", "page");
+  public static String refusedTextColumnMessage() {
+    return withReservation("A text column is coded", "bit 0 of a text descriptor of a row page",
+        "reserved for texts coded with a symbol table", "page");
   }
 
   /**

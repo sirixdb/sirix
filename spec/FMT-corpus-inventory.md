@@ -347,6 +347,7 @@ members that hold the forms of the section before therefore store hashes, so tha
 
 | Form | Status |
 |---|---|
+| `DecimalBytes.TAG` | part of `ValueClass.NUMBER_BYTES`: the first byte of a decimal number |
 | `RowPageImage.FLAG_OVERFLOW` | `json-rows` |
 | `RowPageImage.FLAG_SALT` | `json-defaults` |
 | `RowPageLayout.FLAG_GAP_LANE` | `json-rows` |
@@ -388,7 +389,14 @@ members that hold the forms of the section before therefore store hashes, so tha
 | `row-record:STRING_VALUE` | `json-rows` |
 | `row-revision:base` | `json-rows` |
 | `row-revision:dictionary` | `json-rows` |
+| `row-text:decimals` | `json-packed-texts` |
+| `row-text:decimals-in-dictionary` | `json-packed-texts` |
 | `row-text:dictionary` | `json-rows` |
+| `row-text:divisor` | `json-packed-texts` |
+| `row-text:letters` | `json-packed-texts` |
+| `row-text:letters-in-dictionary` | `json-packed-texts` |
+| `row-text:numbers` | `json-packed-texts` |
+| `row-text:numbers-in-dictionary` | `json-packed-texts` |
 | `row-text:own` | `json-rows` |
 | `shape-table:older-segments` | `json-rows` |
 

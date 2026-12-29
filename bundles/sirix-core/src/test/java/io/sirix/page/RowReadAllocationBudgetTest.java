@@ -150,8 +150,7 @@ final class RowReadAllocationBudgetTest {
     return sum;
   }
 
-  @Test
-  void aCursorThatStaysOnAPageOfRowsAllocatesNothing() throws Exception {
+  private Path storeOfRows(final String document) {
     final Path file = directory.resolve("db");
     Databases.createJsonDatabase(new DatabaseConfiguration(file));
     try (final ForcedForms _ = ForcedForms.rows();
@@ -159,14 +158,77 @@ final class RowReadAllocationBudgetTest {
       database.createResource(ResourceConfiguration.newBuilder("r").build());
       try (final JsonResourceSession session = database.beginResourceSession("r");
           final JsonNodeTrx writer = session.beginNodeTrx()) {
-        final StringBuilder document = new StringBuilder("[{\"n\":0,\"t\":\"zero\",\"b\":true,\"z\":null}");
-        for (int i = 1; i < 400; i++) {
-          document.append(",{\"n\":").append(i).append(",\"t\":\"text ").append(i).append("\",\"b\":true,\"z\":null}");
-        }
-        writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(document.append(']').toString()));
+        writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(document));
       }
     }
     Databases.clearGlobalCaches();
+    return file;
+  }
+
+  private static int equalTexts(final JsonNodeReadOnlyTrx cursor, final long from, final byte[][] texts) {
+    int equal = 0;
+    cursor.moveTo(from);
+    for (final byte[] text : texts) {
+      if (cursor.valueEquals(text)) {
+        equal++;
+      }
+      cursor.moveToRightSibling();
+    }
+    return equal;
+  }
+
+  /** The texts of an array are compared where they are. */
+  @Test
+  void aCursorThatComparesTextsOnAPageOfRowsAllocatesNothing() throws Exception {
+    final StringBuilder document = new StringBuilder("[");
+    for (int i = 0; i < 2_000; i++) {
+      document.append('"').append(text(i)).append("\",");
+    }
+    final Path file = storeOfRows(document.append("\"last\"]").toString());
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(file);
+        final JsonResourceSession session = database.beginResourceSession("r");
+        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx()) {
+      cursor.moveToDocumentRoot();
+      cursor.moveToFirstChild();
+      cursor.moveToFirstChild();
+      final long first = PageLayout.SLOT_COUNT + 5;
+      final int skipped = (int) (first - cursor.getNodeKey());
+      final byte[][] texts = new byte[800][];
+      for (int i = 0; i < texts.length; i++) {
+        // Every fourth is another text of the same length.
+        texts[i] = text(skipped + i + (i % 4 == 0
+            ? 1
+            : 0)).getBytes(StandardCharsets.UTF_8);
+      }
+      final long expanded = RowLeaf.expandedPages();
+      assertEquals(600, equalTexts(cursor, first, texts));
+      final Windows windows = ZeroAllocationBudget.assertAllocatesNothing(Lane.NO_TOP_TIER, "texts of a row page",
+          OPERATIONS, 3, (operations, plantedObjects) -> {
+            long equal = 0;
+            for (int i = 0; i < operations; i++) {
+              equal += equalTexts(cursor, first, texts);
+              if (i < plantedObjects) {
+                ZeroAllocationBudget.plant();
+              }
+            }
+            return equal;
+          });
+      assertEquals(600L * OPERATIONS, windows.results()[0]);
+      assertEquals(expanded, RowLeaf.expandedPages(), "the page made its slotted form");
+    }
+  }
+
+  private static String text(final int number) {
+    return "text " + (10_000 + number * 7);
+  }
+
+  @Test
+  void aCursorThatStaysOnAPageOfRowsAllocatesNothing() throws Exception {
+    final StringBuilder document = new StringBuilder("[{\"n\":0,\"t\":\"zero\",\"b\":true,\"z\":null}");
+    for (int i = 1; i < 400; i++) {
+      document.append(",{\"n\":").append(i).append(",\"t\":\"text ").append(i).append("\",\"b\":true,\"z\":null}");
+    }
+    final Path file = storeOfRows(document.append(']').toString());
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(file);
         final JsonResourceSession session = database.beginResourceSession("r");
         final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx()) {

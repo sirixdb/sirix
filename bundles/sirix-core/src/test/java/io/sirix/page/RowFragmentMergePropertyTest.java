@@ -41,7 +41,10 @@ final class RowFragmentMergePropertyTest {
   /** A fragment with records, whole records in overflow pages, or both, in one of the forms. */
   private static Fragment fragment(final Random random, final long pageKey, final int number, final boolean rows,
       final ShapeAppender shapes) {
-    List<RowRecordFixture> records = RowPageFixture.random(random, pageKey);
+    // Every fragment may have packed columns, so that they are read from other bodies than the first too.
+    List<RowRecordFixture> records = random.nextInt(3) == 0
+        ? PackedColumnFixture.random(random)
+        : RowPageFixture.random(random, pageKey);
     if (random.nextInt(3) == 0) {
       final int keep = random.nextInt(8); // a small change, as most fragments are
       records = records.stream().filter(_ -> random.nextInt(8) <= keep).toList();

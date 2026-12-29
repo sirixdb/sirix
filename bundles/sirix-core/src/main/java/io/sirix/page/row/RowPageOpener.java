@@ -1,6 +1,5 @@
 package io.sirix.page.row;
 
-import io.sirix.cache.Allocators;
 import io.sirix.node.LE;
 
 import org.jspecify.annotations.Nullable;
@@ -38,6 +37,7 @@ public final class RowPageOpener {
 
   private final RowPageDirectory directory = new RowPageDirectory();
   private byte[] body = new byte[0];
+  private byte[] texts = new byte[0];
 
   // The runs of the page that is being made, by their first slot.
   private final long[] starts = new long[WORDS];
@@ -100,17 +100,24 @@ public final class RowPageOpener {
       overflowValues += directory.overflowValues(shape);
     }
     shapes = directory.shapes;
-    final int used = place(aligned(bodyBytes), 1, directory.columns.places);
+    final int textsEnd = directory.placeTexts(bodyBytes);
+    final int textBytes = textsEnd - bodyBytes;
+    if (textBytes != 0) {
+      texts = ScratchBytes.withRoom(texts, textBytes + Long.BYTES);
+      directory.writeTexts(image, texts, bodyBytes);
+    }
+    final int used = place(aligned(textsEnd), 1, directory.columns.places);
     final boolean fits = used <= image.byteSize();
     frame = fits
         ? image
-        : Allocators.getInstance().allocate(used);
+        : RowFrames.allocate(used);
     // Nothing from here on can fail: every check is made.
     if (!fits) {
       MemorySegment.copy(image, 0, frame, 0, bodyBytes);
-      Allocators.getInstance().release(image);
+      RowFrames.release(image);
     }
-    writeLanes(bodyBytes);
+    MemorySegment.copy(texts, 0, frame, ValueLayout.JAVA_BYTE, bodyBytes, textBytes);
+    writeLanes(bodyBytes, textsEnd);
     for (int shape = 0; shape < shapes; shape++) {
       writeShape(shape, directory.firstLongOfShape[shape],
           valuesAt + directory.columns.firstPlace[shape] * VALUE_BYTES, lanesAt, 0);
@@ -158,7 +165,7 @@ public final class RowPageOpener {
       values += addLiveRuns(fragment, i, table.longs(), live);
       if (runs != before) {
         kept++;
-        bytes += aligned(fragment.bodyBytes(0));
+        bytes += aligned(fragment.heldBytes(0));
       }
     }
     if (kept == 0) {
@@ -168,7 +175,7 @@ public final class RowPageOpener {
       throw new IllegalArgumentException("The fragments of page " + pageKey + " have " + bytes + " bytes");
     }
     final int used = place((int) bytes, kept, values);
-    frame = Allocators.getInstance().allocate(used);
+    frame = RowFrames.allocate(used);
     copyFragments(fragments);
     writeBlocks();
     return page(used, pageKey, table, kept);
@@ -270,11 +277,11 @@ public final class RowPageOpener {
       final RowPage source = fragments.get(fragmentOfShape[shape]);
       if (fragmentOfShape[shape] != fragment) {
         if (fragment != NOT_USED) {
-          bodyAt += aligned(fragments.get(fragment).bodyBytes(0));
+          bodyAt += aligned(fragments.get(fragment).heldBytes(0));
           lanes += LANES_BYTES;
         }
         fragment = fragmentOfShape[shape];
-        MemorySegment.copy(source.frame(), 0, frame, bodyAt, source.bodyBytes(0));
+        MemorySegment.copy(source.frame(), 0, frame, bodyAt, source.heldBytes(0));
         MemorySegment.copy(source.frame(), source.lanesOf(0), frame, lanes, LANES_BYTES);
         frame.set(LE.INT, lanes + (long) RowPage.LANES_BODY, bodyAt);
       }
@@ -292,7 +299,7 @@ public final class RowPageOpener {
     blockShift = runs > ROWS_OF_LARGE_BLOCKS
         ? 5
         : 6;
-    lanesAt = blocksAt + (RowRecords.SLOTS >>> blockShift) * BLOCK_BYTES;
+    lanesAt = RowPage.lanesBehind(blocksAt, blockShift);
     shapesAt = lanesAt + fragments * LANES_BYTES;
     valuesAt = shapesAt + (shapes + 1) * SHAPE_BYTES;
     runsAt = valuesAt + values * VALUE_BYTES;
@@ -365,7 +372,7 @@ public final class RowPageOpener {
     frame.set(LE.INT, at + 12, bodyAt);
   }
 
-  private void writeLanes(final int bodyBytes) {
+  private void writeLanes(final int bodyBytes, final int textsEnd) {
     for (int lane = 0; lane < RowPageLayout.LANES; lane++) {
       final long at = lanesAt + (long) (lane < RowPageLayout.LINK_LANES
           ? lane * LANE_BYTES
@@ -376,11 +383,12 @@ public final class RowPageOpener {
     frame.set(LE.LONG, lanesAt + (long) RowPage.LANES_LISTED, directory.placeOfListed());
     frame.set(LE.INT, lanesAt + (long) RowPage.LANES_BODY, 0);
     frame.set(LE.INT, lanesAt + (long) RowPage.LANES_BODY_BYTES, bodyBytes);
+    frame.set(LE.INT, lanesAt + (long) RowPage.LANES_TEXTS_END, textsEnd);
   }
 
   private RowPage page(final int used, final long pageKey, final ShapeTable table, final int fragments) {
     final MemorySegment made = frame;
     frame = MemorySegment.NULL; // the page owns it
-    return new RowPage(made, used, pageKey, table, blocksAt, blockShift, lanesAt, fragments, shapesAt, shapes, slots);
+    return new RowPage(made, used, pageKey, table, blocksAt, blockShift, fragments, shapesAt, shapes, slots);
   }
 }

@@ -32,6 +32,9 @@ public final class RowRecord {
   /** What a lookup reads at most: where rows start, where the runs are, the run, the shape. */
   private static final int LONGS_OF_LOOKUP = 4;
 
+  /** The page has not written out a text for the row. */
+  private static final long NOT_OF_ROWS = -1;
+
   private @Nullable RowPage page;
   private long[] entries = new long[0];
   // The slots of the row that the page has, as node keys.
@@ -430,6 +433,11 @@ public final class RowRecord {
    */
   public int copyText(final byte[] target) {
     return pageWithPlaces().copyText(ShapeEntry.valueClass(head), valueAt(), body, RowPage.rank(run), target);
+  }
+
+  /** Whether the text of the record is this one, as {@link RowPage#isText}. */
+  public boolean isText(final byte[] expected) {
+    return pageWithPlaces().isText(ShapeEntry.valueClass(head), valueAt(), body, RowPage.rank(run), expected);
   }
 
   /** Whether the text of the record is stored as a time, and so has ASCII characters only. */

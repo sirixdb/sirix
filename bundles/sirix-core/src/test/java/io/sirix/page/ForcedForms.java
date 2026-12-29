@@ -6,6 +6,10 @@ package io.sirix.page;
 import io.sirix.exception.SirixIOException;
 import io.sirix.node.BytesOut;
 import io.sirix.page.interfaces.Page;
+import io.sirix.page.row.RowRecord;
+import io.sirix.page.row.RowPageEncoder;
+import io.sirix.page.row.RowPageModel;
+import io.sirix.page.row.ShapeFixture;
 import io.sirix.page.row.ShapeAppender;
 import io.sirix.page.row.ShapeTable;
 import org.jspecify.annotations.Nullable;
@@ -40,9 +44,13 @@ public final class ForcedForms implements AutoCloseable {
   }
 
   private static final AtomicLong ROW_PAGES = new AtomicLong();
+  private static final AtomicLong ROW_PAGES_OF_COMPRESSED_TEXTS = new AtomicLong();
   private static final AtomicLong SLOTTED_PAGES = new AtomicLong();
   private static final AtomicLong BOTH_FORMS = new AtomicLong();
   private static final Map<String, Integer> DECLINED = new TreeMap<>();
+  /** How many row pages have a column of each packed form (FMT-278). */
+  private static final Map<String, Integer> PACKED = new TreeMap<>();
+  private static volatile boolean countsPacked;
 
   private ForcedForms() {}
 
@@ -59,6 +67,7 @@ public final class ForcedForms implements AutoCloseable {
       @Override
       public void change(final KeyValueLeafPage page, final BytesOut<?> image, final long start,
           final ShapeAppender shapes) {
+        super.change(page, image, start, shapes);
         final ShapeAppender others = choice.shapes(page.getPageKey(), shapes);
         final byte[] all = image.toByteArray();
         byte[] stored = Arrays.copyOfRange(all, Math.toIntExact(start), all.length);
@@ -92,6 +101,24 @@ public final class ForcedForms implements AutoCloseable {
     });
   }
 
+  /** Read each row page that is stored from here on with a second decoder, for {@link #packedColumns()}. */
+  public ForcedForms countingPacked(final boolean counts) {
+    countsPacked = counts;
+    return this;
+  }
+
+  private static void countPacked(final KeyValueLeafPage page, final ShapeAppender shapes) {
+    final RowPageEncoder encoder = RowPageEncoder.current();
+    for (final String section : RowPageModel.read(Arrays.copyOf(encoder.body(), encoder.bodyBytes()),
+        page.getPageKey(), ShapeFixture.shapes(shapes.table())).sections) {
+      if (section.startsWith("numbers") || section.startsWith("letters")) {
+        synchronized (PACKED) {
+          PACKED.merge(section, 1, Integer::sum);
+        }
+      }
+    }
+  }
+
   private static ForcedForms put(final DocumentPageForms.Rule rule) {
     assertNull(DocumentPageForms.ruleOfTests, "forms are forced already");
     DocumentPageForms.ruleOfTests = rule;
@@ -101,14 +128,26 @@ public final class ForcedForms implements AutoCloseable {
   @Override
   public void close() {
     DocumentPageForms.ruleOfTests = null;
+    countsPacked = false;
   }
 
   private abstract static class Counting implements DocumentPageForms.Rule {
+    @Override
+    public void change(final KeyValueLeafPage page, final BytesOut<?> image, final long start,
+        final ShapeAppender shapes) {
+      if (countsPacked) {
+        countPacked(page, shapes);
+      }
+    }
+
     @Override
     public void stored(final KeyValueLeafPage page, final boolean rows, final @Nullable String declined,
         final boolean both) {
       if (both) {
         BOTH_FORMS.incrementAndGet();
+      }
+      if (rows && page.getFsstSymbolTable() != null) {
+        ROW_PAGES_OF_COMPRESSED_TEXTS.incrementAndGet();
       }
       (rows
           ? ROW_PAGES
@@ -125,6 +164,11 @@ public final class ForcedForms implements AutoCloseable {
     return ROW_PAGES.get();
   }
 
+  /** Row pages whose texts the writer had compressed with FSST, and that have them as they were. */
+  public static long rowPagesOfCompressedTexts() {
+    return ROW_PAGES_OF_COMPRESSED_TEXTS.get();
+  }
+
   public static long slottedPages() {
     return SLOTTED_PAGES.get();
   }
@@ -136,6 +180,12 @@ public final class ForcedForms implements AutoCloseable {
 
   public static long expandedPages() {
     return RowLeaf.expandedPages();
+  }
+
+  public static Map<String, Integer> packedColumns() {
+    synchronized (PACKED) {
+      return new TreeMap<>(PACKED);
+    }
   }
 
   public static Map<String, Integer> declined() {

@@ -18,6 +18,9 @@ import net.jqwik.api.Provide;
 import net.jqwik.api.constraints.IntRange;
 import net.jqwik.api.constraints.Size;
 
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import java.lang.foreign.MemorySegment;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -25,6 +28,9 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.stream.IntStream;
+import java.util.Random;
+import java.util.LinkedHashSet;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -447,10 +453,16 @@ final class RowSizeBoundPropertyTest {
     mixed.addAll(texts);
     mixed.addAll(others);
     mixed.add(NO_DAY);
-    final List<String> page = mixed.subList(Math.max(0, mixed.size() - 400), mixed.size());
-    final List<Column> columns = List.of(Column.ofTexts(page));
-    final long body = bodyBytes(records(columns, true));
-    final long bound = boundBytes(columns);
+    final List<Column> columns = List.of(Column.ofTexts(lastOf(mixed)));
+    final long packed = boundBytes(columns);
+    final long packedBody = bodyBytes(records(columns, true));
+    assertTrue(packed <= packedBody, () -> packed + " of " + packedBody);
+    // Texts of one length may be packed in fewer bytes than they have; a text of another length rules that out.
+    mixed.add("of another length");
+    final List<String> page = lastOf(mixed);
+    final List<Column> plain = List.of(Column.ofTexts(page));
+    final long body = bodyBytes(records(plain, true));
+    final long bound = boundBytes(plain);
     assertTrue(bound <= body, () -> bound + " of " + body);
     // Each different text is there at least once, that of a day which no month has included, and a bit or more says
     // where it starts or ends.
@@ -458,5 +470,130 @@ final class RowSizeBoundPropertyTest {
         new HashSet<>(page).stream().filter(text -> text.indexOf('-') < 0 || text.equals(NO_DAY)).toList();
     final long least = different.stream().mapToLong(String::length).sum() + different.size() / Byte.SIZE;
     assertTrue(bound >= least, () -> bound + " with " + least + " bytes of texts");
+  }
+
+  private static List<String> lastOf(final List<String> texts) {
+    return List.copyOf(texts.subList(Math.max(0, texts.size() - 400), texts.size()));
+  }
+
+  /** A column that has a packed form, and what some of its texts do not tell: mostly its head, with the common parts. */
+  private record Packable(List<String> texts, int unknown) {
+  }
+
+  /** All texts are different, so no form needs the places of a dictionary. */
+  private static Packable packable(final Random random) {
+    final int count = 40 + random.nextInt(260);
+    final Set<String> texts = new LinkedHashSet<>();
+    if (random.nextBoolean()) {
+      final long least = random.nextLong() >> 2 + random.nextInt(50);
+      final long step = random.nextInt(4) == 0
+          ? 1L << 40 // no divisor of a column
+          : 1 + random.nextInt(random.nextBoolean()
+              ? 4
+              : (1 << 26) - 1);
+      final int range = count << random.nextInt(9);
+      while (texts.size() < count) {
+        texts.add(Long.toString(least + step * random.nextInt(range)));
+      }
+      // With other numbers the column can have a divisor of this step, which would save up to 47 bits of each.
+      final int unknownOfWords = step == 1L << 40
+          ? 6 * count
+          : 0;
+      return new Packable(List.copyOf(texts), 2 + Long.BYTES + Integer.BYTES + unknownOfWords);
+    }
+    final String[] alphabets = {"0123456789abcdef", "ACGT", "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"};
+    final String alphabet = alphabets[random.nextInt(alphabets.length)];
+    final int[] lengths = {8, 9, 32, 127, 128};
+    final int length = lengths[random.nextInt(lengths.length)];
+    final int middle = length > 30 && random.nextBoolean()
+        ? 8 + random.nextInt(9)
+        : 0;
+    final int front = length > 30
+        ? random.nextInt(7)
+        : 0;
+    while (texts.size() < count) {
+      final StringBuilder text = new StringBuilder("/".repeat(front));
+      while (text.length() < length - middle) {
+        text.append(alphabet.charAt(random.nextInt(alphabet.length())));
+      }
+      texts.add(text.insert(length / 2, "=".repeat(middle)).toString());
+    }
+    return new Packable(List.copyOf(texts), 2 + 6 + 2 * 4 + front + middle);
+  }
+
+  private static RowSizeBound take(final RowSizeBound bound, final List<String> texts) {
+    bound.clear();
+    bound.startTexts();
+    for (final String text : texts) {
+      final byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+      bound.takeText(MemorySegment.ofArray(bytes), 0, bytes.length);
+    }
+    return bound;
+  }
+
+  private static long some(final RowSizeBound bound, final List<String> texts) {
+    take(bound, texts).addSomeTexts(texts.size(), texts.stream().mapToLong(String::length).sum(),
+        texts.stream().mapToInt(String::length).max().orElseThrow());
+    return bound.valueBytes();
+  }
+
+  /** A bound that is new has nothing from the pages before, and one that is not knows the same. */
+  @Property(tries = 300)
+  void theBoundKnowsAColumnThatIsPacked(@ForAll final long seed) {
+    final Packable packable = packable(new Random(seed));
+    final List<Column> columns = List.of(Column.ofTexts(packable.texts()));
+    requireNear(columns, 1);
+    final long all = packable.texts().stream().mapToLong(String::length).sum();
+    final RowSizeBound fresh = take(new RowSizeBound(), packable.texts());
+    fresh.addTexts(packable.texts().size(), all, packable.texts().size(), all,
+        packable.texts().stream().mapToInt(String::length).max().orElseThrow());
+    assertEquals(boundBytes(columns), fresh.bytes());
+  }
+
+  /** Of some texts of a column their words are known, but no head: other texts can make it shorter. */
+  @Property(tries = 300)
+  void theBoundOfSomeTextsKnowsTheirWords(@ForAll final long seed) {
+    final Random random = new Random(seed);
+    final Packable packable = packable(random);
+    final List<String> texts = packable.texts();
+    final List<Column> columns = List.of(Column.ofTexts(texts));
+    final long columnBytes = bodyBytes(records(columns, true)) - bodyBytes(records(columns, false));
+    final long known = some(REUSED, texts);
+    assertTrue(known <= columnBytes, () -> known + " of " + columnBytes + " " + texts);
+    assertTrue(columnBytes - known <= packable.unknown() + 1, () -> known + " of " + columnBytes + " " + texts);
+    assertEquals(known, some(new RowSizeBound(), texts));
+    final long part = some(REUSED, texts.subList(0, 1 + random.nextInt(texts.size())));
+    assertTrue(part <= columnBytes, () -> part + " of a part of " + columnBytes + " " + texts);
+  }
+
+  /** One text alone is not packed, but the column of a known text can have a second one, and then both are. */
+  @ParameterizedTest
+  @ValueSource(ints = {8, 32, 128})
+  void theBoundOfOneTextIsNotAboveAColumnOfTwo(final int length) {
+    final String known = "AC".repeat(length / 2);
+    final List<Column> columns = List.of(Column.ofTexts(List.of(known, "CA".repeat(length / 2))));
+    final long columnBytes = bodyBytes(records(columns, true)) - bodyBytes(records(columns, false));
+    final long bound = some(REUSED, List.of(known));
+    assertTrue(bound <= columnBytes, () -> bound + " of " + columnBytes);
+  }
+
+  /** The range of these numbers is not below 2^63, so the column has no divisor and the bound counts with none. */
+  @Test
+  void theBoundOfSomeNumbersOfAllSizesIsThatOfWholeWords() {
+    final List<String> texts = new ArrayList<>();
+    for (long number = -(1L << 62) - (1L << 61); number <= 1L << 62; number += 1L << 57) {
+      texts.add(Long.toString(number));
+    }
+    assertEquals(texts.size() * 8L, some(REUSED, texts));
+  }
+
+  /** Nobody has said how many texts a path has. More than a page can have are texts of a plain column. */
+  @Test
+  void aPathWithMoreTextsThanAPageHasIsNotPacked() {
+    final List<String> texts = IntStream.range(0, 1_025).mapToObj(Integer::toString).toList();
+    final long all = texts.stream().mapToLong(String::length).sum();
+    final RowSizeBound bound = take(REUSED, texts);
+    bound.addTexts(texts.size(), all, texts.size(), all, 4);
+    assertTrue(bound.valueBytes() > all);
   }
 }
