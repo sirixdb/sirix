@@ -2369,7 +2369,7 @@ each time the page is written. It decides about bytes only: whichever form a pag
 same answer (FMT-272). A writer MUST take the row form when none of the following holds and the
 image of the row page, together with the bytes that its new shapes count for, takes at
 most 90 % of the bytes of the slotted form, both before the byte pipeline of the resource. It MUST take the slotted form otherwise. The choice of one
-page never fails a commit.
+page never fails a commit. No setting of a user decides about it.
 
 | Limit | At the limit |
 |---|---|
@@ -2382,13 +2382,43 @@ page never fails a commit.
 | a link to a node key below 0, or a page key above 2^53 - 1 | slotted form |
 | a body of more than 262,080 bytes, which with its table would not fit the largest frame of page memory | slotted form |
 | a record in the overflow-slot sidecar of FMT-201's record page | slotted form |
-| a text compressed with FSST (string payload flag 1) | slotted form; a writer that wants the row form encodes the page before texts are compressed |
+| a text compressed with FSST (string payload flag 1) | the row form has the text as it was before; with more than 1,023 bytes then, or without its symbol table: slotted form |
 | a value above the inline limit of 1,023 bytes | overflow page, as in the slotted form |
 | a record in the general form, without a field table and with kind 0 in the slot directory. The writer gives it to a record that fits into 1,023 bytes only so, such as a text of 1,009 to 1,014 bytes | slotted form |
 | a record whose image is not the one the 1.0 record writer gives: a varint that is not minimal, a field that is not where the field table says, a kind, tag or flag that is not listed in FMT-261 and FMT-263, a stored hash other than 0 | slotted form |
 
+*When a page is asked.* The choice is made where the image of a record page is made, and nowhere else. Every
+way that writes document pages makes its images there, so a page is asked once for each image:
+
+| Way | When the image is made |
+|---|---|
+| commit | when the page is written, one page after the other in the order of the tree, each behind its overflow pages |
+| commit with a byte pipeline, or of a page with a symbol table or a global dictionary | ahead of the first page of the tree and on several threads; for a page with an overflow page that is not written yet, when the page is written |
+| flush within a transaction, asynchronous commit | on several threads, from a copy of the page, or from the page itself if nobody can change it any more |
+| parallel import | its workers hand over whole pages, which a flush or the commit then writes as all others |
+| page that a storage epoch spilled | when it is spilled; the commit copies the image and asks only a page that it encodes again |
+| revert | as a commit. Pages of the older revision that did not change are named again and keep their form |
+
+An image that names an overflow page without a place in the data file is never stored. A page MUST NOT be
+asked for it, so that it leaves no shape and nothing on an account. A page that is flushed, changed and
+written again in one transaction is asked again. The shapes of the first image stay in the table of the
+transaction then.
+
+*What is compared.* The bytes of the slotted form are those of the image that this writer would write at this
+moment, with its regions, and with its texts compressed with FSST or replaced by numbers of a global
+dictionary where the resource has that. Where the encoder of that form prefers one of several codecs because
+of pages that it has written before, this preference counts as it is. Neither side counts what is outside
+of the page, such as the symbol table or the global dictionary. The writer MAY choose without making
+both images when bounds of their sizes already decide; the choice, the shapes that are added and the accounts
+MUST be the same as with both images.
+
+*A row page that changes.* The first change in a transaction gives the page the slotted form in
+memory. Nothing remembers that it was a row page: when it is written, it is asked like a new one. A fragment
+has the records that it stores and no others, and is asked by itself, so a chain of fragments can have
+both forms.
+
 *Nothing is guessed.* The encoder MUST either produce an image from which every record comes back
-byte for byte, or say that the page keeps the slotted form. It MUST NOT store a value that is only equal
+byte for byte, a text that was compressed with FSST as it was before, or say that the page keeps the slotted form. It MUST NOT store a value that is only equal
 or near. Where the state of the page contradicts itself, such as an overflow value without its
 reference, the writer MUST refuse the commit.
 
@@ -2418,7 +2448,9 @@ the choice for sizes of exactly 90 % and one byte more, and for a page that is s
 shapes. Repeat a page that saves d, whose shape takes b bytes, and require the row form with the ceil(b / d)-th,
 also over several commits. Require that a page that saves nothing without its shapes puts nothing on an
 account, and that a store without a repeated shape gets no shape. In a store of objects with 105 fields
-require the row form for all but the first pages. Fill the table and require that known shapes still encode, that a new one is declined, and that
+require the row form for all but the first pages. For arbitrary pages compare form, image, shapes and accounts
+with those of a writer that makes both images of every page. For each way of the table above require row pages in the
+store, and for an image that is not stored that the shape table and the accounts are as before. Fill the table and require that known shapes still encode, that a new one is declined, and that
 the table is the same afterwards.
 
 ### FMT-266 — Shape table
@@ -2496,6 +2528,11 @@ page, so a row page is never visible without the shapes it names. Within a commi
 written after the last page that can add a shape and before the revision root. A crash before the beacon
 leaves neither the pages nor the table reachable, and the shapes that the interrupted commit added do
 not exist; the next commit gives their numbers again.
+
+*Order.* Threads that make images at the same time number new shapes as they come to them, so two runs of one
+import can give one shape different numbers. Their pages differ without that too: the
+salt is random, and each thread has codec preferences of its own. A commit that makes its images one
+after the other gives the same numbers for the same history.
 
 *Rollback.* The shapes that a transaction adds are visible to itself only. A rollback or a failed
 commit forgets them.
@@ -2661,15 +2698,19 @@ rest of the resource reads.
 
 A resource without a row page MUST store the bytes, read the pages and write the pages that it would
 without FMT-260 to FMT-270, for its creation, for opening it, for every commit, and for every read.
-Opening a transaction MUST NOT look for a shape table. The one additional step of a commit is to see that no
-shape was added.
+Opening a transaction MUST NOT look for a shape table. A commit has two additional steps: it asks each document
+page for its form (FMT-265), and it sees whether a shape was added. For a page that stays in the slotted form, a
+bound that follows from what its image needed anyway answers the question unless both forms are nearly equal
+in size; only then is the size of the row form worked out. Which form is made first MAY follow from
+what earlier pages of the resource became. It is a guess about work and MUST NOT change an answer.
 
 Encoding a page MUST NOT allocate per record, row, column or value. An encoder keeps its working memory
 between pages.
 
 **Acceptance criteria.** Budgets for allocated bytes of encoding a page, decoding it, looking up a shape
 and writing a time as text, each with the absolute number. Compare the files of a resource without
-shapes byte for byte with those of a build in which the feature cannot be reached.
+shapes byte for byte with those of a build in which the feature cannot be reached. Budgets for a commit whose pages stay in the slotted form:
+how many pages were encoded in both forms, and the allocated bytes.
 
 ### FMT-272 — Row pages are read in place
 
