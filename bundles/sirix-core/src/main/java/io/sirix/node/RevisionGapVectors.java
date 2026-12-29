@@ -4,6 +4,7 @@
 package io.sirix.node;
 
 import io.sirix.page.pax.BitUnpackSimd;
+import io.sirix.utils.NativeVectors;
 import jdk.incubator.vector.IntVector;
 import jdk.incubator.vector.LongVector;
 import jdk.incubator.vector.VectorMask;
@@ -58,7 +59,7 @@ final class RevisionGapVectors {
 
   /** Whether the machine has the vectors for it. */
   static boolean supported() {
-    return BitUnpackSimd.lanes() >= LONGS.length();
+    return NativeVectors.WIDTH_256;
   }
 
   /**

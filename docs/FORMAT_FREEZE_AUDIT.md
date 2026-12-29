@@ -98,8 +98,11 @@ the ledger all the same. A small trial of the stage with that kit alone ran to i
 checksum", "test(format): checksums of fragments read past the caches
 and of projection fragments", "Expect the checksum form in the stored bytes of the kill-switch page", "Write both
 fixture archives again for FMT-249" and "Store a checksum in every reference to a page", and take
-`OwnedRecordPageChecksumConformanceTest` out of `.github/mutation-test-associations.toml`. This was tried: it
-applies without a conflict, and what is left of M1 in the main sources is nothing.
+`OwnedRecordPageChecksumConformanceTest` out of `.github/mutation-test-associations.toml`. Since the merge of
+main one place conflicts: `VersioningType.olderFragmentKeys`. Keep the method and take main's
+`new PageFragmentKeyImpl(newestFragment.getRevision(), reference.getKey(), ...)` for the newest fragment. This was tried
+again on 2026-12-29: nothing of M1 is left in the main sources, they compile, and the 77 tests of the reference block, the
+fragment chains and the [random histories](FORMAT_INTEGRATION.md#proof-that-nothing-is-lost) pass.
 
 **The damage runs again,** same tool, seeds and trials as in [section 6](#6-the-damage-runs), over a store
 that each build wrote itself:

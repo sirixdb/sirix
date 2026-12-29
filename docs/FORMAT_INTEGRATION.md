@@ -35,13 +35,18 @@ and all others stay.
 
 | Part | Conflicts besides the registries and the format chapter |
 |---:|---|
-| 7 | `SerializationType` (keep the strict checks of `b481b64d1` for the older form), `FragmentChainRulesTest`, the chapter VER |
+| 7 | `SerializationType`, `IndirectPageReadBenchmark`, two files of `readers-base-pages`, the budget README, the chapter VER; the changed files of the part itself go. In `SerializationType` take the older side and keep three strict checks: `refuseRetiredReferenceSlot`, more than 4 references, a slot beyond the body |
 | 6 | `HOTLeafSectionsPropertyTest`. FMT-239 depends on this part and then lacks its key form |
 | 5 | `BitUnpackSimd`, `HeapBitsTest`, the two history conformance tests, `node-history-timing.sh`, its study |
 | 4 | `HeapBitsTest`. Slab format number 5 and the shared group keys (`ChangeLogGroupKey`) are also those of part 2 |
 | 3 | none |
 | 2 | `ChangeLogFlagBlock`, `ChangeLogSlabDecoder`, `ChangeLogSlabEncoder`, `BitUnpackSimd`, four change-log tests |
 | 1 | `AbstractHOTIndexWriter`, `PageKind`, two tests. Part 2 then needs its stopgap back: without either, a small commit stores leaves it only passed |
+
+**Checksums and parent pages together.** The checksum of an older fragment and of an index child (M1, FMT-249) is stored in
+the reference block of part 7. So M1 goes first ([how](FORMAT_FREEZE_AUDIT.md)), then part 7. This order was tried on
+2026-12-29: the rest compiles, and the 44 tests of the strict parent pages and of the random histories pass. To take out part
+7 and keep M1, the older form of a reference would need a checksum field, which is a change of the format of its own.
 
 **The joined lists of node history** (FMT-244) came after the seven parts, as three commits of their own: "Let nodes that
 change together share their revisions", the repair of its lookup, "Decode a common list once per loaded page", and
@@ -332,6 +337,31 @@ they stay, and does not run unless it is named:
 ```
 bundles/sirix-benchmarks/scripts/format-integration-timing.sh <directory> checksums
 ```
+
+## Proof that nothing is lost
+
+`io.sirix.durability` writes random histories and compares them with a model that lives outside the store. A step inserts,
+updates (values up to 70,000 characters), deletes, moves, commits nothing, rolls back, reverts or truncates. After every commit
+the store is opened with empty caches and *every* revision is read back whole: by the cursor, by key, and through each declared
+index (name, path, three value indexes, valid time, projection, change log, aggregates, vectors), with the node histories and
+the path summary. The first difference stops the run and prints its seed. `StoredHistoryPowerLossTest` cuts the power at every
+write and sync of a commit, with the write in flight lost, applied and torn, for the resource and its derived resource; after
+recovery it checks every revision, does one more step and checks again.
+
+| Run | Seeds | Histories | Revisions checked last | Time |
+|---|---|---:|---:|---:|
+| JSON, default suite | 1 | 16 | 10 each | 17 s |
+| JSON, long | 100 to 102, 200 to 202, 300 to 302 | 144 | up to 13 each | 105 s, 3 processes |
+| JSON, 500 records | 1000 | 16 | 6 each | 79 s |
+| XML, default suite | 1 | 16 | 10 each | 10 s |
+| XML, long | 100 to 103, 200 to 203, 300 to 303 | 192 | about 10 each | 68 s, 3 processes |
+| Power loss, default suite | 1 | 4 | 136 stores after a crash | 18 s |
+| Power loss, long | 11, 21, 31 | 12 | 2,006 stores after a crash | 120 s, 3 processes |
+
+Every run covers the four versioning types; the first five also cover the restore windows 1, 2, 3 and 8. All pass.
+`ExactOrRefusedTest` adds 51 values that only look like a time or are odd doubles: each is stored exactly or not in the narrow
+form. `FormatDamageFuzz` damaged 1,700 places (seeds 11, 99, and 77 on a store with `FULL`): 1,053 were refused or declined, 647
+changed no answer, none gave a wrong one. The commands are in [VERIFICATION.md](VERIFICATION.md).
 
 ## Found on main as well
 
