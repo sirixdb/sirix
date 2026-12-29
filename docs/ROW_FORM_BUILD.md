@@ -55,6 +55,8 @@ Not built: scans that read rows, the second layer (zstd), hashes, DeweyIDs and X
 - `RowRecord.moveTo(rows, slot)` is the lookup: a bit in the bitmap of row starts, a population count, the
   shape of the row and its entry. A record of the same row as the last one skips all of that.
 - `slottedRest()` has the records of a merged page that came from fragments in the slotted form.
+  A row gives a record of its own, but a record from there is a view of the page. Who releases the page first takes a
+  copy (`NodeStorageEngineReader.withoutPage`).
 - A removed marker is a record of its own and says that the record is gone. A slot without a row can still have a
   record: when a page names an overflow page for such a slot, the whole record is there (FMT-260).
 - `StorageEngineReader.shapes()` gives the shape table of the revision. It is read on the first call.
@@ -176,7 +178,8 @@ A load of 6,000 objects whose transaction may keep 32 pages in memory, for each 
 |---|---:|---:|---:|---:|
 | SH1 events | 142.1 → 74.7 (−47.4 %) | 191.2 → 166.0 | 223,876 → 204,080 | 2,300 → 1,005 |
 | Generated contracts | 135.0 → 115.4 (−14.5 %) | 180.5 → 197.5 | 215,029 → 208,890 | 5,384 → 4,981 |
-@60K@
+
+<!-- @60K@ -->
 
 An earlier state of this branch added the shapes when the page was spilled
 ([post-mortem](postmortems/spilled-page-shapes.md)). A flush into the data file (`KEEP_OPEN_ASYNC_FLUSH`, the parallel import) still does:
@@ -205,8 +208,7 @@ Callgrind counted the native code of the first compiler, which gives the same co
 
 Misses of the instruction cache are fewer for small commits and for one record on each page (7 to 34 %). They are above the base in three rows:
 every tenth object of the generated contracts (163.1 → 189.2 thousand for each page, +16.0 %), and the loads of SH1 (+1.2 %) and of JSONBench
-posts (+0.5 %). There the code of both forms runs in turn, for the first of the reasons below, and in SH1 for the last pages of each load,
-which are small.
+posts (+0.5 %). <!-- @I1@ -->
 
 Five numbers of the table are above the base. All have one of three reasons:
 
@@ -614,7 +616,12 @@ In a third of the histories the writer also stores its pages in the data file wi
 same pages again. In another third it spills them. Without that the histories did not see that `copyRows` refused a page which had records already
 ([post-mortem](postmortems/2026-12-row-copy-over-flushed-page.md)); with it they stop at the first seed.
 
-The long run on the final code of the writer is under way. Its numbers belong here.
+<!-- @HIST@ -->
+
+These histories found an error that is older than the row form: after a flush the writer could lose the name of a path, and the next insert at the
+path of a removed field failed ([post-mortem](postmortems/path-name-lost-after-flush.md)). It is repaired here.
+They also found that a record out of the slots beside the rows referred to a page that the writer had released
+([post-mortem](postmortems/row-page-record-bound-to-released-page.md)). That one needs row pages in a store, so no release has it.
 
 ## Mutation testing
 
