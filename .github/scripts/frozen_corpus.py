@@ -75,10 +75,11 @@ def main(arguments=None):
     check = commands.add_parser('check', help='refuse a change of a frozen file')
     check.add_argument('--root', default='.', help='the repository')
     options = parser.parse_args(arguments)
-    base = re.fullmatch(r'[0-9a-f]{40}', os.environ.get('BASE_SHA', ''))
-    if base is None:
-        parser.error('BASE_SHA must be set to exactly 40 lower-case hexadecimal digits')
-    problems = changed_frozen_files(options.root, base.group(0)) + wrong_sums(options.root)
+    base = os.environ.get('BASE_SHA', '')
+    if re.fullmatch(r'[0-9a-f]{40}', base) is None:
+        print('BASE_SHA must be set to exactly 40 lower-case hexadecimal digits', file=sys.stderr)
+        return 2
+    problems = changed_frozen_files(options.root, base) + wrong_sums(options.root)
     for problem in problems:
         print(problem)
     if not problems:

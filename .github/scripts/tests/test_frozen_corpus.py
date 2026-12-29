@@ -228,14 +228,13 @@ class FrozenCorpusTest(unittest.TestCase):
                 with mock.patch.dict(os.environ), \
                         mock.patch.object(subprocess, 'Popen',
                                        side_effect=AssertionError('invalid base started a process')) as process, \
-                        contextlib.redirect_stderr(error), \
-                        self.assertRaises(SystemExit) as refused:
+                        contextlib.redirect_stderr(error):
                     if value is None:
                         os.environ.pop('BASE_SHA', None)
                     else:
                         os.environ['BASE_SHA'] = value
-                    frozen_corpus.main(['check', '--root', str(self.root)])
-                self.assertEqual(2, refused.exception.code)
+                    status = frozen_corpus.main(['check', '--root', str(self.root)])
+                self.assertEqual(2, status)
                 self.assertIn('BASE_SHA', error.getvalue())
                 self.assertIn('40 lower-case hexadecimal digits', error.getvalue())
                 process.assert_not_called()
