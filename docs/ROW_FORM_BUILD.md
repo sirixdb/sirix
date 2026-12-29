@@ -228,4 +228,8 @@ therefore not equivalent, and no test counts it. The lane will ask for a decisio
   the row form loses them.
 - `RowPageEncoder.encodeAgain` throws when a decoded record cannot be read back from its own image. No page reaches
   this today, because the decoder refuses such a record before.
+- `:sirix-core:test` in one process stopped with `OutOfMemoryError` in a container with 15 GB: in
+  `PartialGroupAggregationTest`, `GroupTableSpillPassPlanTest` (aggregation grant) and `JacksonJsonShredderTest.testLarge`
+  (page slots). The base branch stops there in the same way. Gradle then skips the classes that are left, so look at
+  which classes ran and not only at the failures. With a heap of 3 GB in a process of their own they pass.
 - Nothing here has been timed. The counts are above; the paired timing needs a quiet machine.
