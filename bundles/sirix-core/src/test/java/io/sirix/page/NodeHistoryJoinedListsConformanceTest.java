@@ -45,6 +45,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -272,6 +273,17 @@ final class NodeHistoryJoinedListsConformanceTest {
     })).toList();
   }
 
+  /** Three common lists have numbers of two bits, so the number behind the last one can be stored. */
+  @Test
+  void theNumberBehindTheLastCommonListIsRefused() {
+    final NodeHistoryImage image = image(List.of(new int[] {10}, new int[] {9}, new int[] {12}, new int[] {8}),
+        List.of(SHARED, LATE, irregular(40, 20)), 0, 1, 2, 2);
+    read(UNSALTED, image.bytes()).close();
+    image.commonNumbers[3] = 3;
+    final SirixIOException refusal = assertThrows(SirixIOException.class, () -> read(UNSALTED, image.bytes()).close());
+    assertTrue(refusal.getMessage().contains("order of their use"), refusal.getMessage());
+  }
+
   /** The own part and the common list have to fit one slot of a page under modification. */
   @ParameterizedTest
   @ValueSource(ints = {1015, 1016})
@@ -288,6 +300,56 @@ final class NodeHistoryJoinedListsConformanceTest {
       final SirixIOException refusal =
           assertThrows(SirixIOException.class, () -> read(UNSALTED, image.bytes()).close());
       assertTrue(refusal.getMessage().contains("have 1016 bytes"), refusal.getMessage());
+    }
+  }
+
+  /** An entry that does not fit is refused with its length, and then nothing of it is written. */
+  @Test
+  void aJoinedListTakesItsSlotToTheLastByte() {
+    final KeyValueLeafPage page = read(UNSALTED, image().bytes());
+    try {
+      final MemorySegment frame = page.getSlottedPage();
+      final long shape = NodeHistoryFrame.shape(frame);
+      final int secondJoined = NodeHistoryFrame.shortLists(shape) + NodeHistoryFrame.longLists(frame) + 2;
+      final int at = 3;
+      final int length =
+          NodeHistoryFrame.writeRecordImage(frame, shape, secondJoined, MemorySegment.ofArray(new byte[1_000]), at);
+      final byte[] exact = new byte[at + length];
+      assertEquals(length,
+          NodeHistoryFrame.writeRecordImage(frame, shape, secondJoined, MemorySegment.ofArray(exact), at));
+      final RevisionReferencesNode said = assertInstanceOf(RevisionReferencesNode.class,
+          UNSALTED.recordPersister.deserialize(new MemorySegmentBytesIn(MemorySegment.ofArray(exact).asSlice(at)), 1,
+              null, UNSALTED));
+      assertArrayEquals(joined(OWNS.get(1), SHARED), said.getRevisions());
+
+      final byte[] tooShort = new byte[at + length - 1];
+      assertEquals(-length,
+          NodeHistoryFrame.writeRecordImage(frame, shape, secondJoined, MemorySegment.ofArray(tooShort), at));
+      assertArrayEquals(new byte[at + length - 1], tooShort);
+    } finally {
+      page.close();
+    }
+  }
+
+  /** The decoder reads eight bytes behind a list; nearer to the end of a page the general way reads it. */
+  @Test
+  void aLongListIsReadInItsSlotUpToEightBytesInFrontOfTheEndOfThePage() {
+    final byte[] list = NodeHistoryImage.packed(PLAIN);
+    final int end = NodeHistoryFrame.REVISIONS_IMAGE_HEADER + list.length;
+    final byte[] slots = new byte[end + 8];
+    slots[0] = NodeKind.REVISION_REFERENCES_NODE.getId();
+    slots[1] = 1;
+    System.arraycopy(list, 0, slots, NodeHistoryFrame.REVISIONS_IMAGE_HEADER, list.length);
+    final KeyValueLeafPage page = workingPage(UNSALTED, PAGE_KEY, 200);
+    try {
+      final RevisionReferencesNode said = assertInstanceOf(RevisionReferencesNode.class,
+          NodeHistoryFrame.longListInSlot(page, MemorySegment.ofArray(slots), 0, end, 9));
+      assertArrayEquals(PLAIN, said.getRevisions());
+      assertEquals(9, said.getNodeKey());
+      final MemorySegment nearer = MemorySegment.ofArray(Arrays.copyOf(slots, end + 7));
+      assertNull(NodeHistoryFrame.longListInSlot(page, nearer, 0, end, 9));
+    } finally {
+      page.close();
     }
   }
 

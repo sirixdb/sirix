@@ -3183,3 +3183,16 @@ checked_at = "4d7c8b6b5d29a8922dc5592c40fdd333ef80ee0c"
 justification = """The source line is `return false`. It stands in a try block with resources, so the compiler
 keeps the constant in a local while it closes them, and PIT sees a variable. The mutant returns the same false
 after the same calls."""
+
+[[mutant]]
+class = "io.sirix.page.NodeHistoryFrame"
+method = "joinedListInSlot"
+descriptor = "(Lio/sirix/page/KeyValueLeafPage;Ljava/lang/foreign/MemorySegment;JJ)[I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [18]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "8dc65728dba62d4ac7bb35cc60634503366475ef"
+justification = """The two differ for a common list of no bytes only. A slot with a joined list exists in the memory
+of a page under modification alone, and writeJoinedImage alone makes one, from a common list of a page whose reader
+refuses a list without revisions (FMT-244), so of at least two bytes. The value never comes."""
