@@ -329,14 +329,24 @@ final class RowSizeBoundPropertyTest {
     mixed.addAll(texts);
     mixed.addAll(others);
     mixed.add(NO_DAY);
-    final List<String> page = mixed.subList(Math.max(0, mixed.size() - 400), mixed.size());
-    final List<Column> columns = List.of(Column.ofTexts(page));
-    final long body = bodyBytes(records(columns, true));
-    final long bound = boundBytes(columns);
+    final List<Column> columns = List.of(Column.ofTexts(lastOf(mixed)));
+    final long packed = boundBytes(columns);
+    final long packedBody = bodyBytes(records(columns, true));
+    assertTrue(packed <= packedBody, () -> packed + " of " + packedBody);
+    // Texts of one length may be packed in fewer bytes than they have; a text of another length rules that out.
+    mixed.add("of another length");
+    final List<String> page = lastOf(mixed);
+    final List<Column> plain = List.of(Column.ofTexts(page));
+    final long body = bodyBytes(records(plain, true));
+    final long bound = boundBytes(plain);
     assertTrue(bound <= body, () -> bound + " of " + body);
     // Each different text is there at least once, that of a day which no month has included.
     final long different = new HashSet<>(page).stream().filter(text -> text.indexOf('-') < 0 || text.equals(NO_DAY))
         .mapToLong(String::length).sum();
     assertTrue(bound >= different, () -> bound + " with " + different + " bytes of texts");
+  }
+
+  private static List<String> lastOf(final List<String> texts) {
+    return List.copyOf(texts.subList(Math.max(0, texts.size() - 400), texts.size()));
   }
 }
