@@ -7,12 +7,15 @@ import io.sirix.index.IndexType;
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesIn;
 import io.sirix.node.BytesOut;
+import io.sirix.page.pax.RegionTable;
 import io.sirix.page.row.RowRecordFixture;
 import io.sirix.page.row.ShapeAppender;
 import io.sirix.page.row.ShapeTable;
 import io.sirix.spec.Verifies;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
@@ -149,6 +152,7 @@ final class RowCopyConformanceTest {
         oneByOne.markSlotForPreservation(slot);
         target.markSlotForPreservation(slot);
       }
+      assertArrayEquals(new int[0], target.populatedSlots(), "a slot that is only kept has no record");
       for (final KeyValueLeafPage page : List.of(older, newer)) {
         for (final int slot : page.populatedSlots()) {
           oneByOne.copySlotFromPage(page, slot);
@@ -197,12 +201,73 @@ final class RowCopyConformanceTest {
       final KeyValueLeafPage expected = stored(fresh);
       again.ensureRegionsFor(-1);
       expected.ensureRegionsFor(-1);
-      assertArrayEquals(bytes(expected.getNumberRegionPayload()), bytes(again.getNumberRegionPayload()), "numbers");
-      assertArrayEquals(bytes(expected.getStringRegionPayload()), bytes(again.getStringRegionPayload()), "texts");
-      assertArrayEquals(bytes(expected.getBooleanRegionPayload()), bytes(again.getBooleanRegionPayload()), "booleans");
+      requireSameColumns(expected, again);
       for (final KeyValueLeafPage page : List.of(expected, again, fresh, target, secondRows, firstRows, second, first)) {
         page.close();
       }
+    }
+  }
+
+  /** A page that comes from the store with its columns takes rows: the columns that it had are of no use then. */
+  @Test
+  void aPageThatWasReadIsStoredAgainWithWhatItTook() {
+    for (int seed = 1; seed <= 20; seed++) {
+      final KeyValueLeafPage first = RowPageFixture.page(3, 1, RowPageFixture.random(new Random(seed), 3));
+      final KeyValueLeafPage second = RowPageFixture.page(3, 2, RowPageFixture.random(new Random(100 + seed), 3));
+      final KeyValueLeafPage secondRows = rows(second);
+      final KeyValueLeafPage target = stored(first);
+      target.ensureRegionsFor(-1);
+      final long[] slots = new long[WORDS];
+      secondRows.addRowSlotsTo(slots);
+      assertTrue(target.copyRows(secondRows, slots));
+      final KeyValueLeafPage fresh = empty(3, 3);
+      for (final int slot : target.populatedSlots()) {
+        fresh.copySlotFromPage(target, slot);
+      }
+      // A scan of the page in memory asks for the columns, too.
+      target.ensureRegionsFor(-1);
+      fresh.ensureRegionsFor(-1);
+      requireSameColumns(fresh, target);
+      final KeyValueLeafPage again = stored(target);
+      final KeyValueLeafPage expected = stored(fresh);
+      again.ensureRegionsFor(-1);
+      expected.ensureRegionsFor(-1);
+      requireSameColumns(expected, again);
+      for (final KeyValueLeafPage page : List.of(expected, again, fresh, target, secondRows, second, first)) {
+        page.close();
+      }
+    }
+  }
+
+  /** The page that takes rows can be a page of rows itself; its own ones become slots before. */
+  @Test
+  void aPageOfRowsTakesRows() {
+    for (int seed = 1; seed <= 20; seed++) {
+      final KeyValueLeafPage older = RowPageFixture.page(7, 1, RowPageFixture.random(new Random(seed), 7));
+      final KeyValueLeafPage newer = RowPageFixture.page(7, 2, RowPageFixture.random(new Random(200 + seed), 7));
+      final KeyValueLeafPage newerRows = rows(newer);
+      final KeyValueLeafPage target = rows(older);
+      final KeyValueLeafPage oneByOne = empty(7, 3);
+      for (final KeyValueLeafPage page : List.of(older, newer)) {
+        for (final int slot : page.populatedSlots()) {
+          oneByOne.copySlotFromPage(page, slot);
+        }
+      }
+      final long[] slots = new long[WORDS];
+      newerRows.addRowSlotsTo(slots);
+      assertTrue(target.copyRows(newerRows, slots));
+      assertFalse(target.holdsRowsAlone());
+      assertFalse(newer.holdsRowsAlone());
+      assertSameSlots(oneByOne, target);
+      for (final KeyValueLeafPage page : List.of(oneByOne, target, newerRows, newer, older)) {
+        page.close();
+      }
+    }
+  }
+
+  private static void requireSameColumns(final KeyValueLeafPage expected, final KeyValueLeafPage actual) {
+    for (byte kind = 0; kind < RegionTable.KIND_COUNT; kind++) {
+      assertArrayEquals(bytes(expected.regionPayload(kind)), bytes(actual.regionPayload(kind)), "region " + kind);
     }
   }
 
@@ -298,6 +363,58 @@ final class RowCopyConformanceTest {
     assertArrayEquals(second.getSlotAsByteArray(301), target.getSlotAsByteArray(301));
     for (final KeyValueLeafPage page : List.of(target, secondRows, firstRows, second, first)) {
       page.close();
+    }
+  }
+
+  /** Rows that fill a frame to its last byte have room in it: in the first one, and in the largest that there is. */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void rowsThatFillAFrameToItsLastByteHaveRoom(final boolean largest) {
+    final int capacity = largest
+        ? KeyValueLeafPage.MAX_SLOTTED_PAGE_CAPACITY
+        : PageLayout.INITIAL_PAGE_SIZE;
+    final int one = texts(0, 1).getSlotAsByteArray(0).length;
+    final int room = capacity - PageLayout.HEAP_START;
+    // The last two records share what is left, so that none is too large for a page.
+    final int count = room / one - 1;
+    final KeyValueLeafPage first = texts(0, count);
+    final int left = room - PageLayout.getHeapEnd(first.getSlottedPage());
+    final int half = left / 2;
+    for (int more = 0; more <= 1; more++) {
+      final KeyValueLeafPage last = RowPageFixture.page(0, 1,
+          List.of(ofBytes(900, half), ofBytes(901, left - half + more)));
+      assertEquals(left + more, PageLayout.getHeapEnd(last.getSlottedPage()));
+      final KeyValueLeafPage firstRows = rows(first);
+      final KeyValueLeafPage lastRows = rows(last);
+      final KeyValueLeafPage target = empty(0, 2);
+      final long[] slots = new long[WORDS];
+      firstRows.addRowSlotsTo(slots);
+      assertTrue(target.copyRows(firstRows, slots));
+      Arrays.fill(slots, 0);
+      lastRows.addRowSlotsTo(slots);
+      assertEquals(more == 0 || !largest, target.copyRows(lastRows, slots));
+      assertEquals(more == 0 || largest
+          ? capacity
+          : 2 * capacity, target.getSlottedPage().byteSize());
+      assertEquals(more == 0 || !largest, target.hasSlot(901));
+      assertArrayEquals(first.getSlotAsByteArray(count - 1), target.getSlotAsByteArray(count - 1));
+      for (final KeyValueLeafPage page : List.of(target, lastRows, firstRows, last)) {
+        page.close();
+      }
+    }
+    first.close();
+  }
+
+  private static RowRecordFixture ofBytes(final int slot, final int bytes) {
+    int letters = bytes - 40;
+    while (true) {
+      final RowRecordFixture record = new RowRecordFixture(slot, 30, new long[] {5_000, -1, -1, -1, -1}, 0, 0, -1, -1,
+          -1, 1, RowRecordFixture.text("z".repeat(letters)));
+      final int size = record.image(0).length;
+      if (size == bytes) {
+        return record;
+      }
+      letters += bytes - size;
     }
   }
 

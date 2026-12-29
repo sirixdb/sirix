@@ -10,6 +10,7 @@ import io.sirix.page.row.RowSizeBound;
 import io.sirix.spec.Verifies;
 import net.jqwik.api.Arbitraries;
 import net.jqwik.api.Arbitrary;
+import net.jqwik.api.Example;
 import net.jqwik.api.ForAll;
 import net.jqwik.api.From;
 import net.jqwik.api.Property;
@@ -17,6 +18,7 @@ import net.jqwik.api.Provide;
 import net.jqwik.api.constraints.IntRange;
 import net.jqwik.api.constraints.Size;
 
+import java.lang.foreign.MemorySegment;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -27,8 +29,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Random;
 import java.util.Set;
 import java.util.function.LongFunction;
+import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -152,6 +156,73 @@ final class RowSizeBoundPropertyTest {
     final long missing = columnBytes - known;
     assertTrue(missing >= 0 && missing <= unknown + 1, // the bits of all columns are rounded up to bytes once
         () -> "the columns take " + columnBytes + " bytes, the bound knows " + known + " " + columns);
+    requireStop(columns, (int) body, REUSED.valueBytes(), unknown);
+  }
+
+  /**
+   * The encoder gives a page up when it is certain to be too large and not before: one that has exactly the bytes it
+   * may have is made. What the bound knows is asked in front of the texts, and what the columns take behind them.
+   */
+  private static void requireStop(final List<Column> columns, final int body, final long valueBytes,
+      final long unknown) {
+    // The words of the rows and of each column can end at a byte of their own.
+    final long open = unknown + 3 + 2L * columns.size();
+    try (final KeyValueLeafPage page = RowPageFixture.page(0, 1, records(columns, true))) {
+      final RowPageEncoder encoder = RowPageEncoder.current();
+      final MemorySegment slotted = page.getSlottedPage();
+      assertNull(encoder.encode(slotted, 0, null, body, valueBytes), "a page of the size it may have");
+      assertEquals(body, encoder.bodyBytes());
+      assertEquals(RowPageEncoder.TOO_LARGE, encoder.encode(slotted, 0, null, body - 1 - open, 0));
+      final int behindTheTexts = encoder.bodyBytes();
+      assertTrue(behindTheTexts < body, "the words were written");
+      assertEquals(RowPageEncoder.TOO_LARGE, encoder.encode(slotted, 0, null, body - 1 - open, valueBytes));
+      if (valueBytes > open) { // else the rows alone are too large
+        assertTrue(encoder.bodyBytes() < behindTheTexts, "the columns were described");
+      }
+    }
+  }
+
+  /** What the rows say of themselves is known in front of the texts, and is most of a page of records of no order. */
+  @Example
+  void aPageThatIsTooLargeForItsRowsIsGivenUpInFrontOfTheColumns() {
+    final Random random = new Random(1);
+    final List<RowRecordFixture> records = new ArrayList<>();
+    for (int slot = 0; slot < 500; slot++) {
+      records.add(new RowRecordFixture(slot, 30, new long[] {random.nextInt(10_000), -1, -1, -1, -1}, 0, 0, 0, 0, -1,
+          1, RowRecordFixture.text("same")));
+    }
+    try (final KeyValueLeafPage page = RowPageFixture.page(0, 1, records)) {
+      final RowPageEncoder encoder = RowPageEncoder.current();
+      final MemorySegment slotted = page.getSlottedPage();
+      assertNull(encoder.encode(slotted, 0));
+      final int body = encoder.bodyBytes();
+      assertEquals(RowPageEncoder.TOO_LARGE, encoder.encode(slotted, 0, null, 0, 0));
+      final int inFrontOfTheColumns = encoder.bodyBytes();
+      assertTrue(body > 2 * inFrontOfTheColumns && body > 500, "the rows are not most of the page");
+      // One text of four letters, its two offsets of three bits, its descriptor and five ends of lanes.
+      final int column = 4 + 1 + 5 + 5;
+      assertEquals(RowPageEncoder.TOO_LARGE, encoder.encode(slotted, 0, null, body - 1 - column, 0));
+      assertEquals(inFrontOfTheColumns, encoder.bodyBytes());
+    }
+  }
+
+  /** A dictionary has the end of its last text as well as the start of each. */
+  @Example
+  void aPageThatIsTooLargeForItsDictionariesIsGivenUpInFrontOfTheTexts() {
+    final int columns = 60;
+    final List<Column> all = new ArrayList<>();
+    for (int column = 0; column < columns; column++) {
+      final List<String> texts = List.of("a".repeat(200) + column, "b".repeat(200) + column);
+      all.add(Column.ofTexts(IntStream.range(0, 16).mapToObj(row -> texts.get(row & 1)).toList()));
+    }
+    try (final KeyValueLeafPage page = RowPageFixture.page(0, 1, records(all, true))) {
+      final RowPageEncoder encoder = RowPageEncoder.current();
+      assertNull(encoder.encode(page.getSlottedPage(), 0));
+      final int body = encoder.bodyBytes();
+      // The offsets of each dictionary end at a byte of their own, and so do the few words of the rows.
+      assertEquals(RowPageEncoder.TOO_LARGE,
+          encoder.encode(page.getSlottedPage(), 0, null, body - 1 - columns - 8, 0));
+    }
   }
 
   private static long sizeOf(final long value) {
@@ -246,6 +317,26 @@ final class RowSizeBoundPropertyTest {
     assertTrue(Math.abs(bound.valueBytes() - 2 * one.valueBytes()) <= 1);
   }
 
+  /** The class of a number is in the record behind a payload of any length. */
+  @Property(tries = 100)
+  void theBoundIsToldTheClassOfEachNumber(@ForAll("numbers") final long[] numbers) {
+    final List<RowRecordFixture> records = new ArrayList<>();
+    for (int i = 0; i < numbers.length; i++) {
+      final int tag = (int) numbers[i] == numbers[i] && i % 2 == 0
+          ? INTEGER
+          : LONG;
+      records.add(new RowRecordFixture(i, NUMBER, new long[] {5_000, -1, -1, -1, -1}, 0, 0, 1 + i % 3, 1 + i % 3, -1,
+          1, RowRecordFixture.number(tag, numbers[i])));
+    }
+    try (final KeyValueLeafPage page = RowPageFixture.page(0, 1, records)) {
+      for (int i = 0; i < numbers.length; i++) {
+        assertEquals((int) numbers[i] == numbers[i] && i % 2 == 0
+            ? INTEGER
+            : LONG, page.getFusedObjectNamedNumberTagFromSlot(i), "number " + numbers[i]);
+      }
+    }
+  }
+
   /** The bound may leave out numbers of a page with very many paths, and must not count one of them wrongly. */
   @Property(tries = 20)
   void theBoundIsNotAboveTheSizeOfAPageWithManyPaths(@ForAll @IntRange(min = 250, max = 510) final int paths) {
@@ -266,6 +357,13 @@ final class RowSizeBoundPropertyTest {
 
   @Property(tries = 400)
   void theBoundKnowsAColumnOfTexts(@ForAll("texts") final List<String> texts) {
+    requireNear(List.of(Column.ofTexts(texts)), unknownOf(texts));
+  }
+
+  /** A page with nothing but years as texts: each ends where the year of a time ends. */
+  @Example
+  void theBoundKnowsTextsThatAreAYear() {
+    final List<String> texts = IntStream.range(1_800, 2_056).mapToObj(Integer::toString).toList();
     requireNear(List.of(Column.ofTexts(texts)), unknownOf(texts));
   }
 
@@ -334,9 +432,11 @@ final class RowSizeBoundPropertyTest {
     final long body = bodyBytes(records(columns, true));
     final long bound = boundBytes(columns);
     assertTrue(bound <= body, () -> bound + " of " + body);
-    // Each different text is there at least once, that of a day which no month has included.
-    final long different = new HashSet<>(page).stream().filter(text -> text.indexOf('-') < 0 || text.equals(NO_DAY))
-        .mapToLong(String::length).sum();
-    assertTrue(bound >= different, () -> bound + " with " + different + " bytes of texts");
+    // Each different text is there at least once, that of a day which no month has included, and a bit or more says
+    // where it starts or ends.
+    final List<String> different =
+        new HashSet<>(page).stream().filter(text -> text.indexOf('-') < 0 || text.equals(NO_DAY)).toList();
+    final long least = different.stream().mapToLong(String::length).sum() + different.size() / Byte.SIZE;
+    assertTrue(bound >= least, () -> bound + " with " + least + " bytes of texts");
   }
 }
