@@ -288,11 +288,11 @@ final class NodeHistoryJoiner {
       final int difference = ones[i] - others[k];
       if (difference == 0) {
         shared++;
-      }
-      if (difference >= 0) {
         i--;
-      }
-      if (difference <= 0) {
+        k--;
+      } else if (difference > 0) {
+        i--;
+      } else {
         k--;
       }
     }
