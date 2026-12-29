@@ -137,6 +137,20 @@ final class NumberRegionFilteredAggregateTest {
   }
 
   /**
+   * A value that is not current stays out, however far the column's values and the interval reach.
+   */
+  @ParameterizedTest
+  @ValueSource(longs = {0L, 1000L, -1000L, 1L << 40, -(1L << 40)})
+  void deletedValuesStayOutWhereverTheColumnLies(final long base) {
+    final FilteredAggregateFixture column = FilteredAggregateFixture.perTag(randomResiduals(1024, 10, base), 10, base);
+    final long[] live = randomLiveBits(1024, 29L);
+    inBothLoops(() -> {
+      column.assertMatchesReference(base + 100L, base + 100L + (1L << 45), live, "deleted, interval above");
+      column.assertMatchesReference(base + 900L - (1L << 45), base + 900L, live, "deleted, interval below");
+    });
+  }
+
+  /**
    * The interval of all longs excludes no value. A value that is not current stays out all the same,
    * from the count and from the extremes, whichever end of the range it holds.
    */
@@ -291,9 +305,11 @@ final class NumberRegionFilteredAggregateTest {
     inBothLoops(() -> {
       for (final long lo : new long[] {Long.MIN_VALUE, -(1L << 61), 0L}) {
         final long[] out = new long[NumberRegionSimd.AGG_SLOTS];
-        for (final long[] live : new long[][] {null, randomLiveBits(perField, 5L)}) {
-          assertTrue(FilteredAggregateFixture.aggregate(payload, header, tag, lo, 1L << 61, live, out));
-          FilteredAggregateFixture.assertAggregate(second, lo, 1L << 61, live, out, "verbatim longs");
+        for (final long hi : new long[] {1L << 61, Long.MAX_VALUE}) {
+          for (final long[] live : new long[][] {null, randomLiveBits(perField, 5L)}) {
+            assertTrue(FilteredAggregateFixture.aggregate(payload, header, tag, lo, hi, live, out));
+            FilteredAggregateFixture.assertAggregate(second, lo, hi, live, out, "verbatim longs");
+          }
         }
       }
     });
