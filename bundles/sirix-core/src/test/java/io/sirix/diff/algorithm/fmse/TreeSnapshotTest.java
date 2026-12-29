@@ -106,6 +106,22 @@ final class TreeSnapshotTest {
         tree -> assertDistinctChildren(tree, 1, children.size()));
   }
 
+  /** Names are read once and kept: none may be taken for another one, however many there are. */
+  @Test
+  void manyNamesAreAsManyDifferentOnes() {
+    final StringBuilder all = new StringBuilder();
+    for (final String prefix : List.of("", "m:")) {
+      for (char name = 'a'; name <= 'z'; name++) {
+        all.append("<e ").append(prefix).append(name).append("=\"1\"/><").append(prefix).append(name).append("/>");
+      }
+    }
+
+    read("<l xmlns:m=\"u\">" + all + all + "</l>", null, false, tree -> assertDistinctChildren(tree, 1, 4 * 26));
+  }
+
+  read("<l>" + all + all + "</l>", null, false, tree -> assertDistinctChildren(tree, 1, 3 * 26));
+  }
+
   /**
    * "Aa" and "BB" have the same hash code, so an element and an attribute can have the same name key.
    */

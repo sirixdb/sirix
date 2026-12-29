@@ -150,17 +150,17 @@ public final class TreeMatcher {
    */
   private void matchMembers(final int oldObject, final int newObject) {
     for (int member = oldObject + 1; member < oldTree.end(oldObject); member = oldTree.end(member)) {
-      heads.putIfAbsent(oldTree.name(member), member);
+      heads.putIfAbsent(oldTree.label(member), member);
     }
     for (int member = newObject + 1; member < newTree.end(newObject); member = newTree.end(member)) {
-      final int oldMember = heads.remove(newTree.name(member));
-      if (oldMember != UNMATCHED && oldTree.label(oldMember) == newTree.label(member)) {
+      final int oldMember = heads.remove(newTree.label(member));
+      if (oldMember != UNMATCHED) {
         unlink(oldOfNew[member], newOfOld[oldMember]);
         link(oldMember, member);
       }
     }
     for (int member = oldObject + 1; member < oldTree.end(oldObject); member = oldTree.end(member)) {
-      heads.remove(oldTree.name(member));
+      heads.remove(oldTree.label(member));
     }
   }
 
@@ -219,7 +219,7 @@ public final class TreeMatcher {
   private void matchIds() {
     final Long2IntOpenHashMap oldIds = positionsOfIds(oldTree);
     final Long2IntOpenHashMap newIds = positionsOfIds(newTree);
-    for (int node = newTree.size() - 1; node != 0; node--) {
+    for (int node = 1; node != newTree.size(); node++) {
       if (newTree.hasOwnId(node) && newIds.get(newTree.id(node)) == node) {
         final int oldNode = oldIds.get(newTree.id(node));
         if (oldNode != UNMATCHED) {
@@ -238,7 +238,7 @@ public final class TreeMatcher {
 
   private static Long2IntOpenHashMap positionsOfIds(final TreeSnapshot tree) {
     final Long2IntOpenHashMap positions = positions();
-    for (int node = tree.size() - 1; node != 0; node--) {
+    for (int node = 1; node != tree.size(); node++) {
       if (tree.hasOwnId(node)) {
         putIfOnly(positions, tree.id(node), node);
       }
@@ -482,7 +482,6 @@ public final class TreeMatcher {
     if (weakEvidence) {
       collectOpen();
       matchRenamed();
-      collectOpen();
       matchOnlyOnes();
       matchPositions(oldParent);
     }

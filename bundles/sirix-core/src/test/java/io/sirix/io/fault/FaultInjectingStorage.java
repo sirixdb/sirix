@@ -13,6 +13,7 @@ import io.sirix.io.StorageType;
 import io.sirix.io.Writer;
 import io.sirix.io.bytepipe.ByteHandler;
 
+import org.jspecify.annotations.Nullable;
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
@@ -73,6 +74,9 @@ public final class FaultInjectingStorage implements IOStorage {
     final Fault fault = FAULT_OF_NEXT_WRITER.get();
     if (fault != null && resource.endsWith(fault.resourceName) && FAULT_OF_NEXT_WRITER.compareAndSet(fault, null)) {
       writer.injectAt(fault.point, fault.afterNCalls);
+      if (fault.followUp != null) {
+        writer.thenAt(fault.followUp);
+      }
       FAULTY_WRITER.set(writer);
     }
     return writer;
@@ -105,7 +109,8 @@ public final class FaultInjectingStorage implements IOStorage {
   private static final AtomicBoolean FAIL_NEXT_WRITER = new AtomicBoolean();
 
   /** The fault for the next writer of one resource. */
-  private record Fault(String resourceName, FaultInjectingWriter.Point point, int afterNCalls) {
+  private record Fault(String resourceName, FaultInjectingWriter.Point point, int afterNCalls,
+      FaultInjectingWriter.@Nullable Point followUp) {
   }
 
   private static final AtomicReference<Fault> FAULT_OF_NEXT_WRITER = new AtomicReference<>();
@@ -123,7 +128,16 @@ public final class FaultInjectingStorage implements IOStorage {
   public static void failInNextWriterOf(final String resourceName, final FaultInjectingWriter.Point point,
       final int afterNCalls) {
     FAULTY_WRITER.set(null);
-    FAULT_OF_NEXT_WRITER.set(new Fault(resourceName, point, afterNCalls));
+    FAULT_OF_NEXT_WRITER.set(new Fault(resourceName, point, afterNCalls, null));
+  }
+
+  /**
+   * The same for the first call of {@code point}, and then the first call of {@code followUp} fails.
+   */
+  public static void failInNextWriterOf(final String resourceName, final FaultInjectingWriter.Point point,
+      final FaultInjectingWriter.Point followUp) {
+    FAULTY_WRITER.set(null);
+    FAULT_OF_NEXT_WRITER.set(new Fault(resourceName, point, 1, followUp));
   }
 
   /**

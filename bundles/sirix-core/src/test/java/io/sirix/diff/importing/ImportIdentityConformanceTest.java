@@ -290,6 +290,16 @@ final class ImportIdentityConformanceTest {
     assertSame(identity, "what the list says", "what the list says");
   }
 
+  /** A member that is gone from one object does not come back in the next one. */
+  @Test
+  void aMemberThatIsGoneLeavesTheOtherObjectsAlone() {
+    final Identity identity = load(Format.JSON, VersioningType.SLIDING_SNAPSHOT,
+        "[{\"law\":\"public order in every street\",\"fine\":5},{\"law\":\"lawns and gardens after dark\",\"fine\":7}]",
+        "[{\"law\":\"public order in every street\"},{\"law\":\"lawns and gardens after dark\",\"fine\":8}]");
+
+    assertSame(identity, "7", "8");
+  }
+
   /**
    * A name that is there twice stands for its first member, and a value of another type is another
    * one.

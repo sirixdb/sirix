@@ -14,6 +14,9 @@ public final class WordHashes {
   /** Large, because a small factor gives short words like "Aa" and "BB" the same hash. */
   private static final int WORD_FACTOR = 0x9E3779B1;
 
+  /** The first character that {@link Character#isIdeographic} knows; most texts are below it. */
+  private static final char FIRST_IDEOGRAPH = '\u3006';
+
   private WordHashes() {}
 
   /**
@@ -67,7 +70,7 @@ public final class WordHashes {
     boolean letter = false;
     for (int i = 0; i < text.length(); i++) {
       final char current = text.charAt(i);
-      final boolean ideograph = current >= '\u2E80' && Character.isIdeographic(current);
+      final boolean ideograph = current >= FIRST_IDEOGRAPH && Character.isIdeographic(current);
       if (open && (ideograph || !Character.isLetterOrDigit(current))) {
         words.add(word(hash, letter));
         open = false;

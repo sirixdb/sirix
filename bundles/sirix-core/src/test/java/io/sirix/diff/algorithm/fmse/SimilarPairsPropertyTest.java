@@ -139,6 +139,17 @@ final class SimilarPairsPropertyTest {
     }
   }
 
+  /** Half of the words in a longer text are as similar as all of those in a text half as long. */
+  @Example
+  void amongEquallySimilarOnesOfOtherLengthTheOrderOfTheDocumentDecides() throws IOException {
+    final String half = "fee court";
+    final String twice = "fee court judge clerk noon book tax person";
+
+    for (final List<String> stored : List.of(List.of(half, twice), List.of(twice, half))) {
+      assertEquals(List.of(new Pair(0, 0)), find(stored, List.of("fee court judge clerk"), Set.of(), 40));
+    }
+  }
+
   /** Of many texts with a word in common the most similar one is taken, wherever it stands. */
   @Example
   void theMostSimilarOfManyCandidatesWins() throws IOException {

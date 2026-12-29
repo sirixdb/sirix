@@ -174,11 +174,6 @@ public final class TreeSnapshot {
     return labels[node];
   }
 
-  /** Hash of the name alone, or the one of no name. */
-  long name(final int node) {
-    return labels[node] >>> Byte.SIZE;
-  }
-
   /** Whether a node is a JSON object. */
   boolean isObject(final int node) {
     final int kind = kind(node);

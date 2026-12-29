@@ -288,6 +288,42 @@ final class TreeMatcherTest {
     assertNotEquals(text, matching.text("red green one two three four"));
   }
 
+  /** The section got a frame around its content, and is still the one with this content. */
+  @Test
+  void aNewElementAroundTheContentDoesNotHideTheParent() {
+    final Matching matching = match("<l><a><s><p>" + FEE + "</p></s></a><b/></l>",
+        "<l><a/><b><s><frame><p>" + FEE + "</p></frame></s></b></l>");
+
+    assertEquals(matching.storedAbove(FEE, 2), matching.above(FEE, 3));
+    assertEquals(TreeMatcher.UNMATCHED, matching.above(FEE, 2));
+  }
+
+  /**
+   * The stored section went with a part that is too small, and its title alone is not the section.
+   */
+  @Test
+  void attributesAloneDoNotFindAnElementInAnotherPlace() {
+    final String gone = "z".repeat(90);
+    final Matching matching =
+        match("<l><a><s t=\"when to enter buildings\">" + FEE + "<i/>" + gone + "</s></a><b/></l>",
+            "<l><a/><b><s t=\"when to enter buildings\">no</s><i/><s t=\"of other things\">" + FEE + "<i/>"
+                + "y".repeat(90) + "</s></b></l>");
+
+    assertEquals(TreeMatcher.UNMATCHED, matching.above("no", 1));
+  }
+
+  /**
+   * The words are asked before the name: the entry kept two of five words, and is not the one with
+   * another name.
+   */
+  @Test
+  void aSimilarChildOfTheSameNameIsTakenBeforeAnEqualOneOfAnotherName() {
+    final Matching matching = match("<l><a>al be ga de mu</a>" + FEE + "<b>al be xi yo zu</b></l>",
+        "<l>" + FEE + "<b>al be ga de mu</b></l>");
+
+    assertEquals(matching.storedAbove("al be xi yo zu", 1), matching.above("al be ga de mu", 1));
+  }
+
   /** A child that got another name is no longer in the way of the only one that is left. */
   @Test
   void aRenamedChildIsNotCountedAmongThoseThatAreLeft() {

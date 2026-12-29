@@ -4,6 +4,7 @@ import io.sirix.spec.Verifies;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashSet;
@@ -64,6 +65,7 @@ final class WordHashesTest {
 
     assertEquals(5, words.size());
     assertEquals(words("第 16 条 a 法"), words);
+    assertEquals(words("a 〆 切"), words("a〆切"));
     // Kana are letters and not ideographs; they stay together.
     assertEquals(1, words("ひらがな").size());
   }
@@ -118,6 +120,20 @@ final class WordHashesTest {
         assertEquals(0.5, share, 0.1, "bit " + input + " to bit " + output);
       }
     }
+  }
+
+  /** Nothing of a value is lost, so two values never have the same hash. */
+  @Test
+  void differentValuesHaveDifferentHashes() {
+    final Random random = new Random(2);
+    final LongOpenHashSet values = new LongOpenHashSet();
+    final LongOpenHashSet hashes = new LongOpenHashSet();
+    for (int i = 0; i < 200_000; i++) {
+      final long value = random.nextLong();
+      values.add(value);
+      hashes.add(WordHashes.mix(value));
+    }
+    assertEquals(values.size(), hashes.size());
   }
 
   @Test

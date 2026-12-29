@@ -12,15 +12,15 @@
   writer with try-with-resources, so this refusal was only added to the first failure, and the writer
   stayed open. The function works on the session that the store shares between all callers, so no
   session was closed that would have ended the writer.
-- Fix: `FMSEImport.importStaged` owns the writer, and aborts it on any failure. `xn:import` and
-  `FMSEImport.xmlDataImport` use it.
+- Fix: `FMSEImport.importStaged` owns the writer, and aborts it on any failure. The first failure is
+  reported, with a failure of the abort in it. `xn:import` and `FMSEImport.xmlDataImport` use it.
 - Why tests missed it: a failing import was tested with a broken document, which fails before there is
   a writer. No test failed a commit and then used the resource again.
 - Neighbours checked:
 
   | Place | Result |
   | --- | --- |
-  | `FMSEImport.xmlDataImport` | the same if another session of the resource is open; repaired and tested |
+  | `FMSEImport.xmlDataImport` | not affected: it opens the database itself, and the end of its session ends the writer. It uses the repaired method now |
   | `jn:import` | the same; repaired on the branch `claude/stranger-first-hour-t9w11z`, not here |
   | REST, shell, MCP | call `xn:import` |
   | `WikipediaImport` | its writer is a field, and closed only after a success; a program that ends with the failure. Not repaired |
