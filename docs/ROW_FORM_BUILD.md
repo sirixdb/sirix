@@ -749,7 +749,15 @@ In a third of the histories the writer also stores its pages in the data file wi
 same pages again. In another third it spills them. Without that the histories did not see that `copyRows` refused a page which had records already
 ([post-mortem](postmortems/2026-12-row-copy-over-flushed-page.md)); with it they stop at the first seed.
 
-<!-- @HIST@ -->
+The histories of the writer, on its final code (seeds 1 to 40, 112 histories each):
+
+| Histories | Revisions | Crashes | Complete reads of a revision | Row pages, slotted pages | Different |
+|---:|---:|---:|---:|---:|---:|
+| 4,480 | 40,202 | 22,256 | 538,181 | 265,658, 204,503 | 0 |
+
+A page that was declined had a record that the row form does not give back exactly (3,144), did not save a tenth (592), was given up as too large (229) or
+had no record (13). 32 of the settings ran with 180 seeds each, 5,760 histories, over an allocator that overwrites each frame that
+is given back, so that a use after the release is seen: 0 different. That allocator is not in the repository.
 
 *With packed columns.* Four settings of each versioning type, one for each restore window, have records whose fields can be packed, and changes that take a column out of its form
 and back. In half of the histories three of the fields repeat three texts each, so that every form occurs with and without a dictionary.
@@ -812,6 +820,25 @@ and the lane will ask for a decision:
 - `RowRecord.key`: `>` for `>=` calls the check of a key for the document root, which passes.
 - `RowLaneEncoder.choose`: `<=` for `<` compares one more width of a lane before it stops, or a few in a page with less
   than eight rows. The bytes are the same.
+
+### Mutants of the writer
+
+PIT ran over what the writer added or changed: `RowFormChoice`, `DocumentPageForms`, `RowSizeBound`, `SpilledShapes`, the encoders, `RowPageImage`,
+and the changed methods of `KeyValueLeafPage` and `StringRegion`. The survivors showed gaps in the tests, which have a test of the behaviour now:
+
+- The encoder gives a page up as soon as it is certain to be too large, and not one byte before. No test asked for the first half.
+- The limit of a body, 262,080 bytes, was only tested with a page far above it.
+- A spilled page of exactly nine tenths, the order in which spilled pages are stored, and shapes that the table had before.
+- `copyRows` into a frame that is filled to its last byte, into a page that came from the store with its columns, and into a page of rows.
+- The class of a number behind a payload of any length, and texts of four letters at the end of their store.
+- A row page with an optional extension keeps its salt and its references.
+
+754 mutants were made on the final code, those of `RowRecords`, `copyRows` and the methods next to it included, and 741 are found.
+11 of the others change nothing that can be observed: nine have a new entry in the dispositions, and two had one. One belongs to the reader:
+`RowPageImage.readPage` releases its frame when the source fails, and no test lets a source fail there.
+
+One is open, for the same reason as the four above: `KeyValueLeafPage.forgetSlots` leaves early if a page has no record outside its frame and no
+reference. A program that does not leave asks each slot for both, up to 1,024 times, and gives the same page. No test counts that.
 
 ## What the next session must know
 

@@ -202,13 +202,33 @@ final class RowSizeBoundPropertyTest {
       final MemorySegment slotted = page.getSlottedPage();
       assertNull(encoder.encode(slotted, 0));
       final int body = encoder.bodyBytes();
-      assertEquals(RowPageEncoder.TOO_LARGE, encoder.encode(slotted, 0, null, 0, 0));
+      assertEquals(RowPageEncoder.TOO_LARGE, encoder.encode(slotted, 0, null, 0, 1L << 40));
       final int inFrontOfTheColumns = encoder.bodyBytes();
       assertTrue(body > 2 * inFrontOfTheColumns && body > 500, "the rows are not most of the page");
       // One text of four letters, its two offsets of three bits, its descriptor and five ends of lanes.
       final int column = 4 + 1 + 5 + 5;
       assertEquals(RowPageEncoder.TOO_LARGE, encoder.encode(slotted, 0, null, body - 1 - column, 0));
       assertEquals(inFrontOfTheColumns, encoder.bodyBytes());
+    }
+  }
+
+  /** Rows and numbers are both known in front of the words, and only together they are too large. */
+  @Example
+  void aPageThatIsTooLargeForItsRowsAndValuesIsGivenUpInFrontOfTheWords() {
+    final Random random = new Random(2);
+    final List<RowRecordFixture> records = new ArrayList<>();
+    for (int slot = 0; slot < 500; slot++) {
+      records.add(new RowRecordFixture(slot, NUMBER, new long[] {random.nextInt(10_000), -1, -1, -1, -1}, 0, 0, 1, 1,
+          -1, 1, RowRecordFixture.number(LONG, random.nextInt())));
+    }
+    try (final KeyValueLeafPage page = RowPageFixture.page(0, 1, records)) {
+      final RowPageEncoder encoder = RowPageEncoder.current();
+      final MemorySegment slotted = page.getSlottedPage();
+      assertNull(encoder.encode(slotted, 0));
+      final int body = encoder.bodyBytes();
+      // The words of the rows and those of the numbers end at a byte of their own.
+      assertEquals(RowPageEncoder.TOO_LARGE, encoder.encode(slotted, 0, null, body - 1 - 2, 0));
+      assertTrue(encoder.bodyBytes() < body / 2, "the words were written");
     }
   }
 

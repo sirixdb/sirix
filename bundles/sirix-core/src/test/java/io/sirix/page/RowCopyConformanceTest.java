@@ -7,6 +7,7 @@ import io.sirix.index.IndexType;
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesIn;
 import io.sirix.node.BytesOut;
+import io.sirix.page.pax.RegionTable;
 import io.sirix.page.row.RowRecordFixture;
 import io.sirix.page.row.ShapeAppender;
 import io.sirix.page.row.ShapeTable;
@@ -151,6 +152,7 @@ final class RowCopyConformanceTest {
         oneByOne.markSlotForPreservation(slot);
         target.markSlotForPreservation(slot);
       }
+      assertArrayEquals(new int[0], target.populatedSlots(), "a slot that is only kept has no record");
       for (final KeyValueLeafPage page : List.of(older, newer)) {
         for (final int slot : page.populatedSlots()) {
           oneByOne.copySlotFromPage(page, slot);
@@ -199,9 +201,7 @@ final class RowCopyConformanceTest {
       final KeyValueLeafPage expected = stored(fresh);
       again.ensureRegionsFor(-1);
       expected.ensureRegionsFor(-1);
-      assertArrayEquals(bytes(expected.getNumberRegionPayload()), bytes(again.getNumberRegionPayload()), "numbers");
-      assertArrayEquals(bytes(expected.getStringRegionPayload()), bytes(again.getStringRegionPayload()), "texts");
-      assertArrayEquals(bytes(expected.getBooleanRegionPayload()), bytes(again.getBooleanRegionPayload()), "booleans");
+      requireSameColumns(expected, again);
       for (final KeyValueLeafPage page : List.of(expected, again, fresh, target, secondRows, firstRows, second, first)) {
         page.close();
       }
@@ -224,13 +224,15 @@ final class RowCopyConformanceTest {
       for (final int slot : target.populatedSlots()) {
         fresh.copySlotFromPage(target, slot);
       }
+      // A scan of the page in memory asks for the columns, too.
+      target.ensureRegionsFor(-1);
+      fresh.ensureRegionsFor(-1);
+      requireSameColumns(fresh, target);
       final KeyValueLeafPage again = stored(target);
       final KeyValueLeafPage expected = stored(fresh);
       again.ensureRegionsFor(-1);
       expected.ensureRegionsFor(-1);
-      assertArrayEquals(bytes(expected.getNumberRegionPayload()), bytes(again.getNumberRegionPayload()), "numbers");
-      assertArrayEquals(bytes(expected.getStringRegionPayload()), bytes(again.getStringRegionPayload()), "texts");
-      assertArrayEquals(bytes(expected.getBooleanRegionPayload()), bytes(again.getBooleanRegionPayload()), "booleans");
+      requireSameColumns(expected, again);
       for (final KeyValueLeafPage page : List.of(expected, again, fresh, target, secondRows, second, first)) {
         page.close();
       }
@@ -260,6 +262,12 @@ final class RowCopyConformanceTest {
       for (final KeyValueLeafPage page : List.of(oneByOne, target, newerRows, newer, older)) {
         page.close();
       }
+    }
+  }
+
+  private static void requireSameColumns(final KeyValueLeafPage expected, final KeyValueLeafPage actual) {
+    for (byte kind = 0; kind < RegionTable.KIND_COUNT; kind++) {
+      assertArrayEquals(bytes(expected.regionPayload(kind)), bytes(actual.regionPayload(kind)), "region " + kind);
     }
   }
 
