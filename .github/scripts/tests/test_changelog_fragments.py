@@ -71,6 +71,18 @@ def run_cli(root, *arguments):
 class ParseFragment(unittest.TestCase):
     """The file format: front matter, then a verbatim body."""
 
+    def test_repository_fragments_satisfy_the_published_format(self):
+        # These are collector inputs, not implementation source. The allowed kinds and
+        # sections come from changelog.d/README.md; missing metadata must fail here.
+        for target, allowed in (
+                (fragments.CHANGELOG_SPEC,
+                 ('Added', 'Changed', 'Deprecated', 'Removed', 'Fixed', 'Security')),
+                (fragments.LESSONS_SPEC, ('row', 'note'))):
+            with self.subTest(directory=target.directory):
+                loaded = fragments.load_fragments(REPO_ROOT / target.directory, target)
+                for entry in loaded:
+                    self.assertIn(entry.value, allowed)
+
     def parse(self, text, name='topic.md'):
         with tempfile.TemporaryDirectory() as directory:
             write(directory, name, text)

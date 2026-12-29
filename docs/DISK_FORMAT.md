@@ -903,6 +903,11 @@ unchanged; the store with beacons that carry an unknown optional entry and setti
 are written by hand from the layouts in §1 and under
 [UberPage store feature words](#uberpage-store-feature-words).
 
+**The frozen corpus.** What a later release has to be able to read is recorded as stores, not only as
+rules: the [inventory](../spec/FMT-corpus-inventory.md) names a store for every form of the 1.0
+format, and [Frozen format corpus](VERIFICATION.md#frozen-format-corpus) says how they are written,
+checked and frozen.
+
 
 ## JSON revision-diff sidecars
 

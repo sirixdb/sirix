@@ -506,7 +506,7 @@ a durable backend that cannot truncate still refuses unsafe admission.
 
 ## 11. Quick-start: launch the REST API server
 
-For the local Docker first run, see the [README](../README.md#using-docker-and-the-rest-api).
+For the local Docker first run, see the [README](../README.md#time-travel-in-60-seconds).
 For fat-JAR startup with or without Keycloak and the Docker Compose workflow, see
 the [quickstart](QUICKSTART.md). Use this guide's [heap and GC guidance](#3-heap-sizing-and-gc-choice)
 and [cache budgets](#4-cache-budgets) when sizing a production deployment.
