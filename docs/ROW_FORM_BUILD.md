@@ -676,6 +676,20 @@ and the lane will ask for a decision:
 - `RowLaneEncoder.choose`: `<=` for `<` compares one more width of a lane before it stops, or a few in a page with less
   than eight rows. The bytes are the same.
 
+### Mutants of the writer
+
+PIT ran over what the writer added or changed: `RowFormChoice`, `DocumentPageForms`, `RowSizeBound`, `SpilledShapes`, the encoders, `RowPageImage`,
+and the changed methods of `KeyValueLeafPage` and `StringRegion`. The survivors showed gaps in the tests, which have a test of the behaviour now:
+
+- The encoder gives a page up as soon as it is certain to be too large, and not one byte before. No test asked for the first half.
+- The limit of a body, 262,080 bytes, was only tested with a page far above it.
+- A spilled page of exactly nine tenths, the order in which spilled pages are stored, and shapes that the table had before.
+- `copyRows` into a frame that is filled to its last byte, into a page that came from the store with its columns, and into a page of rows.
+- The class of a number behind a payload of any length, and texts of four letters at the end of their store.
+- A row page with an optional extension keeps its salt and its references.
+
+<!-- @MUT@ -->
+
 ## What the next session must know
 
 - The page that a commit leaves in the cache is slotted. The next reader gets the row page only from the
