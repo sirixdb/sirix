@@ -61,10 +61,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 import static java.util.Objects.requireNonNull;
 import static io.sirix.query.StoreDatabasePaths.resolveForCreate;
-import static io.sirix.query.TakenDatabasePath.requireNoDatabase;
 
 /**
  * Database storage.
@@ -916,7 +916,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
     for (final JsonReader reader : jsonReaders) {
       partitions.add(() -> reader);
     }
-    return createCollection(collName, partitions, options);
+    return createCollection(collName, () -> partitions, options);
   }
 
   @Override
@@ -924,16 +924,20 @@ public final class BasicJsonDBStore implements JsonDBStore {
     requireNonNull(collName);
     requireNonNull(uris);
     requireNonNull(options);
-    requireNoDatabase(collName, location.resolve(collName));
     final var partitions = new ArrayList<AcquiredJsonReader>(uris.size());
     try {
-      for (final String uri : uris) {
-        requireNonNull(uri);
-        partitions.add(new AcquiredJsonReader(new JsonReader(new InputStreamReader(URIHandler.getInputStream(uri)))));
-      }
-      return createCollection(collName, partitions, options);
-    } catch (final IOException failure) {
-      throw new UncheckedIOException(failure);
+      return createCollection(collName, () -> {
+        try {
+          for (final String uri : uris) {
+            requireNonNull(uri);
+            partitions.add(
+                new AcquiredJsonReader(new JsonReader(new InputStreamReader(URIHandler.getInputStream(uri)))));
+          }
+        } catch (final IOException failure) {
+          throw new UncheckedIOException(failure);
+        }
+        return partitions;
+      }, options);
     } finally {
       for (final AcquiredJsonReader partition : partitions) {
         partition.close();
@@ -968,12 +972,13 @@ public final class BasicJsonDBStore implements JsonDBStore {
   }
 
   private JsonDBCollection createCollection(final String collName,
-      final List<? extends Callable<JsonReader>> partitions, final Object options) {
+      final Supplier<? extends List<? extends Callable<JsonReader>>> acquirePartitions, final Object options) {
     // Resolve the options before the first side effect: a refused option creates nothing (CONF-111).
     final Options resourceOptions = OptionsFactory.createOptions(options, options());
     final Path dbPath = resolveForCreate(location.resolve(collName));
     final DatabaseConfiguration dbConf = new DatabaseConfiguration(dbPath);
     try (var gate = MutationGate.acquireDatabase(dbPath); final var created = createNew(collName, dbConf)) {
+      final var partitions = acquirePartitions.get();
       final var database = created.database();
       final var resourceNames = new ArrayList<String>(partitions.size());
       for (int i = 1; i <= partitions.size(); i++) {

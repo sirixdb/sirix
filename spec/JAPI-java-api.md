@@ -463,7 +463,10 @@ Every `create` of the two library stores MUST refuse a name under which a databa
 `createFromPaths`, `createFromUris`, `createFromJsonStrings` and `createParallel` of
 `BasicJsonDBStore`, and every `create` of `BasicXmlDBStore`. There MUST NOT be an option that replaces
 the database instead. The refusal MUST come before the call reads its input, opens a file, a URI or a
-stream, or changes anything in the directory. The existing database MUST stay readable and writable,
+stream, or changes anything in the directory. URI creation MUST claim the target before opening any
+URI, including when the path holds an incomplete database. It MUST open every URI before loading any
+resource; an acquisition failure MUST close all acquired inputs and roll back the claimed database.
+The existing database MUST stay readable and writable,
 also for a caller that has it open. The refusal MUST name the database and the two ways on: drop it
 first, or add a resource to it.
 

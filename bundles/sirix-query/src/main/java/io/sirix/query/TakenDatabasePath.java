@@ -15,19 +15,6 @@ public final class TakenDatabasePath {
   }
 
   /**
-   * Refuse {@code name} if a database exists at {@code path}. For a call that would otherwise open
-   * its input first; the creation itself decides again, together with the claim on the path.
-   *
-   * @param name the name of the collection
-   * @param path where its database would be
-   */
-  public static void requireNoDatabase(final String name, final Path path) {
-    if (Databases.existsDatabase(path)) {
-      throw refusal(name, path);
-    }
-  }
-
-  /**
    * The refusal to create {@code name} at a path that has contents: a database, or something that is
    * no complete database.
    *
