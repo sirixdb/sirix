@@ -19,7 +19,9 @@ import java.util.function.Consumer;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 
-/** What the import knows of a single JSON node (JAPI-309): kind and name, value, letters and words. */
+/**
+ * What the import knows of a single JSON node (JAPI-309): kind and name, value, letters and words.
+ */
 @Verifies("JAPI-309")
 final class JsonNodeContentTest {
 

@@ -106,7 +106,9 @@ final class TreeSnapshotTest {
         tree -> assertDistinctChildren(tree, 1, children.size()));
   }
 
-  /** "Aa" and "BB" have the same hash code, so an element and an attribute can have the same name key. */
+  /**
+   * "Aa" and "BB" have the same hash code, so an element and an attribute can have the same name key.
+   */
   @Test
   void namesWithTheSameKeyAreOtherNames() {
     final LongArrayList hashes = new LongArrayList();

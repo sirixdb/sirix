@@ -407,11 +407,9 @@ final class ImportIdentityConformanceTest {
     final Identity identity = load(Format.XML, VersioningType.FULL,
         "<l><c><q>" + LONG_TEXTS.get(1) + "</q><s t=\"" + title + "\"><p>" + text + "</p></s></c><c><q>"
             + LONG_TEXTS.get(2) + "</q></c></l>",
-        "<l><c><q>" + LONG_TEXTS.get(1) + "</q></c><c><q>" + LONG_TEXTS.get(2) + "</q><s t=\""
-            + (sameTitle
-                ? title
-                : other)
-            + "\"><p>" + text + "</p><p>zebra</p></s></c></l>");
+        "<l><c><q>" + LONG_TEXTS.get(1) + "</q></c><c><q>" + LONG_TEXTS.get(2) + "</q><s t=\"" + (sameTitle
+            ? title
+            : other) + "\"><p>" + text + "</p><p>zebra</p></s></c></l>");
 
     assertEquals(key(identity.before(), 0), key(identity.after(), 0));
     assertEquals(sameTitle, section(identity.before(), 0) == section(identity.after(), 0));

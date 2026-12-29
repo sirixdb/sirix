@@ -70,7 +70,9 @@ final class SimilarPairs {
 
   private final IntArrayList touched = new IntArrayList();
 
-  /** Index of the new node in the upper half, index of the stored one in the lower half, ascending. */
+  /**
+   * Index of the new node in the upper half, index of the stored one in the lower half, ascending.
+   */
   private final LongArrayList candidates = new LongArrayList();
 
   /** What the similarity lacks in the upper half, index of the candidate in the lower half. */

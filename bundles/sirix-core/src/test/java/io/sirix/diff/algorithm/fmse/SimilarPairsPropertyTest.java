@@ -91,7 +91,10 @@ final class SimilarPairsPropertyTest {
     assertEquals(expected, find(stored, imported, Set.of(), 50));
   }
 
-  /** Texts of common words only: the least common of them proposes the candidates, whichever word it is. */
+  /**
+   * Texts of common words only: the least common of them proposes the candidates, whichever word it
+   * is.
+   */
   @Example
   void theLeastCommonWordFindsATextWhenAllWordsAreCommon() throws IOException {
     final List<String> words = List.of("court", "person", "duty", "clerk", "judge", "fee", "noon", "book");
