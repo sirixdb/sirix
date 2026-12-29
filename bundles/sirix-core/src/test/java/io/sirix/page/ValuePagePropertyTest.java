@@ -41,7 +41,7 @@ final class ValuePagePropertyTest {
         Arbitraries.integers().between(6, 1 << 20)).as((key, hash, fragments, revision) -> {
           final PageReference root = reference(key, hash);
           for (int older = 1; older <= fragments; older++) {
-            fragment(root, revision - older, Math.max(8, key - 8L * older), hash + older);
+            fragment(root, revision - older, Math.max(8, key - 8L * older));
           }
           return root;
         });

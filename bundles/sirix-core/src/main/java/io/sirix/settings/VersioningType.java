@@ -31,6 +31,7 @@ import io.sirix.node.interfaces.DataRecord;
 import io.sirix.page.FsstAwareSlotCopier;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.page.KeyValueLeafPage;
+import io.sirix.page.OlderFragmentChecksums;
 import io.sirix.page.PageLayout;
 import io.sirix.page.PageFragmentKeyImpl;
 import io.sirix.page.PageReference;
@@ -265,12 +266,12 @@ public enum VersioningType {
       if (isFullDumpRevision) {
         reference.setPageFragments(List.of());
       } else if (singleFragment) {
-        reference.setPageFragments(List.of(PageFragmentKeyImpl.ofNewest(firstPage.getRevision(), reference,
-            (int) storageEngineReader.getDatabaseId(), (int) storageEngineReader.getResourceId())));
+        reference.setPageFragments(List.of(PageFragmentKeyImpl.ofNewest(firstPage.getRevision(), reference)));
       }
 
       final T completePage = firstPage.newInstance(recordPageKey, firstPage.getIndexType(), storageEngineReader);
       final T modifiedPage = firstPage.newInstance(recordPageKey, firstPage.getIndexType(), storageEngineReader);
+      takeOlderFragmentChecksums(modifiedPage, reference, firstPage);
 
       final T latest = firstPage;
       final T fullDump = pages.size() == 1
@@ -485,10 +486,11 @@ public enum VersioningType {
       // uses to emit a full bitmap snapshot (shouldStoreBitmapFullSnapshot); aligning the two
       // is a storage-format-adjacent change to make deliberately, not a patch.
       final int olderFragments = maxOlderFragments(revToRestore);
-      reference.setPageFragments(olderFragmentKeys(firstPage, olderFragments, storageEngineReader, reference));
+      reference.setPageFragments(olderFragmentKeys(firstPage, olderFragments, reference));
 
       final T completePage = firstPage.newInstance(recordPageKey, firstPage.getIndexType(), storageEngineReader);
       final T modifiedPage = firstPage.newInstance(recordPageKey, firstPage.getIndexType(), storageEngineReader);
+      takeOlderFragmentChecksums(modifiedPage, reference, firstPage);
       final boolean isFullDump = pages.size() == 1 + olderFragments;
 
       final KeyValueLeafPage completeKvp = (KeyValueLeafPage) completePage;
@@ -741,12 +743,13 @@ public enum VersioningType {
 
       // Update pageFragments on original reference
       final int olderFragments = maxOlderFragments(revToRestore);
-      reference.setPageFragments(olderFragmentKeys(firstPage, olderFragments, storageEngineReader, reference));
+      reference.setPageFragments(olderFragmentKeys(firstPage, olderFragments, reference));
 
       // Only create TWO pages instead of THREE - use bitmap instead of temp page
       // This saves 64KB allocation per combine operation
       final T completePage = firstPage.newInstance(recordPageKey, firstPage.getIndexType(), storageEngineReader);
       final T modifyingPage = firstPage.newInstance(recordPageKey, firstPage.getIndexType(), storageEngineReader);
+      takeOlderFragmentChecksums(modifyingPage, reference, firstPage);
 
       // OPTIMIZATION: Use bitmap (128 bytes) instead of temp page (64KB)
       // inWindowBitmap tracks which slots exist in the sliding window
@@ -1018,20 +1021,29 @@ public enum VersioningType {
    * stored is a full page (VER-307).
    */
   private static <V extends DataRecord, T extends KeyValuePage<V>> List<PageFragmentKey> olderFragmentKeys(
-      final T newestFragment, final int maxOlderFragments, final StorageEngineReader storageEngineReader,
-      final PageReference reference) {
+      final T newestFragment, final int maxOlderFragments, final PageReference reference) {
     if (maxOlderFragments == 0) {
       return List.of();
     }
     final List<PageFragmentKey> predecessors = reference.getPageFragments();
     final int predecessorCount = predecessors.size();
     final var olderFragmentKeys = new ArrayList<PageFragmentKey>(predecessorCount + 1);
-    olderFragmentKeys.add(PageFragmentKeyImpl.ofNewest(newestFragment.getRevision(), reference,
-        (int) storageEngineReader.getDatabaseId(), (int) storageEngineReader.getResourceId()));
+    olderFragmentKeys.add(PageFragmentKeyImpl.ofNewest(newestFragment.getRevision(), reference));
     for (int i = 0; i < predecessorCount && olderFragmentKeys.size() < maxOlderFragments; i++) {
       olderFragmentKeys.add(predecessors.get(i));
     }
     return olderFragmentKeys;
+  }
+
+  /**
+   * Give the page that replaces {@code head} its checksum list (FMT-249). Call it when the older
+   * fragments of that page are set on the reference and the reference still has the key and the
+   * checksum of the head.
+   */
+  private static void takeOlderFragmentChecksums(final KeyValuePage<?> successor, final PageReference reference,
+      final KeyValuePage<?> head) {
+    ((KeyValueLeafPage) successor).setOlderFragmentChecksums(
+        OlderFragmentChecksums.ofSuccessor(reference, head.getOlderFragmentChecksums()));
   }
 
   /**
@@ -1305,6 +1317,7 @@ public enum VersioningType {
           storageEngineReader.getResourceSession().getResourceConfig(), owned.getRevision(), null, null, false);
       completePage.ensureSlottedPage();
       modifyingPage.ensureSlottedPage();
+      modifyingPage.setOlderFragmentChecksums(owned.getOlderFragmentChecksums());
       container = PageContainer.getInstance(completePage, modifyingPage);
       log.put(reference, container);
     } else {
@@ -1315,15 +1328,21 @@ public enum VersioningType {
       // Replay the first copy-on-write: the combine takes the newest committed fragment's key from the
       // reference, so hand it that key and checksum for the duration and restore the owned fragment's
       // after.
-      final PageFragmentKey ownedFragment = PageFragmentKeyImpl.ofNewest(owned.getRevision(), reference,
-          reference.getDatabaseId(), reference.getResourceId());
-      reference.setToFragment(chainKeys.getFirst());
+      final PageReference ownedFragment = new PageReference().setKey(reference.getKey());
+      ownedFragment.copyHashFrom(reference);
+      final long[] checksums = owned.getOlderFragmentChecksums();
+      if (checksums == null) {
+        throw new IllegalStateException(
+            "page " + recordPageKey + ": no checksums for " + chainKeys.size() + " fragment keys");
+      }
+      reference.setToFragment(chainKeys.getFirst(), checksums[0]);
       reference.setPageFragments(new ArrayList<>(chainKeys.subList(1, chainKeys.size())));
       try {
         container = combineRecordPagesForModification(committedFragmentsTheFirstCopyOnWriteRead(chain), revToRestore,
             storageEngineReader, reference, log);
       } finally {
-        reference.setToFragment(ownedFragment);
+        reference.setKey(ownedFragment.getKey());
+        reference.copyHashFrom(ownedFragment);
       }
     }
     final KeyValueLeafPage ownedKvp = (KeyValueLeafPage) owned;
@@ -1776,10 +1795,12 @@ public enum VersioningType {
       // full-dump cadence; hotLeaf.getRevision() remains the actual revision of the prior physical
       // head recorded in every newly prepended PageFragmentKey.
       final int currentRevision = storageEngineReader.getRevisionNumber();
-      final boolean forceFullEmit = bumpHOTPageFragmentChain(reference, hotLeaf.getRevision(), currentRevision,
-          revsToRestore, storageEngineReader.getDatabaseId(), storageEngineReader.getResourceId());
+      final boolean forceFullEmit =
+          bumpHOTPageFragmentChain(reference, hotLeaf.getRevision(), currentRevision, revsToRestore);
 
       modifiedLeaf = hotLeaf.copyForRevision(currentRevision);
+      modifiedLeaf.setOlderFragmentChecksums(
+          OlderFragmentChecksums.ofSuccessor(reference, hotLeaf.getOlderFragmentChecksums()));
       if (this == FULL || forceFullEmit) {
         modifiedLeaf.markAllEntriesDirty();
       } else if (slidingRotation && windowFragments != null) {
@@ -1864,13 +1885,11 @@ public enum VersioningType {
    * @param currentRevision revision currently being committed; DIFFERENTIAL compares it with the
    *        actual last-full-dump revision stored on its anchor
    * @param revToRestore strategy-bounded chain length
-   * @param databaseId the database id propagated into the new {@link PageFragmentKeyImpl}
-   * @param resourceId the resource id propagated into the new {@link PageFragmentKeyImpl}
    * @return {@code true} if the caller must force a full emit at commit (chain rotated) — only
    *         possible under non-FULL strategies; {@code false} otherwise
    */
   public boolean bumpHOTPageFragmentChain(final PageReference reference, final int priorFragmentRevision,
-      final int currentRevision, final int revToRestore, final long databaseId, final long resourceId) {
+      final int currentRevision, final int revToRestore) {
     if (this == FULL) {
       return false;
     }
@@ -1906,8 +1925,7 @@ public enum VersioningType {
       if (existing.isEmpty()) {
         // The prior on-disk fragment IS the last full dump. Its key and revision must describe that
         // same physical image; currentRevision belongs exclusively to the new head being written.
-        reference.setPageFragments(
-            List.of(PageFragmentKeyImpl.ofNewest(priorFragmentRevision, reference, databaseId, resourceId)));
+        reference.setPageFragments(List.of(PageFragmentKeyImpl.ofNewest(priorFragmentRevision, reference)));
       }
       // else: keep the existing chain (already the last-full-dump anchor); the prior on-disk fragment
       // is a cumulative delta that the writer re-emits, so do NOT advance the anchor to it.
@@ -1927,7 +1945,7 @@ public enum VersioningType {
       final ArrayList<PageFragmentKey> slidingNext =
           new ArrayList<>(Math.min(slidingExistingSize + 1, Math.max(chainCap, 0)));
       if (chainCap > 0) {
-        slidingNext.add(PageFragmentKeyImpl.ofNewest(priorFragmentRevision, reference, databaseId, resourceId));
+        slidingNext.add(PageFragmentKeyImpl.ofNewest(priorFragmentRevision, reference));
         for (int i = 0; i < slidingExistingSize && slidingNext.size() < chainCap; i++) {
           slidingNext.add(existing.get(i));
         }
@@ -1946,7 +1964,7 @@ public enum VersioningType {
 
     final int existingSize = existing.size();
     final ArrayList<PageFragmentKey> next = new ArrayList<>(existingSize + 1);
-    next.add(PageFragmentKeyImpl.ofNewest(priorFragmentRevision, reference, databaseId, resourceId));
+    next.add(PageFragmentKeyImpl.ofNewest(priorFragmentRevision, reference));
     for (int i = 0; i < existingSize && next.size() < chainCap; i++) {
       next.add(existing.get(i));
     }

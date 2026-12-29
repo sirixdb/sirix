@@ -583,8 +583,13 @@ public final class FileChannelReader extends AbstractReader {
       // scratch is reused by the next page this thread reads.
       // probe[3] is the page's FSST dictionary id, which only a chunked body states this early; a
       // monolith page reports "none" here and is kept off this path by regionChunkEligible.
-      return deserializeRegionTableFromChunk(resourceConfiguration, MemorySegment.ofBuffer(chunk), probe[0],
-          (int) probe[1], (int) probe[2], probe[3], regionKindMask, regionDeferMask, bitmap.clone(), probe[4] != 0L);
+      final RegionsOnlyPage page = deserializeRegionTableFromChunk(resourceConfiguration, MemorySegment.ofBuffer(chunk),
+          probe[0], (int) probe[1], (int) probe[2], probe[3], regionKindMask, regionDeferMask, bitmap.clone(),
+          probe[4] != 0L);
+      if (page != null) {
+        page.setOlderFragmentChecksumCount((int) probe[5]);
+      }
+      return page;
     } catch (final IOException e) {
       throw new SirixIOException(e);
     } finally {

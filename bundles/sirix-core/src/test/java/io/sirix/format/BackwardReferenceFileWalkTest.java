@@ -79,7 +79,6 @@ final class BackwardReferenceFileWalkTest {
         long previous = head;
         for (final PageFragmentKey fragment : child.getPageFragments()) {
           fragmentKeys++;
-          assertTrue(fragment.hasHash(), where + ": the fragment key " + fragment.key() + " has no checksum");
           assertTrue(fragment.key() < previous, where + ": fragment key " + fragment.key() + " behind " + previous);
           assertTrue(frames.contains(fragment.key()), where + ": the fragment key " + fragment.key() + " is no frame");
           previous = fragment.key();

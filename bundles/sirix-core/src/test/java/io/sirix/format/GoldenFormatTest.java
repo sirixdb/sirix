@@ -313,6 +313,7 @@ public final class GoldenFormatTest {
     // knows and the slot count.
     assertEquals(0, SerializationType.HASH_FORM_NONE);
     assertEquals(1, SerializationType.HASH_FORM_XXH3_64);
+    assertEquals(3, SerializationType.HASH_FORM_XXH3_64_OF_HEAD);
     assertEquals(0x00000001, StoreFeatures.CONDITIONAL_WRITE_METADATA);
     assertEquals(14, FormatReservations.TAKEN_REVISION_ROOT_SLOT_SHAPE_TABLE);
     assertEquals(16, RevisionRootPage.REVISION_ROOT_PAGE_REFERENCE_COUNT);

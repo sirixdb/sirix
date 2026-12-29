@@ -67,6 +67,14 @@ counts the second run. A later repeat failed once in the harness: it asked for t
 while the resource that holds this index was still being truncated in the background, and got none. No answer
 was wrong. The harness now waits for that truncation, and further repeats had no failure.
 
+Every page below the value page is under a checksum
+([FMT-249](../spec/FMT-disk-format.md#fmt-249--which-references-carry-a-checksum)): the revision root has the one of
+the value page, the value page has those of the roots of its two sub-tries, and a record page that has older
+fragments lists theirs ([design](FRAGMENT_CHECKSUMS.md)).
+[ValuePageFragmentChecksumsTest](../bundles/sirix-core/src/test/java/io/sirix/format/ValuePageFragmentChecksumsTest.java)
+computes them again from the bytes of the file, for each versioning type with windows 1, 2, 3 and 8, and changes or
+replaces each page that the newest revision needs there. No such read gave an answer.
+
 ## Counts
 
 Against the state before (`2909a9dc8`). The stores have 400 records, a sliding snapshot with a restore window

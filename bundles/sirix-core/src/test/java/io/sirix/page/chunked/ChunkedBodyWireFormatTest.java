@@ -248,7 +248,7 @@ final class ChunkedBodyWireFormatTest {
     final MemorySegment wire = serialize(config, original, true);
 
     // 1. the probe: page identity plus, on a chunked page only, the dictionary id.
-    final long[] probe = new long[5];
+    final long[] probe = new long[6];
     final long[] bitmap = new long[PageLayout.BITMAP_WORDS];
     final MemorySegmentBytesIn probeIn = new MemorySegmentBytesIn(wire);
     probeIn.readByte(); // page-kind id
@@ -303,7 +303,7 @@ final class ChunkedBodyWireFormatTest {
     legacyLike[innerFlagsOffset] &= (byte) ~PageLayout.FLAG_COMPLETE_COLUMN_COVERAGE;
     final MemorySegment wire = MemorySegment.ofArray(legacyLike);
 
-    final long[] probe = new long[5];
+    final long[] probe = new long[6];
     final long[] bitmap = new long[PageLayout.BITMAP_WORDS];
     final MemorySegmentBytesIn probeIn = new MemorySegmentBytesIn(wire);
     probeIn.readByte();

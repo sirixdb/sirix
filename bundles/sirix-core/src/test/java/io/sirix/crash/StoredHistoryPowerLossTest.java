@@ -15,7 +15,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -45,8 +46,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>
  * The small files beside the two data files are taken as they were at the moment of the crash;
  * {@link DirectoryCrashModel} is about losing those. {@code -Dsirix.history.crashes=N} crashes
- * every step of N histories for each of the four stores, {@code -Dsirix.history.seed} is the first
- * seed.
+ * every step of N histories for JSON and XML with each versioning type and each of the windows 1,
+ * 2, 3 and 8, {@code -Dsirix.history.seed} is the first seed.
  */
 @Isolated
 final class StoredHistoryPowerLossTest {
@@ -57,6 +58,8 @@ final class StoredHistoryPowerLossTest {
       ? 3
       : 6);
   private static final int RECORDS = Integer.getInteger("sirix.history.records", 8);
+
+  private static final int[] EVERY_WINDOW = {1, 2, 3, 8};
 
   /** Stands for the content of a directory in {@link #smallFiles}. */
   private static final byte[] IS_DIRECTORY = new byte[0];
@@ -79,18 +82,45 @@ final class StoredHistoryPowerLossTest {
     Databases.clearGlobalCaches();
   }
 
-  @ParameterizedTest(name = "{0}, window {1}")
-  @CsvSource({"FULL, 1", "DIFFERENTIAL, 2", "INCREMENTAL, 3", "SLIDING_SNAPSHOT, 8"})
+  /** Four stores of each kind in every build; every type with every window when asked to. */
+  static Stream<Arguments> stores() {
+    return stores(new int[] {1, 2, 3, 8}, new int[] {1, 2, 3, 8});
+  }
+
+  static Stream<Arguments> storesWithValuePage() {
+    return stores(new int[] {1, 3, 8, 2}, new int[] {2, 8, 3, 3});
+  }
+
+  /** The windows of every build are in the order of the versioning types. */
+  private static Stream<Arguments> stores(final int[] jsonWindows, final int[] xmlWindows) {
+    final List<Arguments> stores = new ArrayList<>();
+    for (final boolean xml : new boolean[] {false, true}) {
+      for (final VersioningType versioning : VersioningType.values()) {
+        final int[] windows = COUNT > 0
+            ? EVERY_WINDOW
+            : new int[] {(xml
+                ? xmlWindows
+                : jsonWindows)[versioning.ordinal()]};
+        for (final int window : windows) {
+          stores.add(Arguments.of(versioning, window, xml));
+        }
+      }
+    }
+    return stores.stream();
+  }
+
+  @ParameterizedTest(name = "{0}, window {1}, XML {2}")
+  @MethodSource("stores")
   @Verifies("TXN-204")
   @Verifies("TXN-401")
-  void everyRevisionIsWholeAfterACrashAtAnyWrite(final VersioningType versioning, final int window) throws IOException {
-    histories(versioning, window, false, false);
+  void everyRevisionIsWholeAfterACrashAtAnyWrite(final VersioningType versioning, final int window, final boolean xml)
+      throws IOException {
+    histories(versioning, window, false, xml);
   }
 
   /** The same with compressed texts and with whole values of the projection below the value page. */
   @ParameterizedTest(name = "{0}, window {1}, XML {2}")
-  @CsvSource({"FULL, 1, false", "DIFFERENTIAL, 3, false", "INCREMENTAL, 8, false", "SLIDING_SNAPSHOT, 2, false",
-      "FULL, 2, true", "DIFFERENTIAL, 8, true", "INCREMENTAL, 3, true", "SLIDING_SNAPSHOT, 3, true"})
+  @MethodSource("storesWithValuePage")
   @Verifies("FMT-275")
   @Verifies("FMT-276")
   void everySymbolTableAndValueIsWholeAfterACrashAtAnyWrite(final VersioningType versioning, final int window,

@@ -300,14 +300,31 @@ final class StoredForms {
       }
     }
     if (stored) {
-      hashForm(checksum);
+      hashForm(checksum, "SerializationType.HASH_FORM_XXH3_64_OF_HEAD");
     }
   }
 
-  private void hashForm(final boolean checksum) {
+  private void hashForm(final boolean checksum, final String formOfAChecksum) {
     add(checksum
-        ? "SerializationType.HASH_FORM_XXH3_64"
+        ? formOfAChecksum
         : "SerializationType.HASH_FORM_NONE");
+  }
+
+  /**
+   * The image of a page that can have older fragments, positioned at its first field: behind the
+   * envelope, its extension block and its checksum list (FMT-249).
+   */
+  private BytesIn<?> fields(final byte[] image) {
+    final BytesIn<?> in = Bytes.wrapForRead(image);
+    in.skip(3);
+    if ((image[2] & declared.value("PageExtensions.FLAG_EXTENSION_BLOCK")) != 0) {
+      in.skip(in.readStopBit());
+    }
+    if ((image[2] & declared.value("OlderFragmentChecksums.FLAG")) != 0) {
+      add("OlderFragmentChecksums.FLAG");
+      in.skip((long) Byte.toUnsignedInt(in.readByte()) * Long.BYTES);
+    }
+    return in;
   }
 
   /** How a reference names its target. */
@@ -361,7 +378,7 @@ final class StoredForms {
     final MemorySegment segment = MemorySegment.ofArray(image);
     final BytesIn<?> prefix = Bytes.wrapForRead(segment);
     prefix.readByte();
-    final long[] probe = new long[5];
+    final long[] probe = new long[6];
     final long regions = PageKind.KEYVALUELEAFPAGE.probeRegionTableOffset(prefix, probe, null);
     regionTable(Bytes.wrapForRead(segment.asSlice(regions)));
 
@@ -400,7 +417,7 @@ final class StoredForms {
       add("NodeKind." + kind);
       add("outside-its-page:" + kind);
       reference(overflow);
-      hashForm(overflow.hasHash());
+      hashForm(overflow.hasHash(), "SerializationType.HASH_FORM_XXH3_64");
     }
   }
 
@@ -416,7 +433,8 @@ final class StoredForms {
       page.close();
     }
     flags("NodeHistoryFrame.FLAG_", image[2]);
-    final ByteBuffer in = ByteBuffer.wrap(image).order(ByteOrder.LITTLE_ENDIAN).position(3);
+    final ByteBuffer in =
+        ByteBuffer.wrap(image).order(ByteOrder.LITTLE_ENDIAN).position((int) fields(image).position());
     varint(in); // page key
     varint(in); // page revision
     in.getLong(); // salt
@@ -551,11 +569,7 @@ final class StoredForms {
 
   /** The body between the prefix and the region table: codec and structural columns. */
   private void body(final byte[] image, final boolean chunked) {
-    final BytesIn<?> in = Bytes.wrapForRead(image);
-    in.skip(3);
-    if ((image[2] & declared.value("PageExtensions.FLAG_EXTENSION_BLOCK")) != 0) {
-      in.skip(in.readStopBit());
-    }
+    final BytesIn<?> in = fields(image);
     Utils.getVarLong(in);
     in.readInt();
     in.readByte();
@@ -828,8 +842,7 @@ final class StoredForms {
 
   /** The forms byte in front of the sections (FMT-233). */
   private void sections(final byte[] image) {
-    final BytesIn<?> in = Bytes.wrapForRead(image);
-    in.skip(3);
+    final BytesIn<?> in = fields(image);
     in.readStopBit(); // page key
     in.readInt(); // revision
     in.readByte(); // index type

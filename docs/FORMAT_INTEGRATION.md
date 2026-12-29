@@ -45,8 +45,9 @@ and all others stay.
 | 2 | `ChangeLogFlagBlock`, `ChangeLogSlabDecoder`, `ChangeLogSlabEncoder`, `AbstractHOTIndexWriter`, `BitUnpackSimd`, `ChangeLogCensusMain`, five change-log tests, its study |
 | 1 | none to take: main has the part itself since #1692 |
 
-**Checksums and parent pages together.** The checksum of an older fragment and of an index child (M1, FMT-249) is stored in
-the reference block of part 7. So M1 goes first ([how](FORMAT_FREEZE_AUDIT.md)), then part 7. Format the sources again afterwards. This order was tried on
+**Checksums and parent pages together.** The checksum of an index child (M1, FMT-249) is stored in the reference block of
+part 7, that of an older fragment behind the envelope of the page that follows it ([design](FRAGMENT_CHECKSUMS.md)); that
+change came last, so it goes before both. So M1 goes first ([how](FORMAT_FREEZE_AUDIT.md)), then part 7. Format the sources again afterwards. This order was tried on
 2026-12-29: the rest compiles, and the 44 tests of the strict parent pages and of the random histories pass. To take out part
 7 and keep M1, the older form of a reference would need a checksum field, which is a change of the format of its own.
 
@@ -263,7 +264,7 @@ the change log has blocks of 1,024 records.
 | Rebuilding an index leaf from three fragments | 21,648 | 6,624 | `HOTCarryForwardAllocationBudgetTest`: nothing for each entry |
 | Finding the entries that a commit carries forward | one array for each entry | one array for a leaf | `HOTCarryForwardAllocationBudgetTest` |
 | Point read of a value index, last revision | 4,256 | 4,255 | the lane `topTierAllocationBudgetTest` |
-| Decoding a parent page of 1,024 references with two older fragments each | 217,560 | 217,560 | `ReferenceBlockWriteAllocationBudgetTest`: 40 bytes for each entry |
+| Decoding a parent page of 1,024 references with two older fragments each | 217,560 | 184,792 | `ReferenceBlockWriteAllocationBudgetTest`: 24 bytes for each entry |
 | Writing the references of a parent page | 0 | 0 | `ReferenceBlockWriteAllocationBudgetTest` |
 | Lookup of a node history | 176 | 136 | `NodeHistoryLookupAllocationBudgetTest`, `NodeHistoryReadAllocationBudgetTest`: the record and its array |
 | Loading and writing a page of node histories | 913, 1,182 | 729, 966 | the kit `node-history` counts it |
@@ -315,7 +316,7 @@ did, and are repaired:
 |---|---:|---:|---:|---|
 | Reading the settings of a resource, bytes allocated | 16,411 | 23,936 | 11,272 | The file was parsed twice, once to look for another format version |
 | Point read behind an empty cache (node-history kit, `ALTERNATING`), bytes allocated | 147,102 | 164,726 | 128,686 | the same |
-| Decoding a parent page of 1,024 references with two older fragments each, bytes allocated | 217,560 | 250,328 | 217,560 | The checksum in each entry (M1); the entries now share the identifiers of their resource |
+| Decoding a parent page of 1,024 references with two older fragments each, bytes allocated | 217,560 | 250,328 | 184,792 | The checksum in each entry (M1); it now stands in the page that follows the fragment, and an entry holds a revision and a key |
 
 ### Small aggregate trees
 
@@ -467,6 +468,11 @@ loss 71, 81 and 91. 368 histories, and 12 with 2,372 stores after a crash, 13 mi
 A sixth run followed the last change of the code that reads a record (a branch that could never run went), with new seeds: JSON
 6100 (300 records, 15 revisions), 7100 (500 records), 1010, 1020 and 1030, XML 1798555478, 1798555567 and 1798555672, power loss
 101, 111 and 121. 368 histories, and 12 with 2,332 stores after a crash, 13 minutes beside the test suites, all pass.
+
+A seventh run followed the move of the checksums of older fragments into the pages (2026-12-29), for its first and its last code: JSON 100, 200,
+300, 400, 500 and 600, XML 100, 200, 400 and 500, power loss 100 to 700 for JSON and XML. That is 608 histories and 224 with 52,288 stores
+after a crash; [every answer was right](FRAGMENT_CHECKSUMS.md#proof-that-nothing-is-lost). The same document lists 7,830 damaged and
+replaced fragments, all refused.
 
 `ExactOrRefusedTest` adds 51 values that only look like a time or are odd doubles: each is stored exactly or not in the narrow
 form. `FormatDamageFuzz` damaged 1,700 places (seeds 11, 99, and 77 on a store with `FULL`): 1,053 were refused or declined, 647

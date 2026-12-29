@@ -470,7 +470,7 @@ public abstract class AbstractReader implements Reader {
    * page it sits in the tail, behind everything the probe is trying not to read, so those pages have
    * to decline; a chunked page carries it in the body prefix, which the probe passes through anyway.
    */
-  protected static final ThreadLocal<long[]> PROBE_OUT = ThreadLocal.withInitial(() -> new long[5]);
+  protected static final ThreadLocal<long[]> PROBE_OUT = ThreadLocal.withInitial(() -> new long[6]);
 
   /**
    * Per-thread scratch for the probe's slot bitmap.

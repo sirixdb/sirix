@@ -17,7 +17,10 @@ public final class StrictReferenceFormatTest {
     bytes[0] = 1;
     bytes[2] = 1;
     bytes[5] = 2;
-    for (int form = 2; form < 256; form++) {
+    for (int form = 1; form < 256; form++) {
+      if (form == SerializationType.HASH_FORM_XXH3_64_OF_HEAD) {
+        continue;
+      }
       bytes[4] = (byte) form;
       final BytesIn<?> source = Bytes.wrapForRead(bytes);
       final IllegalStateException error = assertThrows(IllegalStateException.class,
@@ -25,7 +28,7 @@ public final class StrictReferenceFormatTest {
       assertTrue(error.getMessage(), error.getMessage().contains("hash form " + form));
       assertEquals(5, source.position());
     }
-    bytes[4] = 1;
+    bytes[4] = 3;
     bytes[6] = 0x12;
     bytes[13] = 0x34;
     assertEquals(0x1200000000000034L,

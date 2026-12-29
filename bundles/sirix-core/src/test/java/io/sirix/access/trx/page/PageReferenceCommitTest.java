@@ -149,7 +149,7 @@ final class PageReferenceCommitTest {
     final KeyValueLeafPage page = page(41);
     final PageReference reference = new PageReference();
     writer.getLog().put(reference, PageContainer.getInstance(page, page));
-    reference.addPageFragment(new PageFragmentKeyImpl(1, IOStorage.spillKey(0, 64), 0, 0));
+    reference.addPageFragment(new PageFragmentKeyImpl(1, IOStorage.spillKey(0, 64)));
     assertThrows(SirixIOException.class, () -> writer.commit(reference));
     assertEquals(Constants.NULL_ID_LONG, reference.getKey());
     assertFalse(page.isClosed(), "refusal must happen before serialization releases the page");

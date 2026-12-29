@@ -19,6 +19,7 @@ import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.util.Arrays;
 import java.util.Map;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Collects what 1,024 slots say about the history of their nodes and encodes it as the runs and
@@ -563,13 +564,13 @@ final class NodeHistoryEncoder {
 
   /** Write the page image; {@code references} holds the overflow page of every slot that has one. */
   void write(final BytesOut<?> sink, final long pageKey, final int revision, final long salt,
-      final Map<Long, PageReference> references) {
+      final Map<Long, PageReference> references, final long @Nullable [] olderFragmentChecksums) {
     encodeShape();
     if (joiner.join(this)) {
       encodeShape();
     }
     encodeLanes();
-    int flags = 0;
+    int flags = OlderFragmentChecksums.flag(olderFragmentChecksums);
     if (lanes.removed) {
       flags |= NodeHistoryFrame.FLAG_REMOVED;
     }
@@ -585,6 +586,7 @@ final class NodeHistoryEncoder {
 
     sink.writeByte(PageKind.NODE_HISTORY_PAGE.getID());
     PageKind.writeVersionAndFlags(sink, (byte) flags);
+    OlderFragmentChecksums.write(sink, olderFragmentChecksums);
     Utils.putVarLong(sink, pageKey);
     Utils.putVarLong(sink, revision);
     sink.writeLong(salt);
