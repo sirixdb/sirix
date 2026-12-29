@@ -929,13 +929,13 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
         case OBJECT_NAMED_BOOLEAN ->
           ((ObjectNamedBooleanNode) singleton).bind(slottedPage, recordBase, nodeKey, slotOffset);
         case OBJECT_NAMED_NUMBER -> {
-          if (page.isFusedOverflowDescriptor(slotOffset, recordBase, nodeKindId)) {
+          if (page.isFusedOverflowDescriptor(slotOffset, recordBase, false)) {
             return RECORD_NOT_INLINE;
           }
           ((ObjectNamedNumberNode) singleton).bind(slottedPage, recordBase, nodeKey, slotOffset);
         }
         case OBJECT_NAMED_STRING -> {
-          if (page.isFusedOverflowDescriptor(slotOffset, recordBase, nodeKindId)) {
+          if (page.isFusedOverflowDescriptor(slotOffset, recordBase, true)) {
             return RECORD_NOT_INLINE;
           }
           final byte[] fsstTable = resolvedFsstSymbolTable(page, storageEngineReader);
