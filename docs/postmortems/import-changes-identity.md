@@ -121,6 +121,20 @@ are the values read from the store. No object is made for a node or a pair.
 - *Histories written before stay as they are.* No import can tell afterwards which key a paragraph
   should have had. The first import after the update continues from the keys of the head revision.
 
+## Merge with the branch `claude/stranger-first-hour-t9w11z`
+
+That branch changes the same matching for JSON and is meant to reach main first. A trial merge at its
+commit `79817ce` was made and not pushed. Its tests `JsonNewVersionPropertyTest` and
+`JsonNewVersionTest` hold with the matching here, and so do the tests of this file.
+
+  | Conflict | Which side wins, and why |
+  | --- | --- |
+  | `JsonFMSE.java` | this one. `matchFieldsByName` and `removeMatched` go; `TreeMatcher.matchMembers` does what they do, for every kept object |
+  | `JsonFMSEVisitor.java`, changed there and deleted here | deleted. The corrected `countDescendants` served the old comparison of inner nodes, and nothing counts descendants now |
+  | `spec/JAPI-java-api.md` | both. JAPI-308 stays that branch's, with `TreeMatcher.matchMembers` in its field *Code*; this one adds JAPI-309 and JAPI-310. Rule 6 of JAPI-309 says the same as rule 2 of JAPI-308 and can then be a link to it |
+  | `sirix-core/build.gradle`, `budget/README.md` | both: each adds one allocation test to the same lists |
+  | `JsonFMSEImport.java`, `jn:import` | no conflict; that branch's version. The repair of a writer that a failed commit leaves open is that branch's for JSON, and was not in the commit that was merged |
+
 - Regression test: `ImportIdentityConformanceTest`, `ImportIdentityPropertyTest`, `ImportWorkBudgetTest`,
   `ImportAllocationBudgetTest`.
 
