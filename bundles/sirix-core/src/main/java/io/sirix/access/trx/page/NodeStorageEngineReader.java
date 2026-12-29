@@ -165,14 +165,13 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     private PageReference pageReference;
     private @Nullable KeyValueLeafPage page;
 
-    private RecordPage set(final int index, final long recordPageKey, final int revision,
-        final PageReference pageReference, final KeyValueLeafPage page) {
+    private void set(final int index, final long recordPageKey, final int revision, final PageReference pageReference,
+        final KeyValueLeafPage page) {
       this.index = index;
       this.recordPageKey = recordPageKey;
       this.revision = revision;
       this.pageReference = pageReference;
       this.page = page;
-      return this;
     }
 
     private void clear() {
@@ -1487,13 +1486,10 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     final RecordPage mostRecent = mostRecentDocumentPage;
     PageReference reference = null;
     KeyValueLeafPage page = null;
-    if (mostRecent != null && mostRecent.page != null && mostRecent.recordPageKey == recordPageKey) {
-      if (tryAcquireReadable(mostRecent.page)) {
-        reference = mostRecent.pageReference;
-        page = mostRecent.page;
-      } else {
-        mostRecent.clear();
-      }
+    if (mostRecent != null && mostRecent.page != null && mostRecent.recordPageKey == recordPageKey
+        && mostRecent.page.tryAcquireGuard()) {
+      reference = mostRecent.pageReference;
+      page = mostRecent.page;
     }
 
     if (page == null) {
@@ -1530,7 +1526,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   private @Nullable KeyValueLeafPage acquireOrLoadDocumentPage(final PageReference reference) {
     final KeyValueLeafPage hooked = (KeyValueLeafPage) reference.getPage();
     if (hooked != null) {
-      if (tryAcquireReadable(hooked)) {
+      // Atomic against close(), which is the only thing that takes the frame away: a page that lets
+      // itself be guarded has one. A check before or after the acquire would race the close.
+      if (hooked.tryAcquireGuard()) {
         return hooked;
       }
       // Only the instance that was refused: another thread may have hooked a live one in meanwhile.
@@ -1538,20 +1536,10 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     }
     // Before the load, see loadRecordPage: a combine decodes strings under the page's load lock.
     ensureFsstSymbolTablesLoaded();
-    return loadAndGuardRecordPage(reference, trxIntentLog == null || documentPagesUseTheTrieLane());
-  }
-
-  /** Take a guard on a page whose frame can be read; a refused page is left as it was. */
-  private static boolean tryAcquireReadable(final KeyValueLeafPage page) {
-    // tryAcquireGuard is atomic against close(): a check before or after the acquire would race it.
-    if (!page.tryAcquireGuard()) {
-      return false;
-    }
-    if (page.getSlottedPage() == null) {
-      page.releaseGuard();
-      return false;
-    }
-    return true;
+    // A writer copies pages whole and must not meet one that is expanded in part; its cursor resolves
+    // pages through the writer and never comes here.
+    assert trxIntentLog == null : "the document page of a write transaction is resolved by its writer";
+    return loadAndGuardRecordPage(reference, true);
   }
 
   /**
@@ -1992,8 +1980,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         // so releasing there would steal another holder's guard.
         page.releaseGuard();
       }
-      clearMostRecentPage(indexLogKey.getIndexType(), indexLogKey.getIndexNumber());
-      cachedPage = null;
+      // The refused page stays remembered until the page found below takes its place. It is refused
+      // again if none is found.
     }
 
     // Second: Traverse trie.
@@ -2582,9 +2570,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     RecordPage entry = mostRecentEntry(indexType, index);
     if (entry == null) {
       entry = new RecordPage();
-      if (!installMostRecentEntry(indexType, index, entry)) {
-        return;
-      }
+      installMostRecentEntry(indexType, index, entry);
     }
     entry.set(index, recordPageKey, revision, pageReference, page);
 
@@ -2613,24 +2599,21 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     };
   }
 
-  /** @return whether the index keeps a most recent page at all */
-  private boolean installMostRecentEntry(final IndexType indexType, final int index, final RecordPage entry) {
+  /** Give an index its entry; an index that keeps no most recent page ignores it. */
+  private void installMostRecentEntry(final IndexType indexType, final int index, final RecordPage entry) {
     switch (indexType) {
       case DOCUMENT -> mostRecentDocumentPage = entry;
       case CHANGED_NODES -> mostRecentChangedNodesPage = entry;
       case RECORD_TO_REVISIONS -> mostRecentRecordToRevisionsPage = entry;
       case NAME -> {
-        if (index >= mostRecentNamePages.length) {
-          return false;
+        if (index < mostRecentNamePages.length) {
+          mostRecentNamePages[index] = entry;
         }
-        mostRecentNamePages[index] = entry;
       }
       case DEWEYID_TO_RECORDID -> mostRecentDeweyIdPage = entry;
       default -> {
-        return false;
       }
     }
-    return true;
   }
 
   /**
@@ -2759,8 +2742,10 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         }
       }
 
-      pathSummaryRecordPage = new RecordPage().set(indexLogKey.getIndexNumber(), indexLogKey.getRecordPageKey(),
-          indexLogKey.getRevisionNumber(), pageReference, recordPage);
+      final RecordPage entry = new RecordPage();
+      entry.set(indexLogKey.getIndexNumber(), indexLogKey.getRecordPageKey(), indexLogKey.getRevisionNumber(),
+          pageReference, recordPage);
+      pathSummaryRecordPage = entry;
     } else {
       setMostRecentPage(indexLogKey.getIndexType(), indexLogKey.getIndexNumber(), indexLogKey.getRecordPageKey(),
           indexLogKey.getRevisionNumber(), pageReference, recordPage);

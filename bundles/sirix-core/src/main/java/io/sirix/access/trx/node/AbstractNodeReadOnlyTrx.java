@@ -164,8 +164,9 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   private @Nullable KeyValueLeafPage guardedPage;
 
   /**
-   * The page key of {@link #currentPage}. Used to detect same-page moves and avoid guard
-   * release/reacquire overhead.
+   * The key of the page a read-only cursor holds, or -1. Used to detect same-page moves and avoid
+   * guard release/reacquire overhead. A write cursor asks its writer for the page on every move and
+   * leaves this alone.
    */
   private long currentPageKey = -1;
 
@@ -1009,7 +1010,6 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     // Inline pageKey: all index types use exponent 10, avoids assertNotClosed + switch overhead
     final long targetPageKey = nodeKey >> Constants.NDP_NODE_COUNT_EXPONENT;
     final KeyValueLeafPage previousPage = currentPage;
-    final long previousPageKey = currentPageKey;
     KeyValueLeafPage page;
 
     // Resolve through the writer's TIL on EVERY move (getModifiedPageForRead has an O(1)
@@ -1028,7 +1028,6 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
       if (moved) {
         writer.releasePageForRead(previousPage);
         currentPage = null;
-        currentPageKey = -1;
       }
       return moved;
     }
@@ -1042,7 +1041,6 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
           writer.releasePageForRead(page);
         }
         currentPage = previousPage;
-        currentPageKey = previousPageKey;
         throw failure;
       }
       if (moved) {
@@ -1050,13 +1048,11 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
           writer.releasePageForRead(previousPage);
         }
         currentPage = page;
-        currentPageKey = targetPageKey;
       } else {
         if (page != previousPage) {
           writer.releasePageForRead(page);
         }
         currentPage = previousPage;
-        currentPageKey = previousPageKey;
       }
       return moved;
     }
@@ -1074,14 +1070,12 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
         writer.releasePageForRead(previousPage);
         writer.releasePageForRead(page);
         currentPage = null;
-        currentPageKey = -1;
       }
     } else {
       if (page != previousPage) {
         writer.releasePageForRead(page);
       }
       currentPage = previousPage;
-      currentPageKey = previousPageKey;
     }
     return moved;
   }
@@ -1126,23 +1120,16 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
       return false;
     }
     // No guard: the transaction-intent log, or the writer's own lease, keeps this page.
-    replaceCurrentWritePage(page, nodeKey >> Constants.NDP_NODE_COUNT_EXPONENT, writer);
+    replaceCurrentWritePage(page, writer);
     return true;
   }
 
-  private void replaceCurrentWritePage(final KeyValueLeafPage page, final long pageKey,
-      final StorageEngineWriter writer) {
+  private void replaceCurrentWritePage(final KeyValueLeafPage page, final StorageEngineWriter writer) {
     final KeyValueLeafPage previousPage = currentPage;
     if (previousPage != page) {
-      final KeyValueLeafPage guarded = guardedPage;
-      if (guarded != null) {
-        guardedPage = null;
-        PageGuard.release(guarded);
-      }
       currentPage = page;
       writer.releasePageForRead(previousPage);
     }
-    currentPageKey = pageKey;
   }
 
   /**
