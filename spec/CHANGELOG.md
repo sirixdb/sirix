@@ -2,6 +2,9 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [FMT-236](FMT-disk-format.md#fmt-236--hot-leaves-are-read-as-stored). A leaf that is read in the memory it
+  was decompressed into reads a word of its sections with one load. Only a leaf that was copied did; the others
+  checked the place of every byte of every word.
 - Amend [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate). What the process keeps in memory under
   a revision number does not answer for the revision that a later commit publishes under a number a truncate freed.
   The names of a revision did.

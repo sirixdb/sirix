@@ -1364,7 +1364,7 @@ values only. Refuse each damaged field listed above through every reader.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`adoptCompleteHOTLeaf`; [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`deserializeHOTLeaf`; [HOTLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafPage.java)
-- **Verified by:** [HOTLeafSectionsPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafSectionsPropertyTest.java); [ValidTimeScanWorkTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/interval/ValidTimeScanWorkTest.java); [HOTLeafStoreLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTLeafStoreLifecycleTest.java); [HOTLeafCacheAdmissionTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/HOTLeafCacheAdmissionTest.java); [HOTLeafCodecAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafCodecAllocationTest.java); [HOTLeafPageRoutingIndexWorkTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/page/HOTLeafPageRoutingIndexWorkTest.java); [HOTLeafEnvelopeTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafEnvelopeTest.java); [HOTCompactFragmentReadTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/filechannel/HOTCompactFragmentReadTest.java); [HOTProjectionImageTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/page/HOTProjectionImageTest.java); [PostingGroupBoundTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/PostingGroupBoundTest.java)
+- **Verified by:** [HOTLeafSectionsPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafSectionsPropertyTest.java); [ValidTimeScanWorkTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/interval/ValidTimeScanWorkTest.java); [HOTLeafStoreLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTLeafStoreLifecycleTest.java); [HOTLeafCacheAdmissionTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/HOTLeafCacheAdmissionTest.java); [HOTLeafCodecAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafCodecAllocationTest.java); [HOTLeafPageRoutingIndexWorkTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/page/HOTLeafPageRoutingIndexWorkTest.java); [HOTLeafEnvelopeTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafEnvelopeTest.java); [HOTCompactFragmentReadTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/filechannel/HOTCompactFragmentReadTest.java); [HOTProjectionImageTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/page/HOTProjectionImageTest.java); [PostingGroupBoundTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/PostingGroupBoundTest.java); [HOTLookupShapeWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/HOTLookupShapeWorkBudgetTest.java)
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** The reason for this requirement is the November measurement: a packed leaf that is expanded when it enters the cache costs a cold read more than the smaller page saves.
 
@@ -1385,7 +1385,10 @@ ordinary slots. It is encoded when its page is written (FMT-217). A read-only tr
 encode.
 
 A read of a stored leaf MUST NOT allocate more, read more pages or probe more entries than the same
-read did with the length-prefixed slots. The existing budgets keep their bounds.
+read did with the length-prefixed slots. The existing budgets keep their bounds. A leaf that is read
+in the memory it was decompressed into MUST read a word of its sections with one load wherever that
+memory has eight bytes from the word on; only the last words of the memory are read with a check of
+each byte.
 
 **Acceptance criteria.** Load a stored leaf through the leaf cache and require that the cached leaf
 is still in the stored form, holds no ordinary slot directory, and answers every lookup. Change a

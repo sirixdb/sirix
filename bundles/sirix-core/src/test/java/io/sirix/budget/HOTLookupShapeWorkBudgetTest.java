@@ -18,7 +18,9 @@ import io.sirix.index.hot.HOTIndexWriter;
 import io.sirix.index.hot.HOTKeySerializer;
 import io.sirix.index.redblacktree.keyvalue.NodeReferences;
 import io.sirix.settings.VersioningType;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -87,6 +89,9 @@ final class HOTLookupShapeWorkBudgetTest {
   private static final long NODE_KEY = 7L;
   private static final WorkCounter ROUTING_STEPS = EngineWorkCounters.HOT_INDIRECT_ROUTING_STEPS;
   private static final WorkCapture CAPTURE = WorkCapture.of(ROUTING_STEPS);
+  private static final WorkCounter CHECKED_WORD_LOADS = EngineWorkCounters.HOT_CHECKED_WORD_LOADS;
+  private static final WorkCounter SUFFIX_PROBES = EngineWorkCounters.HOT_SUFFIX_PROBE_READS;
+  private static final WorkCapture WORD_CAPTURE = WorkCapture.of(CHECKED_WORD_LOADS, SUFFIX_PROBES);
 
   @TempDir
   Path directory;
@@ -141,6 +146,55 @@ final class HOTLookupShapeWorkBudgetTest {
         }
       }
       Databases.clearGlobalCaches();
+    }
+  }
+
+  /**
+   * A stored leaf is searched in the memory it was decompressed into (FMT-236), and a word of its
+   * sections is one load there. The control is the count of suffix probes of the same lookups: the
+   * search did read the leaf.
+   *
+   * <p>
+   * Mutation evidence: without the bound of the image that {@code HOTLeafBody.readSections} sets,
+   * every word of such a leaf went through the load that checks each byte, 13 of them for the first
+   * of these lookups, and a point read of a text took 2.5 % more instructions.
+   */
+  @Test
+  @Verifies("FMT-236")
+  void aLookupInAStoredLeafLoadsItsWordsWithoutACheckOfEachByte() throws Exception {
+    assertTrue(VersioningType.hotMergeDiagEnabled(),
+        "the HOT work counters must be collecting, or every bound below reads zero");
+    final Path path = directory.resolve("word-loads");
+    assertTrue(Databases.createJsonDatabase(new DatabaseConfiguration(path)));
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
+      assertTrue(database.createResource(ResourceConfiguration.newBuilder("index").storeDiffs(false).build()));
+      try (JsonResourceSession session = database.beginResourceSession("index");
+          JsonNodeTrx transaction = session.beginNodeTrx()) {
+        final HOTIndexWriter<Long> writer =
+            HOTIndexWriter.create(transaction.getStorageEngineWriter(), SERIALIZER, IndexType.CAS, 0);
+        for (final long key : keys(false)) {
+          writer.indexNodeKey(key, NODE_KEY);
+        }
+        transaction.commit();
+      }
+    }
+    Databases.clearGlobalCaches();
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
+        JsonResourceSession session = database.beginResourceSession("index");
+        JsonNodeReadOnlyTrx transaction = session.beginNodeReadOnlyTrx()) {
+      final HOTIndexReader<Long> index =
+          HOTIndexReader.create(transaction.getStorageEngineReader(), SERIALIZER, IndexType.CAS, 0);
+      // Keys in the front part of their leaves: nothing a lookup reads for them lies in the last
+      // seven bytes of the leaf, the only place where a word cannot be one load.
+      for (final long key : new long[] {1L, 100L, KEYS / 2L + 3L}) {
+        final WorkCapture.Captured<NodeReferences> lookup = WORD_CAPTURE.call(() -> index.get(key, SearchMode.EQUAL));
+        assertNotNull(lookup.result(), "key " + key + " must be found");
+        assertTrue(lookup.work().of(SUFFIX_PROBES) > 0, "key " + key + ": the lookup must search a stored leaf");
+        lookup.work()
+              .assertExactly(CHECKED_WORD_LOADS, 0,
+                  "key " + key + ": a leaf that is read where it was decompressed loads its words directly; a "
+                      + "count above zero means the leaf lost the bound of its memory");
+      }
     }
   }
 

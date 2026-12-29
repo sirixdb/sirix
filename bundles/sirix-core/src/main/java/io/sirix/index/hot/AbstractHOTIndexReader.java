@@ -1086,15 +1086,19 @@ public abstract class AbstractHOTIndexReader<K> {
               final int keyLength = head || !inGroup
                   ? groupComposite.length
                   : leaf.getKeyLength(idx);
+              // The head's key is in groupComposite, where four of its bytes are one load.
+              final byte[] copy = head
+                  ? groupComposite
+                  : null;
               final boolean delta = inGroup && (indexType == IndexType.CAS || indexType == IndexType.VALIDTIME)
                   && keyLength == compositeLen + PostingDeltas.SUFFIX_BYTES
-                  && PostingDeltas.isDelta(Integer.toUnsignedLong(leaf.readKeyIntBE(idx, compositeLen, keyLength)));
+                  && PostingDeltas.isDelta(keyIntBE(copy, leaf, idx, compositeLen, keyLength));
               groupEnd = !delta && (keyLength != compositeLen || !inGroup);
               if (!groupEnd) {
-                final long trailer = Integer.toUnsignedLong(leaf.readKeyIntBE(idx, prefixLen, keyLength));
+                final long trailer = keyIntBE(copy, leaf, idx, prefixLen, keyLength);
                 final boolean ok = delta
                     ? accumulator.applyDelta(leaf, leaf.valueRef(idx), trailer,
-                        Integer.toUnsignedLong(leaf.readKeyIntBE(idx, compositeLen, keyLength)), trieReader)
+                        keyIntBE(copy, leaf, idx, compositeLen, keyLength), trieReader)
                     : accumulator.addChunk(leaf, leaf.valueRef(idx), trailer << 16, trieReader);
                 if (!ok) {
                   accumulator.reset();
@@ -1130,6 +1134,17 @@ public abstract class AbstractHOTIndexReader<K> {
           return;
         }
       }
+    }
+
+    /**
+     * The four bytes at {@code pos} of the key of slot {@code idx} as an unsigned big-endian number:
+     * from {@code copy} if the walk holds a validated copy of that key, else from the leaf.
+     */
+    private static long keyIntBE(final byte @Nullable [] copy, final HOTLeafPage leaf, final int idx, final int pos,
+        final int keyLength) {
+      return Integer.toUnsignedLong(copy == null
+          ? leaf.readKeyIntBE(idx, pos, keyLength)
+          : HOTKeySerializer.readChunkIdx(copy, pos, HOTKeySerializer.CHUNK_IDX_BYTES));
     }
 
     /** Bounded torn-recovery: refresh the cursor's leaf and let the caller re-evaluate in place. */
