@@ -295,7 +295,7 @@ Every position follows from additions, and no other contract is read. The reader
 
 ### What opening a page costs
 
-When a page comes from disk, SirixDB checks it once and adds a small table. The table depends on the number of rows, shapes and values in a shape, not on the number of records. Opening takes about 355,000 processor instructions instead of 4,090,000 for a page in the slotted form.
+When a page comes from disk, SirixDB checks it once and adds a small table. The table depends on the number of rows, shapes and values in a shape, not on the number of records. Opening takes about 360,000 processor instructions instead of 4,090,000 for a page in the slotted form.
 
 ### What reading costs
 

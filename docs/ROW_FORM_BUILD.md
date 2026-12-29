@@ -206,8 +206,8 @@ A number took 7.3 bytes before, because its view still had it when the same reco
 `RowReadCounts` in the tests runs one operation on 2,048 records again and again under `callgrind`, on a store of about
 40 pages in the cache, with three fragments for a page. `RowAxisCounts` goes along whole axes. Both count instructions of compiled code, one process
 at a time. *Today* is `daf6a9c6`, the last commit without a reader of rows. *Before* is `2e59ba5c`, the first reader. *Now* is the
-reader of this document, counted at `9ac0fa35`; the one line of code that went after that forgot a row twice, and is not on the way of a move
-inside a page. *Today* reads slotted pages, *before* and *now* read rows. Nothing here is a time.
+reader of this document, counted at `9ac0fa35`. The single operations with `SLIDING_SNAPSHOT` and the axes over the first store were counted again at `1aa1fd87`, whose code differs in a few lines:
+no number differs by more than 2, except for opening a page, where the newer one stands here. *Today* reads slotted pages, *before* and *now* read rows. Nothing here is a time.
 
 ### On a page that the cursor holds
 
@@ -389,7 +389,7 @@ from the page. `RowRecordWorkBudgetTest` does the same for one record.
 | a copy of a record, one field read | 1,041 · 1,519 · **1,339** | 1,038 · 1,559 · **1,458** |
 | a copy of a record that is kept | 1,530 · 1,584 · **1,403** | 1,529 · 1,624 · **1,501** |
 
-- **Opening a page** of a store, with all that a transaction adds: 4,085,188 with slots, 263,517 with the first reader, **354,378** now. The first
+- **Opening a page** of a store, with all that a transaction adds: 4,085,188 with slots, 263,517 with the first reader, **359,631** now. The first
   reader did not check the links and did not count equal rows.
 
 - **Slotted pages today and now.** On a held page a copy takes 468 (today 589), and `text`, `name` and `time` differ by 2; the rest is at or below today. At a random key
@@ -477,7 +477,7 @@ These were open or came up on the way:
 | Choice | Other choice and its price |
 |---|---|
 | One page class with two forms inside; a row page is asked for only where the slotted frame is absent | A second class: every call on a page gets a second receiver, so today's reads would pay for a form that they do not use |
-| All links of a page are checked when it is opened (FMT-268), and a link is computed when somebody asks for it. A damaged link then refuses the page and not one move | *At the move*, as first built: a damaged link fails only the moves to its record, and the page stays readable; but each move pays for five links, 33 to 286 instructions, whether anybody asks or not. The check and the count of equal rows cost about 91,000 instructions when a page of a store is opened |
+| All links of a page are checked when it is opened (FMT-268), and a link is computed when somebody asks for it. A damaged link then refuses the page and not one move | *At the move*, as first built: a damaged link fails only the moves to its record, and the page stays readable; but each move pays for five links, 33 to 286 instructions, whether anybody asks or not. The check and the count of equal rows cost about 96,000 instructions when a page of a store is opened |
 | The cursor has no view of a record before somebody asks for a node: links, name, path and values come from the row | A view at each move: 46 to 59 instructions more, and a call through the interface of the views |
 | An opened run says how many rows behind it are the same but for their place, so the step to the next row reads nothing | A lookup for each row: about 75 instructions, once for each object of a list |
 | One `RowRecord` for each cursor, which the views share; a view that is asked after the cursor went on finds its record again, or fails if the page was left | One for each view: no such case, but the place of the row would be read again for each kind |
@@ -553,8 +553,7 @@ The same with row pages in the store, which the reader reads. Each setting runs 
 every page as rows that can be (1 and 3 revisions to restore) or with a random choice for each page and revision (2 and 8).
 In the first three runs that choice was not random: it took the first value of `java.util.Random`, which is the same for seeds that follow each
 other, so nearly every page had one form in all its revisions
-([write-up](postmortems/histories-that-never-mixed.md)). The last two mix both forms in one chain. The commit after `8daac558` adds one
-counter to the reader, which is off unless a property asks for it.
+([write-up](postmortems/histories-that-never-mixed.md)). The last two mix both forms in one chain.
 
 | Run | Seeds | Histories | Revisions | Crashes | Complete reads of a revision | Row pages, slotted pages | Time |
 |---|---|---:|---:|---:|---:|---:|---:|
@@ -562,7 +561,7 @@ counter to the reader, which is off unless a property asks for it.
 | long runs | 2 to 51 | 3,800 | 33,875 | 87,626 | 746,993 | 18,826, 32,605 | 41 min |
 | again, after the last change of the first reader | 201 to 212 | 912 | 7,890 | 21,024 | 178,506 | 5,081, 6,512 | 6.7 min |
 | both forms in one chain, at `9ac0fa35` | 401 to 440 | 3,040 | 27,116 | 69,648 | 594,544 | 16,204, 25,216 | 41 min, two processes |
-| the same again, at `8daac558` | 401 to 440 | 3,040 | 27,116 | 69,648 | 594,544 | 16,204, 25,216 | 18 min, two processes |
+| the same again, at `1aa1fd87`, the last change of the code | 401 to 440 | 3,040 | 27,116 | 69,648 | 594,544 | 16,204, 25,216 | 21 min, two processes |
 
 No difference was found. The log of a long run has errors of `JsonDiffSidecar`: a power loss can leave half of a file of update
 diffs, and a truncation says so and goes on. Such a file is a cache next to the store, and its reader refuses it. In addition, the tests of `sirix-core` and `sirix-query` ran once with a storage that writes every page as rows
@@ -579,27 +578,27 @@ frozen**: the writer takes its place, and the histories then run with the writer
 
 ## Mutation testing
 
-PIT over the classes of the row form that only write made about 2,425 mutants; all but 18 are found by a test. This was counted before the
-reader changed and those classes did not, except for `RowLaneEncoder`, which got one line that counts.
-
-For the present reader:
+PIT over all classes that write the row form made about 2,425 mutants when they were built; all but 18 were found by a test. Those that changed
+since were measured again, together with the reader:
 
 | Classes | Mutants | Found by a test | What is left |
 |---|---:|---:|---|
-| `RowPage`, `RowPageOpener`, `RowRecord` | 794 | being repeated | |
-| `RowPageDirectory`, `RowLaneEncoder`, `RowPageDecoder`, `ShapeEntry` | 810 | being repeated | |
+| `RowPage`, `RowPageOpener`, `RowRecord` | 792 | 789 | 3 with an entry |
+| `RowPageDirectory`, `RowLaneEncoder`, `RowPageDecoder`, `ShapeEntry` | 811 | 808 | 3 with an entry |
+| `TimestampText` | 240 | 240 | |
 | Node views and their factory, the methods for rows | 54 | 54 | |
 | Record path of the engine, on the lines of this change | 43 | 41, and 1 by a test written after the run | a condition inside a debug message |
 | Cursor, on the lines of this change | 70 | 68, and 2 by tests of this change | |
 
-The runs of the first two lines are repeated, because one test of `RowLeafConformanceTest` failed by chance and claimed mutants that no test had found
-([write-up](postmortems/test-read-behind-the-record.md)). The numbers of the first reader for these classes had the same fault. The other lines did not use
-that test.
+The first two lines are from repeated runs. In the runs before, one test of `RowLeafConformanceTest` failed by chance and claimed mutants that no test had found
+([write-up](postmortems/test-read-behind-the-record.md)). The numbers that this document had for the first reader and these classes had the same
+fault. With the test repaired, eleven more survivors came to light; tests find ten of them now, and one has an entry. The other lines did not use that test.
 
-The ten mutants that tests found only after the run were put into the source by hand, one after the other, and a test failed for each. One
-of them is found by an allocation test that cannot run in PIT.
+Mutants that tests found only after a run were also put into the source by hand, one after the other, and a test failed for each. One of
+them is found by an allocation test that cannot run in PIT.
 
-One of the ten was more than work. A reader that has read the last listed value looks behind it first; a bound that is off by one would read the
+Four of the survivors were more than work; the code was right, but no test held it. Three belong to the check of the links at opening: a parent in front of
+node 0 in a damaged shape table, a link behind the largest node key, and a row of the page that was opened before. The fourth is a listed link. A reader that has read the last listed value looks behind it first; a bound that is off by one would read the
 first value as a key and could give a wrong link. The code was right, but no test held it. `aListedValueThatLooksLikeItsKeyIsNotTakenForOne` does now.
 
 Four mutants of the first reader were open, because their answers are the same but not their work. That work is counted now, by
