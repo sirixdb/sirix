@@ -856,7 +856,7 @@ Body fields below follow the shared envelope and any extension block.
 | 10a | SINGLE_MASK: u16 LE `initialBytePos`, u64 LE `bitMask`, i16 LE `mostSignificantBitIndex` | the i16 is written but **ignored** on read; the factory recomputes it (`#HOT_INDIRECT_PAGE`: `serializePage` "SingleMask: write initialBytePos + bitMask"; `deserializePage` "SingleMask: read initialBytePos + bitMask" and the `createSpanNode` / `createMultiNode` calls) |
 | 10b | MULTI_MASK: i16 LE `mostSignificantBitIndex`, u16 LE `numExtractionBytes`, `numExtractionBytes` × u8 distances from key byte `mostSignificantBitIndex >>> 3` (the first is 0, each larger than the one before), ⌈n/8⌉ × u64 LE masks | (`#HOT_INDIRECT_PAGE`: `serializePage` "MultiMask: write extraction positions and masks"; `deserializePage` "MultiMask: read extraction positions and masks") |
 | 11 | numChildren × {u8 \| u16 LE \| i32 LE} | partial keys, width per §2.6.3 (`hot/page/HOTIndirectPage.java#writePartialKeys`; `page/PageKind.java#HOT_INDIRECT_PAGE` ("Read partial keys")) |
-| 12 | reference block | the child references with their fragment chains, as one [reference block](../spec/FMT-disk-format.md#fmt-228--compact-reference-block) of `numChildren` children with the checksum of every child and older fragment; a null child is written as a reference without a key (one byte) (`page/ReferenceBlock.java`; `page/PageKind.java#HOT_INDIRECT_PAGE`) |
+| 12 | reference block | the child references with their fragment chains, as one [reference block](../spec/FMT-disk-format.md#fmt-228--compact-reference-block) of `numChildren` children with the checksum of every child; those of older fragments stand in the pages that follow them; a null child is written as a reference without a key (one byte) (`page/ReferenceBlock.java`; `page/PageKind.java#HOT_INDIRECT_PAGE`) |
 
 - The children use the same reference block as every other page with child references
   (`page/SerializationType.java#DATA`), checksums included ([FMT-249](../spec/FMT-disk-format.md#fmt-249--which-references-carry-a-checksum)).
@@ -895,7 +895,7 @@ For a HOT leaf, `reference.getKey()` is the disk key of the newest physical imag
 `1 + fragments.size()` images (`trx/NodeStorageEngineReader.java#loadHOTPageFragments`, `#loadHOTLeafPageWithVersioning`). On disk a
 fragment is its revision and its key, each in the form of
 [FMT-228](../spec/FMT-disk-format.md#fmt-228--compact-reference-block); its checksum stands in the newest
-image ([FMT-249](../spec/FMT-disk-format.md#fmt-249--which-references-carry-a-checksum)); database and resource ids are patched in after reading
+image ([FMT-249](../spec/FMT-disk-format.md#fmt-249--which-references-carry-a-checksum))
 (`page/ReferenceBlock.java#readFragments`). Each chain image's header
 revision must equal its fragment key's revision, otherwise `SirixIOException`
 (`trx/NodeStorageEngineReader.java#loadChainFragmentsGuarded` ("HOT fragment revision mismatch")).

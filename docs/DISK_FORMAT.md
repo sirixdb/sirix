@@ -908,7 +908,7 @@ this: no release reads them ([FMT-401](../spec/FMT-disk-format.md#fmt-401--10-fo
 is opened, before any page is read and without changing a byte. Wherever it reads them, a 1.0
 reader also refuses: a format version other than 1.0's; a page kind, record kind or index type it
 does not know, the retired and reserved ones included; a page flag outside the mask of its page
-kind; a required page-extension entry it does not know; a hash form other than 0 and 1; a codec ID
+kind; a required page-extension entry it does not know; a hash form other than 0, 1 and 3, and form 1 in a reference block; a codec ID
 it does not decode; a settings member it does not know outside `extensions`; bytes behind the body
 of a page kind that is read whole; a nonzero reserved header field; and a version or encoding of a
 persisted structure that no 1.0 writer emits
