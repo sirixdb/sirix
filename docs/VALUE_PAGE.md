@@ -140,10 +140,27 @@ that each method is compiled.
 | All caches cleared, one text: plain | 34,801,741 | 34,739,031 |
 | All caches cleared, one text: FSST | 53,490,379 | 53,497,587 |
 | All caches cleared, one text: projection | 34,789,843 | 34,790,777 |
-@@commits
 
-Differences below 0.1 % are within what two runs of the same code differ by. Clearing the caches is most of
-the cleared rows.
+Commits, in millions, each number a run of its own:
+
+| Commit | Before | Now |
+|---|---|---|
+| Neither: plain | 35.19 | 35.10 |
+| New names: plain | 78.93 | 78.81 |
+| New values: plain | 35.22 | 35.22 |
+| Both: plain | 80.76, 81.43 | 80.46 |
+| Neither: FSST | 35.63, 35.72, 36.59 | 35.51, 36.26 |
+| New names: FSST | 79.76 | 78.86 |
+| New values: FSST | 200.44, 204.05, 205.77 | 201.08, 206.45 |
+| Both: FSST | 230.29 | 229.31, 231.33 |
+| Neither: projection | 40.71 | 40.29 |
+| New names: projection | 80.18, 82.16 | 79.95, 82.59 |
+| New values: projection | 55.40 | 55.29 |
+| Both: projection | 104.46, 106.89 | 105.31 |
+
+Two runs of the same commit differ by up to 3 %, more than before and now do. The reads of the first table repeat to a few
+instructions; its rows with cleared caches are mostly the clearing. Some of the runs under callgrind ended in a crash
+of the JVM, before and now, each in other compiled code; the same programs without callgrind had none in 24 runs of the present code.
 
 ### Allocation
 
