@@ -188,7 +188,7 @@ First revision. The first entry of a stored record-to-revisions entry is the fir
 
 Last revision. `jn:last-existing` MUST answer from the revision it reads at when that revision holds k, without reading the history of k: neither the number of reverts nor a pruned older revision matters to such an answer. Only when that revision lacks k does it read the history, whose last entry is the revision that took k away.
 
-Pruned revisions. A history read that needs a pruned revision to complete a list (VER-303) MUST fail with `SirixRevisionPrunedException` and MUST NOT report an incomplete list. A `PreparedLongReader` MUST read such a node exactly, revision by revision, instead.
+Pruned revisions. A history read that needs a pruned revision to complete a list (VER-303) MUST fail with `SirixRevisionPrunedException` and MUST NOT report an incomplete list. A `PreparedLongReader` MUST read such a node exactly, revision by revision, instead. It MUST keep the prepared history of every other node it binds whose history needs no pruned revision, whatever the order of the keys, and it MUST ask for a pruned revision once for the keys it binds together, not once for each of them.
 
 ### VER-208 — Temporal axes across reverts
 
