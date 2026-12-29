@@ -7,6 +7,7 @@ import com.google.gson.JsonParser;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.AbstractNodeReadOnlyTrx;
 import io.sirix.access.trx.node.InternalResourceSession;
+import io.sirix.access.trx.node.json.objectvalue.PrimitiveNumberValue;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.api.ResourceSession;
@@ -26,6 +27,7 @@ import io.sirix.node.immutable.json.ImmutableNullNode;
 import io.sirix.node.immutable.json.ImmutableNumberNode;
 import io.sirix.node.immutable.json.ImmutableObjectNode;
 import io.sirix.node.immutable.json.ImmutableStringNode;
+import io.sirix.node.interfaces.StructNode;
 import io.sirix.node.interfaces.ValueNode;
 import io.sirix.node.interfaces.immutable.ImmutableJsonNode;
 import io.sirix.node.interfaces.immutable.ImmutableNode;
@@ -42,9 +44,11 @@ import io.sirix.node.json.ObjectNamedObjectNode;
 import io.sirix.node.json.ObjectNamedStringNode;
 import io.sirix.node.json.ObjectNode;
 import io.sirix.node.json.StringNode;
+import io.sirix.page.row.RowRecord;
 import io.sirix.service.json.BasicJsonDiff;
 import io.sirix.service.xml.xpath.ItemListImpl;
 import io.sirix.settings.Constants;
+import io.sirix.settings.Fixed;
 import io.brackit.query.atomic.QNm;
 
 import java.io.IOException;
@@ -54,6 +58,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
@@ -84,14 +89,23 @@ public final class JsonNodeReadOnlyTrxImpl extends
   @Override
   public boolean hasLastChild() {
     assertNotClosed();
-    return getStructuralNodeView().hasLastChild();
+    final ImmutableNode view = viewUnlessOnRow();
+    return view == null
+        ? currentRow().lastChildKey() != Fixed.NULL_NODE_KEY.getStandardProperty()
+        : structural(view).hasLastChild();
   }
 
   @Override
   public boolean moveToLastChild() {
     assertNotClosed();
-    if (getStructuralNodeView().hasLastChild()) {
-      moveTo(getStructuralNodeView().getLastChildKey());
+    final ImmutableNode view = viewUnlessOnRow();
+    if (view == null) {
+      final long lastChildKey = currentRow().lastChildKey();
+      return lastChildKey != Fixed.NULL_NODE_KEY.getStandardProperty() && moveTo(lastChildKey);
+    }
+    final StructNode node = structural(view);
+    if (node.hasLastChild()) {
+      moveTo(node.getLastChildKey());
       return true;
     }
     return false;
@@ -241,28 +255,67 @@ public final class JsonNodeReadOnlyTrxImpl extends
   @Override
   public String getValue() {
     assertNotClosed();
+    ImmutableNode view = viewUnlessOnRow();
+    if (view == null) {
+      final RowRecord row = rowForValue();
+      if (row != null) {
+        return valueOf(row);
+      }
+      view = getCurrentNodeView();
+    }
     // iter#31 Option B: fused OBJECT_NAMED_* carries the inline primitive value. Read
     // directly off the structural node — no synthetic-child indirection.
     return switch (getKind()) {
-      case STRING_VALUE -> new String(((ValueNode) getStructuralNodeView()).getRawValue(), Constants.DEFAULT_ENCODING);
+      case STRING_VALUE -> new String(((ValueNode) view).getRawValue(), Constants.DEFAULT_ENCODING);
       case OBJECT_NAMED_STRING ->
-        new String(((ObjectNamedStringNode) getStructuralNodeView()).getRawValue(), Constants.DEFAULT_ENCODING);
-      case BOOLEAN_VALUE -> String.valueOf(((BooleanNode) getStructuralNodeView()).getValue());
-      case OBJECT_NAMED_BOOLEAN -> String.valueOf(((ObjectNamedBooleanNode) getStructuralNodeView()).getValue());
+        new String(((ObjectNamedStringNode) view).getRawValue(), Constants.DEFAULT_ENCODING);
+      case BOOLEAN_VALUE -> String.valueOf(((BooleanNode) view).getValue());
+      case OBJECT_NAMED_BOOLEAN -> String.valueOf(((ObjectNamedBooleanNode) view).getValue());
       case NULL_VALUE, OBJECT_NAMED_NULL -> "null";
-      case NUMBER_VALUE -> String.valueOf(((NumberNode) getStructuralNodeView()).getValue());
-      case OBJECT_NAMED_NUMBER -> String.valueOf(((ObjectNamedNumberNode) getStructuralNodeView()).getValue());
+      case NUMBER_VALUE -> String.valueOf(((NumberNode) view).getValue());
+      case OBJECT_NAMED_NUMBER -> String.valueOf(((ObjectNamedNumberNode) view).getValue());
       default -> "";
     };
+  }
+
+  private String valueOf(final RowRecord row) {
+    return switch (getKind()) {
+      case STRING_VALUE, OBJECT_NAMED_STRING -> textOf(row);
+      case BOOLEAN_VALUE, OBJECT_NAMED_BOOLEAN -> String.valueOf(row.booleanValue());
+      case NULL_VALUE, OBJECT_NAMED_NULL -> "null";
+      case NUMBER_VALUE, OBJECT_NAMED_NUMBER -> String.valueOf(row.numberValue());
+      default -> "";
+    };
+  }
+
+  /** The bytes of a text on their way into a string, so that no other array is made for them. */
+  private byte[] textBytes = new byte[64];
+
+  private String textOf(final RowRecord row) {
+    int length = row.copyText(textBytes);
+    if (length < 0) {
+      textBytes = new byte[Math.max(-1 - length, 2 * textBytes.length)];
+      length = row.copyText(textBytes);
+    }
+    return row.isTimeText()
+        ? new String(textBytes, 0, length, StandardCharsets.ISO_8859_1) // which has nothing to check
+        : new String(textBytes, 0, length, StandardCharsets.UTF_8);
   }
 
   @Override
   public boolean valueEquals(final byte[] expected) {
     assertNotClosed();
-    // Only the standalone string node has an in-place comparison today; everything else takes the
-    // interface default, which materializes exactly as before.
-    if (getKind() == NodeKind.STRING_VALUE) {
-      return ((StringNode) getStructuralNodeView()).rawValueEquals(expected);
+    final NodeKind kind = getKind();
+    final ImmutableNode view = viewUnlessOnRow();
+    if (view == null) {
+      if (expected != null && (kind == NodeKind.STRING_VALUE || kind == NodeKind.OBJECT_NAMED_STRING)) {
+        final RowRecord row = currentRow();
+        return row.page().isText(row.valueReference(), expected);
+      }
+    } else if (kind == NodeKind.STRING_VALUE) {
+      // Only the standalone string node has an in-place comparison today; everything else of a slot takes
+      // the interface default, which materializes exactly as before.
+      return ((StringNode) view).rawValueEquals(expected);
     }
     return Arrays.equals(getValueBytes(), expected);
   }
@@ -270,38 +323,94 @@ public final class JsonNodeReadOnlyTrxImpl extends
   @Override
   public byte[] getValueBytes() {
     assertNotClosed();
-    return switch (getKind()) {
-      case STRING_VALUE -> ((ValueNode) getStructuralNodeView()).getRawValue();
-      case OBJECT_NAMED_STRING -> ((ObjectNamedStringNode) getStructuralNodeView()).getRawValue();
-      default -> {
-        String v = getValue();
-        yield v != null
-            ? v.getBytes(StandardCharsets.UTF_8)
-            : null;
+    final NodeKind kind = getKind();
+    if (kind != NodeKind.STRING_VALUE && kind != NodeKind.OBJECT_NAMED_STRING) {
+      final String v = getValue();
+      return v != null
+          ? v.getBytes(StandardCharsets.UTF_8)
+          : null;
+    }
+    ImmutableNode view = viewUnlessOnRow();
+    if (view == null) {
+      final RowRecord row = rowForValue();
+      if (row != null) {
+        return row.text();
       }
-    };
+      view = getCurrentNodeView();
+    }
+    return kind == NodeKind.STRING_VALUE
+        ? ((ValueNode) view).getRawValue()
+        : ((ObjectNamedStringNode) view).getRawValue();
   }
 
   @Override
   public boolean getBooleanValue() {
     assertNotClosed();
     final NodeKind kind = getKind();
-    if (kind == NodeKind.BOOLEAN_VALUE)
-      return ((BooleanNode) getStructuralNodeView()).getValue();
-    else if (kind == NodeKind.OBJECT_NAMED_BOOLEAN)
-      return ((ObjectNamedBooleanNode) getStructuralNodeView()).getValue();
-    throw new IllegalStateException("Current node is no boolean node.");
+    if (kind != NodeKind.BOOLEAN_VALUE && kind != NodeKind.OBJECT_NAMED_BOOLEAN) {
+      throw new IllegalStateException("Current node is no boolean node.");
+    }
+    final ImmutableNode view = viewUnlessOnRow();
+    if (view == null) {
+      return currentRow().booleanValue();
+    }
+    return kind == NodeKind.BOOLEAN_VALUE
+        ? ((BooleanNode) view).getValue()
+        : ((ObjectNamedBooleanNode) view).getValue();
   }
 
   @Override
   public Number getNumberValue() {
     assertNotClosed();
     final NodeKind kind = getKind();
-    if (kind == NodeKind.NUMBER_VALUE)
-      return ((NumberNode) getStructuralNodeView()).getValue();
-    else if (kind == NodeKind.OBJECT_NAMED_NUMBER)
-      return ((ObjectNamedNumberNode) getStructuralNodeView()).getValue();
-    throw new IllegalStateException("Current node is no number node.");
+    if (kind != NodeKind.NUMBER_VALUE && kind != NodeKind.OBJECT_NAMED_NUMBER) {
+      throw new IllegalStateException("Current node is no number node.");
+    }
+    ImmutableNode view = viewUnlessOnRow();
+    if (view == null) {
+      final RowRecord row = rowForValue();
+      if (row != null) {
+        return row.numberValue();
+      }
+      view = getCurrentNodeView();
+    }
+    return kind == NodeKind.NUMBER_VALUE
+        ? ((NumberNode) view).getValue()
+        : ((ObjectNamedNumberNode) view).getValue();
+  }
+
+  @Override
+  public byte readFusedPrimitiveNumber(final long[] valueOut, final int index) {
+    final ImmutableNode view = viewUnlessOnRow();
+    if (view != null) {
+      return view instanceof ObjectNamedNumberNode number
+          ? number.readPrimitiveNumber(valueOut, index)
+          : PrimitiveNumberValue.NONE;
+    }
+    if (getKind() != NodeKind.OBJECT_NAMED_NUMBER) {
+      return PrimitiveNumberValue.NONE;
+    }
+    Objects.checkIndex(index, valueOut.length);
+    final RowRecord row = currentRow();
+    return row.page().readPrimitive(row.valueReference(), valueOut, index);
+  }
+
+  @Override
+  public int readFusedStringUtf8(final byte[] valueOut) {
+    final ImmutableNode view = viewUnlessOnRow();
+    if (view != null) {
+      return view instanceof ObjectNamedStringNode string
+          ? string.readFusedStringUtf8(valueOut)
+          : FusedStringCursor.UNAVAILABLE;
+    }
+    if (getKind() != NodeKind.OBJECT_NAMED_STRING) {
+      return FusedStringCursor.UNAVAILABLE;
+    }
+    Objects.requireNonNull(valueOut, "valueOut must not be null");
+    final int length = currentRow().copyText(valueOut);
+    return length < 0
+        ? FusedStringCursor.insufficientCapacity(-1 - length)
+        : length;
   }
 
   @Override
@@ -436,14 +545,20 @@ public final class JsonNodeReadOnlyTrxImpl extends
   }
 
   private int getFusedNamedNodeKey(final NodeKind kind) {
+    final ImmutableNode view = viewUnlessOnRow();
+    if (view == null) {
+      return kind.playsObjectKeyRole()
+          ? currentRow().nameKey()
+          : -1;
+    }
     // Transient int read — the VIEW avoids materializing a snapshot per object-key emit.
     return switch (kind) {
-      case OBJECT_NAMED_BOOLEAN -> ((ObjectNamedBooleanNode) getStructuralNodeView()).getNameKey();
-      case OBJECT_NAMED_NUMBER -> ((ObjectNamedNumberNode) getStructuralNodeView()).getNameKey();
-      case OBJECT_NAMED_STRING -> ((ObjectNamedStringNode) getStructuralNodeView()).getNameKey();
-      case OBJECT_NAMED_NULL -> ((ObjectNamedNullNode) getStructuralNodeView()).getNameKey();
-      case OBJECT_NAMED_OBJECT -> ((ObjectNamedObjectNode) getStructuralNodeView()).getNameKey();
-      case OBJECT_NAMED_ARRAY -> ((ObjectNamedArrayNode) getStructuralNodeView()).getNameKey();
+      case OBJECT_NAMED_BOOLEAN -> ((ObjectNamedBooleanNode) view).getNameKey();
+      case OBJECT_NAMED_NUMBER -> ((ObjectNamedNumberNode) view).getNameKey();
+      case OBJECT_NAMED_STRING -> ((ObjectNamedStringNode) view).getNameKey();
+      case OBJECT_NAMED_NULL -> ((ObjectNamedNullNode) view).getNameKey();
+      case OBJECT_NAMED_OBJECT -> ((ObjectNamedObjectNode) view).getNameKey();
+      case OBJECT_NAMED_ARRAY -> ((ObjectNamedArrayNode) view).getNameKey();
       default -> -1;
     };
   }

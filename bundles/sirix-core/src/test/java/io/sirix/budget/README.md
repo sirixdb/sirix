@@ -190,6 +190,10 @@ fresh, isolated JUnit reports with that inventory; Python tooling checks agreeme
 | `sirix-core` `GlobalValueDictionaryWriteWorkBudgetTest` | the records and bytes a load, and a transaction on an existing projection, leave in the store for a string column's global value dictionary, whether a reader can still reach them or not (FMT-308) | the lookup index is copied at each flush instead of being written once: 59,404 radix nodes for 40,000 values over 80 flushes, where the bound allows 40,267 lookup nodes beside the 40,000 buckets; 8,443 against 6,370 radix nodes for 3,000 values added over 17 flushes; each test asserts how often its loads flushed |
 | `sirix-core` `WriterListenerRetentionBudgetTest` | writer retirement across commits | revision-cached index listeners retain superseded writers: 130 listeners at 64 commits on the baseline versus two at 64 and 256 commits, then zero after close (measurement: `docs/WRITER_HEAP_RETENTION.md`) |
 | `sirix-core` `ConditionalWritePreconditionBudgetTest` | the TXN-311 conditional-write check on a scalar target, each insertion point, the resource target and a 300-record subtree in a 1,000-sibling, 32-revision resource | the check stops being bounded by its target: a record-sized target, an insertion point or the resource target costs more than a constant number of record visits, or a subtree target costs more than its head-revision size; the stale deep subtree is the positive control that the walk is real |
+| `sirix-core` `RowAxisWorkBudgetTest` | each axis over a complete store of row pages, read-only and in a write transaction that has changed nothing (FMT-272) | a step looks for a row that the cursor is on or comes to next, reads links that nobody asked for, or loads from the page where the shape in memory has the answer; it asks for other pages than the same axis over slotted pages |
+| `sirix-core` `RowReadWorkBudgetTest` | page reads of a cold store of row pages (FMT-272) | a row page needs more reads than the slotted form of the same page, or the shape table is read more than once for an opened resource |
+| `sirix-core` `RowRecordWorkBudgetTest` | one record of a row page (FMT-272) | a move inside a row or to the next one like it loads from the page; a short text takes more than one load for eight bytes; the revisions of a page or row are read again; a far link beside the last one read, or the first of the page, needs a search |
+| `sirix-core` `RowLaneWorkBudgetTest` | the choice of the form of a link lane (FMT-262) | the writer compares widths whose codes alone take as many bytes as the best form so far; the bytes of the page stay the same, so no other test sees it |
 | `sirix-query` `NativeImageDowncallConfigTest` | native-image configuration | see below |
 
 The original budgets were checked **by mutation**: the defect it guards was put back, the test was seen
@@ -329,6 +333,10 @@ maintains, so a budget quotes the same numbers an investigation would:
   listener while reconstructing bounds. It shares the `sirix.replay.workDiag` gate and counts scans
   of old and final objects. Unrelated identity edits require zero; a direct bound update must scan
   both versions as a positive control. Full replay record/path counters remain separate diagnostics.
+- `EngineWorkCounters.ROW_READS` and `ROW_LANE_WIDTHS` (`rowform.*`): document pages asked for by a cursor or for a
+  record, in either form; searches for the row of a slot; longs read from shapes in memory; loads of up to eight bytes
+  from an opened row page, but for texts; and widths of a link lane that the writer compares. `sirix.rowform.workDiag`
+  is static-final and off in production; the core test fork enables it.
 - `QueryWorkCounters` (`sirix-query`): the served-route counters, named as the benchmark runners
   print them on `# served:` (`groupAggregates`, `groupSummary`, `groupSliced`, `sortedGroupBys`,
   `predicateScans`, ...). What each route reads is section 7.3 of
@@ -388,7 +396,8 @@ bounded cardinality pass, heads decoded after admission, and aggregate part chun
 The historical populated dictionary supplies the nonzero control for every counter; oversized
 current dictionaries must decode no heads and request no parts.
 Identity replay additionally
-uses `sirix.replay.workDiag`, enabled by the core test fork.
+uses `sirix.replay.workDiag`, enabled by the core test fork. Row pages use
+`sirix.rowform.workDiag` in the same way.
 The query test block also provides `sirix.json.registryDiag`; its classification getter fails
 if the gate is off, so a zero-work assertion cannot pass on a disabled counter.
 

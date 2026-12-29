@@ -3467,11 +3467,13 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     if (sp == null) {
       return -1;
     }
-    final long recordBase = scanRecordBase(sp, slotNumber);
+    return nameKeyOfRecord(sp, scanRecordBase(sp, slotNumber), NodeFieldLayout.FUSED_PRIMITIVE_NAME_KEY_FIELD);
+  }
+
+  private static int nameKeyOfRecord(final MemorySegment sp, final long recordBase, final int nameKeyField) {
     final int kindId = sp.get(ValueLayout.JAVA_BYTE, recordBase) & 0xFF;
     final int fieldCount = NodeFieldLayout.fieldCountForKind(kindId);
-    final int fieldOff =
-        sp.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.FUSED_PRIMITIVE_NAME_KEY_FIELD) & 0xFF;
+    final int fieldOff = sp.get(ValueLayout.JAVA_BYTE, recordBase + 1 + nameKeyField) & 0xFF;
     final long dataStart = recordBase + 1 + fieldCount;
     return DeltaVarIntCodec.decodeSignedFromSegment(sp, dataStart + fieldOff);
   }
@@ -3486,13 +3488,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     if (sp == null) {
       return -1;
     }
-    final long recordBase = scanRecordBase(sp, slotNumber);
-    final int kindId = sp.get(ValueLayout.JAVA_BYTE, recordBase) & 0xFF;
-    final int fieldCount = NodeFieldLayout.fieldCountForKind(kindId);
-    final int fieldOff =
-        sp.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.FUSED_STRUCTURAL_NAME_KEY_FIELD) & 0xFF;
-    final long dataStart = recordBase + 1 + fieldCount;
-    return DeltaVarIntCodec.decodeSignedFromSegment(sp, dataStart + fieldOff);
+    return nameKeyOfRecord(sp, scanRecordBase(sp, slotNumber), NodeFieldLayout.FUSED_STRUCTURAL_NAME_KEY_FIELD);
   }
 
   /**
@@ -4299,7 +4295,10 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     if (sp == null) {
       return -1L;
     }
-    final long recordBase = scanRecordBase(sp, slotNumber);
+    return parentKeyOfRecord(sp, scanRecordBase(sp, slotNumber), objectKeyNodeKey);
+  }
+
+  private static long parentKeyOfRecord(final MemorySegment sp, final long recordBase, final long objectKeyNodeKey) {
     final int kindId = sp.get(ValueLayout.JAVA_BYTE, recordBase) & 0xFF;
     final int fieldCount = NodeFieldLayout.fieldCountForKind(kindId);
     if (fieldCount <= 0) {
@@ -8037,12 +8036,15 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
           parentKeys = Arrays.copyOf(parentKeys, count << 1);
         }
         // Not getObjectKeyNameKeyFromSlot: that one consults the very region this pass is
-        // building, and would answer from a stale payload (or none).
-        nameKeys[count] = isFusedStructuralKindId(slotKind)
-            ? getFusedStructuralNameKeyFromSlot(slot)
-            : getFusedObjectNamedNameKeyFromSlot(slot);
+        // building, and would answer from a stale payload (or none). The slot is one of this frame, so
+        // the methods that look for the frame of a slot are not asked either: this runs for each field
+        // of each page that is merged.
+        final long recordBase = PageLayout.HEAP_START + heapOffsetOf(sp, slot);
+        nameKeys[count] = nameKeyOfRecord(sp, recordBase, isFusedStructuralKindId(slotKind)
+            ? NodeFieldLayout.FUSED_STRUCTURAL_NAME_KEY_FIELD
+            : NodeFieldLayout.FUSED_PRIMITIVE_NAME_KEY_FIELD);
         slots[count] = slot;
-        parentKeys[count] = getObjectKeyParentKeyFromSlot(slot, pageKeyBase + slot);
+        parentKeys[count] = parentKeyOfRecord(sp, recordBase, pageKeyBase + slot);
         count++;
       }
     }

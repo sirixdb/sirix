@@ -19,6 +19,7 @@ import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -36,6 +37,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
+import java.util.SplittableRandom;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -70,9 +72,16 @@ final class ModelHistoryConformanceTest {
         case WRITER -> ForcedForms.counted();
         case SLOTTED -> ForcedForms.slotted();
         case ROWS -> ForcedForms.rows();
-        case MIXED -> ForcedForms.on((pageKey, revision) -> new Random(
-            31 * (31 * seed + pageKey) + revision).nextBoolean());
+        case MIXED -> ForcedForms.on((pageKey, revision) -> asRows(seed, pageKey, revision));
       };
+    }
+
+    /**
+     * The first boolean of a {@link Random} is the same for thousands of seeds side by side, so a page would have one form
+     * in all its revisions. The seed of a {@link SplittableRandom} is mixed first.
+     */
+    static boolean asRows(final long seed, final long pageKey, final long revision) {
+      return new SplittableRandom(31 * (31 * seed + pageKey) + revision).nextBoolean();
     }
   }
 
@@ -91,6 +100,32 @@ final class ModelHistoryConformanceTest {
         + COVERED.histories + " revisions=" + COVERED.revisions + " crashes=" + COVERED.crashes + " revisionsRead="
         + ModelHistory.REVISIONS_READ + " rowPages=" + ForcedForms.rowPages() + " slottedPages="
         + ForcedForms.slottedPages() + " declined=" + ForcedForms.declined());
+  }
+
+  /** Without this the histories say nothing about fragments of both forms in one chain. */
+  @Test
+  void aPageChangesItsFormFromRevisionToRevision() {
+    final int pages = 4;
+    final int revisions = 12;
+    int rows = 0;
+    int withOneForm = 0;
+    for (long seed = 1; seed <= 100; seed++) {
+      for (int page = 0; page < pages; page++) {
+        int here = 0;
+        for (int revision = 1; revision <= revisions; revision++) {
+          here += Form.asRows(seed, page, revision)
+              ? 1
+              : 0;
+        }
+        rows += here;
+        withOneForm += here == 0 || here == revisions
+            ? 1
+            : 0;
+      }
+    }
+    final int all = 100 * pages * revisions;
+    assertTrue(rows > all * 45 / 100 && rows < all * 55 / 100, rows + " of " + all + " as rows");
+    assertTrue(withOneForm < 4, withOneForm + " pages have one form in all revisions");
   }
 
   static Stream<Arguments> settings() {

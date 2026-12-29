@@ -48,6 +48,19 @@ public final class ShapeFixture {
     }
   }
 
+  /** Damage a table: give a record behind the first one of a shape a parent that no writer stores. */
+  public static void setParent(final ShapeTable table, final int shape, final int record, final int distance) {
+    final long[] entries = table.entries();
+    final int at = table.firstLong(shape) + record * ShapeEntry.LONGS + ShapeEntry.NAME;
+    entries[at] = ShapeEntry.name(ShapeEntry.nameKey(entries[at]), distance, ShapeEntry.rightSibling(entries[at]));
+  }
+
+  /** How many bytes a shape takes in the table of a resource. */
+  public static int storedBytes(final ShapeTable table, final int shape) {
+    final int records = table.records(shape);
+    return ShapeCodec.write(table.entries(), table.firstLong(shape), records, new byte[ShapeCodec.maxBytes(records)], 0);
+  }
+
   private static boolean isContainer(final int kind) {
     return kind == 24 || kind == 25 || kind == 31 || kind == 52 || kind == 53;
   }

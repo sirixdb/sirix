@@ -8,6 +8,7 @@ import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.Database;
+import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
@@ -20,14 +21,20 @@ import io.sirix.page.row.RowRecordFixture;
 import io.sirix.page.row.ShapeAppender;
 import io.sirix.page.row.ShapeTable;
 import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.index.IndexType;
+import io.sirix.node.NodeKind;
+import io.sirix.node.interfaces.FlyweightNode;
+import io.sirix.node.json.StringNode;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 
 import java.lang.management.ManagementFactory;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -45,6 +52,7 @@ final class RowReadAllocationBudgetTest {
 
   private static final int OPERATIONS = 200;
   private static final int SECOND_FRAME = 200;
+  private static final int COPIES = 1_000;
   private static final byte[] TIME = RowRecordFixture.text("2024-02-29T10:11:12Z");
 
   @TempDir
@@ -186,6 +194,168 @@ final class RowReadAllocationBudgetTest {
           });
       assertEquals(once * OPERATIONS, windows.results()[0]);
       assertEquals(expanded, RowLeaf.expandedPages(), "the page made its slotted form");
+    }
+  }
+
+  private static void writeObjects(final Path file) {
+    Databases.createJsonDatabase(new DatabaseConfiguration(file));
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(file)) {
+      database.createResource(ResourceConfiguration.newBuilder("r").build());
+      try (final JsonResourceSession session = database.beginResourceSession("r");
+          final JsonNodeTrx writer = session.beginNodeTrx()) {
+        final StringBuilder document = new StringBuilder("[0");
+        for (int i = 1; i < 800; i++) {
+          document.append(",{\"n\":").append(1_000_000 + i).append(",\"t\":\"text ").append(i).append("\",\"b\":true,\"z\":null}");
+        }
+        writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(document.append(']').toString()));
+      }
+    }
+    Databases.clearGlobalCaches();
+  }
+
+  /**
+   * The bytes of a thousand copies of records of one kind.
+   *
+   * @param kept whether each is unbound, so that it has everything
+   * @param pages how many pages they come from in turn
+   */
+  private static long bytesOfCopies(final Path file, final NodeKind kind, final boolean kept, final int pages) {
+    final ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(file);
+        final JsonResourceSession session = database.beginResourceSession("r");
+        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx()) {
+      final long[] keys = new long[COPIES];
+      for (int i = 0; i < COPIES; i++) {
+        keys[i] = (1 + i % pages) * (long) PageLayout.SLOT_COUNT + i % 100 * 7;
+        while (!cursor.moveTo(keys[i]) || cursor.getKind() != kind) {
+          keys[i]++;
+        }
+      }
+      final StorageEngineReader reader = cursor.getStorageEngineReader();
+      long least = Long.MAX_VALUE;
+      for (int round = 0; round < 10; round++) {
+        long sum = 0;
+        final long before = threads.getCurrentThreadAllocatedBytes();
+        for (final long key : keys) {
+          final FlyweightNode copy = (FlyweightNode) reader.getRecord(key, IndexType.DOCUMENT, -1);
+          if (kept) {
+            copy.unbind();
+          }
+          sum += copy.getNodeKey();
+        }
+        least = Math.min(least, threads.getCurrentThreadAllocatedBytes() - before);
+        assertEquals(Arrays.stream(keys).sum(), sum);
+      }
+      return least;
+    }
+  }
+
+  /** A copy of a row does not cost a byte more than one of a slot, on the page that is held and on another, kept or not. */
+  @Test
+  void aCopyAllocatesNoMoreThanOneOfASlot() {
+    final Path slotted = directory.resolve("slotted");
+    final Path rows = directory.resolve("rows");
+    try (final ForcedForms _ = ForcedForms.slotted()) {
+      writeObjects(slotted);
+    }
+    try (final ForcedForms _ = ForcedForms.rows()) {
+      writeObjects(rows);
+    }
+    for (final NodeKind kind : List.of(NodeKind.OBJECT, NodeKind.OBJECT_NAMED_NUMBER, NodeKind.OBJECT_NAMED_STRING,
+        NodeKind.OBJECT_NAMED_BOOLEAN, NodeKind.OBJECT_NAMED_NULL)) {
+      for (final int pages : new int[] {1, 2}) {
+        for (final boolean kept : new boolean[] {false, true}) {
+          final long today = bytesOfCopies(slotted, kind, kept, pages);
+          final long bytes = bytesOfCopies(rows, kind, kept, pages);
+          assertTrue(bytes <= today, COPIES + " copies of " + kind + " from " + pages + " pages, kept " + kept + ": " + bytes
+              + " bytes, of slots " + today);
+          assertTrue(bytes <= 231L * COPIES, COPIES + " copies of " + kind + " take " + bytes + " bytes");
+        }
+      }
+    }
+  }
+
+  /** Whether a text is the one that is looked for can be said without taking it out of the page. */
+  @Test
+  void aCopyComparesItsTextWhereItStands() {
+    final Path file = directory.resolve("compared");
+    final byte[] text = "t".repeat(200).getBytes(StandardCharsets.UTF_8);
+    Databases.createJsonDatabase(new DatabaseConfiguration(file));
+    try (final ForcedForms _ = ForcedForms.rows();
+        final Database<JsonResourceSession> database = Databases.openJsonDatabase(file)) {
+      database.createResource(ResourceConfiguration.newBuilder("r").build());
+      try (final JsonResourceSession session = database.beginResourceSession("r");
+          final JsonNodeTrx writer = session.beginNodeTrx()) {
+        final String element = ",\"" + new String(text, StandardCharsets.UTF_8) + '"';
+        writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[0" + element.repeat(800) + ']'));
+      }
+    }
+    Databases.clearGlobalCaches();
+    final ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(file);
+        final JsonResourceSession session = database.beginResourceSession("r");
+        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx()) {
+      final StorageEngineReader reader = cursor.getStorageEngineReader();
+      final long[] least = {Long.MAX_VALUE, Long.MAX_VALUE};
+      for (int round = 0; round < 20; round++) {
+        int same = 0;
+        final long before = threads.getCurrentThreadAllocatedBytes();
+        for (int i = 0; i < 700; i++) {
+          final StringNode copy = (StringNode) reader.getRecord(3 + i, IndexType.DOCUMENT, -1);
+          if (round % 2 == 0 || copy.rawValueEquals(text)) {
+            same++;
+          }
+        }
+        least[round % 2] = Math.min(least[round % 2], threads.getCurrentThreadAllocatedBytes() - before);
+        assertEquals(700, same);
+      }
+      assertEquals(least[0], least[1], "bytes of 700 copies, and of 700 whose text was compared");
+    }
+  }
+
+  /** A cursor keeps the bytes of a text on their way into the string. Texts that get longer do not each want a new array. */
+  @Test
+  void aCursorDoesNotMakeAnArrayForEachLongerText() {
+    final int texts = 60;
+    final int shortest = 65;
+    final Path file = directory.resolve("texts");
+    Databases.createJsonDatabase(new DatabaseConfiguration(file));
+    try (final ForcedForms _ = ForcedForms.rows();
+        final Database<JsonResourceSession> database = Databases.openJsonDatabase(file)) {
+      database.createResource(ResourceConfiguration.newBuilder("r").build());
+      try (final JsonResourceSession session = database.beginResourceSession("r");
+          final JsonNodeTrx writer = session.beginNodeTrx()) {
+        final StringBuilder document = new StringBuilder("[\"\"");
+        for (int i = 0; i < texts; i++) {
+          document.append(",\"").append("x".repeat(shortest + i)).append('"');
+        }
+        writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(document.append(']').toString()));
+      }
+    }
+    Databases.clearGlobalCaches();
+    final ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+    long strings = 0;
+    for (int i = 0; i < texts; i++) {
+      strings += 24 + 16 + (shortest + i + 7 & -8);
+    }
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(file);
+        final JsonResourceSession session = database.beginResourceSession("r")) {
+      long bytes = Long.MAX_VALUE;
+      for (int round = 0; round < 5; round++) {
+        try (final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx()) {
+          assertTrue(cursor.moveTo(2));
+          assertEquals("", cursor.getValue());
+          final long before = threads.getCurrentThreadAllocatedBytes();
+          long length = 0;
+          while (cursor.moveToRightSibling()) {
+            length += cursor.getValue().length();
+          }
+          bytes = Math.min(bytes, threads.getCurrentThreadAllocatedBytes() - before);
+          assertEquals(texts * shortest + texts * (texts - 1) / 2, length);
+        }
+      }
+      final long once = 16 + 2 * 64; // the array grows from 64 bytes to 128, which is enough for all of them
+      assertTrue(bytes <= strings + once, bytes + " bytes for strings of " + strings);
     }
   }
 

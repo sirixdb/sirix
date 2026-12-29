@@ -9,6 +9,7 @@ import io.sirix.page.row.RowPageEncoder;
 import io.sirix.page.row.RowPageModel;
 import io.sirix.page.row.RowRecordFixture;
 import io.sirix.page.row.ShapeAppender;
+import io.sirix.page.row.ShapeFixture;
 import io.sirix.page.row.ShapeTable;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
@@ -16,12 +17,15 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Random;
 import java.util.TreeSet;
+import java.util.function.IntFunction;
+import java.util.function.IntPredicate;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -177,6 +181,85 @@ final class RowPageConformanceTest {
       assertEquals(page.getReferencesMap().keySet(), read.getReferencesMap().keySet());
       RowPageReaderPropertyTest.requireSlots(page, read);
     }
+  }
+
+  /**
+   * The records of a list of contracts, each with a number, a customer, a day and a flag, as {@code
+   * docs/ROW_FORM_EXPLAINED.md} has them: the document root, the array, and five records for each contract.
+   */
+  private static List<RowRecordFixture> contracts(final int count, final IntFunction<String> customer,
+      final IntFunction<String> signed, final IntPredicate active) {
+    final List<RowRecordFixture> records = new ArrayList<>();
+    final int fields = 4;
+    final int last = 2 + (count - 1) * (fields + 1);
+    records.add(new RowRecordFixture(0, 31, new long[] {-1, -1, -1, 1, 1}, 1, 1 + count * (fields + 1L), 0, 0, -1, 1, null));
+    records.add(new RowRecordFixture(1, 25, new long[] {0, -1, -1, 2, last}, count, count * (fields + 1L), 0, 1, -1, 1, null));
+    for (int i = 0; i < count; i++) {
+      final int root = 2 + i * (fields + 1);
+      records.add(new RowRecordFixture(root, 24, new long[] {1, i == count - 1
+          ? -1
+          : root + fields + 1, i == 0
+              ? -1
+              : root - fields - 1, root + 1, root + fields}, fields, fields, 0, 0, -1, 1, null));
+      final int[] kinds = {49, 50, 50, 48};
+      final byte[][] values = {RowRecordFixture.number(2, 101 + i), RowRecordFixture.text(customer.apply(i)),
+          RowRecordFixture.text(signed.apply(i)), {(byte) (active.test(i)
+              ? 1
+              : 0)}};
+      for (int field = 0; field < fields; field++) {
+        final int slot = root + 1 + field;
+        records.add(new RowRecordFixture(slot, kinds[field], new long[] {root, field == fields - 1
+            ? -1
+            : slot + 1, field == 0
+                ? -1
+                : slot - 1, -1, -1}, 0, 0, field + 1, field + 3, -1, 1, values[field]));
+      }
+    }
+    return records;
+  }
+
+  /** The example of {@code docs/ROW_FORM_EXPLAINED.md}, <em>The page, part by part</em>. Change both or none. */
+  @Test
+  void theFourContractsOfTheExplanationHaveTheseBytes() {
+    final List<String> customers = List.of("Meyer", "Kurz", "Meyer", "Meyer");
+    final List<String> days = List.of("2026-01-05", "2026-01-07", "2026-01-07", "2026-01-12");
+    final List<RowRecordFixture> records = contracts(4, customers::get, days::get, i -> i != 1);
+    assertEquals(22, records.size());
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] image = encode(0, 1, 0, records, shapes);
+    assertEquals(hex("""
+        16 00 00 00 01          | envelope: page kind 22, version 0, no flags, page 0, revision 1
+        00 00 04 04 00 00 00 00 | header: five rows, two shapes, first slot 0
+        00 00 00 01 00 00       | shape numbers 0 and 1
+        1e                      | row codes: the first row has shape 0, the others shape 1
+        01 01 01                | parent: width 1, null, base 1
+        01 05 05                | right sibling: width 1, null, relative, base 5
+        01 05 fb                | left sibling: width 1, null, relative, base -5
+        00 00 ff 00 00 01       | revisions: -1 and 1, width 0
+        00 02 65                | id: width 2, base 101
+        00 01 04 02 00          | customer: a dictionary of 2
+        01 03 ea 4f             | signed: width 3, base 20,458
+        00 01 00                | active: width 1, base 0
+        d8 5f                   | row words
+        c0 8a 74 0f             | value words
+        50 09 4d 65 79 65 72 4b 75 72 7a | dictionary: Meyer, Kurz
+        """), HexFormat.of().formatHex(image));
+    assertEquals(67, image.length);
+    final ShapeTable table = shapes.table();
+    assertEquals(2, table.size());
+    assertEquals(15, ShapeFixture.storedBytes(table, 0));
+    assertEquals(34, ShapeFixture.storedBytes(table, 1));
+  }
+
+  /** The longer list of {@code docs/ROW_FORM_EXPLAINED.md}, <em>How it grows</em>. */
+  @Test
+  void twoHundredContractsOfTheExplanationHaveThisLength() {
+    final List<String> customers = List.of("Meyer", "Kurz", "Weber", "Fuchs", "Lang");
+    final LocalDate first = LocalDate.of(2026, 1, 5);
+    final List<RowRecordFixture> records =
+        contracts(200, i -> customers.get(i % 5), i -> first.plusDays(i / 2).toString(), i -> i % 3 != 1);
+    assertEquals(1_002, records.size());
+    assertEquals(671, encode(0, 1, 0, records, new ShapeAppender(ShapeTable.EMPTY)).length);
   }
 
   @Test

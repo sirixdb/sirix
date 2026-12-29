@@ -1,6 +1,9 @@
 package io.sirix.page.row;
 
+import io.sirix.node.LE;
 import org.jspecify.annotations.Nullable;
+
+import java.lang.foreign.MemorySegment;
 
 /**
  * Where a reader stands in a {@link RowPage}: one record of one row, and everything that can be asked
@@ -19,24 +22,38 @@ public final class RowRecord {
   public static final int REMOVED = 5;
   /** {@link #moveTo}: the value of the record is in the overflow page of its slot, and with it the record. */
   public static final int OVERFLOW = -1;
+  /** {@link #moveInRow}: the record was removed. So only a record has a positive answer. */
+  public static final int GONE = -2;
+  /** {@link #moveToRow}: the node key is not one of this page. */
+  public static final int OTHER_PAGE = -3;
+
+  private static final int NOT_READ = -1;
+  private static final int ANY_ROW = -1;
+  /** What a lookup reads at most: where rows start, where the runs are, the run, the shape. */
+  private static final int LONGS_OF_LOOKUP = 4;
 
   private @Nullable RowPage page;
   private long[] entries = new long[0];
-  // The row, and which of its slots the page has.
+  // The slots of the row that the page has, as node keys.
+  private long firstKey;
+  private long keys;
   private long run;
-  private int first;
-  private int last = -1;
-  private int rowSlot;
-  private int rowEntry;
-  private int values;
+  // The shape of the page of which the next three are, or NOT_READ. The reader has to go there only for some answers.
+  private int shapeOfPlaces = NOT_READ;
   private int lanes;
+  private int values;
   private int body;
-  // The record, and three of the four longs that its shape has for it.
+  // Both revisions of the last row whose were read, with the lanes that have them and the row, or that it is any row:
+  // a row has one pair for all of its records, and often a body has one for all of its rows.
+  private long revisions;
+  private int revisionLanes = NOT_READ;
+  private int revisionRow;
+  // The place behind the last listed value that was read, where the next one of the record is.
+  private int behindListed;
+  // The record, and the first long that its shape has for it.
   private int entry;
   private long nodeKey;
   private long head;
-  private long names;
-  private long links;
 
   /**
    * Go to the record of a slot if the page has it. If it does not, the reader stays where it is: what it
@@ -46,56 +63,166 @@ public final class RowRecord {
    *         the reader stands where it stood
    */
   public int moveTo(final RowPage target, final int slot) {
-    if (target != page || slot < first || slot > last) {
-      return enter(target, slot);
-    }
-    final int to = rowEntry + (slot - rowSlot) * ShapeEntry.LONGS;
-    final long found = entries[to];
-    if (ValueClass.isOverflow(ShapeEntry.valueClass(found))) {
-      return OVERFLOW;
-    }
-    return stand(target, slot, to, found);
+    final int found = moveToKey(target, target.firstKey + slot);
+    return found == GONE
+        ? REMOVED
+        : found;
   }
 
-  private int enter(final RowPage target, final int slot) {
-    final long found = target.run(slot);
-    if (found >= 0) {
+  /**
+   * {@link #moveTo} for a node key.
+   *
+   * @return the kind of the record, or {@link #NO_ROW}, {@link #GONE}, {@link #OVERFLOW} or {@link #OTHER_PAGE}, and
+   *         then the reader stands where it stood
+   */
+  public int moveToKey(final RowPage target, final long key) {
+    return target != page
+        ? moveToRow(target, key)
+        : isInRow(key)
+            ? moveInRow(key)
+            : isInNextRow(key)
+                ? moveInNextRow(key)
+                : moveToRow(target, key);
+  }
+
+  /** Whether a node key belongs to the row of the reader. It is false when the reader stands on no page. */
+  public boolean isInRow(final long key) {
+    return Long.compareUnsigned(key - firstKey, keys) < 0;
+  }
+
+  /**
+   * Go to a record of the row of the reader, which is an addition: nothing is read from the page.
+   *
+   * @param key a node key that {@link #isInRow}
+   * @return the kind of the record, or {@link #GONE} or {@link #OVERFLOW}, and then the reader stands where it stood
+   */
+  public int moveInRow(final long key) {
+    RowFormDiagnostics.shapeLong();
+    final int to = entry + (int) (key - nodeKey) * ShapeEntry.LONGS;
+    final long found = entries[to];
+    if ((found & ShapeEntry.BESIDE) != 0) {
+      return beside(found);
+    }
+    entry = to;
+    nodeKey = key;
+    head = found;
+    return ShapeEntry.kind(found);
+  }
+
+  /**
+   * Whether a node key belongs to the row behind that of the reader, and that row is like this one: then the page has
+   * said with this row all that there is to know of the other ({@link RowPage#RUN_REPEATS_SHIFT}).
+   */
+  public boolean isInNextRow(final long key) {
+    return Long.compareUnsigned(key - firstKey - keys, keys) < 0 && (run >>> RowPage.RUN_REPEATS_SHIFT & RowPage.THREE_BITS) != 0;
+  }
+
+  /**
+   * Go to a record of the row behind, which is an addition, too.
+   *
+   * @param key a node key that {@link #isInNextRow}
+   * @return the kind of the record, or {@link #GONE} or {@link #OVERFLOW}, and then the reader stands where it stood
+   */
+  public int moveInNextRow(final long key) {
+    RowFormDiagnostics.shapeLong();
+    final int to = entry + (int) (key - nodeKey - keys) * ShapeEntry.LONGS;
+    final long found = entries[to];
+    if ((found & ShapeEntry.BESIDE) != 0) {
+      return beside(found);
+    }
+    firstKey += keys;
+    run += RowPage.toNextRun(keys);
+    // The lanes and the values are those of the shape, and it is the same.
+    entry = to;
+    nodeKey = key;
+    head = found;
+    return ShapeEntry.kind(found);
+  }
+
+  /**
+   * Go to a record of any row of a page. This is {@link RowPage#run} and {@link RowPage#entry} once more, but in one
+   * piece: compiled apart, each of their loads would check the segment again.
+   *
+   * @return the kind of the record, or {@link #NO_ROW}, {@link #GONE}, {@link #OVERFLOW} or {@link #OTHER_PAGE}, and
+   *         then the reader stands where it stood
+   */
+  public int moveToRow(final RowPage target, final long key) {
+    final long keyOfPage = target.firstKey;
+    final long inPage = key - keyOfPage;
+    if (Long.compareUnsigned(inPage, RowRecords.SLOTS) >= 0) {
+      return OTHER_PAGE;
+    }
+    RowFormDiagnostics.rowLookup();
+    RowFormDiagnostics.shapeLong();
+    RowFormDiagnostics.pageLongs(LONGS_OF_LOOKUP);
+    final int slot = (int) inPage;
+    final MemorySegment frame = target.frame;
+    final long block = target.blocksAt + (long) (slot >>> target.blockShift) * RowPage.BLOCK_BYTES;
+    final long starts = frame.get(LE.LONG, block);
+    final long runs = Long.bitCount(starts) <= RowPage.RUNS_IN_BLOCK
+        ? block + RowPage.BLOCK_RUNS
+        : frame.get(LE.LONG, block + RowPage.BLOCK_ELSEWHERE);
+    final long found = frame.get(LE.LONG, runs + (long) Long.bitCount(starts << ~slot) * Long.BYTES);
+    final int last = (int) (found >>> RowPage.RUN_LAST_SHIFT) & RowPage.TEN_BITS;
+    if (slot > last || found == 0) {
       return NO_ROW;
     }
-    final long shape = target.shapeAt(RowPage.shape(found));
-    final long entryAndValues = target.word(shape);
-    final int slotOfRow = RowPage.rowSlot(found);
-    final int to = (int) entryAndValues + (slot - slotOfRow) * ShapeEntry.LONGS;
-    final long[] ofTable = target.entries();
+    final int shape = (int) (found >>> RowPage.RUN_SHAPE_SHIFT) & RowPage.TEN_BITS;
+    final int to = (int) frame.get(LE.LONG, target.shapesAt + (long) shape * RowPage.SHAPE_BYTES)
+        + (slot - ((int) found & RowPage.TEN_BITS)) * ShapeEntry.LONGS;
+    final long[] ofTable = target.entries;
     final long headFound = ofTable[to];
-    final int kind = ShapeEntry.kind(headFound);
-    if (kind == REMOVED) {
-      return REMOVED;
+    if ((headFound & ShapeEntry.BESIDE) != 0) {
+      return beside(headFound);
     }
-    if (ValueClass.isOverflow(ShapeEntry.valueClass(headFound))) {
-      return OVERFLOW;
+    if (target != page) { // a look is cheaper than to store two references for each row
+      page = target;
+      entries = ofTable;
+      shapeOfPlaces = NOT_READ;
+      revisionLanes = NOT_READ;
     }
-    final long lanesAndBody = target.word(shape + Long.BYTES);
-    page = target;
-    entries = ofTable;
+    final int first = (int) (found >>> RowPage.RUN_FIRST_SHIFT) & RowPage.TEN_BITS;
+    firstKey = keyOfPage + first;
+    keys = last - first + 1;
     run = found;
-    first = RowPage.first(found);
-    last = RowPage.last(found);
-    rowSlot = slotOfRow;
-    rowEntry = (int) entryAndValues;
-    values = (int) (entryAndValues >>> 32);
-    lanes = (int) lanesAndBody;
-    body = (int) (lanesAndBody >>> 32);
-    return stand(target, slot, to, headFound);
+    entry = to;
+    nodeKey = key;
+    head = headFound;
+    return ShapeEntry.kind(headFound);
   }
 
-  private int stand(final RowPage target, final int slot, final int to, final long found) {
-    entry = to;
-    nodeKey = target.firstKey() + slot;
-    head = found;
-    names = entries[to + ShapeEntry.NAME];
-    links = entries[to + ShapeEntry.LINKS];
-    return ShapeEntry.kind(found);
+  private static int beside(final long head) {
+    return ShapeEntry.kind(head) == RowRecordKinds.REMOVED
+        ? GONE
+        : OVERFLOW;
+  }
+
+  /** Whether the reader stands on a record of this page. */
+  public boolean isOn(final RowPage target) {
+    return target == page;
+  }
+
+  /** Forget the page, which may be closed from now on. */
+  public void leave() {
+    page = null;
+    keys = 0;
+  }
+
+  /** The page, after the places of the lanes, the values and the body of the row were read: once for rows of a shape. */
+  private RowPage pageWithPlaces() {
+    final RowPage current = page();
+    final int shape = RowPage.shape(run);
+    if (shape != shapeOfPlaces) {
+      RowFormDiagnostics.pageLongs(2);
+      final MemorySegment frame = current.frame;
+      final long at = current.shapesAt + (long) shape * RowPage.SHAPE_BYTES;
+      final long lanesAndBody = frame.get(LE.LONG, at + Long.BYTES);
+      values = (int) (frame.get(LE.LONG, at) >>> 32);
+      body = (int) (lanesAndBody >>> 32);
+      lanes = (int) lanesAndBody;
+      shapeOfPlaces = shape;
+    }
+    return current;
   }
 
   /**
@@ -105,7 +232,7 @@ public final class RowRecord {
    * @throws IllegalStateException if the reader has left the page: a view does not outlive that
    */
   public RowRecord at(final long key) {
-    return key == nodeKey
+    return key == nodeKey && page != null
         ? this
         : again(key);
   }
@@ -131,6 +258,11 @@ public final class RowRecord {
     return current;
   }
 
+  /** Where the page has the row, for the methods of {@link RowPage} that a copy of the record asks later. */
+  public long run() {
+    return run;
+  }
+
   /** The node key. */
   public long nodeKey() {
     return nodeKey;
@@ -148,91 +280,119 @@ public final class RowRecord {
 
   /** The name key of a kind that has one. */
   public int nameKey() {
-    return ShapeEntry.nameKey(names);
+    return ShapeEntry.nameKey(inShape(ShapeEntry.NAME));
   }
 
   /** The previous revision. */
   public int previousRevision() {
-    return page().revision(lanes, body, 0, RowPage.row(run));
+    return (int) revisions();
   }
 
   /** The revision of the last change. */
   public int lastModifiedRevision() {
-    return page().revision(lanes, body, 1, RowPage.row(run));
+    return (int) (revisions() >>> Integer.SIZE);
+  }
+
+  /** Both in one: {@link #previousRevision()} in the low half, {@link #lastModifiedRevision()} in the high one. */
+  public long revisions() {
+    final RowPage current = pageWithPlaces();
+    final int row = RowPage.row(run);
+    if (lanes != revisionLanes || revisionRow != ANY_ROW && revisionRow != row) {
+      revisionLanes = NOT_READ; // until the page has given them: it may be damaged
+      current.revisions(lanes, body, row, this);
+    }
+    return revisions;
+  }
+
+  /** What {@link RowPage#revisions} found for the row of the reader. */
+  void revisionsFound(final int previous, final int last, final boolean ofEveryRow) {
+    revisions = previous & 0xFFFF_FFFFL | (long) last << Integer.SIZE;
+    revisionRow = ofEveryRow
+        ? ANY_ROW
+        : RowPage.row(run);
+    revisionLanes = lanes;
   }
 
   /** The node key of the parent. */
   public long parentKey() {
-    final int stored = ShapeEntry.parent(names);
+    final int stored = ShapeEntry.parent(inShape(ShapeEntry.NAME));
     return stored > ShapeEntry.IN_LANE
-        ? key(nodeKey + stored)
+        ? nodeKey + stored
         : farLink(stored, RowRecords.PARENT);
   }
 
   /** The node key of the right sibling. */
   public long rightSiblingKey() {
-    final int stored = ShapeEntry.rightSibling(names);
+    final int stored = ShapeEntry.rightSibling(inShape(ShapeEntry.NAME));
     return stored > ShapeEntry.IN_LANE
-        ? key(nodeKey + stored)
+        ? nodeKey + stored
         : farLink(stored, RowRecords.RIGHT);
   }
 
   /** The node key of the left sibling. */
   public long leftSiblingKey() {
-    final int stored = ShapeEntry.leftSibling(links);
+    final int stored = ShapeEntry.leftSibling(inShape(ShapeEntry.LINKS));
     return stored > ShapeEntry.IN_LANE
-        ? key(nodeKey + stored)
+        ? nodeKey + stored
         : farLink(stored, RowRecords.LEFT);
   }
 
   /** The node key of the first child. */
   public long firstChildKey() {
-    final int stored = ShapeEntry.firstChild(links);
+    final int stored = ShapeEntry.firstChild(inShape(ShapeEntry.LINKS));
     return stored > ShapeEntry.IN_LANE
-        ? key(nodeKey + stored)
+        ? nodeKey + stored
         : farLink(stored, RowRecords.FIRST);
   }
 
   /** The node key of the last child. */
   public long lastChildKey() {
-    final int stored = ShapeEntry.lastChild(links);
+    final int stored = ShapeEntry.lastChild(inShape(ShapeEntry.LINKS));
     return stored > ShapeEntry.IN_LANE
-        ? key(nodeKey + stored)
+        ? nodeKey + stored
         : farLink(stored, RowRecords.LAST);
   }
 
-  private long key(final long target) {
-    return target >= 0
-        ? target
-        : page().requireKey(target);
+  private long inShape(final int which) {
+    RowFormDiagnostics.shapeLong();
+    return entries[entry + which];
   }
 
-  private int slot() {
-    return (int) nodeKey & RowRecords.SLOTS - 1;
+  private long listed(final int what) {
+    final RowPage current = pageWithPlaces();
+    return current.listed(lanes, body, (int) nodeKey & RowRecords.SLOTS - 1, what, behindListed, this);
+  }
+
+  /** Where {@link RowPage#listed} found the value that it gives. */
+  void listedFound(final int place) {
+    behindListed = place + 1;
   }
 
   private long farLink(final int stored, final int link) {
     return switch (stored) {
       case ShapeEntry.NONE -> RowRecords.NO_LINK;
-      case ShapeEntry.LISTED -> key(nodeKey + page().listed(lanes, body, slot(), link));
+      case ShapeEntry.LISTED -> nodeKey + listed(link);
       // The parent of the root is that of its siblings, too.
-      default -> page().rootLink(lanes, body, link, RowPage.row(run), page().firstKey() + rowSlot);
+      default -> {
+        final RowPage current = pageWithPlaces();
+        yield current.rootLink(lanes, body, link, RowPage.row(run), current.firstKey() + RowPage.rowSlot(run));
+      }
     };
   }
 
   /** The number of children. */
   public long childCount() {
-    final int stored = ShapeEntry.childCount(entries[entry + ShapeEntry.COUNTS]);
+    final int stored = ShapeEntry.childCount(inShape(ShapeEntry.COUNTS));
     return stored == ShapeEntry.COUNT_LISTED
-        ? page().listed(lanes, body, slot(), RowPageLayout.LISTED_CHILDREN)
+        ? listed(RowPageLayout.LISTED_CHILDREN)
         : stored;
   }
 
   /** The number of descendants, -1 in a resource that does not count them. */
   public long descendantCount() {
-    final int stored = ShapeEntry.descendantCount(entries[entry + ShapeEntry.COUNTS]);
+    final int stored = ShapeEntry.descendantCount(inShape(ShapeEntry.COUNTS));
     return stored == ShapeEntry.COUNT_LISTED
-        ? page().listed(lanes, body, slot(), RowPageLayout.LISTED_DESCENDANTS)
+        ? listed(RowPageLayout.LISTED_DESCENDANTS)
         : stored == ShapeEntry.COUNT_ABSENT
             ? RowRecords.COUNT_ABSENT
             : stored;
@@ -240,12 +400,40 @@ public final class RowRecord {
 
   /** Where the page has the value of the record, for its methods that read one. The record has a value. */
   public long valueReference() {
-    return RowPage.reference(ShapeEntry.valueClass(head), values + ShapeEntry.valueIndex(head) * RowPage.VALUE_BYTES,
-        body, RowPage.rank(run));
+    pageWithPlaces();
+    return RowPage.reference(ShapeEntry.valueClass(head), valueAt(), body, RowPage.rank(run));
+  }
+
+  private int valueAt() {
+    return values + ShapeEntry.valueIndex(head) * RowPage.VALUE_BYTES;
   }
 
   /** The value of a boolean. */
   public boolean booleanValue() {
-    return page().number(valueReference()) != 0;
+    return pageWithPlaces().number(ShapeEntry.valueClass(head), valueAt(), body, RowPage.rank(run)) != 0;
+  }
+
+  /** The value of a number, of the type it was stored with. */
+  public Number numberValue() {
+    return pageWithPlaces().numberValue(ShapeEntry.valueClass(head), valueAt(), body, RowPage.rank(run));
+  }
+
+  /** The text of the record, as the bytes that were stored. */
+  public byte[] text() {
+    return pageWithPlaces().text(ShapeEntry.valueClass(head), valueAt(), body, RowPage.rank(run));
+  }
+
+  /**
+   * Write the text of the record into an array.
+   *
+   * @return its length, or -1 - length when {@code target} has fewer bytes, and then nothing is written
+   */
+  public int copyText(final byte[] target) {
+    return pageWithPlaces().copyText(ShapeEntry.valueClass(head), valueAt(), body, RowPage.rank(run), target);
+  }
+
+  /** Whether the text of the record is stored as a time, and so has ASCII characters only. */
+  public boolean isTimeText() {
+    return ShapeEntry.valueClass(head) != ValueClass.TEXT;
   }
 }

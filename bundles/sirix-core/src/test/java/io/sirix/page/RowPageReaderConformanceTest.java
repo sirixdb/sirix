@@ -8,6 +8,7 @@ import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexType;
 import io.sirix.node.Bytes;
 import io.sirix.node.NodeKind;
+import io.sirix.node.interfaces.FlyweightNode;
 import io.sirix.page.row.RowPage;
 import io.sirix.page.row.RowPageDecoder;
 import io.sirix.page.row.RowPageEncoder;
@@ -27,6 +28,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -178,7 +180,7 @@ final class RowPageReaderConformanceTest {
     assertEquals(tables[0], tables[1]);
   }
 
-  private static RowRecordFixture moved(final RowRecordFixture record, final int slots) {
+  static RowRecordFixture moved(final RowRecordFixture record, final int slots) {
     final long[] links = record.links().clone();
     for (int i = 0; i < links.length; i++) {
       links[i] = links[i] < 0 || links[i] == 5_000_000
@@ -207,6 +209,53 @@ final class RowPageReaderConformanceTest {
       } else {
         assertEquals(RowRecord.NO_ROW, reader.moveTo(page.rows(), slot));
       }
+    }
+    page.close();
+  }
+
+  /**
+   * FMT-272, rule 1: what a reader finds does not depend on where it came from. The page has more rows of one shape side
+   * by side than a run can say, then such rows whose values are elsewhere, a gap, removed records, and a row of
+   * another revision.
+   */
+  @Test
+  void aRecordIsTheSameWhereverTheReaderCameFrom() {
+    final int length = 4;
+    final RowRecordFixture[] bySlot = new RowRecordFixture[PageLayout.SLOT_COUNT];
+    for (final RowRecordFixture record : objects(20, length - 1)) {
+      final int row = record.slot() / length;
+      final boolean second = record.slot() % length == 2;
+      bySlot[record.slot()] = row == 14
+          ? null
+          : row == 15
+              ? RowRecordFixture.removed(record.slot())
+              : new RowRecordFixture(record.slot(), record.kind(), record.links(), record.children(),
+                  record.descendants(), record.name(), record.path(), record.previous(), row == 17
+                      ? 2
+                      : 1, second && (row == 11 || row == 12)
+                          ? new byte[] {0x7F}
+                          : record.value());
+    }
+    final List<RowRecordFixture> records = Arrays.stream(bySlot).filter(Objects::nonNull).toList();
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final KeyValueLeafPage page = RowPageReaderPropertyTest.open(image(0, records, shapes), shapes.table());
+    final RowPage rows = page.rows();
+    assertNotNull(rows);
+    final RowRecord reader = new RowRecord();
+    final int slots = 20 * length + 3;
+    for (int from = 0; from < slots; from++) {
+      for (int to = 0; to < slots; to++) {
+        reader.moveTo(rows, from);
+        final RowRecordFixture expected = bySlot[to];
+        if (expected == null) {
+          assertEquals(RowRecord.NO_ROW, reader.moveTo(rows, to));
+        } else {
+          RowPageReaderPropertyTest.requireRecord(rows, reader, expected, 0);
+        }
+      }
+      reader.moveTo(rows, from);
+      assertEquals(RowRecord.OTHER_PAGE, reader.moveToKey(rows, PageLayout.SLOT_COUNT));
+      assertEquals(RowRecord.OTHER_PAGE, reader.moveToKey(rows, -1));
     }
     page.close();
   }
@@ -365,11 +414,10 @@ final class RowPageReaderConformanceTest {
         if (reader.moveTo(rows, slot) <= 0 || rows.kind(slot) == RowRecord.REMOVED) {
           continue;
         }
-        reader.parentKey();
-        reader.rightSiblingKey();
-        reader.leftSiblingKey();
-        reader.firstChildKey();
-        reader.lastChildKey();
+        for (final long link : new long[] {reader.parentKey(), reader.rightSiblingKey(), reader.leftSiblingKey(),
+            reader.firstChildKey(), reader.lastChildKey()}) {
+          assertTrue(link >= -1, () -> "a page is open with a link to " + link);
+        }
         reader.childCount();
         reader.descendantCount();
         final long reference = reader.valueReference();
@@ -397,9 +445,22 @@ final class RowPageReaderConformanceTest {
       } catch (final SirixIOException e) {
         assertTrue(String.valueOf(e.getMessage()).startsWith("Damaged row page " + page.getPageKey() + ": "), e.getMessage());
         refusal = e.getMessage();
+        requireCopyRefused(rows, slot);
       }
     }
     return refusal;
+  }
+
+  /** Rule 8: a copy of a damaged record says that it is damaged, and not that its page is gone, which it is not. */
+  private static void requireCopyRefused(final RowPage rows, final int slot) {
+    final RowRecord record = new RowRecord();
+    assertTrue(record.moveTo(rows, slot) > 0);
+    final FlyweightNode copy = FlyweightNodeFactory.createForRow(record, null);
+    for (int i = 0; i < 2; i++) { // the first failure leaves nothing behind that a second question could take for the record
+      final String message = String.valueOf(assertThrows(SirixIOException.class, copy::unbind).getMessage());
+      assertTrue(message.startsWith("Damaged row page "), message);
+      assertTrue(copy.isBound());
+    }
   }
 
   private static RowPageDecoder decode(final byte[] image, final ShapeTable table) {
@@ -524,6 +585,45 @@ final class RowPageReaderConformanceTest {
     final KeyValueLeafPage page = RowPageReaderPropertyTest.read(image);
     page.setPageReference(2 * 1_024L + 20, new PageReference().setKey(8));
     assertTrue(refusal(page, shapes.table()).contains("slot 20 "));
+    page.close();
+  }
+
+  /**
+   * Values that lead far stand behind the list of their two-byte keys. Here the first value begins with the bytes of its
+   * own key, whatever numbers the links have: a reader that has read the last entry must not take the value for a key.
+   */
+  @Test
+  void aListedValueThatLooksLikeItsKeyIsNotTakenForOne() {
+    for (int link = 0; link < 64; link++) {
+      final long far = (80L << 16) + link;
+      final List<RowRecordFixture> records = new ArrayList<>();
+      for (int slot = 0; slot < 3; slot++) {
+        records.add(new RowRecordFixture(slot, 25, new long[] {-1, -1, -1, slot + far, slot + 2 * far}, 2, 9, 0, 1, -1,
+            1, null));
+      }
+      final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+      final byte[] image = image(0, records, shapes);
+      final KeyValueLeafPage page = RowPageReaderPropertyTest.open(image, shapes.table());
+      final RowRecord reader = new RowRecord();
+      reader.moveTo(page.rows(), 2);
+      assertEquals(9, reader.descendantCount()); // the last entry: a container lists its links first and then its counts
+      reader.moveTo(page.rows(), 0);
+      assertEquals(far, reader.firstChildKey(), "with a value that ends with " + link);
+      page.close();
+    }
+  }
+
+  @Test
+  void aPageKnowsTheNodeKeysOfItsSlots() {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] image = image(2, List.of(new RowRecordFixture(5, 25, new long[] {-1, -1, -1, -1, -1}, 0, 0, 0, 1, -1,
+        1, null)), shapes);
+    final KeyValueLeafPage page = RowPageReaderPropertyTest.open(image, shapes.table());
+    final RowPage rows = page.rows();
+    assertTrue(rows.isPageOf(2 * 1_024L) && rows.isPageOf(2 * 1_024L + 5) && rows.isPageOf(3 * 1_024L - 1));
+    for (final long other : new long[] {-1, 0, 5, 2 * 1_024L - 1, 3 * 1_024L, 1L << 40}) {
+      assertFalse(rows.isPageOf(other), "node " + other);
+    }
     page.close();
   }
 }

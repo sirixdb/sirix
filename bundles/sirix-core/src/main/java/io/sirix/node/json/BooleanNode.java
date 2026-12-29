@@ -29,6 +29,7 @@
 package io.sirix.node.json;
 
 import io.sirix.node.AbstractFlyweightNode;
+import io.sirix.page.row.RowPage;
 import io.sirix.page.row.RowRecord;
 import io.sirix.utils.ToStringHelper;
 import java.util.Objects;
@@ -202,6 +203,7 @@ public final class BooleanNode extends AbstractFlyweightNode
    */
   public void unbind() {
     if (page == null) {
+      leaveRow();
       return;
     }
     // Materialize all fields from page to Java primitives
@@ -220,37 +222,87 @@ public final class BooleanNode extends AbstractFlyweightNode
   public void clearBinding() {
     this.page = null;
     this.ownerPage = null;
+    if (lazySource instanceof RowPage) {
+      lazySource = null;
+    }
   }
 
   @Override
   public void bindRow(final RowRecord record) {
+    readRowLinks(record);
+    lazyFieldsParsed = false;
+    lazySource = record;
+  }
+
+  @Override
+  public void copyRow(final RowRecord record) {
+    readRowLinks(record);
+    parseRowFields(record);
+    lazySource = null;
+  }
+
+  @Override
+  public void referToRow(final RowRecord record) {
+    page = null;
+    ownerPage = null;
+    nodeKey = record.nodeKey();
+    lazyFieldsParsed = true;
+    lazySource = record.page();
+    lazyOffset = record.run();
+  }
+
+  /** Read all that a copy of a record of a row page has left there. It does not refer to the page after that. */
+  private void leaveRow() {
+    if (lazySource instanceof RowPage rows) {
+      readRestOfRow(rows);
+    }
+  }
+
+  private void readRestOfRow(final RowPage rows) {
+    final long run = lazyOffset;
+    final long key = nodeKey;
+    try {
+      final int entry = rows.entryAt(run, key);
+      final long names = rows.namesAt(entry);
+      parentKey = rows.parentKey(names, run, key);
+      rightSiblingKey = rows.rightSiblingKey(names, run, key);
+      final long links = rows.linksAt(entry);
+      leftSiblingKey = rows.leftSiblingKey(links, run, key);
+      final long head = rows.headAt(entry);
+      final long lanes = rows.lanesAt(run);
+      final long revisions = rows.revisions(run, lanes);
+      previousRevision = (int) revisions;
+      lastModifiedRevision = (int) (revisions >>> Integer.SIZE);
+      value = rows.booleanValue(rows.referenceAt(head, lanes, run));
+      rows.requireOpenAfterCopy();
+    } catch (final RuntimeException thrown) {
+      throw rows.failureOfCopy(thrown);
+    }
+    lazySource = null;
+  }
+
+  /** What a view of a row page and a copy both have at once. */
+  private void readRowLinks(final RowRecord record) {
     page = null;
     ownerPage = null;
     nodeKey = record.nodeKey();
     parentKey = record.parentKey();
     rightSiblingKey = record.rightSiblingKey();
     leftSiblingKey = record.leftSiblingKey();
-    lazyFieldsParsed = false;
-    lazySource = record;
-  }
-
-  @Override
-  public void detachRow() {
-    parseLazyFields();
-    lazySource = null;
   }
 
   /** What a view of a row page reads when somebody asks. */
   private void parseRowFields(final RowRecord row) {
-    previousRevision = row.previousRevision();
-    lastModifiedRevision = row.lastModifiedRevision();
+    final long revisions = row.revisions();
+    previousRevision = (int) revisions;
+    lastModifiedRevision = (int) (revisions >>> Integer.SIZE);
     value = row.booleanValue();
     lazyFieldsParsed = true;
   }
 
   /** Check if this node is bound to a page MemorySegment. */
   public boolean isBound() {
-    return page != null;
+    return page != null || lazySource instanceof RowPage;
   }
 
   @Override
@@ -379,6 +431,7 @@ public final class BooleanNode extends AbstractFlyweightNode
    * Serialize this node from Java fields. Delegates to static writeNewRecord.
    */
   public int serializeToHeap(final MemorySegment target, final long offset) {
+    leaveRow();
     if (!lazyFieldsParsed) {
       parseLazyFields();
     }
@@ -415,6 +468,9 @@ public final class BooleanNode extends AbstractFlyweightNode
     if (page != null) {
       return readDeltaField(NodeFieldLayout.BOOLVAL_PARENT_KEY, nodeKey);
     }
+    if (lazySource instanceof RowPage rows) {
+      return rows.parentKeyOfCopy(lazyOffset, nodeKey);
+    }
     return parentKey;
   }
 
@@ -432,6 +488,7 @@ public final class BooleanNode extends AbstractFlyweightNode
           (target, off) -> DeltaVarIntCodec.writeDeltaToSegment(target, off, parentKey, nodeKey));
       return;
     }
+    leaveRow();
     this.parentKey = parentKey;
   }
 
@@ -487,6 +544,7 @@ public final class BooleanNode extends AbstractFlyweightNode
       resizeRevisionField(NodeFieldLayout.BOOLVAL_PREV_REVISION, revision);
       return;
     }
+    leaveRow();
     this.previousRevision = revision;
   }
 
@@ -505,6 +563,7 @@ public final class BooleanNode extends AbstractFlyweightNode
       resizeRevisionField(NodeFieldLayout.BOOLVAL_LAST_MOD_REVISION, revision);
       return;
     }
+    leaveRow();
     this.lastModifiedRevision = revision;
   }
 
@@ -535,6 +594,9 @@ public final class BooleanNode extends AbstractFlyweightNode
     if (page != null) {
       return readDeltaField(NodeFieldLayout.BOOLVAL_RIGHT_SIB_KEY, nodeKey);
     }
+    if (lazySource instanceof RowPage rows) {
+      return rows.rightSiblingKeyOfCopy(lazyOffset, nodeKey);
+    }
     return rightSiblingKey;
   }
 
@@ -553,6 +615,7 @@ public final class BooleanNode extends AbstractFlyweightNode
           (target, off) -> DeltaVarIntCodec.writeDeltaToSegment(target, off, rightSibling, nodeKey));
       return;
     }
+    leaveRow();
     this.rightSiblingKey = rightSibling;
   }
 
@@ -560,6 +623,9 @@ public final class BooleanNode extends AbstractFlyweightNode
   public long getLeftSiblingKey() {
     if (page != null) {
       return readDeltaField(NodeFieldLayout.BOOLVAL_LEFT_SIB_KEY, nodeKey);
+    }
+    if (lazySource instanceof RowPage rows) {
+      return rows.leftSiblingKeyOfCopy(lazyOffset, nodeKey);
     }
     return leftSiblingKey;
   }
@@ -579,6 +645,7 @@ public final class BooleanNode extends AbstractFlyweightNode
           (target, off) -> DeltaVarIntCodec.writeDeltaToSegment(target, off, leftSibling, nodeKey));
       return;
     }
+    leaveRow();
     this.leftSiblingKey = leftSibling;
   }
 
@@ -622,6 +689,9 @@ public final class BooleanNode extends AbstractFlyweightNode
     if (page != null) {
       return readByteField(NodeFieldLayout.BOOLVAL_VALUE) != 0;
     }
+    if (lazySource instanceof RowPage rows) {
+      return rows.booleanOfCopy(lazyOffset, nodeKey);
+    }
     if (!lazyFieldsParsed) {
       parseLazyFields();
     }
@@ -637,6 +707,7 @@ public final class BooleanNode extends AbstractFlyweightNode
           : 0));
       return;
     }
+    leaveRow();
     this.value = value;
   }
 
@@ -685,6 +756,9 @@ public final class BooleanNode extends AbstractFlyweightNode
     if (page != null) {
       return readSignedField(NodeFieldLayout.BOOLVAL_PREV_REVISION);
     }
+    if (lazySource instanceof RowPage rows) {
+      return rows.previousRevisionOfCopy(lazyOffset);
+    }
     if (!lazyFieldsParsed) {
       parseLazyFields();
     }
@@ -695,6 +769,9 @@ public final class BooleanNode extends AbstractFlyweightNode
   public int getLastModifiedRevisionNumber() {
     if (page != null) {
       return readSignedField(NodeFieldLayout.BOOLVAL_LAST_MOD_REVISION);
+    }
+    if (lazySource instanceof RowPage rows) {
+      return rows.lastModifiedRevisionOfCopy(lazyOffset);
     }
     if (!lazyFieldsParsed) {
       parseLazyFields();
@@ -708,6 +785,7 @@ public final class BooleanNode extends AbstractFlyweightNode
 
   @Override
   public void setNodeKey(final long nodeKey) {
+    leaveRow();
     this.nodeKey = nodeKey;
   }
 
@@ -776,6 +854,7 @@ public final class BooleanNode extends AbstractFlyweightNode
               ? getDeweyIDAsBytes().clone()
               : null);
     }
+    leaveRow();
     if (!lazyFieldsParsed) {
       parseLazyFields();
     }
@@ -818,6 +897,7 @@ public final class BooleanNode extends AbstractFlyweightNode
 
   @Override
   public String toString() {
+    leaveRow();
     return ToStringHelper.of(this)
                          .add("nodeKey", nodeKey)
                          .add("boolValue", value)
@@ -831,6 +911,7 @@ public final class BooleanNode extends AbstractFlyweightNode
 
   @Override
   public int hashCode() {
+    leaveRow();
     return Objects.hash(nodeKey, parentKey, value);
   }
 
@@ -839,6 +920,8 @@ public final class BooleanNode extends AbstractFlyweightNode
     if (!(obj instanceof final BooleanNode other))
       return false;
 
+    leaveRow();
+    other.leaveRow();
     return nodeKey == other.nodeKey && parentKey == other.parentKey && value == other.value;
   }
 }
