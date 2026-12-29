@@ -481,9 +481,8 @@ changed no answer, none gave a wrong one. The commands are in [VERIFICATION.md](
 
 ## Found on main as well
 
-The random histories of `io.sirix.durability` found four faults that main `1162284379` has in the same way. No part of this
-branch touches their code, and none is repaired here: each repair is a change of its own, and the first two need a decision.
-Tried again after the merge of #1727, which repairs other lost writes: all four are still there.
+The random histories of `io.sirix.durability` found four faults that main `1162284379` has in the same way. Main
+has since repaired one, and the storage base the other three, each with a postmortem; the table says what happened before.
 
 One more fault of main loses nothing and is repaired here: the recovery of an interrupted commit cut the uncommitted
 end of the data file before it read the newest revision root, so it changed a store that this version then refused
@@ -494,14 +493,15 @@ the removed revisions in memory, and the commit that took a freed revision numbe
 ([postmortem](postmortems/names-cache-after-truncate.md)). The test over reverts and truncations of pull request 1673 had
 cleared every cache to get past it.
 
-| Fault | Smallest example | What happens | Cause |
-|---|---|---|---|
-| **Half a surrogate pair is stored as `?`** (JSON) | `setStringValue("\uD800")`, commit, read | The commit succeeds and the text reads back as `?`. The same holds for inserted strings, for record names and for names in loaded JSON, so two different names can become one. XML refuses such a text. | The text is encoded with `getBytes(UTF_8)`, which replaces what it cannot encode. |
-| **Two siblings get the same Dewey ID** (JSON and XML, `useDeweyIDs(true)`) | An array with one number; insert at positions 0, 0, 1, 2; remove the item at 1; insert at 1 | The commit succeeds. Items 0 and 1 both have the ID `1.17.5`, so an order by Dewey ID is wrong. A later insert between them fails. | `SirixDeweyID.newBetween("1.17.5", "1.17.8.17")` returns `1.17.5`: the middle of 5 and 8 is 6, and making it odd subtracts 1. It has to add 1 when the left number is odd and the right one is 3 higher. |
-| **A compressed XML text of about 1,550 bytes or more cannot be read** (`useTextCompression(true)`, off by default) | Insert a text of 1,600 random letters, commit, read with empty caches | The commit succeeds. Every read fails with `incorrect header check`; the plain text is still in the file. The same holds for comments and processing instructions. | `NodeKind.serialize` writes the mark "compressed" and then calls `getRawValue()`, which returns the plain bytes. |
-| **An XML move fails after a commit** (`useDeweyIDs(true)`) | Two elements, the second with an attribute or a text; commit; move the second to the front with the same writer | `NullPointerException`; nothing is stored. A new writer can do it. | `XmlDeweyIDManager` keeps the storage writer of the first transaction. |
+| Fault | Smallest example | What happened | Cause | Repair |
+|---|---|---|---|---|
+| **Half a surrogate pair is stored as `?`** (JSON) | `setStringValue("\uD800")`, commit, read | The commit succeeds and the text reads back as `?`. The same holds for inserted strings, for record names and for names in loaded JSON, so two different names can become one. XML refuses such a text. | The text is encoded with `getBytes(UTF_8)`, which replaces what it cannot encode. | Such a text or name is refused ([postmortem](postmortems/half-surrogate-pair.md)). |
+| **Two siblings get the same Dewey ID** (JSON and XML, `useDeweyIDs(true)`) | An array with one number; insert at positions 0, 0, 1, 2; remove the item at 1; insert at 1 | The commit succeeds. Items 0 and 1 both have the ID `1.17.5`, so an order by Dewey ID is wrong. A later insert between them fails. | `SirixDeweyID.newBetween("1.17.5", "1.17.8.17")` returns `1.17.5`: the middle of 5 and 8 is 6, and making it odd subtracts 1. It has to add 1 when the left number is odd and the right one is 3 higher. | On main already; `SirixDeweyIDSiblingOrderPropertyTest`. |
+| **A compressed XML text of about 1,550 bytes or more cannot be read** (`useTextCompression(true)`, off by default) | Insert a text of 1,600 random letters, commit, read with empty caches | The commit succeeds. Every read fails with `incorrect header check`; the plain text is still in the file. The same holds for comments and processing instructions. | `NodeKind.serialize` writes the mark "compressed" and then calls `getRawValue()`, which returns the plain bytes. | [Postmortem](postmortems/compressed-text.md). |
+| **An XML move fails after a commit** (`useDeweyIDs(true)`) | Two elements, the second with an attribute or a text; commit; move the second to the front with the same writer | `NullPointerException`; nothing is stored. A new writer can do it. | `XmlDeweyIDManager` keeps the storage writer of the first transaction. | [Postmortem](postmortems/deweyids-after-move.md). |
 
-The histories therefore draw no half surrogate pairs, and the XML ones use neither Dewey IDs nor text compression.
+The XML histories draw Dewey IDs and text compression by their seed; Dewey IDs must ascend in document order in every
+revision. The histories draw no half surrogate pairs, because the store refuses them.
 
 ## Left for a pull request
 

@@ -40,14 +40,14 @@ final class ValuePageConformanceTest {
 
   /** Sub-trie 0 with key 4096, largest key 1, height 0. */
   private static final String SYMBOL_TABLES_ONLY =
-      "180000" + "0100" + "01" + "8004" + "01" + "02" + "0102030405060708" + "01" + "00";
+      "180000" + "0100" + "01" + "8004" + "03" + "02" + "0102030405060708" + "01" + "00";
 
   /** Sub-trie 1 with key 4096, largest key 1025, which stands on record page 1, height 1. */
   private static final String VALUES_ONLY =
-      "180000" + "0100" + "02" + "8004" + "01" + "02" + "0102030405060708" + "8108" + "01";
+      "180000" + "0100" + "02" + "8004" + "03" + "02" + "0102030405060708" + "8108" + "01";
 
   /** Sub-trie 0 as above; sub-trie 1 with key 8192, largest key 300, height 0. */
-  private static final String BOTH = "180000" + "0100" + "03" + "8008" + "01" + "8220" + "0102030405060708" + "02"
+  private static final String BOTH = "180000" + "0100" + "03" + "8008" + "03" + "8220" + "0102030405060708" + "02"
       + "1112131415161718" + "01" + "00" + "ac02" + "00";
 
   private static byte[] bytes(final String hex) {
@@ -119,7 +119,7 @@ final class ValuePageConformanceTest {
   @Test
   @DisplayName("each number from 2 to the last one of a longest bitmap is refused by name before a reference is read")
   void everyUnknownSubTrieIsRefusedByName() {
-    final byte[] rest = bytes("8004" + "01" + "02" + "0102030405060708" + "0100");
+    final byte[] rest = bytes("8004" + "03" + "02" + "0102030405060708" + "0100");
     for (final int number : new int[] {2, 3, 7, 8, 15, 16, 255, 1024, Short.MAX_VALUE * 8 - 1}) {
       final int length = number / 8 + 1;
       final byte[] image = new byte[5 + length + rest.length];
