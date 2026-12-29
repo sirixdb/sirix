@@ -6,6 +6,7 @@ package io.sirix.crash;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
@@ -55,6 +56,7 @@ final class ModelHistoryConformanceTest {
   private static final int HISTORIES = Integer.getInteger("sirix.rowform.histories", 1);
   private static final long FIRST_SEED = Long.getLong("sirix.rowform.firstSeed", 1);
   private static final int STEPS = 10;
+  private static final int CHANGES_OF_A_FLUSH = 5;
 
   private static final Covered COVERED = new Covered();
 
@@ -104,6 +106,17 @@ final class ModelHistoryConformanceTest {
     return settings.stream();
   }
 
+  /**
+   * A transaction that writes its pages at the commit, or one that also writes them after every few changes and may
+   * change the same pages again.
+   */
+  private static JsonNodeTrx writer(final JsonResourceSession session, final long seed) {
+    final boolean flushes = (seed + session.getResourceConfig().maxNumberOfRevisionsToRestore) % 2 == 0;
+    return flushes
+        ? session.beginNodeTrx(CHANGES_OF_A_FLUSH, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)
+        : session.beginNodeTrx();
+  }
+
   private static Database<JsonResourceSession> create(final Path path, final VersioningType versioning,
       final int window) {
     Databases.createJsonDatabase(new DatabaseConfiguration(path));
@@ -142,7 +155,7 @@ final class ModelHistoryConformanceTest {
       try (final ForcedForms _ = form.on(seed)) {
         try (final Database<JsonResourceSession> database = create(path, versioning, window);
             final JsonResourceSession session = database.beginResourceSession(RESOURCE);
-            final JsonNodeTrx writer = session.beginNodeTrx()) {
+            final JsonNodeTrx writer = writer(session, seed)) {
           history.begin(session, writer);
         }
         requireStore(path, history);
@@ -159,7 +172,7 @@ final class ModelHistoryConformanceTest {
                 history.truncate(writer);
               }
             }
-            try (final JsonNodeTrx writer = session.beginNodeTrx()) {
+            try (final JsonNodeTrx writer = writer(session, seed)) {
               history.step(writer);
             }
             history.requireEveryRevision(session);
@@ -187,7 +200,7 @@ final class ModelHistoryConformanceTest {
       try (final ForcedForms _ = form.on(seed)) {
         try (final Database<JsonResourceSession> database = create(path, versioning, window);
             final JsonResourceSession session = database.beginResourceSession(RESOURCE);
-            final JsonNodeTrx writer = session.beginNodeTrx()) {
+            final JsonNodeTrx writer = writer(session, seed)) {
           history.begin(session, writer);
           for (int step = 0; step < STEPS; step++) {
             history.step(writer);
@@ -238,7 +251,7 @@ final class ModelHistoryConformanceTest {
     try (final ForcedForms _ = form.on(seed)) {
       try (final Database<JsonResourceSession> database = create(path, versioning, window);
           final JsonResourceSession session = database.beginResourceSession(RESOURCE);
-          final JsonNodeTrx writer = session.beginNodeTrx()) {
+          final JsonNodeTrx writer = writer(session, seed)) {
         history.begin(session, writer);
         for (int step = 0; step < STEPS; step++) {
           if (step >= first) {
