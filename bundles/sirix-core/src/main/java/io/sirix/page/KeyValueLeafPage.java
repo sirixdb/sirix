@@ -6662,10 +6662,20 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   /** Have the page asked for its form when its image is made next (FMT-265). */
   public void setDocumentPageForms(final @Nullable DocumentPageForms forms) {
     this.documentPageForms = forms;
+    storedAsRows = false;
   }
 
   @Nullable DocumentPageForms documentPageForms() {
     return documentPageForms;
+  }
+
+  void setStoredAsRows(final boolean rows) {
+    storedAsRows = rows;
+  }
+
+  /** Whether the image that was made since {@link #setDocumentPageForms} is that of a row page. */
+  public boolean isStoredAsRows() {
+    return storedAsRows;
   }
 
   /** The resolver this page was given, or {@code null}; consulted by the string-region ENCODER. */
@@ -7363,6 +7373,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
   /** Of the writer that stores the page. Set and read by the thread that makes its image. */
   private @Nullable DocumentPageForms documentPageForms;
+  private boolean storedAsRows;
 
   /**
    * True when this page's string region stores at least one tag as global dictionary ids.

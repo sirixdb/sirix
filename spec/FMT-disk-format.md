@@ -2399,13 +2399,24 @@ way that writes document pages makes its images there, so a page is asked once f
 | commit with a byte pipeline, or of a page with a symbol table or a global dictionary | ahead of the first page of the tree and on several threads; for a page with an overflow page that is not written yet, when the page is written |
 | flush within a transaction, asynchronous commit | on several threads, from a copy of the page, or from the page itself if nobody can change it any more |
 | parallel import | its workers hand over whole pages, which a flush or the commit then writes as all others |
-| page that a storage epoch spilled | when it is spilled; the commit copies the image and asks only a page that it encodes again |
+| page that a storage epoch spilled | when it is spilled, and its shapes count when the commit copies the image: see *A spilled page* |
 | revert | as a commit. Pages of the older revision that did not change are named again and keep their form |
 
 An image that names an overflow page without a place in the data file is never stored. A page MUST NOT be
 asked for it, so that it leaves no shape and nothing on an account. A page that is flushed, changed and
-written again in one transaction is asked again. The shapes of the first image stay in the table of the
-transaction then.
+written again in one transaction is asked again. If the first image is in the data file, its shapes stay in the
+table of the transaction then.
+
+*A spilled page.* A storage epoch writes pages into a file of its own, and a transaction may change them
+again before it commits. Such an image MUST NOT add a shape to the table, put anything on an account or keep the
+slotted form for want of room in the table. A commit that makes its images one after the other MUST store the
+same forms, shape numbers and table whether pages were spilled before it or not.
+
+When a page is spilled it therefore gets the row form if its image takes at most 90 % of the bytes of the slotted
+form, whatever its shapes would cost, and names them by numbers that mean something in this transaction only. When
+the commit copies the image, in the order of the tree, it MUST put the numbers of the table into it if the table has
+all of its shapes. Otherwise the page is asked again as if it had not been spilled. No number of the first kind may
+reach the data file.
 
 *What is compared.* The bytes of the slotted form are those of the image that this writer would write at this
 moment, with its regions, and with its texts compressed with FSST or replaced by numbers of a global
@@ -2454,7 +2465,9 @@ also over several commits. Require that a page that saves nothing without its sh
 account, and that a store without a repeated shape gets no shape. In a store of objects with 105 fields
 require the row form for all but the first pages. For arbitrary pages compare form, image, shapes and accounts
 with those of a writer that makes both images of every page. For each way of the table above require row pages in the
-store, and for an image that is not stored that the shape table and the accounts are as before. Fill the table and require that known shapes still encode, that a new one is declined, and that
+store, and for an image that is not stored that the shape table and the accounts are as before. Write one history with and without
+storage epochs, with pages that change after they were spilled and shapes that only a replaced image had, and require the same
+data file. Fill the table and require that known shapes still encode, that a new one is declined, and that
 the table is the same afterwards.
 
 ### FMT-266 — Shape table

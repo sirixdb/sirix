@@ -14,6 +14,7 @@ import io.sirix.budget.ZeroAllocationBudget;
 import io.sirix.budget.ZeroAllocationBudget.Lane;
 import io.sirix.budget.ZeroAllocationBudget.Windows;
 import io.sirix.io.StorageType;
+import io.sirix.page.SlottedPages;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -39,6 +40,7 @@ final class ShapeTableAllocationBudgetTest {
   Path directory;
 
   @Test
+  @SlottedPages("the table has the shapes of this test and none of the page that holds the object")
   void readingALoadedTableAllocatesNothing() throws Exception {
     final Path path = directory.resolve("db");
     Databases.createJsonDatabase(new DatabaseConfiguration(path));

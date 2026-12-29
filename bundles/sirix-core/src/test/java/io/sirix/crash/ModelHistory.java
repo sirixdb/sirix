@@ -63,6 +63,24 @@ final class ModelHistory {
   /** How often a revision was read completely, for the line that a run ends with. */
   static final LongAdder REVISIONS_READ = new LongAdder();
 
+  /** Where the pages go that a transaction writes ahead of its commit. */
+  enum Epochs {
+    /** It writes none. */
+    NONE,
+    /** Into the data file, with the numbers that they keep. */
+    DATA_FILE,
+    /** Into the spill file, from which the commit takes those that were not changed again. */
+    SPILL_FILE;
+
+    /** Each history has one of them, and each setting gets all of them. */
+    static Epochs of(final int window, final long seed) {
+      return values()[Math.floorMod(seed + window, values().length)];
+    }
+  }
+
+  /** Before one of so many changes the pages are written into the spill file. */
+  private static final int CHANGES_OF_A_SPILL = 4;
+
   /** A committed revision: the document, its shapes and what the first complete read said beside that. */
   static final class Revision {
     final ModelDocument document;
@@ -102,6 +120,9 @@ final class ModelHistory {
 
   private final boolean avoidMisreadTexts;
   private final Random random;
+  private final Epochs epochs;
+  /** On its own, so that a history has the same changes wherever its pages go. */
+  private final Random spills;
   /** Element r is revision r; element 0 is the empty resource. */
   final List<@Nullable Revision> revisions = new ArrayList<>();
   final List<String> log = new ArrayList<>();
@@ -109,10 +130,11 @@ final class ModelHistory {
   private Map<Integer, Shape> shapes = new HashMap<>();
   private int nextShape;
 
-  /** @param flushes whether the writer stores pages within its transactions */
-  ModelHistory(final long seed, final VersioningType versioning, final int window, final boolean flushes) {
+  ModelHistory(final long seed, final VersioningType versioning, final int window, final Epochs epochs) {
     random = new Random(seed * 1_000 + versioning.ordinal() * 100L + window);
-    avoidMisreadTexts = versioning == VersioningType.FULL || flushes;
+    avoidMisreadTexts = versioning == VersioningType.FULL || epochs != Epochs.NONE;
+    this.epochs = epochs;
+    spills = new Random(seed);
     revisions.add(null);
   }
 
@@ -241,6 +263,10 @@ final class ModelHistory {
   }
 
   private void change(final JsonNodeTrx writer) {
+    if (epochs == Epochs.SPILL_FILE && spills.nextInt(CHANGES_OF_A_SPILL) == 0) {
+      log.add("spill");
+      writer.getStorageEngineWriter().asyncFlushStorageEpoch();
+    }
     final List<Node> nodes = document.nodes();
     final Node node = nodes.get(random.nextInt(nodes.size()));
     final int action = random.nextInt(10);

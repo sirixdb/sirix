@@ -31,6 +31,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Random;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -181,6 +184,46 @@ final class RowFormChoiceConformanceTest {
       rows++;
     }
     assertTrue(rows > 20 && slotted > 20, rows + " and " + slotted);
+  }
+
+  /** Compressed and plain texts of one page, on a thread that has not made an image yet and so has no room for them. */
+  @Test
+  void allTextsOfAPageWithASymbolTableAreAsTheyWere() throws Exception {
+    final List<byte[]> texts = new ArrayList<>();
+    final Random random = new Random(5);
+    for (int i = 0; i < 150; i++) {
+      texts.add(("text " + i + " of a page has the same words as others").repeat(1 + random.nextInt(12))
+                                                                       .getBytes(StandardCharsets.UTF_8));
+    }
+    final byte[] symbols = FSSTCompressor.buildSymbolTable(texts);
+    final List<RowRecordFixture> stored = new ArrayList<>();
+    final List<byte[]> plain = new ArrayList<>();
+    for (int slot = 0; slot < texts.size(); slot++) {
+      final long[] links = {5_000, -1, -1, -1, -1};
+      final byte[] text = RowRecordFixture.text(texts.get(slot));
+      plain.add(new RowRecordFixture(slot, 50, links, 0, 0, 1, 1, -1, 1, text).image(0));
+      byte[] value = text;
+      if (slot % 3 != 0) {
+        value = RowRecordFixture.text(FSSTCompressor.encode(texts.get(slot), FSSTCompressor.parseSymbolTable(symbols)));
+        value[0] = 1;
+      }
+      stored.add(new RowRecordFixture(slot, 50, links, 0, 0, 1, 1, -1, 1, value));
+    }
+    try (final KeyValueLeafPage page = RowPageFixture.page(0, 1, stored)) {
+      page.setFsstSymbolTable(symbols);
+      page.setFsstSymbolTableId(1);
+      final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+      final byte[] image;
+      try (final ExecutorService thread = Executors.newSingleThreadExecutor()) {
+        image = thread.submit(() -> RowPageRoundTrip.encode(RowPageFixture.CONFIG, page, shapes)).get();
+      }
+      final RowPageDecoder decoder = RowPageCheck.check(image, shapes.table()).decode(shapes.table());
+      assertEquals(texts.size(), decoder.records());
+      for (int slot = 0; slot < texts.size(); slot++) {
+        final byte[] record = new byte[decoder.maxBytes(slot)];
+        assertArrayEquals(plain.get(slot), Arrays.copyOf(record, decoder.writeRecord(slot, record)), "slot " + slot);
+      }
+    }
   }
 
   /** The image of a record with a text, its payload flag changed. */

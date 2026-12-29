@@ -78,6 +78,11 @@ final class RowPageLayout {
   /** The largest divisor of a text column with numbers; a reader has one bit less for it. */
   static final int MAX_TEXT_DIVISOR = (1 << 26) - 1;
 
+  /** The number of shapes that a page with this header has. */
+  static int shapesOf(final long header) {
+    return ((int) (header >>> SHAPES_SHIFT) & TEN_BITS) + 1;
+  }
+
   /** How many bits hold the numbers up to {@code largest}, which is read as unsigned. */
   static int bits(final long largest) {
     return Long.SIZE - Long.numberOfLeadingZeros(largest);

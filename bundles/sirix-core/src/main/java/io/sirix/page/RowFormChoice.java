@@ -123,11 +123,9 @@ final class RowFormChoice {
     if (!encoded && declined == null) {
       declined = encode(Long.MAX_VALUE);
     }
-    return declined == null
-        && encoder.wouldPayForShapes(requireForms().shapes(), saved(front + encoder.bodyBytes(), forced
-            ? ALWAYS
-            : slottedBytes))
-        && addShapes();
+    return declined == null && wouldPay(saved(front + encoder.bodyBytes(), forced
+        ? ALWAYS
+        : slottedBytes)) && addShapes();
   }
 
   /**
@@ -151,11 +149,20 @@ final class RowFormChoice {
         return false;
       }
     }
-    if (!encoder.paysForShapes(requireForms().shapes(), most - encoder.bodyBytes())) {
+    final long saved = most - encoder.bodyBytes();
+    if (requireForms().isForSpilledPages()
+        ? saved < 0
+        : !encoder.paysForShapes(requireForms().shapes(), saved)) {
       declined = TOO_LARGE;
       return false;
     }
     return addShapes();
+  }
+
+  private boolean wouldPay(final long saved) {
+    return requireForms().isForSpilledPages()
+        ? saved >= 0
+        : encoder.wouldPayForShapes(requireForms().shapes(), saved);
   }
 
   private @Nullable String encode(final long mostBytes) {
@@ -170,6 +177,9 @@ final class RowFormChoice {
       return true;
     }
     declined = TABLE_FULL;
+    if (requireForms().isForSpilledPages()) {
+      requireForms().refusePages();
+    }
     return false;
   }
 
@@ -186,6 +196,7 @@ final class RowFormChoice {
   /** The page is written, in the row form or not. {@link #release} follows. */
   void end(final boolean rows) {
     requireForms().guess().learn(records, rows);
+    requirePage().setStoredAsRows(rows);
     if (rule != null) {
       rule.stored(requirePage(), rows, declined, encoded && slotted);
     }
