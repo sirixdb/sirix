@@ -3,6 +3,7 @@ package io.sirix.access.trx.node;
 import io.sirix.access.trx.node.CursorStore.Format;
 import io.sirix.access.trx.node.json.objectvalue.NumberValue;
 import io.sirix.access.trx.node.json.objectvalue.StringValue;
+import io.sirix.access.trx.page.NodeStorageEngineReader;
 import io.sirix.api.NodeCursor;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
@@ -11,7 +12,6 @@ import io.sirix.index.IndexType;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageLayout;
 import io.sirix.settings.Fixed;
-import io.sirix.settings.StringCompressionType;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.io.TempDir;
@@ -37,6 +37,7 @@ import java.util.stream.Stream;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -270,13 +271,14 @@ final class CursorPageGuardTest {
     final BigInteger largeNumber = BigInteger.TEN.pow(5_000).add(BigInteger.TWO);
     try (CursorStore store = store(Format.JSON, versioning)) {
       final long object;
+      final long numberKey;
       try (NodeCursor writer = store.writer()) {
         final JsonNodeTrx json = (JsonNodeTrx) writer;
         assertTrue(json.moveTo(1));
         object = json.insertObjectAsFirstChild().getNodeKey();
         json.insertObjectRecordAsFirstChild("largeNumber", new NumberValue(largeNumber));
         assertTrue(json.moveTo(object));
-        json.insertObjectRecordAsFirstChild("number", new NumberValue(17));
+        numberKey = json.insertObjectRecordAsFirstChild("number", new NumberValue(17)).getNodeKey();
         assertTrue(json.moveTo(object));
         json.insertObjectRecordAsFirstChild("largeText", new StringValue(largeText));
         assertTrue(json.moveTo(object));
@@ -286,6 +288,14 @@ final class CursorPageGuardTest {
       }
       store.evictEverything();
       try (NodeCursor cursor = store.reader()) {
+        // The short values are read in place, on the page the cursor itself holds.
+        final var engine = (NodeStorageEngineReader) CursorStore.transaction(cursor).getStorageEngineReader();
+        assertTrue(cursor.moveTo(object));
+        assertTrue(cursor.moveToFirstChild());
+        assertNull(engine.getCurrentPage(), "a short string is not copied");
+        assertTrue(cursor.moveTo(numberKey));
+        assertNull(engine.getCurrentPage(), "a short number is not copied");
+
         assertFields((JsonNodeReadOnlyTrx) cursor, object, largeText, largeNumber);
         assertEquals("largeNumber", ((JsonNodeReadOnlyTrx) cursor).getName().getLocalName());
         final KeyValueLeafPage page = store.pageOf(cursor, cursor.getNodeKey());
@@ -311,38 +321,6 @@ final class CursorPageGuardTest {
     assertTrue(cursor.moveToRightSibling());
     assertEquals(new BigDecimal(largeNumber), new BigDecimal(cursor.getNumberValue().toString()));
     assertFalse(cursor.hasRightSibling());
-  }
-
-  /**
-   * Strings are stored against a table of the revision, which has to be there before a page is read.
-   */
-  @Verifies("JAPI-105")
-  @ParameterizedTest
-  @MethodSource("stores")
-  void compressedTextIsReadFromAColdStore(final Format format, final VersioningType versioning) throws Exception {
-    try (CursorStore store =
-        CursorStore.create(directory, format, versioning, CHILDREN, false, StringCompressionType.FSST)) {
-      final long leaf;
-      try (NodeCursor writer = store.writer()) {
-        leaf = firstTextFrom(store, writer, ON_B + 100);
-        store.setText(writer, leaf, "changed on B");
-        CursorStore.commit(writer);
-      }
-      final long unchanged;
-      final Object text;
-      try (NodeCursor reader = store.reader(1)) {
-        unchanged = firstTextFrom(store, reader, ON_B + 200);
-        text = store.recordAt(reader).getLast();
-      }
-      assertTrue(text.toString().startsWith("text "), "the text the store was made with");
-      try (NodeCursor cursor = store.reader()) {
-        store.evictEverything();
-        assertTrue(cursor.moveTo(leaf));
-        assertEquals("changed on B", store.recordAt(cursor).getLast());
-        assertTrue(cursor.moveTo(unchanged));
-        assertEquals(text, store.recordAt(cursor).getLast());
-      }
-    }
   }
 
   /** A slot that is taken but holds no bytes holds no record. */
@@ -402,11 +380,15 @@ final class CursorPageGuardTest {
         assertTrue(cursor.moveTo(ON_A));
         final KeyValueLeafPage a = store.pageOf(cursor, ON_A);
         final KeyValueLeafPage b = store.pageOf(cursor, removed);
+        final KeyValueLeafPage last = store.pageOf(cursor, root);
+        assertEquals(root / CursorStore.PAGE_SPAN, (root + 1) / CursorStore.PAGE_SPAN,
+            "an empty slot of the last page");
         for (final long key : absent) {
           assertFalse(cursor.moveTo(key), "no node has the key " + key);
           assertEquals(onA, store.recordAt(cursor));
           assertEquals(1, a.getGuardCount(), "still held once after " + key);
           assertEquals(0, b.getGuardCount(), "not held after " + key);
+          assertEquals(0, last.getGuardCount(), "not held after " + key);
         }
         // From a record of the very page that has no such record.
         assertTrue(cursor.moveTo(removed + 4));

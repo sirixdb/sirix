@@ -137,6 +137,27 @@ final class FreshlyInsertedCursorSelfMoveTest {
   }
 
   @Test
+  void aRemovedNodeIsNotBoundAlthoughItWasAllocatedLast() throws ReflectiveOperationException {
+    try (final var database = JsonTestHelper.getDatabase(PATHS.PATH1.getFile());
+        final var session = database.beginResourceSession(JsonTestHelper.RESOURCE);
+        final var trx = session.beginNodeTrx()) {
+      final long arrayKey = trx.insertArrayAsFirstChild().getNodeKey();
+      final long removedKey = trx.insertNumberValueAsFirstChild(1).getNodeKey();
+      trx.remove();
+      assertTrue(trx.moveTo(arrayKey));
+
+      final InternalNodeReadOnlyTrx<?> delegate =
+          (InternalNodeReadOnlyTrx<?>) ((JsonNodeTrxImpl) trx).nodeReadOnlyTrxDelegate();
+      final StorageEngineWriter writer =
+          (StorageEngineWriter) readObject(AbstractNodeTrxImpl.class, trx, "storageEngineWriter");
+      assertFalse(delegate.tryMoveToLastAllocatedDocumentNode(writer, removedKey));
+      assertEquals(arrayKey, delegate.getNodeKey());
+      assertFalse(trx.hasFirstChild());
+      trx.commit();
+    }
+  }
+
+  @Test
   void freshAllocationBindPreservesSameKindNodesAcrossDocumentPageBoundary() throws ReflectiveOperationException {
     final int nodeCount = 1_030;
     try (final var database = JsonTestHelper.getDatabase(PATHS.PATH1.getFile());

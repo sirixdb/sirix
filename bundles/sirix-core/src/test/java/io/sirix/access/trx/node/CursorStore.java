@@ -124,6 +124,11 @@ public final class CursorStore implements AutoCloseable {
     return format;
   }
 
+  /** A storage engine reader of the latest revision without a cursor: it has read no record yet. */
+  public NodeStorageEngineReader engineReader() {
+    return (NodeStorageEngineReader) session.beginStorageEngineReader();
+  }
+
   /** A read-only cursor on the latest revision. */
   public NodeCursor reader() {
     return (NodeCursor) session.beginNodeReadOnlyTrx();
