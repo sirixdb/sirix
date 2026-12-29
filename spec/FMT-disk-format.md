@@ -943,7 +943,7 @@ feature bit the core knows or reserves lies in bits 24 to 31. Pin the positions.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [SerializationType.java](../bundles/sirix-core/src/main/java/io/sirix/page/SerializationType.java):`deserializeBitmapReferencesPage`, `serializeBitSet`; [RevisionRootPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/RevisionRootPage.java):`REVISION_ROOT_PAGE_REFERENCE_COUNT`; [NamePage.java](../bundles/sirix-core/src/main/java/io/sirix/page/NamePage.java):`isNameDictionarySlot`; [PageConstants.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageConstants.java):`JSON_NAME_INDEX_OFFSET`, `XML_NAME_INDEX_OFFSET`; [IndexType.java](../bundles/sirix-core/src/main/java/io/sirix/index/IndexType.java):`getType`; [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`getKind`
-- **Verified by:** [UnknownReferenceSlotConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/UnknownReferenceSlotConformanceTest.java) (stores with a reference in slot 15, 16 and 262,135 on both persistent backends, every read route and tool); [ReservedIdentifiersConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ReservedIdentifiersConformanceTest.java) (the page alone, unknown index types and page kinds); [NamePageSecondaryIndexAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NamePageSecondaryIndexAllocationTest.java) (the first number of a NAME index)
+- **Verified by:** [UnknownReferenceSlotConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/UnknownReferenceSlotConformanceTest.java) (stores with a reference in slot 16, 17 and 262,135 on both persistent backends, every read route and tool); [ReservedIdentifiersConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ReservedIdentifiersConformanceTest.java) (the page alone, unknown index types and page kinds); [NamePageSecondaryIndexAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NamePageSecondaryIndexAllocationTest.java) (the first number of a NAME index)
 - **Evidence class:** code+test
 - **Gap/note:** This requirement states a rule for later releases. It reserves nothing and changes no byte. No feature of 1.0 uses it, and the first one that does has to bring its own test against a 1.0 reader (FMT-403). A repair tool that rewrites single pages does not exist in 1.0.
 
@@ -952,18 +952,20 @@ and, behind them, the NAME indexes that a user declares:
 
 | Resource | Dictionaries | First NAME index |
 |---|---|---|
-| JSON | 0 names, 1 symbol tables, 2 projection values | 3 |
-| XML | 0 to 3 names, 4 symbol tables, 5 projection values | 6 |
+| JSON | 0 names | 1 |
+| XML | 0 to 3 names | 4 |
 
 No release may add a dictionary or another structure of the engine to a name page. The next number
-belongs to the NAME index of some user.
+belongs to the NAME index of some user. Dictionaries that do not hold names are below the value page
+(FMT-274), whose sub-tries have numbers of their own.
 
 **A new structure has a place of its own.** A special structure, a dictionary or an index that a later
 release adds to the engine MUST have
 
 - a reference slot of its own in the revision root page. Slots 0 to 12 are assigned or retired,
-  slot 13 is reserved for the erasure log (FMT-225), and slot 14 is taken by the shape table of a row
-  form that is in work. A new structure takes slot 15 or a higher one;
+  slot 13 is reserved for the erasure log (FMT-225), slot 14 is taken by the shape table of a row
+  form that is in work, and slot 15 is the value page (FMT-274). A new structure takes slot 16 or a
+  higher one, unless it is a dictionary for the value page, which takes a sub-trie there;
 - an index-type ID or a page kind of its own, neither retired nor reserved;
 - an `incompat` bit (FMT-403), published by the commit that first writes the slot.
 
@@ -985,8 +987,8 @@ tool does not know. A tool that copies whole files keeps the slot, and it refuse
 because it cannot check what it copied. Revisions whose root names no unknown slot stay readable when
 the store has no feature bit that refuses it.
 
-**Acceptance criteria.** Write stores of three revisions whose newest root holds a reference in slot 15,
-in slot 16 and in slot 262,135, with a valid checksum of the root, on both persistent backends. Require a
+**Acceptance criteria.** Write stores of three revisions whose newest root holds a reference in slot 16,
+in slot 17 and in slot 262,135, with a valid checksum of the root, on both persistent backends. Require a
 refusal that names the slot when that revision is opened, exported or read by a storage reader, when a
 writer is opened, when a writer finds the marker of an interrupted commit, and when the database is
 backed up or a copy of it restored. Require that no byte of the store changed and that the revisions
@@ -2134,6 +2136,161 @@ the undamaged store or the read fails with a corruption error. Require that erro
 index, for an older fragment of a record page, for an older fragment of an index leaf and for an overflow
 page. Pin the bytes of a reference with a hash in every body.
 
+### FMT-274 — Value page
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** **Planned:** ValuePage.java, `PageKind.VALUE_PAGE`, `IndexType.VALUE`.
+- **Verified by:** **Planned:** ValuePageConformanceTest, ValuePagePropertyTest, GoldenFormatTest.
+- **Evidence class:** none yet
+- **Gap/note:** Proposed by the project owner, so that the name page holds names only. Until then the symbol tables and the values of projections stood in the name page, at other numbers in JSON than in XML.
+
+A *value page* holds the dictionaries of a resource that are not dictionaries of names. Reference slot
+`15` of the revision root names it. Each dictionary is a *sub-trie*, a keyed trie of record pages with
+index type `15`, and has the same number in JSON and in XML:
+
+| Sub-trie | Holds | Key of a record |
+|---|---|---|
+| 0 | the symbol tables that compress texts of document pages | the number that a page names its table by |
+| 1 | the whole text values of projections (FMT-307) | the key that a header or a radix node names it by |
+
+A resource without a symbol table and without such a value MUST NOT have a value page: its revision root
+names no slot 15 and is byte for byte the one it would be without this requirement. A sub-trie without a
+record MUST NOT be in the page. The numbers of the sub-tries that are there need not follow one another.
+
+The page is page kind `24`:
+
+| Field | Bytes | Meaning and limits |
+|---|---|---|
+| page kind, version, flags | 3 | FMT-201. No flag is assigned; `0x80`: an extension block follows |
+| sub-tries | u16 and that many bytes | the bitmap of the numbers that are there, in the form of the revision root: its length, then its bytes, of which the last is not 0 |
+| references | reference block | the root of each sub-trie that is there, in ascending order of the numbers (FMT-228), each with its checksum (FMT-249) |
+| for each of them: largest key | varint | the largest key that was given out, 1 to 2^63 - 1 |
+| height | 1 | the levels of indirect pages above the record pages, 0 to the number that the page of the largest key needs, which is at most 7 |
+
+Key 0 of a sub-trie is not a record of the dictionary. Keys are given out in ascending order and never
+twice within the history that a revision reaches. A key can be given out before its record is written, so
+the height can be less than the largest key needs.
+
+*Room.* A later release that needs another dictionary of this sort, for instance trained compression
+dictionaries or symbol tables for single paths, takes the next free number under FMT-403. A sub-trie that
+is absent costs nothing. Numbers 2 and above are free. They are refused and not reserved.
+
+*Refusal.* A reader MUST refuse a value page, before it interprets a reference, when its bitmap is empty
+or names a sub-trie that the reader does not know. The error names the number and says which sub-tries
+this version knows. It MUST refuse a largest key or a height outside its limits, a varint that is not
+minimal, a sub-trie without a stored root, a flag that is not assigned, and bytes behind the last field.
+It MUST refuse a record page below the value page that does not have index type 15 (FMT-245).
+
+**Acceptance criteria.** Pin the bytes of a page with either sub-trie and with both. For arbitrary keys,
+heights and references write and read the page and compare it with the model. For each rule write an image
+that breaks only this rule and require the refusal with its reason. Change each byte to other values and
+cut each length: the page is refused with an error of the reader, or it is a page within all limits. For
+every number from 2 to the largest one of the bitmap that is written require a refusal that names it.
+
+### FMT-275 — Life of the value page
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** **Planned:** ValuePage.java, `NodeStorageEngineWriter.prepareValuePage`.
+- **Verified by:** **Planned:** ValuePageStoreConformanceTest, StoredValueHistoryDifferentialTest, ValuePageCrashRecoveryTest.
+- **Evidence class:** none yet
+- **Gap/note:** The symbol tables and the values had these properties below the name page. They are written down here because they moved.
+
+*A commit writes what it changes.* A commit that adds a symbol table or a value MUST write exactly one
+value page. A commit that adds neither MUST NOT write one; its revision root names the value page of the
+revision that it is made from. A commit that changes nothing but symbol tables and values MUST NOT write a
+name page, and one that changes names or NAME indexes only MUST NOT write a value page. Looking for a
+table or a value, in a write transaction as well, is not a change.
+
+*Old revisions.* A symbol table and a value are never changed in place. A revision MUST read each text
+with the table and each cell with the value that it was written with, whatever later revisions add. The
+header of a value dictionary keeps its key and is rewritten; each revision reads its own version of it
+(FMT-307).
+
+*Rollback.* The tables and values that a transaction added are visible to itself only. A rollback or a
+failed commit forgets them with the rest of its pages.
+
+*Revert.* A revision that reverts to an older one MUST carry on the value page of the older one. What the
+revisions in between added is no longer below it, together with the document pages and projections that
+named it, and its keys are given out again. A key therefore has a meaning only below the revision root
+that it is read under, and nothing may keep a table or a value in memory under its key alone.
+
+*Truncation.* Truncating to a revision removes the value pages behind it and with them every page that
+names their records. A process MUST then forget the tables and values it holds in memory of the removed
+revisions, because their keys and their revision numbers are given out again.
+
+*First use.* A reader MUST NOT read the value page before it needs a symbol table or a value. It reads it
+once, and not again as long as the page is in its cache. A reader of a resource without a value page finds this
+out from the revision root and reads no page for it. A reader that needs a table or a value of the value
+page MUST NOT read the name page for it.
+
+**Acceptance criteria.** For arbitrary histories of commits, rollbacks, reverts, truncations and
+reopenings, in JSON and XML, with and without symbol tables, with projections that keep whole values, under
+each versioning type, compare every revision with a model outside the store after the store was
+opened again. Cut and crash commits at every write and sync and require the last durable revision and
+every one before it. Count the pages of each kind that commits with new names only, new values only, both
+and neither write, and the pages that the first and the next use of a table and of a value read.
+
+### FMT-276 — Recovery, export, page tools and erasure with a value page
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** **Planned:** ValuePage.java.
+- **Verified by:** **Planned:** ValuePageStoreConformanceTest, ValuePageCrashRecoveryTest.
+- **Evidence class:** none yet
+- **Gap/note:** 1.0 has no eraser. The last clause binds the release that brings one.
+
+The value page is in the data file and is reached from the revision root like every page.
+
+- *Recovery* chooses a revision by its beacon and root as before (FMT-103). The value page needs no step
+  of its own. Everything below it is durable before the beacon that publishes the revision (FMT-108).
+- *Export* (FMT-402) reads texts through a transaction and writes no table and no key of a value. An import
+  makes its own.
+- *Backup and copy* take the data file, and with it the value page of every revision in the copy.
+- *A page tool* that walks a revision MUST count slot 15, the value page and every page below it among the
+  pages that the revision reaches. A tool that decodes a single record page with compressed texts needs
+  the revision root that the page is read under to find the symbol table. Without it the tool MUST report
+  the texts as not readable and MUST NOT guess.
+- *Erasure.* Both sub-tries hold text of documents: a value of a projection is a whole text, and a symbol
+  table holds pieces of up to eight bytes of the texts it was made from. An erasure of a text (FMT-225)
+  MUST treat both sub-tries of every revision that it covers as places where the text stands. That a
+  dictionary is not below the name page any more does not make it free of personal data.
+
+If a page of a sub-trie cannot be read, what names its records cannot be read either, and the read fails
+(FMT-248). Texts without compression, names and other values stay readable.
+
+**Acceptance criteria.** Copy a store with both sub-tries through backup and restore and compare every
+revision. Damage the value page, and a record page of each sub-trie, and require that a read which needs
+it fails with an error of the reader, that it does so on the next try too, and that the rest of the resource reads.
+
+### FMT-277 — Cost of the value page
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** **Planned:** ValuePage.java, `NodeStorageEngineReader.getValuePage`.
+- **Verified by:** **Planned:** ValuePageWorkBudgetTest, ValuePageAllocationBudgetTest.
+- **Evidence class:** none yet
+- **Gap/note:** Counts, not times. The paired timing follows on a quiet machine.
+
+A resource without a symbol table and without whole values of projections MUST store the bytes, read the
+pages and write the pages that it would without FMT-274, for its creation, for opening it, for every
+commit and for every read. The numbers of its NAME indexes are not bytes that it did not have before.
+
+A resource with a value page pays for it one reference in every revision root, about 18 bytes with a
+checksum, and one page read at the first use of a table or a value after a start, when the name page would
+have been in memory anyway. A commit that changes names and adds a table or a value writes two small pages
+where one would hold both; a commit that does only one of the two writes one, and the smaller for it. No other
+read and no other commit may cost more pages. A reader MUST NOT allocate
+for the lookup of a table or a value more than it would without the page.
+
+**Acceptance criteria.** Count bytes, page reads, page writes and allocations of commits and reads of
+resources of each sort. Require the counts as bounds in a work-budget test.
+
 ### FMT-301 — HOT fanout legality
 
 - **Level:** MUST
@@ -2356,7 +2513,8 @@ leaf partitioning.
 - **Evidence class:** code+test
 - **Gap/note:** This requirement writes down the behaviour the 1.0 format already has; no stored byte is new.
 
-A global value dictionary belongs to one string column of one projection. It maps the distinct
+A global value dictionary belongs to one string column of one projection. Its records are in sub-trie 1
+of the value page (FMT-274). It maps the distinct
 values of that column to ids and back. It has a header, a value index (id to value) and a lookup
 index (hash of the value to id).
 
@@ -3075,6 +3233,10 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-247 | [LastRevisionNumberConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/LastRevisionNumberConformanceTest.java) | partial |
 | FMT-248 | [UnreadablePageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/UnreadablePageConformanceTest.java) | partial |
 | FMT-249 | [PageChecksumConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/PageChecksumConformanceTest.java); [CompactReferenceBlockTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/CompactReferenceBlockTest.java); [CompactReferenceBlockStrictTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/CompactReferenceBlockStrictTest.java); [NodeHistoryPageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryPageConformanceTest.java); [OverflowSlotSidecarWireTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/OverflowSlotSidecarWireTest.java) | partial |
+| FMT-274 | See [FMT-274 evidence and remaining gaps](#fmt-274--value-page). | partial |
+| FMT-275 | See [FMT-275 evidence and remaining gaps](#fmt-275--life-of-the-value-page). | partial |
+| FMT-276 | See [FMT-276 evidence and remaining gaps](#fmt-276--recovery-export-page-tools-and-erasure-with-a-value-page). | partial |
+| FMT-277 | See [FMT-277 evidence and remaining gaps](#fmt-277--cost-of-the-value-page). | partial |
 | FMT-301 | [HOTInvariantValidator.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidator.java); [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java) **Planned:** HOTFanoutConformance: inject one-child nodes at every production constructor/decoder/publish boundary; delete down to one child, cold reopen, then scan and point lookup. | designed |
 | FMT-302 | [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java); [HOTStructuralPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralPropertyTest.java) **Planned:** HOTHeightBoundConformance: independent encoded-key discriminative-position oracle; empty/leaf-only/one-indirect conventions; ascending, descending, shuffled, long common-prefix and variable-length/prefix keys; valid boundaries and malformed repeated/decreasing/undefined/out-of-range leading positions; assert h <= D and D <= 8*L after mutation and cold reopen, across node types; compare lookup/scan with an ordered-map oracle. | designed |
 | FMT-303 | [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`indexTypeIdsArePinned` | partial |

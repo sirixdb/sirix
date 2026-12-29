@@ -2,6 +2,10 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [FMT-274](FMT-disk-format.md#fmt-274--value-page) to FMT-277 and amend FMT-227 and FMT-307: the symbol
+  tables and the whole text values of projections stand below a value page of their own, revision root slot 15,
+  page kind 24 and index type 15, at the same numbers in JSON and XML. The name page holds names and NAME
+  indexes, and the first NAME index of a user is number 1 in JSON and 4 in XML.
 - Add [FMT-227](FMT-disk-format.md#fmt-227--where-a-later-release-puts-a-new-structure). The dictionaries of the name
   page are closed. A structure that a later release adds has a reference slot of its own in the revision root,
   an index type or page kind of its own and an `incompat` bit. An unknown slot is refused and never dropped.
