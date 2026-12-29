@@ -299,7 +299,9 @@ A row page is read whole, once, and stays in the cache.
 20 to 40 others. Threads are counted apart and those of the compiler of the JVM left out; with them the numbers say nothing,
 for they are up to 99 % of a run of SH1. First-level data cache of the machine, last level of 16 MB. Two runs of one
 query differ by up to 15 %, a ratio of two medians by about 3 %. The stores are smaller than above where valgrind needs it: ClickBench
-with 20,000 rows, JSONBench with 60,000 posts.
+with 20,000 rows, JSONBench with 60,000 posts. ClickBench Q2, Q3 and all cold queries were counted without AVX for both
+forms, for valgrind stops at an instruction of theirs with it. A cold query is the median of the runs that ended in 15
+minutes, two to six, each with empty caches but compiled code. Four of the cold queries of ClickBench were counted, not all.
 
 | Query, warm where nothing else is said | Million instructions, slotted | Rows | Rows to slotted | First-level misses | Last-level misses |
 |---|---:|---:|---:|---:|---:|
@@ -312,6 +314,8 @@ with 20,000 rows, JSONBench with 60,000 posts.
 | SH1 Q11 | 31.5 | 31.7 | 1.01 | 0.98 | 0.99 |
 | ClickBench Q0 | 7.42 | 7.61 | 1.03 | 1.02 | 1.00 |
 | ClickBench Q1 | 20.3 | 17.9 | 0.88 | 0.81 | 0.57 |
+| ClickBench Q2 | 378.1 | 24.7 | 0.07 | 0.27 | 0.12 |
+| ClickBench Q3 | 196.3 | 16.9 | 0.09 | 0.34 | 0.18 |
 | ClickBench Q4 | 178.1 | 179.4 | 1.01 | 0.98 | 0.77 |
 | ClickBench Q5 | 12.7 | 17.0 | 1.34 | 0.99 | 0.84 |
 | ClickBench Q6 | 2701.2 | 2498.8 | 0.93 | 0.27 | 0.10 |
@@ -319,20 +323,34 @@ with 20,000 rows, JSONBench with 60,000 posts.
 | ClickBench Q8 | 419.7 | 409.7 | 0.98 | 0.89 | 0.56 |
 | ClickBench Q12 | 692.4 | 659.2 | 0.95 | 0.55 | 0.34 |
 | ClickBench Q20 | 1272.1 | 27.6 | 0.02 | 0.19 | 0.08 |
+| ClickBench Q24 | 710.6 | 677.4 | 0.95 | 0.57 | 0.34 |
 | ClickBench Q29 | 2662.2 | 2657.9 | 1.00 | 1.00 | 0.98 |
 | JSONBench Q1 | 610.0 | 670.9 | 1.10 | 0.76 | 0.69 |
 | JSONBench Q2 | 1117.3 | 1213.2 | 1.09 | 0.87 | 0.81 |
 | JSONBench Q3 | 1014.1 | 1076.0 | 1.06 | 0.80 | 0.76 |
 | JSONBench Q4 | 613.2 | 677.5 | 1.10 | 0.78 | 0.70 |
 | JSONBench Q5 | 622.5 | 684.9 | 1.10 | 0.79 | 0.70 |
+| ClickBench Q1, cold | 8893.0 | 311.7 | 0.04 | 0.26 | 0.24 |
+| ClickBench Q3, cold | 214.0 | 308.0 | 1.44 | 3.15 | 1.11 |
+| ClickBench Q5, cold | 8849.6 | 309.3 | 0.03 | 0.27 | 0.23 |
+| ClickBench Q20, cold | 10114.8 | 319.6 | 0.03 | 0.24 | 0.24 |
 
-Two kinds of query need more instructions on rows:
+A warm query of SH1 is answered by indexes. It spends less than 2 % of its time with records, by samples of Q3, so its
+1.00 to 1.07 are not the work of rows but how the compiler of the JVM took the rest.
+
+Three kinds of query need more instructions on rows:
 
 - **JSONBench, all five: 1.06 to 1.10**, with 13 to 24 % fewer misses of the first level and 19 to 31 % fewer of the last. No scan runs here,
   neither on rows nor on slots. Each post is walked with a cursor (`JsonDBObject.get`), and the difference is
   `AbstractNodeReadOnlyTrx.bindRow`, which takes 27 % of the time. This is the reader's; the work on reads of a held page is what
   repairs it. By the rule of FMT-265 a writer keeps the pages of this store slotted, so it pays only where the form is forced.
-- **ClickBench Q5: 1.35**, count of the different search phrases, with as many first-level misses and 17 % fewer of the last level. A slotted page
+- **ClickBench Q3 cold: 1.44**, the average of one number column, with 3.15 times the first-level misses and 1.11 times those of
+  the last level. The slotted form loads only the number columns of a page for it. A row page is opened whole, and
+  opening makes the places of all its values: about 45,000 instructions more for each page of ClickBench. Another query that
+  needs nothing but number columns, and each of them once, will pay the same. A cold query that touches a text costs 0.03 to 0.04 of
+  the slotted form, and a second query on the same pages finds them open (Q3 warm: 0.09). The scans cannot repair it, for
+  opening belongs to the reader; [the last chapter](#what-the-next-session-must-know) says what it would take.
+- **ClickBench Q5: 1.34**, count of the different search phrases, with as many first-level misses and 16 % fewer of the last level. A slotted page
   has one dictionary for all texts of a path, and the scan looks up each entry once. The rows of a page have a lane
   for each shape, with a dictionary of its own or without one, so a text that several shapes have is
   hashed once for each. A cheaper `RowLanes.open` was worth 4 % of the scan. The rest needs another format: one dictionary of a page
@@ -553,7 +571,10 @@ The scans add `RowLanes`, `LaneKernels`, `RowPredicate`, `RowFieldScan`, `RowCom
 1,159 mutants. Eight live in the last reports. Five of them change nothing that can be observed. The other three only cost
 objects, and are found by a test in a process of its own: `RowScanAllocationBudgetTest` in the lane of the top compiler, and
 `aPlanBringsEveryCodeToTheFrontOfItsLane` in a new JVM. All eight have an entry; those of the three carry the runs with the
-mutant in place. The changed lines of `SirixVectorizedExecutor` and of `KeyValueLeafPage` were
+mutant in place. In `RowLeaf`, whose methods for scans are new, and in the new lines of `DiffReadPageCandidates` no mutant
+lives. The last four of these were killed by hand, one at a time, and not by a further run of PIT: a decimal of a slot without a
+record, a record that did not change but its page's form did (both directions), and a page that is
+read in chunks. The older lines of the two classes have survivors that this work did not touch. The changed lines of `SirixVectorizedExecutor` and of `KeyValueLeafPage` were
 not measured here: a mutant of theirs needs the query tests, and only the lane of a pull request has the time for that.
 
 Four mutants of the encoder and the reader are open, because their answers are the same but not their work, and that is not equivalent. No test counts it,
@@ -581,7 +602,7 @@ and the lane will ask for a decision:
   and `DocumentLongColumn` still make or ask for the slotted form; no query reaches them. Whoever wires one of them has to
   give it lanes first, or `expandedPages` in `RowScanWorkBudgetTest` will tell.
 - Two costs of a cold read belong to the reader and not to the scans. Opening a row page makes the places of all
-  its values, whichever a query wants: about two thirds of the processor time of a cold ClickBench Q3. The places could be
+  its values, whichever a query wants: about two thirds of the processor time of a cold ClickBench Q3, which needs 1.44 times the instructions of the slotted form. The places could be
   made at the first move of a cursor to the page, and the places of the columns of a shape kept with the shape table. And the shape
   table of a resource is read whole when the resource is opened (3.4 MB of objects for ClickBench); its segments could be read
   when a page names a shape of them.
@@ -599,7 +620,10 @@ and the lane will ask for a decision:
 - `:sirix-core:test` in one process stopped with `OutOfMemoryError` in a container with 15 GB: in
   `PartialGroupAggregationTest`, `GroupTableSpillPassPlanTest` (aggregation grant) and `JacksonJsonShredderTest.testLarge`
   (page slots). The base branch stops there in the same way. Gradle then skips the classes that are left, so look at
-  which classes ran and not only at the failures. With a heap of 3 GB in a process of their own they pass.
+  which classes ran and not only at the failures. With a heap of 3 GB in a process of their own they pass. With the scans the suite stopped once
+  more, killed for lack of memory beside a run of valgrind; the 548 classes without a result ran afterwards in four parts, without a
+  failure. `ResourceReplacementTest#recoveryPreservesWhitespaceInResourceNames` needs a file system encoding of UTF-8
+  (`LC_ALL=C.UTF-8`), which this container does not have by itself.
 - Nothing here has been timed. The counts are above; the paired timing needs a quiet machine. Time three operations on a held page
   first, because they count the most above the slotted form: a move to an object (3.4 times the instructions), a copy of a
   record (up to 1.8 times) and any move (1.5 times). The writer should not become the default before that.
