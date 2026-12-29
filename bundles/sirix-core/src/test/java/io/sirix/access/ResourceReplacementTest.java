@@ -20,11 +20,15 @@ import io.sirix.exception.SirixIOException;
 import io.sirix.io.DurableFiles;
 import io.sirix.io.DurabilityFence;
 import io.sirix.io.DurabilityFence.BarrierRefusedException;
+import java.io.File;
 import java.nio.channels.FileChannel;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicReference;
 import io.sirix.io.fault.ForceFaults;
 import io.sirix.io.fault.ForceFaults.Loss;
 import io.sirix.exception.CommitOutcomeUnknownException;
+import io.sirix.page.UberPage;
 import io.sirix.spec.Verifies;
 import io.sirix.io.bytepipe.ByteHandlerPipeline;
 import io.sirix.io.bytepipe.Encryptor;
@@ -66,6 +70,7 @@ import org.junit.jupiter.api.extension.TestExecutionExceptionHandler;
 import org.mockito.MockedStatic;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -79,6 +84,7 @@ import static io.sirix.access.InMemoryLifetimeFixture.createResource;
 import static io.sirix.access.InMemoryLifetimeFixture.open;
 import static io.sirix.access.InMemoryLifetimeFixture.resourceNames;
 import static io.sirix.access.InMemoryLifetimeFixture.valueAt;
+import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -1018,6 +1024,82 @@ final class ResourceReplacementTest {
   }
 
   /**
+   * Clause 3: a resource whose first commit is uncertain has published nothing. It does not open, and
+   * the repair of an interrupted first commit neither empties nor forces its files.
+   */
+  @ParameterizedTest
+  @CsvSource({"2, KEPT", "2, LOST", "3, KEPT", "4, KEPT"})
+  @Verifies("TXN-705")
+  void anUncertainFirstCommitIsNotRepairedWhileItsFenceStands(final int barrier, final Loss loss) {
+    createDatabase(Model.JSON, databasePath);
+    try (ForceFaults faults = ForceFaults.install(databasePath);
+        Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+      try (MockedStatic<DurableFiles> files = mockStatic(DurableFiles.class, CALLS_REAL_METHODS)) {
+        files.when(() -> DurableFiles.rename(eq(resourceDirectory(TARGET)), any(Path.class)))
+             .thenThrow(new IOException("injected creation cleanup failure"));
+        faults.arm(barrier, loss);
+        assertThrows(CommitOutcomeUnknownException.class,
+            () -> createResource(database, TARGET, StorageType.FILE_CHANNEL));
+      }
+      final Path data = resourceDirectory(TARGET).resolve(ResourceConfiguration.ResourcePaths.DATA.getPath());
+      final Map<String, Long> sizes = fileSizes(data);
+      assertTrue(sizes.values().stream().allMatch(size -> size > 0), sizes::toString);
+      final CommitOutcomeUnknownException refusal =
+          assertThrows(CommitOutcomeUnknownException.class, () -> database.beginResourceSession(TARGET));
+      assertTrue(refusal.isRefusal());
+      assertEquals(0, refusal.getRevision());
+      assertEquals(sizes, fileSizes(data));
+      assertEquals(0, faults.barriersAfterFailure());
+
+      database.removeResource(TARGET);
+      stage(database, TARGET, NEW);
+    }
+    assertSurvivesReopen(NEW, 1);
+  }
+
+  /**
+   * The precondition of a conditional publish is compared with the published head, not with the
+   * uncertain one the beacons name.
+   */
+  @Test
+  @Verifies("TXN-705")
+  void aConditionalPublishComparesWithThePublishedHeadOfAFencedTarget() {
+    createDatabase(Model.JSON, databasePath);
+    try (ForceFaults faults = ForceFaults.install(databasePath);
+        Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+      stage(database, TARGET, OLD);
+      final int head;
+      final long incarnation;
+      try (ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
+        head = session.getMostRecentRevisionNumber();
+        incarnation = session.getResourceConfig().getIncarnationId();
+        // The second barrier follows the write of the beacons.
+        faults.arm(2, Loss.KEPT);
+        assertThrows(CommitOutcomeUnknownException.class, () -> commitNextValue(session, Model.JSON, 2, "uncertain"));
+      }
+      try (ResourceReplacement replacement = database.beginResourceReplacement(TARGET)) {
+        stage(database, replacement.stagedResourceName(), NEW);
+        final SirixPreconditionFailedException refusal =
+            assertThrows(SirixPreconditionFailedException.class, () -> replacement.publish(incarnation, head + 1));
+        assertEquals(head, refusal.getHeadRevision(), "the refusal names the published head");
+        replacement.publish(incarnation, head);
+      }
+      try (ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
+        assertEquals(NEW, firstValue(session));
+        commitNextValue(session, Model.JSON, 2, "next");
+      }
+    }
+  }
+
+  private static Map<String, Long> fileSizes(final Path directory) {
+    final Map<String, Long> sizes = new TreeMap<>();
+    for (final File file : requireNonNull(directory.toFile().listFiles())) {
+      sizes.put(file.getName(), file.length());
+    }
+    return sizes;
+  }
+
+  /**
    * The fence of the replaced resource goes with it: the published content is another resource, whose
    * writer is admitted, and nothing is left fenced under any name the replacement used.
    */
@@ -1130,7 +1212,7 @@ final class ResourceReplacementTest {
   }
 
   private static void latchUnknownOutcome(final Path resource) {
-    fenceOf(resource).commitOutcomeUnknown("database", resource.getFileName().toString(), 2, 1L,
+    fenceOf(resource).commitOutcomeUnknown("database", resource.getFileName().toString(), 2, 1L, new UberPage(2),
         new IOException("injected force failure"));
   }
 

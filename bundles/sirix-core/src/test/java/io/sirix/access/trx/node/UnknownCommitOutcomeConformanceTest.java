@@ -253,56 +253,70 @@ final class UnknownCommitOutcomeConformanceTest {
       final int candidate;
       final Instant timestamp;
       final Path marker;
-      try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(database, flavor);
-          final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
-        marker = ((InternalResourceSession<?, ?>) session).getCommitFile();
-        final NodeTrx wtx = begin(session, path);
-        faults.arm(barrier, loss);
+      try (final Database<? extends ResourceSession<?, ?>> instance = FaultedStore.open(database, flavor)) {
+        final int head;
+        try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(database, flavor);
+            final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
+          marker = ((InternalResourceSession<?, ?>) session).getCommitFile();
+          final NodeTrx wtx = begin(session, path);
+          faults.arm(barrier, loss);
 
-        // Clause 2: the commit, or the mutation whose intermediate commit failed, or the first
-        // operation that waits for the failed background hardening, reports an unknown outcome.
-        final CommitOutcomeUnknownException unknown = firstReport(wtx, path);
-        assertTrue(faults.fired(), "the armed barrier was never reached");
-        assertInstanceOf(InjectedBarrierFailure.class, rootCause(unknown), "the first failure must be the cause");
-        candidate = unknown.getRevision();
-        timestamp = unknown.getCommitTimestamp();
-        final int published = session.getMostRecentRevisionNumber();
-        assertEquals(published + 1, candidate, "the candidate is the revision after the published head");
-        // Clause 3: from the report on, a refused operation leaves the files as they are.
-        final int written = faults.modifications();
+          // Clause 2: the commit, or the mutation whose intermediate commit failed, or the first
+          // operation that waits for the failed background hardening, reports an unknown outcome.
+          final CommitOutcomeUnknownException unknown = firstReport(wtx, path);
+          assertTrue(faults.fired(), "the armed barrier was never reached");
+          assertInstanceOf(InjectedBarrierFailure.class, rootCause(unknown), "the first failure must be the cause");
+          candidate = unknown.getRevision();
+          timestamp = unknown.getCommitTimestamp();
+          final int published = session.getMostRecentRevisionNumber();
+          assertEquals(published + 1, candidate, "the candidate is the revision after the published head");
+          // Clause 3: from the report on, a refused operation leaves the files as they are.
+          final int written = faults.modifications();
 
-        // Clause 3: every write through the failed writer is refused with the same report.
-        assertRefused(unknown, () -> FaultedStore.mutateInPlace(wtx));
-        assertRefused(unknown, wtx::commit);
-        assertRefused(unknown, wtx::rollback);
-        assertRefused(unknown, () -> wtx.revertTo(1));
-        assertRefused(unknown, () -> wtx.truncateTo(1));
+          // Clause 3: every write through the failed writer is refused with the same report.
+          assertRefused(unknown, () -> FaultedStore.mutateInPlace(wtx));
+          assertRefused(unknown, wtx::commit);
+          assertRefused(unknown, wtx::rollback);
+          assertRefused(unknown, () -> wtx.revertTo(1));
+          assertRefused(unknown, () -> wtx.truncateTo(1));
 
-        // Clause 6: while fenced, the candidate and every later number are unknown.
-        assertEquals(CommitOutcome.UNKNOWN, session.resolveCommitOutcome(candidate, timestamp));
-        assertEquals(CommitOutcome.UNKNOWN, session.resolveCommitOutcome(candidate + 1, timestamp));
+          // Clause 6: while fenced, the candidate and every later number are unknown.
+          assertEquals(CommitOutcome.UNKNOWN, session.resolveCommitOutcome(candidate, timestamp));
+          assertEquals(CommitOutcome.UNKNOWN, session.resolveCommitOutcome(candidate + 1, timestamp));
 
-        // Clause 3: published revisions stay readable and the candidate is not published.
-        for (int revision = 1; revision <= published; revision++) {
-          assertEquals(reference.contents().get(revision), FaultedStore.content(session, revision));
+          // Clause 3: published revisions stay readable and the candidate is not published.
+          for (int revision = 1; revision <= published; revision++) {
+            assertEquals(reference.contents().get(revision), FaultedStore.content(session, revision));
+          }
+
+          // Clause 4: the failed writer closes; clause 3: no writer is admitted, through any handle.
+          assertDoesNotThrow(wtx::close);
+          assertTrue(wtx.isClosed());
+          assertRefused(unknown, session::beginNodeTrx);
+          assertRefused(unknown, session::beginStorageEngineWriter);
+          try (final Database<? extends ResourceSession<?, ?>> other = FaultedStore.open(database, flavor)) {
+            final ResourceSession<?, ?> otherSession = other.beginResourceSession(FaultedStore.RESOURCE);
+            assertRefused(unknown, otherSession::beginNodeTrx);
+            assertRefused(unknown, otherSession::beginStorageEngineWriter);
+            assertEquals(CommitOutcome.UNKNOWN, otherSession.resolveCommitOutcome(candidate, timestamp));
+            // Clause 6: a closed session answers nothing, fenced or not.
+            otherSession.close();
+            assertThrows(IllegalStateException.class, () -> otherSession.resolveCommitOutcome(candidate, timestamp));
+          }
+          assertEquals(published, session.getMostRecentRevisionNumber());
+          assertEquals(written, faults.modifications(), () -> "a refused operation changed the files: " + describe());
+          head = published;
         }
-
-        // Clause 4: the failed writer closes; clause 3: no writer is admitted, through any handle.
-        assertDoesNotThrow(wtx::close);
-        assertTrue(wtx.isClosed());
-        assertRefused(unknown, session::beginNodeTrx);
-        assertRefused(unknown, session::beginStorageEngineWriter);
-        try (final Database<? extends ResourceSession<?, ?>> other = FaultedStore.open(database, flavor)) {
-          final ResourceSession<?, ?> otherSession = other.beginResourceSession(FaultedStore.RESOURCE);
-          assertRefused(unknown, otherSession::beginNodeTrx);
-          assertRefused(unknown, otherSession::beginStorageEngineWriter);
-          assertEquals(CommitOutcome.UNKNOWN, otherSession.resolveCommitOutcome(candidate, timestamp));
-          // Clause 6: a closed session answers nothing, fenced or not.
-          otherSession.close();
-          assertThrows(IllegalStateException.class, () -> otherSession.resolveCommitOutcome(candidate, timestamp));
+        // Clause 3: the last session is closed, the instance is not. A new session shows the same.
+        try (final ResourceSession<?, ?> session = instance.beginResourceSession(FaultedStore.RESOURCE)) {
+          assertEquals(head, session.getMostRecentRevisionNumber());
+          assertEquals(head, session.getHistoryTimestampsMicros().length);
+          assertEquals(head, session.getRevisionNumber(timestamp), "a lookup by the timestamp of the candidate");
+          for (int revision = 1; revision <= head; revision++) {
+            assertEquals(reference.contents().get(revision), FaultedStore.content(session, revision));
+          }
+          assertEquals(CommitOutcome.UNKNOWN, session.resolveCommitOutcome(candidate, timestamp));
         }
-        assertEquals(published, session.getMostRecentRevisionNumber());
-        assertEquals(written, faults.modifications(), () -> "a refused operation changed the files: " + describe());
       }
 
       // Clauses 3 and 4: nothing forced the resource again, and the recovery marker is still there.

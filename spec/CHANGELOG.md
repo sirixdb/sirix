@@ -13,7 +13,8 @@
   in seven clauses and implement it: when the outcome of a commit is unknown (a failed durability
   barrier in any phase, or any failure between the start of hardening and the commit point), the
   fields of `CommitOutcomeUnknownException`, the fence that refuses every write and issues no
-  further force until the open database closes, what close does, how a reopen ends the fence, the
+  further force until the open database closes, which revision a session opened during the fence
+  shows, what close does, how a reopen ends the fence, the
   resolution by `ResourceSession.resolveCommitOutcome`, and what REST, MCP, the command line and the
   query store report. The first recovery after a reopen writes both beacons of the accepted frontier
   again, so that the resolved outcome survives a power failure; a truncation whose barrier failed

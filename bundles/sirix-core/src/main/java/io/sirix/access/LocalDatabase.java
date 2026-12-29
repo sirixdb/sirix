@@ -969,15 +969,21 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
   /**
    * Refuse a conditional publish whose target moved on since the precondition was decided (REST-217).
    * Both values are read from the target's own durable state — the incarnation id from its settings,
-   * the most recent revision from its uber-page beacon — which is what a session would report and
-   * what survives this process. The caller holds the monitor, so nothing can commit between the
-   * comparison and the publish; once per conditional publish, never per node.
+   * the most recent revision from its uber-page beacon, or from the fence while its last commit or
+   * truncation is uncertain (TXN-705 clause 3) — which is what a session would report. The caller
+   * holds the monitor, so nothing can commit between the comparison and the publish; once per
+   * conditional publish, never per node.
    */
   private void requireUnchangedTarget(final String target, final long expectedIncarnationId,
       final int expectedHeadRevision) {
     final ResourceConfiguration config = ResourceConfiguration.deserialize(resourceDirectory(target));
     final long incarnationId = config.getIncarnationId();
-    final int headRevision = InterruptedFirstCommitRecovery.probeUberPage(config).getRevisionNumber();
+    final int headRevision = DurabilityFence
+                                            .openingRoot(
+                                                config.resourcePath.resolve(
+                                                    ResourceConfiguration.ResourcePaths.DATA.getPath()),
+                                                InterruptedFirstCommitRecovery.probeUberPage(config))
+                                            .getRevisionNumber();
     if (incarnationId == expectedIncarnationId && headRevision == expectedHeadRevision) {
       return;
     }

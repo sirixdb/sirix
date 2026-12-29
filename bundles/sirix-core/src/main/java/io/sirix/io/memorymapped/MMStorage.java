@@ -240,7 +240,8 @@ public final class MMStorage implements IOStorage {
         ? ResourceFormatCompatibility.verify(resourceConfig)
         : compatibility;
     verified.requireResource(resourceConfig.resourcePath);
-    this.openingUberPage = verified.uberPage();
+    this.openingUberPage = DurabilityFence.openingRoot(
+        resourceConfig.resourcePath.resolve(ResourceConfiguration.ResourcePaths.DATA.getPath()), verified.uberPage());
     this.openingUberPage.getFeatures().requireReadable();
     final Path file = resourceConfig.resourcePath;
     revisionsFilePath = file.resolve(ResourceConfiguration.ResourcePaths.DATA.getPath()).resolve(REVISIONS_FILENAME);

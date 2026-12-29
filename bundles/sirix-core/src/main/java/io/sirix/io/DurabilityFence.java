@@ -5,6 +5,8 @@ package io.sirix.io;
 
 import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.SirixIOException;
+import io.sirix.page.StoreFeatures;
+import io.sirix.page.UberPage;
 import io.sirix.utils.CommitTimestamps;
 import org.jspecify.annotations.Nullable;
 
@@ -67,9 +69,33 @@ public final class DurabilityFence {
       Throwable cause) {
   }
 
+  /**
+   * What was published when the resource became fenced. Only values, no page: a reader or writer that
+   * changes the root it was given cannot change this one.
+   *
+   * @param revisionCount the number of published revisions
+   * @param features what the store requires
+   * @param bootstrap whether nothing was ever committed
+   */
+  private record PublishedRoot(int revisionCount, StoreFeatures features, boolean bootstrap) {
+
+    static PublishedRoot of(final UberPage root) {
+      return new PublishedRoot(root.getRevisionCount(), root.getFeatures(), root.isBootstrap());
+    }
+
+    UberPage toUberPage() {
+      return bootstrap
+          ? new UberPage()
+          : new UberPage(revisionCount, features);
+    }
+  }
+
   private final AtomicReference<@Nullable Throwable> failedBarrier = new AtomicReference<>();
 
   private final AtomicReference<@Nullable UnknownOutcome> unknownOutcome = new AtomicReference<>();
+
+  /** See {@link #openingRoot(Path, UberPage)}. */
+  private final AtomicReference<@Nullable PublishedRoot> publishedRoot = new AtomicReference<>();
 
   /** See {@link #isFrontierSettled()}. */
   private volatile boolean frontierSettled;
@@ -217,15 +243,62 @@ public final class DurabilityFence {
    * only in the operating system's cache, so nothing may be written or published on top of either
    * history before the reopen. {@code spec: TXN-705} clauses 1 and 3
    *
-   * @return {@code true} from {@link #leaveHistoryInDoubt()} until the fence is discarded
+   * @return {@code true} from {@link #leaveHistoryInDoubt(UberPage)} until the fence is discarded
    */
   public boolean isHistoryInDoubt() {
     return historyInDoubt;
   }
 
-  /** Records that an explicit truncation met a failed durability barrier. */
-  public void leaveHistoryInDoubt() {
+  /**
+   * Records that an explicit truncation met a failed durability barrier.
+   *
+   * @param published the root that is published
+   */
+  public void leaveHistoryInDoubt(final UberPage published) {
+    keepPublished(published);
     historyInDoubt = true;
+  }
+
+  /**
+   * The root a storage of this resource opens with. While the fence stands the beacons may name an
+   * uncertain revision or a truncated history, so a session that opens after the last one closed
+   * starts from the root that was published when the resource was fenced. {@code spec: TXN-705}
+   * clause 3
+   *
+   * @param storageDirectory the directory holding the resource's data and revisions files
+   * @param beaconRoot the root the beacons name
+   * @return a root of its own with the published values, or {@code beaconRoot} without a fence
+   */
+  public static UberPage openingRoot(final Path storageDirectory, final UberPage beaconRoot) {
+    final PublishedRoot published = publishedRoot(storageDirectory);
+    return published == null
+        ? beaconRoot
+        : published.toUberPage();
+  }
+
+  /**
+   * Whether a fence says what the resource publishes, so that its files must not decide or change it.
+   *
+   * @param storageDirectory the directory holding the resource's data and revisions files
+   * @return {@code true} from an unknown commit outcome or a failed truncation until the fence ends
+   */
+  public static boolean keepsPublishedRoot(final Path storageDirectory) {
+    return publishedRoot(storageDirectory) != null;
+  }
+
+  private static @Nullable PublishedRoot publishedRoot(final Path storageDirectory) {
+    // A look only: opening a resource that nobody writes registers no fence.
+    final DurabilityFence known = REGISTRY.get(key(storageDirectory));
+    return known == null
+        ? null
+        : known.publishedRoot.get();
+  }
+
+  /**
+   * Runs before the fence becomes visible. The first root stays: a fenced resource publishes nothing.
+   */
+  private void keepPublished(final UberPage published) {
+    publishedRoot.compareAndSet(null, PublishedRoot.of(requireNonNull(published, "published")));
   }
 
   /**
@@ -261,12 +334,15 @@ public final class DurabilityFence {
    * @param resourceName the name of the resource
    * @param revision the candidate revision
    * @param commitTimestampMicros its commit timestamp in epoch microseconds
+   * @param published the root that is published
    * @param cause the failure that made the outcome unknown
    * @return the report of the latched unknown outcome
    */
   public synchronized CommitOutcomeUnknownException commitOutcomeUnknown(final String databaseName,
-      final String resourceName, final int revision, final long commitTimestampMicros, final Throwable cause) {
+      final String resourceName, final int revision, final long commitTimestampMicros, final UberPage published,
+      final Throwable cause) {
     requireNonNull(cause, "cause");
+    keepPublished(published);
     UnknownOutcome latched = unknownOutcome.get();
     if (latched == null) {
       latched = new UnknownOutcome(databaseName, resourceName, revision, commitTimestampMicros, cause);

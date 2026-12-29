@@ -156,6 +156,35 @@ final class UnknownCommitOutcomeToolTest {
     assertThat(newestRevision()).isEqualTo(head + 1);
   }
 
+  /**
+   * Clause 3: the beacons of the failed commit are readable, and still the history of the held
+   * database ends at the published revision and names the one after it as unknown.
+   */
+  @Test
+  void whileAnotherCallHoldsTheDatabaseTheHistoryDoesNotListTheUncertainRevision() {
+    final int head = newestRevision();
+    try (final var held = Databases.openJsonDatabase(directory.resolve(DATABASE))) {
+      assertThat(held.isOpen()).isTrue();
+      // The second barrier follows the write of the beacons.
+      faults.arm(2, Loss.KEPT);
+      final Map<?, ?> failed = (Map<?, ?>) call("update").structuredContent();
+      assertThat(failed.get("code")).isEqualTo(ToolHandlers.COMMIT_OUTCOME_UNKNOWN);
+      assertThat(failed.get("revision")).isEqualTo(head + 1);
+
+      assertThat(newestRevision()).isEqualTo(head);
+      assertThat(history()).contains("\"commitOutcome\":\"unknown\"")
+                           .contains("\"revision\":" + (head + 1))
+                           .doesNotContain("\"revision\":" + (head + 2))
+                           .doesNotContain("\"timestamp\":\"" + failed.get("timestamp") + "\"");
+      assertThat(faults.barriersAfterFailure()).as("barriers: %s", faults.trace()).isZero();
+      faults.arm(0, Loss.KEPT);
+    }
+
+    // The instance has ended: the files decide, and they hold the revision.
+    assertThat(newestRevision()).isEqualTo(head + 1);
+    assertThat(history()).doesNotContain("commitOutcome");
+  }
+
   private String history() {
     return text(tools.history(null, request(Map.of("database", DATABASE, "resource", RESOURCE))));
   }

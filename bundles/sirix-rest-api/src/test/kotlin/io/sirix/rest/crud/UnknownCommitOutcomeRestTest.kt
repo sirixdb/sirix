@@ -145,6 +145,36 @@ class UnknownCommitOutcomeRestTest {
         }
     }
 
+    /**
+     * Clause 3: the beacons of the failed commit are readable, and still the history of the held
+     * database ends at the published revision.
+     */
+    @Test
+    fun whileAnotherRequestHoldsTheDatabaseTheHistoryDoesNotListTheUncertainRevision() = runBlocking {
+        OfflineRestServer.withHttp(directory) { client, port ->
+            faults.arm(0, Loss.KEPT)
+            create(client, port, "doc")
+            Databases.openJsonDatabase(directory.resolve("sirix-data/db")).use {
+                // The second barrier follows the write of the beacons.
+                faults.arm(2, Loss.KEPT)
+                val failed = update(client, port, "doc")
+                assertEquals("unknown", failed.bodyAsJsonObject()!!.getString("commitOutcome"), failed.bodyAsString())
+
+                val undecided = historyResponse(client, port, "doc")
+                assertEquals("unknown", undecided.getString("commitOutcome"), undecided.encode())
+                assertEquals(1, undecided.getJsonArray("history").size(), undecided.encode())
+                assertEquals("[0]", read(client, port, "doc"))
+                assertEquals(0, faults.barriersAfterFailure(), "barriers: ${faults.trace()}")
+                faults.arm(0, Loss.KEPT)
+            }
+
+            // The instance has ended: the files decide, and they hold the revision.
+            val decided = historyResponse(client, port, "doc")
+            assertFalse(decided.containsKey("commitOutcome"), decided.encode())
+            assertEquals(2, decided.getJsonArray("history").size(), decided.encode())
+        }
+    }
+
     @Test
     fun aCreationWithAnUnknownOutcomeIsRemovedAndAnsweredAsAPlainFailure() = runBlocking {
         OfflineRestServer.withHttp(directory) { client, port ->

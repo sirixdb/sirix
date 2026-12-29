@@ -5,6 +5,8 @@ package io.sirix.io;
 
 import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.io.DurabilityFence.BarrierRefusedException;
+import io.sirix.page.StoreFeatures;
+import io.sirix.page.UberPage;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -136,7 +138,7 @@ final class DurabilityFenceTest {
     // An unknown outcome reported afterwards for another reason does not replace the first failure.
     final IllegalStateException later = new IllegalStateException("later");
     final CommitOutcomeUnknownException unknown =
-        fence.commitOutcomeUnknown("shop", "orders", 3, 1_700_000_000_000_000L, later);
+        fence.commitOutcomeUnknown("shop", "orders", 3, 1_700_000_000_000_000L, new UberPage(3), later);
     assertSame(fatal, fence.failedBarrier());
     assertSame(later, unknown.getCause());
     assertSame(fatal, assertThrows(BarrierRefusedException.class, () -> guarded.force(true)).getCause());
@@ -155,9 +157,10 @@ final class DurabilityFenceTest {
     final IllegalStateException cause = new IllegalStateException("hardening failed without a failed barrier");
     final Instant timestamp = Instant.parse("2026-12-24T08:00:00.123456Z");
     final long micros = timestamp.getEpochSecond() * 1_000_000L + timestamp.getNano() / 1_000L;
-    final CommitOutcomeUnknownException first = fence.commitOutcomeUnknown("shop", "orders", 4, micros, cause);
-    final CommitOutcomeUnknownException second =
-        fence.commitOutcomeUnknown("shop", "orders", 5, micros + 1L, new IllegalStateException("later"));
+    final CommitOutcomeUnknownException first =
+        fence.commitOutcomeUnknown("shop", "orders", 4, micros, new UberPage(4), cause);
+    final CommitOutcomeUnknownException second = fence.commitOutcomeUnknown("shop", "orders", 5, micros + 1L,
+        new UberPage(5), new IllegalStateException("later"));
 
     assertEquals(4, first.getRevision());
     assertEquals(timestamp, first.getCommitTimestamp());
@@ -195,7 +198,7 @@ final class DurabilityFenceTest {
     doThrow(new IOException("EIO")).when(channel).force(true);
     assertSame(DurabilityFence.of(resource), DurabilityFence.of(resource.resolve("..").resolve("data")));
     assertThrows(IOException.class, () -> DurabilityFence.of(resource).guard(channel, false).force(true));
-    DurabilityFence.of(resource).commitOutcomeUnknown("shop", "orders", 1, 0L, new IOException("EIO"));
+    DurabilityFence.of(resource).commitOutcomeUnknown("shop", "orders", 1, 0L, new UberPage(1), new IOException("EIO"));
 
     DurabilityFence.of(neighbour).guard(neighbourChannel, false).force(true);
     verify(neighbourChannel, times(1)).force(true);
@@ -213,6 +216,56 @@ final class DurabilityFenceTest {
     assertNull(DurabilityFence.of(resource).failedBarrier());
     DurabilityFence.of(resource).guard(channel, false).force(false);
     verify(channel, times(1)).force(false);
+  }
+
+  /**
+   * Clause 3: the published root is there when the fence becomes visible, the first one stays, no
+   * holder of a root can change it, it follows a rename, and it is gone with the fence.
+   */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void theFenceKeepsThePublishedRootUntilItEnds(final boolean truncation) {
+    final Path resource = directory.resolve("a").resolve("data");
+    final UberPage beacon = new UberPage(9);
+    assertSame(beacon, DurabilityFence.openingRoot(resource, beacon));
+    final DurabilityFence fence = DurabilityFence.of(resource);
+    assertSame(beacon, DurabilityFence.openingRoot(resource, beacon), "a resource without a failure");
+    assertFalse(DurabilityFence.keepsPublishedRoot(resource));
+
+    final UberPage published = new UberPage(4, StoreFeatures.NONE);
+    if (truncation) {
+      fence.leaveHistoryInDoubt(published);
+      fence.leaveHistoryInDoubt(new UberPage(5));
+    } else {
+      fence.commitOutcomeUnknown("shop", "orders", 4, 0L, published, new IOException("EIO"));
+      fence.commitOutcomeUnknown("shop", "orders", 5, 1L, new UberPage(5), new IOException("later"));
+    }
+    published.addFeatures(StoreFeatures.CONDITIONAL_WRITE_METADATA_FEATURES);
+    final UberPage first = DurabilityFence.openingRoot(resource, beacon);
+    first.addFeatures(StoreFeatures.CONDITIONAL_WRITE_METADATA_FEATURES);
+    first.setBootstrap(true);
+
+    final Path moved = directory.resolve("b").resolve("data");
+    DurabilityFence.moveUnder(resource.getParent(), moved.getParent());
+    assertSame(beacon, DurabilityFence.openingRoot(resource, beacon), "the name is free again");
+    final UberPage second = DurabilityFence.openingRoot(moved, beacon);
+    assertNotSame(first, second);
+    assertEquals(3, second.getRevisionNumber());
+    assertEquals(StoreFeatures.NONE, second.getFeatures());
+    assertFalse(second.isBootstrap());
+    assertTrue(DurabilityFence.keepsPublishedRoot(moved));
+
+    DurabilityFence.discardUnder(moved.getParent());
+    assertSame(beacon, DurabilityFence.openingRoot(moved, beacon));
+    assertFalse(DurabilityFence.keepsPublishedRoot(moved));
+  }
+
+  /** A resource whose very first commit is uncertain has published nothing. */
+  @Test
+  void theFenceOfAFirstCommitKeepsAnEmptyRoot() {
+    final Path resource = directory.resolve("a").resolve("data");
+    DurabilityFence.of(resource).commitOutcomeUnknown("shop", "orders", 0, 0L, new UberPage(), new IOException("EIO"));
+    assertTrue(DurabilityFence.openingRoot(resource, new UberPage(1)).isBootstrap());
   }
 
   @Test

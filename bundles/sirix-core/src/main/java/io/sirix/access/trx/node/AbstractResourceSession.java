@@ -1101,7 +1101,8 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     final DurabilityFence fence = durabilityFence();
     return fence == null
         ? null
-        : fence.commitOutcomeUnknown(databaseName(), resourceConfig.getName(), revision, commitTimestampMicros, cause);
+        : fence.commitOutcomeUnknown(databaseName(), resourceConfig.getName(), revision, commitTimestampMicros,
+            lastCommittedUberPage.get(), cause);
   }
 
   private String databaseName() {
@@ -1135,7 +1136,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     if (fence == null || fence.failedBarrier() == null) {
       return false;
     }
-    fence.leaveHistoryInDoubt();
+    fence.leaveHistoryInDoubt(lastCommittedUberPage.get());
     return true;
   }
 

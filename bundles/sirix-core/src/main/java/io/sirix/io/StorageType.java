@@ -361,7 +361,10 @@ public enum StorageType {
         if (compatibility != null) {
           compatibility.requireResource(resourceConf.resourcePath);
           compatibility.uberPage().getFeatures().requireReadable();
-          return p.createStorage(resourceConf, compatibility.uberPage());
+          return p.createStorage(resourceConf,
+              DurabilityFence.openingRoot(
+                  resourceConf.resourcePath.resolve(ResourceConfiguration.ResourcePaths.DATA.getPath()),
+                  compatibility.uberPage()));
         }
         return p.createStorage(resourceConf);
       }
