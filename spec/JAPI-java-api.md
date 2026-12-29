@@ -317,7 +317,7 @@ A program that stores, reads and queries through `sirix-core` and `sirix-query`,
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [build.gradle](../bundles/sirix-query/build.gradle)
-- **Verified by:** **Planned:** a script that compiles a program against a published `sirix-query` alone.
+- **Verified by:** [first-program.sh](../tests/examples/first-program.sh) in its mode `build`: Maven and Gradle compile and run the documented program against a published `sirix-query` alone.
 - **Evidence class:** code+test (local execution)
 - **Gap/note:** Checked for `sirix-query` only. Transitive closure of the other modules belongs to JAPI-101.
 

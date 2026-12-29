@@ -624,6 +624,37 @@ jobs:
           -Dsonar.qualitygate.wait=true -Dsonar.qualitygate.timeout=600
           '-Dorg.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=1g'
 
+  FirstProgram:
+    name: First program (Maven and Gradle)
+    needs: Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '25'
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+      # A copy of docs/examples/first-program, unchanged: what a stranger gets today.
+      - name: Run the copy against the release it names
+        run: tests/examples/first-program.sh release
+      - name: Restore build output
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            **/build
+          key: build-${{ github.run_id }}
+      # A version of its own, so that no cache can serve the release in its place.
+      - name: Run the copy against this build (JAPI-116, JAPI-117)
+        run: |
+          ./gradlew :sirix-core:publishToMavenLocal :sirix-query:publishToMavenLocal \
+            -Pversion=0.0.0-first-program "-Dmaven.repo.local=$RUNNER_TEMP/first-program"
+          tests/examples/first-program.sh build 0.0.0-first-program "$RUNNER_TEMP/first-program"
+
   TestPlatforms:
     name: Cross-platform tests (${{ matrix.os }} / ${{ matrix.lane.name }})
     needs: Build
