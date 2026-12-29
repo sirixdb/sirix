@@ -121,7 +121,7 @@ Decided already, with their dates, on the condition that nothing gets measurably
    `SirixDeweyID.newBetween` before the freeze. The price is none for stores without Dewey IDs; IDs already stored stay as
    they are. This and three more faults are [listed with examples](FORMAT_INTEGRATION.md#found-on-main-as-well).
 6. **Pull request #1673**: part 5 needs its last state. Recommended: merge it first.
-7. **The two evidence manifests** of parts 1 and 5, which the script cannot record on a joined branch
+7. **The evidence manifest of part 5** (7 entries), which the script cannot record on a joined branch
    ([why](FORMAT_INTEGRATION.md#left-for-a-pull-request)).
 
 ## Validation
@@ -141,6 +141,6 @@ Run on 2026-12-28 and 2026-12-29 on JDK 25, one Gradle task at a time, Error Pro
 | Traceability | 389 requirements, no defect |
 | Changed-source mutation, 16 parts over 117 changed source files | 11,594 runs, no mutant open. The branch adds 126 entries: 122 equivalent, each with its proof, and 4 that an allocation test outside the lane kills, with their evidence |
 
-Tests of main whose **input** had to change, with their assertions as they were: `RestoreWindowConformanceTest` and
-`XmlTemporalFunctionsTest` wrote a settings file without its checksum (CONF-114), and the first also stored node histories
-that go down, which VER-207 excludes. `RestoreWindowHistories` has the ascending ones.
+Tests of main whose **input** had to change, with their assertions as they were: `RestoreWindowConformanceTest`,
+`XmlTemporalFunctionsTest` and `XmlValidTimeBoundReaderAllocationBudgetTest` wrote a settings file without its checksum
+(CONF-114), and the first also stored node histories that go down, which VER-207 excludes. `RestoreWindowHistories` has the ascending ones.
