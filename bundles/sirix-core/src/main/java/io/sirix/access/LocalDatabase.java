@@ -799,6 +799,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
     } else if (Files.notExists(resourceFile)) {
       DurableFiles.syncDirectory(resourceFile.getParent());
       AbstractResourceSession.forgetCommitRecovery(resourceFile);
+      DurabilityFence.discardUnder(resourceFile);
       forgetResource(resourceFile, canonicalName);
     }
 
@@ -819,11 +820,8 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
    */
   private void removePersistentResourceDirectory(final Path resourceFile) {
     final Path tombstone = resourceFile.resolveSibling(InMemoryResources.RETIRED_MARKER + UUID.randomUUID());
-    try {
-      DurableFiles.rename(resourceFile, tombstone);
-    } catch (final IOException e) {
-      throw new SirixIOException("Could not remove resource " + resourceFile, e);
-    }
+    moveDirectory(resourceFile, tombstone);
+    DurabilityFence.discardUnder(tombstone);
     SirixFiles.recursiveRemove(tombstone);
   }
 
@@ -956,6 +954,10 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
         }
         closeResourceFamily(stagedPath);
         requirePersistentStaging(stagedPath);
+        requirePublishableResource(stagedPath);
+        if (Files.exists(derivedCompanion(stagedPath))) {
+          requirePublishableResource(derivedCompanion(stagedPath));
+        }
         closeResourceFamily(resourceDirectory(target));
         ReplacementNames.writePublishMarker(resourceDirectory(target), target);
         ReplacementNames.writePublishMarker(stagedPath, target);
@@ -1072,12 +1074,21 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
       if (DerivedIndexMaintainer.isDerivedResourceName(candidate.getFileName().toString())
           && record.companion().equals(ResourceConfiguration.deserialize(candidate).resourceUuid)) {
         forgetResourcePath(candidate, candidate.getFileName().toString());
-        // moveResource retires the destination path before admitting the relocated source.
         moveDirectory(candidate, companion);
         return;
       }
     }
     throw new SirixIOException("Missing replacement companion for " + source);
+  }
+
+  private void requirePublishableResource(final Path resource) {
+    final DurabilityFence fence =
+        DurabilityFence.of(resource.resolve(ResourceConfiguration.ResourcePaths.DATA.getPath()));
+    final CommitOutcomeUnknownException unknown = fence.unknownOutcome(true);
+    if (unknown != null) {
+      throw unknown;
+    }
+    fence.requireSettledHistory();
   }
 
   private void requirePersistentStaging(final Path stagedPath) {
@@ -1151,7 +1162,13 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
    */
   private void moveDirectory(final Path from, final Path to) {
     try {
-      DurableFiles.rename(from, to);
+      try {
+        DurableFiles.rename(from, to);
+      } finally {
+        if (Files.notExists(from) && Files.exists(to)) {
+          DurabilityFence.moveUnder(from, to);
+        }
+      }
     } catch (final IOException e) {
       throw new SirixIOException("Could not move resource " + from + " to " + to, e);
     }

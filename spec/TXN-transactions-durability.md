@@ -1100,10 +1100,17 @@ If durability cannot be determined, including an I/O error during harden/fsync, 
    that operation it MUST complete and then throw it. The work of a transaction MUST NOT be
    discarded without telling its owner.
 5. **Reopen.** The fence ends when the last handle of the open database instance is closed, or
-   with the process; removing the resource ends it too. Nothing else in the process may end it.
+   with the process; only successful durable removal of the resource ends it earlier. Cache or
+   recovery bookkeeping, failed removal and restored moves MUST NOT end it. The fence MUST follow
+   each renamed resource directory, including its derived companion and restoration moves.
+   Nothing else in the process may end it.
    A removal that first admits the resource's writer (TXN-311) is refused at that admission
    under clause 3 and removes nothing, so the fence stands; a removal that admits no writer
    proceeds.
+   Publication of staged content with an unknown outcome MUST be refused before recording or
+   moving anything, with the same refusal exception and outcome as writer admission. The target
+   MUST stay untouched and readable, including after a crash; failed replacement cleanup MUST
+   remove the staged resource durably or retain its fence.
    A call that created the resource it then failed to commit to, and removes it again
    (`createResource` for revision 0, the parallel import, a REST creation or replacement), has
    made the outcome known: nothing of the call exists. It MUST then report an ordinary failure,

@@ -18,6 +18,7 @@ import java.nio.channels.FileLock;
 import java.nio.channels.ReadableByteChannel;
 import java.nio.channels.WritableByteChannel;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -101,6 +102,19 @@ public final class DurabilityFence {
   public static void discardUnder(final Path directory) {
     final Path root = key(directory);
     REGISTRY.keySet().removeIf(path -> path.startsWith(root));
+  }
+
+  public static void moveUnder(final Path from, final Path to) {
+    final Path source = key(from);
+    final Path target = key(to);
+    final var entries = new ArrayList<>(REGISTRY.entrySet());
+    for (final var entry : entries) {
+      if (entry.getKey().startsWith(source)) {
+        final Path destination = target.resolve(source.relativize(entry.getKey()));
+        REGISTRY.put(destination, entry.getValue());
+        REGISTRY.remove(entry.getKey(), entry.getValue());
+      }
+    }
   }
 
   private static Path key(final Path directory) {

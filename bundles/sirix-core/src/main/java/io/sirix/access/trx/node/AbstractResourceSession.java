@@ -250,8 +250,6 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
   public static void forgetCommitRecovery(final Path resource) {
     // One marker per resource: deletion must not scan unrelated recovery owners.
     RECOVERY_REQUIRED.remove(commitFile(resource));
-    // spec: TXN-705 clause 5 -- removing the resource ends its fence too.
-    DurabilityFence.discardUnder(resource);
   }
 
   private static Path commitFile(final Path resource) {
