@@ -7,6 +7,7 @@ import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixPreconditionFailedException;
 import io.sirix.exception.SirixRevisionPrunedException;
+import io.sirix.exception.SirixUsageException;
 import io.sirix.index.path.summary.PathSummaryReader;
 
 import org.jspecify.annotations.Nullable;
@@ -54,8 +55,8 @@ public interface NodeTrx extends NodeReadOnlyTrx {
    * implementation attempts to log the failure and flag the resource for repair; this transaction is
    * then terminal — further mutations and commits are rejected, it cannot be retried or rolled back
    * into a usable state. {@code close()} is clean when no uncommitted successor edits remain;
-   * otherwise it refuses dirty close, and closing the resource session discards those edits after
-   * fencing the worker. {@code spec: TXN-307}</li>
+   * otherwise it discards those edits, releases the writer and reports their loss with a
+   * {@link SirixUsageException}. {@code spec: TXN-307}</li>
    * <li><b>Known pre-commit-point failure</b> — an exception for a failure known to precede the
    * commit point means nothing was committed. No revision number is consumed and uncommitted work is
    * retained. Recoverable pre-hook failures permit retry; late storage failures can leave the writer

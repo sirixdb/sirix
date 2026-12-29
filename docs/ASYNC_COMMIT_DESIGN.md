@@ -86,11 +86,8 @@ preserving changes the successor made while hardening was in flight.
 - **Failure classification.** The
   [`NodeTrx.commit()` contract](../bundles/sirix-core/src/main/java/io/sirix/api/NodeTrx.java)
   owns the implemented durability outcomes and terminal-writer restrictions.
-  A hardening failure whose outcome is unknown fences the resource
-  ([TXN-705](../spec/TXN-transactions-durability.md#txn-705--unknown-durability-outcome-and-no-fsync-retry)):
-  the first operation that waits for the failed commit, which can be a mutation, a commit or the
-  close, throws `CommitOutcomeUnknownException` once; every later write is refused with the same
-  report, and the edits made after the pipelined commit are discarded at close.
+  For resolving an unknown outcome, see the
+  [operations guide](operations.md#a-commit-with-an-unknown-outcome).
 - **Lineage.** Epoch N+1's page transaction is created from the pending
   (phase-1-complete, canonical in memory) uber page of revision N, not from
   `lastCommittedUberPage`. The depth-1 pipeline makes the pending chain at
@@ -107,8 +104,8 @@ All routes close the detached predecessor and
 retire its pending root even when hardening fails; a hardening failure remains
 terminal after the permit is released.
 
-Public transaction close retains its dirty-transaction protection. Resource-session
-close can explicitly abort a dirty successor after fencing the failed predecessor;
+Public transaction close follows the terminal-writer rules of the commit contract linked above.
+Resource-session close can explicitly abort a dirty successor after fencing the failed predecessor;
 see [`ResourceSession.close()`](../bundles/sirix-core/src/main/java/io/sirix/api/ResourceSession.java).
 The [database hook contract](hooks.md) owns callback timing, error handling, retirement,
 capacity and lock order. All hardening paths, including inline setup/submission

@@ -489,6 +489,12 @@ admission must establish the marker before recovery can proceed. Successful
 explicit resource deletion retires this guard. It does not replace a persistent
 marker across process exit.
 
+`IN_MEMORY` has no durable state to recover and never writes a `.commit` marker,
+including after a failed commit or teardown. It does not retain a durable-recovery
+admission guard; once the failed transaction releases ownership, another writer
+can open. This exception is based on storage durability, not truncate support:
+a durable backend that cannot truncate still refuses unsafe admission.
+
 ### A commit with an unknown outcome
 
 When a force of a commit fails, or the commit fails after hardening started and before the commit
@@ -533,10 +539,10 @@ try {
 ```
 
 Behind a layer that wraps failures, `CommitOutcomeUnknownException.findIn(failure)` finds the
-exception. The REST API answers 500 with `commitOutcome`, `database`, `resource`, `revision` and
-`commitTimestamp`; an MCP tool returns the code `commit_outcome_unknown` or `commit_outcome_refused`
-with the same values; the command line ends with exit status 3. Each of them opens the database per
-request, so the history of the resource then shows whether the revision exists with that timestamp.
+exception. For interface-specific reports and history checks, see the
+[REST schema](../bundles/sirix-rest-api/src/main/resources/openapi.yaml),
+[MCP error contract](MCP_SERVER_DESIGN.md#labels-and-guarded-revert) and
+[CLI exit statuses](../bundles/sirix-kotlin-cli/README.md#exit-status).
 
 The outcome is resolved when the last user of the open database is gone. A server whose requests on
 that database always overlap never reaches that point: the resource stays readable, refuses every
@@ -556,12 +562,6 @@ and repeat the truncation if it is still needed.
 The answer after a reopen comes from the files as the operating system returns them. If the
 device itself lost data that an earlier, successful force had acknowledged, no answer of the engine
 can be trusted; see [the commit protocol and integrity limits](DISK_FORMAT.md).
-
-`IN_MEMORY` has no durable state to recover and never writes a `.commit` marker,
-including after a failed commit or teardown. It does not retain a durable-recovery
-admission guard; once the failed transaction releases ownership, another writer
-can open. This exception is based on storage durability, not truncate support:
-a durable backend that cannot truncate still refuses unsafe admission.
 
 ---
 

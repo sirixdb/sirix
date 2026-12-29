@@ -151,10 +151,10 @@ Every surviving or uncovered changed-line mutant is resolved in exactly one of f
 4. **The mutated code is removed.** A mutant with no observable effect at all is telling you the
    code has none either.
 
-An *uncovered* changed-line mutant is never recorded as either kind: a mutant that no test executed
-has shown nothing about the code, so only a behaviour test, a requirement citation or lane
-association that makes existing tests run, or removing the code resolves it. Untested new code is a
-finding, not the absence of one.
+An *uncovered* changed-line mutant is resolved under
+[CONV-202](../spec/CONV-conventions.md#conv-202--pr-mutation-verdict-with-dispositions), which owns
+the permitted resolutions and the narrow exception for process-ending calls. Untested new code is
+a finding, not the absence of one.
 
 Both kinds of record are per-mutant, reviewed beside the diff and re-confirmed when their method
 changes. There are no class-, file-, line- or mutator-wide waivers, because a waiver that broad
