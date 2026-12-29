@@ -31,6 +31,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.TreeMap;
+import java.util.concurrent.Callable;
+import java.util.concurrent.FutureTask;
 import java.util.function.Consumer;
 import java.util.stream.IntStream;
 import static io.sirix.page.NodeHistoryImage.REMOVED;
@@ -717,6 +719,106 @@ final class NodeHistoryJoinedListsConformanceTest {
         assertEquals(alone, NodeHistoryFrame.longLists(page.getSlottedPage()), "group " + group + " of " + smallest);
         assertEquals(nodes - alone, NodeHistoryFrame.joinedLists(page.getSlottedPage()));
       }
+      page.close();
+    }
+  }
+
+  /** The last node of a page counts for its group: here it alone makes the second one the larger. */
+  @Test
+  void theLastNodeOfAPageCountsForItsGroup() {
+    final int[] sizes = {30, 15, 16};
+    final Object[] entries = new Object[SLOTS];
+    for (int group = 0; group < 3; group++) {
+      final int multiple = 2 + group;
+      final int[] common = Arrays.stream(irregular(45, 50)).map(revision -> multiple * revision + 1).toArray();
+      for (int i = 0; i < sizes[group]; i++) {
+        entries[300 * group + i] = behind(1 + i, common);
+      }
+    }
+    final KeyValueLeafPage page = read(UNSALTED, written(entries));
+    assertEquals(3, NodeHistoryFrame.commonLists(page.getSlottedPage()), "fixture: three groups");
+    final KeyValueLeafPage working = workingPage(UNSALTED, PAGE_KEY, 901);
+    working.copyNodeHistoryRuns(page, page.getSlotBitmap());
+    page.close();
+    // The first node of the page changes and leaves its group, so 29, 15 and 16 are left.
+    final int[] third = behind(17, Arrays.stream(irregular(45, 50)).map(revision -> 4 * revision + 1).toArray());
+    entries[0] = concat(third, new int[] {901});
+    working.setRecord(record(PAGE_KEY * SLOTS, entries[0]));
+    final byte[] image = write(UNSALTED, working);
+    working.close();
+    final KeyValueLeafPage changed = read(UNSALTED, image);
+    try {
+      assertSays(entries, changed);
+      assertEquals(61, NodeHistoryFrame.joinedLists(changed.getSlottedPage()));
+      assertEquals(0, NodeHistoryFrame.longLists(changed.getSlottedPage()));
+    } finally {
+      changed.close();
+    }
+  }
+
+  /** What a thread writes must not depend on the memory that its earlier pages left. */
+  @Test
+  void theFirstPageOfAThreadIsTheSameAsAnyOther() throws Exception {
+    final int[] common = irregular(40, 400);
+    final Object[] entries = twoGroups();
+    for (int i = 0; i < 40; i++) {
+      entries[720 + i] = behind(1 + i, common);
+    }
+    final byte[] expected = written(entries);
+    assertTrue(hasJoinedLists(expected), "fixture");
+    assertArrayEquals(expected, onAFreshThread(() -> written(entries)), "written from lists");
+    final KeyValueLeafPage page = read(UNSALTED, expected);
+    try {
+      assertArrayEquals(expected, onAFreshThread(() -> {
+        final KeyValueLeafPage working = workingPage(UNSALTED, page.getPageKey(), page.getRevision());
+        try {
+          working.copyNodeHistoryRuns(page, page.getSlotBitmap());
+          return write(UNSALTED, working);
+        } finally {
+          working.close();
+        }
+      }), "written from joined lists");
+    } finally {
+      page.close();
+    }
+  }
+
+  private static byte[] onAFreshThread(final Callable<byte[]> work) throws Exception {
+    final FutureTask<byte[]> task = new FutureTask<>(work);
+    final Thread thread = new Thread(task, "fresh-encoder");
+    thread.start();
+    return task.get();
+  }
+
+  /** The room that joined lists may take is what the lists of all slots leave. */
+  @Test
+  void theBytesOfAllSlotsAreCounted() {
+    final Object[] entries = entries(OWNS, List.of(SHARED, LATE), 0, 0, 1);
+    for (int slot = 100; slot < 140; slot++) {
+      entries[slot] = ascending(slot, 1 + slot % 9);
+    }
+    entries[200] = irregular(3, 90);
+    entries[201] = entries[200];
+    final KeyValueLeafPage page = working(image());
+    try {
+      for (int slot = 100; slot < SLOTS; slot++) {
+        if (entries[slot] != null) {
+          page.setRecord(record(PAGE_KEY * SLOTS + slot, entries[slot]));
+        }
+      }
+      write(UNSALTED, page); // which puts the records into their slots
+      int expected = 0;
+      for (int slot = 0; slot < SLOTS; slot++) {
+        if (entries[slot] instanceof int[]) {
+          expected += (int) page.getSlot(slot).byteSize();
+        }
+      }
+      final NodeHistoryEncoder encoder = NodeHistoryEncoder.begin();
+      encoder.add(page);
+      final int[] slotsOf = new int[SLOTS + 2];
+      assertEquals(expected, encoder.countSlots(slotsOf));
+      assertEquals(46, Arrays.stream(slotsOf).sum());
+    } finally {
       page.close();
     }
   }

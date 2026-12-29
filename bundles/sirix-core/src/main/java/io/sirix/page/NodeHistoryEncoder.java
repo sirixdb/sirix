@@ -83,6 +83,8 @@ final class NodeHistoryEncoder {
   private final int[] table = new int[TABLE_SIZE];
   /** The lists that are in {@link #table}: 1 to this one. */
   private int hashed;
+  /** How often a list of a page under modification was looked for in {@link #table}. */
+  private int searches;
 
   private final NodeHistoryLanes lanes = new NodeHistoryLanes();
   private final NodeHistoryJoiner joiner = new NodeHistoryJoiner();
@@ -124,6 +126,7 @@ final class NodeHistoryEncoder {
     encoder.lists = 0;
     encoder.packedEnd = 0;
     encoder.hashed = 0;
+    encoder.searches = 0;
     return encoder;
   }
 
@@ -262,6 +265,7 @@ final class NodeHistoryEncoder {
       return other;
     }
     // The list is compared where it is and copied only when it is new to the page.
+    searches++;
     int place = placeOf(frame, from, bytes);
     while (table[place] != 0) {
       if (equalsList(table[place], frame, from, bytes, form)) {
@@ -273,6 +277,11 @@ final class NodeHistoryEncoder {
         ? copyShort(frame, from, bytes / Integer.BYTES)
         : copyLong(frame, from, bytes, form);
     return lists;
+  }
+
+  /** The work of a commit beside the comparison of neighbours: a budget test counts it. */
+  int searches() {
+    return searches;
   }
 
   private int copyShort(final MemorySegment frame, final long from, final int count) {

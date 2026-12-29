@@ -32,6 +32,7 @@ import java.util.SortedMap;
 import java.util.TreeMap;
 import java.util.concurrent.Callable;
 import java.util.concurrent.FutureTask;
+import java.util.stream.IntStream;
 import static io.sirix.page.NodeHistoryImage.REMOVED;
 import static io.sirix.page.NodeHistoryPageFixture.SLOTS;
 import static io.sirix.page.NodeHistoryPageFixture.UNSALTED;
@@ -978,6 +979,32 @@ final class NodeHistoryPageConformanceTest {
       return write(UNSALTED, page);
     } finally {
       page.close();
+    }
+  }
+
+  /**
+   * Work budget: a commit writes every slot of a page it changed. Neighbours mostly say the same, or
+   * the same in turns, and then their list is looked for among all lists of the page only once.
+   */
+  @Test
+  void aListThatNeighboursRepeatIsLookedForOnce() {
+    final int[][] lists = {{1, 5}, IntStream.range(3, 40).map(i -> i * i).toArray(), {1, 7}};
+    for (int different = 1; different <= 3; different++) {
+      final Object[] entries = new Object[SLOTS];
+      for (int slot = 0; slot < SLOTS; slot++) {
+        entries[slot] = lists[slot % different];
+      }
+      final KeyValueLeafPage working = workingPage(UNSALTED, 3, 2_000, entries, false);
+      try {
+        write(UNSALTED, working); // which puts the records into their slots
+        final NodeHistoryEncoder encoder = NodeHistoryEncoder.begin();
+        encoder.add(working);
+        assertEquals(different < 3
+            ? different
+            : SLOTS, encoder.searches(), different + " lists in turns");
+      } finally {
+        working.close();
+      }
     }
   }
 }
