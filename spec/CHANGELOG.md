@@ -2,15 +2,17 @@
 
 ## 1.0.0 (unreleased)
 
-- Add [JAPI-311](JAPI-java-api.md#japi-311--a-store-creates-only-a-database-that-is-not-there).
-  Every `create` of the library stores refuses the name of an existing database, before it reads its
-  input. It used to remove that database first. A creation that fails leaves its name free.
-- Add [TXN-206](TXN-transactions-durability.md#txn-206--a-closed-resource-opens-and-creates-nothing).
-  Once a resource is closed, no reader can be opened on it, and an attempt creates no file. The name
-  of a removed database or resource is free when the removal returns.
-- Add [TXN-617](TXN-transactions-durability.md#txn-617--creating-a-database-says-why-it-failed).
-  Creating a database answers `false` only if the target is taken. A filesystem failure is raised
-  with its path and cause, and a store no longer removes a database because of one.
+- Add [JAPI-118](JAPI-java-api.md#japi-118--a-new-version-in-one-call) and
+  [JAPI-308](JAPI-java-api.md#japi-308--a-new-version-keeps-the-identity-of-its-fields). One call stores
+  a complete new JSON document as the next revision and returns the difference. In an import, a field
+  that keeps its name and its JSON type keeps its node key, so its history goes on when the value
+  changes. This changes the difference and the node keys after `jn:import`, not its document, and no
+  stored byte changes its form.
+- Add [JAPI-114](JAPI-java-api.md#japi-114--one-jvm-option) to
+  [JAPI-117](JAPI-java-api.md#japi-117--one-dependency-is-enough-to-compile). A program needs one JVM
+  option, `--add-modules=jdk.incubator.vector`; the first call names it when it is missing; the
+  library leaves standard output to the program; `sirix-query` alone is enough to compile. No stored
+  byte changes.
 - Add [TXN-912](TXN-transactions-durability.md#txn-912--a-write-takes-effect-or-is-refused). A call that
   returns normally has taken effect, however large the value and however full the page, and a commit
   stores what the transaction read. A change that cannot be stored is refused with an exception that
@@ -110,6 +112,12 @@
   a failed open of a read transaction, a path summary or a storage reader releases everything it
   acquired and leaves the session usable, also after an interrupted read closed a shared file
   channel or a grown file could not be mapped.
+- Add [TXN-206](TXN-transactions-durability.md#txn-206--a-closed-resource-opens-and-creates-nothing).
+  Once a resource is closed, no reader can be opened on it, and an attempt creates no file. The name
+  of a removed database or resource is free when the removal returns.
+- Add [TXN-617](TXN-transactions-durability.md#txn-617--creating-a-database-says-why-it-failed).
+  Creating a database answers `false` only if the target is taken. A filesystem failure is raised
+  with its path and cause, and a store no longer removes a database because of one.
 - Add [QRY-804](QRY-query-execution.md#qry-804--every-reader-a-query-opens-has-one-owner): in
   sirix-query the database handle owns a resource session, and the code that opens a reader closes
   it on success, refusal and exception unless the value it returns reads through it. Closing one
@@ -152,6 +160,9 @@
 - Add [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact): a copy of an XML subtree
   equals its source node by node, white space, empty comments and attribute order included. Imports
   keep trimming character data; the requirement names the calls that do.
+- Add [JAPI-311](JAPI-java-api.md#japi-311--a-store-creates-only-a-database-that-is-not-there).
+  Every `create` of the library stores refuses the name of an existing database, before it reads its
+  input. It used to remove that database first. A creation that fails leaves its name free.
 - Add XML valid time: [VER-402](VER-versioning-bitemporal.md#ver-402--xml-valid-time-records) and
   [VER-403](VER-versioning-bitemporal.md#ver-403--xml-valid-time-index) (records and index),
   [CONF-112](CONF-configuration.md#conf-112--valid-time-paths-of-an-xml-resource) (paths of an XML

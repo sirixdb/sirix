@@ -283,6 +283,7 @@ public final class Databases {
    *         contents, which stay as they are (TXN-617)
    * @throws SirixIOException if the filesystem refuses the creation; it names the path and the cause
    * @throws SirixDatabaseLockException if another process is creating the database
+   * @throws SirixUsageException if the JVM lacks an option SirixDB needs; nothing is created
    */
   public static boolean createXmlDatabase(final DatabaseConfiguration dbConfig) {
     return createTheDatabase(dbConfig.setDatabaseType(DatabaseType.XML));
@@ -297,6 +298,7 @@ public final class Databases {
    *         contents, which stay as they are (TXN-617)
    * @throws SirixIOException if the filesystem refuses the creation; it names the path and the cause
    * @throws SirixDatabaseLockException if another process is creating the database
+   * @throws SirixUsageException if the JVM lacks an option SirixDB needs; nothing is created
    */
   public static boolean createJsonDatabase(final DatabaseConfiguration dbConfig) {
     return createTheDatabase(dbConfig.setDatabaseType(DatabaseType.JSON));
@@ -350,6 +352,7 @@ public final class Databases {
   private static <T> @Nullable T createTheDatabase(final DatabaseConfiguration dbConfig,
       final NewDatabaseOwner<T> owner) {
     requireNonNull(dbConfig);
+    RuntimeRequirements.check();
     ResourceAccessScope.checkDatabase(dbConfig.getDatabaseFile(), true);
     if (isTaken(dbConfig.getDatabaseFile())) {
       return null;
@@ -806,6 +809,7 @@ public final class Databases {
   private static <M extends ResourceSession<R, W>, R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & NodeCursor> Database<M> openDatabase(
       final Path file, final User user, final DatabaseType databaseType) {
     requireNonNull(file);
+    RuntimeRequirements.check();
     ResourceAccessScope.checkDatabase(file, false);
     requireNonNull(user);
     if (!Files.exists(file)) {
@@ -1006,6 +1010,7 @@ public final class Databases {
    * @return the single global BufferManager instance
    */
   public static BufferManager getGlobalBufferManager() {
+    RuntimeRequirements.check();
     if (GLOBAL_BUFFER_MANAGER == null) {
       // Initialize with default if called before any database is opened
       initAllocator(DatabaseConfiguration.defaultSegmentAllocationSize());

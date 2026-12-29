@@ -283,12 +283,8 @@ rest_round_trip() { # the command that runs the server; none for a container
 # --- Artifacts -----------------------------------------------------------------------------------
 
 # The flags the documentation tells a user of the jars to pass (docs/QUICKSTART.md).
-jvm=(java -Xmx2g -XX:MaxDirectMemorySize=2g --enable-preview --enable-native-access=ALL-UNNAMED
-  --add-modules=jdk.incubator.vector
-  --add-exports=java.base/jdk.internal.ref=ALL-UNNAMED --add-exports=java.base/sun.nio.ch=ALL-UNNAMED
-  --add-exports=jdk.unsupported/sun.misc=ALL-UNNAMED
-  --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.lang.reflect=ALL-UNNAMED
-  --add-opens=java.base/java.io=ALL-UNNAMED --add-opens=java.base/java.util=ALL-UNNAMED)
+jvm=(java -Xmx2g -XX:MaxDirectMemorySize=2g --add-modules=jdk.incubator.vector
+  --enable-native-access=ALL-UNNAMED)
 image=
 
 smoke_archive() {
