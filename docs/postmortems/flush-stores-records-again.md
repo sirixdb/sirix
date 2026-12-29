@@ -160,3 +160,23 @@ available there, so instructions and cache lines are not counted.
 
 Memory: up to 16 pages stay in the log over a flush, at most 8 MB with both halves of each at the
 largest frame. The flushes come at the same places as on main.
+
+## For a branch that merges this one
+
+The stored form does not change, so no corpus and no golden file does. What the code around it has to keep:
+
+- `KeyValueLeafPage.reclaimFullHeap` stands before every place where a flush or the commit puts a record on a
+  page: the copy of the preserved slots in `addReferences` and the loop of `processEntries`. A new place of that
+  kind needs it as well, or its records go to overflow pages again.
+- `reclaimHeap` moves every record that the slot directory names and nothing else. A page in a form without a
+  directory must not reach it, and whatever else is stored in the heap has to be moved there too.
+- Offsets into the heap that are kept outside the page are not valid after `addReferences`. That was so for a page
+  that grows; now it is also so for a page in its largest frame.
+- `heapUsed` has to be the sum of the lengths in the directory. The move asserts it, and a page that counts too
+  much is moved too late.
+- `NodeStorageEngineWriter.resolvePageForRead` does not cache a page the last flush held. A new path that hands
+  a page of the log to a change calls `TransactionIntentLog.noteRecordPageChanged`, or the flush after next writes
+  the page although it goes on changing. No data depends on it.
+- `asyncFlush` stages the overflow pages of the pages it writes (`forEachRecordPageToWrite`), not of those it
+  holds. Those get theirs with the flush or the commit that writes them.
+- A test that fills a page with replaced records to force a record out of line has to fill it with live ones.
