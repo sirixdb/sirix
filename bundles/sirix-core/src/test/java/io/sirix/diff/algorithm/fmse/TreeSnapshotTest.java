@@ -119,9 +119,6 @@ final class TreeSnapshotTest {
     read("<l xmlns:m=\"u\">" + all + all + "</l>", null, false, tree -> assertDistinctChildren(tree, 1, 4 * 26));
   }
 
-  read("<l>" + all + all + "</l>", null, false, tree -> assertDistinctChildren(tree, 1, 3 * 26));
-  }
-
   /**
    * "Aa" and "BB" have the same hash code, so an element and an attribute can have the same name key.
    */
