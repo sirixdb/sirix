@@ -7,12 +7,14 @@ import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
+import io.sirix.node.SirixDeweyID;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import io.sirix.utils.SirixFiles;
 import io.brackit.query.atomic.QNm;
 import net.jqwik.api.ForAll;
 import net.jqwik.api.Property;
+import net.jqwik.api.constraints.IntRange;
 import net.jqwik.api.constraints.Size;
 
 import java.nio.file.Files;
@@ -31,7 +33,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * JAPI-105 and JAPI-114 against a plain list: whatever a writer did, a cursor finds exactly the
  * nodes of its revision, with their values and neighbours, and a key without a node leaves it where
  * it was. The writer's own cursor is held to the same list before every commit, so it reads its own
- * changes.
+ * changes, also across automatic flushes. Some texts are too long for a record page, and some stores
+ * keep DeweyIDs.
  */
 class CursorMoveModelPropertyTest {
 
@@ -54,12 +57,13 @@ class CursorMoveModelPropertyTest {
   @Verifies("JAPI-114")
   @Property(tries = 4)
   void aCursorFindsExactlyTheNodesOfItsRevision(@ForAll @Size(min = 4, max = 24) final List<Step> steps,
-      @ForAll final long seed) throws Exception {
+      @ForAll final long seed, @ForAll final boolean deweyIds, @ForAll @IntRange(max = 9) final int flushEvery)
+      throws Exception {
     for (final Format format : Format.values()) {
       for (final VersioningType versioning : VersioningType.values()) {
         final Path directory = Files.createTempDirectory("cursor-moves");
-        try (CursorStore store = CursorStore.create(directory, format, versioning, CHILDREN)) {
-          run(store, steps, new SplittableRandom(seed));
+        try (CursorStore store = CursorStore.create(directory, format, versioning, CHILDREN, deweyIds)) {
+          run(store, steps, new SplittableRandom(seed), deweyIds, flushEvery);
         } finally {
           SirixFiles.recursiveRemove(directory);
         }
@@ -67,22 +71,24 @@ class CursorMoveModelPropertyTest {
     }
   }
 
-  private static void run(final CursorStore store, final List<Step> steps, final SplittableRandom random)
-      throws Exception {
+  private static void run(final CursorStore store, final List<Step> steps, final SplittableRandom random,
+      final boolean deweyIds, final int flushEvery) throws Exception {
     final List<Child> children = initialChildren(store);
     // revisions.get(i) is what revision i + 1 holds.
     final List<List<Child>> revisions = new ArrayList<>();
     revisions.add(List.copyOf(children));
     long maxKey;
-    try (NodeCursor writer = store.writer()) {
+    try (NodeCursor writer = flushEvery == 0
+        ? store.writer()
+        : store.writerFlushingEvery(flushEvery)) {
       maxKey = CursorStore.transaction(writer).getMaxNodeKey();
       for (final Step step : steps) {
         // A handful of neighbours and strangers per step, so that a page is met changed and unchanged.
         for (int i = 0; i < 5; i++) {
           final int at = random.nextInt(children.size());
           switch (step) {
-            case CHANGE -> change(store, writer, children, at, "changed " + random.nextInt(1_000_000));
-            case INSERT -> insertAfter(store, writer, children, at, "inserted " + random.nextInt(1_000_000));
+            case CHANGE -> change(store, writer, children, at, text("changed ", random));
+            case INSERT -> insertAfter(store, writer, children, at, text("inserted ", random));
             case REMOVE -> remove(store, writer, children, at);
             default -> {
             }
@@ -105,7 +111,29 @@ class CursorMoveModelPropertyTest {
     for (int revision = 1; revision <= revisions.size(); revision++) {
       try (NodeCursor reader = store.reader(revision)) {
         moveAround(store, reader, revisions.get(revision - 1), maxKey, random);
+        if (deweyIds) {
+          assertDeweyIdsAscend(reader, revisions.get(revision - 1));
+        }
       }
+    }
+  }
+
+  /** One text in four is too long to lie in a record page. */
+  private static String text(final String prefix, final SplittableRandom random) {
+    final String text = prefix + random.nextInt(1_000_000);
+    return random.nextInt(4) == 0
+        ? text + " long".repeat(300)
+        : text;
+  }
+
+  /** The DeweyID a cursor reports is the one of the record it stands on: they ascend in document order. */
+  private static void assertDeweyIdsAscend(final NodeCursor cursor, final List<Child> children) {
+    SirixDeweyID previous = null;
+    for (final Child child : children) {
+      assertTrue(cursor.moveTo(child.key()));
+      final SirixDeweyID own = CursorStore.transaction(cursor).getDeweyID();
+      assertTrue(previous == null || previous.compareTo(own) < 0, "the DeweyID of " + child.key());
+      previous = own;
     }
   }
 

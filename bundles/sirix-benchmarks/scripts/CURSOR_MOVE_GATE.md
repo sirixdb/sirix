@@ -7,6 +7,11 @@ results are in [CURSOR_PAGE_LOOKUP.md](../../../docs/CURSOR_PAGE_LOOKUP.md).
 Both arms run the same workload, `CursorMoveBenchmark`, which uses the public API only. The stage
 `build` lays it over the reference commit.
 
+The operations are the moves (`moveTo`, first child, both siblings, parent, a key without a node),
+reads of a record, opening and closing a cursor with one move (`open`), and one commit of 64 changed
+texts (`commit`). The last two exist for `TRANSACTIONS=READ` only and run last, because they change
+the store.
+
 | Stage | Answers | Needs |
 | --- | --- | --- |
 | `build` | | git, Gradle |
@@ -42,6 +47,8 @@ $kit all /tmp/moves-tiny
   A garbage collection inside a count would add tens of instructions per operation to one arm by
   chance, so the heap is cleared before each count, the young generation is large, and a count that a
   collection ran into is refused.
+  The report also compares the size of both stores after the last commit: a larger one is marked, since
+  no stored byte may be added.
 - `allocation` marks any growth. The counter is exact, so there is no tolerance.
 - `time` follows the [benchmark protocol](../../../docs/DEVELOPMENT.md#the-benchmark-protocol): it
   stops by the protocol's rule unless `PAIRS` fixes the number. With `SIRIX_BENCH_LEDGER` the run also

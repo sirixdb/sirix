@@ -118,7 +118,7 @@ stage_counts() {
   need_cmd valgrind
   need_cmd callgrind_control "part of valgrind"
   each_shape count_shape
-  report counts "$out/counts" --operations "$((${BATCHES:-80} * 4096))" | tee "$out/counts.md"
+  report counts "$out/counts" | tee "$out/counts.md"
 }
 
 allocate_shape() { # <arm> <format> <versioning> <transaction> <keys>

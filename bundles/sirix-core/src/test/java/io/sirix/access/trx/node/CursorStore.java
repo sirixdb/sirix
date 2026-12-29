@@ -48,12 +48,14 @@ public final class CursorStore implements AutoCloseable {
   private final Format format;
   private final Database<?> database;
   private final ResourceSession<? extends NodeReadOnlyTrx, ? extends NodeTrx> session;
+  private final long databaseId;
 
   private CursorStore(final Format format, final Database<?> database,
       final ResourceSession<? extends NodeReadOnlyTrx, ? extends NodeTrx> session) {
     this.format = format;
     this.database = database;
     this.session = session;
+    this.databaseId = session.getResourceConfig().getDatabaseId();
   }
 
   /** Create a store and commit a document with the given number of children as revision 1. */
@@ -83,15 +85,7 @@ public final class CursorStore implements AutoCloseable {
           document.append(i);
         }
       }
-      document.append(']');
-      Databases.createJsonDatabase(new DatabaseConfiguration(file));
-      final Database<JsonResourceSession> database = Databases.openJsonDatabase(file);
-      database.createResource(config);
-      final JsonResourceSession session = database.beginResourceSession(RESOURCE);
-      try (JsonNodeTrx writer = session.beginNodeTrx()) {
-        writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(document.toString()));
-      }
-      return new CursorStore(format, database, session);
+      return ofJson(file, config, document.append(']').toString());
     }
     document.append("<r>");
     for (int i = 0; i < children; i++) {
@@ -106,6 +100,23 @@ public final class CursorStore implements AutoCloseable {
       writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader(document.toString()));
     }
     return new CursorStore(format, database, session);
+  }
+
+  /** A store with a JSON document of the caller's. */
+  public static CursorStore createJson(final Path directory, final VersioningType versioning, final String document) {
+    return ofJson(directory.resolve("document"),
+        ResourceConfiguration.newBuilder(RESOURCE).versioningApproach(versioning).build(), document);
+  }
+
+  private static CursorStore ofJson(final Path file, final ResourceConfiguration config, final String document) {
+    Databases.createJsonDatabase(new DatabaseConfiguration(file));
+    final Database<JsonResourceSession> database = Databases.openJsonDatabase(file);
+    database.createResource(config);
+    final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+    try (JsonNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(document));
+    }
+    return new CursorStore(Format.JSON, database, session);
   }
 
   public static String textOf(final int child) {
@@ -128,6 +139,11 @@ public final class CursorStore implements AutoCloseable {
   /** A write cursor; {@link #transaction} is its other face. */
   public NodeCursor writer() {
     return (NodeCursor) session.beginNodeTrx();
+  }
+
+  /** A write cursor whose transaction flushes by itself after that many changes. */
+  public NodeCursor writerFlushingEvery(final int changes) {
+    return (NodeCursor) session.beginNodeTrx(changes, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH);
   }
 
   /** The transaction behind a cursor. */
@@ -153,7 +169,7 @@ public final class CursorStore implements AutoCloseable {
   }
 
   public long databaseId() {
-    return session.getResourceConfig().getDatabaseId();
+    return databaseId;
   }
 
   /** Every node key the latest revision holds, in document order of the container's children. */
@@ -241,9 +257,13 @@ public final class CursorStore implements AutoCloseable {
     Databases.clearCachesForDatabase(databaseId());
   }
 
+  /** Close the session under whatever cursors are open on it; closing the store later is fine. */
+  public void closeSession() {
+    session.close();
+  }
+
   @Override
   public void close() {
-    final long databaseId = databaseId();
     session.close();
     Databases.clearCachesForDatabase(databaseId);
     database.close();

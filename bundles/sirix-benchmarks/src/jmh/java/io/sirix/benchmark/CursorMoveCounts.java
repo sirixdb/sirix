@@ -6,6 +6,7 @@ import io.sirix.settings.VersioningType;
 import java.io.IOException;
 import java.lang.management.GarbageCollectorMXBean;
 import java.lang.management.ManagementFactory;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
@@ -19,14 +20,19 @@ import java.util.concurrent.TimeUnit;
  * <p>
  * {@code callgrind} has to run under {@code valgrind --tool=callgrind --instr-atstart=no}. Every
  * operation is warmed up without counting and then counted into a dump of its own, whose trigger is
- * the operation's name. A count that a garbage collection ran into is refused. {@code allocation} prints the bytes this thread allocated for every
- * operation, exactly.
+ * the operation's name. A count that a garbage collection ran into is refused. {@code allocation}
+ * prints the bytes this thread allocated for every operation, exactly. Both end with the bytes of
+ * the store's files.
  * </p>
  */
 public final class CursorMoveCounts {
 
   private static final List<String> OPERATIONS =
-      List.of("nothing", "move", "firstChild", "rightSibling", "parent", "links", "number", "text", "name", "children");
+      List.of("nothing", "move", "firstChild", "rightSibling", "leftSibling", "absent", "parent", "links", "number",
+          "text", "name", "children");
+
+  /** Only beside a reader; commits come last, because every commit adds to the store. */
+  private static final List<String> TRANSACTIONS = List.of("open", "commit");
 
   private CursorMoveCounts() {}
 
@@ -52,11 +58,15 @@ public final class CursorMoveCounts {
     benchmark.keys = args[4];
     benchmark.records = Integer.parseInt(args[5]);
     benchmark.setUp();
+    final List<String> operations = new ArrayList<>(OPERATIONS);
+    if ("READ".equals(benchmark.transaction)) {
+      operations.addAll(TRANSACTIONS);
+    }
     long sum = 0;
     try {
       // All operations first, so that the shared code below them has seen every caller once.
       for (int round = 0; round < warmup; round++) {
-        for (final String operation : OPERATIONS) {
+        for (final String operation : operations) {
           sum += benchmark.runByName(operation);
         }
       }
@@ -67,7 +77,7 @@ public final class CursorMoveCounts {
         control("--dump=settle");
         control("--instr=off");
       }
-      for (final String operation : OPERATIONS) {
+      for (final String operation : operations) {
         if (callgrind) {
           // A collection falls into one operation or another by chance and costs more than arms differ.
           System.gc();
@@ -81,6 +91,7 @@ public final class CursorMoveCounts {
           }
           control("--dump=" + operation);
           control("--instr=off");
+          System.out.println("counted " + operation + " " + (long) batches * CursorMoveBenchmark.operationsOf(operation));
           if (collections() != collections) {
             throw new IllegalStateException("the garbage collector ran while " + operation
                 + " was counted: count fewer BATCHES or give the young generation more room");
@@ -90,6 +101,7 @@ public final class CursorMoveCounts {
               + " " + allocatedBytesPerOperation(benchmark, operation, batches));
         }
       }
+      System.out.println("stored " + benchmark.storedBytes());
     } finally {
       benchmark.tearDown();
     }
@@ -114,7 +126,7 @@ public final class CursorMoveCounts {
     }
     final long after = threads.getCurrentThreadAllocatedBytes();
     // The two readings and the loop allocate nothing, so the quotient is the operation's own.
-    return (after - before) / (double) ((long) batches * CursorMoveBenchmark.OPERATIONS);
+    return (after - before) / (double) ((long) batches * CursorMoveBenchmark.operationsOf(operation));
   }
 
   private static void control(final String command) throws IOException, InterruptedException {

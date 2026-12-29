@@ -40,6 +40,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.SplittableRandom;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 
 /**
  * Moves of a node cursor over a store of records with an id, a name, a number and a nested part, as
@@ -52,6 +53,11 @@ import java.util.concurrent.TimeUnit;
  * changes the page. {@code ONE_PAGE} starts at consecutive nodes of one page. {@code WRITE} is the
  * cursor of a write transaction that changed nothing, {@code WRITE_CHANGED} that of one with a
  * change on every page it visits.
+ * </p>
+ *
+ * <p>
+ * {@code open} and {@code commit} begin transactions of their own beside the cursor and therefore
+ * need {@code READ}; the cursor keeps reading the revision it was opened on.
  * </p>
  *
  * <p>
@@ -72,6 +78,15 @@ public class CursorMoveBenchmark {
 
   /** Operations per invocation. */
   public static final int OPERATIONS = 4_096;
+
+  /** Transactions one invocation of {@link #open} begins. */
+  static final int OPENED = 32;
+
+  /** Records one commit changes, each on a page of its own as far as the store has as many. */
+  private static final int CHANGED_BY_COMMIT = 64;
+
+  /** The revision the readers of {@link #open} read, whatever was committed since. */
+  private static final int OPENED_REVISION = 3;
 
   private static final int PAGE_SPAN = 1 << Constants.NDP_NODE_COUNT_EXPONENT;
 
@@ -106,6 +121,11 @@ public class CursorMoveBenchmark {
   private long[] recordKeys;
   private long[] numberKeys;
   private long[] textKeys;
+
+  /** Keys behind the last node, on the last page of the store. */
+  private long[] absentKeys;
+
+  private int commits;
 
   @Setup(Level.Trial)
   public void setUp() throws IOException {
@@ -229,6 +249,17 @@ public class CursorMoveBenchmark {
     recordKeys = pick(allRecords, random);
     numberKeys = pick(numbers, random);
     textKeys = pick(texts, random);
+    absentKeys = new long[OPERATIONS];
+    try (NodeReadOnlyTrx transactionOfCursor = session.beginNodeReadOnlyTrx()) {
+      final long last = transactionOfCursor.getMaxNodeKey();
+      final long behind = PAGE_SPAN - 1 - last % PAGE_SPAN;
+      if (behind == 0) {
+        throw new IllegalStateException("the last page is full: choose another number of records");
+      }
+      for (int i = 0; i < OPERATIONS; i++) {
+        absentKeys[i] = last + 1 + i % behind;
+      }
+    }
     return allRecords;
   }
 
@@ -342,6 +373,28 @@ public class CursorMoveBenchmark {
   }
 
   @Benchmark
+  public long leftSibling() {
+    return run((on, key) -> {
+      require(on.moveTo(key), key);
+      return on.moveToLeftSibling()
+          ? on.getNodeKey()
+          : 0;
+    }, anyKeys);
+  }
+
+  /** From a record to a key no node has, and the record is still there. */
+  @Benchmark
+  public long absent() {
+    require(cursor.moveTo(recordKeys[0]), recordKeys[0]);
+    return run((on, key) -> {
+      if (on.moveTo(key)) {
+        throw new IllegalStateException("a node with the key " + key);
+      }
+      return on.getNodeKey();
+    }, absentKeys);
+  }
+
+  @Benchmark
   public long parent() {
     return run((on, key) -> {
       require(on.moveTo(key) && on.moveToParent(), key);
@@ -409,6 +462,58 @@ public class CursorMoveBenchmark {
     }, recordKeys);
   }
 
+  /** Begin a read transaction, make one move and close it. */
+  @Benchmark
+  @OperationsPerInvocation(OPENED)
+  public long open() {
+    long sum = 0;
+    for (int i = 0; i < OPENED; i++) {
+      try (NodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(OPENED_REVISION)) {
+        final NodeCursor on = (NodeCursor) reader;
+        require(on.moveTo(anyKeys[i]), anyKeys[i]);
+        sum += on.getNodeKey();
+      }
+    }
+    return sum;
+  }
+
+  /** One write transaction that changes texts all over the store and commits. */
+  @Benchmark
+  @OperationsPerInvocation(1)
+  public long commit() {
+    commits++;
+    try (NodeTrx writer = session.beginNodeTrx()) {
+      final NodeCursor on = (NodeCursor) writer;
+      for (int i = 0; i < CHANGED_BY_COMMIT; i++) {
+        final long key = textKeys[i * (OPERATIONS / CHANGED_BY_COMMIT)];
+        require(on.moveTo(key), key);
+        if (writer instanceof JsonNodeTrx json) {
+          json.setStringValue("commit " + commits);
+        } else {
+          ((XmlNodeTrx) writer).setValue("commit " + commits);
+        }
+      }
+      writer.commit();
+    }
+    return commits;
+  }
+
+  /** The bytes of the store's files. */
+  long storedBytes() throws IOException {
+    try (Stream<Path> files = Files.walk(directory)) {
+      return files.filter(Files::isRegularFile).mapToLong(file -> file.toFile().length()).sum();
+    }
+  }
+
+  /** Operations one call of {@link #runByName} runs. */
+  static int operationsOf(final String operation) {
+    return switch (operation) {
+      case "open" -> OPENED;
+      case "commit" -> 1;
+      default -> OPERATIONS;
+    };
+  }
+
   /** What a call of {@link CursorMoveCounts} needs to run the operations by name. */
   long runByName(final String operation) {
     return switch (operation) {
@@ -416,12 +521,16 @@ public class CursorMoveBenchmark {
       case "move" -> move();
       case "firstChild" -> firstChild();
       case "rightSibling" -> rightSibling();
+      case "leftSibling" -> leftSibling();
+      case "absent" -> absent();
       case "parent" -> parent();
       case "links" -> links();
       case "number" -> number();
       case "text" -> text();
       case "name" -> name();
       case "children" -> children();
+      case "open" -> open();
+      case "commit" -> commit();
       default -> throw new IllegalArgumentException("unknown operation " + operation);
     };
   }

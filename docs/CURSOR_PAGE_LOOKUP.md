@@ -38,6 +38,10 @@ Duties that stay, each for a reason:
   fails before leaves the cursor as it was.
 - **The reader remembers the page found last.** A cursor often comes back to it.
 
+- **A new cursor takes over the page of the document root.** The reader has read that record and holds
+  its page, but only until its next read. The cursor takes the reader's guard, so nothing is counted
+  up or down ([write-up](postmortems/2026-12-29-new-cursor-on-a-borrowed-page.md)).
+
 A write cursor resolves pages through the transaction's own log and takes no guard. Finding the slot
 and binding the record is the same code for both cursors (`bindRecord`).
 
@@ -66,6 +70,36 @@ Where a maintainer could decide differently:
    call through `FlyweightNode` is shorter, but every cursor of a process shares it, so it sees all
    kinds and is not inlined; the moves within a page of an XML document became dearer than before. The
    price is that a new common kind has to be added to the switch, or it takes the slower default.
+7. **A new cursor takes the reader's guard over instead of copying the document root.** The copy would
+   need no guard at all until the first move. Its price is an object per opened cursor, and a cursor
+   that sits on a copy while its page is in memory. The price of taking over is one more method on the
+   reader that gives a guard away, which only the constructor of a cursor calls.
+
+## Where this meets neighbouring work
+
+Two branches change the same places. Neither is part of this change. What a merge has to do:
+
+`claude/sirixdb-format-main-integration-eze5x5` (joined format):
+
+- `NodeStorageEngineReader.getFromBufferManager`: that branch checks after a load that the page is the
+  requested one (`requireRequestedPage`). The check belongs into `loadAndGuardRecordPage`, so that
+  `acquireDocumentPage` has it too, and the guard has to be given back when it throws.
+- `NodeStorageEngineReader.lookupSlotOrCached`, `lookupSlotWithGuard`: edited there, removed here.
+  `getMostRecentPage`, `setMostRecentPage`: edited on both sides.
+- `AbstractNodeReadOnlyTrx.moveToLegacy`, `moveToLegacyWrite`: there an unreadable page fails the move
+  instead of making the node absent. That is what JAPI-114 asks for as well, and it merges by itself.
+- `.github/mutation-test-associations.toml`: entries of both sides stay.
+
+`claude/row-form-building-blocks-y9qcw2` (reader of a new page form):
+
+- `AbstractNodeReadOnlyTrx.moveToSingleton`, `moveToSingletonFromPage`: that branch calls `bindRow`
+  there. The slot is now found in `bindRecord`, which has to ask for the page form first and map the
+  outcomes of a row to `RECORD_BOUND`, `RECORD_ABSENT` and `RECORD_NOT_INLINE`. Guards stay with
+  `moveToOtherPage`.
+- `NodeStorageEngineReader.tryAcquireReadable`: a page of the new form has no slotted memory, so the
+  test for readable memory has to become that branch's `isReadable`.
+- `NodeStorageEngineReader.loadAndGuardRecordPage`: the loaders need that branch's `opened` step and its
+  `requireRequestedPage`, with the guard given back on failure as above.
 
 ## Measurements
 

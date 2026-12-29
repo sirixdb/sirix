@@ -21,6 +21,7 @@ class CursorMoveReportTest(unittest.TestCase):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.directory = Path(scratch.name)
+        self.stored = {"baseline": 5_000, "candidate": 5_000}
 
     def run_tool(self, *arguments):
         out, err = io.StringIO(), io.StringIO()
@@ -41,48 +42,86 @@ class CursorMoveReportTest(unittest.TestCase):
         for arm, instructions in (("baseline", baseline), ("candidate", candidate)):
             self.dump(f"{arm}-JSON-FULL-READ-RANDOM", 1, "nothing", 1_000, 10)
             self.dump(f"{arm}-JSON-FULL-READ-RANDOM", 2, "move", instructions, 50)
+            self.log(arm, "counted nothing 100\ncounted move 100\n")
+
+    def log(self, arm, counted):
+        (self.directory / f"{arm}-JSON-FULL-READ-RANDOM" / "log.txt").write_text(
+            f"starting\n{counted}stored {self.stored[arm]}\nsum 7\n", encoding="utf-8"
+        )
 
     def test_the_empty_loop_is_no_part_of_an_operation(self):
         self.shapes(101_000, 51_000)
-        status, out, _ = self.run_tool("counts", self.directory, "--operations", 100)
+        status, out, _ = self.run_tool("counts", self.directory)
         self.assertEqual(0, status)
         self.assertIn("| JSON FULL READ RANDOM | move | 1000 → 500 | -50.0 % | 0.4 → 0.4 | 0.00 → 0.00 |", out)
         self.assertNotIn("nothing", out)
 
     def test_a_candidate_that_executes_more_fails(self):
         self.shapes(101_000, 103_100)
-        status, out, _ = self.run_tool("counts", self.directory, "--operations", 100)
+        status, out, _ = self.run_tool("counts", self.directory)
         self.assertEqual(1, status)
         self.assertIn("+2.1 % MORE", out)
 
     def test_noise_within_one_percent_does_not_fail(self):
         self.shapes(101_000, 101_900)
-        self.assertEqual(0, self.run_tool("counts", self.directory, "--operations", 100)[0])
+        self.assertEqual(0, self.run_tool("counts", self.directory)[0])
 
     def test_incomplete_counts_are_refused(self):
         self.shapes(101_000, 51_000)
         (self.directory / "candidate-JSON-FULL-READ-RANDOM" / "callgrind.out.2").unlink()
-        status, out, err = self.run_tool("counts", self.directory, "--operations", 100)
+        status, out, err = self.run_tool("counts", self.directory)
         self.assertEqual((2, ""), (status, out))
-        self.assertIn("same operations", err)
+        self.assertIn("counts of", err)
         (self.directory / "candidate-JSON-FULL-READ-RANDOM" / "callgrind.out.1").unlink()
-        status, _, err = self.run_tool("counts", self.directory, "--operations", 100)
+        status, _, err = self.run_tool("counts", self.directory)
         self.assertEqual(2, status)
         self.assertIn("no dump of the empty loop", err)
 
     def test_one_arm_alone_is_refused(self):
         self.dump("baseline-JSON-FULL-READ-RANDOM", 1, "nothing", 1_000)
-        self.assertEqual(2, self.run_tool("counts", self.directory, "--operations", 100)[0])
+        self.assertEqual(2, self.run_tool("counts", self.directory)[0])
 
-    def test_no_operations_are_refused(self):
+    def test_every_operation_is_divided_by_its_own_number(self):
         self.shapes(101_000, 51_000)
-        self.assertEqual(2, self.run_tool("counts", self.directory, "--operations", 0)[0])
+        for arm, instructions in (("baseline", 8_040), ("candidate", 4_040)):
+            self.dump(f"{arm}-JSON-FULL-READ-RANDOM", 3, "commit", instructions)
+            self.log(arm, "counted nothing 100\ncounted move 100\ncounted commit 4\n")
+        status, out, _ = self.run_tool("counts", self.directory)
+        self.assertEqual(0, status)
+        self.assertIn("| commit | 2000 → 1000 |", out)
+        self.assertIn("| move | 1000 → 500 |", out)
+
+    def test_counts_without_a_number_of_operations_are_refused(self):
+        for counted in ("counted nothing 100\n", "counted nothing 100\ncounted move 0\n"):
+            self.shapes(101_000, 51_000)
+            self.log("candidate", counted)
+            self.assertEqual(2, self.run_tool("counts", self.directory)[0])
+
+    def test_a_larger_store_fails(self):
+        self.stored["candidate"] = 5_001
+        self.shapes(101_000, 51_000)
+        status, out, _ = self.run_tool("counts", self.directory)
+        self.assertEqual(1, status)
+        self.assertIn("stored JSON FULL READ RANDOM: 5000 → 5001 bytes MORE", out)
+        self.assertIn("stored JSON FULL READ RANDOM: 5000 → 5000 bytes\n", self.equal_stores())
+
+    def equal_stores(self):
+        self.stored["candidate"] = 5_000
+        self.shapes(101_000, 51_000)
+        return self.run_tool("counts", self.directory)[1]
+
+    def test_a_run_that_did_not_finish_is_refused(self):
+        self.shapes(101_000, 51_000)
+        (self.directory / "candidate-JSON-FULL-READ-RANDOM" / "log.txt").write_text("counted nothing 1\n", "utf-8")
+        status, _, err = self.run_tool("counts", self.directory)
+        self.assertEqual(2, status)
+        self.assertIn("did not finish", err)
 
     def allocations(self, baseline, candidate):
         for arm, value in (("baseline", baseline), ("candidate", candidate)):
             (self.directory / f"{arm}-JSON-FULL-READ-RANDOM.txt").write_text(
                 "some log line\nallocation JSON FULL READ RANDOM nothing 0.0\n"
-                f"allocation JSON FULL READ RANDOM move {value}\nsum 7\n",
+                f"allocation JSON FULL READ RANDOM move {value}\nstored {self.stored[arm]}\nsum 7\n",
                 encoding="utf-8",
             )
 
@@ -97,6 +136,13 @@ class CursorMoveReportTest(unittest.TestCase):
         status, out, _ = self.run_tool("allocation", self.directory)
         self.assertEqual(1, status)
         self.assertIn("MORE", out)
+
+    def test_a_larger_store_fails_the_allocation_too(self):
+        self.stored["candidate"] = 6_000
+        self.allocations(24.0, 0.0)
+        status, out, _ = self.run_tool("allocation", self.directory)
+        self.assertEqual(1, status)
+        self.assertIn("5000 → 6000 bytes MORE", out)
 
     def jmh(self, score, name):
         path = self.directory / name

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Tables of cursor-move-gate.sh: counts and allocation per operation, and rows for timed_gate.py.
 
-    cursor_move_report.py counts DIR --operations N     exit 1 if a candidate executes more
-    cursor_move_report.py allocation DIR                exit 1 if a candidate allocates more
+    cursor_move_report.py counts DIR                    exit 1 if a candidate executes or stores more
+    cursor_move_report.py allocation DIR                exit 1 if a candidate allocates or stores more
     cursor_move_report.py rows JMH.json --arm A --pair P --position 1|2
     cursor_move_report.py differences ROWS.jsonl        paired differences without a verdict
 
@@ -57,10 +57,25 @@ def callgrind_dumps(directory: Path) -> Figures:
     return dumps
 
 
-def per_operation(dumps: Figures, operations: int) -> Figures:
+def printed(path: Path) -> tuple[dict[str, int], int]:
+    """How many operations every dump counted and how many bytes the store took, as the run printed them."""
+    operations: dict[str, int] = {}
+    stored = 0
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        words = line.split()
+        if len(words) == 3 and words[0] == "counted":
+            operations[words[1]] = int(words[2])
+        elif len(words) == 2 and words[0] == "stored":
+            stored = int(words[1])
+    if stored < 1:
+        raise ReportError(f"{path}: the run did not finish")
+    return operations, stored
+
+
+def per_operation(dumps: Figures, operations: dict[str, int]) -> Figures:
     """Instructions, first-level and last-level misses per operation, without the empty loop."""
-    if operations < 1:
-        raise ReportError("the number of operations must be positive")
+    if dumps.keys() != operations.keys() or min(operations.values()) < 1:
+        raise ReportError(f"dumps of {sorted(dumps)}, but counts of {sorted(operations)}")
 
     def figures(events: dict[str, float]) -> dict[str, float]:
         return {
@@ -71,7 +86,10 @@ def per_operation(dumps: Figures, operations: int) -> Figures:
 
     empty = figures(dumps[EMPTY])
     return {
-        operation: {name: (value - empty[name]) / operations for name, value in figures(events).items()}
+        operation: {
+            name: value / operations[operation] - empty[name] / operations[EMPTY]
+            for name, value in figures(events).items()
+        }
         for operation, events in dumps.items()
         if operation != EMPTY
     }
@@ -89,11 +107,28 @@ def paired(by_arm: dict[str, dict[Shape, Figures]]) -> Iterable[tuple[Shape, str
             yield shape, operation, figures, candidate[shape][operation]
 
 
-def counts(directory: Path, operations: int) -> tuple[str, bool]:
+def stored_bytes(by_arm: dict[str, dict[Shape, int]]) -> tuple[list[str], bool]:
+    """The size of the stores, which no move and no change to a move may alter."""
+    lines = []
+    more = False
+    for shape, old in sorted(by_arm.get(ARMS[0], {}).items()):
+        new = by_arm.get(ARMS[1], {}).get(shape)
+        if new is None:
+            raise ReportError(f"{' '.join(shape)}: only one arm has a store")
+        more |= new > old
+        lines.append(f"stored {' '.join(shape)}: {old} → {new} bytes{' MORE' if new > old else ''}")
+    return lines, more
+
+
+def counts(directory: Path) -> tuple[str, bool]:
     by_arm: dict[str, dict[Shape, Figures]] = {}
+    stored: dict[str, dict[Shape, int]] = {}
     for path in sorted(entry for entry in directory.iterdir() if entry.is_dir()):
         arm, *shape = path.name.split("-")
-        by_arm.setdefault(arm, {})[tuple(shape)] = per_operation(callgrind_dumps(path), operations)
+        dumps = callgrind_dumps(path)
+        operations, size = printed(path / "log.txt")
+        by_arm.setdefault(arm, {})[tuple(shape)] = per_operation(dumps, operations)
+        stored.setdefault(arm, {})[tuple(shape)] = size
     lines = [
         "| shape | operation | instructions | change | first-level misses | last-level misses |",
         "| --- | --- | ---: | ---: | ---: | ---: |",
@@ -109,13 +144,16 @@ def counts(directory: Path, operations: int) -> tuple[str, bool]:
             f"| {old['first-level misses']:.1f} → {new['first-level misses']:.1f} "
             f"| {old['last-level misses']:.2f} → {new['last-level misses']:.2f} |"
         )
-    return "\n".join(lines), more
+    sizes, larger = stored_bytes(stored)
+    return "\n".join([*lines, "", *sizes]), more or larger
 
 
 def allocation(directory: Path) -> tuple[str, bool]:
     by_arm: dict[str, dict[Shape, Figures]] = {}
+    stored: dict[str, dict[Shape, int]] = {}
     for path in sorted(directory.glob("*.txt")):
-        arm = path.stem.split("-")[0]
+        arm, *store = path.stem.split("-")
+        stored.setdefault(arm, {})[tuple(store)] = printed(path)[1]
         for line in path.read_text(encoding="utf-8").splitlines():
             if line.startswith("allocation "):
                 *shape, operation, value = line.split()[1:]
@@ -130,7 +168,8 @@ def allocation(directory: Path) -> tuple[str, bool]:
         lines.append(
             f"| {' '.join(shape)} | {operation} | {old['bytes']:.1f} → {new['bytes']:.1f}{' MORE' if grew else ''} |"
         )
-    return "\n".join(lines), more
+    sizes, larger = stored_bytes(stored)
+    return "\n".join([*lines, "", *sizes]), more or larger
 
 
 def rows(path: Path, arm: str, pair: int, position: int) -> str:
@@ -161,7 +200,6 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     counting = commands.add_parser("counts")
     counting.add_argument("directory", type=Path)
-    counting.add_argument("--operations", type=int, required=True)
     commands.add_parser("allocation").add_argument("directory", type=Path)
     converting = commands.add_parser("rows")
     converting.add_argument("json", type=Path)
@@ -173,7 +211,7 @@ def main(argv: list[str] | None = None) -> int:
     more = False
     try:
         if args.command == "counts":
-            text, more = counts(args.directory, args.operations)
+            text, more = counts(args.directory)
         elif args.command == "allocation":
             text, more = allocation(args.directory)
         elif args.command == "rows":

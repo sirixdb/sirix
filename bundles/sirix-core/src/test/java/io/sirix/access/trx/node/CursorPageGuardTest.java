@@ -2,21 +2,27 @@ package io.sirix.access.trx.node;
 
 import io.sirix.access.trx.node.CursorStore.Format;
 import io.sirix.api.NodeCursor;
+import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.cache.PageGuard;
+import io.sirix.index.IndexType;
+import io.sirix.page.ChunkedBodyConfig;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageLayout;
+import io.sirix.page.PendingChunks;
 import io.sirix.settings.Fixed;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.SplittableRandom;
 import java.util.concurrent.ExecutionException;
@@ -27,6 +33,7 @@ import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -145,6 +152,69 @@ final class CursorPageGuardTest {
   }
 
   /**
+   * A cursor that has not moved stands on the document root, and that record is one like any other:
+   * its page is held by the cursor, not by whatever its reader read last.
+   */
+  @Verifies("JAPI-105")
+  @Verifies("JAPI-114")
+  @ParameterizedTest
+  @MethodSource("stores")
+  void aNewCursorHoldsThePageOfTheDocumentRoot(final Format format, final VersioningType versioning) throws Exception {
+    try (CursorStore store = store(format, versioning)) {
+      final List<Object> root = expected(store, 0);
+      final KeyValueLeafPage page;
+      try (NodeCursor cursor = store.reader()) {
+        page = store.pageOf(cursor, 0);
+        assertEquals(1, page.getGuardCount(), "the page of the document root is held once");
+        assertFalse(cursor.moveTo(CursorStore.transaction(cursor).getMaxNodeKey() + 1), "no node has that key");
+        assertNotNull(CursorStore.transaction(cursor).getStorageEngineReader().getRecord(ON_B, IndexType.DOCUMENT, -1));
+        assertEquals(1, page.getGuardCount(), "what else is read does not give the page up");
+        store.evictEverything();
+        page.retire();
+        assertFalse(page.isClosed(), "the cursor still stands on the document root");
+        assertEquals(root, store.recordAt(cursor));
+        assertTrue(cursor.moveTo(ON_B));
+        assertTrue(page.isClosed(), "the page is given up by the first move away from it");
+      }
+      try (NodeCursor writer = store.writer()) {
+        assertFalse(writer.moveTo(CursorStore.transaction(writer).getMaxNodeKey() + 1));
+        store.evictEverything();
+        assertEquals(root, store.recordAt(writer));
+      }
+    }
+  }
+
+  @Verifies("JAPI-114")
+  @ParameterizedTest
+  @MethodSource("stores")
+  void aCursorThatIsClosedMoreThanOnceReleasesOnce(final Format format, final VersioningType versioning)
+      throws Exception {
+    final long unguardedBefore = PageGuard.getUnguardedReleaseCount();
+    try (CursorStore store = store(format, versioning); NodeCursor other = store.reader()) {
+      assertTrue(other.moveTo(ON_A));
+      final KeyValueLeafPage a = store.pageOf(other, ON_A);
+
+      final NodeCursor cursor = store.reader();
+      assertTrue(cursor.moveTo(ON_A));
+      assertEquals(2, a.getGuardCount());
+      cursor.close();
+      cursor.close();
+      assertEquals(1, a.getGuardCount(), "the other cursor keeps its guard");
+      assertThrows(IllegalStateException.class, () -> cursor.moveTo(ON_B));
+      assertThrows(IllegalStateException.class, () -> cursor.moveTo(ON_A));
+      assertEquals(1, a.getGuardCount());
+
+      // The session goes away under a cursor that is still open.
+      store.closeSession();
+      assertEquals(0, a.getGuardCount(), "a session closes its cursors, which give their pages up");
+      assertThrows(IllegalStateException.class, () -> other.moveTo(ON_B));
+      other.close();
+      assertEquals(0, a.getGuardCount());
+    }
+    assertEquals(unguardedBefore, PageGuard.getUnguardedReleaseCount(), "nobody released a guard it did not hold");
+  }
+
+  /**
    * Someone else may still hold an orphaned page: that holder's guard is not the cursor's to take.
    */
   @Verifies("JAPI-114")
@@ -192,6 +262,92 @@ final class CursorPageGuardTest {
         assertEquals(nextOnA, store.recordAt(cursor));
         assertTrue(cursor.moveTo(ON_B));
         assertTrue(page.isClosed(), "nobody holds the retired page any more");
+      }
+    }
+  }
+
+  /**
+   * A value too long for its page lies on pages of its own. The cursor then stands on a copy, which
+   * needs no page, and moves from it and to it like from and to any other record.
+   */
+  @Verifies("JAPI-105")
+  @Verifies("JAPI-114")
+  @ParameterizedTest
+  @MethodSource("stores")
+  void aRecordWithItsValueOnOtherPagesIsReadAsACopy(final Format format, final VersioningType versioning)
+      throws Exception {
+    try (CursorStore store = store(format, versioning)) {
+      final String text = "long ".repeat(4_000);
+      final long key;
+      try (NodeCursor writer = store.writer()) {
+        key = firstTextFrom(store, writer, ON_A);
+        store.setText(writer, key, text);
+        CursorStore.commit(writer);
+      }
+      final List<Object> record = expected(store, key);
+      assertEquals(text, record.getLast());
+      try (NodeCursor cursor = store.reader()) {
+        // From another page and from the record's own.
+        for (final long from : new long[] {ON_B, key + 8}) {
+          assertTrue(cursor.moveTo(from));
+          final KeyValueLeafPage left = store.pageOf(cursor, from);
+          assertTrue(cursor.moveTo(key));
+          assertEquals(record, store.recordAt(cursor));
+          final KeyValueLeafPage own = store.pageOf(cursor, key);
+          if (left != own) {
+            assertEquals(0, left.getGuardCount(), "the page the cursor left is given up");
+          }
+          assertFalse(cursor.moveTo(Long.MAX_VALUE), "no node has that key");
+          store.evictEverything();
+          own.retire();
+          assertEquals(record, store.recordAt(cursor), "the copy needs no page");
+          assertTrue(cursor.moveTo(ON_B));
+          assertTrue(own.isClosed(), "nobody holds the page the copy came from");
+          assertEquals(1, store.pageOf(cursor, ON_B).getGuardCount());
+        }
+      }
+    }
+  }
+
+  /** The same for a member of an object, whose name and links stay on the page of the record. */
+  @Verifies("JAPI-105")
+  @Verifies("JAPI-114")
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void aMemberWithItsValueOnOtherPagesIsReadAsACopy(final VersioningType versioning) throws Exception {
+    final String text = "long ".repeat(4_000);
+    final String digits = "7".repeat(3_000);
+    try (CursorStore store = CursorStore.createJson(directory, versioning,
+        "{\"short\":\"abc\",\"text\":\"" + text + "\",\"one\":1,\"number\":" + digits + ",\"last\":\"xyz\"}")) {
+      final long[] all = store.keys();
+      assertEquals(7, all.length, "the document root and an object with five members");
+      final long[] keys = Arrays.copyOfRange(all, 1, all.length);
+      final List<String> names = List.of("short", "text", "one", "number", "last");
+      final List<String> values = List.of("abc", text, "1", digits, "xyz");
+      try (NodeCursor cursor = store.reader()) {
+        final JsonNodeReadOnlyTrx json = (JsonNodeReadOnlyTrx) cursor;
+        final SplittableRandom random = new SplittableRandom(3);
+        int at = -1;
+        for (int move = 0; move < 200; move++) {
+          if (at >= 0 && random.nextInt(3) == 0) {
+            assertFalse(cursor.moveTo(1_000), "no node has that key");
+          } else {
+            at = random.nextInt(names.size());
+            assertTrue(cursor.moveTo(keys[1 + at]));
+          }
+          if (random.nextInt(5) == 0) {
+            store.evictEverything();
+          }
+          assertEquals(keys[1 + at], cursor.getNodeKey());
+          assertEquals(keys[0], cursor.getParentKey());
+          assertEquals(at == 0
+              ? -1
+              : keys[at], cursor.getLeftSiblingKey());
+          assertEquals(names.get(at), json.getName().getLocalName());
+          assertEquals(values.get(at), json.isStringValue()
+              ? json.getValue()
+              : json.getNumberValue().toString());
+        }
       }
     }
   }
@@ -284,6 +440,70 @@ final class CursorPageGuardTest {
           }
         }
       }
+    }
+  }
+
+  /**
+   * A string whose page names a symbol table that does not exist cannot be read. Both cursors of the
+   * case stand on strings, which share one view.
+   */
+  @Verifies("JAPI-105")
+  @Verifies("JAPI-114")
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void aMoveToAStringWithoutItsSymbolTableThrowsAndChangesNothing(final VersioningType versioning) throws Exception {
+    try (CursorStore store = store(Format.JSON, versioning); NodeCursor cursor = store.reader()) {
+      final long from = firstTextFrom(store, cursor, ON_A);
+      final long target = firstTextFrom(store, cursor, ON_B);
+      assertTrue(cursor.moveTo(from));
+      final List<Object> before = store.recordAt(cursor);
+      final KeyValueLeafPage own = store.pageOf(cursor, from);
+      final KeyValueLeafPage damaged = store.pageOf(cursor, target);
+      damaged.setFsstSymbolTableId(4_711);
+      assertThrows(RuntimeException.class, () -> cursor.moveTo(target));
+      assertEquals(before, store.recordAt(cursor), "the cursor stands where it stood");
+      assertEquals(1, own.getGuardCount(), "its page is held once");
+      assertEquals(0, damaged.getGuardCount(), "the damaged page is not held");
+
+      damaged.retire();
+      assertTrue(cursor.moveTo(target), "the page read again is sound");
+      assertEquals(target, cursor.getNodeKey());
+    }
+  }
+
+  /**
+   * A page read for one record keeps the others compressed. A chunk whose bytes were damaged is found
+   * out by the move that needs it, from the same page or from another one.
+   */
+  @Verifies("JAPI-105")
+  @Verifies("JAPI-114")
+  @ParameterizedTest
+  @MethodSource("stores")
+  void aMoveIntoADamagedChunkThrowsAndChangesNothing(final Format format, final VersioningType versioning)
+      throws Exception {
+    final boolean framed = ChunkedBodyConfig.setEnabledForTesting(true);
+    final int chunkBytes = ChunkedBodyConfig.setTargetChunkBytesForTesting(512);
+    try (CursorStore store = CursorStore.create(directory, format, versioning, CHILDREN)) {
+      for (final long from : new long[] {ON_A, 2 * CursorStore.PAGE_SPAN + 1}) {
+        store.evictEverything();
+        try (NodeCursor other = store.reader(); NodeCursor cursor = store.reader()) {
+          // The first record of the page only: what lies in later chunks stays compressed.
+          assertTrue(other.moveTo(2 * CursorStore.PAGE_SPAN + 1));
+          assertTrue(cursor.moveTo(from));
+          final List<Object> before = store.recordAt(cursor);
+          final KeyValueLeafPage own = store.pageOf(cursor, from);
+          final KeyValueLeafPage damaged = store.pageOf(cursor, ON_B);
+          final int held = damaged.getGuardCount();
+          PendingChunks.damage(damaged);
+          assertThrows(RuntimeException.class, () -> cursor.moveTo(ON_B));
+          assertEquals(before, store.recordAt(cursor), "the cursor stands where it stood");
+          assertEquals(held, damaged.getGuardCount(), "the damaged page is held as before");
+          assertTrue(own.getGuardCount() > 0);
+        }
+      }
+    } finally {
+      ChunkedBodyConfig.setTargetChunkBytesForTesting(chunkBytes);
+      ChunkedBodyConfig.setEnabledForTesting(framed);
     }
   }
 

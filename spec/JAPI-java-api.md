@@ -267,14 +267,15 @@ POSTORDER constant before the 1.0 API is frozen.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [AbstractNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeReadOnlyTrx.java):`moveToSingleton`, `moveToOtherPage`, `bindRecord`; [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`acquireDocumentPage`; [PageGuard.java](../bundles/sirix-core/src/main/java/io/sirix/cache/PageGuard.java):`release`
+- **Code:** [AbstractNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeReadOnlyTrx.java):`moveToSingleton`, `moveToOtherPage`, `bindRecord`, `holdPageOfFirstRecord`; [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`acquireDocumentPage`, `handOverCurrentPageGuard`; [PageGuard.java](../bundles/sirix-core/src/main/java/io/sirix/cache/PageGuard.java):`release`
 - **Verified by:** [CursorPageGuardTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CursorPageGuardTest.java); [CursorMoveModelPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/CursorMoveModelPropertyTest.java); [DocumentPageLookupTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/DocumentPageLookupTest.java); [CursorMoveAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/CursorMoveAllocationBudgetTest.java)
 - **Evidence class:** code+test (local execution)
 - **Gap/note:** The clauses on held pages concern read-only cursors. A write cursor reads pages that its transaction's intent log keeps, or takes a detached copy of the record, and holds no page guard; [cursor page lookup](../docs/CURSOR_PAGE_LOOKUP.md) names the price of that choice. Two kinds of record are copied out of their page on every move and are therefore outside the allocation clause: a record stored in its generic form because it is too long for the short one, and a record whose value lies on overflow pages. So is the DeweyID of a resource that stores DeweyIDs.
 
 A record that a read-only cursor stands on is read from its page, in place. The cursor MUST hold that
 page from the end of the move that reached it until it leaves the page, takes a detached copy of the
-record or is closed. While it is held, no eviction, replacement, invalidation or closing by anyone
+record or is closed. The document root on which a new cursor stands is such a record: the cursor MUST
+hold its page from the moment it is opened. While it is held, no eviction, replacement, invalidation or closing by anyone
 else frees or reuses the bytes of the page.
 
 A cursor MUST hold its page exactly once, and a move to another page MUST take one guard and release

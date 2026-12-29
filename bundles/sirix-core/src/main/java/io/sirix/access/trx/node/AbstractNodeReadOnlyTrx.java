@@ -283,6 +283,30 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     // Initialize cursor state from document node.
     this.currentNodeKey = documentNode.getNodeKey();
     this.currentNodeKind = documentNode.getKind();
+    if (cachedWriter == null && cachedNodeReader != null) {
+      holdPageOfFirstRecord(documentNode, cachedNodeReader);
+    }
+  }
+
+  /**
+   * Stand on the document root as a move would leave the cursor there: on a singleton bound to a page
+   * this cursor holds (JAPI-114). The reader has just read the record and holds its page, but only
+   * until it reads anything else, so that guard is taken over; the record itself belongs to nobody
+   * else yet and becomes the singleton of its kind. A record that is a copy needs no page.
+   */
+  private void holdPageOfFirstRecord(final N documentNode, final NodeStorageEngineReader reader) {
+    final KeyValueLeafPage page = reader.getCurrentPage();
+    if (page == null || !(documentNode instanceof FlyweightNode root) || !root.isBoundTo(page.getSlottedPage())) {
+      return;
+    }
+    reader.handOverCurrentPageGuard();
+    guardedPage = page;
+    currentPage = page;
+    currentPageKey = currentNodeKey >> Constants.NDP_NODE_COUNT_EXPONENT;
+    singletonByKindId[currentNodeKind.getId() & 0xFF] = documentNode;
+    currentSingleton = documentNode;
+    currentNode = null;
+    singletonMode = true;
   }
 
   final void setScope(final ReadTransactionScope scope) {

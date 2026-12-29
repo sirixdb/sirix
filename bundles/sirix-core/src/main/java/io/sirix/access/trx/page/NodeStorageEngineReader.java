@@ -3624,6 +3624,14 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     return guardedPage;
   }
 
+  /**
+   * Leave the guard on {@link #getCurrentPage()} to the caller, who keeps the record read from it and
+   * MUST release the guard with {@link PageGuard#release}. This reader holds no page afterwards.
+   */
+  public void handOverCurrentPageGuard() {
+    guardedPage = null;
+  }
+
   @Override
   public RecordPageGuard preserveRecordPageGuard() {
     assertNotClosed();
