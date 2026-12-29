@@ -12,6 +12,7 @@ import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.crash.ModelHistory.Epochs;
 import io.sirix.crash.ModelHistory.Revision;
+import io.sirix.crash.ModelHistory.Values;
 import io.sirix.io.StorageType;
 import io.sirix.page.RowPageStoreCheck;
 import io.sirix.page.ForcedForms;
@@ -90,18 +91,21 @@ final class ModelHistoryConformanceTest {
     System.out.println("MODEL_HISTORIES seeds=" + FIRST_SEED + ".." + (FIRST_SEED + HISTORIES - 1) + " histories="
         + COVERED.histories + " revisions=" + COVERED.revisions + " crashes=" + COVERED.crashes + " revisionsRead="
         + ModelHistory.REVISIONS_READ + " rowPages=" + ForcedForms.rowPages() + " slottedPages="
-        + ForcedForms.slottedPages() + " declined=" + ForcedForms.declined());
+        + ForcedForms.slottedPages() + " packedColumns=" + ForcedForms.packedColumns() + " declined=" + ForcedForms.declined());
   }
 
   static Stream<Arguments> settings() {
     final List<Arguments> settings = new ArrayList<>();
     for (final VersioningType versioning : VersioningType.values()) {
       for (final int window : new int[] {1, 2, 3, 8}) {
-        settings.add(Arguments.of(versioning, window, Form.WRITER));
-        settings.add(Arguments.of(versioning, window, Form.SLOTTED));
+        settings.add(Arguments.of(versioning, window, Form.WRITER, Values.ANY));
+        settings.add(Arguments.of(versioning, window, Form.SLOTTED, Values.ANY));
         settings.add(Arguments.of(versioning, window, window % 2 == 0
             ? Form.MIXED
-            : Form.ROWS));
+            : Form.ROWS, Values.ANY));
+        settings.add(Arguments.of(versioning, window, window % 2 == 0
+            ? Form.WRITER
+            : Form.MIXED, Values.PACKED));
       }
     }
     return settings.stream();
@@ -148,11 +152,11 @@ final class ModelHistoryConformanceTest {
   @ParameterizedTest
   @MethodSource("settings")
   void everyRevisionIsReadBackAfterEveryCommitAndReopen(final VersioningType versioning, final int window,
-      final Form form) throws IOException {
+      final Form form, final Values values) throws IOException {
     for (long seed = FIRST_SEED; seed < FIRST_SEED + HISTORIES; seed++) {
-      final ModelHistory history = new ModelHistory(seed, versioning, window, Epochs.of(window, seed));
+      final ModelHistory history = new ModelHistory(seed, versioning, window, Epochs.of(window, seed), values);
       final Path path = directory.resolve("reopened-" + seed);
-      try (final ForcedForms _ = form.on(seed)) {
+      try (final ForcedForms _ = form.on(seed).countingPacked(values == Values.PACKED)) {
         try (final Database<JsonResourceSession> database = create(path, versioning, window);
             final JsonResourceSession session = database.beginResourceSession(RESOURCE);
             final JsonNodeTrx writer = writer(session, seed)) {
@@ -181,7 +185,7 @@ final class ModelHistoryConformanceTest {
         }
         RowPageStoreCheck.requireEveryPage(resource(path));
       } catch (final AssertionError | RuntimeException e) {
-        throw failure(versioning + ", window " + window + ", " + form + ", seed " + seed + ", reopened", history, e);
+        throw failure(versioning + ", window " + window + ", " + form + ", " + values + ", seed " + seed + ", reopened", history, e);
       }
       Databases.removeDatabase(path);
       COVERED.add(history);
@@ -192,12 +196,12 @@ final class ModelHistoryConformanceTest {
   @ParameterizedTest
   @MethodSource("settings")
   void everyRevisionIsReadBackFromTheFilesOfEachCommit(final VersioningType versioning, final int window,
-      final Form form) throws IOException {
+      final Form form, final Values values) throws IOException {
     for (long seed = FIRST_SEED; seed < FIRST_SEED + HISTORIES; seed++) {
-      final ModelHistory history = new ModelHistory(1_000_000 + seed, versioning, window, Epochs.of(window, seed));
+      final ModelHistory history = new ModelHistory(1_000_000 + seed, versioning, window, Epochs.of(window, seed), values);
       final Path path = directory.resolve("kept-" + seed);
       final List<List<@Nullable Revision>> stored = new ArrayList<>();
-      try (final ForcedForms _ = form.on(seed)) {
+      try (final ForcedForms _ = form.on(seed).countingPacked(values == Values.PACKED)) {
         try (final Database<JsonResourceSession> database = create(path, versioning, window);
             final JsonResourceSession session = database.beginResourceSession(RESOURCE);
             final JsonNodeTrx writer = writer(session, seed)) {
@@ -217,7 +221,7 @@ final class ModelHistoryConformanceTest {
         }
         RowPageStoreCheck.requireEveryPage(resource(path));
       } catch (final AssertionError | RuntimeException e) {
-        throw failure(versioning + ", window " + window + ", " + form + ", seed " + seed + ", one writer", history, e);
+        throw failure(versioning + ", window " + window + ", " + form + ", " + values + ", seed " + seed + ", one writer", history, e);
       }
       Databases.removeDatabase(path);
       COVERED.add(history);
@@ -226,20 +230,23 @@ final class ModelHistoryConformanceTest {
 
   @ParameterizedTest
   @MethodSource("crashSettings")
-  void aPowerLossLosesNoCommittedRevision(final VersioningType versioning, final Form form) throws IOException {
+  void aPowerLossLosesNoCommittedRevision(final VersioningType versioning, final Form form, final Values values)
+      throws IOException {
     for (long seed = FIRST_SEED; seed < FIRST_SEED + HISTORIES; seed++) {
-      crash(versioning, 1 + (int) (seed + versioning.ordinal()) % 4, form, seed);
+      crash(versioning, 1 + (int) (seed + versioning.ordinal()) % 4, form, values, seed);
     }
   }
 
   static Stream<Arguments> crashSettings() {
     return Stream.of(VersioningType.values())
-                 .flatMap(versioning -> Stream.of(Form.values()).map(form -> Arguments.of(versioning, form)));
+                 .flatMap(versioning -> Stream.concat(
+                     Stream.of(Form.values()).map(form -> Arguments.of(versioning, form, Values.ANY)),
+                     Stream.of(Form.WRITER, Form.MIXED).map(form -> Arguments.of(versioning, form, Values.PACKED))));
   }
 
-  private void crash(final VersioningType versioning, final int window, final Form form, final long seed)
-      throws IOException {
-    final ModelHistory history = new ModelHistory(2_000_000 + seed, versioning, window, Epochs.of(window, seed));
+  private void crash(final VersioningType versioning, final int window, final Form form, final Values values,
+      final long seed) throws IOException {
+    final ModelHistory history = new ModelHistory(2_000_000 + seed, versioning, window, Epochs.of(window, seed), values);
     final Path path = directory.resolve("recorded-" + seed);
     final PowerLossRecorder recorder = new PowerLossRecorder();
     final List<List<@Nullable Revision>> stored = new ArrayList<>();
@@ -248,7 +255,7 @@ final class ModelHistoryConformanceTest {
         : 0;
     String where = "while recording";
     PowerLossRecordingStorage.install(path, recorder);
-    try (final ForcedForms _ = form.on(seed)) {
+    try (final ForcedForms _ = form.on(seed).countingPacked(values == Values.PACKED)) {
       try (final Database<JsonResourceSession> database = create(path, versioning, window);
           final JsonResourceSession session = database.beginResourceSession(RESOURCE);
           final JsonNodeTrx writer = writer(session, seed)) {
@@ -291,7 +298,7 @@ final class ModelHistoryConformanceTest {
       assertTrue(state > 10, "only " + state + " crashes");
       COVERED.crashes += state;
     } catch (final AssertionError | RuntimeException e) {
-      throw failure(versioning + ", window " + window + ", " + form + ", seed " + seed + ", " + where, history, e);
+      throw failure(versioning + ", window " + window + ", " + form + ", " + values + ", seed " + seed + ", " + where, history, e);
     }
     Databases.removeDatabase(path);
     COVERED.add(history);

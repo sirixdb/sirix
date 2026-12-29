@@ -25,6 +25,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Random;
 import java.util.concurrent.TimeUnit;
 
@@ -204,7 +205,7 @@ public final class GapTextReads {
     for (int round = 0; round < warmup; round++) {
       for (final Map.Entry<String, long[]> order : orders.entrySet()) {
         for (int operation = 0; operation < OPERATIONS; operation++) {
-          sum += run(cursor, operation, order.getValue(), constants.get(order.getKey()));
+          sum += run(cursor, operation, order.getValue(), Objects.requireNonNull(constants.get(order.getKey())));
         }
       }
     }
@@ -216,7 +217,7 @@ public final class GapTextReads {
     for (final Map.Entry<String, long[]> order : orders.entrySet()) {
       for (int operation = 0; operation < OPERATIONS; operation++) {
         final long[] keys = order.getValue();
-        final byte[] constant = constants.get(order.getKey());
+        final byte[] constant = Objects.requireNonNull(constants.get(order.getKey()));
         final String name = order.getKey() + '/' + operations[operation] + '/' + keys.length;
         if (callgrind) {
           sum += run(cursor, operation, keys, constant);

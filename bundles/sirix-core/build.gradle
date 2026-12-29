@@ -402,6 +402,7 @@ def zeroAllocationBudgetTest = tasks.register('zeroAllocationBudgetTest', Test) 
         includeTestsMatching 'io.sirix.page.row.TimestampTextAllocationTest'
         includeTestsMatching 'io.sirix.page.row.ShapeTableAllocationBudgetTest'
         includeTestsMatching 'io.sirix.page.RowPageAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.page.PackedColumnAllocationBudgetTest'
         includeTestsMatching 'io.sirix.page.RowFormChoiceAllocationBudgetTest'
         includeTestsMatching 'io.sirix.page.RowReadAllocationBudgetTest'
         includeTestsMatching 'io.sirix.cache.CompactImageAllocationBudgetTest'
