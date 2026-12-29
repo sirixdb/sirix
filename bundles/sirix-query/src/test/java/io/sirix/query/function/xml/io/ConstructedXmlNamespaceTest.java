@@ -90,9 +90,9 @@ final class ConstructedXmlNamespaceTest {
       assertEquals(expectedNames, names(versioning, "serialized", resource));
       final String serialized = run(versioning, "xn:doc('serialized','" + resource + "')");
       try (final var store = store(versioning)) {
-        store.create("reparsed", resource, new DocumentParser(serialized));
+        store.create("reparsed-" + index, resource, new DocumentParser(serialized));
       }
-      assertEquals(expectedNames, names(versioning, "reparsed", resource), serialized);
+      assertEquals(expectedNames, names(versioning, "reparsed-" + index, resource), serialized);
       assertEquals(expectedNames, names(versioning, "serialized", resource));
     }
   }

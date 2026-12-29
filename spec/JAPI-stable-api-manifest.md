@@ -1046,6 +1046,8 @@ Source: [Databases.java](../bundles/sirix-core/src/main/java/io/sirix/access/Dat
 [stable] public static DatabaseType getDatabaseType(final Path file);
 [stable] public static boolean createXmlDatabase(final DatabaseConfiguration dbConfig);
 [stable] public static boolean createJsonDatabase(final DatabaseConfiguration dbConfig);
+[internal] public static @Nullable Database<XmlResourceSession> createAndOpenXmlDatabase(final DatabaseConfiguration dbConfig);
+[internal] public static @Nullable Database<JsonResourceSession> createAndOpenJsonDatabase(final DatabaseConfiguration dbConfig);
 [stable] @SuppressWarnings("ReferenceEquality") public static void removeDatabase(final Path dbFile);
 [internal] public static void freeAllocatedMemory();
 [internal] public static void clearGlobalCaches();

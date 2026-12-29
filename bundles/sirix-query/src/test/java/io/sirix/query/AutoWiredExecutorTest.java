@@ -471,6 +471,7 @@ public final class AutoWiredExecutorTest {
                                                         .location(JsonTestHelper.PATHS.PATH1.getFile().getParent())
                                                         .storeDeweyIds(true)
                                                         .build()) {
+      store.drop(DB_A);
       store.create(DB_A, RES_A, "[{\"age\":10},{\"age\":20},{\"age\":30},{\"age\":40}]");
     }
     query("""
@@ -528,6 +529,7 @@ public final class AutoWiredExecutorTest {
         }
         json.append("{\"age\":").append((i * 7919L) % 101 - 50).append('}');
       }
+      store.drop(DB_A);
       store.create(DB_A, RES_A, json.append(']').toString());
     }
     query("""

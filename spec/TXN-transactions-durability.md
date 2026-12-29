@@ -136,6 +136,24 @@ When the MEMORY_MAPPED backend cannot map a file that has grown, the mapping it 
 current one: readers that use it read on, the next open maps the file again, and each mapping is
 released exactly once, so the session can still be closed.
 
+### TXN-206 — A closed resource opens and creates nothing
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [FileChannelStorage.java](../bundles/sirix-core/src/main/java/io/sirix/io/filechannel/FileChannelStorage.java):`createReader`; [MMStorage.java](../bundles/sirix-core/src/main/java/io/sirix/io/memorymapped/MMStorage.java):`createReader`
+- **Verified by:** [LateReaderAfterRemovalTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/LateReaderAfterRemovalTest.java)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** Added on 2026-12-29 ([write-up](../docs/postmortems/2026-12-29-late-reader-recreates-removed-database.md)). Partial until the tests have passed in a default CI lane. Writers are opened under the session's own monitor, which close holds.
+
+A query may read ahead on threads that nobody waits for, so a thread can ask a resource for a
+reader after the resource was closed. Once the storage of a persistent resource is closed, opening a
+reader on it MUST fail and MUST NOT open a channel, map a file, or create a file or a directory. A reader that
+was opened before the close stays covered by TXN-205. A close that has returned therefore
+guarantees that no later open puts back anything a removal of the resource or of its database
+deletes. The name of a removed database or resource MUST be free for a new one when the removal
+returns, whatever reads were running before it.
+
 ### TXN-301 — Revision allocation
 
 - **Level:** MUST
@@ -959,6 +977,44 @@ Failed resource creation MUST retire its partial directory through the durable t
 
 An ordinary commit that writes no catalogue MUST NOT add a directory barrier. Transient files that no open or recovery relies on (the database `.lock`, write-spill and projection-spill files, native-library extraction, serializer exports, temporary files) are outside this requirement.
 
+### TXN-617 — Creating a database says why it failed
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [Databases.java](../bundles/sirix-core/src/main/java/io/sirix/access/Databases.java):`createJsonDatabase`, `createXmlDatabase`; [BasicJsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/BasicJsonDBStore.java):`createNew`; [BasicXmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/BasicXmlDBStore.java):`createNew`
+- **Verified by:** [DatabaseCreationFailureTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DatabaseCreationFailureTest.java); [StoreCreationFailureTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/StoreCreationFailureTest.java)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** Added on 2026-12-29. Until then an I/O failure was answered like an existing database, with `false`, and a store then removed the database it had not looked at.
+
+`createJsonDatabase` and `createXmlDatabase` MUST return `false` for exactly one reason: the target
+directory already holds something other than the lock file. In that case they MUST change nothing.
+Every filesystem failure MUST be raised as a `SirixIOException` that names the target path and
+carries the cause, and the target MUST hold nothing of the attempt, so a later attempt can succeed.
+This also holds for interrupted creation through either create API or either create-and-open API:
+cleanup MUST run with a pending interrupt cleared and MUST restore that interrupt on every exit.
+The settings file MUST appear complete and last. A crash during the creation therefore leaves the
+complete empty database, or files that do not pass for a database, and `removeDatabase` MUST clear
+either.
+
+A store that finds its target taken by something that is not a complete database MUST refuse the
+call, name the path and what it found there, and leave it as it is. A target that is a database is
+refused by [JAPI-311](JAPI-java-api.md#japi-311--a-store-creates-only-a-database-that-is-not-there).
+
+### TXN-618 — A close gives up only on a worker that has not ended
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [DerivedIndexMaintainer.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/DerivedIndexMaintainer.java):`close`; [LocalDatabase.java](../bundles/sirix-core/src/main/java/io/sirix/access/LocalDatabase.java):`close`
+- **Verified by:** [DerivedMaintainerCloseTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/DerivedMaintainerCloseTest.java)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** Partial until the test has passed in a default CI lane. The race behind this requirement lies in the JVM and has no deterministic test; the [write-up](../docs/postmortems/2026-12-29-ended-worker-looks-alive.md) has its numbers.
+
+Closing a database MUST end the worker that maintains its derived resources before it closes a session that worker uses. The close waits for the worker for up to 30 seconds. It MUST fail for the worker's sake only if the worker has not ended within that time, or if the closing thread is interrupted while it waits; an interrupt MUST stay visible to the caller. Whether the worker has ended is what the wait itself answers. The close MUST NOT ask the thread again afterwards, because a thread that has ended can look alive for a moment.
+
+A close that failed this way MUST NOT have closed any session, and the database stays owned ([TXN-503](#txn-503--independent-cleanup)). It can be repeated, and the repetition MUST finish once the worker has ended.
+
 ### TXN-701 — Async flush semantics
 
 - **Level:** MUST
@@ -1779,6 +1835,7 @@ Both models remain planned. The durability workflow covers the existing crash sc
 | TXN-203 | [AsyncCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/AsyncCommitTest.java):`asyncCommit_createsQueryableRevisions`; [AsyncCommitFrontierOrderingTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/AsyncCommitFrontierOrderingTest.java) **Planned:** PublicationBarrierConformance: pause before record durability, repeatedly open readers, cross the commit point, inject cleanup failure and verify exactly the old then new committed view. | designed |
 | TXN-204 | [JsonRoundTripPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/JsonRoundTripPropertyTest.java):`committingNewRevisionsNeverAltersEarlierRevisions`; [JsonModelBasedOracleTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/JsonModelBasedOracleTest.java):`fixedSeedOperationSequenceMatchesOracle` | partial |
 | TXN-205 | [FailedReaderOpenTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/FailedReaderOpenTest.java) | partial |
+| TXN-206 | [LateReaderAfterRemovalTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/LateReaderAfterRemovalTest.java) | partial |
 | TXN-301 | [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java):`failedCommitKeepsTransactionUsableAndGuardsClose`; [MultipleCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/MultipleCommitTest.java) **Planned:** RevisionOutcomeAllocationConformance: empty commits, known pre-point failure plus rollback/retry, known durable cleanup failure and unknown outcome resolved both present and absent; assert revision numbers and no duplicate retry. | designed |
 | TXN-302 | [PowerLossSimulationTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/PowerLossSimulationTest.java):`anyPowerLossInstantPreservesAcknowledgedCommits`; [CrashRecoveryInjectionTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/CrashRecoveryInjectionTest.java):`killedWriterNeverCorruptsAcknowledgedData` and [DerivedIndexCrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/DerivedIndexCrashRecoveryTest.java):`restartsAtDurableDerivedFrontier` **Planned:** CommitPointOutcomeConformance: inject before/at/after revision-record durability with independent crash storage; verify complete N after every success, no N for known pre-point failure, and both atomic recovery outcomes for uncertainty. Include synchronous/asynchronous and all persistent profiles. | designed |
 | TXN-303 | [PowerLossSimulationTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/PowerLossSimulationTest.java):`anyPowerLossInstantPreservesAcknowledgedCommits` and [CrashRecoveryInjectionTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/CrashRecoveryInjectionTest.java):`killedWriterNeverCorruptsAcknowledgedData` | partial |
@@ -1817,6 +1874,8 @@ Both models remain planned. The durability workflow covers the existing crash sc
 | TXN-614 | [BackupRestoreTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/BackupRestoreTest.java); [DatabaseOwnershipTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DatabaseOwnershipTest.java) **Planned:** BackupStartSnapshotConformance: barrier at start, concurrent create/commit/drop, assert exact resource/head manifest; pinned drop names backup in progress and preserves all state; later-created resource excluded; two overlapping backups and failed-copy cleanup; restore and compare every pinned revision plus hidden derived state. | designed |
 | TXN-615 | [RAMStorageCommittedRevisionTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/ram/RAMStorageCommittedRevisionTest.java) (AC1); [LocalDatabaseInMemoryLifetimeTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/LocalDatabaseInMemoryLifetimeTest.java) (AC2-AC5, AC8, AC9, AC11); [DatabasesInMemoryLifetimeTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DatabasesInMemoryLifetimeTest.java) (AC6, AC7, AC12, AC15); [InMemoryLifetimeForkedJvmTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/InMemoryLifetimeForkedJvmTest.java) (AC10, AC13); [BackupManagerInMemoryResourcesTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/BackupManagerInMemoryResourcesTest.java) (AC14) **Planned:** AC4 token bullet; FMT-209/TXN-311/JAPI-111 no longer block it. | partial |
 | TXN-616 | [DirectoryEntryDurabilityTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DirectoryEntryDurabilityTest.java); [DurableFilesTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/DurableFilesTest.java); [PosixDirectoryBarriersTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/PosixDirectoryBarriersTest.java); [WindowsDirectoryBarriersTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/WindowsDirectoryBarriersTest.java) | partial |
+| TXN-617 | [DatabaseCreationFailureTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DatabaseCreationFailureTest.java); [StoreCreationFailureTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/StoreCreationFailureTest.java) | partial |
+| TXN-618 | [DerivedMaintainerCloseTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/DerivedMaintainerCloseTest.java) | partial |
 | TXN-701 | [AsyncAutoCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/AsyncAutoCommitTest.java); [AsyncFlushColdReopenVersioningTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushColdReopenVersioningTest.java) | partial |
 | TXN-702 | See [requirement mapping](#txn-702--abandoned-prewrites). | partial |
 | TXN-703 | See [requirement mapping](#txn-703--depth-one-async-commit-pipeline). | partial |

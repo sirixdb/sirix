@@ -34,6 +34,10 @@ final class RuntimeAdmissionTest {
             () -> Databases.createJsonDatabase(new DatabaseConfiguration(path))));
         assertSame(refusal, assertThrows(SirixUsageException.class,
             () -> Databases.createXmlDatabase(new DatabaseConfiguration(path))));
+        assertSame(refusal, assertThrows(SirixUsageException.class,
+            () -> Databases.createAndOpenJsonDatabase(new DatabaseConfiguration(path))));
+        assertSame(refusal, assertThrows(SirixUsageException.class,
+            () -> Databases.createAndOpenXmlDatabase(new DatabaseConfiguration(path))));
         assertSame(refusal, assertThrows(SirixUsageException.class, () -> Databases.openJsonDatabase(path)));
         assertSame(refusal, assertThrows(SirixUsageException.class, () -> Databases.openXmlDatabase(path)));
         assertSame(refusal, assertThrows(SirixUsageException.class, () -> Databases.openJsonDatabase(path, user)));
