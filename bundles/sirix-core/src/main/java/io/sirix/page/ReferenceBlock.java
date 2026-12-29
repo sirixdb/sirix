@@ -15,9 +15,10 @@ import java.util.List;
  * <p>
  * A block is the base (the largest head key that is a frame offset, divided by eight), the hash
  * form, and one entry per child in slot order. A head key is stored as its distance to the base,
- * the keys of older fragments as distances to the entry before them, in frames of eight bytes. A
- * child with a checksum has one for each of its older fragments as well (FMT-249). The wire table
- * is in the specification; this class is its only writer and its only reader.
+ * the keys of older fragments as distances to the entry before them, in frames of eight bytes. The
+ * checksum of a child is the one of its newest fragment; those of the older ones stand in the newest
+ * (FMT-249). The wire table is in the specification; this class is its only writer and its only
+ * reader.
  * </p>
  *
  * <p>
@@ -95,7 +96,7 @@ final class ReferenceBlock {
   static void writeHeader(final BytesOut<?> out, final long summary) {
     writeUnsigned(out, summary >>> 3);
     out.writeByte((byte) ((summary & SUMMARY_HASH) != 0
-        ? SerializationType.HASH_FORM_XXH3_64
+        ? SerializationType.HASH_FORM_XXH3_64_OF_HEAD
         : SerializationType.HASH_FORM_NONE));
   }
 
@@ -108,8 +109,7 @@ final class ReferenceBlock {
    * Write one child.
    *
    * @param summary the summary of all children of the block
-   * @throws IllegalStateException if the reference lists more than 255 older fragments, or if only
-   *         some of its fragments have a checksum
+   * @throws IllegalStateException if the reference lists more than 255 older fragments
    */
   static void writeReference(final BytesOut<?> out, final long summary, final PageReference reference) {
     final List<PageFragmentKey> fragments = reference.getPageFragments();
@@ -140,12 +140,12 @@ final class ReferenceBlock {
       out.writeLong(Long.reverseBytes(reference.getHashAsLong()));
     }
     if (count != 0) {
-      writeFragments(out, key, regular, hash, fragments, count);
+      writeFragments(out, key, regular, fragments, count);
     }
   }
 
   private static void writeFragments(final BytesOut<?> out, final long headKey, final boolean headRegular,
-      final boolean hash, final List<PageFragmentKey> fragments, final int count) {
+      final List<PageFragmentKey> fragments, final int count) {
     boolean raw = !headRegular;
     for (int index = 0; index < count && !raw; index++) {
       raw = !isRegular(fragments.get(index).key());
@@ -168,14 +168,6 @@ final class ReferenceBlock {
         out.writeLong(key);
       } else {
         writeSigned(out, (previousKey - key) >> 3);
-      }
-      // A fragment was the head of this reference once, so it has a checksum exactly if the head has.
-      if (fragment.hasHash() != hash) {
-        throw new IllegalStateException(
-            "The page at " + headKey + " and its older fragment at " + key + " must both have a checksum or none");
-      }
-      if (hash) {
-        out.writeLong(Long.reverseBytes(fragment.hash()));
       }
       previousKey = key;
       previousRevision = revision;
@@ -215,13 +207,16 @@ final class ReferenceBlock {
   /**
    * Read the hash form.
    *
-   * @return {@link SerializationType#HASH_FORM_NONE} or {@link SerializationType#HASH_FORM_XXH3_64}
+   * @return {@link SerializationType#HASH_FORM_NONE} or
+   *         {@link SerializationType#HASH_FORM_XXH3_64_OF_HEAD}
    */
   static int readHashForm(final BytesIn<?> in) {
     final int form = in.readByte() & 0xFF;
-    if (form != SerializationType.HASH_FORM_NONE && form != SerializationType.HASH_FORM_XXH3_64) {
-      throw new IllegalStateException(FormatReservations.refusedHashFormMessage(form,
-          "Unknown page reference hash form " + form + " — supported forms are 0 (none) and 1 (XXH3-64)"));
+    if (form != SerializationType.HASH_FORM_NONE && form != SerializationType.HASH_FORM_XXH3_64_OF_HEAD) {
+      throw new IllegalStateException(form == SerializationType.HASH_FORM_XXH3_64
+          ? "Page reference hash form 1 repeated the checksum of every older fragment and was replaced by form 3"
+          : FormatReservations.refusedHashFormMessage(form, "Unknown page reference hash form " + form
+              + " — supported forms are 0 (none) and 3 (XXH3-64 of the newest fragment)"));
     }
     return form;
   }
@@ -261,14 +256,14 @@ final class ReferenceBlock {
     }
     reference.setKey(key);
     if ((first & FLAG_HASH) != 0) {
-      if (form != SerializationType.HASH_FORM_XXH3_64) {
+      if (form != SerializationType.HASH_FORM_XXH3_64_OF_HEAD) {
         throw refusal("a hash in a block of hash form 0");
       }
       reference.setHash(Long.reverseBytes(in.readLong()));
       seen |= SEEN_HASH;
     }
     if ((first & FLAG_FRAGMENTS) != 0) {
-      readFragments(in, key, (first & FLAG_HASH) != 0, reference);
+      readFragments(in, key, reference);
     }
     return seen;
   }
@@ -283,13 +278,12 @@ final class ReferenceBlock {
     if (base != 0 && (seen & SEEN_BASE) == 0) {
       throw refusal("the base " + base + " is not the largest regular head key");
     }
-    if (form == SerializationType.HASH_FORM_XXH3_64 && (seen & SEEN_HASH) == 0) {
-      throw refusal("hash form 1 without a hash");
+    if (form == SerializationType.HASH_FORM_XXH3_64_OF_HEAD && (seen & SEEN_HASH) == 0) {
+      throw refusal("hash form 3 without a hash");
     }
   }
 
-  private static void readFragments(final BytesIn<?> in, final long headKey, final boolean hash,
-      final PageReference reference) {
+  private static void readFragments(final BytesIn<?> in, final long headKey, final PageReference reference) {
     final long header = readUnsigned(in);
     final long count = header >>> 1;
     if (count == 0 || count > MAX_FRAGMENTS) {
@@ -332,9 +326,7 @@ final class ReferenceBlock {
         key = previousKey - (distance << 3);
       }
       // Database and resource IDs are set by PageUtils.fixupPageReferenceIds once the page is read.
-      reference.addPageFragment(new PageFragmentKeyImpl((int) revision, key, 0, 0, hash, hash
-          ? Long.reverseBytes(in.readLong())
-          : 0L));
+      reference.addPageFragment(new PageFragmentKeyImpl((int) revision, key, 0, 0));
       previousKey = key;
     }
     if (raw && allRegular) {

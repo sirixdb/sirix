@@ -27,15 +27,9 @@ public final class ReferenceBlockImages {
     return reference;
   }
 
-  /** Append one older fragment without a hash to {@code reference}. */
+  /** Append one older fragment to {@code reference}, whose hash is of its head alone. */
   public static PageReference fragment(final PageReference reference, final int revision, final long key) {
     return reference.addPageFragment(new PageFragmentKeyImpl(revision, key, 0, 0));
-  }
-
-  /** Append one older fragment with a hash to {@code reference}. */
-  public static PageReference fragment(final PageReference reference, final int revision, final long key,
-      final long hash) {
-    return reference.addPageFragment(new PageFragmentKeyImpl(revision, key, 0, 0, true, hash));
   }
 
   public static boolean isRegular(final long key) {
@@ -64,7 +58,7 @@ public final class ReferenceBlockImages {
     }
     uvarint(out, base >>> 3);
     out.write(anyHash
-        ? 1
+        ? 3
         : 0);
     for (final PageReference child : children) {
       final long key = keyOf(child);
@@ -112,9 +106,6 @@ public final class ReferenceBlockImages {
         } else {
           svarint(out, (previousKey - fragment.key()) / 8);
         }
-        if (hash) {
-          bigEndian(out, fragment.hash());
-        }
         previousKey = fragment.key();
       }
     }
@@ -123,7 +114,7 @@ public final class ReferenceBlockImages {
 
   /**
    * What a fixed-width form with the same fields takes for the same children, in bytes: 10 for a
-   * child and 12 for an older fragment, and 8 more for each of them that carries a hash.
+   * child and 12 for an older fragment, and 8 more for a child that carries a hash.
    */
   public static long fixedWidthBytes(final List<@Nullable PageReference> children) {
     long bytes = 0;
@@ -134,7 +125,7 @@ public final class ReferenceBlockImages {
       final int hash = child != null && child.hasHash()
           ? Long.BYTES
           : 0;
-      bytes += 10 + hash + (12L + hash) * fragments;
+      bytes += 10 + hash + 12L * fragments;
     }
     return bytes;
   }
@@ -153,7 +144,7 @@ public final class ReferenceBlockImages {
           : 0;
       bytes += 5 + hash + (fragments == 0
           ? 0
-          : 1 + (10L + hash) * fragments);
+          : 1 + 10L * fragments);
     }
     return bytes;
   }

@@ -76,6 +76,12 @@ public final class ParentPageStores {
    */
   public static void create(final Path databasePath, final VersioningType versioning, final int window,
       final int objects) {
+    create(databasePath, versioning, window, objects, true);
+  }
+
+  /** {@link #create(Path, VersioningType, int, int)} for a resource that is read with or without verification. */
+  public static void create(final Path databasePath, final VersioningType versioning, final int window,
+      final int objects, final boolean verifyChecksumsOnRead) {
     Databases.createJsonDatabase(new DatabaseConfiguration(databasePath));
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(databasePath)) {
       // An empty pipeline keeps the stored image equal to the page image, so a frame names its kind.
@@ -85,6 +91,7 @@ public final class ParentPageStores {
                                                    .maxNumberOfRevisionsToRestore(window)
                                                    .storageType(StorageType.FILE_CHANNEL)
                                                    .byteHandlerPipeline(new ByteHandlerPipeline())
+                                                   .verifyChecksumsOnRead(verifyChecksumsOnRead)
                                                    .build());
       try (JsonResourceSession session = database.beginResourceSession(RESOURCE);
           JsonNodeTrx wtx = session.beginNodeTrx()) {

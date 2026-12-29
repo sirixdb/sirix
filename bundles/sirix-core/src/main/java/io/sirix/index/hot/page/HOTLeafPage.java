@@ -28,6 +28,7 @@
 
 package io.sirix.index.hot.page;
 
+import io.sirix.page.OlderFragmentChecksums;
 import io.sirix.page.OverflowPage;
 import io.sirix.page.PageReference;
 import io.sirix.cache.CacheablePage;
@@ -129,6 +130,9 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
    * generic leaf-page facility used by projection segments and referenced posting chunks).
    */
   public static final byte FLAG_OVERFLOW_PAGE_REFS = 0x01;
+
+  /** Every envelope flag of a stored leaf; behind {@code 0x40} its checksum list stands (FMT-249). */
+  public static final byte ENVELOPE_FLAGS = FLAG_OVERFLOW_PAGE_REFS | OlderFragmentChecksums.FLAG;
 
   /** Maximum sub-id in a side-map composite key (occupies the low 16 bits). */
   public static final int MAX_OVERFLOW_PAGE_REF_SUB_ID = 0xFFFF;
@@ -361,11 +365,10 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   // SIMD equality search finds entries with matching partial key; verify with full suffix comparison.
   private int discBytePos; // Starting byte position in suffix for disc bits
   private long discBitMask; // 64-bit PEXT mask over suffix bytes (BE word layout)
-  private int discBitCount; // Number of discriminative bits (= Long.bitCount(discBitMask))
+  private byte discBitCount; // Long.bitCount(discBitMask), 1 to 32; 0 while there is no current PEXT index
   private byte[] densePKBytes; // Dense partial keys per entry (for ≤8 disc bits)
   private short[] densePKShorts; // Dense partial keys per entry (for 9-16 disc bits)
   private int[] densePKInts; // Dense partial keys per entry (for 17-32 disc bits)
-  private boolean pextValid; // True if PEXT index is current
 
   // ===== Guard-based lifetime management (LeanStore/Umbra pattern) =====
   // Note: For production, consider using @Contended annotation to avoid false sharing
@@ -588,6 +591,9 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
 
   /** Whether a segment reference was put or removed since this leaf was copied or built (TXN-313). */
   private boolean segmentReferencesChanged;
+
+  /** The checksums of the older fragments of this page, newest first; shared and never changed. */
+  private long @Nullable [] olderFragmentChecksums;
 
   // ===== Phase 7a — leaf-owned-bits metadata =====
   // Tracks which absolute MSB-first bit positions are captured by ANY ancestor mask on the
@@ -816,14 +822,14 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     }
 
     if (!hasDiffBits) {
-      pextValid = false;
+      discBitCount = 0;
       return;
     }
 
     // Check if disc bits span ≤ 8 bytes (fits in single long for PEXT)
     if (maxBytePos - minBytePos >= 8) {
       // Disc bits too spread out — fall back to binary search
-      pextValid = false;
+      discBitCount = 0;
       return;
     }
 
@@ -846,23 +852,23 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     }
 
     discBitMask = mask;
-    discBitCount = Long.bitCount(mask);
+    final int bits = Long.bitCount(mask);
 
-    if (discBitCount > 32) {
+    if (bits > 32) {
       // Too many disc bits for int partial key — fall back
-      pextValid = false;
+      discBitCount = 0;
       return;
     }
 
     // Compute dense partial key for each entry
-    if (discBitCount <= 8) {
+    if (bits <= 8) {
       densePKBytes = new byte[PEXT_MAX_ENTRIES]; // Pad to 32 for SIMD alignment
       densePKShorts = null;
       densePKInts = null;
       for (int i = 0; i < entryCount; i++) {
         densePKBytes[i] = (byte) computeSuffixPartialKey(i);
       }
-    } else if (discBitCount <= 16) {
+    } else if (bits <= 16) {
       densePKBytes = null;
       densePKShorts = new short[PEXT_MAX_ENTRIES];
       densePKInts = null;
@@ -878,7 +884,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
       }
     }
 
-    pextValid = true;
+    discBitCount = (byte) bits;
   }
 
   /**
@@ -975,7 +981,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
       }
     }
 
-    if (useRoutingIndex && pextValid) {
+    if (useRoutingIndex && discBitCount != 0) {
       return pextSearch(key, keyLen);
     }
 
@@ -2324,7 +2330,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     usedSlotMemorySize += entrySize;
     entryCount++;
     markEntryDirty(pos);
-    pextValid = false;
+    discBitCount = 0;
 
     return true;
   }
@@ -2428,7 +2434,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     usedSlotMemorySize += entrySize;
     entryCount++;
     markEntryDirty(pos);
-    pextValid = false;
+    discBitCount = 0;
 
     return offset;
   }
@@ -2633,7 +2639,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
       usedSlotMemorySize -= oldValueLen - valueLen;
     }
     markEntryDirty(index);
-    pextValid = false;
+    discBitCount = 0;
   }
 
   /**
@@ -2827,7 +2833,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     commonPrefixLen = newPrefixLen;
 
     // Invalidate PEXT index (disc bits over suffixes changed)
-    pextValid = false;
+    discBitCount = 0;
     return true;
   }
 
@@ -2919,7 +2925,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     markEntryDirty(pos);
 
     // Invalidate PEXT index
-    pextValid = false;
+    discBitCount = 0;
 
     return true;
   }
@@ -3722,6 +3728,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   public HOTLeafPage copyForRead() {
     final HOTLeafPage copy = copyInternal(recordPageKey, revision, false);
     copy.completeDump = completeDump;
+    copy.olderFragmentChecksums = olderFragmentChecksums;
     return copy;
   }
 
@@ -3765,6 +3772,16 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
       throw new IllegalArgumentException("A HOT leaf revision must be non-negative: " + newRevision);
     }
     return copyInternal(newPageKey, newRevision, false);
+  }
+
+  @Override
+  public long @Nullable [] getOlderFragmentChecksums() {
+    return olderFragmentChecksums;
+  }
+
+  /** Take the list the page is stored with (FMT-249); {@code null} for a page without older fragments. */
+  public void setOlderFragmentChecksums(final long @Nullable [] checksums) {
+    olderFragmentChecksums = checksums;
   }
 
   private HOTLeafPage copyInternal(final long targetPageKey, final int targetRevision, final boolean cowCopy) {
@@ -3834,6 +3851,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
           : ancestorOwnedValues.clone();
       if (cowCopy) {
         copy.completePageRef = this;
+        copy.olderFragmentChecksums = olderFragmentChecksums;
       } else {
         copy.completePageRef = null;
         copy.completeDump = true;
@@ -3941,7 +3959,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     recomputePrefix();
 
     // Invalidate PEXT
-    pextValid = false;
+    discBitCount = 0;
 
     moveOverflowPageRefsAfterSplit(target);
 
@@ -4191,7 +4209,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
       System.arraycopy(savedSlotOffsets, 0, slotOffsets, 0, savedEntryCount);
       MemorySegment.copy(savedSlotMemory, 0, slotMemory, ValueLayout.JAVA_BYTE, 0, savedUsedMemory);
       restoreDirtyBitmap(savedDirtyBitmap);
-      pextValid = false;
+      discBitCount = 0;
       // Clear target
       target.entryCount = 0;
       target.usedSlotMemorySize = 0;
@@ -4205,7 +4223,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     completeDump = true;
 
     recomputePrefix();
-    pextValid = false;
+    discBitCount = 0;
     propagateOwnedBitsAfterSplit(target, msdb);
     moveOverflowPageRefsAfterSplit(target);
     if (insertOk && newSideOut != null && newSideOut.length > 0) {
@@ -4428,7 +4446,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
         }
         usedSlotMemorySize = 4 + value.length;
       }
-      pextValid = false;
+      discBitCount = 0;
       return;
     }
 
@@ -4477,7 +4495,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
       commonPrefixLen = newPrefixLen;
     }
 
-    pextValid = false;
+    discBitCount = 0;
 
   }
 

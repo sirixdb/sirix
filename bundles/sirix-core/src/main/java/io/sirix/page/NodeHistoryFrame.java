@@ -608,9 +608,10 @@ final class NodeHistoryFrame {
   static final byte FLAG_LONG_LISTS = 0x02;
   static final byte FLAG_OVERFLOW = 0x04;
   static final byte FLAG_JOINED_LISTS = 0x08;
-  static final byte ALLOWED_FLAGS = FLAG_REMOVED | FLAG_LONG_LISTS | FLAG_OVERFLOW | FLAG_JOINED_LISTS;
+  static final byte ALLOWED_FLAGS =
+      FLAG_REMOVED | FLAG_LONG_LISTS | FLAG_OVERFLOW | FLAG_JOINED_LISTS | OlderFragmentChecksums.FLAG;
 
-  /** Read a page image from behind its flags and check it (FMT-242). */
+  /** Read a page image from behind its envelope and checksum list and check it (FMT-242). */
   static KeyValueLeafPage read(final ResourceConfiguration resourceConfig, final BytesIn<?> source, final byte flags) {
     final long pageKey = readVarint(source, -1, "page key", (1L << 53) - 1);
     final int revision = (int) readVarint(source, pageKey, "revision", Integer.MAX_VALUE);

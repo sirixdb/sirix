@@ -147,7 +147,10 @@ public final class PageEnvelopeContractTest {
         () -> persister.deserializePage(CONFIG, requiredSource, SerializationType.DATA)).getMessage()
                                                                                         .contains(requiredMessage));
     final byte[] unknownFlag = oldBytes.clone();
-    unknownFlag[2] |= 0x40;
+    // 0x40 announces the checksum list of a kind that is stored as a fragment (FMT-249).
+    unknownFlag[2] |= page instanceof HOTLeafPage
+        ? 0x20
+        : 0x40;
     final BytesIn<?> unknownFlagSource = Bytes.wrapForRead(unknownFlag);
     assertTrue(assertThrows(unsupportedType,
         () -> persister.deserializePage(CONFIG, unknownFlagSource, SerializationType.DATA)).getMessage()
@@ -202,8 +205,8 @@ public final class PageEnvelopeContractTest {
           Bytes.wrapForRead(extended), SerializationType.DATA, null)) {
         assertArrayEquals(raw, decoded.getSlotAsByteArray(7));
       }
-      final long originalOffset = persister.probeRegionTableOffset(Bytes.wrapForRead(original), new long[5], null);
-      final long extendedOffset = persister.probeRegionTableOffset(Bytes.wrapForRead(extended), new long[5], null);
+      final long originalOffset = persister.probeRegionTableOffset(Bytes.wrapForRead(original), new long[6], null);
+      final long extendedOffset = persister.probeRegionTableOffset(Bytes.wrapForRead(extended), new long[6], null);
       assertEquals(originalOffset + 3, extendedOffset);
       try (final RegionsOnlyPage regions =
           persister.deserializeRegionsOnlyPage(CONFIG, Bytes.wrapForRead(extended), 0, 0)) {
@@ -211,7 +214,7 @@ public final class PageEnvelopeContractTest {
       }
       extended[4] = (byte) 0x84;
       final BytesIn<?> requiredSource = Bytes.wrapForRead(extended);
-      final long[] scratch = new long[5];
+      final long[] scratch = new long[6];
       assertThrows(IllegalStateException.class, () -> persister.probeRegionTableOffset(requiredSource, scratch, null));
     }
   }

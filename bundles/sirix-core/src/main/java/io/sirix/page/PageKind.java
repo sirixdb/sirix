@@ -126,7 +126,8 @@ public enum PageKind {
     private static final byte FLAG_OVERFLOW_SLOT_SIDECAR = 0x02;
 
     /** Every envelope bit this record-page reader understands. */
-    private static final byte ALLOWED_FLAGS = ChunkedBodyConfig.FLAG_CHUNKED_BODY | FLAG_OVERFLOW_SLOT_SIDECAR;
+    private static final byte ALLOWED_FLAGS =
+        ChunkedBodyConfig.FLAG_CHUNKED_BODY | FLAG_OVERFLOW_SLOT_SIDECAR | OlderFragmentChecksums.FLAG;
 
     /**
      * Thread-local scratch for the compact directory read during slotted-page deserialization.
@@ -155,22 +156,30 @@ public enum PageKind {
       // Envelope flag bit 0x01 is the body discriminator: set = chunk-framed body, clear = monolith.
       // Any other bit still fails the fence every page kind applies to unknown extensions.
       final byte flags = readVersionAndFlagsAllowing(source, ALLOWED_FLAGS);
-      return deserializeSlottedPage(resourceConfig, source, (flags & ChunkedBodyConfig.FLAG_CHUNKED_BODY) != 0,
-          (flags & FLAG_OVERFLOW_SLOT_SIDECAR) != 0, false);
+      final long[] olderFragmentChecksums = OlderFragmentChecksums.read(source, flags);
+      final KeyValueLeafPage page =
+          deserializeSlottedPage(resourceConfig, source, (flags & ChunkedBodyConfig.FLAG_CHUNKED_BODY) != 0,
+              (flags & FLAG_OVERFLOW_SLOT_SIDECAR) != 0, false);
+      page.setOlderFragmentChecksums(olderFragmentChecksums);
+      return page;
     }
 
     @Override
     public Page deserializePageLazily(final ResourceConfiguration resourceConfig, final BytesIn<?> source,
         final SerializationType type, final ByteHandler.DecompressionResult decompressionResult) {
       final byte flags = readVersionAndFlagsAllowing(source, ALLOWED_FLAGS);
+      final long[] olderFragmentChecksums = OlderFragmentChecksums.read(source, flags);
       final boolean chunkedBody = (flags & ChunkedBodyConfig.FLAG_CHUNKED_BODY) != 0;
-      return deserializeSlottedPage(resourceConfig, source, chunkedBody, (flags & FLAG_OVERFLOW_SLOT_SIDECAR) != 0,
-          chunkedBody);
+      final KeyValueLeafPage page = deserializeSlottedPage(resourceConfig, source, chunkedBody,
+          (flags & FLAG_OVERFLOW_SLOT_SIDECAR) != 0, chunkedBody);
+      page.setOlderFragmentChecksums(olderFragmentChecksums);
+      return page;
     }
 
     @Override
     public long probeRegionTableOffset(final BytesIn<?> source, final long[] out, final long @Nullable [] bitmapOut) {
       final byte flags = readVersionAndFlagsAllowing(source, ALLOWED_FLAGS);
+      out[5] = OlderFragmentChecksums.skip(source, flags);
       final boolean chunkedBody = (flags & ChunkedBodyConfig.FLAG_CHUNKED_BODY) != 0;
       out[3] = KeyValueLeafPage.NO_FSST_SYMBOL_TABLE_ID;
       out[4] = 0L;
@@ -244,6 +253,7 @@ public enum PageKind {
     public RegionsOnlyPage deserializeRegionsOnlyPage(final ResourceConfiguration resourceConfig,
         final BytesIn<?> source, final int regionKindMask, final int regionDeferMask) {
       final byte flags = readVersionAndFlagsAllowing(source, ALLOWED_FLAGS);
+      final long[] olderFragmentChecksums = OlderFragmentChecksums.read(source, flags);
       final boolean chunkedBody = (flags & ChunkedBodyConfig.FLAG_CHUNKED_BODY) != 0;
       final boolean hasOverflowSlotSidecar = (flags & FLAG_OVERFLOW_SLOT_SIDECAR) != 0;
       final long recordPageKey = Utils.getVarLong(source);
@@ -318,8 +328,10 @@ public enum PageKind {
           REGION_TABLE_BYTES_READ.add(source.position() - beforeRegions);
           REGION_PAGES_DECODED.increment();
         }
-        return new RegionsOnlyPage(recordPageKey, revision, populatedCount + sideSlotCount, fsstSymbolTableId,
-            regionTable, slotBitmap, overlongEntries.isEmpty() && overlongEntrySize == 0);
+        final RegionsOnlyPage page = new RegionsOnlyPage(recordPageKey, revision, populatedCount + sideSlotCount,
+            fsstSymbolTableId, regionTable, slotBitmap, overlongEntries.isEmpty() && overlongEntrySize == 0);
+        page.setOlderFragmentChecksums(olderFragmentChecksums);
+        return page;
       } catch (final RuntimeException | Error failure) {
         try {
           regionTable.close();
@@ -453,7 +465,7 @@ public enum PageKind {
      * Decode one record page inside its thread's BodyScratch: whatever the decode borrows to stage the
      * body goes back to the allocator when it returns or throws.
      */
-    private Page deserializeSlottedPage(final ResourceConfiguration resourceConfig, final BytesIn<?> source,
+    private KeyValueLeafPage deserializeSlottedPage(final ResourceConfiguration resourceConfig, final BytesIn<?> source,
         final boolean chunkedBody, final boolean hasOverflowSlotSidecar, final boolean lazyChunks) {
       final BodyScratch bodyScratch = BODY_SCRATCH.get();
       bodyScratch.enter();
@@ -464,7 +476,7 @@ public enum PageKind {
       }
     }
 
-    private Page decodeSlottedPage(final ResourceConfiguration resourceConfig, final BytesIn<?> source,
+    private KeyValueLeafPage decodeSlottedPage(final ResourceConfiguration resourceConfig, final BytesIn<?> source,
         final boolean chunkedBody, final boolean hasOverflowSlotSidecar, final boolean lazyChunks) {
       // The offset-table template dedup (and the compressed heap codec) is
       // always active on the KVL on-disk wire format. A page with a
@@ -1865,8 +1877,11 @@ public enum PageKind {
       if (keyValueLeafPage.getSideSlotCount() != 0) {
         envelopeFlags |= FLAG_OVERFLOW_SLOT_SIDECAR;
       }
+      final long[] olderFragmentChecksums = keyValueLeafPage.getOlderFragmentChecksums();
+      envelopeFlags |= OlderFragmentChecksums.flag(olderFragmentChecksums);
       sink.writeByte(KEYVALUELEAFPAGE.id);
       writeVersionAndFlags(sink, envelopeFlags);
+      OlderFragmentChecksums.write(sink, olderFragmentChecksums);
 
       // Write metadata
       Utils.putVarLong(sink, keyValueLeafPage.getPageKey());
@@ -2052,7 +2067,8 @@ public enum PageKind {
       final NodeHistoryEncoder encoder = NodeHistoryEncoder.begin();
       encoder.add(page);
       encoder.write(sink, page.getPageKey(), page.getRevision(),
-          PageLayout.saltForWrite(frame, resourceConfig.saltRecordPages), page.getReferencesMap());
+          PageLayout.saltForWrite(frame, resourceConfig.saltRecordPages), page.getReferencesMap(),
+          page.getOlderFragmentChecksums());
     }
 
     /**
@@ -6282,8 +6298,11 @@ public enum PageKind {
     @Override
     public Page deserializePage(final ResourceConfiguration resourceConfig, final BytesIn<?> source,
         final SerializationType type, final ByteHandler.DecompressionResult decompressionResult) {
-      return NodeHistoryFrame.read(resourceConfig, source,
-          readVersionAndFlagsAllowing(source, NodeHistoryFrame.ALLOWED_FLAGS));
+      final byte flags = readVersionAndFlagsAllowing(source, NodeHistoryFrame.ALLOWED_FLAGS);
+      final long[] olderFragmentChecksums = OlderFragmentChecksums.read(source, flags);
+      final KeyValueLeafPage page = NodeHistoryFrame.read(resourceConfig, source, flags);
+      page.setOlderFragmentChecksums(olderFragmentChecksums);
+      return page;
     }
 
     @Override
@@ -6617,9 +6636,11 @@ public enum PageKind {
         : HOTLeafBodyWriter.prepare(hotLeaf, emittedEntryCount, sparseEmit);
 
     sink.writeByte(HOT_LEAF_PAGE.id);
-    writeVersionAndFlags(sink, hasSegmentRefs
+    final long[] olderFragmentChecksums = hotLeaf.getOlderFragmentChecksums();
+    writeVersionAndFlags(sink, (byte) (OlderFragmentChecksums.flag(olderFragmentChecksums) | (hasSegmentRefs
         ? HOTLeafPage.FLAG_OVERFLOW_PAGE_REFS
-        : 0);
+        : 0)));
+    OlderFragmentChecksums.write(sink, olderFragmentChecksums);
 
     // Write header
     Utils.putVarLong(sink, hotLeaf.getPageKey());
@@ -6901,7 +6922,8 @@ public enum PageKind {
   static @Nullable HOTLeafEntry deserializeHOTProjectionEntry(final BytesIn<?> source, final byte[] key,
       final long sideReferenceKey) {
     Objects.requireNonNull(key);
-    final byte flags = readVersionAndFlagsAllowing(source, HOTLeafPage.FLAG_OVERFLOW_PAGE_REFS);
+    final byte flags = readVersionAndFlagsAllowing(source, HOTLeafPage.ENVELOPE_FLAGS);
+    OlderFragmentChecksums.requireNone(source, flags);
     final long pageKey = HOTLeafBody.readPageKey(source);
     final int revision = source.readInt();
     if (pageKey < 0 || revision < 0 || IndexType.getType(source.readByte()) != IndexType.PROJECTION) {
@@ -6953,7 +6975,8 @@ public enum PageKind {
 
   private static HOTLeafPage deserializeHOTLeaf(final BytesIn<?> source,
       final ByteHandler.DecompressionResult decompressionResult, final boolean compactFragment) {
-    final byte envelopeFlags = readVersionAndFlagsAllowing(source, HOTLeafPage.FLAG_OVERFLOW_PAGE_REFS);
+    final byte envelopeFlags = readVersionAndFlagsAllowing(source, HOTLeafPage.ENVELOPE_FLAGS);
+    final long[] olderFragmentChecksums = OlderFragmentChecksums.read(source, envelopeFlags);
 
     // Read header
     final long recordPageKey = HOTLeafBody.readPageKey(source);
@@ -6980,8 +7003,10 @@ public enum PageKind {
     final HOTLeafBody body = entryCount == 0
         ? null
         : HOTLeafBody.read(source, indexType, entryCount);
-    return retainHOTLeaf(source, decompressionResult, compactFragment, body, entryCount, recordPageKey, revision,
-        indexType, commonPrefix, envelopeFlags, completeDump);
+    final HOTLeafPage page = retainHOTLeaf(source, decompressionResult, compactFragment, body, entryCount,
+        recordPageKey, revision, indexType, commonPrefix, envelopeFlags, completeDump);
+    page.setOlderFragmentChecksums(olderFragmentChecksums);
+    return page;
   }
 
   /**
@@ -9523,9 +9548,11 @@ public enum PageKind {
    *
    * @param source positioned at the page envelope (kind byte already consumed)
    * @param out receives {@code [recordPageKey, revision, populatedCount, fsstDictId,
-   *        hasCompleteColumnCoverage]}. The dictionary id is only knowable this early on a chunked
+   *        hasCompleteColumnCoverage, olderFragmentChecksumCount]}. The dictionary id is only knowable
+   *        this early on a chunked
    *        page, which hoists it into the body prefix; a monolith page keeps it in the tail and
-   *        reports {@code 0} here
+   *        reports {@code 0} here. The last one is the length of the checksum list (FMT-249), which a
+   *        bounded read does not take
    * @param bitmapOut receives the page's {@link PageLayout#BITMAP_WORDS} slot-bitmap words; pass
    *        {@code null} to skip the bitmap. A caller that may have to merge page fragments MUST pass
    *        one: the bitmap is what says which slots a fragment defines, and a fragment without it is

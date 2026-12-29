@@ -111,6 +111,7 @@ final class VersioningTypeFsstMetadataCopyTest {
       final PageReference reference = new PageReference().setKey(99L);
       if (hasCommittedFragment) {
         reference.setPageFragments(new ArrayList<>(List.of(new PageFragmentKeyImpl(2, 88L, 1L, 2L))));
+        owned.setOlderFragmentChecksums(new long[] {0x88L});
       }
       container = versioningType.combineOwnedRecordPagesForModification(hasCommittedFragment
           ? List.of(owned, committed)

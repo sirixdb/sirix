@@ -297,6 +297,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
 
 
+  /** The checksums of the older fragments of this page, newest first; shared and never changed. */
+  private long @Nullable [] olderFragmentChecksums;
+
   /**
    * The index of the last slot (the slot with the largest offset).
    */
@@ -882,8 +885,19 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     // frame still drops it, at clearGlobalStringBinding, which is where the "a pooled page must not
     // hold a transaction's reader" rule belongs.
     copy.globalStringDictionaries = globalStringDictionaries;
+    copy.olderFragmentChecksums = olderFragmentChecksums;
 
     return copy;
+  }
+
+  @Override
+  public long @Nullable [] getOlderFragmentChecksums() {
+    return olderFragmentChecksums;
+  }
+
+  /** Take the list the page is stored with (FMT-249); {@code null} for a page without older fragments. */
+  public void setOlderFragmentChecksums(final long @Nullable [] checksums) {
+    olderFragmentChecksums = checksums;
   }
 
   private void copySideSlotsInto(final KeyValueLeafPage copy) {

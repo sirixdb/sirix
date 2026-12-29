@@ -97,6 +97,7 @@ import io.sirix.index.hot.page.HOTMiniPage;
 import io.sirix.page.IndirectPage;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.NamePage;
+import io.sirix.page.OlderFragmentChecksums;
 import io.sirix.page.OverflowPage;
 import io.sirix.page.PageLayout;
 import io.sirix.page.PageReference;
@@ -2374,6 +2375,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       return null;
     }
     final RegionsOnlyPage page = pageReader.readRegionsOnly(reference, resourceConfig, regionKindMask, regionDeferMask);
+    requireChecksumsOfHead(reference, page);
     requireRequestedColumns(indexLogKey, page);
     if (page != null && !page.hasCompleteColumnCoverage()) {
       page.close();
@@ -2491,20 +2493,26 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     // the bytes in the page cache instead of each waiting its own device round trip.
     final PageReference[] fragmentRefs = new PageReference[count - 1];
     for (int i = 1; i < count; i++) {
-      fragmentRefs[i - 1] = new PageReference().setToFragment(fragmentKeys.get(i - 1))
+      fragmentRefs[i - 1] = new PageReference().setKey(fragmentKeys.get(i - 1).key())
                                                .setDatabaseId(databaseId)
                                                .setResourceId(resourceId);
     }
     hintDurableReferences(fragmentRefs, count - 1);
     try {
       final RegionsOnlyPage newest = pageReader.readRegionsOnly(reference, resourceConfig, regionKindMask, 0);
+      requireChecksumsOfHead(reference, newest);
       requireRequestedColumns(indexLogKey, newest);
       fragments[0] = newest;
       if (fragments[0] == null || !fragments[0].hasSlotBitmap() || !fragments[0].hasCompleteColumnCoverage()) {
         closeRegionFragments(fragments);
         return null;
       }
+      // Null after a bounded read, which happens only while nothing is verified.
+      final long[] olderFragmentChecksums = fragments[0].olderFragmentChecksums();
       for (int i = 1; i < count; i++) {
+        if (olderFragmentChecksums != null) {
+          fragmentRefs[i - 1].setHash(olderFragmentChecksums[i - 1]);
+        }
         final RegionsOnlyPage fragment =
             pageReader.readRegionsOnly(fragmentRefs[i - 1], resourceConfig, regionKindMask, 0);
         if (fragment == null || !fragment.hasSlotBitmap() || !fragment.hasCompleteColumnCoverage()) {
@@ -2527,6 +2535,31 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       }
       throw failure;
     }
+  }
+
+  /** Refuse the columns of a head whose checksum list is not the one of its reference (FMT-249). */
+  private static void requireChecksumsOfHead(final PageReference reference, final @Nullable RegionsOnlyPage head) {
+    if (head == null) {
+      return;
+    }
+    try {
+      OlderFragmentChecksums.requireOfHead(reference, head.olderFragmentChecksumCount());
+    } catch (final RuntimeException refused) {
+      head.close();
+      throw refused;
+    }
+  }
+
+  /** Refuse a freshly read head whose checksum list is not the one of its reference (FMT-249). */
+  private static KeyValueLeafPage requireChecksumsOfHead(final PageReference reference, final Page head) {
+    final KeyValueLeafPage page = (KeyValueLeafPage) head;
+    try {
+      OlderFragmentChecksums.requireOfHead(reference, page.getOlderFragmentChecksums());
+    } catch (final RuntimeException refused) {
+      page.close();
+      throw refused;
+    }
+    return page;
   }
 
   private static void closeRegionFragments(final RegionsOnlyPage[] fragments) {
@@ -2775,8 +2808,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       KeyValueLeafPage page =
           resourceBufferManager.getRecordPageCache()
                                .getOrLoadAndGuard(pageReferenceToRecordPage, pointLookup
-                                   ? ref -> (KeyValueLeafPage) pageReader.readRecordPageLazily(ref, config)
-                                   : ref -> (KeyValueLeafPage) pageReader.read(ref, config));
+                                   ? ref -> requireChecksumsOfHead(ref, pageReader.readRecordPageLazily(ref, config))
+                                   : ref -> requireChecksumsOfHead(ref, pageReader.read(ref, config)));
 
       if (page != null) {
         requireRequestedPage(indexLogKey, page);
@@ -2997,8 +3030,10 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     try {
       final KeyValueLeafPage latestPage = readOwnedRecordPage(pageReference);
       pages.add(latestPage);
+      final long[] olderFragmentChecksums = latestPage.getOlderFragmentChecksums();
+      OlderFragmentChecksums.requireOfHead(pageReference, olderFragmentChecksums);
       if (resourceConfig.versioningType != VersioningType.FULL && latestPage.size() != Constants.NDP_NODE_COUNT) {
-        readOwnedFragmentChain(pageReference.getPageFragments(), pages);
+        readOwnedFragmentChain(pageReference.getPageFragments(), olderFragmentChecksums, pages);
         pages.subList(1, pages.size()).sort(Comparator.comparingInt(KeyValuePage<DataRecord>::getRevision).reversed());
       }
       // Resolve BEFORE materializing, but ONLY where a resolver can actually answer. The combine
@@ -3044,8 +3079,10 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * {@link #readOwnedRecordPage}), and the batch API has no lazy form, so that route keeps its reads
    * and gains only the overlap from the hint. Pages the batch read but this method could not hand
    * over are closed here; pages already in {@code pages} are the caller's to close on failure.
+   *
+   * @param checksums the list of the owned page: one checksum for each of {@code fragments}
    */
-  private void readOwnedFragmentChain(final List<PageFragmentKey> fragments,
+  private void readOwnedFragmentChain(final List<PageFragmentKey> fragments, final long @Nullable [] checksums,
       final List<KeyValuePage<DataRecord>> pages) {
     final int count = fragments.size();
     if (count == 0) {
@@ -3054,7 +3091,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     final PageReference[] references = new PageReference[count];
     for (int i = 0; i < count; i++) {
       references[i] =
-          new PageReference().setToFragment(fragments.get(i)).setDatabaseId(databaseId).setResourceId(resourceId);
+          new PageReference().setToFragment(fragments.get(i), checksums[i])
+                             .setDatabaseId(databaseId)
+                             .setResourceId(resourceId);
     }
     hintDurableReferences(references, count);
     if (documentPagesUseTheTrieLane()) {
@@ -3271,6 +3310,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
 
       if (page != null && !page.isClosed()) {
         try {
+          OlderFragmentChecksums.requireOfHead(pageReference, page.getOlderFragmentChecksums());
           page.refuseUnresolvedGlobalTags(
               "the FULL-versioning fragment load, which may run under the record-page cache's load lock");
           page.ensureAllChunks();
@@ -3313,6 +3353,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     pages.add(page);
 
     try {
+      final long[] olderFragmentChecksums = page.getOlderFragmentChecksums();
+      OlderFragmentChecksums.requireOfHead(pageReference, olderFragmentChecksums);
       if (originalPageFragments.isEmpty() || page.size() == Constants.NDP_NODE_COUNT) {
         page.refuseUnresolvedGlobalTags(
             "the single-fragment load, which may run under the record-page cache's load lock");
@@ -3321,7 +3363,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       }
 
       // Load additional fragments for versioning reconstruction: one batch for every miss.
-      pages.addAll(getPreviousPageFragments(originalPageFragments));
+      pages.addAll(getPreviousPageFragments(originalPageFragments, olderFragmentChecksums));
       materializeFragments(pages);
       return new PageFragmentsResult(pages, originalPageFragments, originalStorageKey);
     } catch (final RuntimeException | Error failure) {
@@ -3400,8 +3442,11 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * <p>
    * On failure every guard this call took is released and every page the batch read but nobody
    * adopted is closed; the caller never sees a partial list.
+   *
+   * @param checksums the list of the newest fragment: one checksum for each of {@code pageFragments}
    */
-  private List<KeyValuePage<DataRecord>> getPreviousPageFragments(final List<PageFragmentKey> pageFragments) {
+  private List<KeyValuePage<DataRecord>> getPreviousPageFragments(final List<PageFragmentKey> pageFragments,
+      final long @Nullable [] checksums) {
     final int count = pageFragments.size();
     final Cache<PageReference, KeyValueLeafPage> fragmentCache = resourceBufferManager.getRecordPageFragmentCache();
     final List<KeyValuePage<DataRecord>> result = new ArrayList<>(count);
@@ -3427,7 +3472,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
           missKeys = new PageFragmentKey[count - i];
         }
         misses[missCount] =
-            new PageReference().setToFragment(fragment).setDatabaseId(databaseId).setResourceId(resourceId);
+            new PageReference().setToFragment(fragment, checksums[i])
+                               .setDatabaseId(databaseId)
+                               .setResourceId(resourceId);
         missKeys[missCount++] = fragment;
       }
       if (missCount > 0) {
@@ -4034,6 +4081,12 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     final int revsToRestore = resourceConfig.maxNumberOfRevisionsToRestore;
 
     if (versioningType == VersioningType.FULL) {
+      try {
+        OlderFragmentChecksums.requireOfHead(chainRef, firstPage.getOlderFragmentChecksums());
+      } catch (final RuntimeException refused) {
+        retireUnadoptedPage(firstPage, refused);
+        throw refused;
+      }
       return adoptCompleteHOTLeaf(cacheKey, handoffReference, firstPage, retainLeafGuard);
     }
 
@@ -4297,13 +4350,15 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     final List<PageFragmentKey> pageFragments = chainRef.getPageFragments();
     final List<HOTLeafPage> fragments = new ArrayList<>(1 + pageFragments.size());
     fragments.add(firstPage);
-    if (pageFragments.isEmpty()) {
-      return fragments;
-    }
 
-    // Load additional fragments from the versioning chain
     try {
-      loadChainFragmentsGuarded(pageFragments, fragments);
+      final long[] checksums = firstPage.getOlderFragmentChecksums();
+      OlderFragmentChecksums.requireOfHead(chainRef, checksums);
+      if (pageFragments.isEmpty()) {
+        return fragments;
+      }
+      // Load additional fragments from the versioning chain
+      loadChainFragmentsGuarded(pageFragments, checksums, fragments);
     } catch (final Throwable loadFailed) {
       // A read failing part way through leaves the window unreachable by the caller, so nothing
       // would ever release the guards taken for the fragments already loaded — and a permanently
@@ -4376,10 +4431,12 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * </p>
    *
    * @param pageFragments the chain keys, newest first
+   * @param checksums the list of the newest fragment: one checksum for each of {@code pageFragments}
    * @param fragments the cleanup-owned window; element 0 is the caller's first page
    * @throws SirixIOException when a fragment is absent, not a HOT leaf, or carries another revision
    */
-  private void loadChainFragmentsGuarded(final List<PageFragmentKey> pageFragments, final List<HOTLeafPage> fragments) {
+  private void loadChainFragmentsGuarded(final List<PageFragmentKey> pageFragments, final long @Nullable [] checksums,
+      final List<HOTLeafPage> fragments) {
     final int count = pageFragments.size();
     final Cache<PageReference, HOTLeafPage> fragmentCache = resourceBufferManager.getHOTLeafFragmentCache();
     final HOTLeafPage[] window = new HOTLeafPage[count];
@@ -4403,7 +4460,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         }
         missIndex[missCount] = i;
         misses[missCount++] =
-            new PageReference().setToFragment(pageFragments.get(i)).setDatabaseId(databaseId).setResourceId(resourceId);
+            new PageReference().setToFragment(pageFragments.get(i), checksums[i])
+                               .setDatabaseId(databaseId)
+                               .setResourceId(resourceId);
       }
       if (missCount > 0) {
         final PageReference[] batch = missCount == misses.length
@@ -4813,6 +4872,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     }
     int visited = 1;
     try {
+      final long[] checksums = fragment.getOlderFragmentChecksums();
+      OlderFragmentChecksums.requireOfHead(reference, checksums);
       final IndexType indexType = fragment.getIndexType();
       if (!indexType.hasOpaqueValues()) {
         throw new IllegalArgumentException("Slot read requires a leaf of opaque values, not " + indexType);
@@ -4836,7 +4897,10 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         // The cache probe cannot retain its key. Only a miss allocates the owned key that
         // loadPointFragment passes to disk/adoption; every cached older image reuses this probe.
         final PageReference nextReference =
-            LOOKUP_REF.get().setToFragment(next).setDatabaseId(databaseId).setResourceId(resourceId);
+            LOOKUP_REF.get()
+                      .setToFragment(next, checksums[index])
+                      .setDatabaseId(databaseId)
+                      .setResourceId(resourceId);
         fragment = probeGuardedFragment(cache, nextReference);
         if (fragment == null) {
           if (chainExtent == UNCAPTURED_EXTENT) {

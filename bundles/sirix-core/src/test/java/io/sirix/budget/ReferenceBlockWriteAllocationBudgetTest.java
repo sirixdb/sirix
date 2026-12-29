@@ -47,8 +47,7 @@ final class ReferenceBlockWriteAllocationBudgetTest {
         reference.setHash(0x9E3779B97F4A7C15L * (child + 1));
       }
       for (int fragment = 1; fragment <= child % 4; fragment++) {
-        reference.addPageFragment(new PageFragmentKeyImpl(40 - fragment, 4_096L * (child + 1) - 512L * fragment, 0, 0,
-            reference.hasHash(), reference.getHashAsLong() + fragment));
+        reference.addPageFragment(new PageFragmentKeyImpl(40 - fragment, 4_096L * (child + 1) - 512L * fragment, 0, 0));
       }
       slots[child * 10] = reference;
       bitmap.set(child * 10);
@@ -96,16 +95,15 @@ final class ReferenceBlockWriteAllocationBudgetTest {
   }
 
   /**
-   * A page in memory holds an entry for each older fragment, and the checksum in it takes no more
-   * room.
+   * A page in memory holds an entry for each older fragment. Its checksum stands in the fragment
+   * that follows it, not here.
    */
   @Test
   @Verifies("FMT-249")
-  void theEntryOfAFragmentTakesNoMoreMemoryForItsChecksum() {
+  void theEntryOfAFragmentHoldsNoChecksum() {
     ZeroAllocationBudget.checkLane(Lane.NO_TOP_TIER);
-    // Its header, a revision, a key and the identifiers of its resource took 40 bytes without a
-    // checksum.
-    assertEquals(40L * 2 * WRITES, bytesOfEntries(2 * WRITES) - bytesOfEntries(WRITES));
+    // Its header, a revision, a key and the reference to the identifiers of its resource.
+    assertEquals(32L * 2 * WRITES, bytesOfEntries(2 * WRITES) - bytesOfEntries(WRITES));
   }
 
   /** The least of some windows that make {@code pairs} entries of both kinds. */
@@ -119,13 +117,13 @@ final class ReferenceBlockWriteAllocationBudgetTest {
     for (int window = 0; window < 4; window++) {
       final long before = ZeroAllocationBudget.counter().getThreadAllocatedBytes(thread);
       for (int i = 0; i < pairs; i++) {
-        entries[2 * i] = new PageFragmentKeyImpl(3, 8L * i, 0, 0, true, i);
+        entries[2 * i] = new PageFragmentKeyImpl(3, 8L * i, 0, 0);
         entries[2 * i + 1] = PageFragmentKeyImpl.ofNewest(4, newest, 5, 6);
       }
       least = Math.min(least, ZeroAllocationBudget.counter().getThreadAllocatedBytes(thread) - before);
     }
     final PageFragmentKeyImpl entry = entries[1];
-    assertEquals(new PageFragmentKeyImpl(4, 4_096L, 5, 6, true, 7L), entry);
+    assertEquals(new PageFragmentKeyImpl(4, 4_096L, 5, 6), entry);
     assertEquals(5, entry.databaseId());
     assertEquals(6, entry.resourceId());
     return least;

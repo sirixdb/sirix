@@ -66,12 +66,15 @@ final class CompactReferenceBlockStrictTest {
 
   @Test
   void theHashFormMustMatchTheChildren() {
-    accepted(ONE + "64 01" + "02 1122334455667788", 800);
-    refused(ONE + "64 01" + "00", "hash form 1 without a hash");
+    accepted(ONE + "64 03" + "02 1122334455667788", 800);
+    refused(ONE + "64 03" + "00", "hash form 3 without a hash");
     refused(ONE + "64 00" + "02 1122334455667788", "hash in a block of hash form 0");
     final IllegalStateException reserved = refused(ONE + "64 02" + "02 1122334455667788", "hash form 2");
     assertTrue(reserved.getMessage().contains("reserved for a 32-byte digest"), reserved.getMessage());
-    for (int form = 3; form < 256; form++) {
+    // The form that repeated the checksums of the older fragments in the parent.
+    final IllegalStateException former = refused(ONE + "64 01" + "02 1122334455667788", "hash form 1");
+    assertTrue(former.getMessage().contains("every older fragment"), former.getMessage());
+    for (int form = 4; form < 256; form++) {
       refused(ONE + "64 " + HEX.toHexDigits((byte) form) + "00", "hash form " + form);
     }
   }
@@ -143,7 +146,7 @@ final class CompactReferenceBlockStrictTest {
   @Test
   void aBlockThatEndsEarlyOrLateIsRefused() throws IOException {
     final byte[] image =
-        hex(TWO + "64 01" + "03 1122334455667788" + "04" + "07 28 1122334455667788" + "00 3C 1122334455667788" + "08");
+        hex(TWO + "64 03" + "03 1122334455667788" + "04" + "07 28" + "00 3C" + "08");
     readBitmapBody(new ByteArrayBytesIn(image));
     for (int length = 0; length < image.length; length++) {
       final byte[] cut = Arrays.copyOf(image, length);
@@ -171,8 +174,8 @@ final class CompactReferenceBlockStrictTest {
     final byte[] prefix = Arrays.copyOf(image, image.length - written.length);
 
     readPage(concat(prefix, hex("64 00" + "00" + "8005")));
-    readPage(concat(prefix, hex("64 01" + "02 1122334455667788" + "8005")));
-    assertThrows(IllegalStateException.class, () -> readPage(concat(prefix, hex("64 01" + "00" + "8005"))));
+    readPage(concat(prefix, hex("64 03" + "02 1122334455667788" + "8005")));
+    assertThrows(IllegalStateException.class, () -> readPage(concat(prefix, hex("64 03" + "00" + "8005"))));
     assertThrows(IllegalStateException.class,
         () -> readPage(concat(prefix, hex("64 00" + "02 1122334455667788" + "8005"))));
     final IllegalStateException reserved =
@@ -206,9 +209,9 @@ final class CompactReferenceBlockStrictTest {
     pages.add(List.of(reference(800)));
     pages.add(List.of(reference(800, 5L), new PageReference(), reference(13), reference(0)));
     final PageReference chained = reference(8_000, -1L);
-    fragment(chained, 9, 7_200, 1L);
-    fragment(chained, 9, 6_400, -2L);
-    fragment(chained, 7, 80, 0L);
+    fragment(chained, 9, 7_200);
+    fragment(chained, 9, 6_400);
+    fragment(chained, 7, 80);
     pages.add(List.of(reference(160), chained));
     final PageReference raw = reference(64);
     fragment(raw, 3, 9);
@@ -229,11 +232,7 @@ final class CompactReferenceBlockStrictTest {
         for (int fragments = random.nextInt(4); fragments > 0; fragments--) {
           key = Math.max(0, key - 8L * random.nextInt(300));
           revision -= random.nextInt(3);
-          if (reference.hasHash()) {
-            fragment(reference, revision, key, random.nextLong());
-          } else {
-            fragment(reference, revision, key);
-          }
+          fragment(reference, revision, key);
         }
         references.add(reference);
       }

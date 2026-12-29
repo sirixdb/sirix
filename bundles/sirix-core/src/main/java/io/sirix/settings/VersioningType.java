@@ -31,6 +31,7 @@ import io.sirix.node.interfaces.DataRecord;
 import io.sirix.page.FsstAwareSlotCopier;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.page.KeyValueLeafPage;
+import io.sirix.page.OlderFragmentChecksums;
 import io.sirix.page.PageLayout;
 import io.sirix.page.PageFragmentKeyImpl;
 import io.sirix.page.PageReference;
@@ -271,6 +272,7 @@ public enum VersioningType {
 
       final T completePage = firstPage.newInstance(recordPageKey, firstPage.getIndexType(), storageEngineReader);
       final T modifiedPage = firstPage.newInstance(recordPageKey, firstPage.getIndexType(), storageEngineReader);
+      takeOlderFragmentChecksums(modifiedPage, reference, firstPage);
 
       final T latest = firstPage;
       final T fullDump = pages.size() == 1
@@ -489,6 +491,7 @@ public enum VersioningType {
 
       final T completePage = firstPage.newInstance(recordPageKey, firstPage.getIndexType(), storageEngineReader);
       final T modifiedPage = firstPage.newInstance(recordPageKey, firstPage.getIndexType(), storageEngineReader);
+      takeOlderFragmentChecksums(modifiedPage, reference, firstPage);
       final boolean isFullDump = pages.size() == 1 + olderFragments;
 
       final KeyValueLeafPage completeKvp = (KeyValueLeafPage) completePage;
@@ -747,6 +750,7 @@ public enum VersioningType {
       // This saves 64KB allocation per combine operation
       final T completePage = firstPage.newInstance(recordPageKey, firstPage.getIndexType(), storageEngineReader);
       final T modifyingPage = firstPage.newInstance(recordPageKey, firstPage.getIndexType(), storageEngineReader);
+      takeOlderFragmentChecksums(modifyingPage, reference, firstPage);
 
       // OPTIMIZATION: Use bitmap (128 bytes) instead of temp page (64KB)
       // inWindowBitmap tracks which slots exist in the sliding window
@@ -1035,6 +1039,17 @@ public enum VersioningType {
   }
 
   /**
+   * Give the page that replaces {@code head} its checksum list (FMT-249). Call it when the older
+   * fragments of that page are set on the reference and the reference still has the key and the
+   * checksum of the head.
+   */
+  private static void takeOlderFragmentChecksums(final KeyValuePage<?> successor, final PageReference reference,
+      final KeyValuePage<?> head) {
+    ((KeyValueLeafPage) successor).setOlderFragmentChecksums(
+        OlderFragmentChecksums.ofSuccessor(reference, head.getOlderFragmentChecksums()));
+  }
+
+  /**
    * Refuse a chain of fragments longer than the restore window (VER-307). No writer produces one, but
    * earlier versions did for a window of one, and dropped the fragments that did not fit: such a
    * chain no longer says which records are missing, so combining it could return or store a page
@@ -1305,6 +1320,7 @@ public enum VersioningType {
           storageEngineReader.getResourceSession().getResourceConfig(), owned.getRevision(), null, null, false);
       completePage.ensureSlottedPage();
       modifyingPage.ensureSlottedPage();
+      modifyingPage.setOlderFragmentChecksums(owned.getOlderFragmentChecksums());
       container = PageContainer.getInstance(completePage, modifyingPage);
       log.put(reference, container);
     } else {
@@ -1315,15 +1331,21 @@ public enum VersioningType {
       // Replay the first copy-on-write: the combine takes the newest committed fragment's key from the
       // reference, so hand it that key and checksum for the duration and restore the owned fragment's
       // after.
-      final PageFragmentKey ownedFragment = PageFragmentKeyImpl.ofNewest(owned.getRevision(), reference,
-          reference.getDatabaseId(), reference.getResourceId());
-      reference.setToFragment(chainKeys.getFirst());
+      final PageReference ownedFragment = new PageReference().setKey(reference.getKey());
+      ownedFragment.copyHashFrom(reference);
+      final long[] checksums = owned.getOlderFragmentChecksums();
+      if (checksums == null) {
+        throw new IllegalStateException(
+            "page " + recordPageKey + ": no checksums for " + chainKeys.size() + " fragment keys");
+      }
+      reference.setToFragment(chainKeys.getFirst(), checksums[0]);
       reference.setPageFragments(new ArrayList<>(chainKeys.subList(1, chainKeys.size())));
       try {
         container = combineRecordPagesForModification(committedFragmentsTheFirstCopyOnWriteRead(chain), revToRestore,
             storageEngineReader, reference, log);
       } finally {
-        reference.setToFragment(ownedFragment);
+        reference.setKey(ownedFragment.getKey());
+        reference.copyHashFrom(ownedFragment);
       }
     }
     final KeyValueLeafPage ownedKvp = (KeyValueLeafPage) owned;
@@ -1780,6 +1802,8 @@ public enum VersioningType {
           revsToRestore, storageEngineReader.getDatabaseId(), storageEngineReader.getResourceId());
 
       modifiedLeaf = hotLeaf.copyForRevision(currentRevision);
+      modifiedLeaf.setOlderFragmentChecksums(
+          OlderFragmentChecksums.ofSuccessor(reference, hotLeaf.getOlderFragmentChecksums()));
       if (this == FULL || forceFullEmit) {
         modifiedLeaf.markAllEntriesDirty();
       } else if (slidingRotation && windowFragments != null) {

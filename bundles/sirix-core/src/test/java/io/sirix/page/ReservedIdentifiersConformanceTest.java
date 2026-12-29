@@ -288,8 +288,8 @@ final class ReservedIdentifiersConformanceTest {
   @DisplayName("hash form 2 is refused as reserved for a 32-byte digest, before a hash is read")
   void theReservedHashFormIsRefused() throws IOException {
     final byte[] eight = {1, 2, 3, 4, 5, 6, 7, 8};
-    final IndirectPage hashed = (IndirectPage) decode(indirectPageWithHashForm(1, eight));
-    assertEquals(0x0102030405060708L, hashed.getReferences().get(0).getHashAsLong(), "form 1 is read");
+    final IndirectPage hashed = (IndirectPage) decode(indirectPageWithHashForm(3, eight));
+    assertEquals(0x0102030405060708L, hashed.getReferences().get(0).getHashAsLong(), "form 3 is read");
 
     final byte[] digest = new byte[32];
     Arrays.fill(digest, (byte) 0x11);
@@ -303,7 +303,7 @@ final class ReservedIdentifiersConformanceTest {
     assertEquals(firstHashFormOffset(indirectPageImage()) + 1, source.position(),
         "the refusal comes directly behind the form byte");
 
-    for (final int form : new int[] {3, 4, 127, 128, 255}) {
+    for (final int form : new int[] {4, 5, 127, 128, 255}) {
       final byte[] unknown = indirectPageWithHashForm(form, eight);
       final String message = refusalOf(IllegalStateException.class, () -> decode(unknown), "hash form " + form);
       assertTrue(message.contains("Unknown page reference hash form " + form), message);

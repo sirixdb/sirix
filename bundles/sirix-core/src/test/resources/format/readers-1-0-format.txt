@@ -5,7 +5,7 @@ leaf-codec change (SHA-256 5ff9c1c3...4f07), whose node-history pages were slott
 of kind 1, whose HOT leaves had a slot directory and whose child references had a fixed width.
 FMT-241, FMT-233 to FMT-235 and FMT-228 retired those forms; 1.0 keeps one format and reads no
 older development stores.
-SHA-256: ada8dba90e943f6b95b06c36d87047c4e61761c4a29c2bdbadbf1bfa9c7abd4e
+SHA-256: a21d44ae9da62c4c89ebacf165dfa3da79725025a2bf559757bf245295f8e0bc
 
 It uses the default checksum-verifying configuration without node hashes, Dewey IDs, path
 statistics, and valid-time paths /[]/from and /[]/to. Five indexes cover name, path, CAS,
@@ -20,5 +20,6 @@ revisions, appends revision 4, and checks the existing page bytes are untouched.
 For the per-kind page-image oracle, see readers-base-pages/README.txt.
 
 The archive was written again for each repair of docs/FORMAT_FREEZE_AUDIT.md, section 0, that
-changes stored bytes. It was written last on 2026-12-29, after
-the joined format had been merged with main.
+changes stored bytes. It was written last on 2026-12-29, when
+the checksums of older fragments moved from the parent page into the fragment that follows them
+(FMT-249).

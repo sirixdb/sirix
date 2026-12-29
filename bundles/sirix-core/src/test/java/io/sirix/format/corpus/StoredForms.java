@@ -306,7 +306,7 @@ final class StoredForms {
 
   private void hashForm(final boolean checksum) {
     add(checksum
-        ? "SerializationType.HASH_FORM_XXH3_64"
+        ? "SerializationType.HASH_FORM_XXH3_64_OF_HEAD"
         : "SerializationType.HASH_FORM_NONE");
   }
 
@@ -361,7 +361,7 @@ final class StoredForms {
     final MemorySegment segment = MemorySegment.ofArray(image);
     final BytesIn<?> prefix = Bytes.wrapForRead(segment);
     prefix.readByte();
-    final long[] probe = new long[5];
+    final long[] probe = new long[6];
     final long regions = PageKind.KEYVALUELEAFPAGE.probeRegionTableOffset(prefix, probe, null);
     regionTable(Bytes.wrapForRead(segment.asSlice(regions)));
 
