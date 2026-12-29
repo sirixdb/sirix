@@ -20,8 +20,11 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 /** FMT-267 and FMT-271: a read of a loaded table and the lookup of a known shape allocate 0 bytes. */
 @Isolated
@@ -113,5 +116,42 @@ final class ShapeTableAllocationBudgetTest {
       expected += (i + 4) % SHAPES;
     }
     assertEquals(expected, windows.results()[0]);
+  }
+
+  /** A page that is declined because of its shapes pays for them, which is done for each such page. */
+  @Test
+  void decliningAPageForItsShapesAllocatesNothing() throws Exception {
+    final ShapeAppender appender = new ShapeAppender(ShapeTable.EMPTY);
+    final RowBytes scratch = new RowBytes(1 << 16);
+    final ShapeBatch[] pages = new ShapeBatch[256];
+    for (int page = 0; page < pages.length; page++) {
+      final List<ShapeFixture.Entry> entries = new ArrayList<>();
+      for (int record = 0; record < 1_000; record++) {
+        entries.add(ShapeFixture.Entry.leaf(51, 0, record == 0
+            ? ShapeFixture.LANE
+            : ShapeFixture.NONE, record == 0
+                ? ShapeFixture.LANE
+                : ShapeFixture.NONE, record == 0
+                    ? ShapeFixture.LANE
+                    : ShapeFixture.NONE, page, 0));
+      }
+      pages[page] = new ShapeBatch();
+      ShapeFixture.batch(pages[page], new ShapeFixture.Shape(entries));
+    }
+    // The table of the accounts comes with the first of them.
+    assertFalse(appender.isWorth(pages[0], 1, scratch));
+    ZeroAllocationBudget.assertAllocatesNothing(Lane.NO_TOP_TIER, "declining a page for its shapes", 500, 3,
+        (operations, plantedObjects) -> {
+          long declined = 0;
+          for (int i = 0; i < operations; i++) {
+            if (!appender.isWorth(pages[i % pages.length], 1, scratch)) {
+              declined++;
+            }
+            if (i < plantedObjects) {
+              ZeroAllocationBudget.plant();
+            }
+          }
+          return declined;
+        });
   }
 }

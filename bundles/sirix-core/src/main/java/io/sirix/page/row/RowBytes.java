@@ -78,17 +78,6 @@ final class RowBytes {
   }
 
   static boolean isEqual(final MemorySegment source, final long one, final long other, final int length) {
-    int at = 0;
-    for (; at <= length - Long.BYTES; at += Long.BYTES) {
-      if (source.get(LE.LONG, one + at) != source.get(LE.LONG, other + at)) {
-        return false;
-      }
-    }
-    for (; at < length; at++) {
-      if (source.get(ValueLayout.JAVA_BYTE, one + at) != source.get(ValueLayout.JAVA_BYTE, other + at)) {
-        return false;
-      }
-    }
-    return true;
+    return MemorySegment.mismatch(source, one, one + length, source, other, other + length) < 0;
   }
 }

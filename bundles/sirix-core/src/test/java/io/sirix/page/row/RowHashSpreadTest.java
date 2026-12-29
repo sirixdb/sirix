@@ -75,4 +75,20 @@ final class RowHashSpreadTest {
     }
     requireSpread("paths with ten classes", 1_000, 2_048, classes);
   }
+
+  @Test
+  void shapesThatDifferInOneFieldStartApart() {
+    final long[] shape = ShapeFixture.named(1).longs();
+    for (int field = 0; field < ShapeEntry.LONGS; field++) {
+      for (int from = 0; from + Byte.SIZE <= Long.SIZE; from += Byte.SIZE) {
+        final BitSet used = new BitSet();
+        for (int value = 0; value < 256; value++) {
+          final long[] other = shape.clone();
+          other[field] ^= (long) value << from;
+          used.set((int) ShapeCodec.hash(other, 0, 1) & 1_023);
+        }
+        requireSpread("byte " + from / Byte.SIZE + " of field " + field, 256, 1_024, used);
+      }
+    }
+  }
 }

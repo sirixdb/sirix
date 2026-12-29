@@ -100,11 +100,13 @@ final class ShapeCodec {
 
   /** A hash over every field of a shape. */
   static long hash(final long[] entries, final int first, final int records) {
-    long hash = 0x9E37_79B9_7F4A_7C15L ^ records;
+    long hash = 0x9E37_79B9_7F4A_7C15L;
     for (int at = first, end = first + records * LONGS; at < end; at += 2) {
       final long mixed = (entries[at] ^ hash) * 0x9FB2_1C65_1E98_DF25L;
       hash = (Long.rotateLeft(mixed, 29) ^ entries[at + 1]) * 0xD6E8_FEB8_6659_FD93L;
     }
+    // Twice, because the low bits say where to look and the last field has met one product only.
+    hash = (hash ^ hash >>> 32) * 0x9FB2_1C65_1E98_DF25L;
     return hash ^ hash >>> 32;
   }
 }

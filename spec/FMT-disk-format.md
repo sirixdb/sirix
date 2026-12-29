@@ -2347,10 +2347,10 @@ and compare. The property test of FMT-262 covers arbitrary mixtures.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [RowPageEncoder.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageEncoder.java):`encode` **Planned:** RowFormChoice.java.
-- **Verified by:** No existing test mapped. **Planned:** RowFormChoiceConformanceTest.java, RowPagePropertyTest.java.
+- **Code:** [RowPageEncoder.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageEncoder.java):`encode`; [ShapeCredits.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/ShapeCredits.java) **Planned:** RowFormChoice.java.
+- **Verified by:** [ShapeAppenderTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeAppenderTest.java) **Planned:** RowFormChoiceConformanceTest.java, RowPagePropertyTest.java.
 - **Evidence class:** code+test
-- **Gap/note:** The rule and the refusals of the encoder exist; the writer that asks them does not yet.
+- **Gap/note:** The rule and the refusals of the encoder exist; the writer that asks them does not yet. The accounts were added to the rule of the design: with that rule alone 18 of 20,725 ClickBench pages got the row form, with them 20,578 ([ROW_FORM_BUILD.md](../docs/ROW_FORM_BUILD.md)).
 
 A page that a transaction is changing has the slotted form in memory. The form on storage is chosen
 each time the page is written. A writer MUST take the row form when none of the following holds and the
@@ -2361,7 +2361,7 @@ page never fails a commit.
 | Limit | At the limit |
 |---|---|
 | a resource with XML data, DeweyIDs or stored node hashes; a page of another index | slotted form |
-| a page without a record | slotted form |
+| a page without a record in it. It may name overflow pages that have whole records | slotted form |
 | 65,536 shapes per resource | a page that needs one more: slotted form. Pages of known shapes keep the row form |
 | 1,048,576 records in all shapes of a resource, a removed marker included | the same |
 | 1,024 records in a shape, 1,024 rows, 1,024 shapes on a page | cannot be passed: a page has 1,024 slots |
@@ -2394,7 +2394,8 @@ A shape of b bytes on pages that each save d therefore enters the table with the
 pages, and one that no other page has never does. The bytes that a page does not pay for itself were lost
 before by declined pages, so a store is, but for the rounding, never larger by more than declined pages would have saved.
 The accounts are in memory only. They outlive a transaction, a process MAY forget them at any time, and
-it does so with its shapes. They hold a limited number of shapes; one that is pushed out begins again.
+it does so with its shapes. They hold a limited number of shapes. A new one takes the place of the smallest account of four that its
+hash allows, of the first of equal ones, and a shape that is pushed out begins again.
 
 **Acceptance criteria.** For each row of the table build the page on both sides of the limit. Require
 the choice for sizes of exactly 90 % and one byte more, and for a page that is smaller only without its
@@ -2410,7 +2411,7 @@ the table is the same afterwards.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [ShapeTablePage.java](../bundles/sirix-core/src/main/java/io/sirix/page/ShapeTablePage.java); [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`SHAPE_TABLE_PAGE`; [ShapeCodec.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/ShapeCodec.java); [RevisionRootPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/RevisionRootPage.java):`getShapeTableReference`
-- **Verified by:** [ShapeTablePageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeTablePageConformanceTest.java); [ShapeCodecPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeCodecPropertyTest.java); [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java)
+- **Verified by:** [ShapeTablePageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeTablePageConformanceTest.java); [ShapeCodecPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeCodecPropertyTest.java); [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java); [ShapeAppenderTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeAppenderTest.java)
 - **Evidence class:** code+test
 - **Gap/note:** The table is in the data file and not in a file of its own: recovery, truncation, backup and the checksum chain then hold for it without a rule of their own, and a commit needs no second sync.
 
@@ -2465,7 +2466,7 @@ every file, the page reads and the page writes of the same resource without the 
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [ShapeTable.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/ShapeTable.java); [ResourceShapes.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/ResourceShapes.java); [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java); [StorageEngineWriterFactory.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/StorageEngineWriterFactory.java)
-- **Verified by:** [ShapeTableStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/ShapeTableStoreConformanceTest.java); [ShapeTableHistoryPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeTableHistoryPropertyTest.java); [ShapeTableCrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/ShapeTableCrashRecoveryTest.java); [ShapeTableAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeTableAllocationBudgetTest.java)
+- **Verified by:** [ShapeTableStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/ShapeTableStoreConformanceTest.java); [ShapeTableHistoryPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeTableHistoryPropertyTest.java); [ShapeTableCrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/ShapeTableCrashRecoveryTest.java); [ResourceShapesTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/ResourceShapesTest.java); [ShapeTableAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeTableAllocationBudgetTest.java); [ShapeAppenderTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeAppenderTest.java)
 - **Evidence class:** code+test
 - **Gap/note:** No product path adds a shape yet. The tests add shapes through the storage-engine writer.
 
@@ -2493,7 +2494,9 @@ holds in memory, together with its cached pages.
 
 *Readers.* One table in memory serves all transactions of a resource, whatever revision they read. It is
 read on the first need and not when the resource or a transaction is opened. When a revision has more
-shapes than the table in memory, only the segments that it does not have are read. A reader of a loaded table takes no
+shapes than the table in memory, only the segments that it does not have are read. A process
+keeps the table with the most shapes, whatever older ones are read, and up to 64 others; a table that it
+keeps is not read again, also not when several transactions ask for it at the same time. A reader of a loaded table takes no
 lock and allocates nothing.
 A page that names a number that the table of its revision does not have is damaged (FMT-268).
 
@@ -2503,6 +2506,7 @@ shapes of every revision with a model outside the store. Cut and crash a commit 
 sync of the data file and require that the reopened store has the table of the last durable revision
 and gives the numbers after it again. Let a reader of an old and one of a new revision read while a
 writer adds shapes. Count locks and allocations of a read: none.
+Count the pages read for the tables of many revisions that are asked for in turn, and by two threads at once.
 
 ### FMT-268 — Refusal of a damaged row page or shape table
 
@@ -2628,7 +2632,7 @@ rest of the resource reads.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [ResourceShapes.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/ResourceShapes.java); [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java)
-- **Verified by:** [ShapeTableUnusedWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ShapeTableUnusedWorkBudgetTest.java); [ShapeTableAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeTableAllocationBudgetTest.java) **Planned:** RowPageAllocationBudgetTest.java.
+- **Verified by:** [ShapeTableUnusedWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ShapeTableUnusedWorkBudgetTest.java); [ShapeTableAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeTableAllocationBudgetTest.java); [RowBytesTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/RowBytesTest.java) **Planned:** RowPageAllocationBudgetTest.java.
 - **Evidence class:** code+test
 - **Gap/note:** Counts, not times. The paired timing follows on a quiet machine.
 

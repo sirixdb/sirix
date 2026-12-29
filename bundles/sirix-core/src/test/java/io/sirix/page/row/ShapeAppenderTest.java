@@ -88,19 +88,30 @@ final class ShapeAppenderTest {
     assertFalse(appender.isWorth(batch(shape), 5, scratch));
     final int left = missing(appender, shape);
     final ShapeBatch other = new ShapeBatch();
-    int kept = 0;
     for (int name = 2; name < 40_002; name++) {
       refill(other, ShapeFixture.named(name));
       assertFalse(appender.isWorth(other, 1, scratch));
     }
     assertEquals(left, missing(appender, shape));
+    final int kept = accounts(appender);
+    assertTrue(kept > 4_000 && kept <= 8_192, kept + " accounts");
+    // Pages that save nothing change none of them, although the table is full.
+    for (int name = 40_002; name < 60_000; name++) {
+      refill(other, ShapeFixture.named(name));
+      assertFalse(appender.isWorth(other, 0, scratch));
+    }
+    assertEquals(kept, accounts(appender));
+  }
+
+  private int accounts(final ShapeAppender appender) {
+    int kept = 0;
     for (int name = 2; name < 40_002; name++) {
       final Shape one = ShapeFixture.named(name);
       if (missing(appender, one) < one.bytes().length) {
         kept++;
       }
     }
-    assertTrue(kept > 4_000 && kept <= 8_192, kept + " accounts");
+    return kept;
   }
 
   /** Two threads look up the same new shape, and one of them adds it first. */
@@ -195,5 +206,34 @@ final class ShapeAppenderTest {
     assertFalse(store.hasRoomFor(1_025, 4_096));
     assertFalse(store.hasRoomFor(1_024, 4_097));
     assertEquals(2_048, ShapeStore.empty().copy(0, 1_025, 1).directory.length);
+  }
+
+  /** The hash only says where to look. Two shapes with the same one are two shapes. */
+  @Test
+  void differentShapesWithTheSameHashStayApart() {
+    final long[] one = ShapeFixture.named(1).longs();
+    final long[] other = one.clone();
+    other[ShapeEntry.HEAD] ^= 1L << 40;
+    // The second field takes back what the change of the first one did to the hash.
+    final long start = 0x9E37_79B9_7F4A_7C15L;
+    final long factor = 0x9FB2_1C65_1E98_DF25L;
+    other[ShapeEntry.NAME] ^= Long.rotateLeft((one[0] ^ start) * factor, 29)
+        ^ Long.rotateLeft((other[0] ^ start) * factor, 29);
+    final int records = one.length / ShapeEntry.LONGS;
+    assertEquals(ShapeCodec.hash(one, 0, records), ShapeCodec.hash(other, 0, records));
+
+    final ShapeBatch batch = new ShapeBatch();
+    for (final long[] shape : new long[][] {one, other, one, other}) {
+      System.arraycopy(shape, 0, batch.entries, batch.nextLong(), shape.length);
+      batch.add(records);
+    }
+    assertEquals(2, batch.size);
+    final ShapeAppender appender = new ShapeAppender(ShapeTable.EMPTY);
+    assertTrue(appender.append(one, records));
+    assertTrue(appender.append(other, records));
+    assertFalse(appender.append(other, records));
+    appender.find(batch);
+    assertEquals(0, batch.numbers[0]);
+    assertEquals(1, batch.numbers[1]);
   }
 }

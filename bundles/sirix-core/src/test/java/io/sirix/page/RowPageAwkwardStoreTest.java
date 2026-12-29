@@ -9,6 +9,7 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.json.objectvalue.NumberValue;
 import io.sirix.access.trx.node.json.objectvalue.StringValue;
 import io.sirix.api.Database;
+import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.service.json.shredder.JsonShredder;
@@ -147,6 +148,43 @@ final class RowPageAwkwardStoreTest {
     assertTrue(pages.pages > 8, pages::toString);
     assertEquals(pages.pages, pages.rowPages);
     requireAtMost(2_000, pages);
+  }
+
+  /** A record that is in its overflow page as a whole, and alone in its fragment, leaves a page without a record. */
+  @Test
+  void aFragmentThatOnlyNamesAnOverflowPage() throws IOException {
+    final Path path = directory.resolve("whole-record");
+    Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    final String large = "x".repeat(7_613);
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
+      database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
+                                                   .versioningApproach(VersioningType.DIFFERENTIAL)
+                                                   .maxNumberOfRevisionsToRestore(8)
+                                                   .build());
+      try (final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+          final JsonNodeTrx writer = session.beginNodeTrx()) {
+        insert(writer, array(2_000, i -> "\"a\""));
+        assertTrue(writer.moveTo(140));
+        writer.setStringValue(large);
+        writer.commit();
+      }
+    }
+    Databases.clearGlobalCaches();
+    final int[] onlyReferences = {0};
+    StoredDocumentPages.visit(path.resolve("resources").resolve(RESOURCE), (page, bytes) -> {
+      if (PageLayout.getPopulatedCount(page.getSlottedPage()) == 0) {
+        assertEquals(1, page.getReferencesMap().size());
+        onlyReferences[0]++;
+      }
+    });
+    assertEquals(1, onlyReferences[0]);
+    RowPageStoreCheck.requireEveryPage(path.resolve("resources").resolve(RESOURCE));
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        final JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
+      assertTrue(reader.moveTo(140));
+      assertEquals(large, reader.getValue());
+    }
   }
 
   /** The five kinds of times of the table of the prototype, in bytes per page of 1,024 records. */

@@ -21,7 +21,8 @@ public final class RowPageStoreCheck {
 
   /**
    * Encode every stored document page, decode it and compare it with what was stored, byte for byte. A
-   * page with a record in the general form has to keep the slotted form (FMT-265).
+   * page with a record in the general form, and one without a record, has to keep the slotted form
+   * (FMT-265). A page without a record names the overflow pages of records that are there as a whole.
    *
    * @return the number of pages with a row form
    */
@@ -30,7 +31,7 @@ public final class RowPageStoreCheck {
     try {
       final ResourceConfiguration config = ResourceConfiguration.deserialize(resource);
       StoredDocumentPages.visit(resource, (page, bytes) -> {
-        if (hasRecordInGeneralForm(page)) {
+        if (hasNoRecord(page) || hasRecordInGeneralForm(page)) {
           assertNotNull(RowFormChoice.write(Bytes.elasticOffHeapByteBuffer(), config, page, 0,
               new ShapeAppender(ShapeTable.EMPTY), RowPageRoundTrip.ALWAYS));
         } else {
@@ -41,6 +42,15 @@ public final class RowPageStoreCheck {
       throw new UncheckedIOException(e);
     }
     return roundTrip.pages;
+  }
+
+  private static boolean hasNoRecord(final KeyValueLeafPage page) {
+    for (int slot = 0; slot < PageLayout.SLOT_COUNT; slot++) {
+      if (PageLayout.isSlotPopulated(page.getSlottedPage(), slot)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /** The directory has no kind for such a record, as for a removed marker. */

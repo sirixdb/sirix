@@ -92,6 +92,7 @@ final class ShapeTablePageConformanceTest {
       0205                             | a shape of 2 records in 1 bytes
       8100 05                          | number of records is not a varint of minimal length
       ffffffffff01                     | number of records is not a varint of minimal length
+      8080808080 05                    | number of records is not a varint of minimal length
       01 06                            | a record of kind 6
       01 ff                            | a record of kind 255
       01 1b 01                         | a record of kind 27 with value class 1

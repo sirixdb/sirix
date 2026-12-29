@@ -62,13 +62,11 @@ public final class ValueClass {
    * Refuse a class that this version does not know.
    *
    * @param valueClass the class as read, unsigned
-   * @return the class
    * @throws IllegalStateException naming the reservation of the class, if it has one
    */
-  static int requireKnown(final int valueClass) {
+  static void requireKnown(final int valueClass) {
     if (valueClass < INTEGER || valueClass > LAST) {
       throw new IllegalStateException(FormatReservations.refusedValueClassMessage(valueClass));
     }
-    return valueClass;
   }
 }

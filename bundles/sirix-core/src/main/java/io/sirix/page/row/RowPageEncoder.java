@@ -22,7 +22,7 @@ public final class RowPageEncoder {
   final RowBodyEncoder encoder = new RowBodyEncoder();
   private final RowBytes scratch = new RowBytes(4 * RowRecords.MAX_FIXED_BYTES);
   private final int[] starts = new int[RowRecords.SLOTS + 1];
-  private byte[] image = new byte[4 * RowRecords.MAX_FIXED_BYTES];
+  private final RowBytes image = new RowBytes(4 * RowRecords.MAX_FIXED_BYTES);
   /** Whether the body names every shape by its number. */
   private boolean finished;
 
@@ -63,19 +63,17 @@ public final class RowPageEncoder {
     scratch.size = 0;
     for (int record = 0; record < decoded.count; record++) {
       starts[record] = scratch.size;
-      final int most = decoded.maxBytes(record);
-      if (image.length < most) {
-        image = new byte[2 * most];
-      }
-      final int length = decoded.write(record, image);
+      image.reserve(decoded.maxBytes(record));
+      final int length = decoded.write(record, image.bytes);
       scratch.reserve(length);
-      System.arraycopy(image, 0, scratch.bytes, scratch.size, length);
+      System.arraycopy(image.bytes, 0, scratch.bytes, scratch.size, length);
       scratch.size += length;
     }
     starts[decoded.count] = scratch.size;
     // From the images and not from the decoded values: a text that has to be a number is found so.
     if (!records.parse(decoded, MemorySegment.ofArray(scratch.bytes), starts)) {
-      return "a record is not in the form that the writer gives";
+      // A decoder that has read the page completely has refused such a record.
+      throw new IllegalStateException("A decoded record of the page is not in the form that the writer gives");
     }
     encoder.encode(records);
     final ShapeBatch shapes = encoder.rows.shapes;

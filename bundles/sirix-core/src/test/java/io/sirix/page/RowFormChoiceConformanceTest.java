@@ -214,7 +214,11 @@ final class RowFormChoiceConformanceTest {
     page.close();
     PageLayout.setDirEntry(MemorySegment.ofArray(ending), 5, 0, image.length, kind);
     final String reason = RowPageEncoder.current().encode(MemorySegment.ofArray(ending), 0);
-    assertTrue(reason == null || reason.equals(NOT_EXACT), reason);
+    if (image.length > 0) {
+      assertTrue(reason == null || reason.equals(NOT_EXACT), reason);
+    } else {
+      assertEquals(NOT_EXACT, reason, "a record without a byte");
+    }
   }
 
   @Test

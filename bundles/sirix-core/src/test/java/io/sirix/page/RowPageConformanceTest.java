@@ -198,23 +198,40 @@ final class RowPageConformanceTest {
     // An object at slot 100 with an object at 110 as its last field, whose fields end at 199 or 1,023.
     for (final int last : new int[] {199, 1_023}) {
       for (final long right : new long[] {-1, last + 1L, last + 2L, 110 + 64, 110 + 65, 1_200}) {
-        assertEquals(1, nested(last, right, last - 110L), "sibling " + right);
+        assertEquals(2, nested(last, right, last - 110L), "sibling " + right);
       }
       for (final long descendants : new long[] {last - 110L, last - 109L, last - 108L, last - 100L, 5_000}) {
-        assertEquals(1, nested(last, -1, descendants), "descendants " + descendants);
+        assertEquals(2, nested(last, -1, descendants), "descendants " + descendants);
       }
     }
     // Links that are listed do not make another shape, and those in the shape do.
     final ShapeAppender listed = new ShapeAppender(ShapeTable.EMPTY);
     encode(0, 0, 0, nestedRow(199, 260, 89), listed);
     encode(0, 0, 0, nestedRow(199, 299, 89), listed);
-    assertEquals(1, listed.table().size());
-    encode(0, 0, 0, nestedRow(199, 260, 90), listed);
+    // Two slots behind the row and more.
+    encode(0, 0, 0, nestedRow(199, 201, 89), listed);
+    encode(0, 0, 0, nestedRow(199, 202, 89), listed);
     assertEquals(2, listed.table().size());
+    encode(0, 0, 0, nestedRow(199, 260, 90), listed);
+    assertEquals(3, listed.table().size());
     encode(0, 0, 0, nestedRow(199, 260, 200), listed);
     encode(0, 0, 0, nestedRow(199, 200, 89), listed);
-    encode(0, 0, 0, nestedRow(199, 201, 89), listed);
-    assertEquals(3, listed.table().size());
+    assertEquals(4, listed.table().size());
+  }
+
+  /** A link that leaves a row is in the shape up to 64 keys, to either side. */
+  @Test
+  void aLinkOutOfARowIsInItsShapeUpTo64Keys() {
+    for (final int side : new int[] {-1, 1}) {
+      final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+      final int[] expected = {1, 2, 3, 3, 3};
+      for (int i = 0; i < expected.length; i++) {
+        final List<RowRecordFixture> records = List.of(record(500, 24, new long[] {9_000, -1, -1, 501, 501}, 0, 0, null),
+            record(501, 50, new long[] {500, 501L + side * (63 + i), -1, -1, -1}, 1, 1, RowRecordFixture.text("a")));
+        RowPagePropertyTest.requireAsSpecified(encode(0, 0, 0, records, shapes), shapes.table(), 0, records);
+        assertEquals(expected[i], shapes.table().size(), "distance " + side * (63 + i));
+      }
+    }
   }
 
   private static int nested(final int last, final long right, final long descendants) {
@@ -226,6 +243,10 @@ final class RowPageConformanceTest {
 
   private static List<RowRecordFixture> nestedRow(final int last, final long right, final long descendants) {
     final List<RowRecordFixture> records = new ArrayList<>();
+    // Rows in front, so that the row starts neither at the first slot nor with the first record.
+    for (int slot = 0; slot < 9; slot++) {
+      records.add(record(slot, 24, new long[] {9_000, -1, -1, 101, 110}, 0, 0, null));
+    }
     records.add(new RowRecordFixture(100, 24, new long[] {9_000, -1, -1, 101, 110}, 10, last - 100L, 0, 0, 0, 1, null));
     for (int slot = 101; slot < 110; slot++) {
       records.add(record(slot, 50, new long[] {100, slot + 1L, slot - 1L, -1, -1}, 0, 0, RowRecordFixture.text("a")));
