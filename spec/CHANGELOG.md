@@ -2,6 +2,10 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [VER-207](VER-versioning-bitemporal.md#ver-207--commit-metadata-belongs-to-its-own-revision).
+  The message, author and timestamp of a revision describe the commit that published it. A commit
+  without a message has none, also after a revert, a truncate, an automatic commit or a failed
+  attempt. No stored byte changes its form.
 - Add [FMT-309](FMT-disk-format.md#fmt-309--a-hot-index-takes-every-value-a-leaf-page-can-hold).
   A HOT index takes every value of at most 65,532 bytes, under a new key and in place of a smaller
   or larger one, whatever else it holds, and stays valid. The requirement states four rules which

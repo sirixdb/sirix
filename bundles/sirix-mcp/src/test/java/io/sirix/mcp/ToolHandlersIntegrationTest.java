@@ -179,6 +179,24 @@ class ToolHandlersIntegrationTest {
       assertThat(resultText(result)).contains("\"revision\"").contains("\"timestamp\"");
     }
 
+    /** VER-207: an update without a message shows none, not the one of the revision before it. */
+    @Test
+    void showsAMessageOnlyForTheCommitThatGaveIt() {
+      final var target = Map.<String, Object>of("database", DB_NAME, "resource", RESOURCE_NAME, "nodeKey", 2);
+      final var withMessage = new HashMap<>(target);
+      withMessage.put("value", "Bob");
+      withMessage.put("message", "rename to Bob");
+      final var withoutMessage = new HashMap<>(target);
+      withoutMessage.put("value", "Carol");
+      assertThat(readWriteHandlers.update(null, request(withMessage)).isError()).isFalse();
+      assertThat(readWriteHandlers.update(null, request(withoutMessage)).isError()).isFalse();
+
+      final var result = handlers.history(null, request(Map.of("database", DB_NAME, "resource", RESOURCE_NAME)));
+
+      assertThat(result.isError()).isFalse();
+      assertThat(resultText(result)).containsOnlyOnce("rename to Bob").containsOnlyOnce("\"message\"");
+    }
+
     @Test
     void respectsCountParameter() {
       final Path dbPath = tempDir.resolve(DB_NAME);

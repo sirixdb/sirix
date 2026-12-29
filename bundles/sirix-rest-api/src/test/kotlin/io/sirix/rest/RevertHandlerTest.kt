@@ -139,6 +139,11 @@ class RevertHandlerTest {
             openDatabase(xml).use { db ->
                 db.beginResourceSession("res").use { session ->
                     assertEquals(3, session.mostRecentRevisionNumber)
+                    // VER-207: the revert carried no message, so it does not show the one of revision 2.
+                    assertEquals(
+                        listOf(null, "agent edit", "initial"),
+                        session.history.map { it.commitMessage.orElse(null) }
+                    )
                     for (revision in 1..3) {
                         session.beginNodeReadOnlyTrx(revision).use { rtx ->
                             (rtx as NodeCursor).moveToFirstChild()
