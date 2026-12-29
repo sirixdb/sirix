@@ -372,21 +372,21 @@ them has the same counts. `GapTextReads` makes these numbers.
 
 | Set | Page | Main | Rows | Rows with packed columns |
 |---|---|---|---|---|
-| JSONBench | load | 4,362,381 / 7,095 | 220,353 / 2,065 | 378,655 / 2,443 |
-| JSONBench | merge of three | 4,442,727 / 13,839 | 465,473 / 4,435 | 623,830 / 5,058 |
-| JSONBench | small commit | 188,416 / 3,359 | 81,816 / 3,128 | 84,454 / 3,098 |
-| ClickBench | load | 4,195,042 / 4,670 | 150,121 / 1,083 | 523,688 / 1,476 |
-| ClickBench | merge of three | 6,235,977 / 12,283 | 368,840 / 2,173 | 1,101,419 / 3,002 |
-| ClickBench | small commit | 541,242 / 1,647 | 84,382 / 1,492 | 97,119 / 1,555 |
+| JSONBench | load | 4,362,381 / 7,095 | 220,353 / 2,065 | 328,720 / 2,445 |
+| JSONBench | merge of three | 4,442,727 / 13,839 | 465,473 / 4,435 | 576,174 / 5,055 |
+| JSONBench | small commit | 188,416 / 3,359 | 81,816 / 3,128 | 82,720 / 3,116 |
+| ClickBench | load | 4,195,042 / 4,670 | 150,121 / 1,083 | 511,795 / 1,484 |
+| ClickBench | merge of three | 6,235,977 / 12,283 | 368,840 / 2,173 | 1,092,319 / 3,007 |
+| ClickBench | small commit | 541,242 / 1,647 | 84,382 / 1,492 | 94,530 / 1,532 |
 
 *Encoding a page in a commit*, instructions / lines, without building the page. Allocation is as before (0 of its own):
 
 | Set | Page | Main | Rows | Rows with packed columns |
 |---|---|---|---|---|
-| JSONBench | load | 6,104,158 / 27,660 | 2,752,416 / 9,916 | 3,088,015 / 9,410 |
-| JSONBench | small commit | 235,632 / 3,468 | 88,964 / 1,146 | 102,973 / 1,107 |
-| ClickBench | load | 5,590,095 / 13,676 | 2,194,014 / 5,990 | 2,305,883 / 6,046 |
-| ClickBench | small commit | 795,974 / 3,483 | 303,827 / 938 | 335,428 / 972 |
+| JSONBench | load | 6,104,158 / 27,660 | 2,752,416 / 9,916 | 3,090,197 / 9,456 |
+| JSONBench | small commit | 235,632 / 3,468 | 88,964 / 1,146 | 103,210 / 1,123 |
+| ClickBench | load | 5,590,095 / 13,676 | 2,194,014 / 5,990 | 2,305,379 / 6,032 |
+| ClickBench | small commit | 795,974 / 3,483 | 303,827 / 938 | 335,263 / 978 |
 
 The encoder looks at every text of a column, which costs 5 % to 16 % more instructions than plain rows. Of JSONBench the writer made slotted pages before, so its commits get cheaper as well as smaller.
 
