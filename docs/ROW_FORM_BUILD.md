@@ -178,8 +178,10 @@ A load of 6,000 objects whose transaction may keep 32 pages in memory, for each 
 |---|---:|---:|---:|---:|
 | SH1 events | 142.1 → 74.7 (−47.4 %) | 191.2 → 166.0 | 223,876 → 204,080 | 2,300 → 1,005 |
 | Generated contracts | 135.0 → 115.4 (−14.5 %) | 180.5 → 197.5 | 215,029 → 208,890 | 5,384 → 4,981 |
+| JSONBench posts | 161.6 → 162.9 (+0.8 %) | 248.1 → 246.8 | 258,930 → 260,314 | 15,605 → 15,603 |
 
-<!-- @60K@ -->
+The posts stay slotted; their +0.8 % and the 1,384 bytes are the pages near the limit and the accounts of the shapes, the same reasons as in
+the table below. What the data misses of the generated contracts come from was not isolated; see there how far such counts carry.
 
 An earlier state of this branch added the shapes when the page was spilled
 ([post-mortem](postmortems/spilled-page-shapes.md)). A flush into the data file (`KEEP_OPEN_ASYNC_FLUSH`, the parallel import) still does:
@@ -206,9 +208,10 @@ Counts and not times. *Base* is `2e59ba5c`, where every page is slotted.
 
 Callgrind counted the native code of the first compiler, which gives the same code in both builds. The optimising compiler moves the shares by a few points.
 
-Misses of the instruction cache are fewer for small commits and for one record on each page (7 to 34 %). They are above the base in three rows:
-every tenth object of the generated contracts (163.1 → 189.2 thousand for each page, +16.0 %), and the loads of SH1 (+1.2 %) and of JSONBench
-posts (+0.5 %). <!-- @I1@ -->
+Instructions repeat to 0.1 %. Cache misses do not, because the place of the memory changes from run to run: three runs of one build gave
+147 to 174 thousand instruction misses for a page of *every tenth object* of the generated contracts, and those of the new code 164 to 190. So this row,
+which is above the base in the mean, shows no difference that is certain. Instruction misses are fewer for small commits and for one record
+on each page (7 to 34 %), and within 1.2 % for the loads. <!-- @D1@ -->
 
 Five numbers of the table are above the base. All have one of three reasons:
 
