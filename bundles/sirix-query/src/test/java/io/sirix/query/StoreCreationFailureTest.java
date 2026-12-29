@@ -117,7 +117,8 @@ final class StoreCreationFailureTest {
       } else {
         assertTrue(reason instanceof IOException, "malformed JSON must retain its parsing reason");
       }
-      assertTrue(Arrays.asList(failure.getSuppressed()).contains(cleanup), "the rollback failure must survive translation");
+      assertTrue(Arrays.asList(failure.getSuppressed()).contains(cleanup),
+          "the rollback failure must survive translation");
     } finally {
       Databases.removeDatabase(directory.resolve("bt"));
     }

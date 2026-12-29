@@ -138,8 +138,7 @@ final class TakenShredderTargetTest {
   @SuppressWarnings("unchecked")
   void rollbackFinishesBeforeAnotherUserCanCommit(final boolean interrupted) {
     final Path target = directory.resolve("target");
-    final Database<JsonResourceSession> real =
-        Databases.createAndOpenJsonDatabase(new DatabaseConfiguration(target));
+    final Database<JsonResourceSession> real = Databases.createAndOpenJsonDatabase(new DatabaseConfiguration(target));
     final Database<JsonResourceSession> handle = mock(Database.class, delegatesTo(real));
     final AtomicBoolean anotherUserCommitted = new AtomicBoolean();
     doAnswer(invocation -> {
