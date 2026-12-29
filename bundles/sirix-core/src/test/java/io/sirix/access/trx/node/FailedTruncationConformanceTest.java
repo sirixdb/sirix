@@ -74,14 +74,14 @@ final class FailedTruncationConformanceTest {
    * truncated history with the new commit on top, which each case checks after a reopen. A case that
    * stops failing makes the test fail: the repair empties this list.
    */
-  private static final Set<String> OPEN_FAULT_TXN_404 = Set.of("FILE_CHANNEL 9: WRITE sirix.data CUT_SHORT",
-      "FILE_CHANNEL 9: WRITE sirix.data DISK_FULL", "FILE_CHANNEL 11: TRUNCATE sirix.data REFUSED",
-      "FILE_CHANNEL 11: TRUNCATE sirix.data CUT_SHORT", "FILE_CHANNEL 11: TRUNCATE sirix.data DISK_FULL",
-      "FILE_CHANNEL 12: TRUNCATE sirix.revisions REFUSED", "FILE_CHANNEL 12: TRUNCATE sirix.revisions CUT_SHORT",
-      "FILE_CHANNEL 12: TRUNCATE sirix.revisions DISK_FULL", "MEMORY_MAPPED 9: TRUNCATE sirix.data REFUSED",
-      "MEMORY_MAPPED 9: TRUNCATE sirix.data CUT_SHORT", "MEMORY_MAPPED 9: TRUNCATE sirix.data DISK_FULL",
-      "MEMORY_MAPPED 10: TRUNCATE sirix.revisions REFUSED", "MEMORY_MAPPED 10: TRUNCATE sirix.revisions CUT_SHORT",
-      "MEMORY_MAPPED 10: TRUNCATE sirix.revisions DISK_FULL");
+  private static final Set<String> OPEN_FAULT_TXN_404 =
+      Set.of("FILE_CHANNEL 2: WRITE sirix.data CUT_SHORT", "FILE_CHANNEL 2: WRITE sirix.data DISK_FULL",
+          "FILE_CHANNEL 1: TRUNCATE sirix.data REFUSED", "FILE_CHANNEL 1: TRUNCATE sirix.data CUT_SHORT",
+          "FILE_CHANNEL 1: TRUNCATE sirix.data DISK_FULL", "FILE_CHANNEL 1: TRUNCATE sirix.revisions REFUSED",
+          "FILE_CHANNEL 1: TRUNCATE sirix.revisions CUT_SHORT", "FILE_CHANNEL 1: TRUNCATE sirix.revisions DISK_FULL",
+          "MEMORY_MAPPED 1: TRUNCATE sirix.data REFUSED", "MEMORY_MAPPED 1: TRUNCATE sirix.data CUT_SHORT",
+          "MEMORY_MAPPED 1: TRUNCATE sirix.data DISK_FULL", "MEMORY_MAPPED 1: TRUNCATE sirix.revisions REFUSED",
+          "MEMORY_MAPPED 1: TRUNCATE sirix.revisions CUT_SHORT", "MEMORY_MAPPED 1: TRUNCATE sirix.revisions DISK_FULL");
 
   /** Who writes first after the failure. */
   private enum Next {
@@ -110,13 +110,19 @@ final class FailedTruncationConformanceTest {
       }
       final List<String> operations = truncate(storage, 0, Fault.REFUSED, Next.NEW_PROCESS, false);
       assertFalse(operations.isEmpty(), "a truncation changes files");
+      // Settings renames and directory barriers bypass the Java provider on Windows. Identify
+      // storage faults by their occurrence on that file, independent of those extra POSIX calls.
+      final Map<String, Integer> occurrences = new HashMap<>();
       for (int operation = 1; operation <= operations.size(); operation++) {
+        final String action = operations.get(operation - 1).split(": ", 2)[1];
+        final int occurrence = occurrences.merge(action, 1, Integer::sum);
         for (final Fault fault : List.of(Fault.REFUSED, Fault.CUT_SHORT, Fault.DISK_FULL)) {
           final int failed = operation;
           final String name = storage + " " + operations.get(operation - 1) + " " + fault;
-          final boolean openFault = OPEN_FAULT_TXN_404.contains(name);
+          final String identity = storage + " " + occurrence + ": " + action + " " + fault;
+          final boolean openFault = OPEN_FAULT_TXN_404.contains(identity);
           if (openFault) {
-            listed.add(name);
+            listed.add(identity);
           }
           for (final Next next : Next.values()) {
             cases.add(DynamicTest.dynamicTest(name + " then " + next,
