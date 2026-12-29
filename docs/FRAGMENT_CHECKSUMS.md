@@ -129,6 +129,165 @@ head and the older fragments it was put together from; these are the pages it ne
   one head that names it, and what stands above that head. The redirect page reserved in FMT-225 is not
   affected.
 
+## What was counted
+
+The base is commit `143e8279e`, the joined format before this change. Nothing here is a timing.
+
+### Bytes of whole stores
+
+400 small commits on three sets, restore window 3; all pages of the store.
+
+| Store | Versioning type | Before | After | |
+|---|---|---:|---:|---:|
+| Web analytics (ClickBench) | SLIDING_SNAPSHOT | 30,254,103 | 25,861,709 | -14.5 % |
+| | INCREMENTAL | 31,442,204 | 27,050,629 | -14.0 % |
+| | DIFFERENTIAL | 28,593,222 | 26,496,760 | -7.3 % |
+| the same with two value indexes | SLIDING_SNAPSHOT | 42,251,990 | 37,696,371 | -10.8 % |
+| JSONBench | SLIDING_SNAPSHOT | 21,524,828 | 19,835,814 | -7.8 % |
+| | INCREMENTAL | 32,310,866 | 30,622,669 | -5.2 % |
+| | DIFFERENTIAL | 23,285,810 | 22,699,563 | -2.5 % |
+| GitHub events | SLIDING_SNAPSHOT | 52,109,586 | 48,201,452 | -7.5 % |
+| | INCREMENTAL | 60,297,740 | 56,398,874 | -6.5 % |
+| | DIFFERENTIAL | 54,944,850 | 53,185,673 | -3.2 % |
+| all three | FULL | | | the same bytes |
+| Orders, 100,000 records, 20 commits | SLIDING_SNAPSHOT | 55,485,973 | 55,444,740 | -0.1 % |
+| One load of 100,000 lines of JSONBench | SLIDING_SNAPSHOT | 38,439,802 | 38,445,759 | **+0.015 %** |
+
+The parent pages of the first store fall from 17,546,267 to 13,097,750 bytes. The proposal expected 16 %, 9 % and 5.5 %; it
+counted other builds of the stores.
+
+**The load is the one place that stores more:** 5,957 bytes in 38.4 MB, the same in three runs. A load writes about 665 pages with
+one older fragment, the empty page that the creation of the resource left, and their parents once. So a checksum in the page
+saves nothing there, and the byte with the number of checksums is extra. Without that byte a page with older fragments could
+not be decoded without its parent, so it stays ([choices](#choices)).
+
+### One commit
+
+Store of 100,000 orders with value, path and name indexes, SLIDING_SNAPSHOT, window 3. Instructions of the writing thread
+from callgrind. *Simple* is the simple compiler of the JVM alone: slower code, but the same code in each run, so a difference of 0.1 %
+is one. *Optimised* is what runs in production; two runs of it differ by about 1 %.
+
+| Records in the commit | Bytes allocated | Instructions, simple | Instructions, optimised | Cache misses, first and last level |
+|---|---:|---:|---:|---:|
+| 1 | 3,480,721 → 3,413,674 | 134.30 → 134.43 million | 34.75 → 34.51 and 34.74 → 34.32 million | 789,011 → 786,513; 74,870 → 73,860 |
+| 1, after 700 commits | 3,780,960 → 3,711,866 | 118.14 → 116.88 million | 36.58 → 36.68 and 36.66 → 36.38 million | 840,774 → 838,962; 77,226 → 76,118 |
+| 200 | 96,616,950 → 95,817,891 | 2,392 → 2,385 million | 746.4 → 746.0 million | 10.39 → 10.35 million; 600,526 → 599,223 |
+| 5,000 | 2,022,772,520 → 2,021,262,184 | not counted | 5,728 → 5,718 million | 195.6 → 193.7 million; 3.25 → 3.23 million |
+
+In the young store the simple compiler counts 0.1 % more for one record: some 300 older pages bring lists that are read and not used,
+and each read of eight bytes is a call in that code. The optimising compiler turns it into one load, and there each pair shows fewer.
+
+Forced writes are the same: whole processes with 40 and 120 commits of one record make 127 and 375 in both builds, with
+594 writes in place of 596 and 1,799 in place of 1,803 (`strace`).
+
+**The hashes of older pages after 700 commits do not go.** A commit reads some 300 older fragments of index leaves from the
+file, and each of them is still compared once: that is what finds the damage. What goes is the hashing of the longer parents. Counted with
+the simple compiler, with the comparison on and off: the hashes of a late commit cost 21.4 million instructions before and 19.8
+million now. With the comparison off, which is not the default, a commit takes 0.35 % more, 97.06 against 96.72 million: the
+lists of the older pages are read and not used.
+
+*Repaired on the way.* The first version allocated 1 to 95 kB more for each commit, because a checksum array for each page costs more
+than an entry of a fragment list lost. Now an entry holds a revision and a key and no identifiers (40 → 24 bytes), a fragment list is made
+in its final size, setting the identifiers of the children of an index node makes no list, and the side map of an index leaf starts with
+2 entries and not 16.
+
+### Reads
+
+Store of web analytics with 400 commits, SLIDING_SNAPSHOT, window 3; mean of the same random records in both stores.
+*Cold* begins with empty caches and an open resource.
+
+| Read | Allocated bytes | Read calls | Bytes read | Instructions, million | Misses of the first cache |
+|---|---:|---:|---:|---:|---:|
+| Cold, revision 1 | 150,336 → 150,273 | 13.10 → 13.10 | 22,572 → 22,573 | 8.467 → 8.465 | 40,174 → 40,282 |
+| Cold, revision 200 | 323,316 → 313,012 | 15.82 → 15.77 | 34,201 → 28,976 | 12.01 → 11.98 | 55,335 → 55,185 |
+| Cold, revision 401 | 367,683 → 349,119 | 16.27 → 16.27 | 42,077 → 32,601 | 11.73 → 11.64 | 56,980 → 57,232 |
+| History of one record, 20 revisions | 5,307,657 → 4,939,228 | 173.87 → 173.87 | 650,849 → 464,697 | 82.65 → 81.57 | 427,262 → 419,664 |
+| Scan of the newest revision | 2,918,441 → 2,901,306 | 139.55 → 139.55 | 262,355 → 253,026 | 246.44 → 246.69 | 640,664 → 637,820 |
+| Warm open and read, revision 401 | 45,105 → 45,114 | 0 | 0 | 0.04078 → 0.04075, simple compiler | the same |
+| Warm read | 25,531 → 25,534 | 0 | 0 | 0.001875 → 0.001874 | 20 → 20 |
+
+Read calls and bytes are counted with the merging of reads over gaps switched off. By default it is on, and a reader also
+loads what lies between two pages less than 64 KB apart. That goes either way with the places of the pages: 89,173 → 72,640
+bytes for a record of revision 200 and 650,920 → 512,929 for the history, but **42,077 → 80,415 bytes for revision 401** and
+270,421 → 308,565 for the scan, with no more calls. A commit of this store wrote 75 KB
+and now writes 64 KB, so the fragments of neighbouring commits fall under the limit. Two small pages in one merged run take two
+read calls, as many as two single reads, so the merging gains nothing there. The base does the same for every store with
+commits that small. The rule is not changed here, because it was set for the segments of a projection
+([choices](#choices)). The two
+warm rows differ by the capacity of one array list. Allocations are those without the optimising compiler; instructions are
+those of the optimising one with merging on.
+
+A cached parent page of 1,024 references with two older fragments each takes 184,792 bytes in place of 217,560; the largest parent
+of that store 151,864 in place of 170,424.
+Decoding and comparing it takes 568,248 instructions in place of 676,498.
+
+### Allocation per operation
+
+Bytes, exact, the same in each run (without the optimising compiler).
+
+| Operation | Before | After | Held by |
+|---|---:|---:|---|
+| An entry in a fragment list | 40 | 24 | `ReferenceBlockWriteAllocationBudgetTest` |
+| Decoding a parent of 1,024 references, no older fragments | 86,488 | 86,488 | the same |
+| ... with 2 older fragments for each | 217,560 | 184,792 | the same |
+| ... with 31 | 2,060,760 | 1,020,376 | the same |
+| Writing a parent page | 0 | 0 | the same |
+| Setting the identifiers of the children of a decoded index node | 1 list | 0 | the same |
+| Writing the checksum list of a page; comparing its length; stepping over it | - | 0 | `OlderFragmentChecksumsAllocationBudgetTest` |
+| Decoding a page with c older fragments: its list | - | 16 + 8 · c | the same |
+| Making the list of a page that follows another | - | 16 + 8 · c | the same |
+| Side map of an index leaf that is decoded or copied | 16 places | 2, or the size of the copied one | `HOTLeafSideTrailerDecodeTest` |
+| Whole commits and reads | | | in the tables above |
+
+No existing work or allocation budget was widened.
+
+## Proof that nothing is lost
+
+`io.sirix.durability` writes random histories (inserts, updates, removals, moves, reverts, truncations, reopenings) and keeps a model outside of
+the store. After every commit it opens the store with empty caches and reads *every* revision back, by the cursor, by key and through each
+index. JSON and XML, four versioning types, windows 1, 2, 3 and 8.
+
+| Run | Histories | What was compared |
+|---|---:|---|
+| histories, seeds 100, 200, 300 (JSON), 100, 200 (XML), first build | 144 + 160 | 203,537,024 answers |
+| seeds 400, 500, 600 (JSON), 400, 500 (XML), final build | 144 + 160 | 209,058,880 answers |
+| power loss at every write and sync, the write in flight lost, applied and torn; first build | 48 + 48 | 22,574 crashed stores |
+| the same, final build | 64 + 64 | 29,714 crashed stores |
+
+After a crash the store recovers, all its revisions are read, it takes one more step, and all are read again. No answer was wrong in any
+of them.
+
+`FragmentReplacementTest` takes the 377 fragments that reads of the two newest revisions need in its stores, of all three page kinds, heads and older ones of
+chains with up to 8 pages, and does this to each:
+
+| Damage | Tried | Refused |
+|---|---:|---:|
+| one byte changed, anywhere in the page | 4,524 | 4,524 |
+| one byte of the checksum list changed | 318 | 318 |
+| replaced by another fragment of the same page, older or newer | 958 | 958 |
+| replaced by a valid page of another place | 2,030 | 2,030 |
+
+A read that needs the page ends with the corruption error; none gave an answer. In the default suite the same tests run with fewer damages.
+
+**One unexplained error.** In the final build one of the 128 histories with power losses (JSON, DIFFERENTIAL, window 1, seed 600)
+ended when it was closed with "Derived maintainer did not stop", at once and not after the 30 seconds that the code waits. All answers up to there were
+right. A page of that store has no older fragments, so no checksum list was involved, and the class that threw is unchanged. The same 32 histories of
+seed 600 then ran again and ended without it, 526,000 stops of a thread in the same way outside of the database too, and the clocks of
+the machine agree. The cause is not known.
+
+## What must be timed on a quiet machine
+
+The kits of parts and the count of a commit, with the base of this change as the old arm:
+
+```bash
+BEFORE_CHECKSUMS=143e8279e bundles/sirix-benchmarks/scripts/format-integration-timing.sh <directory> checksums
+```
+
+- a commit of 1, 200 and 5,000 records, on a new store and after 700 commits;
+- cold and warm point reads of the oldest, a middle and the newest revision, the history of a record, a scan;
+- one load, the only case that stores more;
+- cold reads of the newest revision with `-Dsirix.filechannel.coalesceGapBytes=0` and without, see [reads](#reads).
+
 ## Choices
 
 A maintainer could decide each of these differently.
@@ -139,4 +298,6 @@ A maintainer could decide each of these differently.
 | hash form 3 and not 1 | 3 | reuse of 1 keeps one number free, but a store of the development form before this change would be read as damaged instead of refused by name |
 | envelope flag `0x40` | the highest free one | `0x10` and `0x20` were free in all three kinds too. `0x04` is reserved for a second compression layer |
 | the list of an older fragment | ignored | a reader could compare it with the list of the head, for the types that take entries over. It would find a writer's mistake and no damage that the checksum misses, and costs a comparison for each fragment |
+| merging of reads over gaps up to 64 KB | unchanged | leave out runs of two small pages: up to 64 KB less copied from the page cache for a cold read, but a pair of large pages would take four read calls in place of two. To be timed, with `-Dsirix.filechannel.coalesceGapBytes=0` as the other arm |
+| the list a writer makes for a new page | a new array, 16 + 8 · c bytes | write it from the reference and the list of the older page without an array: the page that is written then has to keep both alive until it is stored. An entry of a fragment list is smaller by more than the array takes |
 | checksums of the older fragments behind an extension block | yes, block first | the other order saves nothing, and every reader of the shared envelope would have to know the flag |

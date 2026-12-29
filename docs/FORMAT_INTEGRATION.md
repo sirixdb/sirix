@@ -467,6 +467,11 @@ A sixth run followed the last change of the code that reads a record (a branch t
 6100 (300 records, 15 revisions), 7100 (500 records), 1010, 1020 and 1030, XML 1798555478, 1798555567 and 1798555672, power loss
 101, 111 and 121. 368 histories, and 12 with 2,332 stores after a crash, 13 minutes beside the test suites, all pass.
 
+A seventh run followed the move of the checksums of older fragments into the pages (2026-12-29), for its first and its last code: JSON 100, 200,
+300, 400, 500 and 600, XML 100, 200, 400 and 500, power loss 100 to 700 for JSON and XML. That is 608 histories and 224 with 52,288 stores
+after a crash; [every answer was right](FRAGMENT_CHECKSUMS.md#proof-that-nothing-is-lost). The same document lists 7,830 damaged and
+replaced fragments, all refused.
+
 `ExactOrRefusedTest` adds 51 values that only look like a time or are odd doubles: each is stored exactly or not in the narrow
 form. `FormatDamageFuzz` damaged 1,700 places (seeds 11, 99, and 77 on a store with `FULL`): 1,053 were refused or declined, 647
 changed no answer, none gave a wrong one. The commands are in [VERIFICATION.md](VERIFICATION.md).
