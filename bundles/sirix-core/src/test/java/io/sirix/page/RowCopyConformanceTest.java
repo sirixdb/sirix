@@ -26,7 +26,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * FMT-265 and FMT-272: a transaction that changes a row page takes its rows as slots into the page it
  * changes, each byte for byte as it was before the page was encoded, and the row page stays as it is.
  */
-@Verifies("FMT-265, FMT-272")
+@Verifies("FMT-265")
+@Verifies("FMT-272")
 final class RowCopyConformanceTest {
 
   private static final int WORDS = PageLayout.BITMAP_WORDS;

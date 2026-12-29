@@ -33,7 +33,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * FMT-271 and FMT-265: what the choice of the form costs a commit in pages that are encoded twice, and what
  * a transaction pays that changes one record on each of many row pages.
  */
-@Verifies("FMT-265, FMT-271")
+@Verifies("FMT-265")
+@Verifies("FMT-271")
 final class RowFormWriterWorkBudgetTest {
 
   private static final String RESOURCE = "resource";

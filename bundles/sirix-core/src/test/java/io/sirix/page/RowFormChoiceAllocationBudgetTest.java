@@ -29,7 +29,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * to be made, and a page that becomes a row page is written with fewer bytes allocated than in the slotted form.
  */
 @Isolated
-@Verifies("FMT-265, FMT-271")
+@Verifies("FMT-265")
+@Verifies("FMT-271")
 final class RowFormChoiceAllocationBudgetTest {
 
   private static final int PAGES = 200;
