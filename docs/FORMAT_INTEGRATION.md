@@ -281,6 +281,11 @@ operations:
 | The same, bytes read | 29,468 | 62,519 | The leaf that is stored again is read whole |
 | Leaves of the path and name index, commit of one record, bytes | 148,916 | 148,940 | 3 bytes for each leaf |
 
+The operations of the change log alone, instructions counted again against the new main with its own kit: the flags of a
+record looked up and found +3.7 % (5,034 → 5,219), not found +13.1 % (2,046 → 2,315), changed +7.7 % (16,319 → 17,574), inserted
+and removed +40 % (27,786 → 39,027), and one row changed that lies outside part 0 of its block 16,454 → 80,949. No block of the
+four stores has such rows. Reading a slab of 200 records needs 61 to 74 % fewer, writing one with an outlier 68 % fewer.
+
 Nothing on this list allocates more than on main. Two rare operations of the change log do, counted again with the same
 result: a slab of 200 inserts with one value far from all others (24,000 → 41,936 bytes) and the insert and removal of a flag row
 outside part 0 (6,863 → 8,822 bytes); the [list of the part](CHANGE_LOG_ENCODING.md#what-remains) has both. Three other things
