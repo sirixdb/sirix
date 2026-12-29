@@ -79,7 +79,10 @@ public final class ParentPageStores {
     create(databasePath, versioning, window, objects, true);
   }
 
-  /** {@link #create(Path, VersioningType, int, int)} for a resource that is read with or without verification. */
+  /**
+   * {@link #create(Path, VersioningType, int, int)} for a resource that is read with or without
+   * verification.
+   */
   public static void create(final Path databasePath, final VersioningType versioning, final int window,
       final int objects, final boolean verifyChecksumsOnRead) {
     Databases.createJsonDatabase(new DatabaseConfiguration(databasePath));

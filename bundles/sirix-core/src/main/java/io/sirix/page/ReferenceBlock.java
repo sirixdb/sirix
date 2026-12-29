@@ -16,9 +16,9 @@ import java.util.List;
  * A block is the base (the largest head key that is a frame offset, divided by eight), the hash
  * form, and one entry per child in slot order. A head key is stored as its distance to the base,
  * the keys of older fragments as distances to the entry before them, in frames of eight bytes. The
- * checksum of a child is the one of its newest fragment; those of the older ones stand in the newest
- * (FMT-249). The wire table is in the specification; this class is its only writer and its only
- * reader.
+ * checksum of a child is the one of its newest fragment; those of the older ones stand in the
+ * newest (FMT-249). The wire table is in the specification; this class is its only writer and its
+ * only reader.
  * </p>
  *
  * <p>

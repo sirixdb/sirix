@@ -63,7 +63,8 @@ final class OlderFragmentChecksumsConformanceTest {
   /**
    * Every reference of every revision: the list of its head has the checksums of exactly the older
    * fragments the reference names, in its order. A page that no reference names with older fragments
-   * has no list. The stores have a revert, a reopening and one transaction for each commit or for all.
+   * has no list. The stores have a revert, a reopening and one transaction for each commit or for
+   * all.
    */
   @ParameterizedTest
   @CsvSource({"FULL, 1", "FULL, 3", "DIFFERENTIAL, 1", "DIFFERENTIAL, 2", "DIFFERENTIAL, 3", "DIFFERENTIAL, 8",
@@ -130,7 +131,9 @@ final class OlderFragmentChecksumsConformanceTest {
     return LongHashFunction.xx3().hashBytes(page.image());
   }
 
-  /** The list as FMT-249 describes it: a count and that many checksums, most significant byte first. */
+  /**
+   * The list as FMT-249 describes it: a count and that many checksums, most significant byte first.
+   */
   private static long[] listOf(final StoredPage page) {
     final int flags = page.image()[FLAGS] & 0xFF;
     assertEquals(0, flags & EXTENSION_FLAG, "1.0 writes no extension block into these kinds");

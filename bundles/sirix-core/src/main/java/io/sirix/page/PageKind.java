@@ -157,9 +157,8 @@ public enum PageKind {
       // Any other bit still fails the fence every page kind applies to unknown extensions.
       final byte flags = readVersionAndFlagsAllowing(source, ALLOWED_FLAGS);
       final long[] olderFragmentChecksums = OlderFragmentChecksums.read(source, flags);
-      final KeyValueLeafPage page =
-          deserializeSlottedPage(resourceConfig, source, (flags & ChunkedBodyConfig.FLAG_CHUNKED_BODY) != 0,
-              (flags & FLAG_OVERFLOW_SLOT_SIDECAR) != 0, false);
+      final KeyValueLeafPage page = deserializeSlottedPage(resourceConfig, source,
+          (flags & ChunkedBodyConfig.FLAG_CHUNKED_BODY) != 0, (flags & FLAG_OVERFLOW_SLOT_SIDECAR) != 0, false);
       page.setOlderFragmentChecksums(olderFragmentChecksums);
       return page;
     }
@@ -9548,11 +9547,10 @@ public enum PageKind {
    *
    * @param source positioned at the page envelope (kind byte already consumed)
    * @param out receives {@code [recordPageKey, revision, populatedCount, fsstDictId,
-   *        hasCompleteColumnCoverage, olderFragmentChecksumCount]}. The dictionary id is only knowable
-   *        this early on a chunked
-   *        page, which hoists it into the body prefix; a monolith page keeps it in the tail and
-   *        reports {@code 0} here. The last one is the length of the checksum list (FMT-249), which a
-   *        bounded read does not take
+   *        hasCompleteColumnCoverage, olderFragmentChecksumCount]}. The dictionary id is only
+   *        knowable this early on a chunked page, which hoists it into the body prefix; a monolith
+   *        page keeps it in the tail and reports {@code 0} here. The last one is the length of the
+   *        checksum list (FMT-249), which a bounded read does not take
    * @param bitmapOut receives the page's {@link PageLayout#BITMAP_WORDS} slot-bitmap words; pass
    *        {@code null} to skip the bitmap. A caller that may have to merge page fragments MUST pass
    *        one: the bitmap is what says which slots a fragment defines, and a fragment without it is

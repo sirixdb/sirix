@@ -9,10 +9,10 @@ import io.sirix.page.interfaces.PageFragmentKey;
 import java.lang.reflect.Constructor;
 
 /**
- * Entries of older fragments for the benchmarks that write a parent page themselves. A build with
- * FMT-249 stores a checksum in each entry and refuses a page without it; an older build has no
- * place for one. The driver compiles this source with both, so the constructor is looked up at run
- * time.
+ * Entries of older fragments for the benchmarks that write a parent page themselves. The builds
+ * between the first form of FMT-249 and the one of today stored a checksum in each entry and refuse
+ * a page without it; those before and behind them have no place for one. The driver compiles this
+ * source with each of them, so the constructor is looked up at run time.
  */
 final class FragmentKeys {
   private static final Constructor<?> WITH_CHECKSUM = withChecksum();

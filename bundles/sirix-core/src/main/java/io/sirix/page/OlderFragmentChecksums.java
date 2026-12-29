@@ -17,8 +17,8 @@ import java.util.List;
  * A reference has the checksum of the newest fragment of its page and the keys of all of them. The
  * newest fragment, the head, has the checksums of the others in the order of the reference. This
  * class is the only writer and the only reader of the list, and holds the rules between it and the
- * reference. In memory the list is a {@code long[]} that nobody changes once a page has it, so copies
- * of a page share it; {@code null} says that there is none.
+ * reference. In memory the list is a {@code long[]} that nobody changes once a page has it, so
+ * copies of a page share it; {@code null} says that there is none.
  * </p>
  */
 public final class OlderFragmentChecksums {
@@ -149,12 +149,13 @@ public final class OlderFragmentChecksums {
   }
 
   /**
-   * Refuse a head whose list is not the one its reference needs. A reader calls this for every page it
-   * reached through a reference, before it uses a checksum of the list.
+   * Refuse a head whose list is not the one its reference needs. A reader calls this for every page
+   * it reached through a reference, before it uses a checksum of the list.
    *
    * @param reference the reference that names the page as its newest fragment
    * @param checksums the list of the page
-   * @throws SirixCorruptionException if the list is missing, shorter or longer than the reference says
+   * @throws SirixCorruptionException if the list is missing, shorter or longer than the reference
+   *         says
    */
   public static void requireOfHead(final PageReference reference, final long @Nullable [] checksums) {
     requireOfHead(reference, checksums == null

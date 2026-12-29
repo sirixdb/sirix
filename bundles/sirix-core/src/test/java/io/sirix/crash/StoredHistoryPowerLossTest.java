@@ -36,18 +36,17 @@ import java.util.stream.Stream;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * No loss across a crash: a random history of {@link StoredHistory} or {@link StoredXmlHistory} is cut off at every write and
- * every force of its last step, in the resource and in the resource of its derived indexes. The
- * writes in flight are lost, applied or torn. The reopened store holds the revisions from before
- * the step or those from after it, each of them whole through the cursor and every index, and goes
- * on.
+ * No loss across a crash: a random history of {@link StoredHistory} or {@link StoredXmlHistory} is
+ * cut off at every write and every force of its last step, in the resource and in the resource of
+ * its derived indexes. The writes in flight are lost, applied or torn. The reopened store holds the
+ * revisions from before the step or those from after it, each of them whole through the cursor and
+ * every index, and goes on.
  *
  * <p>
  * The small files beside the two data files are taken as they were at the moment of the crash;
  * {@link DirectoryCrashModel} is about losing those. {@code -Dsirix.history.crashes=N} crashes
  * every step of N histories for JSON and XML with each versioning type and each of the windows 1,
- * 2, 3 and 8, {@code -Dsirix.history.seed} is the first
- * seed.
+ * 2, 3 and 8, {@code -Dsirix.history.seed} is the first seed.
  */
 @Isolated
 final class StoredHistoryPowerLossTest {
@@ -84,7 +83,9 @@ final class StoredHistoryPowerLossTest {
     Databases.clearGlobalCaches();
   }
 
-  /** Four stores of each kind in every build; every versioning type with every window when asked to. */
+  /**
+   * Four stores of each kind in every build; every versioning type with every window when asked to.
+   */
   static Stream<Arguments> stores() {
     final int[] windows = {1, 2, 3, 8};
     final List<Arguments> stores = new ArrayList<>();
@@ -176,8 +177,8 @@ final class StoredHistoryPowerLossTest {
     };
   }
 
-  private void crashDuring(final String what, final long start, final ModelledHistory before, final ModelledHistory after)
-      throws IOException {
+  private void crashDuring(final String what, final long start, final ModelledHistory before,
+      final ModelledHistory after) throws IOException {
     final Map<Path, List<Op>> operations = new HashMap<>();
     recorders.forEach((resource, recorder) -> operations.put(resource, recorder.snapshotOps()));
     final Set<Integer> stored = new HashSet<>();

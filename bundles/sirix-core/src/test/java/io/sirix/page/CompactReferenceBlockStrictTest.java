@@ -145,8 +145,7 @@ final class CompactReferenceBlockStrictTest {
 
   @Test
   void aBlockThatEndsEarlyOrLateIsRefused() throws IOException {
-    final byte[] image =
-        hex(TWO + "64 03" + "03 1122334455667788" + "04" + "07 28" + "00 3C" + "08");
+    final byte[] image = hex(TWO + "64 03" + "03 1122334455667788" + "04" + "07 28" + "00 3C" + "08");
     readBitmapBody(new ByteArrayBytesIn(image));
     for (int length = 0; length < image.length; length++) {
       final byte[] cut = Arrays.copyOf(image, length);

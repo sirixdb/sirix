@@ -34,8 +34,7 @@ public final class FullReferencesPageSerializationTest {
     // A reference with a key, two page fragments and an 8-byte hash.
     final PageReference first = new PageReference();
     first.setKey(42L);
-    first.setPageFragments(List.of(new PageFragmentKeyImpl(1, 200L, 0L, 0L),
-        new PageFragmentKeyImpl(2, 763L, 0L, 0L)));
+    first.setPageFragments(List.of(new PageFragmentKeyImpl(1, 200L, 0L, 0L), new PageFragmentKeyImpl(2, 763L, 0L, 0L)));
     first.setHash(PAGE_HASH);
     refs[0] = first;
 

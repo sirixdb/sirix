@@ -149,7 +149,10 @@ final class OverflowSlotSidecarWireTest {
         () -> "unexpected diagnostic: " + exception.getMessage());
   }
 
-  /** The hash form of the overflow references is 0 or 1; the form of a reference block is no form here. */
+  /**
+   * The hash form of the overflow references is 0 or 1; the form of a reference block is no form
+   * here.
+   */
   @ParameterizedTest(name = "chunked={0}")
   @ValueSource(booleans = {false, true})
   @Verifies("FMT-249")

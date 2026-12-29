@@ -155,8 +155,8 @@ public final class RegionsOnlyPage implements AutoCloseable {
   }
 
   /**
-   * Note the length of the checksum list of a page of which only a part was read, which is allowed only
-   * without verification.
+   * Note the length of the checksum list of a page of which only a part was read, which is allowed
+   * only without verification.
    *
    * @param count 0 to 255
    */

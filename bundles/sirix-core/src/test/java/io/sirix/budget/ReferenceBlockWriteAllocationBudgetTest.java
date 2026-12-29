@@ -95,8 +95,8 @@ final class ReferenceBlockWriteAllocationBudgetTest {
   }
 
   /**
-   * A page in memory holds an entry for each older fragment. Its checksum stands in the fragment
-   * that follows it, not here.
+   * A page in memory holds an entry for each older fragment. Its checksum stands in the fragment that
+   * follows it, not here.
    */
   @Test
   @Verifies("FMT-249")

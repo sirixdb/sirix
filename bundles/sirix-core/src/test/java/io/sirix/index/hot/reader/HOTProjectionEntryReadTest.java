@@ -549,9 +549,10 @@ final class HOTProjectionEntryReadTest {
       for (int revision = 5; revision >= 1; revision--) {
         fixture.add(revision).put(KEY, VALUE);
       }
-      fixture.images.get(5L).setOlderFragmentChecksums(checksums == 0
-          ? null
-          : new long[checksums]);
+      fixture.images.get(5L)
+                    .setOlderFragmentChecksums(checksums == 0
+                        ? null
+                        : new long[checksums]);
 
       final SirixCorruptionException refusal = assertThrows(SirixCorruptionException.class, fixture::read);
 

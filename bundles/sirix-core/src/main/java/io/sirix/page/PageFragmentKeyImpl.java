@@ -4,8 +4,8 @@ import io.sirix.page.interfaces.PageFragmentKey;
 
 /**
  * The page fragment key implementation (simple immutable record/data class). Includes database and
- * resource IDs for global BufferManager support. The checksum of the fragment stands in the page that
- * follows it (FMT-249).
+ * resource IDs for global BufferManager support. The checksum of the fragment stands in the page
+ * that follows it (FMT-249).
  *
  * @param owner the resource of the fragment, one object for the many entries of a page: a parent in
  *        memory has an entry for each older fragment of each child

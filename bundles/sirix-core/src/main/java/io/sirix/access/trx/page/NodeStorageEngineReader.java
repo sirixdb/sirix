@@ -2493,9 +2493,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     // the bytes in the page cache instead of each waiting its own device round trip.
     final PageReference[] fragmentRefs = new PageReference[count - 1];
     for (int i = 1; i < count; i++) {
-      fragmentRefs[i - 1] = new PageReference().setKey(fragmentKeys.get(i - 1).key())
-                                               .setDatabaseId(databaseId)
-                                               .setResourceId(resourceId);
+      fragmentRefs[i - 1] =
+          new PageReference().setKey(fragmentKeys.get(i - 1).key()).setDatabaseId(databaseId).setResourceId(resourceId);
     }
     hintDurableReferences(fragmentRefs, count - 1);
     try {
@@ -3090,10 +3089,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     }
     final PageReference[] references = new PageReference[count];
     for (int i = 0; i < count; i++) {
-      references[i] =
-          new PageReference().setToFragment(fragments.get(i), checksums[i])
-                             .setDatabaseId(databaseId)
-                             .setResourceId(resourceId);
+      references[i] = new PageReference().setToFragment(fragments.get(i), checksums[i])
+                                         .setDatabaseId(databaseId)
+                                         .setResourceId(resourceId);
     }
     hintDurableReferences(references, count);
     if (documentPagesUseTheTrieLane()) {
@@ -3471,10 +3469,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
           misses = new PageReference[count - i];
           missKeys = new PageFragmentKey[count - i];
         }
-        misses[missCount] =
-            new PageReference().setToFragment(fragment, checksums[i])
-                               .setDatabaseId(databaseId)
-                               .setResourceId(resourceId);
+        misses[missCount] = new PageReference().setToFragment(fragment, checksums[i])
+                                               .setDatabaseId(databaseId)
+                                               .setResourceId(resourceId);
         missKeys[missCount++] = fragment;
       }
       if (missCount > 0) {
@@ -4459,10 +4456,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
           missIndex = new int[count - i];
         }
         missIndex[missCount] = i;
-        misses[missCount++] =
-            new PageReference().setToFragment(pageFragments.get(i), checksums[i])
-                               .setDatabaseId(databaseId)
-                               .setResourceId(resourceId);
+        misses[missCount++] = new PageReference().setToFragment(pageFragments.get(i), checksums[i])
+                                                 .setDatabaseId(databaseId)
+                                                 .setResourceId(resourceId);
       }
       if (missCount > 0) {
         final PageReference[] batch = missCount == misses.length
@@ -4897,10 +4893,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         // The cache probe cannot retain its key. Only a miss allocates the owned key that
         // loadPointFragment passes to disk/adoption; every cached older image reuses this probe.
         final PageReference nextReference =
-            LOOKUP_REF.get()
-                      .setToFragment(next, checksums[index])
-                      .setDatabaseId(databaseId)
-                      .setResourceId(resourceId);
+            LOOKUP_REF.get().setToFragment(next, checksums[index]).setDatabaseId(databaseId).setResourceId(resourceId);
         fragment = probeGuardedFragment(cache, nextReference);
         if (fragment == null) {
           if (chainExtent == UNCAPTURED_EXTENT) {

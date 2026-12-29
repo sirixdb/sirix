@@ -895,7 +895,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     return olderFragmentChecksums;
   }
 
-  /** Take the list the page is stored with (FMT-249); {@code null} for a page without older fragments. */
+  /**
+   * Take the list the page is stored with (FMT-249); {@code null} for a page without older fragments.
+   */
   public void setOlderFragmentChecksums(final long @Nullable [] checksums) {
     olderFragmentChecksums = checksums;
   }

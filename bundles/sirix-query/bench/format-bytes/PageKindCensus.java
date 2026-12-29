@@ -37,6 +37,9 @@ public final class PageKindCensus {
   private static final int RECORDS = 1;
   private static final int REVISION_ROOT = 5;
   private static final int HOT_LEAF = 12;
+  private static final int EXTENSIONS = 0x80;
+  /** Flag of FMT-249. The builds before it had no such flag, so both can be counted. */
+  private static final int OLDER_FRAGMENTS = 0x40;
   private static final long[] NONE = {0, 0};
 
   /** The commits of a file that are counted: this many from its end, or 0 for all of them. */
@@ -167,8 +170,8 @@ public final class PageKindCensus {
 
   private static String name(final ByteBuffer page, final int start, final int kind) {
     return switch (kind) {
-      case RECORDS -> "records: " + index(page, start + 3);
-      case HOT_LEAF -> "HOT leaves: " + index(page, start + 3);
+      case RECORDS -> "records: " + index(page, body(page, start));
+      case HOT_LEAF -> "HOT leaves: " + index(page, body(page, start));
       case 2 -> "roots: names";
       case 4 -> "parents: record pages";
       case REVISION_ROOT -> "revision roots";
@@ -186,6 +189,17 @@ public final class PageKindCensus {
       case 21 -> "records: node history"; // a page kind of its own since FMT-241
       default -> throw new IllegalStateException("unknown page kind " + kind);
     };
+  }
+
+  /** Where the body of a page starts: behind the flags and the checksums of its older fragments (FMT-249). */
+  private static int body(final ByteBuffer page, final int start) {
+    final int flags = page.get(start + 2);
+    if ((flags & EXTENSIONS) != 0) {
+      throw new IllegalStateException("a page has an extension block, which this census does not know");
+    }
+    return (flags & OLDER_FRAGMENTS) == 0
+        ? start + 3
+        : start + 4 + (page.get(start + 3) & 0xFF) * Long.BYTES;
   }
 
   /** The index of a page whose key, a base-128 varint, starts at {@code at}; the revision follows it. */

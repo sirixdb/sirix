@@ -54,14 +54,14 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Every fragment of every chain of the two newest revisions, the newest one and each older one, is damaged,
- * replaced by another fragment of the same page and replaced by a valid page from another place. No
- * read that needs the fragment gives an answer; it ends with a corruption error.
+ * Every fragment of every chain of the two newest revisions, the newest one and each older one, is
+ * damaged, replaced by another fragment of the same page and replaced by a valid page from another
+ * place. No read that needs the fragment gives an answer; it ends with a corruption error.
  *
  * <p>
  * Whether a read needs a fragment is found by a frame without a length, which no reader accepts.
- * {@code -Dsirix.replacement.damages=N} changes N random bytes of each fragment instead of 2 and puts
- * up to N other pages in its place.
+ * {@code -Dsirix.replacement.damages=N} changes N random bytes of each fragment instead of 2 and
+ * puts up to N other pages in its place.
  */
 @Verifies("FMT-249")
 @Verifies("FMT-202")
@@ -286,8 +286,8 @@ final class FragmentReplacementTest {
   }
 
   /**
-   * Every node, its history and every index entry of the two newest revisions, read with empty caches.
-   * With a window of 2 one of two neighbouring revisions of a page is whole.
+   * Every node, its history and every index entry of the two newest revisions, read with empty
+   * caches. With a window of 2 one of two neighbouring revisions of a page is whole.
    */
   private String everything() {
     Databases.clearGlobalCaches();

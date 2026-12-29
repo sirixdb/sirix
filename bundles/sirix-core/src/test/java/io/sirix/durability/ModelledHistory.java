@@ -2,7 +2,10 @@ package io.sirix.durability;
 
 import java.nio.file.Path;
 
-/** A store that a random history writes, and beside it a model of every revision in plain Java objects. */
+/**
+ * A store that a random history writes, and beside it a model of every revision in plain Java
+ * objects.
+ */
 public interface ModelledHistory {
 
   /** Creates the store and writes its first revision. */

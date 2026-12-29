@@ -42,9 +42,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * A page whose checksum list is not the one its reference needs is refused as corruption by every
- * read of a chain, and the refusal says whether the list is missing, too short or too long. Each page
- * here has its correct checksum: the reference and the list alone disagree, as they do when a parent
- * or a page was replaced by a valid one of another time.
+ * read of a chain, and the refusal says whether the list is missing, too short or too long. Each
+ * page here has its correct checksum: the reference and the list alone disagree, as they do when a
+ * parent or a page was replaced by a valid one of another time.
  */
 @Verifies("FMT-249")
 final class OlderFragmentChecksumsReadTest {
@@ -78,8 +78,10 @@ final class OlderFragmentChecksumsReadTest {
       assertEquals(verify, session.getResourceConfig().verifyChecksumsOnRead);
       final NodeStorageEngineReader reader = (NodeStorageEngineReader) transaction.getStorageEngineReader();
       for (final PageKind kind : List.of(PageKind.KEYVALUELEAFPAGE, PageKind.NODE_HISTORY_PAGE)) {
-        assertChecked(chains.get(kind), wholes.get(kind), reference -> records(reader.getPageFragments(reference), false));
-        assertChecked(chains.get(kind), wholes.get(kind), reference -> records(reader.getOwnedPageFragments(reference), true));
+        assertChecked(chains.get(kind), wholes.get(kind),
+            reference -> records(reader.getPageFragments(reference), false));
+        assertChecked(chains.get(kind), wholes.get(kind),
+            reference -> records(reader.getOwnedPageFragments(reference), true));
       }
       final PageReference index = chains.get(PageKind.HOT_LEAF_PAGE);
       assertChecked(index, wholes.get(PageKind.HOT_LEAF_PAGE), reference -> {
