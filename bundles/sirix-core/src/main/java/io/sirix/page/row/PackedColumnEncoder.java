@@ -449,10 +449,10 @@ final class PackedColumnEncoder {
     final boolean inDictionary = isInDictionary();
     final boolean asLetters = form >= LETTERS;
     out.append((inDictionary
-        ? RowPageLayout.TEXT_PACKED_DICTIONARY
+        ? RowPageLayout.FLAG_TEXT_PACKED_DICTIONARY
         : 0) | width << RowPageLayout.COLUMN_WIDTH_SHIFT | (asLetters
-            ? RowPageLayout.TEXT_LETTERS
-            : RowPageLayout.TEXT_NUMBERS | sizeCode(base) << RowPageLayout.TEXT_BASE_SHIFT | (divisor == 1
+            ? RowPageLayout.FLAG_TEXT_LETTERS
+            : RowPageLayout.FLAG_TEXT_NUMBERS | sizeCode(base) << RowPageLayout.TEXT_BASE_SHIFT | (divisor == 1
                 ? 0
                 : RowPageLayout.TEXT_DIVISOR)),
         DESCRIPTOR_BYTES);

@@ -311,6 +311,16 @@ The measurement that led to these forms, with the ones that were not built, is `
 - **`PackedLane`** is the view for scans, reused from column to column: `find` codes a constant once and says whether to compare codes or bytes, `selectText` does both,
   `textOfRow` gives place and length without decoding, `numbers` and `decimals` give numbers without a text in between.
 
+**What the scans have to change.** `RowLanes` of `claude/row-form-scans-kdilzk` (head `2e0b085b3`) reads both longs itself where it opens a column (`texts` and
+`where`). With `where < 0` the column is packed, and a `PackedLane` has to answer instead: text columns, and decimals of class 9 too. Git does not report this
+place, and without the change such a column is misread. Merging both branches reports `RowPage.java`; `RowLeafConformanceTest`,
+`RowPageQueryConformanceTest`, `spec/FMT-disk-format.md` and this document conflict between that branch and the writer's already.
+
+**The corpus inventory** (FMT-405) is on main and not on the base of this branch, so its rows cannot be written here. Main's detector finds a form by the name of its
+constant. The bits of the packed columns are called `FLAG_TEXT_NUMBERS`, `FLAG_TEXT_LETTERS` and `FLAG_TEXT_PACKED_DICTIONARY` for that reason, and main's detector, run over the classes of
+this branch, lists them. So the merge with main fails its inventory test until they have rows and a member that holds them. The other bits of a text column (`TEXT_OWN`, `TEXT_DIVISOR`)
+and the value classes have names that it does **not** find; whoever merges has to add them by hand or rename them.
+
 | Choice | Other choice and its price |
 |---|---|
 | Texts are written out when the page is opened | Decoding at each read: the best kernel without vectors takes about 37 instructions for eight letters, main copies them with one or two. The page would be smaller in memory and every read of such a text dearer than on main |

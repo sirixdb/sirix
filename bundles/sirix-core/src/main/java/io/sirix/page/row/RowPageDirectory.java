@@ -476,7 +476,7 @@ final class RowPageDirectory {
     final int width = descriptor >>> RowPageLayout.COLUMN_WIDTH_SHIFT & RowPageLayout.WIDTH_MASK;
     final int form = descriptor & (1 << RowPageLayout.COLUMN_WIDTH_SHIFT) - 1;
     require(descriptor >>> RowPageLayout.COLUMN_WIDTH_SHIFT == width, "a text column has an unknown form");
-    if ((form & (RowPageLayout.TEXT_NUMBERS | RowPageLayout.TEXT_LETTERS)) != 0) {
+    if ((form & (RowPageLayout.FLAG_TEXT_NUMBERS | RowPageLayout.FLAG_TEXT_LETTERS)) != 0) {
       readPackedColumn(column, form, width);
       return;
     }
@@ -496,13 +496,13 @@ final class RowPageDirectory {
 
   /** Read the descriptor of a packed column. What belongs to its lane is read with it. */
   private void readPackedColumn(final int column, final int form, final int width) {
-    final boolean numbers = (form & RowPageLayout.TEXT_NUMBERS) != 0;
-    final boolean inDictionary = (form & RowPageLayout.TEXT_PACKED_DICTIONARY) != 0;
+    final boolean numbers = (form & RowPageLayout.FLAG_TEXT_NUMBERS) != 0;
+    final boolean inDictionary = (form & RowPageLayout.FLAG_TEXT_PACKED_DICTIONARY) != 0;
     final boolean divided = (form & RowPageLayout.TEXT_DIVISOR) != 0;
     final int size = form >>> RowPageLayout.TEXT_BASE_SHIFT & RowPageLayout.NUMBER_SIZE_MASK;
     final boolean decimals = columns.classOfColumn[column] == ValueClass.NUMBER_BYTES;
     require((form & RowPageLayout.TEXT_OWN) == 0 && (numbers
-        ? (form & RowPageLayout.TEXT_LETTERS) == 0 && !(divided && (inDictionary || decimals))
+        ? (form & RowPageLayout.FLAG_TEXT_LETTERS) == 0 && !(divided && (inDictionary || decimals))
         : !divided && size == 0 && !decimals), "a text column has an unknown form");
     require(numbers
         ? width <= RowPageLayout.MAX_SHARED_BITS || width == Long.SIZE
@@ -548,11 +548,11 @@ final class RowPageDirectory {
   private void readPackedLane(final int column) {
     final boolean decimals = columns.classOfColumn[column] == ValueClass.NUMBER_BYTES;
     final int values = columns.valuesOfColumn[column];
-    if ((packedAs[column] & RowPageLayout.TEXT_LETTERS) != 0) {
+    if ((packedAs[column] & RowPageLayout.FLAG_TEXT_LETTERS) != 0) {
       bytesOfPacked += values * readLetters(column);
       return;
     }
-    if ((packedAs[column] & RowPageLayout.TEXT_PACKED_DICTIONARY) != 0) {
+    if ((packedAs[column] & RowPageLayout.FLAG_TEXT_PACKED_DICTIONARY) != 0) {
       readNumberHead(column, decimals, "dictionaries");
       textsAt[column] = takeLane(different[column], packedWidth[column], "dictionaries");
     }
@@ -842,7 +842,7 @@ final class RowPageDirectory {
   }
 
   private boolean isLetters(final int column) {
-    return (packedAs[column] & RowPageLayout.TEXT_LETTERS) != 0;
+    return (packedAs[column] & RowPageLayout.FLAG_TEXT_LETTERS) != 0;
   }
 
   /** The length of the longest text that a column of numbers can have, whatever stands in its words. */
@@ -883,7 +883,7 @@ final class RowPageDirectory {
         }
         continue;
       }
-      final boolean inDictionary = (packedAs[column] & RowPageLayout.TEXT_PACKED_DICTIONARY) != 0;
+      final boolean inDictionary = (packedAs[column] & RowPageLayout.FLAG_TEXT_PACKED_DICTIONARY) != 0;
       LONG.set(target, to - 2 * Long.BYTES, inDictionary
           ? numbersOf(column)
           : baseOfColumn[column]);
@@ -897,7 +897,7 @@ final class RowPageDirectory {
       for (int place = columns.firstPlace[shape]; place < columns.firstPlace[shape + 1]; place++) {
         final int column = columns.columnOfPlace[place];
         if (column != RowColumns.NO_COLUMN && hasTexts(column)
-            && (packedAs[column] & (RowPageLayout.TEXT_LETTERS | RowPageLayout.TEXT_PACKED_DICTIONARY)) == 0) {
+            && (packedAs[column] & (RowPageLayout.FLAG_TEXT_LETTERS | RowPageLayout.FLAG_TEXT_PACKED_DICTIONARY)) == 0) {
           writeNumbers(memory, column, placeBit[place], placeStride[place], rowsOfShape[shape], target,
               writtenAt[column] - from + columns.firstValueOfPlace[place] * writtenDistance[column]);
         }
@@ -937,21 +937,21 @@ final class RowPageDirectory {
   }
 
   private long firstOfWritten(final int place, final int column, final long field) {
-    return (packedAs[column] & RowPageLayout.TEXT_PACKED_DICTIONARY) != 0
+    return (packedAs[column] & RowPageLayout.FLAG_TEXT_PACKED_DICTIONARY) != 0
         ? PackedTexts.writtenDictionary(writtenAt[column], writtenDistance[column], different[column], !isLetters(column))
         : PackedTexts.fieldOfRows(field, columns.firstValueOfPlace[place]);
   }
 
   private long secondOfWritten(final int place, final int column, final long field) {
-    return (packedAs[column] & RowPageLayout.TEXT_PACKED_DICTIONARY) != 0
+    return (packedAs[column] & RowPageLayout.FLAG_TEXT_PACKED_DICTIONARY) != 0
         ? PackedTexts.inWrittenDictionary(field)
         : PackedTexts.writtenOfRows(writtenAt[column] + columns.firstValueOfPlace[place] * writtenDistance[column],
             writtenDistance[column], !isLetters(column));
   }
 
   private long firstOfPacked(final int place, final int column) {
-    final boolean inDictionary = (packedAs[column] & RowPageLayout.TEXT_PACKED_DICTIONARY) != 0;
-    if ((packedAs[column] & RowPageLayout.TEXT_LETTERS) != 0) {
+    final boolean inDictionary = (packedAs[column] & RowPageLayout.FLAG_TEXT_PACKED_DICTIONARY) != 0;
+    if ((packedAs[column] & RowPageLayout.FLAG_TEXT_LETTERS) != 0) {
       return PackedTexts.letters(textsAt[column], headAt[column], bitsOfText[column], inDictionary
           ? different[column]
           : columns.firstValueOfPlace[place], packedWidth[column]);
@@ -962,13 +962,13 @@ final class RowPageDirectory {
   }
 
   private long secondOfPacked(final int column, final long field) {
-    if ((packedAs[column] & RowPageLayout.TEXT_LETTERS) != 0) {
+    if ((packedAs[column] & RowPageLayout.FLAG_TEXT_LETTERS) != 0) {
       return PackedTexts.PACKED | PackedTexts.LETTERS | field
-          | ((packedAs[column] & RowPageLayout.TEXT_PACKED_DICTIONARY) != 0
+          | ((packedAs[column] & RowPageLayout.FLAG_TEXT_PACKED_DICTIONARY) != 0
               ? PackedTexts.DICTIONARY
               : 0);
     }
-    return (packedAs[column] & RowPageLayout.TEXT_PACKED_DICTIONARY) != 0
+    return (packedAs[column] & RowPageLayout.FLAG_TEXT_PACKED_DICTIONARY) != 0
         ? PackedTexts.PACKED | PackedTexts.DICTIONARY | field
         : columns.classOfColumn[column] == ValueClass.NUMBER_BYTES
             ? PackedTexts.decimal(field, largestScale[column], scaleBits[column])
