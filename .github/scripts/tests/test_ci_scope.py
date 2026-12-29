@@ -36,7 +36,7 @@ ALWAYS = {'Build', 'PythonTooling', 'ChangelogFragments', 'FrozenCorpus', 'Priva
 MUTATION = {'MutationTesting', 'MutationTestingRest'}
 CORE_TESTS = {'TestCore', 'TestPlatformsCore'}
 QUERY_TESTS = {'TestQuery', 'TestPlatformsQuery', 'NativeImageTest', 'TestRestApi'}
-EVERY = ALWAYS | MUTATION | CORE_TESTS | QUERY_TESTS | {'Sonar'}
+EVERY = ALWAYS | MUTATION | CORE_TESTS | QUERY_TESTS | {'Sonar', 'FirstProgram'}
 
 
 def judge_uniform_fixture(plan, results, advisory=()):
@@ -77,11 +77,11 @@ class RuleTest(unittest.TestCase):
                 ('bundles/sirix-core/README.md', EVERY),
                 ('bundles/sirix-query/build.gradle', EVERY - CORE_TESTS),
                 ('bundles/sirix-kotlin-cli/src/main/kotlin/A.kt',
-                 EVERY - CORE_TESTS - {'TestRestApi'}),
+                 EVERY - CORE_TESTS - {'TestRestApi', 'FirstProgram'}),
                 ('bundles/sirix-kotlin-api/src/main/kotlin/A.kt',
-                 EVERY - CORE_TESTS - {'TestRestApi', 'NativeImageTest'}),
+                 EVERY - CORE_TESTS - {'TestRestApi', 'NativeImageTest', 'FirstProgram'}),
                 ('bundles/sirix-rest-api/src/main/kotlin/A.kt',
-                 EVERY - CORE_TESTS - {'TestPlatformsQuery'}),
+                 EVERY - CORE_TESTS - {'TestPlatformsQuery', 'FirstProgram'}),
                 ('bundles/sirix-mcp/src/main/java/A.java',
                  ALWAYS | MUTATION | {'Sonar', 'TestQuery'}),
                 ('tools/pit-changed-lines/src/main/java/A.java',
@@ -91,7 +91,8 @@ class RuleTest(unittest.TestCase):
                 self.assertEqual(running([path]), expected)
 
     def test_a_file_a_module_reads_affects_the_jobs_that_test_the_module(self):
-        self.assertEqual(running(['spec/JAPI.md']), ALWAYS | CORE_TESTS | QUERY_TESTS)
+        self.assertEqual(running(['spec/JAPI.md']),
+                         ALWAYS | CORE_TESTS | QUERY_TESTS | {'FirstProgram'})
         self.assertEqual(running(['native-image/agent.sh']), EVERY)
 
     def test_text_affects_no_test_mutation_or_analysis_job(self):
@@ -139,6 +140,19 @@ class RuleTest(unittest.TestCase):
             for path in paths:
                 with self.subTest(path=path):
                     self.assertEqual(running([path]), ALWAYS | {'Sonar', job})
+
+    def test_every_file_of_the_first_program_runs_the_job_that_copies_it(self):
+        listed = subprocess.run(['git', '-C', str(ROOT), 'ls-files', 'docs/examples/first-program'],
+                                check=True, capture_output=True, text=True).stdout.split()
+        # What a reader or Windows needs, and the script does not copy.
+        beside = {'docs/examples/first-program/' + name
+                  for name in ('.gitignore', 'README.md', 'gradlew.bat')}
+        self.assertLess(beside, set(listed))
+        for path in listed:
+            with self.subTest(path=path):
+                self.assertEqual(running([path]),
+                                 ALWAYS | (set() if path in beside else {'FirstProgram'}))
+        self.assertIn('FirstProgram', running(['tests/examples/first-program.sh']))
 
     def test_everything_else_affects_every_job(self):
         for path in ('build.gradle', 'settings.gradle', 'libraries.gradle', 'gradle.properties',

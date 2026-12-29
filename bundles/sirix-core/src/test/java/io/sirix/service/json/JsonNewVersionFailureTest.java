@@ -1,0 +1,174 @@
+package io.sirix.service.json;
+
+import io.sirix.access.DatabaseConfiguration;
+import io.sirix.access.Databases;
+import io.sirix.access.ResourceConfiguration;
+import io.sirix.api.json.JsonResourceSession;
+import io.sirix.index.IndexDef;
+import io.sirix.index.IndexDefs;
+import io.sirix.io.StorageType;
+import io.sirix.io.fault.FaultInjectingStorage;
+import io.sirix.io.fault.FaultInjectingWriter.Point;
+import io.sirix.io.fault.FaultInjectingWriter.SimulatedCrashException;
+import io.sirix.service.json.serialize.JsonSerializer;
+import io.sirix.spec.Verifies;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
+import java.io.IOException;
+import java.io.StringWriter;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Set;
+import java.util.stream.Stream;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** JAPI-118, rule 3: a call that fails before its revision is durable leaves nothing in the way. */
+@Isolated
+@Timeout(60)
+@Verifies("JAPI-118")
+final class JsonNewVersionFailureTest {
+
+  private static final String RESOURCE = "orders";
+
+  private static final String FIRST = "{\"id\":1,\"price\":100,\"items\":[{\"n\":1},{\"n\":2}]}";
+
+  private static final String FAILED = "{\"id\":1,\"price\":95,\"items\":[{\"n\":2},{\"n\":3}],\"x\":null}";
+
+  private static final String SECOND = "{\"id\":1,\"price\":90,\"items\":[]}";
+
+  @TempDir
+  Path directory;
+
+  private Path path;
+
+  @BeforeEach
+  void install() throws IOException {
+    path = directory.toRealPath().resolve("shop");
+    FaultInjectingStorage.install(directory.toRealPath());
+    Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    try (final var database = Databases.openJsonDatabase(path)) {
+      database.createResource(ResourceConfiguration.newBuilder(RESOURCE).storageType(StorageType.FILE_CHANNEL).build());
+      try (final var session = database.beginResourceSession(RESOURCE)) {
+        JsonNewVersion.store(session, FIRST);
+      }
+    }
+  }
+
+  @AfterEach
+  void uninstall() {
+    FaultInjectingStorage.uninstall();
+  }
+
+  @ParameterizedTest
+  @EnumSource(value = Point.class, names = {"BEFORE_WRITE", "AFTER_WRITE", "BEFORE_UBER_PAGE_REFERENCE_WRITE"})
+  void theCallAfterAFailedCommitWorks(final Point point) throws IOException {
+    try (final var database = Databases.openJsonDatabase(path);
+        final var session = database.beginResourceSession(RESOURCE)) {
+      FaultInjectingStorage.injectAtNextWriterOf(RESOURCE, point, 1);
+      assertThrows(SimulatedCrashException.class, () -> JsonNewVersion.store(session, FAILED));
+      checkNothingRemains(session);
+
+      JsonNewVersion.store(session, SECOND);
+      checkBothVersions(session);
+    }
+    try (final var database = Databases.openJsonDatabase(path);
+        final var session = database.beginResourceSession(RESOURCE)) {
+      checkBothVersions(session);
+    }
+  }
+
+  /** The storage fails once more while the failed changes are taken back. */
+  @Test
+  void theCallAfterAFailedCommitAndAFailedRollbackWorks() throws IOException {
+    try (final var database = Databases.openJsonDatabase(path);
+        final var session = database.beginResourceSession(RESOURCE)) {
+      FaultInjectingStorage.injectAtNextWriterAndItsSuccessorOf(RESOURCE, Point.BEFORE_WRITE, 1);
+      final var failure = assertThrows(SimulatedCrashException.class, () -> JsonNewVersion.store(session, FAILED));
+      assertFalse(FaultInjectingStorage.isWriterCreationFailureArmed(), "the second fault was reached");
+      assertEquals(1, failure.getSuppressed().length, "the caller gets the first failure, and the second with it");
+      checkNothingRemains(session);
+
+      JsonNewVersion.store(session, SECOND);
+      checkBothVersions(session);
+    }
+    try (final var database = Databases.openJsonDatabase(path);
+        final var session = database.beginResourceSession(RESOURCE)) {
+      checkBothVersions(session);
+    }
+  }
+
+  /** The first writer of a call belongs to the staged document, so the target is not even opened. */
+  @Test
+  void theCallAfterAFailedStagingWorks() throws IOException {
+    try (final var database = Databases.openJsonDatabase(path);
+        final var session = database.beginResourceSession(RESOURCE)) {
+      FaultInjectingStorage.injectAtNextWriterOf("shredded", Point.BEFORE_WRITE, 1);
+      assertThrows(SimulatedCrashException.class, () -> JsonNewVersion.store(session, FAILED));
+      checkNothingRemains(session);
+
+      JsonNewVersion.store(session, SECOND);
+      checkBothVersions(session);
+    }
+  }
+
+  /**
+   * The engine refuses one of the edits after others were made. The refusal used here is that of a
+   * NAME index for an empty member name; any other would do.
+   */
+  @Test
+  void theCallAfterAFailedEditWorks() throws IOException {
+    try (final var database = Databases.openJsonDatabase(path);
+        final var session = database.beginResourceSession(RESOURCE)) {
+      try (final var writer = session.beginNodeTrx()) {
+        session.getWtxIndexController(writer.getRevisionNumber())
+               .createIndexes(Set.of(IndexDefs.createNameIdxDef(0, IndexDef.DbType.JSON)), writer);
+        writer.commit();
+      }
+      final String refused = "{\"id\":7,\"new\":[1,2],\"price\":95,\"\":1,\"items\":[]}";
+      assertThrows(IllegalArgumentException.class, () -> JsonNewVersion.store(session, refused));
+      checkNothingRemains(session, 2);
+
+      JsonNewVersion.store(session, SECOND);
+      assertEquals(3, session.getMostRecentRevisionNumber());
+      assertEquals(FIRST, text(session, 2));
+      assertEquals(SECOND, text(session, 3));
+    }
+  }
+
+  private void checkNothingRemains(final JsonResourceSession session) throws IOException {
+    checkNothingRemains(session, 1);
+  }
+
+  private void checkNothingRemains(final JsonResourceSession session, final int revisions) throws IOException {
+    assertTrue(session.getNodeTrx().isEmpty(), "no write transaction stays open");
+    assertEquals(revisions, session.getMostRecentRevisionNumber());
+    assertEquals(FIRST, text(session, revisions));
+    try (final Stream<Path> files = Files.walk(path)) {
+      assertEquals(List.of(), files.filter(file -> file.toString().contains("import")).toList());
+    }
+  }
+
+  private static void checkBothVersions(final JsonResourceSession session) {
+    assertEquals(2, session.getMostRecentRevisionNumber());
+    assertEquals(FIRST, text(session, 1));
+    assertEquals(SECOND, text(session, 2));
+  }
+
+  private static String text(final JsonResourceSession session, final int revision) {
+    final StringWriter text = new StringWriter();
+    new JsonSerializer.Builder(session, text, revision).build().call();
+    return text.toString();
+  }
+}
