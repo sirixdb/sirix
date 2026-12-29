@@ -25,6 +25,7 @@ final class RuntimeAdmissionTest {
     final Path path = directory.resolve("database");
     final var refusal = new SirixUsageException("SirixDB needs the JVM option --add-modules=jdk.incubator.vector");
     final var user = new User("reader", UUID.randomUUID());
+    Databases.getGlobalBufferManager();
     // The environment verdict is the boundary; actual public storage calls and effects are tested.
     try (final var runtime = mockStatic(RuntimeRequirements.class)) {
       runtime.when(RuntimeRequirements::check).thenThrow(refusal);

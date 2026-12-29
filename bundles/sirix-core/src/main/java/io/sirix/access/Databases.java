@@ -913,8 +913,8 @@ public final class Databases {
    * @return the single global BufferManager instance
    */
   public static BufferManager getGlobalBufferManager() {
+    RuntimeRequirements.check();
     if (GLOBAL_BUFFER_MANAGER == null) {
-      RuntimeRequirements.check();
       // Initialize with default if called before any database is opened
       initAllocator(DatabaseConfiguration.defaultSegmentAllocationSize());
     }

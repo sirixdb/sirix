@@ -26,6 +26,7 @@ import net.jqwik.api.Arbitraries;
 import net.jqwik.api.Arbitrary;
 import net.jqwik.api.Combinators;
 import net.jqwik.api.ForAll;
+import net.jqwik.api.Example;
 import net.jqwik.api.Property;
 import net.jqwik.api.Provide;
 
@@ -252,6 +253,13 @@ class JsonNewVersionOraclePropertyTest {
         checkContents(database, session, versions, 0);
       }
     });
+  }
+
+  @Example
+  @Verifies("JAPI-118")
+  void repeatedArrayValuesKeepDeweyOrder() throws IOException {
+    everyVersionIsTheDocumentAndTheAnswerLeadsToIt(List.of("[[1]]", "[1,1,\"\",1]", "[\"\",1,1,\"\",1,\"\"]"),
+        new Options(VersioningType.INCREMENTAL, HashType.ROLLING, true, true, false, 2));
   }
 
   /** The versions without a member that has an empty name, which no NAME index can hold today. */

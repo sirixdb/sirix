@@ -21,3 +21,27 @@
   The private-text gate's 92 tests passed, and the gate accepted the committed diff plus the current
   PR title/body; the reported metadata violation was already absent. Parsing the workflow job
   confirmed that its Gradle setup action uses the existing full commit revision.
+
+## Follow-up: CI suite order and sibling ID rounding
+
+The next full CI run exposed two assumptions missed by isolated runs. The global-buffer refusal
+assertion ran after another suite had initialized the manager; its runtime check lived inside the
+initialization branch. Admission now checks the cached runtime verdict before either buffer state,
+and the regression explicitly warms the manager before injecting refusal.
+
+ARM's generated JSON-history case reached a refined right sibling ID. Between `1.17.13` and
+`1.17.16.17`, midpoint rounding chose even division 14 and rounded down to 13, duplicating the
+left bound. Rounding up instead selects the available odd division 15. For a gap greater than two,
+that upward step always stays below the right bound. All insertion and move paths, in JSON and XML,
+use the shared `SirixDeweyID.newBetween` routine. No traversal or storage handling is needed.
+The deterministic `repeatedArrayValuesKeepDeweyOrder` example uses the shrunk CI input and failed
+before the fix. It checks document content, replay and historical graphs after cold reopening.
+`SirixDeweyIDRelationsTest` also checks strict ordering and parent preservation across structural,
+attribute, namespace and record prefixes. The lesson fragment lacked its required `kind: note`
+front matter; the real collector rejected it before the fix.
+
+Local follow-up verification: fragment validation and all 63 collector tests passed; the targeted
+startup, sibling-ID, JSON-history and replay work-budget suites passed. The runtime-check
+zero-allocation fork passed. Focused PIT testing of the two changed production lines killed all
+three generated mutants, with none uncovered. Formatting and `git diff --check` passed. Windows
+and ARM execution remain for the outer CI runner.
