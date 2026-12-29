@@ -181,6 +181,11 @@ public final class RowPage {
     return firstKey;
   }
 
+  /** Whether a node key belongs to one of the slots of this page. */
+  public boolean isPageOf(final long nodeKey) {
+    return (nodeKey & -RowRecords.SLOTS) == firstKey;
+  }
+
   long[] entries() {
     return entries;
   }

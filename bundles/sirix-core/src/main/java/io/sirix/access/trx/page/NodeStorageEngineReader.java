@@ -576,6 +576,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       final int index) {
     requireNonNull(storageEngineReader);
     requireNonNull(indexType);
+    if (indexType == IndexType.DOCUMENT) { // before the others, because it is asked for each page
+      return;
+    }
     if (indexType == IndexType.PATH || indexType == IndexType.CAS || indexType == IndexType.PROJECTION
         || indexType == IndexType.VALIDTIME || indexType == IndexType.TEMPORAL_AGGREGATE
         || indexType == IndexType.CHANGE_LOG) {
@@ -607,20 +610,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     requireNonNull(indexType);
     assertNotClosed();
     if (indexType == IndexType.DOCUMENT && recordKey >= 0) {
-      final PageGuard guard = currentPageGuard;
-      if (guard != null && guard == guardOfRows && !guard.isClosed()) {
-        // The page of the last record, whose rows nobody can take away: the rest was looked at when they were kept.
-        final RowRecord record = requireNonNull(rowRecord);
-        if (record.moveToKey(requireNonNull(guardedRows), recordKey) > 0) {
-          return (V) FlyweightNodeFactory.createFromRow(record, resourceConfig.nodeHashFunction);
-        }
-      }
-      final KeyValueLeafPage held = heldDocumentPage(recordKey >> Constants.NDP_NODE_COUNT_EXPONENT);
-      if (held != null) {
-        keepRows(held);
-        return (V) checkItemIfDeleted(getSlottedValue(held, recordKey));
-      }
-      RowFormDiagnostics.pageLookup();
+      return (V) getDocumentRecord(recordKey, index);
     }
     validateKeyedTrieRoute(this, indexType, index);
 
@@ -652,25 +642,73 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       default -> throw new IllegalStateException();
     }
 
-    if (pageReferenceToPage == null || pageReferenceToPage.page == null) {
+    final KeyValueLeafPage page = pageOfRecord(pageReferenceToPage, recordKey, recordPageKey, indexType);
+
+    // noinspection unchecked
+    return page == null
+        ? null
+        : (V) checkItemIfDeleted(getSlottedValue(page, recordKey));
+  }
+
+  private @Nullable KeyValueLeafPage pageOfRecord(final @Nullable PageReferenceToPage found, final long recordKey,
+      final long recordPageKey, final IndexType indexType) {
+    if (found == null || found.page == null) {
       if (KeyValueLeafPage.DEBUG_MEMORY_LEAKS) {
         LOGGER.error("getRecord: no page for recordKey={} (recordPageKey={}, indexType={}, trxRev={}, refNull={})",
-            recordKey, recordPageKey, indexType, revisionNumber, pageReferenceToPage == null);
+            recordKey, recordPageKey, indexType, revisionNumber, found == null);
       }
       return null;
     }
+    return (KeyValueLeafPage) found.page;
+  }
 
-    final KeyValueLeafPage page = (KeyValueLeafPage) pageReferenceToPage.page;
-    if (page.holdsRows()) {
-      // Only a page of documents has rows, and this one was asked for with the revision of this reader.
-      final PageGuard guard = currentPageGuard;
-      if (guard != null && guard.page() == page && !guard.isClosed()) {
+  /**
+   * {@link #getRecord} for the document tree, apart from the other indexes because it is the hot one: neither the
+   * route nor the exponent of the page key has to be looked up.
+   */
+  private @Nullable DataRecord getDocumentRecord(final long recordKey, final int index) {
+    final long recordPageKey = pageKeyDocument(recordKey);
+    final PageGuard held = currentPageGuard;
+    if (held != null && !held.isClosed()) {
+      if (held == guardOfRows) {
+        final RowPage rows = requireNonNull(guardedRows);
+        if (rows.isPageOf(recordKey)) {
+          // The page of the last record, whose rows nobody can take away: the rest was looked at when they were kept.
+          final RowRecord record = requireNonNull(rowRecord);
+          if (record.moveToKey(rows, recordKey) > 0) {
+            return (DataRecord) FlyweightNodeFactory.createFromRow(record, resourceConfig.nodeHashFunction);
+          }
+        }
+      }
+      final KeyValueLeafPage page = heldDocumentPage(recordPageKey);
+      if (page != null) {
         keepRows(page);
+        return checkItemIfDeleted(getSlottedValue(page, recordKey));
       }
     }
-
-    // noinspection unchecked
-    return (V) checkItemIfDeleted(getSlottedValue(page, recordKey));
+    RowFormDiagnostics.pageLookup();
+    reusableIndexLogKey.setIndexType(IndexType.DOCUMENT)
+                       .setRecordPageKey(recordPageKey)
+                       .setIndexNumber(index)
+                       .setRevisionNumber(revisionNumber);
+    final KeyValueLeafPage page =
+        pageOfRecord(getRecordPage(reusableIndexLogKey, true), recordKey, recordPageKey, IndexType.DOCUMENT);
+    if (page == null) {
+      return null;
+    }
+    if (page.holdsRows()) {
+      final PageGuard guard = currentPageGuard;
+      if (guard != null && guard.page() == page && !guard.isClosed()) {
+        final RowPage rows = keepRows(page);
+        if (rows != null) {
+          final RowRecord record = requireNonNull(rowRecord);
+          if (record.moveToRow(rows, recordKey) > 0) {
+            return (DataRecord) FlyweightNodeFactory.createFromRow(record, resourceConfig.nodeHashFunction);
+          }
+        }
+      }
+    }
+    return checkItemIfDeleted(getSlottedValue(page, recordKey));
   }
 
   /**
@@ -690,8 +728,12 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         : null;
   }
 
-  /** Keep the rows of the page whose guard this reader holds, for the next record of it. */
-  private void keepRows(final KeyValueLeafPage held) {
+  /**
+   * Keep the rows of the page whose guard this reader holds, for the next record of it.
+   *
+   * @return the rows, or {@code null} if the page has slots now
+   */
+  private @Nullable RowPage keepRows(final KeyValueLeafPage held) {
     final RowPage rows = held.rows();
     if (rows != null) {
       if (rowRecord == null) {
@@ -700,6 +742,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       guardOfRows = currentPageGuard;
       guardedRows = rows;
     }
+    return rows;
   }
 
   @Override
