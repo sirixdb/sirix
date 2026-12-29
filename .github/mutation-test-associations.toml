@@ -1411,7 +1411,7 @@ tests = ["io.sirix.page.NodeHistoryPageConformanceTest"]
 
 [[association]]
 class = "io.sirix.page.OverflowReferences"
-tests = ["io.sirix.page.NodeHistoryPageConformanceTest"]
+tests = ["io.sirix.page.NodeHistoryPageConformanceTest", "io.sirix.page.OverflowSlotSidecarWireTest"]
 
 
 # VER-402, CONF-112, QRY-910: the XML valid-time suites are named after the requirements, not the classes.
@@ -1478,11 +1478,6 @@ tests = ["io.sirix.query.function.xml.temporal.XmlTemporalFunctionsTest", "io.si
 [[association]]
 class = "io.sirix.access.ValidTimeConfig"
 tests = ["io.sirix.access.XmlValidTimePathTest"]
-
-# FMT-249: a read of the regions alone steps over the checksums of the overflow references.
-[[association]]
-class = "io.sirix.page.OverflowReferences"
-tests = ["io.sirix.page.OverflowSlotSidecarWireTest"]
 
 # FMT-241: the first page of the node history is read without older fragments.
 [[association]]
