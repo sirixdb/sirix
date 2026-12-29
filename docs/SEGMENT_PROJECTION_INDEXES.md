@@ -666,17 +666,20 @@ array child produced a row, then replaces the tombstone (`proj/ProjectionBulkLoa
   (`:202-229`, `:794-864`, `:1243-1361`, `:1537-1558`).
 - **Storage-epoch capture and apply timing** follow the
   [incremental maintenance contract](PROJECTION_INDEX_INCREMENTAL_MAINTENANCE.md#51-unchanged-rows-are-carried-over).
-- **Apply** (`beforeCommit`, `beforePageFlush`, structural hooks) classifies each dirty record
-  (`applyIncremental`, `:2028-2120`):
+- **Apply** (`beforeCommit`, `beforePageFlush`, structural hooks) classifies each dirty record on the
+  general membership path (`applyIncremental`, `:2028-2120`):
 
   | Persisted row? | Still a root? | Evidence | Outcome |
   |---|---|---|---|
   | no | yes | first INSERT or structural entry | insertion |
   | yes | no | DELETE or structural exit | removal |
-  | yes | yes | structural enter/exit or relabel | remove + insert (move) |
+  | yes | yes | structural enter/exit or fallback relabel | remove + insert (move) |
   | yes | yes | otherwise | column-only update |
   | any other combination | | | inconsistent → the transaction fails |
 
+- **Label-only shortening** follows
+  [FMT-310 clause 7](../spec/FMT-disk-format.md#fmt-310--order-labels-of-projection-rows),
+  including its fallback to the membership path.
 - **Membership edits and column-only updates** follow the
   [incremental maintenance contract](PROJECTION_INDEX_INCREMENTAL_MAINTENANCE.md), including
   append eligibility and folding an open tail before a column patch.
