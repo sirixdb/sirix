@@ -164,8 +164,9 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   private @Nullable KeyValueLeafPage guardedPage;
 
   /**
-   * The page key of {@link #currentPage}. Used to detect same-page moves and avoid guard
-   * release/reacquire overhead.
+   * The key of the page a read-only cursor holds, or -1. Used to detect same-page moves and avoid
+   * guard release/reacquire overhead. A write cursor asks its writer for the page on every move and
+   * leaves this alone.
    */
   private long currentPageKey = -1;
 
@@ -241,6 +242,9 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
    */
   protected final ResourceConfiguration resourceConfig;
 
+  /** Whether records have a DeweyID, which every move has to know. */
+  private final boolean storesDeweyIds;
+
   /**
    * Cached {@link NodeStorageEngineReader} resolved once from {@link #storageEngineReader}. For
    * read-only transactions, this is the reader itself. For write transactions, this is the delegate
@@ -274,6 +278,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     this.currentNode = requireNonNull(documentNode);
     this.isClosed = false;
     this.resourceConfig = resourceSession.getResourceConfig();
+    this.storesDeweyIds = resourceConfig.areDeweyIDsStored;
     this.cachedNodeReader = resolveNodeReader(pageReadTransaction);
     this.cachedWriter = (pageReadTransaction instanceof StorageEngineWriter w)
         ? w
@@ -786,7 +791,8 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
    */
   private boolean moveToSingleton(final long nodeKey, final NodeStorageEngineReader reader) {
     final KeyValueLeafPage page = currentPage;
-    if (page == null || currentPageKey != nodeKey >> Constants.NDP_NODE_COUNT_EXPONENT || page.isClosed()) {
+    // No page is held when the key of the held page is -1, and no node key belongs to page -1.
+    if (currentPageKey != nodeKey >> Constants.NDP_NODE_COUNT_EXPONENT || page.isClosed()) {
       return moveToOtherPage(nodeKey, reader);
     }
     // Same page: the guard this cursor holds covers the new record as well. The page is the complete
@@ -903,22 +909,21 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     final long dirEntry = PageLayout.getDirEntry(slottedPage, slotOffset);
     final int heapOffset = PageLayout.dirEntryHeapOffset(dirEntry);
     final int nodeKindId = PageLayout.dirEntryNodeKindId(dirEntry);
-    final NodeKind kind = nodeKindId > 0
-        ? NodeKind.getKind((byte) nodeKindId)
-        : NodeKind.getKind(slottedPage.get(ValueLayout.JAVA_BYTE, PageLayout.HEAP_START + heapOffset));
+    final int kindId = nodeKindId > 0
+        ? nodeKindId
+        : slottedPage.get(ValueLayout.JAVA_BYTE, PageLayout.HEAP_START + heapOffset) & 0xFF;
+    final NodeKind kind = NodeKind.getKind((byte) kindId);
 
-    if (kind == NodeKind.DELETE) {
-      return RECORD_ABSENT;
-    }
-
-    final ImmutableNode singleton = getSingletonForKind(kind);
+    final ImmutableNode singleton = getSingletonForKind(kindId, kind);
     if (singleton == null) {
+      if (kind == NodeKind.DELETE) {
+        return RECORD_ABSENT;
+      }
       throw new IllegalStateException("Record " + nodeKey + " has the kind " + kind + ", which no document node has");
     }
 
     // MUST always be set on the singleton (even null) to clear what its previous record left.
     // setDeweyIDBytes stores raw bytes lazily — no SirixDeweyID parsing until getDeweyID() is called.
-    final boolean storesDeweyIds = resourceConfig.areDeweyIDsStored;
     final byte[] deweyId = storesDeweyIds
         ? page.getDeweyIdAsByteArray(slotOffset)
         : null;
@@ -949,13 +954,13 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
         case OBJECT_NAMED_BOOLEAN ->
           ((ObjectNamedBooleanNode) singleton).bind(slottedPage, recordBase, nodeKey, slotOffset);
         case OBJECT_NAMED_NUMBER -> {
-          if (page.isFusedOverflowDescriptor(slotOffset, recordBase, nodeKindId)) {
+          if (page.isFusedOverflowDescriptor(slotOffset, recordBase, false)) {
             return RECORD_NOT_INLINE;
           }
           ((ObjectNamedNumberNode) singleton).bind(slottedPage, recordBase, nodeKey, slotOffset);
         }
         case OBJECT_NAMED_STRING -> {
-          if (page.isFusedOverflowDescriptor(slotOffset, recordBase, nodeKindId)) {
+          if (page.isFusedOverflowDescriptor(slotOffset, recordBase, true)) {
             return RECORD_NOT_INLINE;
           }
           final byte[] fsstTable = resolvedFsstSymbolTable(page, storageEngineReader);
@@ -1030,7 +1035,6 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     // Inline pageKey: all index types use exponent 10, avoids assertNotClosed + switch overhead
     final long targetPageKey = nodeKey >> Constants.NDP_NODE_COUNT_EXPONENT;
     final KeyValueLeafPage previousPage = currentPage;
-    final long previousPageKey = currentPageKey;
     KeyValueLeafPage page;
 
     // Resolve through the writer's TIL on EVERY move (getModifiedPageForRead has an O(1)
@@ -1049,7 +1053,6 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
       if (moved) {
         writer.releasePageForRead(previousPage);
         currentPage = null;
-        currentPageKey = -1;
       }
       return moved;
     }
@@ -1063,7 +1066,6 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
           writer.releasePageForRead(page);
         }
         currentPage = previousPage;
-        currentPageKey = previousPageKey;
         throw failure;
       }
       if (moved) {
@@ -1071,13 +1073,11 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
           writer.releasePageForRead(previousPage);
         }
         currentPage = page;
-        currentPageKey = targetPageKey;
       } else {
         if (page != previousPage) {
           writer.releasePageForRead(page);
         }
         currentPage = previousPage;
-        currentPageKey = previousPageKey;
       }
       return moved;
     }
@@ -1095,14 +1095,12 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
         writer.releasePageForRead(previousPage);
         writer.releasePageForRead(page);
         currentPage = null;
-        currentPageKey = -1;
       }
     } else {
       if (page != previousPage) {
         writer.releasePageForRead(page);
       }
       currentPage = previousPage;
-      currentPageKey = previousPageKey;
     }
     return moved;
   }
@@ -1154,15 +1152,9 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   private void replaceCurrentWritePage(final KeyValueLeafPage page, final StorageEngineWriter writer) {
     final KeyValueLeafPage previousPage = currentPage;
     if (previousPage != page) {
-      final KeyValueLeafPage guarded = guardedPage;
-      if (guarded != null) {
-        guardedPage = null;
-        PageGuard.release(guarded);
-      }
       currentPage = page;
       writer.releasePageForRead(previousPage);
     }
-    currentPageKey = page.getPageKey();
   }
 
   /**
@@ -1188,11 +1180,11 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   /**
    * Get the singleton instance for a given node kind. Lazily creates singletons on first use.
    *
+   * @param id the id of the kind, not negative
    * @param kind the node kind
    * @return the singleton instance, or null if not supported
    */
-  private ImmutableNode getSingletonForKind(NodeKind kind) {
-    final int id = kind.getId() & 0xFF;
+  private ImmutableNode getSingletonForKind(final int id, final NodeKind kind) {
     if (id >= singletonByKindId.length) {
       return null;
     }

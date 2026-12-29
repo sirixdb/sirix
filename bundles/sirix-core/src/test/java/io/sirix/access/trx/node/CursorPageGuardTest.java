@@ -1,6 +1,9 @@
 package io.sirix.access.trx.node;
 
 import io.sirix.access.trx.node.CursorStore.Format;
+import io.sirix.access.trx.node.json.objectvalue.NumberValue;
+import io.sirix.access.trx.node.json.objectvalue.StringValue;
+import io.sirix.access.trx.page.NodeStorageEngineReader;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.NodeCursor;
@@ -28,6 +31,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
+import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -46,6 +50,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -914,5 +919,179 @@ final class CursorPageGuardTest {
       }
     }
     assertEquals(unguardedBefore, PageGuard.getUnguardedReleaseCount(), "nobody released a guard it did not hold");
+  }
+
+  /** A move within the held page needs no lookup, whatever the transaction read in between. */
+  @Verifies("JAPI-114")
+  @ParameterizedTest
+  @MethodSource("stores")
+  void aMoveWithinTheHeldPageKeepsIt(final Format format, final VersioningType versioning) throws Exception {
+    try (CursorStore store = store(format, versioning)) {
+      final List<Object> nextOnA = expected(store, ON_A + 1);
+      try (NodeCursor cursor = store.reader()) {
+        assertTrue(cursor.moveTo(ON_A));
+        final KeyValueLeafPage page = store.pageOf(cursor, ON_A);
+        store.evictEverything();
+        CursorStore.transaction(cursor).getStorageEngineReader().getRecord(ON_B, IndexType.DOCUMENT, -1);
+        assertTrue(cursor.moveTo(ON_A + 1));
+        assertFalse(page.isClosed(), "the page is still held");
+        assertEquals(1, page.getGuardCount());
+        assertEquals(nextOnA, store.recordAt(cursor));
+      }
+    }
+  }
+
+  /**
+   * A record whose value lies on overflow pages is read as a detached copy. The cursor holds no page
+   * while it stands there; the reader of its transaction holds the page of the last record it read.
+   */
+  @Verifies("JAPI-114")
+  @ParameterizedTest
+  @MethodSource("stores")
+  void aCursorOnADetachedRecordReadsItAndHoldsNoPageOfItsOwn(final Format format, final VersioningType versioning)
+      throws Exception {
+    final String text = "overflow ".repeat(1_000);
+    try (CursorStore store = store(format, versioning)) {
+      final long large;
+      try (NodeCursor writer = store.writer()) {
+        large = firstTextFrom(store, writer, ON_B);
+        store.setText(writer, large, text);
+        assertTrue(writer.moveTo(ON_A));
+        assertTrue(writer.moveTo(large), "the writer finds its own change");
+        assertEquals(text, store.recordAt(writer).getLast());
+        CursorStore.commit(writer);
+      }
+      store.evictEverything();
+      try (NodeCursor cursor = store.reader()) {
+        assertTrue(cursor.moveTo(ON_A));
+        final KeyValueLeafPage a = store.pageOf(cursor, ON_A);
+        assertTrue(cursor.moveTo(large));
+        assertEquals(text, store.recordAt(cursor).getLast());
+        assertEquals(0, a.getGuardCount(), "the page the cursor left is given up");
+        final KeyValueLeafPage left = store.pageOf(cursor, large);
+        assertEquals(1, left.getGuardCount(), "held by the reader that made the copy, not by the cursor");
+        assertTrue(cursor.moveTo(ON_A));
+        assertEquals(1, a.getGuardCount());
+        assertEquals(0, left.getGuardCount(), "nobody holds the page of the copy any more");
+      }
+    }
+  }
+
+  /** A field keeps its name on the page of its node when its value is too large for that page. */
+  @Verifies("JAPI-114")
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void aFieldWithItsValueOnOverflowPagesIsReadAsAWhole(final VersioningType versioning) throws Exception {
+    final String largeText = "overflow ".repeat(1_000);
+    final BigInteger largeNumber = BigInteger.TEN.pow(5_000).add(BigInteger.TWO);
+    try (CursorStore store = store(Format.JSON, versioning)) {
+      final long object;
+      final long numberKey;
+      try (NodeCursor writer = store.writer()) {
+        final JsonNodeTrx json = (JsonNodeTrx) writer;
+        assertTrue(json.moveTo(1));
+        object = json.insertObjectAsFirstChild().getNodeKey();
+        json.insertObjectRecordAsFirstChild("largeNumber", new NumberValue(largeNumber));
+        assertTrue(json.moveTo(object));
+        numberKey = json.insertObjectRecordAsFirstChild("number", new NumberValue(17)).getNodeKey();
+        assertTrue(json.moveTo(object));
+        json.insertObjectRecordAsFirstChild("largeText", new StringValue(largeText));
+        assertTrue(json.moveTo(object));
+        json.insertObjectRecordAsFirstChild("text", new StringValue("short"));
+        CursorStore.commit(writer);
+        assertFields(json, object, largeText, largeNumber);
+      }
+      store.evictEverything();
+      try (NodeCursor cursor = store.reader()) {
+        // The short values are read in place, on the page the cursor itself holds.
+        final var engine = (NodeStorageEngineReader) CursorStore.transaction(cursor).getStorageEngineReader();
+        assertTrue(cursor.moveTo(object));
+        assertTrue(cursor.moveToFirstChild());
+        assertNull(engine.getCurrentPage(), "a short string is not copied");
+        assertTrue(cursor.moveTo(numberKey));
+        assertNull(engine.getCurrentPage(), "a short number is not copied");
+
+        assertFields((JsonNodeReadOnlyTrx) cursor, object, largeText, largeNumber);
+        assertEquals("largeNumber", ((JsonNodeReadOnlyTrx) cursor).getName().getLocalName());
+        final KeyValueLeafPage page = store.pageOf(cursor, cursor.getNodeKey());
+        assertTrue(page.isFusedOverflowDescriptor((int) (cursor.getNodeKey() % CursorStore.PAGE_SPAN)),
+            "only the value left the page");
+        assertEquals(1, page.getGuardCount(), "held by the reader that made the copy, not by the cursor");
+        assertTrue(cursor.moveTo(ON_A));
+        assertEquals(0, page.getGuardCount());
+      }
+    }
+  }
+
+  /** The four fields in document order; the cursor is left on the last one. */
+  private static void assertFields(final JsonNodeReadOnlyTrx cursor, final long object, final String largeText,
+      final BigInteger largeNumber) {
+    assertTrue(cursor.moveTo(object));
+    assertTrue(cursor.moveToFirstChild());
+    assertEquals("short", cursor.getValue());
+    assertTrue(cursor.moveToRightSibling());
+    assertEquals(largeText, cursor.getValue());
+    assertTrue(cursor.moveToRightSibling());
+    assertEquals(17, cursor.getNumberValue().intValue());
+    assertTrue(cursor.moveToRightSibling());
+    assertEquals(new BigDecimal(largeNumber), new BigDecimal(cursor.getNumberValue().toString()));
+    assertFalse(cursor.hasRightSibling());
+  }
+
+  /** A slot that is taken but holds no bytes holds no record. */
+  @Verifies("JAPI-105")
+  @Verifies("JAPI-114")
+  @ParameterizedTest
+  @MethodSource("stores")
+  void aSlotWithoutBytesHoldsNoNode(final Format format, final VersioningType versioning) throws Exception {
+    try (CursorStore store = store(format, versioning); NodeCursor cursor = store.reader()) {
+      for (final long from : new long[] {ON_A, ON_B + 1}) {
+        assertTrue(cursor.moveTo(from));
+        final List<Object> before = store.recordAt(cursor);
+        final KeyValueLeafPage own = store.pageOf(cursor, from);
+        final KeyValueLeafPage page = store.pageOf(cursor, ON_B);
+        final long entry = damage(page, ON_B, Damage.NO_BYTES);
+        try {
+          assertFalse(cursor.moveTo(ON_B));
+          assertEquals(before, store.recordAt(cursor));
+          assertEquals(1, own.getGuardCount(), "held once, by the cursor");
+          assertEquals(page == own
+              ? 1
+              : 0, page.getGuardCount(), "nobody holds a page for a record it does not have");
+        } finally {
+          setEntry(page, ON_B, entry);
+        }
+        assertTrue(cursor.moveTo(ON_B));
+      }
+    }
+  }
+
+  /**
+   * The record the cursor stands on can be damaged as well; the move still reports its own failure.
+   */
+  @Verifies("JAPI-114")
+  @ParameterizedTest
+  @MethodSource("stores")
+  void aMoveReportsItsOwnFailureWhenThereIsNoWayBackEither(final Format format, final VersioningType versioning)
+      throws Exception {
+    try (CursorStore store = store(format, versioning); NodeCursor cursor = store.reader()) {
+      final long from = sameKindAs(cursor, ON_B, ON_A);
+      assertTrue(cursor.moveTo(from));
+      final KeyValueLeafPage own = store.pageOf(cursor, from);
+      final KeyValueLeafPage damaged = store.pageOf(cursor, ON_B);
+      final long ownEntry = damage(own, from, Damage.UNKNOWN_KIND);
+      final long entry = damage(damaged, ON_B, Damage.RECORD_ENDS_EARLY);
+      try {
+        final RuntimeException failure = assertThrows(RuntimeException.class, () -> cursor.moveTo(ON_B));
+        assertEquals(1, failure.getSuppressed().length, "the way back failed as well, and says so");
+        assertEquals(1, own.getGuardCount());
+        assertEquals(0, damaged.getGuardCount());
+      } finally {
+        setEntry(own, from, ownEntry);
+        setEntry(damaged, ON_B, entry);
+      }
+      assertTrue(cursor.moveTo(ON_B), "the cursor still works");
+      assertEquals(ON_B, cursor.getNodeKey());
+    }
   }
 }

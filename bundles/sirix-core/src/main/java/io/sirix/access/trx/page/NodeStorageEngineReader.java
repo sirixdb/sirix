@@ -165,8 +165,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     private PageReference pageReference;
     private @Nullable KeyValueLeafPage page;
 
-    private void set(final int index, final long recordPageKey, final int revision,
-        final PageReference pageReference, final KeyValueLeafPage page) {
+    private void set(final int index, final long recordPageKey, final int revision, final PageReference pageReference,
+        final KeyValueLeafPage page) {
       this.index = index;
       this.recordPageKey = recordPageKey;
       this.revision = revision;
@@ -1482,7 +1482,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * @return the page, guarded once for the caller, or {@code null} if the revision has no such page
    */
   public @Nullable KeyValueLeafPage acquireDocumentPage(final long nodeKey) {
-    assert trxIntentLog == null : "a page a transaction changed is in its log";
+    // A writer copies pages whole and must not meet one that is expanded in part; its cursor resolves
+    // pages through the writer and never comes here.
+    assert trxIntentLog == null : "the document page of a write transaction is resolved by its writer";
     assertNotClosed();
     checkArgument(nodeKey >= 0, "nodeKey must not be negative!");
     final long recordPageKey = nodeKey >> Constants.NDP_NODE_COUNT_EXPONENT;
@@ -1533,6 +1535,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   private @Nullable KeyValueLeafPage acquireOrLoadDocumentPage(final PageReference reference) {
     final KeyValueLeafPage hooked = (KeyValueLeafPage) reference.getPage();
     if (hooked != null) {
+      // Atomic against close(), which is the only thing that takes the frame away: a page that lets
+      // itself be guarded has one. A check before or after the acquire would race the close.
       if (hooked.tryAcquireGuard()) {
         return hooked;
       }
@@ -1982,8 +1986,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         // so releasing there would steal another holder's guard.
         page.releaseGuard();
       }
-      // The refused page needs no clearing: the page found below takes its place.
-      cachedPage = null;
+      // The refused page stays remembered until the page found below takes its place. It is refused
+      // again if none is found.
     }
 
     // Second: Traverse trie.
@@ -2601,7 +2605,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     };
   }
 
-  /** Give an index its entry; an index that keeps no most recent page stays without one. */
+  /** Give an index its entry; an index that keeps no most recent page ignores it. */
   private void installMostRecentEntry(final IndexType indexType, final int index, final RecordPage entry) {
     switch (indexType) {
       case DOCUMENT -> mostRecentDocumentPage = entry;

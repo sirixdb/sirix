@@ -110,6 +110,26 @@ class CursorMoveReportTest(unittest.TestCase):
         self.assertEqual(2, status)
         self.assertIn("a second dump of move", err)
 
+    def test_an_empty_loop_compiled_differently_makes_no_difference_between_the_arms(self):
+        # The loop is the same source in both arms, but the compiler does not always treat it the same.
+        for cheaper, dearer in (("baseline", "candidate"), ("candidate", "baseline")):
+            self.dump(f"{cheaper}-JSON-FULL-READ-RANDOM", 1, "nothing", 1_000, 10)
+            self.dump(f"{dearer}-JSON-FULL-READ-RANDOM", 1, "nothing", 9_000, 90)
+            for arm in (cheaper, dearer):
+                self.dump(f"{arm}-JSON-FULL-READ-RANDOM", 2, "move", 101_000, 110)
+                self.log(arm, "counted nothing 100\ncounted move 100\n")
+            status, out, _ = self.run_tool("counts", self.directory)
+            self.assertEqual(0, status)
+            self.assertIn("| move | 1000 → 1000 | +0.0 % | 1.0 → 1.0 | 0.00 → 0.00 |", out)
+
+    def test_a_row_a_little_above_the_reference_is_named(self):
+        for instructions, mark in ((101_100, " above"), (101_000, ""), (100_900, "")):
+            self.shapes(101_000, instructions)
+            status, out, _ = self.run_tool("counts", self.directory)
+            self.assertEqual(0, status)
+            self.assertIn(f" %{mark} |", out)
+            self.assertEqual(bool(mark), "above" in out)
+
     def test_a_candidate_that_executes_more_fails(self):
         self.shapes(101_000, 103_100)
         status, out, _ = self.run_tool("counts", self.directory)

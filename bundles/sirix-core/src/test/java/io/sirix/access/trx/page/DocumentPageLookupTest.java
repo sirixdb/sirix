@@ -6,6 +6,7 @@ import io.sirix.access.trx.node.CursorStore.Format;
 import io.sirix.api.NodeCursor;
 import io.sirix.api.NodeTrx;
 import io.sirix.api.StorageEngineWriter;
+import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.cache.IndexLogKey;
 import io.sirix.cache.PageGuard;
 import io.sirix.index.IndexType;
@@ -19,8 +20,12 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -258,6 +263,153 @@ final class DocumentPageLookupTest {
       page.close();
       assertFalse(PageGuard.release(page), "a closed page has no guard to release");
       assertEquals(reported + 2, PageGuard.getUnguardedReleaseCount());
+    }
+  }
+
+  /**
+   * A page the caches dropped stays whole for whoever holds it. A reader that resolved it last goes
+   * on reading that page, and gives the page of a record up only for the page of another.
+   */
+  @Verifies("JAPI-114")
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void thePageResolvedLastIsReadOnThoughTheCachesDroppedIt(final VersioningType versioning) throws Exception {
+    try (CursorStore store = CursorStore.create(directory, Format.JSON, versioning, 4_000);
+        NodeCursor transaction = store.reader()) {
+      final NodeStorageEngineReader reader =
+          (NodeStorageEngineReader) CursorStore.transaction(transaction).getStorageEngineReader();
+      store.evictEverything();
+      final KeyValueLeafPage a = recordPage(reader, ON_A);
+      store.evictEverything();
+      assertFalse(a.isClosed(), "the reader holds the page of the record it handed out");
+      assertSame(a, recordPage(reader, ON_A + 1), "the page is still the page of its neighbours");
+      assertEquals(1, a.getGuardCount(), "and is held once");
+
+      final KeyValueLeafPage b = recordPage(reader, ON_B);
+      assertTrue(a.isClosed(), "the reader gave the page up, and nobody else held it");
+      assertEquals(1, b.getGuardCount());
+
+      store.evictEverything();
+      assertSame(b, reader.acquireDocumentPage(ON_B), "a move goes to the page the reader has resolved");
+      assertEquals(1, b.getGuardCount(), "the caller holds it now, the reader no longer");
+      assertSame(b, recordPage(reader, ON_B), "a record read goes to the page a move has resolved");
+      assertTrue(PageGuard.release(b));
+
+      final KeyValueLeafPage c = reader.acquireDocumentPage(ON_A);
+      assertNotNull(c);
+      store.evictEverything();
+      assertSame(c, recordPage(reader, ON_A), "also when the reader resolved nothing but the move's page");
+      assertTrue(PageGuard.release(c));
+    }
+  }
+
+  /**
+   * The writer drops the page a reader resolved last when it replaces it, though the old one lives
+   * on.
+   */
+  @Verifies("JAPI-114")
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void aForgottenPageIsResolvedAgain(final VersioningType versioning) throws Exception {
+    try (CursorStore store = CursorStore.create(directory, Format.JSON, versioning, 4_000);
+        NodeCursor transaction = store.reader()) {
+      final NodeStorageEngineReader reader =
+          (NodeStorageEngineReader) CursorStore.transaction(transaction).getStorageEngineReader();
+      final KeyValueLeafPage a = recordPage(reader, ON_A);
+      store.evictEverything();
+      assertSame(a, recordPage(reader, ON_A));
+      reader.invalidateMostRecentlyReadRecordPage(IndexType.DOCUMENT, -1);
+      assertNotSame(a, recordPage(reader, ON_A));
+    }
+  }
+
+  /**
+   * Strings are encoded against a table of the revision that wrote them. A reader whose very first
+   * page is one of encoded strings has the tables before it puts the page together.
+   */
+  @Verifies("JAPI-114")
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void theFirstPageAReaderResolvesCanHoldEncodedStrings(final VersioningType versioning) throws Exception {
+    try (CursorStore store =
+        CursorStore.create(directory, Format.JSON, versioning, 4_000, false, StringCompressionType.FSST)) {
+      final List<Long> leaves = new ArrayList<>();
+      try (NodeCursor writer = store.writer()) {
+        for (long key = ON_B; leaves.size() < 300; key++) {
+          if (writer.moveTo(key) && store.onTextLeaf(writer)) {
+            leaves.add(key);
+          }
+        }
+        for (final long leaf : leaves) {
+          store.setText(writer, leaf, longText(leaf));
+        }
+        CursorStore.commit(writer);
+        store.setText(writer, leaves.getFirst(), "changed once more");
+        CursorStore.commit(writer);
+      }
+      store.evictEverything();
+      try (NodeStorageEngineReader reader = store.engineReader()) {
+        final KeyValueLeafPage page = reader.acquireDocumentPage(ON_B);
+        assertNotNull(page);
+        assertTrue(PageGuard.release(page));
+        final NamePage names = reader.getNamePage(reader.getActualRevisionRootPage());
+        assertTrue(names.getLatestFsstSymbolTableId(DatabaseType.JSON) > 0, "the strings of the store are encoded");
+      }
+      store.evictEverything();
+      try (NodeCursor cursor = store.reader()) {
+        assertTrue(cursor.moveTo(leaves.getFirst()));
+        assertEquals("changed once more", store.recordAt(cursor).getLast());
+        for (final long leaf : leaves.subList(1, leaves.size())) {
+          assertTrue(cursor.moveTo(leaf));
+          assertEquals(longText(leaf), store.recordAt(cursor).getLast());
+        }
+      }
+    }
+  }
+
+  private static String longText(final long leaf) {
+    return "the quick brown fox jumps over the lazy dog, says the text of node " + leaf;
+  }
+
+  /** The names of a resource have pages of their own, which the reader remembers in the same way. */
+  @Verifies("JAPI-114")
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void theNamePageResolvedLastIsReadOnThoughTheCachesDroppedIt(final VersioningType versioning) throws Exception {
+    try (CursorStore store = CursorStore.create(directory, Format.XML, versioning, 10);
+        NodeCursor transaction = store.reader()) {
+      final NodeStorageEngineReader reader =
+          (NodeStorageEngineReader) CursorStore.transaction(transaction).getStorageEngineReader();
+      final IndexLogKey names =
+          new IndexLogKey(IndexType.NAME, 0, NamePage.ELEMENTS_REFERENCE_OFFSET, reader.getRevisionNumber());
+      store.evictEverything();
+      final var page = (KeyValueLeafPage) reader.getRecordPage(names).page();
+      store.evictEverything();
+      assertSame(page, reader.getRecordPage(names).page());
+      assertEquals(1, page.getGuardCount());
+    }
+  }
+
+  /** An XML resource has more dictionaries than kinds of names; a reader reads those as well. */
+  @Verifies("JAPI-114")
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void aDictionaryPastTheNamesIsReadToo(final VersioningType versioning) throws Exception {
+    final byte[] table = "symbols".getBytes(StandardCharsets.UTF_8);
+    try (CursorStore store = CursorStore.create(directory, Format.XML, versioning, 10)) {
+      final long id;
+      try (NodeCursor writer = store.writer()) {
+        final StorageEngineWriter engine = ((XmlNodeTrx) writer).getStorageEngineWriter();
+        id = engine.getNamePage(engine.getActualRevisionRootPage())
+                   .setFsstSymbolTable(table, DatabaseType.XML, engine, engine.getLog());
+        CursorStore.commit(writer);
+      }
+      store.evictEverything();
+      try (NodeStorageEngineReader reader = store.engineReader()) {
+        final NamePage names = reader.getNamePage(reader.getActualRevisionRootPage());
+        assertArrayEquals(table, names.getFsstSymbolTable(id, DatabaseType.XML, reader));
+        assertArrayEquals(table, names.getFsstSymbolTable(id, DatabaseType.XML, reader), "and once more");
+      }
     }
   }
 }

@@ -93,8 +93,8 @@ def printed(path: Path) -> tuple[dict[str, int], int]:
     return operations, stored
 
 
-def per_operation(dumps: Figures, operations: dict[str, int]) -> Figures:
-    """Instructions, first-level and last-level misses per operation, without the empty loop."""
+def per_operation(dumps: Figures, operations: dict[str, int], empty_loop: dict[str, float]) -> Figures:
+    """Instructions, first-level and last-level misses per operation, without the empty loop given."""
     if dumps.keys() != operations.keys() or min(operations.values()) < 1:
         raise ReportError(f"dumps of {sorted(dumps)}, but counts of {sorted(operations)}")
 
@@ -105,7 +105,7 @@ def per_operation(dumps: Figures, operations: dict[str, int]) -> Figures:
             "last-level misses": events["ILmr"] + events["DLmr"] + events["DLmw"],
         }
 
-    empty = figures(dumps[EMPTY])
+    empty = figures(empty_loop)
     return {
         operation: {
             name: value / operations[operation] - empty[name] / operations[EMPTY]
@@ -142,14 +142,23 @@ def stored_bytes(by_arm: dict[str, dict[Shape, int]]) -> tuple[list[str], bool]:
 
 
 def counts(directory: Path) -> tuple[str, bool]:
-    by_arm: dict[str, dict[Shape, Figures]] = {}
+    runs: dict[str, dict[Shape, tuple[Figures, dict[str, int]]]] = {}
+    empty_loops: dict[Shape, dict[str, float]] = {}
     stored: dict[str, dict[Shape, int]] = {}
     for path in sorted(entry for entry in directory.iterdir() if entry.is_dir()):
-        arm, *shape = path.name.split("-")
+        arm, *parts = path.name.split("-")
+        shape = tuple(parts)
         dumps = callgrind_dumps(path)
         operations, size = printed(path / "log.txt")
-        by_arm.setdefault(arm, {})[tuple(shape)] = per_operation(dumps, operations)
-        stored.setdefault(arm, {})[tuple(shape)] = size
+        runs.setdefault(arm, {})[shape] = dumps, operations
+        stored.setdefault(arm, {})[shape] = size
+        # One loop for both arms: it is the same source, and what the compiler makes of it differs from
+        # run to run by more than many operations differ between the arms.
+        empty_loops[shape] = min(empty_loops.get(shape, dumps[EMPTY]), dumps[EMPTY], key=lambda loop: loop["Ir"])
+    by_arm = {
+        arm: {shape: per_operation(*run, empty_loops[shape]) for shape, run in shapes.items()}
+        for arm, shapes in runs.items()
+    }
     lines = [
         "| shape | operation | instructions | change | first-level misses | last-level misses |",
         "| --- | --- | ---: | ---: | ---: | ---: |",
@@ -159,9 +168,10 @@ def counts(directory: Path) -> tuple[str, bool]:
         ratio = new["instructions"] / old["instructions"] - 1
         slower = ratio > INSTRUCTION_TOLERANCE
         more |= slower
+        mark = " MORE" if slower else " above" if round(ratio, 4) > 0 else ""
         lines.append(
             f"| {' '.join(shape)} | {operation} | {old['instructions']:.0f} → {new['instructions']:.0f} "
-            f"| {100 * ratio:+.1f} %{' MORE' if slower else ''} "
+            f"| {100 * ratio:+.1f} %{mark} "
             f"| {old['first-level misses']:.1f} → {new['first-level misses']:.1f} "
             f"| {old['last-level misses']:.2f} → {new['last-level misses']:.2f} |"
         )

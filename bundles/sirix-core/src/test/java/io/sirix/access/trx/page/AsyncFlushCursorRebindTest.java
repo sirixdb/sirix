@@ -200,6 +200,63 @@ final class AsyncFlushCursorRebindTest {
     }
   }
 
+  /** As above for a cursor that only ever stood on nodes of its own transaction. */
+  @Test
+  @Timeout(value = 3, unit = TimeUnit.MINUTES, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+  void aNodeInsertedInAnEarlierEpochIsReadAfterTheNextRotation() {
+    Databases.createJsonDatabase(new DatabaseConfiguration(PATHS.PATH1.getFile()));
+    final List<Long> expected = new ArrayList<>();
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(PATHS.PATH1.getFile())) {
+      database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
+                                                   .storeDiffs(false)
+                                                   .hashType(HashType.NONE)
+                                                   .buildPathSummary(false)
+                                                   .storageType(StorageType.FILE_CHANNEL)
+                                                   .build());
+      try (final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+          final JsonNodeTrx wtx = session.beginNodeTrx(Integer.MAX_VALUE, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)) {
+        final NodeStorageEngineWriter writer = (NodeStorageEngineWriter) wtx.getStorageEngineWriter();
+        final TransactionIntentLog log = writer.getLog();
+        wtx.insertArrayAsFirstChild();
+        wtx.insertNumberValueAsFirstChild(0);
+        final List<Long> keys = new ArrayList<>();
+        keys.add(wtx.getNodeKey());
+        while (log.getCurrentGeneration() == 0) {
+          wtx.insertNumberValueAsRightSibling(keys.size());
+          keys.add(wtx.getNodeKey());
+        }
+        final int victim = keys.size() - 2 * 1_024;
+        while (!writer.isAsyncFlushLogBoundaryReached()) {
+          wtx.insertNumberValueAsRightSibling(keys.size());
+          keys.add(wtx.getNodeKey());
+        }
+        assertEquals(1, log.getCurrentGeneration(), "insertions only rotate before themselves");
+
+        assertTrue(wtx.moveTo(keys.get(victim)));
+        wtx.remove();
+        assertEquals(2, log.getCurrentGeneration(), "the rotation ran inside the removal");
+        wtx.commit();
+        for (long value = 0; value < keys.size(); value++) {
+          if (value != victim) {
+            expected.add(value);
+          }
+        }
+      }
+    }
+
+    Databases.clearGlobalCaches();
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(PATHS.PATH1.getFile());
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx()) {
+      final List<Long> read = new ArrayList<>(expected.size());
+      assertTrue(rtx.moveToDocumentRoot() && rtx.moveToFirstChild() && rtx.moveToFirstChild());
+      do {
+        read.add(rtx.getNumberValue().longValue());
+      } while (rtx.moveToRightSibling());
+      assertEquals(expected, read);
+    }
+  }
+
   private static List<Long> load(final JsonResourceSession session, final long[] values) {
     return load(session, values, null);
   }

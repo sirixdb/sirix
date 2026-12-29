@@ -10,7 +10,6 @@ import io.sirix.api.NodeCursor;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
-import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
@@ -70,11 +69,18 @@ public final class CursorStore implements AutoCloseable {
   /** As above, with or without DeweyIDs. */
   public static CursorStore create(final Path directory, final Format format, final VersioningType versioning,
       final int children, final boolean deweyIds) {
+    return create(directory, format, versioning, children, deweyIds, StringCompressionType.NONE);
+  }
+
+  /** As above, with strings compressed or not. */
+  public static CursorStore create(final Path directory, final Format format, final VersioningType versioning,
+      final int children, final boolean deweyIds, final StringCompressionType compression) {
     final Path file = directory.resolve(format.name().toLowerCase(Locale.ROOT));
     final ResourceConfiguration config = ResourceConfiguration.newBuilder(RESOURCE)
                                                               .versioningApproach(versioning)
                                                               .maxNumberOfRevisionsToRestore(3)
                                                               .useDeweyIDs(deweyIds)
+                                                              .stringCompressionType(compression)
                                                               .build();
     final StringBuilder document = new StringBuilder(children * 12);
     if (format == Format.JSON) {
@@ -158,6 +164,11 @@ public final class CursorStore implements AutoCloseable {
     return format;
   }
 
+  /** A storage engine reader of the latest revision without a cursor: it has read no record yet. */
+  public NodeStorageEngineReader engineReader() {
+    return (NodeStorageEngineReader) session.beginStorageEngineReader();
+  }
+
   /** A read-only cursor on the latest revision. */
   public NodeCursor reader() {
     return (NodeCursor) session.beginNodeReadOnlyTrx();
@@ -165,11 +176,6 @@ public final class CursorStore implements AutoCloseable {
 
   public NodeCursor reader(final int revision) {
     return (NodeCursor) session.beginNodeReadOnlyTrx(revision);
-  }
-
-  /** A page reader of the latest revision that has read nothing yet and that no cursor uses. */
-  public StorageEngineReader engineReader() {
-    return session.beginStorageEngineReader();
   }
 
   /** A write cursor; {@link #transaction} is its other face. */
