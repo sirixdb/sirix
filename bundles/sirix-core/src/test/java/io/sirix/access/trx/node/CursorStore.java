@@ -9,6 +9,7 @@ import io.sirix.api.NodeCursor;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
+import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
@@ -21,6 +22,7 @@ import io.sirix.page.KeyValueLeafPage;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.service.xml.shredder.XmlShredder;
 import io.sirix.settings.Constants;
+import io.sirix.settings.StringCompressionType;
 import io.sirix.settings.VersioningType;
 
 import java.nio.file.Path;
@@ -104,8 +106,19 @@ public final class CursorStore implements AutoCloseable {
 
   /** A store with a JSON document of the caller's. */
   public static CursorStore createJson(final Path directory, final VersioningType versioning, final String document) {
+    return createJson(directory, versioning, StringCompressionType.NONE, document);
+  }
+
+  /** As above, with strings compressed in their pages or not. */
+  public static CursorStore createJson(final Path directory, final VersioningType versioning,
+      final StringCompressionType strings, final String document) {
     return ofJson(directory.resolve("document"),
-        ResourceConfiguration.newBuilder(RESOURCE).versioningApproach(versioning).build(), document);
+        ResourceConfiguration.newBuilder(RESOURCE)
+                             .versioningApproach(versioning)
+                             .maxNumberOfRevisionsToRestore(3)
+                             .stringCompressionType(strings)
+                             .build(),
+        document);
   }
 
   private static CursorStore ofJson(final Path file, final ResourceConfiguration config, final String document) {
@@ -123,6 +136,11 @@ public final class CursorStore implements AutoCloseable {
     return "text " + child;
   }
 
+  /** A text like many others and long enough that a store which compresses strings compresses it. */
+  public static String longTextOf(final int child) {
+    return "tenant/region/common-prefix/common-prefix/common-prefix/metric/" + child + "/common-suffix";
+  }
+
   public Format format() {
     return format;
   }
@@ -134,6 +152,11 @@ public final class CursorStore implements AutoCloseable {
 
   public NodeCursor reader(final int revision) {
     return (NodeCursor) session.beginNodeReadOnlyTrx(revision);
+  }
+
+  /** A page reader of the latest revision that has read nothing yet and that no cursor uses. */
+  public StorageEngineReader engineReader() {
+    return session.beginStorageEngineReader();
   }
 
   /** A write cursor; {@link #transaction} is its other face. */

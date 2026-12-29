@@ -2,14 +2,17 @@ package io.sirix.access.trx.node;
 
 import io.sirix.access.trx.node.CursorStore.Format;
 import io.sirix.api.NodeCursor;
+import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.cache.PageGuard;
 import io.sirix.index.IndexType;
+import io.sirix.node.SirixDeweyID;
 import io.sirix.page.ChunkedBodyConfig;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageLayout;
 import io.sirix.page.PendingChunks;
 import io.sirix.settings.Fixed;
+import io.sirix.settings.StringCompressionType;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.io.TempDir;
@@ -20,10 +23,12 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 import java.util.SplittableRandom;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
@@ -260,6 +265,8 @@ final class CursorPageGuardTest {
         assertEquals(onA, store.recordAt(cursor));
         assertTrue(cursor.moveTo(ON_A + 1), "the page is still the page of its neighbours");
         assertEquals(nextOnA, store.recordAt(cursor));
+        assertFalse(page.isClosed(), "a move within the page does not leave it");
+        assertEquals(1, page.getGuardCount());
         assertTrue(cursor.moveTo(ON_B));
         assertTrue(page.isClosed(), "nobody holds the retired page any more");
       }
@@ -317,37 +324,55 @@ final class CursorPageGuardTest {
   void aMemberWithItsValueOnOtherPagesIsReadAsACopy(final VersioningType versioning) throws Exception {
     final String text = "long ".repeat(4_000);
     final String digits = "7".repeat(3_000);
+    final String object =
+        "{\"short\":\"abc\",\"text\":\"" + text + "\",\"one\":1,\"number\":" + digits + ",\"last\":\"xyz\"}";
+    // The same object on the first record page and on a later one.
     try (CursorStore store = CursorStore.createJson(directory, versioning,
-        "{\"short\":\"abc\",\"text\":\"" + text + "\",\"one\":1,\"number\":" + digits + ",\"last\":\"xyz\"}")) {
+        "[" + object + ",0".repeat(2 * CursorStore.PAGE_SPAN) + "," + object + "]")) {
       final long[] all = store.keys();
-      assertEquals(7, all.length, "the document root and an object with five members");
-      final long[] keys = Arrays.copyOfRange(all, 1, all.length);
-      final List<String> names = List.of("short", "text", "one", "number", "last");
-      final List<String> values = List.of("abc", text, "1", digits, "xyz");
-      try (NodeCursor cursor = store.reader()) {
-        final JsonNodeReadOnlyTrx json = (JsonNodeReadOnlyTrx) cursor;
-        final SplittableRandom random = new SplittableRandom(3);
-        int at = -1;
-        for (int move = 0; move < 200; move++) {
-          if (at >= 0 && random.nextInt(3) == 0) {
-            assertFalse(cursor.moveTo(1_000), "no node has that key");
-          } else {
-            at = random.nextInt(names.size());
-            assertTrue(cursor.moveTo(keys[1 + at]));
-          }
-          if (random.nextInt(5) == 0) {
-            store.evictEverything();
-          }
-          assertEquals(keys[1 + at], cursor.getNodeKey());
-          assertEquals(keys[0], cursor.getParentKey());
-          assertEquals(at == 0
-              ? -1
-              : keys[at], cursor.getLeftSiblingKey());
-          assertEquals(names.get(at), json.getName().getLocalName());
-          assertEquals(values.get(at), json.isStringValue()
-              ? json.getValue()
-              : json.getNumberValue().toString());
+      membersAreRead(store, Arrays.copyOfRange(all, 2, 8), text, digits);
+      membersAreRead(store, Arrays.copyOfRange(all, all.length - 6, all.length), text, digits);
+    }
+  }
+
+  /** Random moves over an object and its five members, whose keys are given in document order. */
+  private static void membersAreRead(final CursorStore store, final long[] keys, final String text,
+      final String digits) throws Exception {
+    final List<String> names = List.of("short", "text", "one", "number", "last");
+    final List<String> values = List.of("abc", text, "1", digits, "xyz");
+    try (NodeCursor cursor = store.reader()) {
+      final JsonNodeReadOnlyTrx json = (JsonNodeReadOnlyTrx) cursor;
+      final StorageEngineReader engine = json.getStorageEngineReader();
+      final long elsewhere = (keys[0] + CursorStore.PAGE_SPAN) % (2 * CursorStore.PAGE_SPAN);
+      for (int member = 0; member < names.size(); member++) {
+        if (values.get(member).length() < 10) {
+          assertTrue(cursor.moveTo(keys[1 + member]));
+          assertNotNull(engine.getRecord(elsewhere, IndexType.DOCUMENT, -1));
+          assertEquals(1, store.pageOf(cursor, keys[0]).getGuardCount(),
+              "a short value is read in its page, which the cursor holds");
         }
+      }
+      final SplittableRandom random = new SplittableRandom(3);
+      int at = -1;
+      for (int move = 0; move < 200; move++) {
+        if (at >= 0 && random.nextInt(3) == 0) {
+          assertFalse(cursor.moveTo(100_000), "no node has that key");
+        } else {
+          at = random.nextInt(names.size());
+          assertTrue(cursor.moveTo(keys[1 + at]));
+        }
+        if (random.nextInt(5) == 0) {
+          store.evictEverything();
+        }
+        assertEquals(keys[1 + at], cursor.getNodeKey());
+        assertEquals(keys[0], cursor.getParentKey());
+        assertEquals(at == 0
+            ? -1
+            : keys[at], cursor.getLeftSiblingKey());
+        assertEquals(names.get(at), json.getName().getLocalName());
+        assertEquals(values.get(at), json.isStringValue()
+            ? json.getValue()
+            : json.getNumberValue().toString());
       }
     }
   }
@@ -400,12 +425,149 @@ final class CursorPageGuardTest {
     }
   }
 
+  /**
+   * A text of some length lies in its page in another form than a short one, and the DeweyID of a
+   * record lies behind it: whatever a cursor stood on before, it reads those of its own record.
+   */
+  @Verifies("JAPI-105")
+  @Verifies("JAPI-114")
+  @ParameterizedTest
+  @MethodSource("stores")
+  void longTextsAndDeweyIdsAreThoseOfTheRecord(final Format format, final VersioningType versioning) throws Exception {
+    for (final boolean deweyIds : new boolean[] {true, false}) {
+      final Path own = Files.createDirectory(directory.resolve("deweyIds-" + deweyIds));
+      try (CursorStore store = CursorStore.create(own, format, versioning, CHILDREN, deweyIds)) {
+        final long[] texts = new long[24];
+        final String[] values = new String[texts.length];
+        final SirixDeweyID[] ids = new SirixDeweyID[texts.length];
+        try (NodeCursor writer = store.writer()) {
+          for (int i = 0; i < texts.length; i++) {
+            texts[i] = firstTextFrom(store, writer, (i % 2 == 0
+                ? ON_A
+                : ON_B) + 10L * i);
+            // Lengths up to and beyond what fits into a slot, each beside a short one.
+            values[i] = i % 4 < 2
+                ? "short " + i
+                : i + " long".repeat(20 * i);
+            store.setText(writer, texts[i], values[i]);
+            ids[i] = CursorStore.transaction(writer).getDeweyID();
+          }
+          for (int i = 0; i < texts.length; i++) {
+            assertTrue(writer.moveTo(texts[i]));
+            assertEquals(values[i], store.recordAt(writer).getLast(), "the writer reads its own text");
+            assertEquals(ids[i], CursorStore.transaction(writer).getDeweyID());
+          }
+          CursorStore.commit(writer);
+        }
+        assertEquals(deweyIds
+            ? texts.length
+            : 0, Arrays.stream(ids).filter(Objects::nonNull).distinct().count(), "every record has a DeweyID of its own");
+        store.evictEverything();
+        final SplittableRandom random = new SplittableRandom(9);
+        try (NodeCursor cursor = store.reader()) {
+          for (int move = 0; move < 400; move++) {
+            final int at = random.nextInt(texts.length);
+            assertTrue(cursor.moveTo(texts[at]));
+            assertEquals(texts[at], cursor.getNodeKey());
+            assertEquals(values[at], store.recordAt(cursor).getLast());
+            assertEquals(ids[at], CursorStore.transaction(cursor).getDeweyID());
+          }
+        }
+      }
+    }
+  }
+
+  /** A record its writer has removed is gone for the writer at once, before and after a flush. */
+  @Verifies("JAPI-105")
+  @ParameterizedTest
+  @MethodSource("stores")
+  void aWriterDoesNotFindWhatItRemoved(final Format format, final VersioningType versioning) throws Exception {
+    try (CursorStore store = store(format, versioning); NodeCursor writer = store.writerFlushingEvery(5)) {
+      final List<Long> removed = new ArrayList<>();
+      for (int i = 0; i < 24; i++) {
+        assertTrue(writer.moveTo(ON_A + 20L * i));
+        while (writer.getParentKey() != 1) {
+          assertTrue(writer.moveToParent());
+        }
+        removed.add(writer.getNodeKey());
+        store.remove(writer);
+        assertTrue(writer.moveTo(ON_B));
+        final List<Object> onB = store.recordAt(writer);
+        for (final long key : removed) {
+          assertFalse(writer.moveTo(key), "the writer removed " + key);
+          assertEquals(onB, store.recordAt(writer));
+        }
+      }
+      CursorStore.commit(writer);
+    }
+  }
+
+  /** Keys far beyond the last node, each with the slot of an existing record. */
+  @Verifies("JAPI-105")
+  @ParameterizedTest
+  @MethodSource("stores")
+  void aKeyThatDiffersFromANodesInAHighBitHasNoNode(final Format format, final VersioningType versioning)
+      throws Exception {
+    try (CursorStore store = store(format, versioning); NodeCursor cursor = store.reader()) {
+      for (final long key : new long[] {0, 1, 2, ON_A, ON_B}) {
+        assertTrue(cursor.moveTo(key));
+        final List<Object> record = store.recordAt(cursor);
+        for (int bit = 14; bit < Long.SIZE - 1; bit++) {
+          assertFalse(cursor.moveTo(key + (1L << bit)), "no node has the key " + key + " + 2^" + bit);
+          assertEquals(record, store.recordAt(cursor));
+        }
+      }
+    }
+  }
+
+  /** The strings of a page are compressed with the symbol table of that page. */
+  @Verifies("JAPI-105")
+  @Verifies("JAPI-114")
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void compressedStringsAreReadWithTheTableOfTheirPage(final VersioningType versioning) throws Exception {
+    final int members = 1_000;
+    final StringBuilder document = new StringBuilder("[");
+    for (int i = 0; i < 2 * CursorStore.PAGE_SPAN; i++) {
+      document.append('"').append(CursorStore.longTextOf(i)).append("\",");
+    }
+    document.append('{');
+    for (int i = 0; i < members; i++) {
+      document.append(i == 0
+          ? "\"m"
+          : ",\"m").append(i).append("\":\"").append(CursorStore.longTextOf(-i)).append('"');
+    }
+    try (CursorStore store =
+        CursorStore.createJson(directory, versioning, StringCompressionType.FSST, document.append("}]").toString())) {
+      final long[] keys = store.keys();
+      final int object = 2 + 2 * CursorStore.PAGE_SPAN;
+      assertEquals(object + 1 + members, keys.length);
+      store.evictEverything();
+      try (NodeCursor cursor = store.reader()) {
+        final JsonNodeReadOnlyTrx json = (JsonNodeReadOnlyTrx) cursor;
+        final SplittableRandom random = new SplittableRandom(5);
+        for (int move = 0; move < 2_000; move++) {
+          final int item = random.nextInt(object - 2);
+          assertTrue(cursor.moveTo(keys[2 + item]));
+          assertEquals(CursorStore.longTextOf(item), json.getValue());
+          final int member = random.nextInt(members);
+          assertTrue(cursor.moveTo(keys[object + 1 + member]));
+          assertEquals(CursorStore.longTextOf(-member), json.getValue());
+        }
+        assertTrue(store.pageOf(cursor, keys[2]).getFsstSymbolTableId() > 0, "the strings are compressed");
+        assertTrue(store.pageOf(cursor, keys[object + 1]).getFsstSymbolTableId() > 0, "the strings are compressed");
+      }
+    }
+  }
+
   /** How a stored record can be damaged so that a move to it has to fail. */
   private enum Damage {
     /** A kind no record has. */
     UNKNOWN_KIND,
     /** A record in its generic form that ends after its first byte but one. */
-    RECORD_ENDS_EARLY
+    RECORD_ENDS_EARLY,
+    /** An entry of length zero. */
+    NO_BYTES
   }
 
   @Verifies("JAPI-105")
@@ -416,7 +578,7 @@ final class CursorPageGuardTest {
       throws Exception {
     try (CursorStore store = store(format, versioning)) {
       try (NodeCursor cursor = store.reader()) {
-        for (final Damage damage : Damage.values()) {
+        for (final Damage damage : new Damage[] {Damage.UNKNOWN_KIND, Damage.RECORD_ENDS_EARLY}) {
           // Every target has the kind of the record the cursor stands on, so both use one view.
           final long from = sameKindAs(cursor, ON_B, ON_A);
           for (final long target : new long[] {ON_B, sameKindAs(cursor, from, from + 1)}) {
@@ -440,6 +602,59 @@ final class CursorPageGuardTest {
           }
         }
       }
+    }
+  }
+
+  /** A slot that names no byte holds no record. */
+  @Verifies("JAPI-105")
+  @Verifies("JAPI-114")
+  @ParameterizedTest
+  @MethodSource("stores")
+  void aSlotWithoutBytesHasNoNode(final Format format, final VersioningType versioning) throws Exception {
+    try (CursorStore store = store(format, versioning); NodeCursor cursor = store.reader()) {
+      for (final long from : new long[] {ON_A, ON_B + 1}) {
+        assertTrue(cursor.moveTo(from));
+        final List<Object> before = store.recordAt(cursor);
+        final KeyValueLeafPage page = store.pageOf(cursor, ON_B);
+        final long entry = damage(page, ON_B, Damage.NO_BYTES);
+        assertFalse(cursor.moveTo(ON_B));
+        assertEquals(before, store.recordAt(cursor));
+        assertEquals(1, store.pageOf(cursor, from).getGuardCount(), "the cursor holds what it held");
+        assertEquals(from == ON_A
+            ? 0
+            : 1, page.getGuardCount(), "and nothing else");
+        setEntry(page, ON_B, entry);
+        assertTrue(cursor.moveTo(ON_B));
+      }
+    }
+  }
+
+  /**
+   * If the record the cursor stands on is damaged as well, the move reports the record it was to
+   * reach, and the other failure with it.
+   */
+  @Verifies("JAPI-114")
+  @ParameterizedTest
+  @MethodSource("stores")
+  void aMoveBetweenDamagedRecordsReportsBoth(final Format format, final VersioningType versioning) throws Exception {
+    try (CursorStore store = store(format, versioning); NodeCursor cursor = store.reader()) {
+      final long from = sameKindAs(cursor, ON_B, ON_A);
+      final KeyValueLeafPage own = store.pageOf(cursor, from);
+      final KeyValueLeafPage target = store.pageOf(cursor, ON_B);
+      final long targetEntry = damage(target, ON_B, Damage.RECORD_ENDS_EARLY);
+      assertTrue(cursor.moveTo(from));
+      final RuntimeException alone = assertThrows(RuntimeException.class, () -> cursor.moveTo(ON_B));
+      assertEquals(0, alone.getSuppressed().length);
+
+      final long ownEntry = damage(own, from, Damage.UNKNOWN_KIND);
+      final RuntimeException both = assertThrows(RuntimeException.class, () -> cursor.moveTo(ON_B));
+      assertEquals(alone.getClass(), both.getClass(), "the failure of the move comes first");
+      assertEquals(1, both.getSuppressed().length, "the failure to return to the record is not lost");
+      assertEquals(1, own.getGuardCount());
+      assertEquals(0, target.getGuardCount());
+      setEntry(own, from, ownEntry);
+      setEntry(target, ON_B, targetEntry);
+      assertTrue(cursor.moveTo(ON_B), "the cursor still works");
     }
   }
 
@@ -528,6 +743,7 @@ final class CursorPageGuardTest {
       case UNKNOWN_KIND ->
         PageLayout.setDirEntry(slottedPage, slot, heapOffset, PageLayout.dirEntryDataLength(entry), 0xFE);
       case RECORD_ENDS_EARLY -> PageLayout.setDirEntry(slottedPage, slot, heapOffset, 2, 0);
+      case NO_BYTES -> PageLayout.setDirEntry(slottedPage, slot, heapOffset, 0, 0);
     }
     return entry;
   }

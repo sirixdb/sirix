@@ -135,4 +135,22 @@ public final class PageGuardStrictReleaseTest {
 
     page.close();
   }
+
+  /** A holder learns that the frame under it was reused; a guard that held nothing has nothing to tell. */
+  @Test
+  void onlyAHolderIsToldThatItsFrameWasReused() {
+    final KeyValueLeafPage page = newPage();
+    final PageGuard held = new PageGuard(page);
+    page.incrementVersion();
+    assertThrows(FrameReusedException.class, held::close);
+    assertEquals(0, page.getGuardCount(), "the guard is given back all the same");
+
+    final PageGuard unbacked = PageGuard.wrapAlreadyGuarded(page);
+    page.incrementVersion();
+    final long before = PageGuard.getUnguardedReleaseCount();
+    unbacked.close();
+    assertEquals(before + 1, PageGuard.getUnguardedReleaseCount());
+
+    page.close();
+  }
 }

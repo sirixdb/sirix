@@ -7,6 +7,8 @@ import io.sirix.cache.IndexLogKey;
 import io.sirix.cache.PageGuard;
 import io.sirix.index.IndexType;
 import io.sirix.page.KeyValueLeafPage;
+import io.sirix.node.json.StringNode;
+import io.sirix.settings.StringCompressionType;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.io.TempDir;
@@ -73,6 +75,90 @@ final class DocumentPageLookupTest {
       assertFalse(again.isClosed());
       assertEquals(1, again.getGuardCount());
       assertTrue(PageGuard.release(again));
+    }
+  }
+
+  /** A page somebody holds stays the page of its records, also when the cache has let go of it. */
+  @Verifies("JAPI-114")
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void aHeldPageIsFoundAgainAfterItLeftTheCache(final VersioningType versioning) throws Exception {
+    try (CursorStore store = CursorStore.create(directory, Format.JSON, versioning, 4_000);
+        NodeCursor transaction = store.reader()) {
+      final NodeStorageEngineReader reader =
+          (NodeStorageEngineReader) CursorStore.transaction(transaction).getStorageEngineReader();
+      final KeyValueLeafPage b = reader.acquireDocumentPage(ON_B);
+      assertNotNull(b);
+      store.evictEverything();
+      assertSame(b, reader.acquireDocumentPage(ON_B + 1), "the page is alive and need not be loaded again");
+      assertEquals(2, b.getGuardCount());
+      assertTrue(PageGuard.release(b));
+      assertFalse(b.isClosed(), "one holder is left");
+      assertTrue(PageGuard.release(b));
+      assertTrue(b.isClosed(), "nobody holds the page the cache let go of");
+    }
+  }
+
+  /** The reader holds the page of the record it hands out, whoever looked the page up before. */
+  @Verifies("JAPI-114")
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void aRecordReadAfterALookupHoldsItsPage(final VersioningType versioning) throws Exception {
+    try (CursorStore store = CursorStore.create(directory, Format.JSON, versioning, 4_000);
+        NodeCursor transaction = store.reader()) {
+      final NodeStorageEngineReader reader =
+          (NodeStorageEngineReader) CursorStore.transaction(transaction).getStorageEngineReader();
+      final KeyValueLeafPage b = reader.acquireDocumentPage(ON_B);
+      assertNotNull(b);
+      assertTrue(PageGuard.release(b));
+      assertSame(b, recordPage(reader, ON_B));
+      assertEquals(1, b.getGuardCount(), "the reader holds the page of the record it handed out");
+      assertSame(b, reader.getCurrentPage());
+
+      b.retire();
+      assertSame(b, recordPage(reader, ON_B + 1), "the next record of a held page is read from it");
+      assertFalse(b.isClosed(), "a record handed out before stays readable");
+      assertEquals(1, b.getGuardCount());
+      recordPage(reader, ON_A);
+      assertTrue(b.isClosed(), "the reader held it last");
+    }
+  }
+
+  /**
+   * Fragments are combined while the page is loaded, and combining reads their compressed strings: a
+   * reader that has read nothing yet needs its symbol tables before that.
+   */
+  @Verifies("JAPI-114")
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void theFirstLookupOfAReaderFindsAPageOfCompressedStrings(final VersioningType versioning) throws Exception {
+    final StringBuilder document = new StringBuilder("[");
+    for (int i = 0; i < 3 * CursorStore.PAGE_SPAN; i++) {
+      document.append(i == 0
+          ? "\""
+          : ",\"").append(CursorStore.longTextOf(i)).append('"');
+    }
+    try (CursorStore store =
+        CursorStore.createJson(directory, versioning, StringCompressionType.FSST, document.append(']').toString())) {
+      for (int revision = 2; revision <= 3; revision++) {
+        try (NodeCursor writer = store.writer()) {
+          store.setText(writer, ON_B + revision, CursorStore.longTextOf(10_000 * revision));
+          CursorStore.commit(writer);
+        }
+      }
+      try (NodeCursor first = store.reader(1)) {
+        assertTrue(store.pageOf(first, ON_B).getFsstSymbolTableId() > 0, "the strings of the page are compressed");
+      }
+      store.evictEverything();
+      try (NodeStorageEngineReader reader = (NodeStorageEngineReader) store.engineReader()) {
+        final KeyValueLeafPage page = reader.acquireDocumentPage(ON_B);
+        assertNotNull(page);
+        for (int revision = 2; revision <= 3; revision++) {
+          final StringNode changed = (StringNode) reader.getRecord(ON_B + revision, IndexType.DOCUMENT, -1);
+          assertEquals(CursorStore.longTextOf(10_000 * revision), changed.getValue());
+        }
+        assertTrue(PageGuard.release(page));
+      }
     }
   }
 

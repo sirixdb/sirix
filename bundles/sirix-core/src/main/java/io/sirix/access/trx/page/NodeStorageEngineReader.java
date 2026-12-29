@@ -1464,10 +1464,14 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    *
    * <p>
    * <b>A page can go away at every step.</b> The page a reference still points to may have been
-   * closed, orphaned or stripped of its frame by eviction. {@link KeyValueLeafPage#tryAcquireGuard}
+   * closed or orphaned by eviction. {@link KeyValueLeafPage#tryAcquireGuard}
    * decides that atomically; a page it refuses is unhooked from the reference, and the page is taken
    * from the buffer manager, which loads it again when it must. So a page that disappears costs a
    * second look and never reads as an absent node.
+   * </p>
+   *
+   * <p>
+   * For a reader without a transaction-intent log only: this lookup does not ask the log.
    * </p>
    *
    * <p>
@@ -1479,6 +1483,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * @return the page, guarded once for the caller, or {@code null} if the revision has no such page
    */
   public @Nullable KeyValueLeafPage acquireDocumentPage(final long nodeKey) {
+    assert trxIntentLog == null : "a page a transaction changed is in its log";
     assertNotClosed();
     checkArgument(nodeKey >= 0, "nodeKey must not be negative!");
     final long recordPageKey = nodeKey >> Constants.NDP_NODE_COUNT_EXPONENT;
@@ -1487,13 +1492,10 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     final RecordPage mostRecent = mostRecentDocumentPage;
     PageReference reference = null;
     KeyValueLeafPage page = null;
-    if (mostRecent != null && mostRecent.page != null && mostRecent.recordPageKey == recordPageKey) {
-      if (tryAcquireReadable(mostRecent.page)) {
-        reference = mostRecent.pageReference;
-        page = mostRecent.page;
-      } else {
-        mostRecent.clear();
-      }
+    if (mostRecent != null && mostRecent.page != null && mostRecent.recordPageKey == recordPageKey
+        && mostRecent.page.tryAcquireGuard()) {
+      reference = mostRecent.pageReference;
+      page = mostRecent.page;
     }
 
     if (page == null) {
@@ -1525,12 +1527,14 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   }
 
   /**
-   * The page a reference points to, guarded once for the caller, or {@code null} if there is none.
+   * The page a reference points to, guarded once for the caller, or {@code null} if there is none. A
+   * page that gives a guard has its frame: only {@code close()} takes the frame away, and it refuses
+   * later guards first.
    */
   private @Nullable KeyValueLeafPage acquireOrLoadDocumentPage(final PageReference reference) {
     final KeyValueLeafPage hooked = (KeyValueLeafPage) reference.getPage();
     if (hooked != null) {
-      if (tryAcquireReadable(hooked)) {
+      if (hooked.tryAcquireGuard()) {
         return hooked;
       }
       // Only the instance that was refused: another thread may have hooked a live one in meanwhile.
@@ -1538,20 +1542,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     }
     // Before the load, see loadRecordPage: a combine decodes strings under the page's load lock.
     ensureFsstSymbolTablesLoaded();
-    return loadAndGuardRecordPage(reference, trxIntentLog == null || documentPagesUseTheTrieLane());
-  }
-
-  /** Take a guard on a page whose frame can be read; a refused page is left as it was. */
-  private static boolean tryAcquireReadable(final KeyValueLeafPage page) {
-    // tryAcquireGuard is atomic against close(): a check before or after the acquire would race it.
-    if (!page.tryAcquireGuard()) {
-      return false;
-    }
-    if (page.getSlottedPage() == null) {
-      page.releaseGuard();
-      return false;
-    }
-    return true;
+    return loadAndGuardRecordPage(reference, true);
   }
 
   /**
@@ -1992,7 +1983,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         // so releasing there would steal another holder's guard.
         page.releaseGuard();
       }
-      clearMostRecentPage(indexLogKey.getIndexType(), indexLogKey.getIndexNumber());
+      // The refused page needs no clearing: the page found below takes its place.
       cachedPage = null;
     }
 

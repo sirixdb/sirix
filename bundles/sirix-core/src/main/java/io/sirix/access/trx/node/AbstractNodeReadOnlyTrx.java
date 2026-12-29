@@ -302,7 +302,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     reader.handOverCurrentPageGuard();
     guardedPage = page;
     currentPage = page;
-    currentPageKey = currentNodeKey >> Constants.NDP_NODE_COUNT_EXPONENT;
+    currentPageKey = page.getPageKey();
     singletonByKindId[currentNodeKind.getId() & 0xFF] = documentNode;
     currentSingleton = documentNode;
     currentNode = null;
@@ -889,7 +889,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
       // byte format for every node kind, whereas the singleton readFrom parsers expect the legacy
       // slot layout. Without this, moveTo of an overflow record returned false and
       // hasLeftSibling()/moveToLeftSibling() loops spun forever.
-      return page.isFusedOverflowDescriptor(slotOffset) || page.getPageReference(nodeKey) != null
+      return page.getPageReference(nodeKey) != null
           ? RECORD_NOT_INLINE
           : RECORD_ABSENT;
     }
@@ -1147,12 +1147,11 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
       return false;
     }
     // No guard: the transaction-intent log, or the writer's own lease, keeps this page.
-    replaceCurrentWritePage(page, nodeKey >> Constants.NDP_NODE_COUNT_EXPONENT, writer);
+    replaceCurrentWritePage(page, writer);
     return true;
   }
 
-  private void replaceCurrentWritePage(final KeyValueLeafPage page, final long pageKey,
-      final StorageEngineWriter writer) {
+  private void replaceCurrentWritePage(final KeyValueLeafPage page, final StorageEngineWriter writer) {
     final KeyValueLeafPage previousPage = currentPage;
     if (previousPage != page) {
       final KeyValueLeafPage guarded = guardedPage;
@@ -1163,7 +1162,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
       currentPage = page;
       writer.releasePageForRead(previousPage);
     }
-    currentPageKey = pageKey;
+    currentPageKey = page.getPageKey();
   }
 
   /**
