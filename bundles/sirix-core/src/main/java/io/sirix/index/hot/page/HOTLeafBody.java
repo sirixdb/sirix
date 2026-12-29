@@ -1081,8 +1081,27 @@ public final class HOTLeafBody {
     }
     final int ordinals = ordinalCount(ref);
     destination.set(ValueLayout.JAVA_BYTE, at + 1, (byte) ordinals);
+    final int width = ordinalWidth;
+    final int mask = (1 << width) - 1;
+    int bit = ((int) (ref >>> Integer.SIZE) & REF_START_MASK) * width;
+    long word = 0;
+    int left = 0;
     for (int i = 0; i < ordinals; i++) {
-      destination.set(SEGMENT_LONG_BE, at + POSTING_HEADER_BYTES + (long) i * Long.BYTES, ordinal(ref, i));
+      if (left == 0) {
+        // One load serves as many ordinals as lie in it.
+        left = ordinalsPerWord;
+        if (width != 0) {
+          word = wordLE(valuePool + (bit >>> 3)) >>> (bit & 7);
+          bit += left * width;
+        }
+      }
+      final int ordinal = ordinalBase + ((int) word & mask);
+      if (ordinal > MAX_ORDINAL) {
+        throw malformed("ordinal " + ordinal);
+      }
+      destination.set(SEGMENT_LONG_BE, at + POSTING_HEADER_BYTES + (long) i * Long.BYTES, ordinal);
+      word >>>= width;
+      left--;
     }
   }
 

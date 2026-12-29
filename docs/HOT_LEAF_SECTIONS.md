@@ -110,7 +110,7 @@ is a value index of numbers, "worst" the kind with the largest factor.
 | Find an absent key | 816 → 864 | texts of 1 to 48 bytes: 807 → 1,688 | these leaves hold suffix bytes: each step reads the place of a key from a packed column | as above |
 | Load a leaf and read one key | 6,569 → 5,172 | random texts: 6,548 → 8,222 | a header for each word of the keys, and the dearer lookup | cold reads |
 | Read all entries | 304,164 → 326,614 | change-log entries: 60,359 → 129,081; projection rows: 73,965 → 142,012 | a span from a packed column instead of an offset and a length beside the bytes | scans; projection and change-log leaves are read entry by entry |
-| Read a leaf from two fragments | 571,449 → 512,376 | 64 references per key: 187,225 → 463,026 | each posting of the older fragment is decoded from the column | cold reads of a leaf that changed since its last full image |
+| Read a leaf from three fragments (counted on 2026-12-29 against main after #1692) | 500,227 → 514,683 | 64 references per key: 178,078 → 380,064 | each posting of the older fragment is decoded from the column | cold reads of a leaf that changed since its last full image |
 | First change of a stored leaf | 4,292 → 66,187 | random texts: 4,549 → 98,676; 64 references per key: 8,375 → 146,533 | the whole leaf is decoded to ordinary slots; main copied its bytes | once per leaf that a transaction changes and finds stored in the cache |
 | Encode one changed entry | 1,806 → 3,224 | random texts: 1,831 → 4,669 | columns are planned even for one entry | once per leaf of a commit that writes a fragment |
 | Encode a whole leaf | 12,671 → 102,388 | 64 references per key: 10,183 → 203,048 | main wrote the slots as they were | full images, splits, bulk load |
@@ -136,7 +136,9 @@ allocates more than on main, and loading one allocates about 900 bytes less.
   sections are decoded column by column on heap arrays.
 - **Encoding a sparse leaf**: 9,300 at first, now about 3,200. Only the changed slots are read.
 - **Merging fragments**: each entry of an older fragment was searched. It is now compared with its two
-  neighbours behind the entry before it, which makes the merge cheaper than main's for ordinary keys.
+  neighbours behind the entry before it, and its key goes through one array for the whole merge: 21,648 bytes
+  allocated on main, 6,624 now. Its references are copied several per load, which took 805,000 instructions for
+  leaves of many references before.
 - **Lookup of a text**: +5.5 % at first in the first revision. A key is compared with a prefix without
   reading its length where the shortest key of the leaf is long enough, and the probe is masked once.
 - **Lookup among long keys**: 2,515 instructions at first for random texts, now 2,098. The probe was
@@ -168,8 +170,8 @@ allocates more than on main, and loading one allocates about 900 bytes less.
 - **Sequential reads of projection rows and change-log entries.** Main had the offset, the length and
   the bytes side by side; now a span comes from a packed column, about 230 instructions more per entry.
   A projection entry holds a column segment, so an aggregate over 100,000 records changes by 0.1 %.
-- **Merging leaves of many references.** 2.5 times main's, because the postings of the older fragments
-  are decoded one by one. It is a cold read of a leaf in several fragments, about 280,000 instructions
+- **Merging leaves of many references.** 2.1 times main's, because the postings of the older fragments
+  are decoded one by one. It is a cold read of a leaf in several fragments, about 200,000 instructions
   more for a leaf of 100 keys with 64 references each.
 
 ## Choices

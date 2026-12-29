@@ -6,6 +6,8 @@ package io.sirix.index.hot.page;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.cache.Allocators;
 import io.sirix.index.IndexType;
+import io.sirix.index.hot.NodeReferencesSerializer;
+import io.sirix.index.redblacktree.keyvalue.NodeReferences;
 import io.sirix.node.ByteArrayBytesIn;
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesOut;
@@ -119,6 +121,16 @@ final class HOTAscendingSearchPropertyTest {
     }
   }
 
+  /** No reference or up to 64, all of them below {@code 1 << bits}: the values a posting index stores. */
+  private static byte[] references(final Random random, final int bits) {
+    // Few are long, so that the entries of all fragments fit one leaf.
+    final int count = random.nextInt(random.nextInt(8) == 0
+        ? 65
+        : 4);
+    return NodeReferencesSerializer.serialize(NodeReferences.copyOfSortedUnchecked(
+        random.ints(count, 0, 1 << bits).sorted().distinct().asLongStream().toArray()));
+  }
+
   /** A leaf that is rebuilt from fragments holds, for each key, the value of the newest one that has it. */
   @Property(tries = 200)
   void aRebuiltLeafHoldsTheNewestValueOfEachKey(@ForAll final long seed,
@@ -132,7 +144,10 @@ final class HOTAscendingSearchPropertyTest {
         for (int i = 0; i < fragments; i++) {
           final NavigableMap<byte[], byte[]> fragment = entries(random, random.nextInt(80), shape);
           final byte tag = (byte) i;
-          fragment.replaceAll((key, value) -> new byte[] {1, tag, (byte) key.length});
+          final int bits = random.nextInt(17);
+          fragment.replaceAll((key, value) -> type == IndexType.CAS || type == IndexType.VALIDTIME
+              ? references(random, bits)
+              : new byte[] {1, tag, (byte) key.length});
           newestFirst.add(leaf(type, fragment, stored));
           fragment.forEach(expected::putIfAbsent);
         }

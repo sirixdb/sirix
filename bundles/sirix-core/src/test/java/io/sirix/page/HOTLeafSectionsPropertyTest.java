@@ -443,6 +443,20 @@ final class HOTLeafSectionsPropertyTest {
         assertThrows(IllegalStateException.class, () -> leaf.refLongBEAt(leaf.valueRef(0), 10));
         assertThrows(IllegalStateException.class, () -> leaf.copyStoredValue(0));
         assertThrows(IllegalStateException.class, () -> new ChunkAccumulator().addChunk(leaf, leaf.valueRef(0), 0));
+        try (HOTLeafPage newer = new HOTLeafPage(7, 4, IndexType.CAS)) {
+          assertThrows(IllegalStateException.class, () -> newer.fillPostingEntry(leaf, 0), "a posting of two");
+        }
+      }
+      // The same with the second of the two alone.
+      final byte[] one = HOTLeafReferenceCodec.encode(IndexType.CAS, 7, 3, 0,
+          List.of(new Entry(bytes(1), posting(0xfffe)), new Entry(bytes(2), posting(0xffff))), true, new long[0],
+          KeyForm.CHOSEN);
+      assertEquals((byte) 0xfe, one[one.length - 6]);
+      one[one.length - 6] = (byte) 0xff;
+      try (HOTLeafPage leaf = reader.read(one); HOTLeafPage newer = new HOTLeafPage(7, 4, IndexType.CAS)) {
+        assertTrue(newer.fillPostingEntry(leaf, 0));
+        assertArrayEquals(posting(0xffff), newer.copyStoredValue(0));
+        assertThrows(IllegalStateException.class, () -> newer.fillPostingEntry(leaf, 1), "a posting of one");
       }
       try (HOTLeafPage leaf = reader.read(many)) {
         assertThrows(IllegalStateException.class, () -> leaf.valueRef(0));
