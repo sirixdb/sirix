@@ -1,6 +1,7 @@
 package io.sirix.fidelity;
 
 import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
 import io.sirix.fidelity.JsonHistory.Kind;
 import io.sirix.fidelity.JsonHistory.Node;
 import java.io.IOException;
@@ -17,7 +18,7 @@ final class JsonText {
   static Node parse(final Reader text) {
     try (JsonReader reader = new JsonReader(text)) {
       final Node node = read(reader, null);
-      if (reader.peek() != com.google.gson.stream.JsonToken.END_DOCUMENT) {
+      if (reader.peek() != JsonToken.END_DOCUMENT) {
         throw new AssertionError("Text after the document");
       }
       return node;

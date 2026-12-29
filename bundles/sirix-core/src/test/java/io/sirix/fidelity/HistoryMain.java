@@ -1,5 +1,6 @@
 package io.sirix.fidelity;
 
+import io.sirix.access.Databases;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
@@ -7,7 +8,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
-/** Runs histories by seed: first seed, how many, steps, one text in how many may hold half a pair. */
+/**
+ * Runs histories by seed: first seed, how many, steps, one text in how many may hold half a pair;
+ * {@code -Dxml=true} for XML, {@code -Dimport=true} for imports of whole JSON documents.
+ */
 public final class HistoryMain {
 
   private HistoryMain() {}
@@ -18,24 +22,27 @@ public final class HistoryMain {
     final int steps = Integer.parseInt(args[2]);
     final int halfPairs = Integer.parseInt(args[3]);
     final boolean show = args.length > 4;
+    final boolean xml = Boolean.getBoolean("xml");
     final Map<String, String> failures = new TreeMap<>();
     int failed = 0;
     for (long seed = first; seed < first + count; seed++) {
       final Path store = Files.createTempDirectory("fidelity");
       List<String> log = List.of();
       try {
-        JsonHistory history = null;
-        try {
-          history = new JsonHistory(store.resolve("db"), seed, halfPairs);
-          log = history.log;
-          history.run(steps);
-        } finally {
-          if (history != null) {
-            try {
-              history.close();
-            } catch (final RuntimeException ignored) {
-              io.sirix.access.Databases.clearGlobalCaches();
-            }
+        if (Boolean.getBoolean("import")) {
+          try (final JsonImportHistory history = new JsonImportHistory(store, seed)) {
+            log = history.log;
+            history.run(steps);
+          }
+        } else if (xml) {
+          try (final XmlHistory history = new XmlHistory(store.resolve("db"), seed, halfPairs)) {
+            log = history.log;
+            history.run(steps);
+          }
+        } else {
+          try (final JsonHistory history = new JsonHistory(store.resolve("db"), seed, halfPairs)) {
+            log = history.log;
+            history.run(steps);
           }
         }
       } catch (final Throwable failure) {
@@ -49,17 +56,19 @@ public final class HistoryMain {
           }
         }
         final String text = String.valueOf(failure.getMessage());
-        final String shape = failure.getClass().getSimpleName() + " "
-            + text.replaceAll("'[^']*'", "''").replaceAll("[0-9]+", "#");
-        failures.merge(shape.substring(0, Math.min(150, shape.length()))
-            + " " + at, seed + " (" + log.size() + " calls) last: " + (log.isEmpty()
+        final String shape =
+            failure.getClass().getSimpleName() + " " + text.replaceAll("'[^']*'", "''").replaceAll("[0-9]+", "#");
+        failures.merge(shape.substring(0, Math.min(150, shape.length())) + " " + at,
+            seed + " (" + log.size() + " calls) last: " + (log.isEmpty()
                 ? ""
-                : log.getLast()) + " | " + text.substring(0, Math.min(300, text.length())), (a, b) -> a);
+                : log.getLast()) + " | " + text.substring(0, Math.min(300, text.length())),
+            (a, b) -> a);
         if (show) {
           log.forEach(System.out::println);
           failure.printStackTrace(System.out);
         }
       } finally {
+        Databases.clearGlobalCaches();
         try (var files = Files.walk(store)) {
           files.sorted(Comparator.reverseOrder()).forEach(file -> file.toFile().delete());
         }

@@ -24,6 +24,8 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.exception.SirixUsageException;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexDefs;
+import io.sirix.index.path.summary.PathSummaryReader;
+import io.sirix.io.StorageType;
 import io.sirix.io.bytepipe.ByteHandlerPipeline;
 import io.sirix.io.bytepipe.FFILz4Compressor;
 import io.sirix.node.NodeKind;
@@ -39,7 +41,10 @@ import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.SplittableRandom;
@@ -47,14 +52,17 @@ import java.util.TreeSet;
 import org.jspecify.annotations.Nullable;
 
 /**
- * One random history of a JSON resource beside a model in plain Java objects. The seed decides the settings of the
- * resource, every call and every value, so a failure is repeated by its seed and number of steps.
+ * One random history of a JSON resource beside a model in plain Java objects. The seed decides the
+ * settings of the resource, every call and every value, so a failure is repeated by its seed and
+ * number of steps.
  */
 final class JsonHistory implements AutoCloseable {
 
   private static final String RESOURCE = "resource";
 
-  /** A node of the model. {@code value} is a String, Number or Boolean; {@code null} for the others. */
+  /**
+   * A node of the model. {@code value} is a String, Number or Boolean; {@code null} for the others.
+   */
   static final class Node {
     long key = -1;
     @Nullable
@@ -123,37 +131,39 @@ final class JsonHistory implements AutoCloseable {
     this.store = store;
     this.halfPairs = halfPairs;
     random = new SplittableRandom(seed);
-    final VersioningType versioning = VersioningType.values()[(int) Math.floorMod(seed, VersioningType.values().length)];
+    final VersioningType versioning =
+        VersioningType.values()[(int) Math.floorMod(seed, VersioningType.values().length)];
     final boolean pathSummary = random.nextInt(4) != 0;
     final HashType hash = random.nextBoolean()
         ? HashType.ROLLING
         : HashType.NONE;
-    final ResourceConfiguration.Builder builder = ResourceConfiguration.newBuilder(RESOURCE)
-                                                                      .versioningApproach(versioning)
-                                                                      .maxNumberOfRevisionsToRestore(
-                                                                          1 + random.nextInt(5))
-                                                                      .hashType(hash)
-                                                                      .descendantCounts(
-                                                                          hash != HashType.NONE || random.nextBoolean())
-                                                                      .useDeweyIDs(random.nextInt(3) == 0)
-                                                                      .deweyIdSiblingDistance(2 + 2 * random.nextInt(9))
-                                                                      .useTextCompression(random.nextBoolean())
-                                                                      .buildPathSummary(pathSummary)
-                                                                      .buildPathStatistics(
-                                                                          pathSummary && random.nextBoolean())
-                                                                      .storeChildCount(random.nextInt(4) != 0)
-                                                                      .storeNodeHistory(random.nextInt(4) != 0)
-                                                                      .storeDiffs(random.nextInt(4) != 0)
-                                                                      .customCommitTimestamps(random.nextBoolean())
-                                                                      .verifyChecksumsOnRead(random.nextInt(4) != 0)
-                                                                      .saltRecordPages(random.nextInt(4) != 0)
-                                                                      .repairBulkInsertHashes(random.nextBoolean())
-                                                                      .regionCompressionType(
-                                                                          RegionCompressionType.values()[random.nextInt(
-                                                                              RegionCompressionType.values().length)])
-                                                                      .stringCompressionType(random.nextBoolean()
-                                                                          ? StringCompressionType.FSST
-                                                                          : StringCompressionType.NONE);
+    final ResourceConfiguration.Builder builder =
+        ResourceConfiguration.newBuilder(RESOURCE)
+                             .versioningApproach(versioning)
+                             .maxNumberOfRevisionsToRestore(1 + random.nextInt(5))
+                             .hashType(hash)
+                             .descendantCounts(hash != HashType.NONE || random.nextBoolean())
+                             .useDeweyIDs(random.nextInt(3) == 0)
+                             .deweyIdSiblingDistance(2 + 2 * random.nextInt(9))
+                             .useTextCompression(random.nextBoolean())
+                             .buildPathSummary(pathSummary)
+                             .buildPathStatistics(pathSummary && random.nextBoolean())
+                             .storeChildCount(random.nextInt(4) != 0)
+                             .storeNodeHistory(random.nextInt(4) != 0)
+                             .storeDiffs(random.nextInt(4) != 0)
+                             .storageType(random.nextBoolean()
+                                 ? StorageType.FILE_CHANNEL
+                                 : StorageType.MEMORY_MAPPED)
+                             .requirePreconditions(random.nextBoolean())
+                             .customCommitTimestamps(random.nextBoolean())
+                             .verifyChecksumsOnRead(random.nextInt(4) != 0)
+                             .saltRecordPages(random.nextInt(4) != 0)
+                             .repairBulkInsertHashes(random.nextBoolean())
+                             .regionCompressionType(
+                                 RegionCompressionType.values()[random.nextInt(RegionCompressionType.values().length)])
+                             .stringCompressionType(random.nextBoolean()
+                                 ? StringCompressionType.FSST
+                                 : StringCompressionType.NONE);
     if (random.nextInt(4) == 0) {
       builder.byteHandlerPipeline(new ByteHandlerPipeline(new FFILz4Compressor()));
     }
@@ -243,13 +253,17 @@ final class JsonHistory implements AutoCloseable {
   /** Runs a call that is refused exactly if one of the texts holds half a pair. */
   private boolean attempt(final String what, final Runnable call, final @Nullable String... texts) {
     log.add(what);
-    int half = -1;
+    final List<String> positions = new ArrayList<>();
     for (final String text : texts) {
-      if (text != null && half < 0) {
-        half = RandomText.firstHalfPair(text);
+      final int half = text == null
+          ? -1
+          : RandomText.firstHalfPair(text);
+      if (half >= 0) {
+        positions.add(
+            "U+" + Integer.toHexString(text.charAt(half)).toUpperCase(Locale.ROOT) + " at index " + half + ",");
       }
     }
-    if (half < 0) {
+    if (positions.isEmpty()) {
       call.run();
       return true;
     }
@@ -257,12 +271,12 @@ final class JsonHistory implements AutoCloseable {
     try {
       call.run();
     } catch (final SirixUsageException refusal) {
-      if (!String.valueOf(refusal.getMessage()).contains(String.valueOf(half))) {
-        throw new AssertionError("The refusal does not name position " + half + ": " + refusal.getMessage());
+      if (positions.stream().noneMatch(String.valueOf(refusal.getMessage())::contains)) {
+        throw new AssertionError("The refusal does not name " + positions + ": " + refusal.getMessage());
       }
       return false;
     }
-    throw new AssertionError("Half a surrogate pair at " + half + " was accepted");
+    throw new AssertionError("Half a surrogate pair was accepted: " + positions);
   }
 
   private void insert() {
@@ -395,8 +409,7 @@ final class JsonHistory implements AutoCloseable {
       final JsonReader reader = JsonShredder.createStringReader(json);
       writer.insertSubtreeAsFirstChild(reader, JsonNodeTrx.Commit.NO);
     } else {
-      writer.insertSubtreeAsFirstChild(JacksonJsonShredder.createStringParser(json),
-          JsonNodeTrx.Commit.NO);
+      writer.insertSubtreeAsFirstChild(JacksonJsonShredder.createStringParser(json), JsonNodeTrx.Commit.NO);
     }
     parent.add(0, node);
     writer.moveTo(parent.key);
@@ -610,6 +623,9 @@ final class JsonHistory implements AutoCloseable {
         try (JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(revision)) {
           check(reader, model, "revision " + revision + " after a reopen");
           checkText(reader, model, revision);
+          if (configuration.withPathSummary) {
+            checkPaths(reader, model, revision);
+          }
           if (indexes) {
             checkNames(reader, model, revision);
           }
@@ -618,14 +634,66 @@ final class JsonHistory implements AutoCloseable {
     }
   }
 
+  /**
+   * Members with one path have one class in the path summary, and the names on the way to it are
+   * theirs.
+   */
+  private void checkPaths(final JsonNodeReadOnlyTrx reader, final Node model, final int revision) {
+    final List<Node> all = new ArrayList<>();
+    collect(model, all);
+    final Map<List<String>, Long> classes = new HashMap<>();
+    final Map<Long, Integer> references = new HashMap<>();
+    try (PathSummaryReader summary = session.openPathSummary(revision)) {
+      for (final Node node : all) {
+        if (node.name == null) {
+          continue;
+        }
+        final String at = "member " + node.key + " of revision " + revision + ": ";
+        same(true, reader.moveTo(node.key), at + "exists");
+        same(reader.getStorageEngineReader().keyForName(node.name, reader.getKind()), reader.getNameKey(),
+            at + "name key");
+        final long pathKey = reader.getPathNodeKey();
+        final List<String> path = new ArrayList<>();
+        final List<String> steps = new ArrayList<>();
+        for (Node up = node; up != null; up = up.parent) {
+          if (up.kind == Kind.ARRAY) {
+            steps.add(null);
+          }
+          if (up.name != null) {
+            path.add(up.name);
+            steps.add(up.name);
+          }
+        }
+        final Long known = classes.putIfAbsent(steps, pathKey);
+        same(known == null
+            ? pathKey
+            : known, pathKey, at + "path class");
+        references.merge(pathKey, 1, Integer::sum);
+        final List<String> found = new ArrayList<>();
+        same(true, summary.moveTo(pathKey), at + "path class exists");
+        if (node.kind == Kind.ARRAY) {
+          // An array has a class of its own below the one of its name.
+          references.merge(summary.getParentKey(), 1, Integer::sum);
+        }
+        do {
+          if (summary.getPathKind() == NodeKind.OBJECT_NAMED_OBJECT) {
+            found.add(requireNonNull(summary.getName()).getLocalName());
+          }
+        } while (summary.moveToParent() && !summary.isDocumentRoot());
+        same(path, found, at + "path");
+      }
+      same(classes.size(), (int) classes.values().stream().distinct().count(), "path classes of revision " + revision);
+      references.forEach((pathKey, count) -> {
+        summary.moveTo(pathKey);
+        same(count, summary.getReferences(), "references of path " + pathKey + " of revision " + revision);
+      });
+    }
+  }
+
   private void checkNames(final JsonNodeReadOnlyTrx reader, final Node model, final int revision) {
     final var controller = session.getRtxIndexController(revision);
-    final IndexDef names = controller.getIndexes()
-                                     .getIndexDefs()
-                                     .stream()
-                                     .filter(IndexDef::isNameIndex)
-                                     .findFirst()
-                                     .orElseThrow();
+    final IndexDef names =
+        controller.getIndexes().getIndexDefs().stream().filter(IndexDef::isNameIndex).findFirst().orElseThrow();
     final List<Node> all = new ArrayList<>();
     collect(model, all);
     final Set<String> known = new TreeSet<>(Arrays.asList("Aa", "BB", "", "?", "nowhere"));
@@ -642,8 +710,8 @@ final class JsonHistory implements AutoCloseable {
         }
       });
       final Set<Long> found = new TreeSet<>();
-      final var hits = controller.openNameIndex(reader.getStorageEngineReader(), names,
-          controller.createNameFilter(Set.of(name)));
+      final var hits =
+          controller.openNameIndex(reader.getStorageEngineReader(), names, controller.createNameFilter(Set.of(name)));
       while (hits.hasNext()) {
         hits.next().getNodeKeys().forEach(found::add);
       }
@@ -662,9 +730,8 @@ final class JsonHistory implements AutoCloseable {
   }
 
   private static boolean printable(final Node node) {
-    return !(node.value instanceof Double number && !Double.isFinite(number)) && node.children.stream()
-                                                                                              .allMatch(
-                                                                                                  JsonHistory::printable);
+    return !(node.value instanceof Double number && !Double.isFinite(number))
+        && node.children.stream().allMatch(JsonHistory::printable);
   }
 
   static void compare(final Node expected, final Node actual, final String where) {
@@ -714,7 +781,8 @@ final class JsonHistory implements AutoCloseable {
         ? null
         : name == null
             ? null
-            : name.getLocalName(), at + "name");
+            : name.getLocalName(),
+        at + "name");
     switch (model.kind) {
       case STRING -> same(model.value, reader.getValue(), at + "text");
       case NUMBER -> {
@@ -764,15 +832,16 @@ final class JsonHistory implements AutoCloseable {
 
   private static void same(final @Nullable Object expected, final @Nullable Object actual, final String where) {
     if (!Objects.equals(expected, actual)) {
-      throw new AssertionError(where + ": expected " + shorten(String.valueOf(expected)) + " but read "
-          + shorten(String.valueOf(actual)));
+      throw new AssertionError(
+          where + ": expected " + shorten(String.valueOf(expected)) + " but read " + shorten(String.valueOf(actual)));
     }
   }
 
   private static String show(final Node node) {
     return (node.name == null
         ? ""
-        : shorten(node.name) + ": ") + node.kind + (node.value == null
+        : shorten(node.name) + ": ") + node.kind
+        + (node.value == null
             ? ""
             : " " + node.value.getClass().getSimpleName() + " " + shorten(node.value.toString()));
   }

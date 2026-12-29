@@ -2,18 +2,24 @@ package io.sirix.fidelity;
 
 import java.util.SplittableRandom;
 
-/** Any sequence of chars, half surrogate pairs and U+0000 included, of any length around the limits of a page. */
+/**
+ * Any sequence of chars, half surrogate pairs and U+0000 included, of any length around the limits
+ * of a page.
+ */
 final class RandomText {
 
-  /** Pairs and triples with one hash each, names whose hash is the "no name" key or its neighbours, reserved words. */
+  /**
+   * Pairs and triples with one hash each, names whose hash is the "no name" key or its neighbours,
+   * reserved words.
+   */
   private static final String[] NAMES = {"", "a", "b", "Aa", "BB", "AaAa", "BBBB", "AaBB", "BBAa", "Ab", "BC", "\u0000",
       "\u0000\u0000", "a\u0000", "a\u0000\u0000\u0000\u0000", "__array__", "__object__", "?", "??", "\uffff", "\u00ff",
       "\ud83d\ude00", "/", "[]", "a/b", "name", " ", "\"", "\\", "\ufeff", "null", "a b"};
 
   /** Lengths around the longest record, name key, string column value and page. */
-  private static final int[] LENGTHS = {7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 255, 256, 257, 511, 512,
-      1_023, 1_024, 1_025, 1_500, 1_550, 1_600, 2_047, 2_048, 4_071, 4_084, 4_095, 4_096, 4_097, 8_192, 16_384, 32_768,
-      65_535, 65_536, 70_000};
+  private static final int[] LENGTHS =
+      {7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 255, 256, 257, 511, 512, 1_023, 1_024, 1_025, 1_500,
+          1_550, 1_600, 2_047, 2_048, 4_071, 4_084, 4_095, 4_096, 4_097, 8_192, 16_384, 32_768, 65_535, 65_536, 70_000};
 
   private RandomText() {}
 
@@ -59,7 +65,10 @@ final class RandomText {
     return text.toString();
   }
 
-  /** The index of the first char that is half a surrogate pair, or -1. Written apart from the encoder under test. */
+  /**
+   * The index of the first char that is half a surrogate pair, or -1. Written apart from the encoder
+   * under test.
+   */
   static int firstHalfPair(final String text) {
     int i = 0;
     while (i < text.length()) {
