@@ -40,6 +40,15 @@ the transactions. `aNodeTheWriterHoldsKeepsItsValuesWhileOthersAreCopiedIntoAFul
 `RecordPageHeapReuseTest` fails on that form. Garbage is now removed only while a flush or the commit
 places the records of a page.
 
+`OverflowSlotSidecarVersioningTest` filled a page with replaced records to push a record out of line,
+which TXN-314 no longer allows. It now fills the page with live records and passes on main and with
+the repair.
+
+The core suite in one process with the heap the build sets by default ends in
+`HOTFormalVerificationTest#scaleAscending200K` without page frames on a machine of 16 GB, on main as
+well: 12 GB of heap leave 512 MB for the frames. With `-PtestHeapMin=1g -PtestHeapMax=4g` and the
+lanes of the CI it runs to its end.
+
 ## Counts on main
 
 `StoredPageCensus` (test sources of the core) decodes every frame of a data file and marks the pages
