@@ -241,6 +241,9 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
    */
   protected final ResourceConfiguration resourceConfig;
 
+  /** Whether records have a DeweyID, which every move has to know. */
+  private final boolean storesDeweyIds;
+
   /**
    * Cached {@link NodeStorageEngineReader} resolved once from {@link #storageEngineReader}. For
    * read-only transactions, this is the reader itself. For write transactions, this is the delegate
@@ -274,6 +277,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     this.currentNode = requireNonNull(documentNode);
     this.isClosed = false;
     this.resourceConfig = resourceSession.getResourceConfig();
+    this.storesDeweyIds = resourceConfig.areDeweyIDsStored;
     this.cachedNodeReader = resolveNodeReader(pageReadTransaction);
     this.cachedWriter = (pageReadTransaction instanceof StorageEngineWriter w)
         ? w
@@ -762,7 +766,8 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
    */
   private boolean moveToSingleton(final long nodeKey, final NodeStorageEngineReader reader) {
     final KeyValueLeafPage page = currentPage;
-    if (page == null || currentPageKey != nodeKey >> Constants.NDP_NODE_COUNT_EXPONENT || page.isClosed()) {
+    // No page is held when the key of the held page is -1, and no node key belongs to page -1.
+    if (currentPageKey != nodeKey >> Constants.NDP_NODE_COUNT_EXPONENT || page.isClosed()) {
       return moveToOtherPage(nodeKey, reader);
     }
     // Same page: the guard this cursor holds covers the new record as well. The page is the complete
@@ -879,22 +884,20 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     final long dirEntry = PageLayout.getDirEntry(slottedPage, slotOffset);
     final int heapOffset = PageLayout.dirEntryHeapOffset(dirEntry);
     final int nodeKindId = PageLayout.dirEntryNodeKindId(dirEntry);
-    final NodeKind kind = nodeKindId > 0
-        ? NodeKind.getKind((byte) nodeKindId)
-        : NodeKind.getKind(slottedPage.get(ValueLayout.JAVA_BYTE, PageLayout.HEAP_START + heapOffset));
+    final int kindId = nodeKindId > 0
+        ? nodeKindId
+        : slottedPage.get(ValueLayout.JAVA_BYTE, PageLayout.HEAP_START + heapOffset) & 0xFF;
+    final NodeKind kind = NodeKind.getKind((byte) kindId);
 
-    if (kind == NodeKind.DELETE) {
-      return RECORD_ABSENT;
-    }
-
-    final ImmutableNode singleton = getSingletonForKind(kind);
+    final ImmutableNode singleton = getSingletonForKind(kindId, kind);
     if (singleton == null) {
-      return RECORD_NOT_INLINE;
+      return kind == NodeKind.DELETE
+          ? RECORD_ABSENT
+          : RECORD_NOT_INLINE;
     }
 
     // MUST always be set on the singleton (even null) to clear what its previous record left.
     // setDeweyIDBytes stores raw bytes lazily — no SirixDeweyID parsing until getDeweyID() is called.
-    final boolean storesDeweyIds = resourceConfig.areDeweyIDsStored;
     final byte[] deweyId = storesDeweyIds
         ? page.getDeweyIdAsByteArray(slotOffset)
         : null;
@@ -1165,11 +1168,11 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   /**
    * Get the singleton instance for a given node kind. Lazily creates singletons on first use.
    *
+   * @param id the id of the kind, not negative
    * @param kind the node kind
    * @return the singleton instance, or null if not supported
    */
-  private ImmutableNode getSingletonForKind(NodeKind kind) {
-    final int id = kind.getId() & 0xFF;
+  private ImmutableNode getSingletonForKind(final int id, final NodeKind kind) {
     if (id >= singletonByKindId.length) {
       return null;
     }
