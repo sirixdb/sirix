@@ -34,6 +34,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -347,23 +348,27 @@ final class RowReadWorkBudgetTest {
     }
   }
 
-  /** Whoever compares a text gets the answer from the row, without a view and its links. */
-  @Test
-  void aTextIsComparedWithoutAView() throws Exception {
+  /** Whoever compares a text gets the answer from the row, without a view and its links, and so does the first question for it. */
+  @ParameterizedTest
+  @EnumSource(value = NodeKind.class, names = {"OBJECT_NAMED_STRING", "STRING_VALUE"})
+  void aTextIsComparedWithoutAView(final NodeKind kind) throws Exception {
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(rows(VersioningType.FULL));
         final JsonResourceSession session = database.beginResourceSession("resource");
         final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx()) {
       long key = KEY;
-      while (!cursor.moveTo(key) || !cursor.isStringValue()) {
+      while (!cursor.moveTo(key) || cursor.getKind() != kind) {
         key++;
       }
       final byte[] text = cursor.getValue().getBytes(StandardCharsets.UTF_8);
-      assertTrue(cursor.moveToParent());
-      assertTrue(cursor.moveTo(key));
-      final WorkCapture.Captured<Boolean> compared =
-          WorkCapture.of(EngineWorkCounters.ROW_READS).call(() -> cursor.valueEquals(text));
-      assertTrue(compared.result());
-      compared.work().assertZero(EngineWorkCounters.ROW_SHAPE_LONGS, "no link is read for a comparison");
+      for (final WorkCapture.ThrowingSupplier<Boolean> question : List.<WorkCapture.ThrowingSupplier<Boolean>>of(
+          () -> cursor.valueEquals(text), () -> Arrays.equals(text, cursor.getValueBytes()),
+          () -> Arrays.equals(text, cursor.getValue().getBytes(StandardCharsets.UTF_8)))) {
+        assertTrue(cursor.moveToParent());
+        assertTrue(cursor.moveTo(key));
+        final WorkCapture.Captured<Boolean> answer = WorkCapture.of(EngineWorkCounters.ROW_READS).call(question);
+        assertTrue(answer.result());
+        answer.work().assertZero(EngineWorkCounters.ROW_SHAPE_LONGS, "no link is read for a text");
+      }
     }
   }
 
