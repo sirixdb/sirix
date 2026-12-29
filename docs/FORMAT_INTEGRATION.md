@@ -149,7 +149,8 @@ what a part adds on top was carried over by hand.
 | Vectors added by a later commit were lost | no longer | main's version (1704) |
 | A projection kept in memory outlived a truncate | yes | `3d66dd2cc` (`NodeStorageEngineWriter.truncateTo`); main gets a repair of all caches from another branch |
 | The cursor of an XML resource never returned a value node (`getValueNode()`; no stored value was wrong) | yes | [write-up](postmortems/xml-value-node-of-the-cursor.md); no part touches it, the mutation lane found it |
-| Node history was wrong after some reverts | yes | part 5; in main pull request 1673 |
+| Node history was wrong after some reverts | yes | part 5; pull request 1673, which is part of this branch |
+| After a truncate a node had the name of the removed revision, or none | yes | `a99e026c9` (`BufferManagerImpl.clearCachesForResource`); [write-up](postmortems/names-cache-after-truncate.md) |
 | An allocation test failed beside tests with mocks | no, the test is new | `5ca22dc1d`, [write-up](postmortems/allocation-test-beside-mocks.md) |
 
 `WholeFormatHistoryDifferentialTest` compares random histories of a store with a plain model: all four
@@ -480,6 +481,11 @@ One more fault of main loses nothing and is repaired here: the recovery of an in
 end of the data file before it read the newest revision root, so it changed a store that this version then refused
 ([postmortem](postmortems/2026-12-29-recovery-cut-before-the-root-was-read.md)).
 
+A second one gave a wrong answer in the process that truncated, and is repaired here too: `truncateTo` left the names of
+the removed revisions in memory, and the commit that took a freed revision number was answered with them
+([postmortem](postmortems/names-cache-after-truncate.md)). The test over reverts and truncations of pull request 1673 had
+cleared every cache to get past it.
+
 | Fault | Smallest example | What happens | Cause |
 |---|---|---|---|
 | **Half a surrogate pair is stored as `?`** (JSON) | `setStringValue("\uD800")`, commit, read | The commit succeeds and the text reads back as `?`. The same holds for inserted strings, for record names and for names in loaded JSON, so two different names can become one. XML refuses such a text. | The text is encoded with `getBytes(UTF_8)`, which replaces what it cannot encode. |
@@ -491,8 +497,11 @@ The histories therefore draw no half surrogate pairs, and the XML ones use neith
 
 ## Left for a pull request
 
-* Main has one more repair in a pull request of its own, 1673 (history after a revert). Part 5 needs its last state, and
-  its version replaces the one here when it is merged.
+* Pull request 1673 (history after a revert) is part of this branch: its last pushed state `7e63d3ada`, the three
+  repairs made after it (`dcbc62e10`: a history read ends at the revision that created the node, `jn:last-existing` asks
+  the newest revision first), and the repairs of the two findings its review had left open (`459a340d3`: the all-time
+  axis of the query functions starts at the creating revision; a prepared reader keeps the histories that need no pruned
+  revision). VER-104, VER-207 and TXN-406 are still `proposed`.
 * `jn:load` tests of the query module fail when `io.sirix.query.function.jn.diff.DiffTest` runs before them in the
   same process, on main too.
 * Three tests of `io.sirix.query.MainTest` store in `bundles/sirix-query/build/sirix-data` and do not clean up, so they
