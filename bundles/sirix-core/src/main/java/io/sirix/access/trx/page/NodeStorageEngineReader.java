@@ -691,11 +691,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       } else {
         if (KeyValueLeafPage.DEBUG_MEMORY_LEAKS && page instanceof KeyValueLeafPage kvl) {
           LOGGER.error(
-              "getValue miss: nodeKey={} offset={} on page {} (type={}, pageRev={}, trxRev={}, closed={}, orphaned={}, guards={}, slotPopulated={}, slottedPageNull={})",
+              "getValue miss: nodeKey={} offset={} on page {} (type={}, pageRev={}, trxRev={}, closed={}, orphaned={}, guards={}, slotPopulated={}, slottedPage={})",
               nodeKey, offset, kvl.getPageKey(), kvl.getIndexType(), kvl.getRevision(), revisionNumber, kvl.isClosed(),
-              kvl.isOrphaned(), kvl.getGuardCount(),
-              kvl.getSlottedPage() != null && PageLayout.isSlotPopulated(kvl.getSlottedPage(), offset),
-              kvl.getSlottedPage() == null);
+              kvl.isOrphaned(), kvl.getGuardCount(), kvl.hasSlottedPageSlot(nodeKey), kvl.getSlottedPage());
         }
         return null;
       }
