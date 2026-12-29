@@ -329,6 +329,8 @@ A flush (TXN-701) writes pages of the transaction into the data file before the 
 
 A held page and its overflow pages are not written. A held page that no change reached between two flushes MUST be written by the second one, unless it is a page at the end that did change. The commit writes the pages that are still held, once.
 
+A page whose overflow pages a flush still has to write goes back into the log and follows with the next flush. It counts as changed for that one, so a page at the end can be held once more. Its overflow pages are in the file by then, so this happens once and no page stays in the log up to the commit because of its overflow pages.
+
 It follows that a page which changes between every two flushes of an import stands in the file at most twice: as its first image and as the image of the revision. A page at the end stands there once for the time it is held. A page that rests for a whole epoch and is changed later is written once more for each such return.
 
 **The bound.** At most 16 record pages are held at a time. If more qualify, those the transaction touched first in this epoch are held and the others are written as before. A held page counts for the number of log entries that starts a flush from the moment the transaction changes it again, as a copy of a written page does. Pages that only rest in the log do not count. The flushes of an import therefore come neither more often nor later than they would if every page were written.

@@ -3,6 +3,7 @@ package io.sirix.cache;
 import io.sirix.index.IndexType;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageReference;
+import io.sirix.settings.Constants;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -191,6 +192,22 @@ final class TransactionIntentLogHeldPagesTest {
     log.noteRecordPageWrittenBefore(written);
 
     assertEquals(List.of(page), flush(), "the page that takes the slot of the written one is new");
+  }
+
+  @Test
+  void aPageItsReferenceNoLongerNamesIsNeitherHeldNorWritten() {
+    final PageReference reference = new PageReference();
+    put(reference);
+    log.noteRecordPageWrittenBefore(reference);
+    reference.setLogKey(Constants.NULL_ID_INT);
+
+    log.holdChangingRecordPages(page -> true);
+    final List<KeyValueLeafPage> toWrite = new ArrayList<>();
+    log.forEachRecordPageToWrite(toWrite::add);
+    log.snapshot();
+
+    assertEquals(List.of(), toWrite);
+    assertEquals(0, log.heldEntryCount(), "holding it would give the former state a new identity");
   }
 
   @Test

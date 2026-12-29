@@ -1369,6 +1369,13 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     return PageLayout.heapAbsoluteOffset(heapEnd);
   }
 
+  /** Called for every record a flush or the commit places: small, so that it is inlined there. */
+  private void reclaimFullHeap() {
+    if (cachedHeapEnd > FULL_HEAP_END) {
+      reclaimHeap();
+    }
+  }
+
   /**
    * Move the live records of a full heap to a new frame, without the bytes that replaced and resized
    * records left behind (TXN-314). Less garbage than {@link #LEAST_GARBAGE} stays, so that a page
@@ -1414,7 +1421,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     // Published before the former frame goes back, for the reason growSlottedPage() gives.
     publishSlottedPage(compacted);
     updateHeapEnd(end);
-    updateHeapUsed(end);
+    assert end == cachedHeapUsed : "live records of " + end + " bytes, counted " + cachedHeapUsed;
     segmentAllocator.release(previous.reinterpret(capacity));
   }
 
@@ -8073,9 +8080,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
           final boolean needsPreservation = PageLayout.isSlotPreserved(slottedPage, i);
           if (needsPreservation && !hasLogicalCarrierShadowingPreservation(i, completePageRef)) {
             // Copies inline or sidecar carrier, preserving kind, Dewey metadata and companion ref.
-            if (cachedHeapEnd > FULL_HEAP_END) {
-              reclaimHeap();
-            }
+            reclaimFullHeap();
             copySlotFromPage(completePageRef, i);
           }
         }
@@ -8105,9 +8110,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
           // their data is already serialized to the slotted page heap via serializeToHeap() in setRecord().
           continue;
         }
-        if (cachedHeapEnd > FULL_HEAP_END) {
-          reclaimHeap();
-        }
+        reclaimFullHeap();
         if (record instanceof FlyweightNode fn) {
           if (fn.isBound()) {
             // Record data is already in the heap via serializeToHeap() — skip serialization.

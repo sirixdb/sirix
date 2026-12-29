@@ -211,6 +211,42 @@ final class FlushWrittenPagesTest {
     }
   }
 
+  /**
+   * Records out of line do not keep their page in the log up to the commit. The flush that takes the
+   * page writes their overflow pages, and the page follows with the next one at the latest.
+   */
+  @Test
+  void aPageWithRecordsOutOfLineIsWritten() {
+    final Path database = directory.resolve("db");
+    Databases.createJsonDatabase(new DatabaseConfiguration(database));
+    final String large = "0123456789".repeat(300);
+    try (final var db = Databases.openJsonDatabase(database)) {
+      db.createResource(ResourceConfiguration.newBuilder(RESOURCE).storeNodeHistory(false).build());
+      try (final var session = db.beginResourceSession(RESOURCE);
+          final JsonNodeTrx wtx =
+              session.beginNodeTrx(Integer.MAX_VALUE, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)) {
+        final NodeStorageEngineWriter writer = (NodeStorageEngineWriter) wtx.getStorageEngineWriter();
+        wtx.insertArrayAsFirstChild();
+        final long text = wtx.insertStringValueAsFirstChild(large + 0).getNodeKey();
+        for (int i = 1; i <= 4 * Constants.NDP_NODE_COUNT; i++) {
+          wtx.insertStringValueAsRightSibling(i % 100 == 0
+              ? large + i
+              : "a");
+        }
+        // Page 3 is at the end: held, put back while its overflow pages are written, held, written.
+        for (int flush = 0; flush < 4; flush++) {
+          writer.asyncFlush();
+          writer.awaitPendingAsyncFlush();
+        }
+        assertEquals(List.of(), pages(writer, IndexType.DOCUMENT));
+
+        assertTrue(wtx.moveTo(text));
+        assertEquals(large + 0, wtx.getValue());
+        wtx.commit();
+      }
+    }
+  }
+
   private static List<Long> pages(final NodeStorageEngineWriter writer, final IndexType index) {
     return writer.getLog()
                  .getList()

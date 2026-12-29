@@ -5751,10 +5751,10 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     // each call; the container is cached once the write path has CoW'd it into the current TIL.
     // A page the last flush held back stays out as well until its first change: the write that finds
     // it here would not tell the log that the page changed (TXN-314).
-    if (resolved != null && !log.isFrozen(reference) && !log.isHeldUnchanged(reference)) {
-      pageContainerCache.put(new IndexLogKey(indexType, recordPageKey, indexNumber, revision), resolved);
-    }
     if (resolved != null) {
+      if (!log.isFrozen(reference) && !log.isHeldUnchanged(reference)) {
+        pageContainerCache.put(new IndexLogKey(indexType, recordPageKey, indexNumber, revision), resolved);
+      }
       readPageResolution.setPageContainer(resolved);
     } else if (isOwnedUncommittedPage(reference.getKey())) {
       readPageResolution.setDurableReference(reference);
