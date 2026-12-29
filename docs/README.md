@@ -27,6 +27,8 @@ here, so the index stays a complete map of the directory. A new document needs a
 
 | Doc | Status | What it covers |
 |-----|--------|----------------|
+| [FIRST_PROGRAM.md](FIRST_PROGRAM.md) | Guide | Your first Java program: store a document, change it, see what changed, ask with both dates; JSON and XML, Maven and Gradle. |
+| [examples/first-program](examples/first-program/README.md) | Guide | The project of that page, ready to copy: commands and what each program shows. |
 | [QUICKSTART.md](QUICKSTART.md) | Guide | Start the REST server, query versioned data, diff and revert an edit. |
 | [AGENT_QUICKSTART.md](AGENT_QUICKSTART.md) | Guide | Reversible JVM, REST and JSONiq workflows, timestamp selection and retention. |
 | [FIRST_HOUR.md](FIRST_HOUR.md) | Report | How far a stranger gets in one hour, which start options are needed, and open decisions. |

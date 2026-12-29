@@ -438,7 +438,7 @@ Every comparison of two JSON revisions MUST use this rule: the flat diff in all 
 - **Code:** [JsonFMSE.java](../bundles/sirix-core/src/main/java/io/sirix/diff/algorithm/fmse/json/JsonFMSE.java):`matchFieldsByName`
 - **Verified by:** [JsonNewVersionPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/JsonNewVersionPropertyTest.java); [JsonNewVersionTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/JsonNewVersionTest.java)
 - **Evidence class:** code+test (local execution)
-- **Gap/note:** Array elements have no name. They are matched by similarity, as before, and this requirement promises nothing for them: an element of which half or more changed becomes a new node. A key of its own for array elements, such as an `id` member, is open for the maintainer ([decision](../docs/FIRST_HOUR.md#decisions-for-the-maintainer)).
+- **Gap/note:** Array elements have no name. They are matched by similarity, as before, and this requirement promises nothing for them: an element of which half or more changed becomes a new node. A key of its own for array elements, such as an `id` member, is open for the maintainer ([decision](../docs/FIRST_HOUR.md#decisions-for-the-maintainer)). That each member is visited once is checked by reading the code, not by a test.
 
 When a complete new JSON document is imported over an old one (`jn:import`, [JAPI-118](#japi-118--a-new-version-in-one-call)), the history of a field MUST NOT end because its value changed. A node is **kept** if
 

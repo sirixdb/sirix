@@ -15,3 +15,4 @@ mvn -q compile exec:exec     # or
 
 The JVM options a program needs are in [`pom.xml`](pom.xml) and
 [`build.gradle.kts`](build.gradle.kts), each with its reason.
+The steps are explained in [Your first program](../../FIRST_PROGRAM.md).
