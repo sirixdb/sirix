@@ -374,7 +374,8 @@ final class PackedColumnEncoder {
   }
 
   private void addLetters(final int from, final int count) {
-    for (int letter = from; letter < from + count; letter++) {
+    int letter = from;
+    for (int left = count; left != 0; left--, letter++) {
       if (letter < LETTERS_OF_WORD) {
         lowLetters |= 1L << letter;
       } else {
@@ -484,8 +485,8 @@ final class PackedColumnEncoder {
   void writeNumbers(final int found, final RowBytes out) {
     out.reserve(SCALE_BYTES + Long.BYTES + laneBytes(found, width));
     writeNumberHead(out);
-    for (int text = 0; text < found; text++) {
-      numbers[text] = code(text);
+    for (int left = found; left != 0; left--) {
+      numbers[left - 1] = code(left - 1);
     }
     out.appendLane(numbers, 0, found, width);
   }

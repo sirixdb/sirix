@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayOutputStream;
 import java.lang.foreign.MemorySegment;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -79,6 +80,29 @@ final class PackedColumnEncoderPropertyTest {
     return texts;
   }
 
+  /** Decimals as they are stored: tag, length, digits, and the scale with its sign. */
+  private static List<byte[]> decimals(final Random random, final int different) {
+    final long base = random.nextLong() >> random.nextInt(64);
+    final int bits = 1 + random.nextInt(random.nextBoolean()
+        ? 63
+        : 12);
+    final int scale = random.nextInt(4);
+    final int scales = 1 + random.nextInt(random.nextBoolean()
+        ? 3
+        : 60);
+    final List<byte[]> values = new ArrayList<>();
+    for (int value = 0; value < different; value++) {
+      final byte[] digits = BigInteger.valueOf(base + (random.nextLong() >>> 64 - bits)).toByteArray();
+      final byte[] bytes = new byte[digits.length + 3];
+      bytes[0] = 5;
+      bytes[1] = (byte) digits.length;
+      System.arraycopy(digits, 0, bytes, 2, digits.length);
+      bytes[bytes.length - 1] = (byte) (scale + random.nextInt(scales) << 1);
+      values.add(bytes);
+    }
+    return values;
+  }
+
   private static List<byte[]> letters(final Random random, final int different) {
     final int length = random.nextInt(8) == 0
         ? 126 + random.nextInt(4)
@@ -111,13 +135,15 @@ final class PackedColumnEncoderPropertyTest {
     return texts;
   }
 
-  private static List<byte[]> column(final Random random) {
+  private static List<byte[]> column(final Random random, final boolean decimals) {
     final int different = 1 + random.nextInt(random.nextBoolean()
         ? 6
         : 60);
-    final List<byte[]> texts = random.nextBoolean()
-        ? numbers(random, different)
-        : letters(random, different);
+    final List<byte[]> texts = decimals
+        ? decimals(random, different)
+        : random.nextBoolean()
+            ? numbers(random, different)
+            : letters(random, different);
     final int values = different + (random.nextBoolean()
         ? 0
         : random.nextInt(3 * different));
@@ -127,7 +153,7 @@ final class PackedColumnEncoderPropertyTest {
     return texts;
   }
 
-  private void requireChoice(final List<byte[]> values, final Set<String> forms) {
+  private void requireChoice(final boolean decimals, final List<byte[]> values, final Set<String> forms) {
     final Texts texts = Texts.of(values);
     final int found = texts.different.size();
     final long all = values.stream().mapToLong(value -> value.length).sum();
@@ -136,9 +162,9 @@ final class PackedColumnEncoderPropertyTest {
     final long plain = RowColumnEncoder.keepsTextsInRows(values.size(), found, all, kept)
         ? RowColumnEncoder.ownBits(values.size(), all, longest)
         : RowColumnEncoder.dictionaryBits(values.size(), found, kept);
-    final PackedColumnModel.Choice expected = PackedColumnModel.choose(false, values);
+    final PackedColumnModel.Choice expected = PackedColumnModel.choose(decimals, values);
     final long bits =
-        encoder.choose(false, texts.memory, texts.at, texts.length, texts.order, 0, found, values.size(), plain);
+        encoder.choose(decimals, texts.memory, texts.at, texts.length, texts.order, 0, found, values.size(), plain);
     assertEquals(expected.bits(), bits);
     final int form = Math.max(PackedColumnEncoder.NONE, FORMS.indexOf(expected.form()));
     assertEquals(FORMS.get(form), FORMS.get(encoder.form));
@@ -172,7 +198,13 @@ final class PackedColumnEncoderPropertyTest {
 
   @Property(tries = 3_000)
   void theFormIsThatOfTheTable(@ForAll final long seed) {
-    requireChoice(column(new Random(seed)), new TreeSet<>());
+    requireChoice(false, column(new Random(seed), false), new TreeSet<>());
+  }
+
+  /** A number and a scale that need more than 64 bits together leave the column as it is. */
+  @Property(tries = 3_000)
+  void theFormOfDecimalsIsThatOfTheTable(@ForAll final long seed) {
+    requireChoice(true, column(new Random(seed), true), new TreeSet<>());
   }
 
   /** The property says nothing about equal sizes unless there are some. */
@@ -180,7 +212,7 @@ final class PackedColumnEncoderPropertyTest {
   void eachFormIsTakenIfItIsHardlyLess() {
     final Set<String> forms = new TreeSet<>();
     for (int seed = 0; seed < 60_000; seed++) {
-      requireChoice(column(new Random(seed)), forms);
+      requireChoice(false, column(new Random(seed), false), forms);
     }
     assertTrue(forms.containsAll(FORMS), forms::toString);
     for (final String form : FORMS.subList(1, FORMS.size())) {

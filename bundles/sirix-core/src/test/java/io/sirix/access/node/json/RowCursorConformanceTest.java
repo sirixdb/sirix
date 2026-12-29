@@ -455,6 +455,16 @@ final class RowCursorConformanceTest {
               askEverything(cursor, other);
               cursor.moveTo(asKey);
             });
+        if (expected.isStringValue()) {
+          final byte[] value = expected.getValue().getBytes(StandardCharsets.UTF_8);
+          for (final boolean isSame : new boolean[] {true, false}) {
+            askEverything(cursor, other);
+            assertTrue(cursor.moveTo(key));
+            assertEquals(isSame, cursor.valueEquals(isSame
+                ? value
+                : Arrays.copyOf(value, value.length + 1)), where);
+          }
+        }
         final Object expectedView = view(expected);
         for (final Method accessor : accessorsOf(expectedView.getClass())) {
           if (!isValue(accessor)) {

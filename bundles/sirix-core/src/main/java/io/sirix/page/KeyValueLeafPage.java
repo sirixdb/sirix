@@ -4894,13 +4894,13 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       return null;
     }
     final RowPage readable = readableRows;
-    if (readable != null) {
-      return readable;
+    if (readable == null) {
+      final RowLeaf leaf = rowLeaf;
+      if (leaf != null) {
+        leaf.rows(recordPageKey); // says that the page was not opened
+      }
     }
-    final RowLeaf leaf = rowLeaf;
-    return leaf == null
-        ? null
-        : leaf.rows(recordPageKey); // says that the page was not opened
+    return readable;
   }
 
   /**
