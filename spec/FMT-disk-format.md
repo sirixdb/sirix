@@ -1642,6 +1642,12 @@ changes, renames or removes a file below a release directory that exists on its 
 release that adds a form freezes a directory of its own with the members that hold it; the older
 directories stay.
 
+The guard's `check --base-sha` argument MUST be exactly 40 lower-case hexadecimal digits.
+It MUST reject any other value with an argument error explaining that form before starting any
+process, and pass only the validated match to Git. Branch names, abbreviated IDs, leading dashes,
+trailing newlines, upper-case digits and empty values are not accepted. The pull-request job supplies
+`github.event.pull_request.base.sha`; push events skip this job.
+
 ### FMT-501 — Descendant-count field of container records
 
 - **Level:** MUST

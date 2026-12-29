@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'frozen_corpus.py'
 SPEC = importlib.util.spec_from_file_location('frozen_corpus', SCRIPT)
@@ -212,6 +213,37 @@ class FrozenCorpusTest(unittest.TestCase):
         self.commit()
         with self.assertRaises(subprocess.CalledProcessError):
             self.check('0' * 40)
+
+    def test_invalid_base_ids_are_refused_before_starting_any_process(self):
+        # FMT-408 defines the accepted ID form, independently of Git's ref parser.
+        # Reject accepting a branch/abbreviation or allowing a partial regex match.
+        invalid = ('main', 'abcdef0', '-' + 'a' * 39, 'a' * 40 + '\n',
+                   'ABCDEF0123' * 4, '', 'a' * 39, 'a' * 41, 'g' * 40)
+        for value in invalid:
+            with self.subTest(value=value):
+                error = io.StringIO()
+                with mock.patch.object(subprocess, 'Popen',
+                                       side_effect=AssertionError('invalid base started a process')) as process, \
+                        contextlib.redirect_stderr(error), \
+                        self.assertRaises(SystemExit) as refused:
+                    frozen_corpus.main(['check', '--base-sha=' + value,
+                                        '--root', str(self.root)])
+                self.assertEqual(2, refused.exception.code)
+                self.assertIn('--base-sha', error.getvalue())
+                self.assertIn('40 lower-case hexadecimal digits', error.getvalue())
+                process.assert_not_called()
+
+    def test_full_base_id_works_with_both_argument_spellings(self):
+        base = self.commit()
+        self.write('README.md', b'A changed repository\n')
+        self.commit()
+        for arguments in (['--base-sha', base], ['--base-sha=' + base]):
+            with self.subTest(arguments=arguments):
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output):
+                    status = frozen_corpus.main(['check', *arguments, '--root', str(self.root)])
+                self.assertEqual(0, status)
+                self.assertEqual('No frozen file changed.\n', output.getvalue())
 
 
 if __name__ == '__main__':
