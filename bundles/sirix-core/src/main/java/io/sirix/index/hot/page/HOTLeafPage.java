@@ -985,6 +985,30 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   }
 
   /**
+   * {@link #findEntry(byte[])} for keys that are looked up in ascending order. Two places are
+   * compared before the leaf is searched: the key is mostly at the first one, or belongs there.
+   *
+   * @param key the search key (full key including prefix)
+   * @param from a place in this leaf; every entry in front of it has a smaller key, as behind the
+   *        result for a smaller key
+   * @return index if found, or -(insertionPoint + 1) if not found
+   */
+  public int findEntryFrom(final byte[] key, final int from) {
+    final int stop = Math.min(from + 2, entryCount);
+    for (int at = from; at < stop; at++) {
+      final int order = compareNeighbour(at, key);
+      if (order >= 0) {
+        return order == 0
+            ? at
+            : -at - 1;
+      }
+    }
+    return stop == entryCount
+        ? -stop - 1
+        : findEntry(key);
+  }
+
+  /**
    * Fill one missing opaque-slot entry during read reconstruction. The private result's routing index
    * would be invalidated by every inserted entry; binary search avoids repeatedly building it, and
    * the known insertion point avoids a second search. Prefix adjustment, packed bytes, insertion

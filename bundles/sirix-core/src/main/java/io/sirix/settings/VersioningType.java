@@ -2031,6 +2031,10 @@ public enum VersioningType {
     final HOTLeafPage oldest = fragmentsNewestFirst.get(fragmentCount - 1);
     final boolean projectionValues = oldest.getIndexType().hasOpaqueValues();
     final int oldestEntryCount = oldest.getEntryCount();
+    // The keys ascend, so the search in each leaf goes on behind the key before.
+    final int[] places = new int[fragmentCount - 1];
+    int place = 0;
+    byte[] key = {};
     for (int j = 0; j < oldestEntryCount; j++) {
       // An aging entry only needs classification. The slot handle avoids unpacking a posting
       // or wrapping a projection value slice.
@@ -2042,18 +2046,24 @@ public enum VersioningType {
       if (tombstone) {
         continue;
       }
-      final byte[] key = oldest.getKey(j);
+      key = nextKey(oldest, j, key);
       boolean shadowedByNewerFragment = false;
       for (int f = 0; f < fragmentCount - 1; f++) {
-        if (fragmentsNewestFirst.get(f).findEntry(key) >= 0) {
+        final int found = fragmentsNewestFirst.get(f).findEntryFrom(key, places[f]);
+        if (found >= 0) {
+          places[f] = found + 1;
           shadowedByNewerFragment = true; // a newer in-window fragment already carries this key
           break;
         }
+        places[f] = -found - 1;
       }
       if (shadowedByNewerFragment) {
         continue;
       }
-      final int idx = modifiedLeaf.findEntry(key);
+      final int idx = modifiedLeaf.findEntryFrom(key, place);
+      place = idx < 0
+          ? -idx - 1
+          : idx + 1;
       if (idx >= 0) {
         // NOTE WHAT IS RE-EMITTED: the entry of modifiedLeaf — the CURRENT combined state — and
         // never the aging fragment's bytes. That is why carry-forward cannot resurrect a deleted
@@ -2070,6 +2080,16 @@ public enum VersioningType {
     if (HOT_MERGE_DIAG) {
       CARRY_FORWARD_ENTRIES_REEMITTED.add(reemitted);
     }
+  }
+
+  /** The key of an entry, in the array of the key before when both have the same length. */
+  private static byte[] nextKey(final HOTLeafPage leaf, final int index, final byte[] keyBefore) {
+    final int length = leaf.getKeyLength(index);
+    final byte[] key = keyBefore.length == length
+        ? keyBefore
+        : new byte[length];
+    leaf.copyKeyPrefix(index, key);
+    return key;
   }
 
   /**
@@ -2089,9 +2109,15 @@ public enum VersioningType {
    */
   public static void carryForwardDifferentialDelta(final HOTLeafPage priorDelta, final HOTLeafPage modifiedLeaf) {
     final int priorEntryCount = priorDelta.getEntryCount();
+    // The keys ascend, so the search goes on behind the key before.
+    int place = 0;
+    byte[] key = {};
     for (int j = 0; j < priorEntryCount; j++) {
-      final byte[] key = priorDelta.getKey(j);
-      final int idx = modifiedLeaf.findEntry(key);
+      key = nextKey(priorDelta, j, key);
+      final int idx = modifiedLeaf.findEntryFrom(key, place);
+      place = idx < 0
+          ? -idx - 1
+          : idx + 1;
       if (idx >= 0) {
         modifiedLeaf.markEntryDirty(idx);
       }

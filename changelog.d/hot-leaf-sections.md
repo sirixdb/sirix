@@ -8,3 +8,5 @@ section: Changed
   ([FMT-233 to FMT-236](spec/FMT-disk-format.md#fmt-233--hot-leaf-sections)). A lookup searches the
   packed keys, and a loaded leaf is never expanded. This replaces the earlier leaf form: **stores
   written before are not read any more** and must be loaded again.
+  A commit that rewrites index leaves goes through old and new entries side by side instead of
+  searching each key, and copies their keys into one buffer.
