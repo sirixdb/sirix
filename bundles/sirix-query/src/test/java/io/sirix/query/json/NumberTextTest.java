@@ -10,7 +10,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
-/** The text XPath gives a double or float (XQuery functions and operators, casting to xs:string). */
+/**
+ * The text XPath gives a double or float (XQuery functions and operators, casting to xs:string).
+ */
 @Verifies("TXN-921")
 class NumberTextTest {
 

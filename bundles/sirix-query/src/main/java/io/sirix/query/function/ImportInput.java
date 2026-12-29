@@ -118,16 +118,8 @@ public final class ImportInput {
       case Atomic atomic when atomic.type() == Type.BOOL -> writer.value(atomic.booleanValue());
       case Atomic atomic when atomic.type() == Type.NULL -> writer.nullValue();
       case Atomic atomic -> writer.value(atomic.stringValue());
-      case Item _ -> throw invalidContent("JSON");
-      default -> {
-        writer.beginArray();
-        try (final Iter items = value.iterate()) {
-          for (Item item; (item = items.next()) != null;) {
-            write(writer, item);
-          }
-        }
-        writer.endArray();
-      }
+      // A member of an object and an element of an array is an item or nothing, never a sequence.
+      default -> throw invalidContent("JSON");
     }
   }
 

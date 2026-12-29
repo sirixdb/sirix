@@ -11,6 +11,9 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
 import io.brackit.query.Query;
+import io.brackit.query.atomic.Atomic;
+import io.brackit.query.atomic.Numeric;
+import io.brackit.query.jdm.Type;
 import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.spec.Verifies;
 import java.io.ByteArrayOutputStream;
@@ -90,15 +93,15 @@ final class ExactValueQueryTest {
   }
 
   /** A value of a query, and the JSON it is stored as. */
-  private static final List<String> VALUES = List.of("5|5", "0.10|0.1", "1.50E0|1.5", "1e10|1e10", "1e23|1e23", "-3.5E-50|-3.5e-50", "2147483648|2147483648",
-          "9223372036854775807|9223372036854775807", "-9223372036854775809|-9223372036854775809",
-          "xs:unsignedLong(\"18446744073709551615\")|18446744073709551615", "xs:byte(3)|3",
-          "xs:float(0.41459957)|0.41459957", "xs:decimal(\"1.500\")|1.5", "\"text\"|\"text\"", "true()|true",
-          "null|null", "xs:date(\"2020-01-02\")|\"2020-01-02\"", "xs:dayTimeDuration(\"P1D\")|\"P1D\"",
-          "xs:anyURI('u')|\"u\"", "$s[0]|7", "$s[1]|0.1", "$s[2]|\"s\"", "$s[3]|null",
-          "$s[4]|{\"n\":123456789012345678901234567890}", "$s[4].n|123456789012345678901234567890", "$s[5]|true",
-          "$s[6]|3.5e50", "$s[7]|-9223372036854775808", "$s[8]|2.5E-40", "{\"d\":1e10}|{\"d\":1e10}",
-          "[1,xs:date(\"2020-01-02\"),1e10,$s[6]]|[1,\"2020-01-02\",1e10,3.5e50]");
+  private static final List<String> VALUES = List.of("5|5", "0.10|0.1", "1.50E0|1.5", "1e10|1e10", "1e23|1e23",
+      "-3.5E-50|-3.5e-50", "2147483648|2147483648", "9223372036854775807|9223372036854775807",
+      "-9223372036854775809|-9223372036854775809", "xs:unsignedLong(\"18446744073709551615\")|18446744073709551615",
+      "xs:byte(3)|3", "xs:float(0.41459957)|0.41459957", "xs:decimal(\"1.500\")|1.5", "\"text\"|\"text\"",
+      "true()|true", "null|null", "xs:date(\"2020-01-02\")|\"2020-01-02\"", "xs:dayTimeDuration(\"P1D\")|\"P1D\"",
+      "xs:anyURI('u')|\"u\"", "$s[0]|7", "$s[1]|0.1", "$s[2]|\"s\"", "$s[3]|null",
+      "$s[4]|{\"n\":123456789012345678901234567890}", "$s[4].n|123456789012345678901234567890", "$s[5]|true",
+      "$s[6]|3.5e50", "$s[7]|-9223372036854775808", "$s[8]|2.5E-40", "{\"d\":1e10}|{\"d\":1e10}",
+      "[1,xs:date(\"2020-01-02\"),1e10,$s[6]]|[1,\"2020-01-02\",1e10,3.5e50]");
 
   /** Each value, given to a place and to an item that was bound to a variable before. */
   static Stream<Arguments> updates() {
@@ -229,6 +232,21 @@ final class ExactValueQueryTest {
       assertEquals(printed, run("jn:doc('exact','one')[0] cast as " + type), type);
       assertEquals(printed, run("let $n := jn:doc('exact','one')[0] return " + type + "($n)"), type);
       assertEquals(printed, run("jn:doc('exact','one')[1] cast as " + type), type + " of a float");
+    }
+    try (final SirixQueryContext context = SirixQueryContext.createWithJsonStore(store);
+        final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
+      for (int position = 0; position < 2; position++) {
+        final Atomic item = (Atomic) new Query(chain, "jn:doc('exact','one')[" + position + "]").evaluate(context);
+        for (final Type type : List.of(Type.STR, Type.UNA, Type.DBL)) {
+          final Atomic cast = item.asType(type);
+          assertEquals(type, cast.type());
+          if (type == Type.DBL) {
+            assertEquals(((Numeric) item).doubleValue(), ((Numeric) cast).doubleValue());
+          } else {
+            assertEquals(printed, cast.stringValue());
+          }
+        }
+      }
     }
     assertEquals("true", run("(jn:doc('exact','one')[0] cast as xs:double) eq xs:double('" + number + "')"));
   }

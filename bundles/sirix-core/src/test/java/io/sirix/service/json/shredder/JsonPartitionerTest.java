@@ -36,10 +36,11 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Coverage for {@link JsonPartitioner}: layout detection, record-aligned cutting, and the round-trip
- * property that matters most — <em>reading every partition in index order must reproduce the input's
- * record sequence exactly</em>. A partitioner that loses, duplicates or reorders a record would
- * silently corrupt an ingest, so nearly every case asserts that property rather than the cut offsets.
+ * Coverage for {@link JsonPartitioner}: layout detection, record-aligned cutting, and the
+ * round-trip property that matters most — <em>reading every partition in index order must reproduce
+ * the input's record sequence exactly</em>. A partitioner that loses, duplicates or reorders a
+ * record would silently corrupt an ingest, so nearly every case asserts that property rather than
+ * the cut offsets.
  *
  * @author Johannes Lichtenberger
  */
@@ -54,14 +55,13 @@ final class JsonPartitionerTest {
   // ==================== Layout detection ====================
 
   @ParameterizedTest
-  @CsvSource(delimiter = '|', value = {
-      "[{\"a\":1},{\"b\":2}]                     | ARRAY",
-      "[1,2,3]                                   | ARRAY",
-      "[]                                        | ARRAY",
-      "{\"a\":1}{\"b\":2}                        | NEWLINE_DELIMITED",
-      "{\"a\":1,\"b\":{\"c\":2}}                 | SINGLE_DOCUMENT",
-      "42                                        | SINGLE_DOCUMENT",
-      "\"hello\"                                 | SINGLE_DOCUMENT"})
+  @CsvSource(delimiter = '|',
+      value = {"[{\"a\":1},{\"b\":2}]                     | ARRAY", "[1,2,3]                                   | ARRAY",
+          "[]                                        | ARRAY",
+          "{\"a\":1}{\"b\":2}                        | NEWLINE_DELIMITED",
+          "{\"a\":1,\"b\":{\"c\":2}}                 | SINGLE_DOCUMENT",
+          "42                                        | SINGLE_DOCUMENT",
+          "\"hello\"                                 | SINGLE_DOCUMENT"})
   void detectsLayout(final String json, final Format expected) throws IOException {
     assertEquals(expected, plan(json, 4).format());
   }
@@ -154,18 +154,12 @@ final class JsonPartitionerTest {
   // ==================== Round-trip ====================
 
   @ParameterizedTest
-  @ValueSource(strings = {
-      "[{\"a\":1},{\"b\":[1,2,3]},{\"c\":{\"d\":\"x\"}},{\"e\":null},{\"f\":true}]",
-      "[1,2,3,4,5,6,7]",
-      "[\"a\",\"b\",\"c\",\"d\"]",
-      "[[1,[2,3]],[4],[[5,6],7]]",
-      "[\n  {\"a\": 1},\n  {\"b\": 2},\n  {\"c\": 3}\n]",
-      "{\"a\":1}\n{\"b\":2}\n{\"c\":3}\n",
-      "{\"a\":1}{\"b\":2}{\"c\":3}",
-      "{\n \"a\":1\n}\n{\n \"b\":2\n}",
-      "[1,2]\n[3,4]\n[5,6]",
-      "{\"meta\":{\"n\":3},\"data\":[{\"a\":1},{\"b\":2},{\"c\":3}]}",
-      "{\"o\":{\"p\":{\"q\":[{\"a\":1},{\"b\":2},{\"c\":3}]}}}"})
+  @ValueSource(
+      strings = {"[{\"a\":1},{\"b\":[1,2,3]},{\"c\":{\"d\":\"x\"}},{\"e\":null},{\"f\":true}]", "[1,2,3,4,5,6,7]",
+          "[\"a\",\"b\",\"c\",\"d\"]", "[[1,[2,3]],[4],[[5,6],7]]", "[\n  {\"a\": 1},\n  {\"b\": 2},\n  {\"c\": 3}\n]",
+          "{\"a\":1}\n{\"b\":2}\n{\"c\":3}\n", "{\"a\":1}{\"b\":2}{\"c\":3}", "{\n \"a\":1\n}\n{\n \"b\":2\n}",
+          "[1,2]\n[3,4]\n[5,6]", "{\"meta\":{\"n\":3},\"data\":[{\"a\":1},{\"b\":2},{\"c\":3}]}",
+          "{\"o\":{\"p\":{\"q\":[{\"a\":1},{\"b\":2},{\"c\":3}]}}}"})
   void readingEveryPartitionReproducesTheRecordSequence(final String json) throws IOException {
     for (int partitions = 1; partitions <= 6; partitions++) {
       assertRoundTrip(json, partitions);
@@ -177,13 +171,10 @@ final class JsonPartitionerTest {
    * bracket or a quote in a value must never end a record.
    */
   @ParameterizedTest
-  @ValueSource(strings = {
-      "[{\"a\":\"x,y\"},{\"b\":\"],[\"},{\"c\":\"}{\"}]",
+  @ValueSource(strings = {"[{\"a\":\"x,y\"},{\"b\":\"],[\"},{\"c\":\"}{\"}]",
       "[{\"a\":\"back\\\\slash\"},{\"b\":\"quote\\\"inside\"},{\"c\":1}]",
-      "[{\"a\":\"trailing backslash pair \\\\\\\\\"},{\"b\":2}]",
-      "{\"a\":\"newline\\nin string\"}\n{\"b\":2}",
-      "[{\"kü\":\"ößü\"},{\"emoji\":\"😀\"},{\"c\":\"日本語\"}]",
-      "{\"d\":[{\"a\":\"],[\"},{\"b\":\"x,y\"},{\"c\":3}]}"})
+      "[{\"a\":\"trailing backslash pair \\\\\\\\\"},{\"b\":2}]", "{\"a\":\"newline\\nin string\"}\n{\"b\":2}",
+      "[{\"kü\":\"ößü\"},{\"emoji\":\"😀\"},{\"c\":\"日本語\"}]", "{\"d\":[{\"a\":\"],[\"},{\"b\":\"x,y\"},{\"c\":3}]}"})
   void separatorsInsideStringLiteralsDoNotSplitRecords(final String json) throws IOException {
     for (int partitions = 2; partitions <= 4; partitions++) {
       assertRoundTrip(json, partitions);
@@ -228,7 +219,9 @@ final class JsonPartitionerTest {
     final Plan plan = plan(json, 4);
 
     assertEquals(Format.NEWLINE_DELIMITED, plan.format());
-    assertEquals(2L + (json.equals("\"a\"\"b\"\"c\"") ? 1L : 0L), plan.recordCount());
+    assertEquals(2L + (json.equals("\"a\"\"b\"\"c\"")
+        ? 1L
+        : 0L), plan.recordCount());
     assertRoundTrip(json, 4);
   }
 
@@ -236,19 +229,16 @@ final class JsonPartitionerTest {
    * Gson's reader accepts comments, so a commented input reaches the partitioner — but the byte
    * scanner does not model them, and cutting at a comma inside a comment would slice a record in two.
    *
-   * <p>Refusing is the only safe answer. Degrading to a whole-file {@code SINGLE_DOCUMENT} partition
+   * <p>
+   * Refusing is the only safe answer. Degrading to a whole-file {@code SINGLE_DOCUMENT} partition
    * looks safer and is not: such a partition is handed to the shredder verbatim, and reading a
    * concatenated-record file as a single JSON value stops after the first record — trading a loud
    * failure for silent data loss.
    */
   @ParameterizedTest
-  @ValueSource(strings = {
-      "[{\"a\":1}, /* [x], y */ {\"b\":2}, {\"c\":3}]",
-      "[{\"a\":1},\n// hi, there\n{\"b\":2}]",
-      "[{\"a\":1}, // note ]\n {\"b\":2}]",
-      "// generated by exporter\n{\"a\":1}\n{\"b\":2}\n{\"c\":3}\n",
-      "# exported by tool, v2\n{\"a\":1}\n{\"b\":2}\n",
-      "[{\"a\":1}, # note, here\n {\"b\":2}]"})
+  @ValueSource(strings = {"[{\"a\":1}, /* [x], y */ {\"b\":2}, {\"c\":3}]", "[{\"a\":1},\n// hi, there\n{\"b\":2}]",
+      "[{\"a\":1}, // note ]\n {\"b\":2}]", "// generated by exporter\n{\"a\":1}\n{\"b\":2}\n{\"c\":3}\n",
+      "# exported by tool, v2\n{\"a\":1}\n{\"b\":2}\n", "[{\"a\":1}, # note, here\n {\"b\":2}]"})
   void commentedInputIsRefusedRatherThanCutBlindly(final String json) throws IOException {
     final Path file = write(json);
 
@@ -259,16 +249,13 @@ final class JsonPartitionerTest {
 
   /**
    * Gson's reader is lenient and accepts single-quoted strings, so the scanner must know them too.
-   * Otherwise a separator inside {@code 'a,b'} reads as real structure and the cut lands mid-literal —
-   * which either fails the whole parallel ingest or, when both fragments happen to parse, corrupts the
-   * records silently.
+   * Otherwise a separator inside {@code 'a,b'} reads as real structure and the cut lands mid-literal
+   * — which either fails the whole parallel ingest or, when both fragments happen to parse, corrupts
+   * the records silently.
    */
   @ParameterizedTest
-  @ValueSource(strings = {
-      "['aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,x','c','d']",
-      "[{'k':'v,w'},{'k2':'],['},{\"k3\":\"z\"}]",
-      "['a b','c d']",
-      "['it\\'s escaped','next']"})
+  @ValueSource(strings = {"['aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,x','c','d']",
+      "[{'k':'v,w'},{'k2':'],['},{\"k3\":\"z\"}]", "['a b','c d']", "['it\\'s escaped','next']"})
   void singleQuotedStringsAreNeverCutThrough(final String json) throws IOException {
     for (int partitions = 1; partitions <= 4; partitions++) {
       assertRoundTrip(json, partitions);
@@ -300,8 +287,8 @@ final class JsonPartitionerTest {
 
   /**
    * Java bytes are signed, so a naive {@code b > ' '} content test reads every byte of a multi-byte
-   * UTF-8 sequence as whitespace — and a trailing record made only of those bytes is then dropped from
-   * the plan without a word.
+   * UTF-8 sequence as whitespace — and a trailing record made only of those bytes is then dropped
+   * from the plan without a word.
    */
   @ParameterizedTest
   @ValueSource(strings = {"[\"aaaaaaaaaa\",\"bbbbbbbbbb\",ü]", "[1,2,日本]", "{\"d\":[1,2,ü]}"})
@@ -332,8 +319,8 @@ final class JsonPartitionerTest {
   void anAssertedFormatTheDataDoesNotHaveIsRejected() throws IOException {
     final Path ndjson = write("{\"a\":1}\n{\"b\":2}\n{\"c\":3}");
 
-    final SirixIOException failure = assertThrows(SirixIOException.class,
-        () -> JsonPartitioner.plan(ndjson, 4, Format.ARRAY, NO_MINIMUM, null));
+    final SirixIOException failure =
+        assertThrows(SirixIOException.class, () -> JsonPartitioner.plan(ndjson, 4, Format.ARRAY, NO_MINIMUM, null));
     assertTrue(failure.getMessage().contains("does not have the requested"), failure.getMessage());
   }
 
@@ -441,8 +428,7 @@ final class JsonPartitionerTest {
       assertTrue(partition.byteLength() > 0L, "partition " + i + " is empty");
       if (previousEnd >= 0L) {
         // Consecutive partitions abut, save for the single separator byte the cut consumed.
-        assertTrue(partition.startOffset() - previousEnd <= 1L,
-            "gap between partitions " + (i - 1) + " and " + i);
+        assertTrue(partition.startOffset() - previousEnd <= 1L, "gap between partitions " + (i - 1) + " and " + i);
         assertTrue(partition.startOffset() >= previousEnd, "partitions " + (i - 1) + " and " + i + " overlap");
       }
       previousEnd = partition.endOffsetExclusive();
@@ -679,8 +665,7 @@ final class JsonPartitionerTest {
   void partitionedReadersIsEquivalentToPlanThenReaders() throws IOException {
     final Path file = write(arrayOfObjects(500));
 
-    assertEquals(JsonPartitioner.plan(file, 4).partitions().size(),
-        JsonPartitioner.partitionedReaders(file, 4).size());
+    assertEquals(JsonPartitioner.plan(file, 4).partitions().size(), JsonPartitioner.partitionedReaders(file, 4).size());
   }
 
   // ==================== Helpers ====================

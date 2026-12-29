@@ -34,7 +34,8 @@ final class XmlMovedSubtreeDeweyIDsTest {
 
   /** Several elements with attributes and namespaces on one level, and some without. */
   private static final String DOCUMENT = "<r><from><a x='1' y='2' xmlns:p='urn:p' xmlns:q='urn:q'><b z='3'/><c/>"
-      + "<d z='4' w='5'/></a><e v='6'><f u='7' xmlns:s='urn:s'/>text" + LONG + "<g/></e><h/></from><to><i/><j/></to></r>";
+      + "<d z='4' w='5'/></a><e v='6'><f u='7' xmlns:s='urn:s'/>text" + LONG
+      + "<g/></e><h/></from><to><i/><j/></to></r>";
 
   @TempDir
   Path directory;

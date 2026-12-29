@@ -130,7 +130,8 @@ class MemberValueFormsTest {
       assertSame(writer, writer.insertObjectRecordAsLastChild("o", new ObjectValue()));
       writer.commit();
     }
-    assertEquals("[{\"a\":\"first\"},{\"a\":\"left\",\"m\":1,\"o\":{}},{\"m\":2,\"a\":\"right\"},{\"m\":3,\"a\":\"zuletzt\"}]",
+    assertEquals(
+        "[{\"a\":\"first\"},{\"a\":\"left\",\"m\":1,\"o\":{}},{\"m\":2,\"a\":\"right\"},{\"m\":3,\"a\":\"zuletzt\"}]",
         print());
     checkStatistics("first", "zuletzt", 4);
   }
