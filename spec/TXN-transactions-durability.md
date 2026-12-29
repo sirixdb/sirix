@@ -1001,6 +1001,20 @@ A store that finds its target taken by something that is not a complete database
 call, name the path and what it found there, and leave it as it is. A target that is a database is
 refused by [JAPI-311](JAPI-java-api.md#japi-311--a-store-creates-only-a-database-that-is-not-there).
 
+### TXN-618 — A close gives up only on a worker that has not ended
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [DerivedIndexMaintainer.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/DerivedIndexMaintainer.java):`close`; [LocalDatabase.java](../bundles/sirix-core/src/main/java/io/sirix/access/LocalDatabase.java):`close`
+- **Verified by:** [DerivedMaintainerCloseTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/DerivedMaintainerCloseTest.java)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** Partial until the test has passed in a default CI lane. The race behind this requirement lies in the JVM and has no deterministic test; the [write-up](../docs/postmortems/2026-12-29-ended-worker-looks-alive.md) has its numbers.
+
+Closing a database MUST end the worker that maintains its derived resources before it closes a session that worker uses. The close waits for the worker for up to 30 seconds. It MUST fail for the worker's sake only if the worker has not ended within that time, or if the closing thread is interrupted while it waits; an interrupt MUST stay visible to the caller. Whether the worker has ended is what the wait itself answers. The close MUST NOT ask the thread again afterwards, because a thread that has ended can look alive for a moment.
+
+A close that failed this way MUST NOT have closed any session, and the database stays owned ([TXN-503](#txn-503--independent-cleanup)). It can be repeated, and the repetition MUST finish once the worker has ended.
+
 ### TXN-701 — Async flush semantics
 
 - **Level:** MUST
@@ -1861,6 +1875,7 @@ Both models remain planned. The durability workflow covers the existing crash sc
 | TXN-615 | [RAMStorageCommittedRevisionTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/ram/RAMStorageCommittedRevisionTest.java) (AC1); [LocalDatabaseInMemoryLifetimeTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/LocalDatabaseInMemoryLifetimeTest.java) (AC2-AC5, AC8, AC9, AC11); [DatabasesInMemoryLifetimeTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DatabasesInMemoryLifetimeTest.java) (AC6, AC7, AC12, AC15); [InMemoryLifetimeForkedJvmTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/InMemoryLifetimeForkedJvmTest.java) (AC10, AC13); [BackupManagerInMemoryResourcesTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/BackupManagerInMemoryResourcesTest.java) (AC14) **Planned:** AC4 token bullet; FMT-209/TXN-311/JAPI-111 no longer block it. | partial |
 | TXN-616 | [DirectoryEntryDurabilityTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DirectoryEntryDurabilityTest.java); [DurableFilesTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/DurableFilesTest.java); [PosixDirectoryBarriersTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/PosixDirectoryBarriersTest.java); [WindowsDirectoryBarriersTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/WindowsDirectoryBarriersTest.java) | partial |
 | TXN-617 | [DatabaseCreationFailureTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DatabaseCreationFailureTest.java); [StoreCreationFailureTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/StoreCreationFailureTest.java) | partial |
+| TXN-618 | [DerivedMaintainerCloseTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/DerivedMaintainerCloseTest.java) | partial |
 | TXN-701 | [AsyncAutoCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/AsyncAutoCommitTest.java); [AsyncFlushColdReopenVersioningTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushColdReopenVersioningTest.java) | partial |
 | TXN-702 | See [requirement mapping](#txn-702--abandoned-prewrites). | partial |
 | TXN-703 | See [requirement mapping](#txn-703--depth-one-async-commit-pipeline). | partial |

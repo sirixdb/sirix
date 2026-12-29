@@ -118,6 +118,9 @@
 - Add [TXN-617](TXN-transactions-durability.md#txn-617--creating-a-database-says-why-it-failed).
   Creating a database answers `false` only if the target is taken. A filesystem failure is raised
   with its path and cause, and a store no longer removes a database because of one.
+- Add [TXN-618](TXN-transactions-durability.md#txn-618--a-close-gives-up-only-on-a-worker-that-has-not-ended).
+  Closing a database fails for the sake of its derived-index worker only if that worker has not
+  ended within 30 seconds or the closing thread is interrupted, and can then be repeated.
 - Add [QRY-804](QRY-query-execution.md#qry-804--every-reader-a-query-opens-has-one-owner): in
   sirix-query the database handle owns a resource session, and the code that opens a reader closes
   it on success, refusal and exception unless the value it returns reads through it. Closing one
