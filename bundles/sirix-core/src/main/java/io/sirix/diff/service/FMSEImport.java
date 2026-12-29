@@ -32,7 +32,6 @@ import java.nio.file.Paths;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
-import io.sirix.diff.algorithm.fmse.DefaultNodeComparisonFactory;
 import io.sirix.diff.algorithm.fmse.FMSE;
 import io.sirix.exception.SirixIOException;
 import io.sirix.service.InsertPosition;
@@ -123,8 +122,8 @@ public final class FMSEImport {
           final var resourceNew = databaseNew.beginResourceSession("shredded");
           final var rtx = resourceNew.beginNodeReadOnlyTrx();
           final var fmse = idName == null
-              ? FMSE.createInstance(new DefaultNodeComparisonFactory())
-              : FMSE.createWithIdentifier(idName, new DefaultNodeComparisonFactory())) {
+              ? FMSE.createInstance()
+              : FMSE.createWithIdentifier(idName)) {
         fmse.diff(wtx, rtx);
       }
     } finally {

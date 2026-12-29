@@ -1,27 +1,28 @@
 package io.sirix.diff.algorithm.fmse;
 
 import io.sirix.api.NodeCursor;
-import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 
 import java.util.Arrays;
-import java.util.function.LongUnaryOperator;
 
 import static java.util.Objects.requireNonNull;
 
 /**
- * The shape of one subtree in document order: a node is its position in the traversal, the root is
- * 0. Three arrays hold it, so that neither the matching nor the edit script needs a map per
- * question.
- *
- * <p>
- * The snapshot covers structural nodes only. Attributes and namespaces belong to their element.
+ * The structure of a subtree and hashes of its nodes, read once and kept in primitive arrays. A
+ * node is named by its position in document order: its descendants are the positions up to
+ * {@link #end}.
  */
 public final class TreeSnapshot {
 
+  /** Position of a node that does not exist. */
+  static final int NONE = -1;
+
   private static final int INITIAL_CAPACITY = 64;
 
-  /** Position of the parent of the root. */
-  static final int NONE = -1;
+  private static final long CHILD_FACTOR = 0xD6E8FEB86659FD93L;
+
+  private static final int MAX_WEIGHT = Integer.MAX_VALUE >> 1;
+
+  private final NodeContent content;
 
   private long[] keys;
 
@@ -30,23 +31,44 @@ public final class TreeSnapshot {
   /** Position after the last descendant, for each node. */
   private int[] ends;
 
+  /** Hash of kind and name, for each node. */
+  private long[] labels;
+
+  /** Hash of the value or the attributes, for each node. */
+  private long[] owns;
+
+  /** Hash of everything below the name: value, attributes and all descendants, for each node. */
+  private long[] bodies;
+
+  /** Nodes and letters in the subtree, for each node. */
+  private int[] weights;
+
+  /** Hash of the nearest id at or above a node, or zero; {@code null} as long as there is no id. */
+  private long[] ids;
+
   private int size;
 
-  private TreeSnapshot() {
+  private TreeSnapshot(final NodeContent content) {
+    this.content = requireNonNull(content);
     keys = new long[INITIAL_CAPACITY];
     parents = new int[INITIAL_CAPACITY];
     ends = new int[INITIAL_CAPACITY];
+    labels = new long[INITIAL_CAPACITY];
+    owns = new long[INITIAL_CAPACITY];
+    bodies = new long[INITIAL_CAPACITY];
+    weights = new int[INITIAL_CAPACITY];
   }
 
   /**
    * Reads the subtree the cursor stands on. The cursor ends where it started.
    *
    * @param cursor the cursor, on the root of the subtree
+   * @param content reads the content of single nodes from the same cursor
    * @return the snapshot
    */
-  public static TreeSnapshot of(final NodeCursor cursor) {
+  public static TreeSnapshot of(final NodeCursor cursor, final NodeContent content) {
     requireNonNull(cursor);
-    final TreeSnapshot tree = new TreeSnapshot();
+    final TreeSnapshot tree = new TreeSnapshot(content);
     int current = tree.add(cursor.getNodeKey(), NONE);
     while (true) {
       if (cursor.hasFirstChild()) {
@@ -61,6 +83,7 @@ public final class TreeSnapshot {
       }
       tree.ends[current] = tree.size;
       if (current == 0) {
+        tree.combine();
         return tree;
       }
       cursor.moveToRightSibling();
@@ -70,14 +93,47 @@ public final class TreeSnapshot {
 
   private int add(final long key, final int parent) {
     if (size == keys.length) {
-      final int capacity = size + (size >> 1);
-      keys = Arrays.copyOf(keys, capacity);
-      parents = Arrays.copyOf(parents, capacity);
-      ends = Arrays.copyOf(ends, capacity);
+      grow(size + (size >> 1));
     }
+    content.read();
     keys[size] = key;
     parents[size] = parent;
+    labels[size] = content.label();
+    owns[size] = content.content();
+    bodies[size] = owns[size];
+    weights[size] = 1 + content.letters();
+    final long id = content.id();
+    if (id != 0 && ids == null) {
+      ids = new long[keys.length];
+    }
+    if (ids != null) {
+      ids[size] = id != 0 || parent < 0
+          ? id
+          : ids[parent];
+    }
     return size++;
+  }
+
+  private void grow(final int capacity) {
+    keys = Arrays.copyOf(keys, capacity);
+    parents = Arrays.copyOf(parents, capacity);
+    ends = Arrays.copyOf(ends, capacity);
+    labels = Arrays.copyOf(labels, capacity);
+    owns = Arrays.copyOf(owns, capacity);
+    bodies = Arrays.copyOf(bodies, capacity);
+    weights = Arrays.copyOf(weights, capacity);
+    if (ids != null) {
+      ids = Arrays.copyOf(ids, capacity);
+    }
+  }
+
+  /** Adds the children to the hash and the weight of their parents, the last nodes first. */
+  private void combine() {
+    for (int node = size - 1; node > 0; node--) {
+      final int parent = parents[node];
+      bodies[parent] = bodies[parent] * CHILD_FACTOR + subtree(node);
+      weights[parent] = Math.min(MAX_WEIGHT, weights[parent] + weights[node]);
+    }
   }
 
   /** @return the number of nodes */
@@ -112,30 +168,54 @@ public final class TreeSnapshot {
     return ends[node];
   }
 
-  /**
-   * Translates a matching of node keys into positions. The roots of the two trees are always
-   * partners.
-   *
-   * @param oldTree the stored tree
-   * @param newTree the new tree
-   * @param storedPartner key of the stored partner of a new node, or a negative number
-   * @param newPartner key of the new partner of a stored node, or a negative number
-   * @return for each new node the position of its stored partner, or a negative number
-   */
-  public static int[] partners(final TreeSnapshot oldTree, final TreeSnapshot newTree,
-      final LongUnaryOperator storedPartner, final LongUnaryOperator newPartner) {
-    final Long2IntOpenHashMap positions = new Long2IntOpenHashMap(oldTree.size);
-    positions.defaultReturnValue(NONE);
-    for (int node = 1; node < oldTree.size; node++) {
-      positions.put(oldTree.keys[node], node);
-    }
-    final int[] partners = new int[newTree.size];
-    for (int node = 1; node < newTree.size; node++) {
-      final long stored = storedPartner.applyAsLong(newTree.keys[node]);
-      partners[node] = stored >= 0 && newPartner.applyAsLong(stored) == newTree.keys[node]
-          ? positions.get(stored)
-          : NONE;
-    }
-    return partners;
+  /** Hash of kind and name. */
+  long label(final int node) {
+    return labels[node];
+  }
+
+  /** Id of the kind of a node. */
+  int kind(final int node) {
+    return (int) labels[node] & 0xFF;
+  }
+
+  /** Hash of the value or the attributes of a node, without its name and its descendants. */
+  long own(final int node) {
+    return owns[node];
+  }
+
+  /** Hash of everything but kind and name. */
+  long body(final int node) {
+    return bodies[node];
+  }
+
+  /** Hash of the node with all its descendants. */
+  long subtree(final int node) {
+    return WordHashes.mix(labels[node] ^ bodies[node] * CHILD_FACTOR);
+  }
+
+  /** Nodes and letters in the subtree. */
+  int weight(final int node) {
+    return weights[node];
+  }
+
+  /** Hash of the nearest id at or above a node, or zero. */
+  long id(final int node) {
+    return ids == null
+        ? 0
+        : ids[node];
+  }
+
+  /** Whether the node has an id itself. */
+  boolean hasOwnId(final int node) {
+    return id(node) != 0 && (node == 0 || ids[node] != ids[parents[node]]);
+  }
+
+  /** Whether any node has an id. */
+  boolean hasIds() {
+    return ids != null;
+  }
+
+  NodeContent content() {
+    return content;
   }
 }

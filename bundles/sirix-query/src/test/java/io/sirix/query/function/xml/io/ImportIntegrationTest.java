@@ -59,6 +59,30 @@ class ImportIntegrationTest {
     }
   }
 
+  /** JAPI-309: a new paragraph in front of others leaves the others what they are. */
+  @Test
+  void anEntryInFrontTakesNobodysHistory() {
+    try (
+        final var store =
+            BasicXmlDBStore.newBuilder().location(directory).storageType(StorageType.FILE_CHANNEL).build();
+        final var context = SirixQueryContext.createWithNodeStore(store);
+        final var chain = SirixCompileChain.createWithNodeStore(store)) {
+      store.create("versions", "doc", new DocumentParser("<l><p>alpha</p><p>beta</p></l>"));
+      final long alpha = node(new Query(chain, "xn:doc('versions','doc')/l/p[1]").evaluate(context)).getNodeKey();
+      final long beta = node(new Query(chain, "xn:doc('versions','doc')/l/p[2]").evaluate(context)).getNodeKey();
+
+      new Query(chain, "xn:import('versions','doc','<l><p>gamma</p><p>alpha</p><p>beta</p></l>')").evaluate(context);
+
+      assertEquals(alpha,
+          node(new Query(chain, "xn:doc('versions','doc')/l/p[. = 'alpha']").evaluate(context)).getNodeKey());
+      assertEquals(beta,
+          node(new Query(chain, "xn:doc('versions','doc')/l/p[. = 'beta']").evaluate(context)).getNodeKey());
+      final long gamma =
+          node(new Query(chain, "xn:doc('versions','doc')/l/p[. = 'gamma']").evaluate(context)).getNodeKey();
+      assertTrue(gamma > beta, "a new node has a new key");
+    }
+  }
+
   @Test
   void rejectsMissingResourcesWithoutMutation() {
     try (

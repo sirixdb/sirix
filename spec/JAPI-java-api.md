@@ -356,7 +356,7 @@ Every comparison of two JSON revisions MUST use this rule: the flat diff in all 
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [EditScript.java](../bundles/sirix-core/src/main/java/io/sirix/diff/algorithm/fmse/EditScript.java):`apply`, `placeChildren`; [XmlEditScript.java](../bundles/sirix-core/src/main/java/io/sirix/diff/algorithm/fmse/XmlEditScript.java); [JsonEditScript.java](../bundles/sirix-core/src/main/java/io/sirix/diff/algorithm/fmse/json/JsonEditScript.java); [FMSENodeComparisonUtils.java](../bundles/sirix-core/src/main/java/io/sirix/diff/algorithm/fmse/FMSENodeComparisonUtils.java):`idOf`, `compareAncestorIds`; [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java):`setName`; [FMSEImport.java](../bundles/sirix-core/src/main/java/io/sirix/diff/service/FMSEImport.java); [JsonFMSEImport.java](../bundles/sirix-core/src/main/java/io/sirix/diff/service/JsonFMSEImport.java)
+- **Code:** [EditScript.java](../bundles/sirix-core/src/main/java/io/sirix/diff/algorithm/fmse/EditScript.java):`apply`, `placeChildren`; [XmlEditScript.java](../bundles/sirix-core/src/main/java/io/sirix/diff/algorithm/fmse/XmlEditScript.java); [JsonEditScript.java](../bundles/sirix-core/src/main/java/io/sirix/diff/algorithm/fmse/json/JsonEditScript.java); [TreeSnapshot.java](../bundles/sirix-core/src/main/java/io/sirix/diff/algorithm/fmse/TreeSnapshot.java); [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java):`setName`; [FMSEImport.java](../bundles/sirix-core/src/main/java/io/sirix/diff/service/FMSEImport.java); [JsonFMSEImport.java](../bundles/sirix-core/src/main/java/io/sirix/diff/service/JsonFMSEImport.java)
 - **Verified by:** [ImportExactnessPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/importing/ImportExactnessPropertyTest.java); [ImportConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/importing/ImportConformanceTest.java); [XmlPrefixRenameTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlPrefixRenameTest.java)
 - **Evidence class:** code+test (CI verification pending)
 - **Gap/note:** Partial only until the tests have passed in a default CI lane. Until 2026-12-29 an XML import that matched by an id attribute never ended, and an XML import lost or misplaced comments, processing instructions, namespace declarations and prefixes, or failed ([write-up](../docs/postmortems/import-with-id-never-ends.md)).
@@ -369,6 +369,26 @@ An import takes the head revision of a resource to a new document as one revisio
 4. An import that fails MUST say so to its caller, MUST commit nothing, and MUST leave no temporary database behind.
 
 `XmlNodeTrx.setName` MUST store the whole name it is given. A name that differs from the present one in its prefix alone is another name.
+
+### JAPI-309 — An import keeps the identity of what did not change
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [TreeMatcher.java](../bundles/sirix-core/src/main/java/io/sirix/diff/algorithm/fmse/TreeMatcher.java); [SimilarPairs.java](../bundles/sirix-core/src/main/java/io/sirix/diff/algorithm/fmse/SimilarPairs.java); [XmlNodeContent.java](../bundles/sirix-core/src/main/java/io/sirix/diff/algorithm/fmse/XmlNodeContent.java); [JsonNodeContent.java](../bundles/sirix-core/src/main/java/io/sirix/diff/algorithm/fmse/json/JsonNodeContent.java); [EditScript.java](../bundles/sirix-core/src/main/java/io/sirix/diff/algorithm/fmse/EditScript.java)
+- **Verified by:** [ImportIdentityPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/importing/ImportIdentityPropertyTest.java); [ImportIdentityConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/importing/ImportIdentityConformanceTest.java); [ImportWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ImportWorkBudgetTest.java)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** Partial only until the tests have passed in a default CI lane. Until 2026-12-29 an XML import with one new entry in front of others gave each entry the node of its left neighbour ([write-up](../docs/postmortems/import-changes-identity.md)).
+
+The identity of a node is its node key; the history of a node is what its key held in each revision. An import has only two documents to tell which node is which. A *subtree* is a node with its attributes and descendants. It is *significant* if its nodes and the letters of its values, XML attributes included, are at least 12 together. Two subtrees are *equal* if they differ at most in the order of the attributes and namespace declarations of an element.
+
+1. A significant subtree that occurs exactly once in the stored and exactly once in the new document, and is no part of a larger such subtree with other partners, MUST keep the keys of all its nodes, wherever it is in the new document. If an id attribute is given, this holds for subtrees that are not under two different ids.
+2. If an id attribute is given, the element with an id that occurs once in each document MUST be the same one. Nodes under different ids MUST NOT be matched. An id on one side only decides nothing.
+3. Children of an element, object or array that is kept MUST be matched by content before position: equal ones, then those with the most words in common, then those whose name alone changed, and only then by the place between two neighbours that are kept. An entry that was only renumbered is therefore still the same entry.
+4. The edit script MUST contain nothing for equal documents and one operation for one inserted, removed or moved subtree or one changed value among entries with different texts. Of the children that keep their parent, as few as possible move.
+5. The values read, the memory and the allocated bytes MUST grow with the number of nodes and not with the product of the two documents: a value is read a constant number of times, at most four in each document for a list of entries, and the import of such a list over an equal one allocates at most 1,024 bytes for each node of the two documents.
+
+What is not promised: which one of several equal small texts is which when their context changed too, and the identity of a text of which most words changed. A reader of the history MUST NOT take a kept key as proof that a person changed this very node.
 
 ## Replacement rationale (informative)
 
@@ -410,3 +430,4 @@ JSON type changes; it is a Sirix node-key/diff contract, not a claim that XDM de
 | JAPI-306 | See [JAPI-306 verification](#japi-306--a-flat-json-diff-applied-to-the-first-revision-yields-the-second). | partial |
 | JAPI-307 | See [JAPI-307 verification](#japi-307--equal-json-numbers). | partial |
 | JAPI-308 | See [JAPI-308 verification](#japi-308--an-import-ends-and-holds-exactly-the-imported-document). | partial |
+| JAPI-309 | See [JAPI-309 verification](#japi-309--an-import-keeps-the-identity-of-what-did-not-change). | partial |

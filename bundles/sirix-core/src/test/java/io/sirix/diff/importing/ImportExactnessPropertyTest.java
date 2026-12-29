@@ -12,7 +12,6 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
-import io.sirix.diff.algorithm.fmse.DefaultNodeComparisonFactory;
 import io.sirix.diff.algorithm.fmse.FMSE;
 import io.sirix.diff.algorithm.fmse.json.JsonFMSE;
 import io.sirix.index.IndexType;
@@ -86,8 +85,8 @@ final class ImportExactnessPropertyTest {
                 final XmlNodeReadOnlyTrx reader = source.beginNodeReadOnlyTrx();
                 final XmlNodeTrx writer = target.beginNodeTrx();
                 final FMSE fmse = withIds
-                    ? FMSE.createWithIdentifier(new QNm("id"), new DefaultNodeComparisonFactory())
-                    : FMSE.createInstance(new DefaultNodeComparisonFactory())) {
+                    ? FMSE.createWithIdentifier(new QNm("id"))
+                    : FMSE.createInstance()) {
               fmse.diff(writer, reader);
             }
             assertXmlRevisions(target, documents.subList(0, i + 1));

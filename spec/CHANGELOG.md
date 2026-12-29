@@ -31,6 +31,9 @@
   an import (`xn:import`, `jn:import` and the importers of the Java API) ends, its revision holds
   exactly the new document, every older revision stays as it was, and a failed import says so.
   `XmlNodeTrx.setName` stores a changed prefix.
+- Add [JAPI-309](JAPI-java-api.md#japi-309--an-import-keeps-the-identity-of-what-did-not-change): an
+  import gives a subtree that occurs once in both documents the keys it had, matches by content
+  before position, and holds one operation for one change. States what is not promised.
 - Amend [REST-308](REST-api.md#rest-308--change-sources-and-identical-results) and
   [REST-309](REST-api.md#rest-309--work-response-size-and-allocation-budgets-of-the-diff-read): a pair
   of revisions across which the document's page trie changed its height keeps the bounds that depend

@@ -30,7 +30,6 @@ import io.sirix.api.NodeTrx;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
-import io.sirix.diff.algorithm.fmse.DefaultNodeComparisonFactory;
 import io.sirix.diff.algorithm.fmse.FMSE;
 import io.sirix.exception.SirixException;
 import io.sirix.node.NodeKind;
@@ -327,7 +326,7 @@ public final class WikipediaImport implements Import<StartElement> {
         rtx.moveToFirstChild();
         rtx.moveToFirstChild();
         final long nodeKey = mWtx.getNodeKey();
-        try (final FMSE fmse = FMSE.createInstance(new DefaultNodeComparisonFactory())) {
+        try (final FMSE fmse = FMSE.createInstance()) {
           fmse.diff(mWtx, rtx);
         }
         mWtx.moveTo(nodeKey);

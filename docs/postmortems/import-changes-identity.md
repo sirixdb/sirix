@@ -1,0 +1,122 @@
+# Bug: an import gave unchanged elements the identity of their neighbours
+
+- Fix / issue: reported by a user who loaded law texts; fixed by the pull request that adds this file.
+- Symptom: `<l><p>alpha</p><p>beta</p></l>` stored, `<l><p>gamma</p><p>alpha</p><p>beta</p></l>`
+  imported with `xn:import`: "alpha" moved from node key 2 to 4, "beta" from 4 to 6, and "gamma" got
+  key 2. The history of "alpha" ended in "gamma". With real laws 3 to 185 of about 220 sections lost
+  their identity in one version. `jn:import` gave new keys to entries that were only renumbered.
+- Trigger: a new entry in front of entries that hold one text each; long texts; numbered entries.
+- Root cause:
+  1. Elements were compared by the share of matched descendants, except when each of the two had one
+     descendant and it was not matched: then the name was enough. So two paragraphs were the same one
+     *because* their texts were different, and the ordered pass over all elements paired them by
+     position before it reached the equal one.
+  2. The ordered pass took the first pair that was similar enough, not the best one. Values of more
+     than 50 characters were compared by how often each letter occurs. Two English sentences have
+     nearly always more than half of their letters in common, so a text matched its neighbour before
+     it was compared with itself.
+  3. Each kind was matched for itself over the whole document. An equal subtree was no evidence, and a
+     subtree that moved was put together from single matches.
+- Fix: `TreeMatcher` decides from strong to weak evidence, and position comes last. XML and JSON share it.
+  What it takes from the published algorithms:
+
+  | Algorithm | What is taken | What is not |
+  | --- | --- | --- |
+  | Chawathe et al. 1996 | the edit script; parents match by the share of matched content; the longest increasing subsequence keeps children in place | leaves matched in one pass over the document, the cause above |
+  | XyDiff (Cobena, Abiteboul, Marian 2002) | hashes of subtrees, the heaviest unique ones first, spread to the parents; near linear time | its weights for how far a match is spread |
+  | GumTree (Falleri et al. 2014) | equal subtrees top-down, then parents bottom-up by common descendants, then the children of matched parents | the optimal tree edit distance inside small subtrees, cubic in their size |
+
+  A similar text is found through an index of its words, so that nodes without a common word are never
+  compared.
+- Why tests missed it: the import tests compared the new document only, and some the number of
+  operations. None asked which node holds a text afterwards.
+- Neighbours checked:
+
+  | Place | Result |
+  | --- | --- |
+  | `jn:import`, `JsonFMSEImport` | cause 2 and 3; the same matching now |
+  | REST, shell, MCP | call the two query functions |
+  | `WikipediaImport` | calls the same class |
+  | `ExcelDiff`, `HashedDiff`, `jn:diff` | compare two revisions by node key; not affected |
+
+## What it costs and what it keeps
+
+One JVM, `-Xmx2g`; "kept" counts texts that occur once in both documents and keep their key and their
+parent. Script: number of operations. Allocation is of the matching and the script without the commit.
+Times are of a shared machine and only tell the order of magnitude. n = 400 entries.
+
+  | Case | Kept before | Kept now | Script before | Script now | Time before | Time now | Allocated before | Allocated now |
+  | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  | XML, the example above | 0 of 2 | 2 of 2 | 5 | 1 | 6.4 ms | 2.2 ms | 0.1 MB | below 0.1 MB |
+  | XML, equal | 400 of 400 | 400 of 400 | 0 | 0 | 22.5 ms | 4.5 ms | 10.9 MB | 1.2 MB |
+  | XML, one entry in front | 0 of 400 | 400 of 400 | 401 | 1 | 23.6 ms | 6.2 ms | 12.5 MB | 1.3 MB |
+  | XML, renumbered | 0 of 400 | 400 of 400 | 401 | 401 | 57.1 ms | 12.5 ms | 31.0 MB | 2.7 MB |
+  | XML, a moved subtree | 234 of 600 | 600 of 600 | 37 | 1 | 66.1 ms | 6.4 ms | 37.6 MB | 2.0 MB |
+  | XML, one changed word | 399 of 399 | 399 of 399 | 1 | 1 | 16.2 ms | 3.4 ms | 10.4 MB | 1.3 MB |
+  | JSON, the example above | 2 of 2 | 2 of 2 | 1 | 1 | 3.4 ms | 1.7 ms | below 0.1 MB | below 0.1 MB |
+  | JSON, equal | 400 of 400 | 400 of 400 | 0 | 0 | 9.4 ms | 2.8 ms | 4.8 MB | 0.7 MB |
+  | JSON, one entry in front | 0 of 400 | 400 of 400 | 401 | 1 | 10.0 ms | 3.1 ms | 5.4 MB | 0.7 MB |
+  | JSON, renumbered | 0 of 400 | 400 of 400 | 403 | 403 | 35.2 ms | 18.0 ms | 13.9 MB | 1.8 MB |
+  | JSON, a moved subtree | 231 of 600 | 600 of 600 | 774 | 1 | 340.7 ms | 8.6 ms | 223.2 MB | 1.4 MB |
+  | JSON, one changed word | 399 of 399 | 399 of 399 | 1 | 1 | 6.1 ms | 2.9 ms | 4.5 MB | 0.8 MB |
+  | Law, Title 16 | none, it failed | 7,039 of 7,039 texts, 682 of 682 sections | none | 12 | 53.9 s | 0.8 s | 49,190 MB | 101 MB |
+  | Law, a bill and its act | 57 of 3,808 texts, 18 of 481 sections | 3,802 of 3,808 texts, 480 of 481 sections | 258 | 3,098 | 579 s | 1.2 s | 471,694 MB | 67 MB |
+
+The script of the bill was shorter before because one operation inserted nearly the whole act anew. The
+two times of the old import on law texts were taken while other work ran. A list of 1,000 entries is
+imported in a heap of 64 MB before and now.
+
+The law texts are Title 16 of the D.C. Code (682 sections, 2 MB) in two versions five years apart, and a
+bill and the act it became, with about 4,900 changed lines; both come from the public repository
+[DCCouncil/law-xml](https://github.com/DCCouncil/law-xml). The repository names no licence. Statutes
+are in the public domain in the United States as edicts of government; to be safe, no text of it is
+stored here.
+
+On 1,100 random pairs of documents, 800 in XML and 300 in JSON, no document keeps fewer texts than
+before: together 8,504 of 8,540 are kept, and 7,106 were. One XML document keeps fewer elements, because a
+long text moved to another branch there and the elements around it follow it.
+
+## Allocation
+
+Bytes for one node of the two documents, for an import of a list over an equal one, warm:
+
+  | Entries | XML, bytes in all | for a node | JSON, bytes in all | for a node |
+  | --- | --- | --- | --- | --- |
+  | 100 | 242,896 | 607 | 122,944 | 614 |
+  | 400 | 1,001,560 | 625 | 483,176 | 603 |
+  | 1,600 | 3,797,656 | 593 | 1,864,000 | 582 |
+  | 3,200 | 7,831,816 | 611 | 3,848,840 | 601 |
+
+Before, an XML import of 400 equal entries took about 6,800 bytes for a node. The budget is 1,024.
+
+The arrays of a tree are 44 bytes for each node, and 8 more if an id attribute is given. The rest
+are the values read from the store. No object is made for a node or a pair.
+
+## Decisions taken here, open to the maintainer
+
+- *Position is the last resort, and is used.* A text that was replaced between two kept neighbours keeps
+  its key. The other way, a new node for a text with no common word, gives a cleaner history for
+  replaced sentences and costs the history of numbers, dates and single words, which are the common
+  change of values in JSON.
+- *A unique equal subtree beats its place, a small one does not.* The bar is 12 (nodes and letters). A
+  lower bar lets "yes" move through the document; a higher one loses short headings.
+- *The thresholds* are 0.5 of the words anywhere and 0.3 among the children of one parent, words
+  weighted by their length. They were set on the cases above, not derived.
+- *An id on one side only decides nothing.* Two different ids still forbid a match, and the same unique
+  id forces one. [The first repair](import-with-id-never-ends.md) had kept texts apart in that case;
+  the price is that adding ids to a document would end the history of every text in it.
+- *`NodeComparisonFactory` and the classes of the old matching are gone*, and with them the parameter
+  of `FMSE.createInstance` and `FMSE.createWithIdentifier`. Code that passes its own factory no longer
+  compiles. To keep it would mean to keep the matching with the fault, since the factory replaced the
+  comparison of single nodes and the repair is that single nodes are not compared any more.
+- *Histories written before stay as they are.* No import can tell afterwards which key a paragraph
+  should have had. The first import after the update continues from the keys of the head revision.
+
+- Regression test: `ImportIdentityConformanceTest`, `ImportIdentityPropertyTest`, `ImportWorkBudgetTest`.
+
+  ```sh
+  ./gradlew :sirix-core:test --tests '*ImportIdentity*' --tests '*ImportWorkBudgetTest'
+  ```
+
+- Lesson: a matching that takes the first good pair finds position. The permanent destination is
+  [LESSONS.md](../LESSONS.md), added through [the lesson fragment](../lessons.d/import-changes-identity.md).

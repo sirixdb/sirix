@@ -22,7 +22,7 @@
      steps kept separately. Kinds the matching never looked at (comments, instructions, namespaces) had
      no partner and no step for them.
   3. `QNm.equals` leaves the prefix out, and `setName` returned early for equal names.
-- Fix: `idOf` reads an id and puts the cursor back. The edit script is new and is shared by XML and
+- Fix: `idOf` reads an id and puts the cursor back (the class went away with [the next repair](import-changes-identity.md)). The edit script is new and is shared by XML and
   JSON (`EditScript`): it reads both trees once into arrays, takes the new nodes in document order, and
   places each child directly behind its left neighbour. That gives the new document for any matching,
   so a poor matching can cost identity, but never content. A longest increasing subsequence of the
@@ -45,7 +45,9 @@
 - Decisions taken here, open to the maintainer:
   - An id decides alone: with the same nearest id two texts match, with different ids, or an id on one
     side only, they do not. The other way, to go on with the comparison of the content, costs that a
-    text keeps its identity although the element that identifies it was replaced.
+    text keeps its identity although the element that identifies it was replaced. The matching that
+    [the next repair](import-changes-identity.md) brought keeps this for two different ids; an id on
+    one side only decides nothing there, because giving ids to a document does not replace its texts.
   - The order of attributes and namespace declarations is not restored when an element is kept,
     because XML gives it no meaning (XML 1.0, section 3.1). To restore it, attributes would have to be
     removed and inserted again and would lose their history.
