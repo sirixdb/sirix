@@ -2,6 +2,12 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [TXN-206](TXN-transactions-durability.md#txn-206--a-closed-resource-opens-and-creates-nothing).
+  Once a resource is closed, no reader can be opened on it, and an attempt creates no file. The name
+  of a removed database or resource is free when the removal returns.
+- Add [TXN-617](TXN-transactions-durability.md#txn-617--creating-a-database-says-why-it-failed).
+  Creating a database answers `false` only if the target is taken. A filesystem failure is raised
+  with its path and cause, and a store no longer removes a database because of one.
 - Add [TXN-912](TXN-transactions-durability.md#txn-912--a-write-takes-effect-or-is-refused). A call that
   returns normally has taken effect, however large the value and however full the page, and a commit
   stores what the transaction read. A change that cannot be stored is refused with an exception that

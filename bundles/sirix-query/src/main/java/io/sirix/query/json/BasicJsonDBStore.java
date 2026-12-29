@@ -16,6 +16,7 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.ReplacementNames;
 import io.sirix.query.ImplicitRevisionResolver;
 import io.sirix.query.MutationAuthorization;
+import io.sirix.query.TakenDatabasePath;
 import io.sirix.access.Databases;
 import io.sirix.access.MutationGate;
 import io.sirix.access.trx.node.AfterCommitState;
@@ -1238,11 +1239,15 @@ public final class BasicJsonDBStore implements JsonDBStore {
   }
 
   private void createDatabase(final String name, final DatabaseConfiguration configuration) {
-    if (!Databases.createJsonDatabase(configuration)) {
-      removeIfExisting(name, configuration);
-      if (!Databases.createJsonDatabase(configuration)) {
-        throw new DocumentException("Could not create document with name %s", name);
+    try {
+      // spec: TXN-617 -- false says only that the path is taken; a filesystem failure is raised, before
+      // anything is removed.
+      if (!Databases.createJsonDatabase(configuration)
+          && !(removeIfExisting(name, configuration) && Databases.createJsonDatabase(configuration))) {
+        throw TakenDatabasePath.refusal(name, configuration.getDatabaseFile());
       }
+    } catch (final SirixRuntimeException e) {
+      throw new DocumentException(e, "Could not create document with name %s: %s", name, e.getMessage());
     }
   }
 

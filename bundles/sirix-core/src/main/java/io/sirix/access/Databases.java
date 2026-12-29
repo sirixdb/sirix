@@ -279,8 +279,9 @@ public final class Databases {
    * structure and preparing everything for login.
    *
    * @param dbConfig config which is used for the database, including storage location
-   * @return true if creation is valid, false otherwise
-   * @throws SirixIOException if something odd happens within the creation process.
+   * @return {@code true} if the database was created, {@code false} if the directory already has
+   *         contents, which stay as they are (TXN-617)
+   * @throws SirixIOException if the filesystem refuses the creation; it names the path and the cause
    * @throws SirixDatabaseLockException if another process is creating the database
    */
   public static boolean createXmlDatabase(final DatabaseConfiguration dbConfig) {
@@ -292,8 +293,9 @@ public final class Databases {
    * structure and preparing everything for login.
    *
    * @param dbConfig config which is used for the database, including storage location
-   * @return true if creation is valid, false otherwise
-   * @throws SirixIOException if something odd happens within the creation process.
+   * @return {@code true} if the database was created, {@code false} if the directory already has
+   *         contents, which stay as they are (TXN-617)
+   * @throws SirixIOException if the filesystem refuses the creation; it names the path and the cause
    * @throws SirixDatabaseLockException if another process is creating the database
    */
   public static boolean createJsonDatabase(final DatabaseConfiguration dbConfig) {
@@ -312,7 +314,7 @@ public final class Databases {
             return false;
           }
         } catch (final IOException e) {
-          return false;
+          throw creationFailure(path, e);
         }
         checkNotRemoving(canonicalDatabasePath(path));
       }
@@ -337,51 +339,71 @@ public final class Databases {
       // The new directory names are durable here; the entries created inside the database directory
       // below are covered by the settings replacement's barrier on it (TXN-616).
       DurableFiles.createDirectories(databaseFile);
-    } catch (final UnsupportedOperationException | IOException | SecurityException e) {
-      return false;
+    } catch (final IOException | RuntimeException e) {
+      throw creationFailure(databaseFile, e);
     }
 
     final Path canonicalPath = canonicalDatabasePath(databaseFile);
     checkNotRemoving(canonicalPath);
-    boolean success = true;
+    final Exception failure;
     try (final DatabaseLock ownership = DatabaseLock.acquire(canonicalPath)) {
       // Another creator may have published the database after our initial empty-directory check.
       // Recheck while owning the lock before creating, serializing, or cleaning up any files.
       if (hasDatabaseContents(canonicalPath)) {
         return false;
       }
+      failure = createDatabaseFiles(dbConfig, canonicalPath);
+    } catch (final IOException e) {
+      throw creationFailure(canonicalPath, e);
+    }
+    if (failure != null) {
+      try {
+        removeEmptyDatabaseDirectory(canonicalPath);
+      } catch (final SirixIOException cleanupFailure) {
+        failure.addSuppressed(cleanupFailure);
+      }
+      throw creationFailure(canonicalPath, failure);
+    }
+    return true;
+  }
 
+  /**
+   * Create the files of a new database in a directory whose lock the caller holds.
+   *
+   * @return {@code null}, or the failure, after which the directory holds nothing of this attempt
+   *         (TXN-617)
+   */
+  private static @Nullable Exception createDatabaseFiles(final DatabaseConfiguration dbConfig,
+      final Path canonicalPath) {
+    try {
       for (final DatabaseConfiguration.DatabasePaths paths : DatabaseConfiguration.DatabasePaths.values()) {
         if (paths == DatabaseConfiguration.DatabasePaths.LOCK) {
           continue; // Acquiring ownership already created the persistent lock file.
         }
         final Path toCreate = canonicalPath.resolve(paths.getFile());
-        try {
-          if (paths.isFolder()) {
-            Files.createDirectory(toCreate);
-          } else {
-            Files.createFile(toCreate);
-          }
-        } catch (final UnsupportedOperationException | IOException | SecurityException e) {
-          success = false;
-          break;
+        if (paths.isFolder()) {
+          Files.createDirectory(toCreate);
+        } else {
+          Files.createFile(toCreate);
         }
       }
-      if (!success) {
+      if (dbConfig.getDatabaseId() == 0) {
+        dbConfig.setDatabaseId(mintDatabaseId(canonicalPath));
+      }
+      DatabaseConfiguration.serialize(dbConfig);
+      return null;
+    } catch (final IOException | RuntimeException failure) {
+      try {
         removeDatabaseFiles(canonicalPath);
-      } else {
-        if (dbConfig.getDatabaseId() == 0) {
-          dbConfig.setDatabaseId(mintDatabaseId(canonicalPath));
-        }
-        DatabaseConfiguration.serialize(dbConfig);
+      } catch (final IOException | RuntimeException cleanupFailure) {
+        failure.addSuppressed(cleanupFailure);
       }
-    } catch (final IOException e) {
-      throw new SirixIOException("Could not create database at " + canonicalPath, e);
+      return failure;
     }
-    if (!success) {
-      removeEmptyDatabaseDirectory(canonicalPath);
-    }
-    return success;
+  }
+
+  private static SirixIOException creationFailure(final Path databaseFile, final Exception cause) {
+    return new SirixIOException("Could not create database at " + databaseFile + ": " + cause, cause);
   }
 
   private static boolean hasDatabaseContents(final Path path) throws IOException {
