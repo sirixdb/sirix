@@ -2,6 +2,7 @@ package io.sirix.io.filechannel;
 
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -9,7 +10,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.github.benmanes.caffeine.cache.Caffeine;
@@ -73,6 +76,24 @@ final class FileChannelWriterDeferredMetadataForceTest {
     fixture.writer().forceAll();
     assertEquals(List.of(true, false), dataForces(fixture.events()),
         "after a successful metadata force, a stable-size barrier must return to fdatasync");
+  }
+
+  @Test
+  void onlyAForceThatSucceededEndsAPendingMetadataRequirement() throws Exception {
+    final FileChannelWriter.DataAllocationDurability allocation = new FileChannelWriter.DataAllocationDurability();
+    assertFalse(allocation.isDirty(), "nothing was allocated yet");
+
+    allocation.markMetadataDirty();
+    assertTrue(allocation.isDirty());
+    final FileChannel failing = mock(FileChannel.class);
+    doThrow(new IOException("injected force failure")).when(failing).force(anyBoolean());
+    assertThrows(IOException.class, () -> allocation.force(failing, false));
+    assertTrue(allocation.isDirty(), "the range is still not on the device");
+
+    final FileChannel channel = mock(FileChannel.class);
+    allocation.force(channel, false);
+    verify(channel).force(true);
+    assertFalse(allocation.isDirty());
   }
 
   @Test

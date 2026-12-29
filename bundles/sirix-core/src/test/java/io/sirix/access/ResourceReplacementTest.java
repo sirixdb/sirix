@@ -8,6 +8,7 @@ import io.sirix.access.trx.node.AbstractResourceSession;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import io.sirix.api.Database;
+import io.sirix.api.NodeTrx;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.ResourceReplacement;
 import io.sirix.api.ResourceSession;
@@ -26,6 +27,7 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicReference;
 import io.sirix.io.fault.ForceFaults;
+import io.sirix.io.fault.ForceFaults.InjectedBarrierFailure;
 import io.sirix.io.fault.ForceFaults.Loss;
 import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.page.UberPage;
@@ -89,6 +91,7 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -955,6 +958,41 @@ final class ResourceReplacementTest {
     }
   }
 
+  /**
+   * Clause 3 for a truncation: no commit is in doubt, but the staged files may hold either history,
+   * so they are not published in place of the target.
+   */
+  @Test
+  @Verifies("TXN-705")
+  void stagingWhoseTruncationFailedCannotPublish() {
+    createDatabase(Model.JSON, databasePath);
+    try (ForceFaults faults = ForceFaults.install(databasePath)) {
+      try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+        stage(database, TARGET, OLD);
+        try (ResourceReplacement replacement = database.beginResourceReplacement(TARGET)) {
+          final String staged = replacement.stagedResourceName();
+          stage(database, staged, NEW);
+          try (ResourceSession<?, ?> session = database.beginResourceSession(staged)) {
+            commitNextValue(session, Model.JSON, 2, "truncated");
+            try (NodeTrx writer = session.beginNodeTrx()) {
+              faults.arm(1, Loss.KEPT);
+              assertThrows(RuntimeException.class, () -> writer.truncateTo(1));
+            }
+            assertFalse(fenceOf(resourceDirectory(staged)).isFenced(), "no commit is in doubt");
+          }
+
+          final int barriers = faults.barriers();
+          final SirixIOException refusal = assertThrows(SirixIOException.class, replacement::publish);
+          assertInstanceOf(InjectedBarrierFailure.class, refusal.getCause(), "it names the first failure");
+          assertEquals(barriers, faults.barriers());
+          assertNull(ReplacementNames.readPublishMarker(resourceDirectory(TARGET)));
+          assertNull(ReplacementNames.readPublishMarker(resourceDirectory(staged)));
+        }
+      }
+    }
+    assertSurvivesReopen(OLD, 1);
+  }
+
   @Test
   @Verifies("TXN-705")
   void failedStagingRemovalRetainsItsFence() {
@@ -1048,6 +1086,8 @@ final class ResourceReplacementTest {
           assertThrows(CommitOutcomeUnknownException.class, () -> database.beginResourceSession(TARGET));
       assertTrue(refusal.isRefusal());
       assertEquals(0, refusal.getRevision());
+      assertEquals(1, refusal.getSuppressed().length, "the refusal carries why the files did not open");
+      assertInstanceOf(RuntimeException.class, refusal.getSuppressed()[0]);
       assertEquals(sizes, fileSizes(data));
       assertEquals(0, faults.barriersAfterFailure());
 
