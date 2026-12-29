@@ -438,9 +438,7 @@ public final class BasicXmlDBStore implements XmlDBStore {
       final String resName = optResName != null
           ? optResName
           : "resource1";
-      if (!created.createResource(settings.create(resName, commitTimestamp))) {
-        MutationAuthorization.requireStore(collName, resName, true);
-      }
+      created.createResource(settings.create(resName, commitTimestamp));
       final XmlDBCollection collection =
           new XmlDBCollectionImpl(collName, database, resourceOptions, implicitRevisions);
       collections.put(database, collection);
@@ -491,9 +489,7 @@ public final class BasicXmlDBStore implements XmlDBStore {
         while ((parser = parsers.next()) != null) {
           final NodeSubtreeParser nextParser = parser;
           final String resourceName = "resource" + i++;
-          if (!created.createResource(settings.create(resourceName, null))) {
-            MutationAuthorization.requireStore(collName, resourceName, true);
-          }
+          created.createResource(settings.create(resourceName, null));
           imports.add(importPool.submit(() -> {
             try (final XmlResourceSession resourceSession = database.beginResourceSession(resourceName);
                 final XmlNodeTrx wtx = settings.beginImportTrx(resourceSession)) {
@@ -550,7 +546,7 @@ public final class BasicXmlDBStore implements XmlDBStore {
 
   /**
    * Create the database {@code name}, which removes itself on close unless the caller keeps it
-   * (JAPI-308).
+   * (JAPI-311).
    */
   private NewDatabase<XmlResourceSession> createNew(final String name, final DatabaseConfiguration configuration) {
     final NewDatabase<XmlResourceSession> created = NewDatabase.create(name, configuration,

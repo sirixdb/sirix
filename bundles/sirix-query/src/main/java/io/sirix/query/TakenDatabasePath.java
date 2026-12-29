@@ -7,7 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.stream.Stream;
 
-/** What a store reports when the path of a new database is already taken (JAPI-308, TXN-617). */
+/** What a store reports when the path of a new database is already taken (JAPI-311, TXN-617). */
 public final class TakenDatabasePath {
 
   private TakenDatabasePath() {

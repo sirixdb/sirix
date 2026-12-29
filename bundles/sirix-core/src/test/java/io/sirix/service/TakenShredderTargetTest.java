@@ -12,6 +12,7 @@ import io.sirix.api.Database;
 import io.sirix.api.json.JsonResourceSession;
 import java.io.FileNotFoundException;
 import java.util.List;
+import java.util.stream.Stream;
 import java.util.concurrent.atomic.AtomicBoolean;
 import javax.xml.stream.XMLEventFactory;
 import javax.xml.stream.events.StartElement;
@@ -30,6 +31,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.file.StandardOpenOption;
+import org.mockito.MockedStatic;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -39,8 +44,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static java.util.Objects.requireNonNull;
+import static org.mockito.Mockito.mockStatic;
 
-/** JAPI-308 for the command-line tools: none replaces the database at its target. */
+/** JAPI-311 for the command-line tools: none replaces the database at its target. */
 final class TakenShredderTargetTest {
 
   enum Tool {
@@ -85,7 +93,7 @@ final class TakenShredderTargetTest {
 
   @ParameterizedTest
   @EnumSource
-  @Verifies("JAPI-308")
+  @Verifies("JAPI-311")
   void anExistingTargetIsRefusedBeforeTheInputIsOpened(final Tool tool) {
     final Path target = directory.resolve("target");
     storeTwoRevisions(target);
@@ -101,7 +109,7 @@ final class TakenShredderTargetTest {
 
   @ParameterizedTest
   @EnumSource
-  @Verifies("JAPI-308")
+  @Verifies("JAPI-311")
   void aFailedImportLeavesTheTargetFree(final Tool tool) throws Exception {
     final Path target = directory.resolve("target");
     final Path input = directory.resolve("input");
@@ -112,14 +120,69 @@ final class TakenShredderTargetTest {
     Files.writeString(input, tool.malformed);
     assertThrows(Exception.class, () -> tool.run(input.toString(), target.toString()), "a malformed input");
     assertFalse(Files.exists(target), "a malformed input left a database behind");
+    assertNotOpen(input);
 
     Files.writeString(input, tool.input);
     tool.run(input.toString(), target.toString());
     assertTrue(Databases.existsDatabase(target));
+    assertGivenUp(target);
+  }
+
+  /**
+   * Windows refuses to delete a file that is open, so the temporary directory shows it there; Linux
+   * lists the files a process has open.
+   */
+  private static void assertNotOpen(final Path file) throws IOException {
+    final Path descriptors = Path.of("/proc/self/fd");
+    if (Files.isDirectory(descriptors)) {
+      try (Stream<Path> open = Files.list(descriptors)) {
+        assertEquals(0, open.filter(descriptor -> isLinkTo(descriptor, file)).count(), "the input is still open");
+      }
+    }
+  }
+
+  private static boolean isLinkTo(final Path descriptor, final Path file) {
+    try {
+      return Files.readSymbolicLink(descriptor).equals(file.toRealPath());
+    } catch (final IOException closedMeanwhile) {
+      return false;
+    }
+  }
+
+  /** What another process would find: the lock of the database is free. */
+  private static void assertGivenUp(final Path target) throws IOException {
+    try (FileChannel lock = FileChannel.open(target.resolve(".lock"), StandardOpenOption.WRITE);
+        FileLock free = lock.tryLock()) {
+      assertNotNull(free);
+    }
   }
 
   @Test
-  @Verifies("JAPI-308")
+  @Verifies("JAPI-311")
+  void aFailedRemovalIsAttachedToTheFailureOfTheImport() {
+    final Path target = directory.resolve("target");
+    final IOException failure = new IOException("the import failed");
+    final IllegalStateException removal = new IllegalStateException("the removal failed");
+    final Database<JsonResourceSession> created =
+        requireNonNull(Databases.createAndOpenJsonDatabase(new DatabaseConfiguration(target)));
+
+    try (MockedStatic<Databases> databases = mockStatic(Databases.class, invocation -> {
+      if (invocation.getMethod().getName().equals("removeDatabase")) {
+        throw removal;
+      }
+      return invocation.callRealMethod();
+    })) {
+      assertSame(failure, assertThrows(IOException.class, () -> ShredderTarget.fill(target, created, database -> {
+        throw failure;
+      })));
+    }
+
+    assertEquals(List.of(removal), List.of(failure.getSuppressed()));
+    assertFalse(created.isOpen(), "the database stays held");
+  }
+
+  @Test
+  @Verifies("JAPI-311")
   void theFailureOfTheImportIsTheOneThatIsRaised() {
     final Path target = directory.resolve("target");
     final IOException failure = new IOException("the import failed");
@@ -134,7 +197,7 @@ final class TakenShredderTargetTest {
 
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
-  @Verifies("JAPI-308")
+  @Verifies("JAPI-311")
   @SuppressWarnings("unchecked")
   void rollbackFinishesBeforeAnotherUserCanCommit(final boolean interrupted) {
     final Path target = directory.resolve("target");
@@ -174,7 +237,7 @@ final class TakenShredderTargetTest {
   }
 
   @Test
-  @Verifies("JAPI-308")
+  @Verifies("JAPI-311")
   void wikipediaConstructorFailureLeavesTheNameFreeForRetry() throws Exception {
     final Path target = directory.resolve("target");
     final Path input = directory.resolve("missing.xml");
@@ -190,6 +253,7 @@ final class TakenShredderTargetTest {
     try (var database = Databases.openXmlDatabase(target)) {
       assertTrue(database.existsResource("shredded"));
     }
+    assertGivenUp(target);
   }
 
   private static void storeTwoRevisions(final Path target) {

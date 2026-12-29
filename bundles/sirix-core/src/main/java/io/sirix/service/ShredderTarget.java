@@ -7,7 +7,7 @@ import io.sirix.exception.SirixUsageException;
 import java.nio.file.Path;
 import org.jspecify.annotations.Nullable;
 
-/** The database a command-line shredder writes: always a new one (JAPI-308). */
+/** The database a command-line shredder writes: always a new one (JAPI-311). */
 public final class ShredderTarget {
 
   /** What a shredder does with its new database. */

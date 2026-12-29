@@ -56,15 +56,19 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import io.sirix.io.DurableFiles;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.mockito.MockedStatic;
 
 import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mockStatic;
 
 /**
- * JAPI-308: no {@code create} of a store replaces a database, and a creation that fails frees its
+ * JAPI-311: no {@code create} of a store replaces a database, and a creation that fails frees its
  * name.
  */
 final class TakenDatabaseNameTest {
@@ -85,19 +89,19 @@ final class TakenDatabaseNameTest {
       }
 
       @Override
-      void addForeign(final Path database, final String content) {
+      void addForeign(final Path database, final String name, final String content) {
         try (var opened = Databases.openJsonDatabase(database)) {
-          assertTrue(opened.createResource(ResourceConfiguration.newBuilder(RESOURCE).build()));
-          try (var session = opened.beginResourceSession(RESOURCE); var wtx = session.beginNodeTrx()) {
+          assertTrue(opened.createResource(ResourceConfiguration.newBuilder(name).build()));
+          try (var session = opened.beginResourceSession(name); var wtx = session.beginNodeTrx()) {
             wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader(text(content)));
           }
         }
       }
 
       @Override
-      OpenDocument open(final Path database) {
+      OpenDocument open(final Path database, final String name) {
         final var opened = Databases.openJsonDatabase(database);
-        final JsonResourceSession session = opened.beginResourceSession(RESOURCE);
+        final JsonResourceSession session = opened.beginResourceSession(name);
         return new OpenDocument() {
           @Override
           public void prepend(final String content) {
@@ -114,6 +118,11 @@ final class TakenDatabaseNameTest {
             final StringWriter out = new StringWriter();
             JsonSerializer.newBuilder(session, out, revision).build().call();
             return out.toString();
+          }
+
+          @Override
+          public int revisions() {
+            return session.getMostRecentRevisionNumber();
           }
 
           @Override
@@ -138,10 +147,10 @@ final class TakenDatabaseNameTest {
       }
 
       @Override
-      void addForeign(final Path database, final String content) {
+      void addForeign(final Path database, final String name, final String content) {
         try (var opened = Databases.openXmlDatabase(database)) {
-          assertTrue(opened.createResource(ResourceConfiguration.newBuilder(RESOURCE).build()));
-          try (var session = opened.beginResourceSession(RESOURCE); var wtx = session.beginNodeTrx()) {
+          assertTrue(opened.createResource(ResourceConfiguration.newBuilder(name).build()));
+          try (var session = opened.beginResourceSession(name); var wtx = session.beginNodeTrx()) {
             wtx.insertElementAsFirstChild(new QNm("a"));
             wtx.insertElementAsFirstChild(new QNm(content));
             wtx.commit();
@@ -150,9 +159,9 @@ final class TakenDatabaseNameTest {
       }
 
       @Override
-      OpenDocument open(final Path database) {
+      OpenDocument open(final Path database, final String name) {
         final var opened = Databases.openXmlDatabase(database);
-        final XmlResourceSession session = opened.beginResourceSession(RESOURCE);
+        final XmlResourceSession session = opened.beginResourceSession(name);
         return new OpenDocument() {
           @Override
           public void prepend(final String content) {
@@ -172,6 +181,11 @@ final class TakenDatabaseNameTest {
           }
 
           @Override
+          public int revisions() {
+            return session.getMostRecentRevisionNumber();
+          }
+
+          @Override
           public void close() {
             session.close();
             opened.close();
@@ -187,10 +201,17 @@ final class TakenDatabaseNameTest {
 
     abstract void create(Path location, String content);
 
-    /** Store {@code content} as a resource of the database at {@code database}, not using a store. */
-    abstract void addForeign(Path database, String content);
+    /**
+     * Store {@code content} as the resource {@code name} of the database at {@code database}, not using
+     * a store.
+     */
+    abstract void addForeign(Path database, String name, String content);
 
-    abstract OpenDocument open(Path database);
+    abstract OpenDocument open(Path database, String name);
+
+    OpenDocument open(final Path database) {
+      return open(database, RESOURCE);
+    }
 
     abstract String text(String... contents);
   }
@@ -199,6 +220,8 @@ final class TakenDatabaseNameTest {
     void prepend(String content);
 
     String read(int revision);
+
+    int revisions();
 
     @Override
     void close();
@@ -439,7 +462,7 @@ final class TakenDatabaseNameTest {
 
   @ParameterizedTest
   @EnumSource
-  @Verifies("JAPI-308")
+  @Verifies("JAPI-311")
   void aTakenNameIsRefusedBeforeAnythingIsReadOrChanged(final Creation creation) throws IOException {
     final Path location = Files.createDirectory(directory.resolve("store"));
     final Path database = location.resolve(NAME);
@@ -468,7 +491,7 @@ final class TakenDatabaseNameTest {
   }
 
   @Test
-  @Verifies("JAPI-308")
+  @Verifies("JAPI-311")
   void theStoreThatHoldsTheDatabaseKeepsItUsableAfterItsOwnRefusal() {
     try (BasicJsonDBStore json = BasicJsonDBStore.newBuilder().location(directory.resolve("json")).build();
         BasicXmlDBStore xml = BasicXmlDBStore.newBuilder().location(directory.resolve("xml")).build()) {
@@ -489,7 +512,7 @@ final class TakenDatabaseNameTest {
 
   @ParameterizedTest
   @EnumSource
-  @Verifies("JAPI-308")
+  @Verifies("JAPI-311")
   void aCreationThatFailsRemovesOnlyWhatItMade(final Creation creation) throws IOException {
     final Path location = Files.createDirectory(directory.resolve("store"));
     final Path neighbour = Files.createDirectory(location.resolve("neighbour"));
@@ -509,25 +532,95 @@ final class TakenDatabaseNameTest {
     }
   }
 
-  /** The input brings the other resource in, on the thread that holds the database. */
+  /** The removal of a resource fails while the loader takes back what it has created. */
+  @ParameterizedTest
+  @EnumSource(names = {"GSON_SET", "PATHS", "URIS"})
+  @Verifies("JAPI-311")
+  void aCreationThatFailsFreesItsNameAlthoughTheLoaderLeftAResource(final Creation creation) throws IOException {
+    final Path database = directory.resolve(NAME);
+    final Input malformed = Text.at(directory, "[\"first\", ");
+    final AtomicBoolean refused = new AtomicBoolean();
+
+    try (MockedStatic<DurableFiles> files = mockStatic(DurableFiles.class, invocation -> {
+      if (invocation.getMethod().getName().equals("rename")
+          && ((Path) invocation.getArgument(0)).getFileName().toString().equals("resource1")
+          && refused.compareAndSet(false, true)) {
+        throw new IOException("Device or resource busy");
+      }
+      return invocation.callRealMethod();
+    })) {
+      assertThrows(RuntimeException.class, () -> creation.run(directory, malformed));
+    }
+
+    assertTrue(refused.get(), "the premise: the loader could not take its resource back");
+    assertFalse(Files.exists(database), "the failed creation left its database behind");
+  }
+
   @ParameterizedTest
   @EnumSource
-  @Verifies("JAPI-308")
-  void aCreationThatFailsKeepsAResourceSomebodyElsePutIntoTheDatabase(final Model model) throws IOException {
+  @Verifies("JAPI-311")
+  void aCreationThatIsInterruptedFreesItsNameAndStaysInterrupted(final Model model) throws IOException {
+    final Input input = beforeEachItem(Text.at(directory, "<\""), Thread.currentThread()::interrupt);
+
+    try {
+      assertThrows(RuntimeException.class, () -> streaming(model).run(directory, input));
+
+      assertTrue(Thread.currentThread().isInterrupted(), "the caller does not learn of the interrupt");
+    } finally {
+      Thread.interrupted();
+    }
+    assertFalse(Files.exists(directory.resolve(NAME)), "the failed creation left its database behind");
+  }
+
+  /** The other resource has the name this call is about to use, and the input is good. */
+  @ParameterizedTest
+  @EnumSource
+  @Verifies("JAPI-311")
+  void aCreationDoesNotWriteIntoAResourceSomebodyElsePutIntoTheDatabase(final Model model) throws IOException {
     final Path database = directory.resolve(NAME);
-    final Creation creation = model == Model.JSON
+    final Input input =
+        beforeEachItem(Text.at(directory, model.text("new")), () -> model.addForeign(database, "resource1", "kept"));
+
+    final DocumentException refusal =
+        assertThrows(DocumentException.class, () -> streaming(model).run(directory, input));
+
+    assertTrue(String.valueOf(refusal.getMessage()).contains("resource1"), refusal::toString);
+    assertEquals(Set.of("resource1"), resources(database));
+    try (OpenDocument foreign = model.open(database, "resource1")) {
+      assertEquals(model.text("kept"), foreign.read(foreign.revisions()));
+    }
+  }
+
+  private static Creation streaming(final Model model) {
+    return model == Model.JSON
         ? Creation.JSON_STRINGS
         : Creation.XML_PARSERS;
-    final Text malformed = Text.at(directory, "<\"");
-    final Input input = new Text(malformed.file(), malformed.text()) {
+  }
+
+  /**
+   * {@code input}, with {@code action} run on the thread that holds the database before an item is
+   * delivered.
+   */
+  private static Input beforeEachItem(final Text input, final Runnable action) {
+    return new Text(input.file(), input.text()) {
       @Override
       public <T> Stream<T> items(final Callable<T> item) {
         return super.items(() -> {
-          model.addForeign(database, "kept");
+          action.run();
           return item.call();
         });
       }
     };
+  }
+
+  /** The input brings the other resource in, on the thread that holds the database. */
+  @ParameterizedTest
+  @EnumSource
+  @Verifies("JAPI-311")
+  void aCreationThatFailsKeepsAResourceSomebodyElsePutIntoTheDatabase(final Model model) throws IOException {
+    final Path database = directory.resolve(NAME);
+    final Creation creation = streaming(model);
+    final Input input = beforeEachItem(Text.at(directory, "<\""), () -> model.addForeign(database, RESOURCE, "kept"));
 
     assertThrows(RuntimeException.class, () -> creation.run(directory, input));
 
@@ -539,7 +632,7 @@ final class TakenDatabaseNameTest {
 
   @ParameterizedTest
   @EnumSource
-  @Verifies("JAPI-308")
+  @Verifies("JAPI-311")
   void oneOfSeveralThreadsWinsAName(final Model model) throws Exception {
     try (ExecutorService racers = Executors.newFixedThreadPool(RACERS)) {
       for (int round = 0; round < THREAD_ROUNDS; round++) {
@@ -567,7 +660,7 @@ final class TakenDatabaseNameTest {
   }
 
   @Test
-  @Verifies("JAPI-308")
+  @Verifies("JAPI-311")
   void oneOfTwoProcessesWinsAName() throws Exception {
     final List<Process> children = new ArrayList<>();
     try {

@@ -23,6 +23,11 @@ import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -35,6 +40,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.times;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
 /** TXN-617: {@code false} says that the path is taken and nothing else; a failure is raised. */
 @Isolated
@@ -94,6 +100,40 @@ final class DatabaseCreationFailureTest {
     assertCanBeCreated(path);
   }
 
+  /** The directory of the failed creation is empty again but cannot be removed. */
+  @Test
+  @Verifies("TXN-617")
+  void aFailedRemovalIsAttachedToTheFailureOfTheCreation() {
+    final Path path = directory.resolve("bt");
+    final AtomicBoolean creationFailed = new AtomicBoolean();
+
+    final SirixIOException failure = failing((method, target) -> {
+      if (method.equals("createTempFile") && target.startsWith(path)) {
+        creationFailed.set(true);
+        return true;
+      }
+      return creationFailed.get() && method.equals("deleteIfExists") && target.equals(path);
+    }, () -> assertThrows(SirixIOException.class, () -> Databases.createJsonDatabase(new DatabaseConfiguration(path))));
+
+    final Throwable creation = requireNonNull(failure.getCause());
+    assertEquals(1, creation.getSuppressed().length, failure::toString);
+    final SirixIOException removal = assertInstanceOf(SirixIOException.class, creation.getSuppressed()[0]);
+    assertNames(path, removal);
+    assertCanBeCreated(path);
+  }
+
+  /** A long import holds the mutation gate; the answer to a taken name does not wait for it. */
+  @Test
+  @Verifies("JAPI-311")
+  void aTakenNameIsAnsweredWhileAnotherCallerChangesTheDatabase() throws Exception {
+    final Path path = directory.resolve("bt");
+    assertCanBeCreated(path);
+    try (ExecutorService other = Executors.newSingleThreadExecutor(); var gate = MutationGate.acquireDatabase(path)) {
+      final Future<Boolean> answer = other.submit(() -> Databases.createJsonDatabase(new DatabaseConfiguration(path)));
+      assertFalse(answer.get(60, TimeUnit.SECONDS));
+    }
+  }
+
   @Test
   @Verifies("TXN-617")
   void anExistingDatabaseThatCannotBeListedIsAFailureAndStays() {
@@ -115,13 +155,15 @@ final class DatabaseCreationFailureTest {
   void aCreationCutOffBeforeItsSettingsIsNoDatabaseAndCanBeRemoved() {
     final Path path = directory.resolve("bt");
     final Path crashed = directory.resolve("crashed");
-    failing((method, target) -> {
-      if (method.equals("move") && target.startsWith(path)) {
+    try (MockedStatic<DurableFiles> files = mockStatic(DurableFiles.class, invocation -> {
+      if (invocation.getMethod().getName().equals("replace") && invocation.<Path>getArgument(1).startsWith(path)) {
         copy(path, crashed);
-        return true;
+        throw FAILURE;
       }
-      return false;
-    }, () -> assertThrows(SirixIOException.class, () -> Databases.createJsonDatabase(new DatabaseConfiguration(path))));
+      return invocation.callRealMethod();
+    })) {
+      assertThrows(SirixIOException.class, () -> Databases.createJsonDatabase(new DatabaseConfiguration(path)));
+    }
     assertTrue(Files.exists(crashed.resolve("resources")), "the creation was not cut off where the test wants it");
 
     assertFalse(Databases.existsDatabase(crashed));
@@ -132,7 +174,7 @@ final class DatabaseCreationFailureTest {
   }
 
   @Test
-  @Verifies("JAPI-308")
+  @Verifies("JAPI-311")
   void createAndOpenAnswersNullForATakenDirectoryAndLeavesItAlone() throws IOException {
     final Path path = Files.createDirectory(directory.resolve("bt"));
     final Path other = Files.writeString(path.resolve("other.txt"), "kept");
@@ -148,7 +190,7 @@ final class DatabaseCreationFailureTest {
    * fail.
    */
   @Test
-  @Verifies("JAPI-308")
+  @Verifies("JAPI-311")
   void createAndOpenHoldsTheOwnershipFromTheCreationOn() {
     final Path path = directory.resolve("bt");
     try (MockedStatic<DatabaseLock> locks = mockStatic(DatabaseLock.class, CALLS_REAL_METHODS)) {

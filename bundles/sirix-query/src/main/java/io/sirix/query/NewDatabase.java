@@ -16,7 +16,7 @@ import java.util.function.Function;
 import org.jspecify.annotations.Nullable;
 
 /**
- * A database one call of a store has just created and is still filling (JAPI-308). Closing it
+ * A database one call of a store has just created and is still filling (JAPI-311). Closing it
  * removes the database unless the call {@linkplain #keep(Object) kept} it, so a creation that fails
  * leaves its name free. A resource that somebody else put into the database is never removed: then
  * the database stays, without the resources of this call. As a resource of a {@code try} statement,
@@ -79,14 +79,15 @@ public final class NewDatabase<S extends ResourceSession<?, ?>> implements AutoC
   /**
    * Create a resource that belongs to this call.
    *
-   * @return whether it was created; {@code false} says that somebody else's has the name
+   * @throws DocumentException if somebody else has put a resource of that name into the database
    */
-  public boolean createResource(final ResourceConfiguration configuration) {
-    final boolean created = database.createResource(configuration);
-    if (created) {
-      ownResources.add(ResourceConfiguration.canonicalResourceName(configuration.getName()));
+  public void createResource(final ResourceConfiguration configuration) {
+    if (!database.createResource(configuration)) {
+      throw new DocumentException(
+          "Could not create document with name %s: it already holds a resource %s of another user", database.getName(),
+          configuration.getName());
     }
-    return created;
+    ownResources.add(ResourceConfiguration.canonicalResourceName(configuration.getName()));
   }
 
   /** Announce resources that a loader is going to create for this call. */

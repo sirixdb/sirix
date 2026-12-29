@@ -325,7 +325,7 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
     final Path target = Paths.get(args[1]);
     final DatabaseConfiguration config = new DatabaseConfiguration(target);
     final boolean includeCoPI = args.length == 3 && Boolean.parseBoolean(args[2]);
-    // spec: JAPI-308 -- a taken target is refused before the input is opened
+    // spec: JAPI-311 -- a taken target is refused before the input is opened
     ShredderTarget.<XmlResourceSession, IOException>fill(target, Databases.createAndOpenXmlDatabase(config),
         database -> shredFile(Paths.get(args[0]), database, includeCoPI));
 

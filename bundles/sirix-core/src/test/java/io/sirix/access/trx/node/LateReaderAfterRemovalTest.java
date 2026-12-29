@@ -110,6 +110,26 @@ final class LateReaderAfterRemovalTest {
     }
   }
 
+  /**
+   * Only the close refuses a reader: one that comes before the first write finds an empty storage.
+   */
+  @ParameterizedTest
+  @EnumSource(value = StorageType.class, names = {"FILE_CHANNEL", "MEMORY_MAPPED"})
+  @Verifies("TXN-206")
+  void aReaderOfAnOpenStorageWithoutFilesIsNotRefused(final StorageType storage) {
+    final Path resource = directory.resolve("resource");
+    final ResourceConfiguration configuration =
+        ResourceConfiguration.newBuilder("resource").storageType(storage).build();
+    configuration.resourcePath = resource;
+    final IOStorage opened = storage.getInstance(configuration);
+    try {
+      opened.createReader().close();
+      assertFalse(opened.exists());
+    } finally {
+      opened.close();
+    }
+  }
+
   private static void assertRefused(final Throwable outcome) {
     final IllegalStateException refusal = assertInstanceOf(IllegalStateException.class, outcome);
     assertTrue(String.valueOf(refusal.getMessage()).contains("The storage is closed"), refusal::toString);

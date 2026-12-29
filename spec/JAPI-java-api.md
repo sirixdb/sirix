@@ -351,7 +351,7 @@ Two stored JSON numbers are equal exactly when their JSON texts denote the same 
 
 Every comparison of two JSON revisions MUST use this rule: the flat diff in all its sources ([JAPI-306](#japi-306--a-flat-json-diff-applied-to-the-first-revision-yields-the-second)) and the change entries of a diff-annotated read ([REST-302](REST-api.md#rest-302--change-entries-are-a-function-of-the-two-revisions)). A revision that only spells a number differently therefore holds no change of it. The number itself is stored and served as it was written, and the node hash, which covers the stored encoding ([TXN-909](TXN-transactions-durability.md#txn-909--what-a-nodes-hash-covers)), changes with it. Comparing two integral numbers of at most 64 bits MUST allocate nothing.
 
-### JAPI-308 — A store creates only a database that is not there
+### JAPI-311 — A store creates only a database that is not there
 
 - **Level:** MUST
 - **Status:** partial
@@ -377,15 +377,16 @@ failure, attach cleanup failures (including errors), and restore an interrupt af
 
 When a creation fails after it has begun, for example because its input is not well-formed or the disk
 is full, the call MUST remove what it made and nothing else, and the name MUST be free again. A
-resource that another caller put into the database meanwhile MUST stay, and with it the database. The
+resource that another caller put into the database meanwhile MUST stay, and with it the database. When
+that resource has a name the call is about to use, the creation MUST fail and MUST NOT write into it. The
 failure of the creation MUST be raised, with a failure of the removal attached to it. Store exception
 translation MUST retain attached cleanup failures as well as the original reason, including when a
 wrapper has no cause.
 
 The command-line tools `JsonShredder`, `JacksonJsonShredder`, `XmlShredder` and `WikipediaImport` MUST
-refuse an existing target database in the same way, before they open the input file. The public
-`WikipediaImport` constructor has the same failure cleanup contract, including input and resource
-initialization failures; a borrowed database remains owned by its caller.
+refuse an existing target database in the same way, before they open the input file, and give the
+database up when the import is complete. A `WikipediaImport` owns the database it has created: when its
+constructor or its import fails, the database MUST be gone.
 
 ## Replacement rationale (informative)
 
@@ -426,4 +427,4 @@ JSON type changes; it is a Sirix node-key/diff contract, not a claim that XDM de
 | JAPI-303 | [XmlSubtreeCopyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlSubtreeCopyTest.java); [XmlSubtreeCopyPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/XmlSubtreeCopyPropertyTest.java); [XmlSubtreeCopyFidelityTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/xml/shredder/XmlSubtreeCopyFidelityTest.java); [XmlNodeReplacementCopyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/XmlNodeReplacementCopyTest.java) | partial |
 | JAPI-306 | See [JAPI-306 verification](#japi-306--a-flat-json-diff-applied-to-the-first-revision-yields-the-second). | partial |
 | JAPI-307 | See [JAPI-307 verification](#japi-307--equal-json-numbers). | partial |
-| JAPI-308 | [TakenDatabaseNameTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/TakenDatabaseNameTest.java); [TakenShredderTargetTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/TakenShredderTargetTest.java) | partial |
+| JAPI-311 | [TakenDatabaseNameTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/TakenDatabaseNameTest.java); [TakenShredderTargetTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/TakenShredderTargetTest.java) | partial |

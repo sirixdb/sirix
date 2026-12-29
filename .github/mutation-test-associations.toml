@@ -439,7 +439,7 @@ tests = ["io.sirix.index.hot.page.HOTProjectionImageSelectBoundsTest", "io.sirix
 
 [[association]]
 class = "io.sirix.access.Databases"
-tests = ["io.sirix.access.DirectoryEntryDurabilityTest", "io.sirix.metrics.CacheSizeMetricsIntegrationTest", "io.sirix.index.hot.cache.HOTHeapCacheBudgetTest"]
+tests = ["io.sirix.access.DirectoryEntryDurabilityTest", "io.sirix.metrics.CacheSizeMetricsIntegrationTest", "io.sirix.index.hot.cache.HOTHeapCacheBudgetTest", "io.sirix.access.LocalDatabaseInMemoryLifetimeTest", "io.sirix.access.ResourceReplacementTest"]
 
 [[association]]
 class = "io.sirix.io.DurableFiles"
@@ -510,7 +510,7 @@ tests = ["io.sirix.query.function.xml.io.StoreLoadSignatureTest", "io.sirix.quer
 
 [[association]]
 class = "io.sirix.query.json.BasicJsonDBStore"
-tests = ["io.sirix.query.HashDefaultOffStoreTest", "io.sirix.query.function.jn.io.ReplaceResourceTest", "io.sirix.query.json.JsonCollectionResourceConfigurationTest", "io.sirix.query.StoreDescendantCountOptionsConformanceTest", "io.sirix.query.function.jn.io.StoreNameIndexOptionTest", "io.sirix.query.ImplicitRevisionResolverTest"]
+tests = ["io.sirix.query.HashDefaultOffStoreTest", "io.sirix.query.function.jn.io.ReplaceResourceTest", "io.sirix.query.json.JsonCollectionResourceConfigurationTest", "io.sirix.query.StoreDescendantCountOptionsConformanceTest", "io.sirix.query.function.jn.io.StoreNameIndexOptionTest", "io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.JsonStoreHistogramInvalidationTest", "io.sirix.query.StoreHandleLifecycleTest"]
 
 [[association]]
 class = "io.sirix.query.node.XmlResourceOptions"
@@ -834,7 +834,7 @@ tests = ["io.sirix.query.StoreDescendantCountOptionsConformanceTest", "io.sirix.
 
 [[association]]
 class = "io.sirix.query.node.BasicXmlDBStore"
-tests = ["io.sirix.query.HashDefaultOffStoreTest", "io.sirix.query.node.XmlDBCollectionCreationAuthorizationTest", "io.sirix.query.StoreDescendantCountOptionsConformanceTest", "io.sirix.query.node.XmlStoreBuilderDescendantCountsTest", "io.sirix.query.function.xml.io.XmlStoreOptionsTest", "io.sirix.query.ImplicitRevisionResolverTest"]
+tests = ["io.sirix.query.HashDefaultOffStoreTest", "io.sirix.query.node.XmlDBCollectionCreationAuthorizationTest", "io.sirix.query.StoreDescendantCountOptionsConformanceTest", "io.sirix.query.node.XmlStoreBuilderDescendantCountsTest", "io.sirix.query.function.xml.io.XmlStoreOptionsTest", "io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.StoreHandleLifecycleTest"]
 
 [[association]]
 class = "io.sirix.query.node.XmlStoreOptions"

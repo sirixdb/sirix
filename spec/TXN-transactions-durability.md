@@ -999,7 +999,7 @@ either.
 
 A store that finds its target taken by something that is not a complete database MUST refuse the
 call, name the path and what it found there, and leave it as it is. A target that is a database is
-refused by [JAPI-308](JAPI-java-api.md#japi-308--a-store-creates-only-a-database-that-is-not-there).
+refused by [JAPI-311](JAPI-java-api.md#japi-311--a-store-creates-only-a-database-that-is-not-there).
 
 ### TXN-701 — Async flush semantics
 

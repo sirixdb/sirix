@@ -803,7 +803,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
       final String resourceName = optionalResourceName != null
           ? optionalResourceName
           : "resource1";
-      createResource(collName, resourceOptions, created, resourceName);
+      created.createResource(ResourceConfigurations.create(resourceName, resourceOptions));
 
       final JsonDBCollection collection = new JsonDBCollectionImpl(collName, database, this);
       addDatabase(collection, database);
@@ -887,13 +887,6 @@ public final class BasicJsonDBStore implements JsonDBStore {
   @SuppressWarnings("unchecked")
   private static <T extends Throwable> T rethrowUnchecked(final Throwable failure) throws T {
     throw (T) failure;
-  }
-
-  private static void createResource(final String collName, final Options resourceOptions,
-      final NewDatabase<JsonResourceSession> created, final String resourceName) {
-    if (!created.createResource(ResourceConfigurations.create(resourceName, resourceOptions))) {
-      MutationAuthorization.requireStore(collName, resourceName, true);
-    }
   }
 
   /**
@@ -1120,9 +1113,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
 
   private void createResource(String collName, final NewDatabase<JsonResourceSession> created, final JsonReader reader,
       final String resourceName, final Options resourceOptions) {
-    if (!created.createResource(ResourceConfigurations.create(resourceName, resourceOptions))) {
-      MutationAuthorization.requireStore(collName, resourceName, true);
-    }
+    created.createResource(ResourceConfigurations.create(resourceName, resourceOptions));
     try (final JsonResourceSession resourceSession = created.database().beginResourceSession(resourceName);
         final JsonNodeTrx wtx = beginImportTrx(resourceSession)) {
       wtx.insertSubtreeAsFirstChild(reader, JsonNodeTrx.Commit.NO);
@@ -1205,7 +1196,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
 
   /**
    * Create the database {@code name}, which removes itself on close unless the caller keeps it
-   * (JAPI-308).
+   * (JAPI-311).
    */
   private NewDatabase<JsonResourceSession> createNew(final String name, final DatabaseConfiguration configuration) {
     final NewDatabase<JsonResourceSession> created = NewDatabase.create(name, configuration,

@@ -308,7 +308,7 @@ public final class Databases {
    *
    * @param dbConfig config which is used for the database, including storage location
    * @return the open, empty database, or {@code null} if the directory already has contents, which
-   *         stay as they are (JAPI-308)
+   *         stay as they are (JAPI-311)
    * @throws SirixIOException if the filesystem refuses the creation; the path is free again
    * @throws SirixDatabaseLockException if another process is creating or using the database
    */
@@ -323,7 +323,7 @@ public final class Databases {
    *
    * @param dbConfig config which is used for the database, including storage location
    * @return the open, empty database, or {@code null} if the directory already has contents, which
-   *         stay as they are (JAPI-308)
+   *         stay as they are (JAPI-311)
    * @throws SirixIOException if the filesystem refuses the creation; the path is free again
    * @throws SirixDatabaseLockException if another process is creating or using the database
    */
@@ -343,7 +343,7 @@ public final class Databases {
   private static boolean createTheDatabase(final DatabaseConfiguration dbConfig) {
     return createTheDatabase(dbConfig, (path, ownership) -> {
       ownership.close();
-      return Boolean.TRUE;
+      return path;
     }) != null;
   }
 
@@ -351,19 +351,8 @@ public final class Databases {
       final NewDatabaseOwner<T> owner) {
     requireNonNull(dbConfig);
     ResourceAccessScope.checkDatabase(dbConfig.getDatabaseFile(), true);
-    // Preserve fail-fast lifecycle admission before waiting, without holding the monitor at the gate.
-    synchronized (Databases.class) {
-      final Path path = dbConfig.getDatabaseFile();
-      if (Files.exists(path)) {
-        try {
-          if (hasDatabaseContents(path)) {
-            return null;
-          }
-        } catch (final IOException e) {
-          throw creationFailure(path, e);
-        }
-        checkNotRemoving(canonicalDatabasePath(path));
-      }
+    if (isTaken(dbConfig.getDatabaseFile())) {
+      return null;
     }
     // The exclusive database hold orders creation against removal and against every resource operation
     // in that database.
@@ -371,6 +360,25 @@ public final class Databases {
       synchronized (Databases.class) {
         return createTheDatabaseUnderGate(dbConfig, owner);
       }
+    }
+  }
+
+  /**
+   * Preserve fail-fast lifecycle admission before waiting, without holding the monitor at the gate.
+   */
+  private static boolean isTaken(final Path path) {
+    synchronized (Databases.class) {
+      if (Files.exists(path)) {
+        try {
+          if (hasDatabaseContents(path)) {
+            return true;
+          }
+        } catch (final IOException e) {
+          throw creationFailure(path, e);
+        }
+        checkNotRemoving(canonicalDatabasePath(path));
+      }
+      return false;
     }
   }
 

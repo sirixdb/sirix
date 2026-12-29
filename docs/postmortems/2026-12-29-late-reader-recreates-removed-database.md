@@ -27,7 +27,7 @@
   appears complete and last. The loss itself
   needed no late reader: any failed creation, unreadable input or crash after the removal had the same
   end. So a store no longer replaces a database at all
-  ([JAPI-308](../../spec/JAPI-java-api.md#japi-308--a-store-creates-only-a-database-that-is-not-there)).
+  ([JAPI-311](../../spec/JAPI-java-api.md#japi-311--a-store-creates-only-a-database-that-is-not-there)).
 - Why tests missed it: the window is the moment between the removal and the next creation. No test
   removed a database while a reader was on its way to the storage.
 - Regression test: `LateReaderAfterRemovalTest` holds a reader at the storage until the removal is done.

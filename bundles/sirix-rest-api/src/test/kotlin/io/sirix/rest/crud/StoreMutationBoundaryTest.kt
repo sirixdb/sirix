@@ -99,7 +99,7 @@ class StoreMutationBoundaryTest {
                 assertTrue(refusal.message!!.contains("already exists"), refusal.message)
                 assertEquals(before, xmlWitness(delegate))
             }
-            // JAPI-308: dropping first replaces it, and that is what needs DELETE.
+            // JAPI-311: dropping first replaces it, and that is what needs DELETE.
             assertEquals(403, assertThrows(HttpException::class.java) { creator.drop("auth") }.statusCode)
             assertEquals(before, xmlWitness(delegate))
             deleter.drop("auth")

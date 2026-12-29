@@ -477,7 +477,7 @@ creates a new database and refuses a name that is taken, before it reads its inp
 database, call `drop(name)` first; to add a resource to it, call `lookup(name).add(...)`. The
 single-argument `create(name)` creates an empty collection. Filesystem failures are reported
 separately from a taken name, and a creation that fails leaves its name free
-([JAPI-308](spec/JAPI-java-api.md#japi-308--a-store-creates-only-a-database-that-is-not-there)).
+([JAPI-311](spec/JAPI-java-api.md#japi-311--a-store-creates-only-a-database-that-is-not-there)).
 
 JSON imports from a `Path`, through the store or `collection.add(path)`, close the reader they
 open on both success and failure. Callers retain ownership of readers they supply directly.

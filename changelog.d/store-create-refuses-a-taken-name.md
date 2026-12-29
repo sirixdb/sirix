@@ -8,5 +8,6 @@ section: Changed
   always did, and so do the tools `JsonShredder`, `JacksonJsonShredder`, `XmlShredder` and
   `WikipediaImport` for their target. Write `store.drop(name); store.create(name, ...)` to replace a
   database, or `store.lookup(name).add(...)` to add a resource to it. A creation that fails now
-  removes what it made, so its name is free again
-  ([JAPI-308](spec/JAPI-java-api.md#japi-308--a-store-creates-only-a-database-that-is-not-there)).
+  removes what it made, so its name is free again, and it no longer writes into a resource that
+  somebody else has put into the new database meanwhile
+  ([JAPI-311](spec/JAPI-java-api.md#japi-311--a-store-creates-only-a-database-that-is-not-there)).

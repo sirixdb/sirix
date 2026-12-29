@@ -56,7 +56,7 @@ public interface JsonDBStore extends JsonStore, AutoCloseable {
    *
    * <p>
    * Every {@code create} of a store creates a new database. It refuses a name that is taken, before
-   * it reads its input, and a creation that fails leaves the name free (JAPI-308). To replace a
+   * it reads its input, and a creation that fails leaves the name free (JAPI-311). To replace a
    * database, {@link #drop(String)} it first; to add a resource, {@link #lookup(String)} it and add
    * to it.
    *

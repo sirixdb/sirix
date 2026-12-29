@@ -716,7 +716,7 @@ public final class JsonShredder implements Callable<Long> {
     final long time = System.nanoTime();
     final var targetDatabasePath = Paths.get(args[1]);
     final var databaseConfig = new DatabaseConfiguration(targetDatabasePath);
-    // spec: JAPI-308 -- a taken target is refused before the input is opened
+    // spec: JAPI-311 -- a taken target is refused before the input is opened
     ShredderTarget.fill(targetDatabasePath, Databases.createAndOpenJsonDatabase(databaseConfig),
         database -> shredFile(Paths.get(args[0]), database));
 
@@ -725,11 +725,14 @@ public final class JsonShredder implements Callable<Long> {
 
   private static void shredFile(final Path file, final Database<JsonResourceSession> db) {
     db.createResource(ResourceConfiguration.newBuilder("shredded").build());
-    try (final var resMgr = db.beginResourceSession("shredded"); final var wtx = resMgr.beginNodeTrx()) {
-      final var jsonReader = createFileReader(file);
+    try (final var resMgr = db.beginResourceSession("shredded");
+        final var wtx = resMgr.beginNodeTrx();
+        final var jsonReader = createFileReader(file)) {
       final var shredder =
           new JsonShredder.Builder(wtx, jsonReader, InsertPosition.AS_FIRST_CHILD).commitAfterwards().build();
       shredder.call();
+    } catch (final IOException e) {
+      throw new SirixIOException(e);
     }
   }
 

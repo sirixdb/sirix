@@ -1,6 +1,6 @@
 # Bug: interrupted creation cleanup and lost rollback diagnostics
 
-- Fix / issue: R1 and R2; TXN-617 and JAPI-308.
+- Fix / issue: R1 and R2; TXN-617 and JAPI-311.
 - Symptom: interrupted settings persistence leaves resources occupying the failed name; store exception translation hides a rollback failure.
 - Trigger: interrupt a creation at the settings force, or import malformed input while database removal fails.
 - Root cause: cleanup inherited the cancellation flag, so its own directory barrier failed before deletion. Creation exception translations selected the cause without retaining suppressed failures on its wrapper.

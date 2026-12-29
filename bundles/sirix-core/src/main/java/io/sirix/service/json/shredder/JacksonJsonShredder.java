@@ -1043,7 +1043,7 @@ public final class JacksonJsonShredder implements Callable<Long> {
     final long time = System.nanoTime();
     final var targetDatabasePath = Paths.get(args[1]);
     final var databaseConfig = new DatabaseConfiguration(targetDatabasePath);
-    // spec: JAPI-308 -- a taken target is refused before the input is opened
+    // spec: JAPI-311 -- a taken target is refused before the input is opened
     ShredderTarget.fill(targetDatabasePath, Databases.createAndOpenJsonDatabase(databaseConfig),
         database -> shredFile(Paths.get(args[0]), database));
 

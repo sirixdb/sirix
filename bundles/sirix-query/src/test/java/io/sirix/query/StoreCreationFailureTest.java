@@ -18,7 +18,9 @@ import io.sirix.query.node.BasicXmlDBStore;
 import io.sirix.spec.Verifies;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -27,6 +29,7 @@ import org.mockito.MockedStatic;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mockStatic;
@@ -93,7 +96,7 @@ final class StoreCreationFailureTest {
 
   @ParameterizedTest
   @EnumSource(Import.class)
-  @Verifies("JAPI-308")
+  @Verifies("JAPI-311")
   void malformedImportRetainsTheRollbackFailure(final Import load) {
     final IllegalStateException cleanup = new IllegalStateException("rollback denied");
     try {
@@ -137,6 +140,18 @@ final class StoreCreationFailureTest {
     assertTrue(message.contains(path.toRealPath().toString()), message);
     assertTrue(message.contains("other.txt"), message);
     assertEquals("kept", Files.readString(other));
+  }
+
+  /** Somebody removed what took the path before the refusal could look at it. */
+  @Test
+  @Verifies("TXN-617")
+  void theRefusalOfAPathThatCannotBeReadNamesItAndTheCause() {
+    final Path gone = directory.resolve("bt");
+
+    final DocumentException refusal = TakenDatabasePath.refusal("bt", gone);
+
+    assertTrue(String.valueOf(refusal.getMessage()).contains(gone.toString()), refusal::toString);
+    assertInstanceOf(NoSuchFileException.class, refusal.getCause());
   }
 
   @ParameterizedTest
