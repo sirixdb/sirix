@@ -66,6 +66,8 @@ final class XmlMovedSubtreeDeweyIDsTest {
   @Verifies("TXN-921")
   void idsFollowTheDocumentAfterAMove(final String name, final Consumer<XmlNodeTrx> steps) {
     final Path path = directory.resolve("store");
+    final List<SirixDeweyID> ids = new ArrayList<>();
+    final long rootKey;
     Databases.createXmlDatabase(new DatabaseConfiguration(path));
     try (final Database<XmlResourceSession> database = Databases.openXmlDatabase(path)) {
       database.createResource(ResourceConfiguration.newBuilder("data").useDeweyIDs(true).build());
@@ -97,7 +99,18 @@ final class XmlMovedSubtreeDeweyIDsTest {
             check(reader, root);
           }
         }
+        writer.moveTo(root);
+        collect(writer, ids);
+        rootKey = root;
       }
+    }
+    try (final Database<XmlResourceSession> database = Databases.openXmlDatabase(path);
+        final XmlResourceSession session = database.beginResourceSession("data");
+        final XmlNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
+      final List<SirixDeweyID> stored = new ArrayList<>();
+      reader.moveTo(rootKey);
+      collect(reader, stored);
+      assertEquals(ids, stored);
     }
   }
 
