@@ -3208,3 +3208,58 @@ that table. Every page of a shape table adds at least one shape to the one befor
 one history never have the same size, and tables of a history that was cut off are forgotten at the
 truncation. The table with the size of the newest one is the newest one, and kept(head) has returned it
 before."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowPage"
+method = "findText"
+descriptor = "(J)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [61]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "b78b9db7aa0350c018e08f639aafc6c654a38000"
+justification = """The sign of the word says whether the texts have a dictionary. The two conditions differ only for a word
+of 0, and the word holds the place of the texts in the page, counted from its start, where the header
+lies. The place is therefore above 0 for every column of texts, and so is the word. The same instructions
+run."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowRecord"
+method = "firstChildKey"
+descriptor = "()J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [11]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "b78b9db7aa0350c018e08f639aafc6c654a38000"
+justification = """The two differ only for a shape that stores IN_LANE for this link. ShapeReader accepts IN_LANE for the
+parent and the siblings of the first record of a row and for no other link, and refuses the table
+otherwise, so no shape of an open table has the value here. The same instructions run in both programs."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowRecord"
+method = "lastChildKey"
+descriptor = "()J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [11]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "b78b9db7aa0350c018e08f639aafc6c654a38000"
+justification = """The two differ only for a shape that stores IN_LANE for this link. ShapeReader accepts IN_LANE for the
+parent and the siblings of the first record of a row and for no other link, and refuses the table
+otherwise, so no shape of an open table has the value here. The same instructions run in both programs."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowRecords"
+method = "varintEnd"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JJ)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.PrimitiveReturnsMutator"
+indexes = [42]
+description = "replaced long return with 0 for io/sirix/page/row/RowRecords::varintEnd"
+kind = "equivalent"
+checked_at = "b78b9db7aa0350c018e08f639aafc6c654a38000"
+justification = """The value -1 means that no varint ends in front of the limit, and so does 0 for both callers. The first
+counts digits from the byte in front of the returned place back to the start: from -2 and from -1 it
+finds none, and the number is refused. The second compares the place with the limit, which lies behind at
+least three bytes and is therefore neither -1 nor 0. Both programs refuse the same images, in the same
+number of steps."""

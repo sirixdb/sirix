@@ -416,9 +416,19 @@ PIT over the classes of the row form made about 2,425 mutants. All but 18 are fo
 [`.github/mutation-dispositions.toml`](../.github/mutation-dispositions.toml). The entries were checked against
 a local report, and only the lane of a pull request can confirm them.
 
-One is open: in `RowLaneEncoder.choose`, `<=` in place of `<` compares one more width of a lane before
-it stops, or a few in a page with less than eight rows. The bytes are the same. That is more work and
-therefore not equivalent, and no test counts it. The lane will ask for a decision.
+The reader adds `RowPage`, `RowPageOpener`, `RowRecord` and `RowLeaf` (764 mutants, 758 found) and, in the classes that were there
+before, its own methods: engine, cursor, page class and node views (99 mutants, 98 found with the allocation test in its
+lane and a chain of three fragments; the one without coverage is the merge of node histories, which is older than the reader and has
+its own tests). `RowRecords` was measured again (295, 292 found). Four of the reader's survivors have an entry.
+
+Four are open, because their answers are the same but not their work, and that is not equivalent. No test counts it,
+and the lane will ask for a decision:
+
+- `RowRecord.moveTo`, two bounds: `<=` for `<` enters a row again when the record is the first or the last of the row at
+  which the reader stands.
+- `RowRecord.key`: `>` for `>=` calls the check of a key for the document root, which passes.
+- `RowLaneEncoder.choose`: `<=` for `<` compares one more width of a lane before it stops, or a few in a page with less
+  than eight rows. The bytes are the same.
 
 ## What the next session must know
 
@@ -440,4 +450,6 @@ therefore not equivalent, and no test counts it. The lane will ask for a decisio
   `PartialGroupAggregationTest`, `GroupTableSpillPassPlanTest` (aggregation grant) and `JacksonJsonShredderTest.testLarge`
   (page slots). The base branch stops there in the same way. Gradle then skips the classes that are left, so look at
   which classes ran and not only at the failures. With a heap of 3 GB in a process of their own they pass.
-- Nothing here has been timed. The counts are above; the paired timing needs a quiet machine.
+- Nothing here has been timed. The counts are above; the paired timing needs a quiet machine. Time three operations on a held page
+  first, because they count the most above the slotted form: a move to an object (3.4 times the instructions), a copy of a
+  record (up to 1.8 times) and any move (1.5 times). The writer should not become the default before that.
