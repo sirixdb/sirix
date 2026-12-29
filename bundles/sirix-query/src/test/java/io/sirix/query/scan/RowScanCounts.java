@@ -1,0 +1,182 @@
+/*
+ * Copyright (c) 2026, SirixDB. All rights reserved.
+ */
+package io.sirix.query.scan;
+
+import com.sun.management.ThreadMXBean;
+import io.brackit.query.Query;
+import io.brackit.query.jdm.Sequence;
+import io.sirix.access.Databases;
+import io.sirix.access.trx.page.RowPagesSwitch;
+import io.sirix.budget.EngineWorkCounters;
+import io.sirix.index.projection.ProjectionIndexCatalog;
+import io.sirix.page.RowPagesInStores;
+import io.sirix.query.SirixCompileChain;
+import io.sirix.query.SirixQueryContext;
+import io.sirix.query.SirixStringSerializer;
+import io.sirix.query.bench.bitemporal.BitemporalQueries;
+import io.sirix.query.bench.bitemporal.BitemporalSirixLoadMain;
+import io.sirix.query.bench.clickbench.ClickBenchLoadMain;
+import io.sirix.query.bench.clickbench.ClickBenchQueries;
+import io.sirix.query.bench.clickbench.ClickBenchSchema;
+import io.sirix.query.bench.jsonbench.JsonBenchLoadMain;
+import io.sirix.query.bench.jsonbench.JsonBenchQueries;
+import io.sirix.query.bench.jsonbench.JsonBenchSchema;
+import io.sirix.query.json.BasicJsonDBStore;
+
+import java.io.IOException;
+import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.lang.management.ManagementFactory;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * Counts what a query costs over a store of today's pages and over one of row pages (FMT-274, <em>Work</em>): the
+ * tables of docs/ROW_FORM_BUILD.md.
+ *
+ * <pre>
+ *   RowScanCounts load SLOTTED|ROWS SH1|CLICKBENCH|JSONBENCH STORE SOURCE
+ *   RowScanCounts allocation|callgrind WORKLOAD STORE QUERIES|all WARMUP
+ * </pre>
+ *
+ * {@code allocation} prints for each query, once with empty caches and once with what WARMUP runs left, the bytes
+ * that the process allocates, the reads from the store and the pages that made their slotted form.
+ * {@code callgrind} has to run under {@code valgrind --tool=callgrind --instr-atstart=no} and writes one dump
+ * for each of these runs. Start it with one processor ({@code -XX:ActiveProcessorCount=1}): the work must not depend on
+ * how threads share it.
+ */
+public final class RowScanCounts {
+
+  private RowScanCounts() {}
+
+  public static void main(final String[] arguments) throws Exception {
+    if (arguments[0].equals("load")) {
+      load(arguments);
+    } else {
+      count(arguments);
+    }
+    System.exit(0);
+  }
+
+  private static void load(final String[] arguments) throws Exception {
+    final Path store = Path.of(arguments[3]);
+    // Two of the loaders end the process.
+    Runtime.getRuntime().addShutdownHook(new Thread(() -> System.out.println(
+        "row pages " + RowPagesInStores.rowPages() + ", others " + RowPagesInStores.declined())));
+    if (arguments[1].equals("ROWS")) {
+      try (final RowPagesSwitch _ = RowPagesSwitch.on()) {
+        load(arguments[2], store, arguments[4]);
+      }
+    } else {
+      load(arguments[2], store, arguments[4]);
+    }
+  }
+
+  private static void load(final String workload, final Path store, final String source) throws Exception {
+    switch (workload) {
+      case "SH1" -> BitemporalSirixLoadMain.main(new String[] {"t100k", source, store.toString()});
+      case "SH1SMALL" -> BitemporalSirixLoadMain.main(new String[] {"development", source, store.toString()});
+      case "CLICKBENCH" -> ClickBenchLoadMain.main(new String[] {store.toString(), source});
+      case "JSONBENCH" -> JsonBenchLoadMain.main(new String[] {store.toString(), source});
+      default -> throw new IllegalArgumentException("unknown workload " + workload);
+    }
+  }
+
+  private static Map<Integer, String> queries(final String workload) {
+    final Map<Integer, String> queries = new LinkedHashMap<>();
+    switch (workload) {
+      case "SH1", "SH1SMALL" -> BitemporalQueries.all().forEach(query -> queries.put(query.index(), query.text()));
+      case "CLICKBENCH" -> ClickBenchQueries.all()
+                                            .forEach(query -> queries.put(query.index(), ClickBenchQueries.wrap(
+                                                ClickBenchSchema.DATABASE, ClickBenchSchema.RESOURCE, query.jsoniq())));
+      case "JSONBENCH" -> JsonBenchQueries.all()
+                                          .forEach(query -> queries.put(query.index(), JsonBenchQueries.wrap(
+                                              JsonBenchSchema.DATABASE, JsonBenchSchema.RESOURCE, query.jsoniq())));
+      default -> throw new IllegalArgumentException("unknown workload " + workload);
+    }
+    return queries;
+  }
+
+  private static void count(final String[] arguments) throws IOException, InterruptedException {
+    final boolean callgrind = arguments[0].equals("callgrind");
+    final Map<Integer, String> queries = queries(arguments[1]);
+    if (!arguments[3].equals("all")) {
+      final List<Integer> wanted = new ArrayList<>();
+      for (final String index : arguments[3].split(",")) {
+        wanted.add(Integer.parseInt(index));
+      }
+      queries.keySet().retainAll(wanted);
+    }
+    final int warmup = Integer.parseInt(arguments[4]);
+    final ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+    for (final Map.Entry<Integer, String> query : queries.entrySet()) {
+      for (final boolean cold : new boolean[] {true, false}) {
+        try (var store = BasicJsonDBStore.newBuilder().location(Path.of(arguments[2])).build();
+            var context = SirixQueryContext.createWithJsonStore(store);
+            var chain = SirixCompileChain.createWithJsonStore(store)) {
+          for (int run = 0; run < warmup; run++) {
+            if (cold) {
+              clear();
+            }
+            answer(chain, context, query.getValue());
+          }
+          if (cold) {
+            clear();
+          }
+          System.gc();
+          final long reads = EngineWorkCounters.SCRATCH_READ_BORROWS.read();
+          final long expanded = RowPagesInStores.expandedPages();
+          final long bytes = threads.getTotalThreadAllocatedBytes();
+          if (callgrind) {
+            control("--instr=on");
+          }
+          final long start = System.nanoTime();
+          final String answer = answer(chain, context, query.getValue());
+          final long nanos = System.nanoTime() - start;
+          if (callgrind) {
+            control("--dump=" + arguments[1] + '-' + query.getKey() + (cold
+                ? "-cold"
+                : "-warm"));
+            control("--instr=off");
+          }
+          System.out.printf("count %s %d %s bytes %d reads %d expanded %d micros %d answer %08x %d%n", arguments[1],
+              query.getKey(), cold
+                  ? "cold"
+                  : "warm",
+              threads.getTotalThreadAllocatedBytes() - bytes, EngineWorkCounters.SCRATCH_READ_BORROWS.read() - reads,
+              RowPagesInStores.expandedPages() - expanded, nanos / 1_000, answer.hashCode(), answer.length());
+        }
+      }
+    }
+  }
+
+  private static void clear() {
+    ProjectionIndexCatalog.clearCache();
+    Databases.clearGlobalCaches();
+  }
+
+  private static String answer(final SirixCompileChain chain, final SirixQueryContext context, final String query)
+      throws IOException {
+    final Sequence result = new Query(chain, query).execute(context);
+    final StringWriter text = new StringWriter();
+    try (final PrintWriter out = new PrintWriter(text)) {
+      new SirixStringSerializer(out).serialize(result);
+    }
+    return text.toString();
+  }
+
+  private static void control(final String command) throws IOException, InterruptedException {
+    final Process process =
+        new ProcessBuilder("callgrind_control", command, Long.toString(ProcessHandle.current().pid())).inheritIO()
+                                                                                                      .start();
+    if (!process.waitFor(2, TimeUnit.MINUTES) || process.exitValue() != 0) {
+      process.destroyForcibly();
+      throw new IllegalStateException("callgrind_control " + command + " failed");
+    }
+  }
+}

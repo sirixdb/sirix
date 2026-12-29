@@ -5,12 +5,16 @@ import io.sirix.cache.Allocators;
 import io.sirix.cache.FrameSlotAllocator;
 import io.sirix.cache.MemorySegmentAllocator;
 import io.sirix.index.IndexType;
+import io.sirix.node.NodeKind;
+import io.sirix.node.NumberTypeTag;
 import io.sirix.page.interfaces.KeyValuePage;
 import io.sirix.page.row.RowPage;
 import io.sirix.page.row.RowPageDecoder;
 import io.sirix.page.row.RowPageOpener;
+import io.sirix.page.row.RowSlots;
 import io.sirix.page.row.ScratchBytes;
 import io.sirix.page.row.ShapeTable;
+import io.sirix.page.row.ValueClass;
 import io.sirix.settings.Constants;
 import io.sirix.settings.VersioningType;
 import org.jspecify.annotations.Nullable;
@@ -33,6 +37,7 @@ final class RowLeaf {
 
   private static final int WORDS = PageLayout.BITMAP_WORDS;
   private static final LongAdder EXPANDED = new LongAdder();
+  private static final ThreadLocal<long[]> SLOTS_OF_NAME = ThreadLocal.withInitial(() -> new long[WORDS]);
 
   private final int bodyBytes;
   private @Nullable MemorySegment image;
@@ -261,6 +266,316 @@ final class RowLeaf {
             null, false);
     page.getReferencesMap().putAll(references);
     return page;
+  }
+
+  // ==================== THE SLOTS WITHOUT THE SLOTTED FORM (FMT-274) ====================
+
+  /*
+   * Each answer is that of the slotted form of the page for the same slot. A slot that no row covers is
+   * asked of the slots beside the rows; if they have it not either, the answer is that for an empty slot.
+   */
+
+  /** This page, which must be open. */
+  RowLeaf requireOpen(final long pageKey) {
+    rows(pageKey);
+    return this;
+  }
+
+  private RowPage open() {
+    final RowPage open = rows;
+    if (open == null) {
+      throw new IllegalStateException("The row page is closed");
+    }
+    return open;
+  }
+
+  boolean hasSlot(final int slot) {
+    return open().covers(slot) || rest != null && rest.hasSlot(slot);
+  }
+
+  int count() {
+    return open().coveredSlots() + (rest == null
+        ? 0
+        : rest.populatedSlotCount());
+  }
+
+  long bitmapWord(final int word) {
+    final long covered = RowSlots.coveredWord(open(), word);
+    return rest == null
+        ? covered
+        : covered | rest.logicalSlotBitmapWord(word);
+  }
+
+  void addSlotsTo(final long[] bitmap) {
+    for (int word = 0; word < WORDS; word++) {
+      bitmap[word] |= bitmapWord(word);
+    }
+  }
+
+  int kind(final int slot) {
+    final RowPage page = open();
+    final long run = RowSlots.run(page, slot);
+    return run < 0
+        ? RowSlots.directoryKind(page, run, slot)
+        : rest == null
+            ? 0
+            : rest.getSlotNodeKindId(slot);
+  }
+
+  long parentKey(final int slot) {
+    final RowPage page = open();
+    final long run = RowSlots.run(page, slot);
+    return run < 0
+        ? RowSlots.parentKey(page, run, slot)
+        : rest == null
+            ? -1
+            : rest.getSlotParentKey(slot);
+  }
+
+  int nameKey(final int slot) {
+    final RowPage page = open();
+    final long run = RowSlots.run(page, slot);
+    return run < 0
+        ? RowSlots.nameKey(page, run, slot)
+        : rest == null
+            ? -1
+            : rest.getObjectKeyNameKeyFromSlot(slot);
+  }
+
+  long pathNodeKey(final int slot) {
+    final RowPage page = open();
+    final long run = RowSlots.run(page, slot);
+    return run < 0
+        ? RowSlots.pathNodeKey(page, run, slot)
+        : rest == null
+            ? -1
+            : rest.getObjectKeyPathNodeKeyFromSlot(slot, nodeKey(slot));
+  }
+
+  private long nodeKey(final int slot) {
+    return (open().pageKey() << Constants.NDP_NODE_COUNT_EXPONENT) + slot;
+  }
+
+  long firstChildKey(final int slot) {
+    final RowPage page = open();
+    final long run = RowSlots.run(page, slot);
+    return run < 0
+        ? RowSlots.firstChildKey(page, run, slot)
+        : rest == null
+            ? -1
+            : rest.getFusedObjectNamedStructuralFirstChildKeyFromSlot(slot);
+  }
+
+  /** The first child of a named object or array, -1 for a record that is none. */
+  long firstChildKeyOfField(final int slot) {
+    return KeyValueLeafPage.isFusedStructuralKindId(kind(slot))
+        ? firstChildKey(slot)
+        : -1;
+  }
+
+  long lastChildKey(final int slot) {
+    final RowPage page = open();
+    final long run = RowSlots.run(page, slot);
+    return run < 0
+        ? RowSlots.lastChildKey(page, run, slot)
+        : rest == null
+            ? -1
+            : rest.getFusedObjectNamedStructuralLastChildKeyFromSlot(slot);
+  }
+
+  long childCount(final int slot) {
+    final RowPage page = open();
+    final long run = RowSlots.run(page, slot);
+    return run < 0
+        ? RowSlots.childCount(page, run, slot)
+        : rest == null
+            ? -1
+            : rest.getFusedObjectNamedStructuralChildCountFromSlot(slot);
+  }
+
+  /** {@link KeyValueLeafPage#bulkDecodeObjectKeyColumns}; {@code paths} may be {@code null}. */
+  void fieldKeys(final int[] slots, final int count, final long @Nullable [] paths, final long[] parents,
+      final long[] firstChildren) {
+    for (int i = 0; i < count; i++) {
+      final int slot = slots[i];
+      final boolean named = KeyValueLeafPage.isFusedAnyObjectNamedKindId(kind(slot));
+      if (paths != null) {
+        paths[i] = named
+            ? pathNodeKey(slot)
+            : -1;
+      }
+      parents[i] = named
+          ? parentKey(slot)
+          : -1;
+      firstChildren[i] = firstChildKeyOfField(slot);
+    }
+  }
+
+  boolean booleanValue(final int slot) {
+    final RowPage page = open();
+    final long run = RowSlots.run(page, slot);
+    return run < 0
+        ? RowSlots.booleanValue(page, run, slot)
+        : rest != null && rest.getFusedObjectNamedBooleanValueFromSlot(slot);
+  }
+
+  long integerValue(final int slot) {
+    final RowPage page = open();
+    final long run = RowSlots.run(page, slot);
+    return run < 0
+        ? RowSlots.integerValue(page, run, slot)
+        : rest == null
+            ? RowSlots.NO_INTEGER
+            : rest.getFusedObjectNamedNumberValueLongFromSlot(slot);
+  }
+
+  boolean isDecimal(final int slot) {
+    final RowPage page = open();
+    final long run = RowSlots.run(page, slot);
+    return run < 0
+        ? RowSlots.valueClass(page, run, slot) == ValueClass.NUMBER_BYTES && RowSlots.memory(page).get(
+            ValueLayout.JAVA_BYTE, (int) RowSlots.placeOfBytes(page, run, slot)) == NumberTypeTag.BIG_DECIMAL
+        : rest != null && rest.isFusedObjectNamedNumberDecimalSlot(slot);
+  }
+
+  long decimalValue(final int slot, final int[] scaleOut) {
+    final RowPage page = open();
+    final long run = RowSlots.run(page, slot);
+    if (run < 0 && RowSlots.valueClass(page, run, slot) == ValueClass.NUMBER_BYTES) {
+      return KeyValueLeafPage.decimalAt(RowSlots.memory(page), (int) RowSlots.placeOfBytes(page, run, slot), scaleOut);
+    }
+    if (run >= 0 && rest != null) {
+      return rest.getFusedObjectNamedNumberValueDecimalFromSlot(slot, scaleOut);
+    }
+    scaleOut[0] = KeyValueLeafPage.DECIMAL_SCALE_UNAVAILABLE;
+    return 0;
+  }
+
+  double doubleValue(final int slot) {
+    final RowPage page = open();
+    final long run = RowSlots.run(page, slot);
+    if (run >= 0) {
+      return rest == null
+          ? Double.NaN
+          : rest.getFusedObjectNamedNumberValueDoubleFromSlot(slot);
+    }
+    return switch (RowSlots.valueClass(page, run, slot)) {
+      case ValueClass.DOUBLE -> Double.longBitsToDouble(RowSlots.doubleBits(page, run, slot));
+      case ValueClass.NUMBER_BYTES ->
+        KeyValueLeafPage.doubleAt(RowSlots.memory(page), (int) RowSlots.placeOfBytes(page, run, slot));
+      default -> Double.NaN;
+    };
+  }
+
+  /** Whether the stored bytes of a text are coded: those of a row are not. */
+  boolean isCompressed(final int slot) {
+    return !open().covers(slot) && rest != null && rest.isFusedObjectNamedStringValueCompressed(slot);
+  }
+
+  byte @Nullable [] storedBytes(final int slot) {
+    final RowPage page = open();
+    final long run = RowSlots.run(page, slot);
+    return run < 0
+        ? RowSlots.text(page, run, slot)
+        : rest == null
+            ? null
+            : rest.readFusedObjectNamedStringStoredBytes(slot);
+  }
+
+  int copyStoredBytes(final int slot, final byte[] target) {
+    final RowPage page = open();
+    final long run = RowSlots.run(page, slot);
+    if (run >= 0) {
+      return rest == null
+          ? -1
+          : rest.copyFusedObjectNamedStringStoredBytes(slot, target);
+    }
+    if (RowSlots.hasOverflowValue(page, run, slot)) {
+      return -1;
+    }
+    final int length = page.copyText(RowSlots.valueReference(page, run, slot), target);
+    return length < 0
+        ? -1 - length // it does not fit
+        : length;
+  }
+
+  /** {@link KeyValueLeafPage#readFusedObjectNamedStringBytes}, which has no answer for an empty text. */
+  byte @Nullable [] fieldText(final int slot) {
+    final RowPage page = open();
+    final long run = RowSlots.run(page, slot);
+    if (run >= 0) {
+      return rest == null
+          ? null
+          : rest.readFusedObjectNamedStringBytes(slot);
+    }
+    final byte[] text = RowSlots.text(page, run, slot);
+    return text == null || text.length == 0
+        ? null
+        : text;
+  }
+
+  /** The text of an array element, {@code null} for a slot that has none. */
+  byte @Nullable [] elementText(final int slot) {
+    final RowPage page = open();
+    final long run = RowSlots.run(page, slot);
+    if (run >= 0) {
+      return rest == null
+          ? null
+          : rest.readStringValueBytes(slot);
+    }
+    return RowSlots.directoryKind(page, run, slot) == (NodeKind.STRING_VALUE.getId() & 0xFF)
+        ? RowSlots.text(page, run, slot)
+        : null;
+  }
+
+  /** Whether the slot has a record of this kind whose value is in an overflow page. */
+  boolean isOverflowValue(final int slot, final int kind) {
+    final RowPage page = open();
+    final long run = RowSlots.run(page, slot);
+    return run < 0
+        ? RowSlots.directoryKind(page, run, slot) == kind && RowSlots.hasOverflowValue(page, run, slot)
+        : rest != null && rest.hasOverflowForm(slot, kind);
+  }
+
+  int[] nameKeys() {
+    final int[] ofRows = RowSlots.nameKeys(open());
+    if (rest == null) {
+      return ofRows;
+    }
+    final int[] others = rest.getDistinctObjectKeyNameKeys();
+    final int[] all = Arrays.copyOf(ofRows, ofRows.length + others.length);
+    int count = ofRows.length;
+    for (final int name : others) {
+      int at = 0;
+      while (at < ofRows.length && ofRows[at] != name) {
+        at++;
+      }
+      if (at == ofRows.length) {
+        all[count++] = name;
+      }
+    }
+    return Arrays.copyOf(all, count);
+  }
+
+  int[] slotsOfName(final int nameKey) {
+    final long[] bitmap = SLOTS_OF_NAME.get();
+    Arrays.fill(bitmap, 0);
+    int count = RowSlots.addSlotsOfName(open(), nameKey, bitmap);
+    if (rest != null) {
+      final int[] others = rest.getObjectKeySlotsForNameKey(nameKey);
+      for (final int slot : others) {
+        bitmap[slot >>> 6] |= 1L << slot;
+      }
+      count += others.length;
+    }
+    final int[] slots = new int[count];
+    int at = 0;
+    for (int word = 0; word < WORDS; word++) {
+      for (long there = bitmap[word]; there != 0; there &= there - 1) {
+        slots[at++] = (word << 6) + Long.numberOfTrailingZeros(there);
+      }
+    }
+    return slots;
   }
 
   // ==================== THE SLOTTED FORM ====================

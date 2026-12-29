@@ -41,11 +41,15 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * FMT-272, rules 10 to 12: whoever reads slots of a page of rows gets those of the slotted form, whichever
- * method of the page is the first that is asked.
+ * FMT-272, rules 10 to 12, and FMT-274, rule 1: whoever reads slots of a page of rows gets those of the slotted
+ * form, whichever method of the page is the first that is asked, and a scan gets them without that form.
  */
 @Verifies("FMT-272")
+@Verifies("FMT-274")
 final class RowLeafConformanceTest {
+
+  /** So many of the questions with buffers are those of a scan. */
+  private static final int SCAN_QUESTIONS = 5;
 
   /** They change the page, its place in a cache or what a writer keeps with it. */
   private static final Set<String> CHANGES = Set.of("acquireGuard", "addReferences", "clearHot", "clearRecordsForGC",
@@ -68,11 +72,30 @@ final class RowLeafConformanceTest {
       "needsShapes", "nonFrameRetainedBytes", "notify", "notifyAll", "overflowReferenceState", "readStamp",
       "readStampBinding", "rows", "slottedPageIfPresent", "slottedRest", "validateStamp", "wait");
 
+  /** They ask for a region, of which a page of rows has none. */
+  private static final Set<String> REGIONS = Set.of("getBooleanRegionPayload", "getNumberRegionHeader",
+      "getNumberRegionPayload", "getRegionTable", "getStringRegionHeader", "getStringRegionPayload");
+
   /** Tested below, for they need more than a slot. */
   private static final Set<String> WITH_ARGUMENTS = Set.of("bulkDecodeObjectKeyColumns",
       "bulkDecodeObjectKeyParentAndChildKeys", "collectFsstStringSamples", "copySideSlotBitmapTo", "decodeRawIfCompressed",
       "deepCopy", "forEachPopulatedSlot", "getFusedObjectNamedNumberValueDecimalFromSlot",
       "getObjectKeySlotsForNameKey", "readNodeHistory", "refuseUnresolvedGlobalTags", "regionPayload");
+
+  /** FMT-274, rule 1: a scan asks these of a page of rows, and the page does not make its slots for it. */
+  private static final Set<String> FOR_SCANS = Set.of("bulkDecodeObjectKeyColumns",
+      "bulkDecodeObjectKeyParentAndChildKeys", "forEachPopulatedSlot", "getCachedPopulatedCount",
+      "getDistinctObjectKeyNameKeys", "getFusedObjectNamedBooleanValueFromSlot", "getFusedObjectNamedNameKeyFromSlot",
+      "getFusedObjectNamedNumberValueDecimalFromSlot", "getFusedObjectNamedNumberValueDoubleFromSlot",
+      "getFusedObjectNamedNumberValueLongFromSlot", "getFusedObjectNamedStructuralChildCountFromSlot",
+      "getFusedObjectNamedStructuralFirstChildKeyFromSlot", "getFusedObjectNamedStructuralLastChildKeyFromSlot",
+      "getFusedStructuralNameKeyFromSlot", "getInlineSlotNodeKindId", "getObjectKeyFirstChildKeyFromSlot",
+      "getObjectKeyNameKeyFromSlot", "getObjectKeyParentKeyFromSlot", "getObjectKeyPathNodeKeyFromSlot",
+      "getObjectKeySlotsForNameKey", "getSlotBitmap", "getSlotNodeKindId", "getSlotParentKey", "hasSlot",
+      "isFullyPopulated", "isFusedObjectNamedNumberDecimalSlot", "isFusedObjectNamedNumberOverflowDescriptor",
+      "isFusedObjectNamedStringOverflowDescriptor", "isFusedObjectNamedStringValueCompressed",
+      "isFusedOverflowDescriptor", "isSlotSet", "logicalSlotBitmapWord", "populatedSlotCount", "populatedSlots",
+      "readFusedObjectNamedStringBytes", "readFusedObjectNamedStringStoredBytes", "readStringValueBytes", "size");
 
   /** Methods that read a field which only these kinds have. For another one they say nothing. */
   private static final Map<String, Set<Integer>> KINDS = kinds();
@@ -95,12 +118,17 @@ final class RowLeafConformanceTest {
     kinds.put("getFusedObjectNamedStructuralFirstChildKeyFromSlot", containers);
     kinds.put("getFusedObjectNamedStructuralLastChildKeyFromSlot", containers);
     kinds.put("getFusedStructuralNameKeyFromSlot", containers);
-    kinds.put("getFusedObjectNamedNameKeyFromSlot", named);
+    // Its place in a named object or array is another one, which getFusedStructuralNameKeyFromSlot knows.
+    final Set<Integer> fields = new TreeSet<>(named);
+    fields.removeAll(containers);
+    kinds.put("getFusedObjectNamedNameKeyFromSlot", fields);
     kinds.put("getObjectKeyNameKeyFromSlot", named);
     kinds.put("getObjectKeyFirstChildKeyFromSlot", named);
     kinds.put("getObjectKeyParentKeyFromSlot", named);
     kinds.put("getObjectKeyPathNodeKeyFromSlot", named);
     final Set<Integer> texts = Set.of(NodeKind.OBJECT_NAMED_STRING.getId() & 0xFF);
+    kinds.put("isFusedObjectNamedNumberDecimalSlot", numbers);
+    kinds.put("isFusedObjectNamedStringValueCompressed", texts);
     kinds.put("readFusedObjectNamedStringBytes", texts);
     kinds.put("readFusedObjectNamedStringStoredBytes", texts);
     return kinds;
@@ -110,7 +138,7 @@ final class RowLeafConformanceTest {
     return Stream.of(KeyValueLeafPage.class.getMethods())
                  .filter(method -> !Modifier.isStatic(method.getModifiers()) && !method.isBridge()
                      && !CHANGES.contains(method.getName()) && !ABOUT_THE_FORM.contains(method.getName())
-                     && !WITH_ARGUMENTS.contains(method.getName()))
+                     && !REGIONS.contains(method.getName()) && !WITH_ARGUMENTS.contains(method.getName()))
                  .sorted(Comparator.comparing(Method::getName));
   }
 
@@ -214,7 +242,11 @@ final class RowLeafConformanceTest {
         try {
           final Object[] arguments = arguments(method, slotted.getPageKey(), slot);
           final Object expected = call(method, slotted, arguments);
+          final long expanded = RowLeaf.expandedPages();
           final Object actual = call(method, page, arguments);
+          if (FOR_SCANS.contains(method.getName())) {
+            assertEquals(expanded, RowLeaf.expandedPages(), "the page made its slots");
+          }
           if (method.getReturnType() == MemorySegment.class && arguments.length == 0 && !expected.equals("null")
               && (method.getName().equals("getSlottedPage") || method.getName().equals("slots"))) {
             // The order of the records in the heap is not part of the form.
@@ -269,6 +301,15 @@ final class RowLeafConformanceTest {
           all.add(Arrays.toString(second));
         });
         questions.add(() -> {
+          final long[] paths = new long[slots.length];
+          final long[] first = new long[slots.length];
+          final long[] second = new long[slots.length];
+          page[0].bulkDecodeObjectKeyColumns(slots, slots.length, base, paths, first, second);
+          all.add(Arrays.toString(paths));
+          all.add(Arrays.toString(first));
+          all.add(Arrays.toString(second));
+        });
+        questions.add(() -> {
           final List<Integer> seen = new ArrayList<>();
           all.add(page[0].forEachPopulatedSlot(slot -> seen.add(slot)));
           all.add(seen);
@@ -287,14 +328,7 @@ final class RowLeafConformanceTest {
             all.add(Arrays.toString(page[0].getObjectKeySlotsForNameKey(name)));
           }
         });
-        questions.add(() -> {
-          page[0].ensureColumnRegions();
-          for (byte kind = 0; kind < 8; kind++) {
-            all.add(value(page[0].regionPayload(kind)));
-          }
-          all.add(value(page[0].getNumberRegionPayload()));
-          all.add(value(page[0].getStringRegionPayload()));
-        });
+        assertEquals(SCAN_QUESTIONS, questions.size());
         questions.add(() -> {
           final KeyValueLeafPage copy = page[0].deepCopy();
           RowPageReaderPropertyTest.requireSlots(slotted, copy);
@@ -304,7 +338,11 @@ final class RowLeafConformanceTest {
           page[0] = rows
               ? RowPageReaderPropertyTest.open(image, shapes)
               : slotted;
+          final long expanded = RowLeaf.expandedPages();
           question.run();
+          if (questions.indexOf(question) < SCAN_QUESTIONS) {
+            assertEquals(expanded, RowLeaf.expandedPages(), "the page made its slots");
+          }
           if (rows) {
             page[0].close();
           }
@@ -312,6 +350,30 @@ final class RowLeafConformanceTest {
       }
       assertTrue(answers.getFirst().size() > 10);
       assertEquals(answers.getFirst(), answers.getLast());
+    });
+  }
+
+  /** Rule 12: a page of rows has no regions, says so, and does not make its slots to find out. */
+  @Test
+  void aPageOfRowsHasNoRegions() {
+    forPages((slotted, image, shapes, random) -> {
+      final KeyValueLeafPage page = RowPageReaderPropertyTest.open(image, shapes);
+      try {
+        final long expanded = RowLeaf.expandedPages();
+        page.ensureColumnRegions();
+        page.ensureRegionsFor(-1);
+        for (byte kind = 0; kind < 8; kind++) {
+          assertNull(page.regionPayload(kind), "region " + kind);
+        }
+        assertNull(page.getNumberRegionHeader());
+        assertNull(page.getNumberRegionPayload());
+        assertNull(page.getStringRegionHeader());
+        assertNull(page.getStringRegionPayload());
+        assertNull(page.getBooleanRegionPayload());
+        assertEquals(expanded, RowLeaf.expandedPages(), "the page made its slots");
+      } finally {
+        page.close();
+      }
     });
   }
 

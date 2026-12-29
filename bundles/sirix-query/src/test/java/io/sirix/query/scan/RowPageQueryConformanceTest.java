@@ -31,10 +31,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * FMT-272, rule 11, for the scans: a store with row pages answers each query as the same store without,
- * whichever of the executor's ways the query takes. The scans read a row page through its slotted form.
+ * FMT-272, rule 11, and FMT-274, rules 1 and 3: a store with row pages answers each query as the same store
+ * without, whichever of the executor's ways the query takes, and no scan makes the slotted form of a row page.
  */
 @Verifies("FMT-272")
+@Verifies("FMT-274")
 @Isolated
 final class RowPageQueryConformanceTest {
 
@@ -158,6 +159,6 @@ final class RowPageQueryConformanceTest {
     for (int i = 0; i < expected.size(); i++) {
       assertEquals(expected.get(i), answers.get(i));
     }
-    assertTrue(RowPagesInStores.expandedPages() > expanded, "no scan came to a row page");
+    assertEquals(expanded, RowPagesInStores.expandedPages(), "a query made the slots of a row page");
   }
 }

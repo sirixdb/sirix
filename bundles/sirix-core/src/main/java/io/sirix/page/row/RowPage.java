@@ -469,7 +469,7 @@ public final class RowPage {
   }
 
   /** Find a value of a text column: its place in the frame, and in the high 32 bits its length. */
-  private long findText(final long reference) {
+  long findText(final long reference) {
     final long at = valueOf(reference);
     final long body = bodyOf(reference);
     final long texts = word(at);
