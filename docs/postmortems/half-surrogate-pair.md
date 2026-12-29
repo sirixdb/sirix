@@ -14,6 +14,18 @@
   `JsonFidelityPropertyTest`.
 - Lesson: see [the lesson](../LESSONS.md). Two routes that agree can both be wrong.
 
+## Random histories
+
+`io.sirix.fidelity.HistoryMain <first seed> <seeds> <steps>` compares a store with a model outside of it after every
+commit and after reopening. A seed chooses the settings (versioning type, hashes, DeweyIDs, text compression and the
+others) and the edits. `main` failed 24 of the JSON seeds 1 to 60. With the change none failed:
+
+| Histories | Seeds, run while the faults were repaired | Seeds, run again after the merge of `main` |
+|---|---|---|
+| JSON (40 steps) | 1–100, 1000–1199, 2000–2199, 3000–3099, 4000–4059, 5000–5399, 10000–10059, 20000–20059 | 40000–40099, 50000–50099, 70000–70099 |
+| XML (30 steps, `-Dxml=true`) | 1–100, 2000–2059, 3000–3099, 5000–5099, 10000–10179, 20000–20179 | 1–120, 30000–30119, 50000–50099, 70000–70099 |
+| JSON imports (12 steps, `-Dimport=true`) | 1–60, 100000–100099, 200000–200099, 300000–300099 | 400000–400059, 500000–500059, 600000–600099 |
+
 ## Cost, counted against `main`
 
 Allocated bytes and instructions of one operation in a warm writer: `insertStringValueAsFirstChild` with the text
