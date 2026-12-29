@@ -87,8 +87,10 @@ public final class NewDatabase<S extends ResourceSession<?, ?>> implements AutoC
    */
   public void createResource(final ResourceConfiguration configuration) {
     final String resource = ResourceConfiguration.canonicalResourceName(configuration.getName());
-    final Path path = database.getDatabaseConfig().getDatabaseFile()
-                              .resolve(DatabaseConfiguration.DatabasePaths.DATA.getFile()).resolve(resource);
+    final Path path = database.getDatabaseConfig()
+                              .getDatabaseFile()
+                              .resolve(DatabaseConfiguration.DatabasePaths.DATA.getFile())
+                              .resolve(resource);
     if (Files.exists(path)) {
       throw foreignResource(configuration.getName());
     }
@@ -103,8 +105,8 @@ public final class NewDatabase<S extends ResourceSession<?, ?>> implements AutoC
       if (Files.exists(path)) {
         throw foreignResource(configuration.getName());
       }
-      throw new DocumentException("Could not create document with name %s: the resource %s could not be created",
-          name, configuration.getName());
+      throw new DocumentException("Could not create document with name %s: the resource %s could not be created", name,
+          configuration.getName());
     }
     ownResources.add(resource);
   }
