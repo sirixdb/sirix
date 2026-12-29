@@ -790,6 +790,14 @@ before, its own methods: engine, cursor, page class and node views (99 mutants, 
 lane and a chain of three fragments; the one without coverage is the merge of node histories, which is older than the reader and has
 its own tests). `RowRecords` was measured again (295, 292 found). Four of the reader's survivors have an entry.
 
+**Packed columns.** The lines that this part changed gave 1,475 mutants. 1,466 were found, 11 of them by the time limit. The other nine:
+
+- Five had no test and have one now: a number that a wrong divisor takes out of its range, with a product that comes back positive; a column of which one text is known;
+  decimals whose number and scale need more than 64 bits; and, twice, a text of an array that is compared before anything else is asked of it.
+- Two were loops that could go one step too far unseen. They count now.
+- One was a value that no page could return; the branch is gone.
+- One, in `RowPage.findText`, changes nothing that can be observed and has its entry.
+
 Four are open, because their answers are the same but not their work, and that is not equivalent. No test counts it,
 and the lane will ask for a decision:
 
