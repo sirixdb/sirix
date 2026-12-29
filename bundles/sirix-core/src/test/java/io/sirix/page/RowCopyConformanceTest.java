@@ -1,0 +1,171 @@
+/*
+ * Copyright (c) 2026, SirixDB. All rights reserved.
+ */
+package io.sirix.page;
+
+import io.sirix.index.IndexType;
+import io.sirix.page.row.RowRecordFixture;
+import io.sirix.page.row.ShapeAppender;
+import io.sirix.page.row.ShapeTable;
+import io.sirix.spec.Verifies;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Random;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * FMT-265 and FMT-272: a transaction that changes a row page takes its rows as slots into the page it
+ * changes, each byte for byte as it was before the page was encoded, and the row page stays as it is.
+ */
+@Verifies("FMT-265, FMT-272")
+final class RowCopyConformanceTest {
+
+  private static final int WORDS = PageLayout.BITMAP_WORDS;
+
+  private static KeyValueLeafPage empty(final long pageKey, final int revision) {
+    return new KeyValueLeafPage(pageKey, IndexType.DOCUMENT, RowPageFixture.CONFIG, revision, null, null, false);
+  }
+
+  private static KeyValueLeafPage rows(final KeyValueLeafPage slotted) {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final KeyValueLeafPage page = RowPageReaderPropertyTest.open(
+        RowPageRoundTrip.encode(RowPageFixture.CONFIG, slotted, shapes), shapes.table());
+    assertTrue(page.holdsRowsAlone());
+    return page;
+  }
+
+  private static boolean has(final long[] bitmap, final int slot) {
+    return (bitmap[slot >>> 6] >>> slot & 1) != 0;
+  }
+
+  /** The slots of {@code expected} that {@code wanted} names, and no others from {@code from}. */
+  private static void assertSlots(final KeyValueLeafPage expected, final long[] wanted, final KeyValueLeafPage actual) {
+    int count = 0;
+    for (int slot = 0; slot < PageLayout.SLOT_COUNT; slot++) {
+      if (!has(wanted, slot) || !expected.hasSlot(slot)) {
+        assertFalse(actual.hasSlot(slot), "slot " + slot);
+        continue;
+      }
+      count++;
+      assertArrayEquals(expected.getSlotAsByteArray(slot), actual.getSlotAsByteArray(slot), "slot " + slot);
+      assertEquals(expected.getSlotNodeKindId(slot), actual.getSlotNodeKindId(slot), "kind of slot " + slot);
+      final long key = (expected.getPageKey() << 10) + slot;
+      assertSame(expected.isFusedOverflowDescriptor(slot), actual.isFusedOverflowDescriptor(slot));
+      if (expected.isFusedOverflowDescriptor(slot)) {
+        assertEquals(expected.getPageReference(key).getKey(), actual.getPageReference(key).getKey());
+      }
+    }
+    assertEquals(count, actual.populatedSlotCount());
+    assertEquals(count, actual.getCachedPopulatedCount());
+  }
+
+  @Test
+  void aCopyHasTheWantedRecordsAsTheyWereAndNoOthers() {
+    for (int seed = 1; seed <= 60; seed++) {
+      final Random random = new Random(seed);
+      final long pageKey = seed - 1;
+      final KeyValueLeafPage slotted = RowPageFixture.page(pageKey, seed, RowPageFixture.random(random, pageKey));
+      final KeyValueLeafPage rows = rows(slotted);
+      final long[] wanted = new long[WORDS];
+      final long[] others = new long[WORDS];
+      for (int word = 0; word < WORDS; word++) {
+        wanted[word] = random.nextLong();
+        others[word] = ~wanted[word];
+      }
+      final KeyValueLeafPage target = empty(pageKey, seed + 1);
+      assertTrue(target.copyRows(rows, wanted));
+      assertSlots(slotted, wanted, target);
+      // The others behind them, in a page that has a heap already.
+      assertTrue(target.copyRows(rows, others));
+      final long[] all = new long[WORDS];
+      Arrays.fill(all, -1L);
+      assertSlots(slotted, all, target);
+      assertArrayEquals(slotted.populatedSlots(), rows.populatedSlots());
+      assertTrue(rows.holdsRowsAlone(), "the row page has got a slotted form");
+      target.close();
+      rows.close();
+      slotted.close();
+    }
+  }
+
+  @Test
+  void aCopyCanBeWrittenAndReadAgain() {
+    final Random random = new Random(3);
+    final KeyValueLeafPage slotted = RowPageFixture.page(0, 4, RowPageFixture.random(random, 0));
+    final KeyValueLeafPage rows = rows(slotted);
+    final long[] all = new long[WORDS];
+    rows.addRowSlotsTo(all);
+    final KeyValueLeafPage target = empty(0, 5);
+    assertTrue(target.copyRows(rows, all));
+    final KeyValueLeafPage again = rows(target);
+    final long[] slots = new long[WORDS];
+    again.addRowSlotsTo(slots);
+    assertArrayEquals(all, slots);
+    assertSlots(slotted, all, again);
+    again.close();
+    target.close();
+    rows.close();
+    slotted.close();
+  }
+
+  /** Pages of texts of 1,000 letters fill a frame before they have 1,024 records. */
+  @Test
+  void aPageWithoutRoomTakesNothing() {
+    final KeyValueLeafPage first = texts(0, 200);
+    final KeyValueLeafPage second = texts(300, 200);
+    final KeyValueLeafPage firstRows = rows(first);
+    final KeyValueLeafPage secondRows = rows(second);
+    final KeyValueLeafPage target = empty(0, 2);
+    final long[] slots = new long[WORDS];
+    firstRows.addRowSlotsTo(slots);
+    assertTrue(target.copyRows(firstRows, slots));
+    final long[] more = new long[WORDS];
+    secondRows.addRowSlotsTo(more);
+    assertFalse(target.copyRows(secondRows, more));
+    assertSlots(first, slots, target);
+    // Fewer of them fit.
+    final long[] some = new long[WORDS];
+    some[300 >>> 6] = more[300 >>> 6];
+    assertTrue(target.copyRows(secondRows, some));
+    assertArrayEquals(second.getSlotAsByteArray(301), target.getSlotAsByteArray(301));
+    for (final KeyValueLeafPage page : List.of(target, secondRows, firstRows, second, first)) {
+      page.close();
+    }
+  }
+
+  private static KeyValueLeafPage texts(final int from, final int count) {
+    final List<RowRecordFixture> records = new ArrayList<>();
+    for (int slot = from; slot < from + count; slot++) {
+      records.add(new RowRecordFixture(slot, 30, new long[] {5_000, -1, -1, -1, -1}, 0, 0, -1, -1, -1, 1,
+          RowRecordFixture.text(("" + (char) ('a' + slot % 26)).repeat(900))));
+    }
+    return RowPageFixture.page(0, 1, records);
+  }
+
+  @Test
+  void aWrongPageIsRefused() {
+    final KeyValueLeafPage slotted = texts(0, 3);
+    final KeyValueLeafPage rows = rows(slotted);
+    final long[] slots = new long[WORDS];
+    rows.addRowSlotsTo(slots);
+    final KeyValueLeafPage other = empty(1, 2);
+    assertThrows(IllegalArgumentException.class, () -> other.copyRows(rows, slots));
+    final KeyValueLeafPage target = empty(0, 2);
+    assertThrows(IllegalArgumentException.class, () -> target.copyRows(slotted, slots));
+    assertTrue(target.copyRows(rows, slots));
+    assertThrows(IllegalArgumentException.class, () -> target.copyRows(rows, slots));
+    assertSlots(slotted, slots, target);
+    for (final KeyValueLeafPage page : List.of(other, target, rows, slotted)) {
+      page.close();
+    }
+  }
+}

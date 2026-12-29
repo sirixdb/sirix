@@ -6,7 +6,7 @@
   [FMT-273](FMT-disk-format.md#fmt-273--no-record-is-lost-by-the-row-form): the row form of document pages. A
   page says what its rows have in common once, by the number of a shape in a table of the resource, and packs the
   rest; times are numbers. Page kind 22 is such a page, page kind 23 and slot 14 of the revision root hold the
-  shape table. A reader takes both; no writer emits either yet.
+  shape table. The writer gives a page the row form when that saves a tenth.
 - Amend FMT-220, FMT-260, FMT-262, FMT-263 and
   [FMT-269](FMT-disk-format.md#fmt-269--room-left-in-the-row-form) before a writer emits page kind 22. Flag `0x04` of
   its envelope is reserved for a compressed body, with the codec, the length and the dictionary number in front of it.

@@ -4838,6 +4838,72 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
         : leaf.rows(recordPageKey);
   }
 
+  /**
+   * Whether every record is a row and nobody has asked for the slotted form yet, so that {@link #copyRows} saves
+   * making one. Another reader of the page can make one at any time, which does not take the rows away.
+   */
+  public boolean holdsRowsAlone() {
+    final RowLeaf leaf = rowLeaf;
+    return leaf != null && slottedPage == null && leaf.hasRowsAlone();
+  }
+
+  /** Add the slots of the rows of a page for which {@link #holdsRowsAlone} was true to a bitmap of 16 words. */
+  public void addRowSlotsTo(final long[] bitmap) {
+    Objects.requireNonNull(rowLeaf).rows(recordPageKey).addCoveredTo(bitmap);
+  }
+
+  /**
+   * Take rows of a page into the slotted form of this one, without making the slotted form of that page. A
+   * transaction that changes a row page does this once, in the page it changes.
+   *
+   * @param source a page for which {@link #holdsRowsAlone} was true
+   * @param wanted a bitmap of the slots to take, 16 words. This page has none of them
+   * @return {@code false} if this page has no room for them all, and has taken none
+   */
+  public boolean copyRows(final KeyValueLeafPage source, final long[] wanted) {
+    if (source.recordPageKey != recordPageKey) {
+      throw new IllegalArgumentException(
+          "Source and target page keys differ: " + source.recordPageKey + " != " + recordPageKey);
+    }
+    final RowLeaf leaf = source.rowLeaf;
+    if (leaf == null || !leaf.hasRowsAlone()) {
+      throw new IllegalArgumentException("Source page " + recordPageKey + " does not have rows alone");
+    }
+    ensureSlottedPage();
+    for (int word = 0; word < BITMAP_WORDS; word++) {
+      if ((PageLayout.getBitmapWord(slottedPage, word) & wanted[word]) != 0) {
+        throw new IllegalArgumentException("Page " + recordPageKey + " has some of the wanted slots");
+      }
+    }
+    final int bytes = leaf.take(recordPageKey, wanted);
+    if (PageLayout.HEAP_START + (long) cachedHeapEnd + bytes > MAX_SLOTTED_PAGE_CAPACITY) {
+      return false;
+    }
+    while (slottedPageCapacity - PageLayout.HEAP_START - cachedHeapEnd < bytes) {
+      growSlottedPage();
+    }
+    if (!source.references.isEmpty()) {
+      final RowPage rows = leaf.rows(recordPageKey);
+      for (final Map.Entry<Long, PageReference> entry : source.references.entrySet()) {
+        final int slot = StorageEngineReader.recordPageOffset(entry.getKey());
+        if ((wanted[slot >>> 6] >>> slot & 1) != 0 && rows.hasOverflowValue(slot)) {
+          references.put(entry.getKey(), entry.getValue());
+        }
+      }
+    }
+    cachedPopulatedCount += RowLeaf.copyTaken(slottedPage, cachedHeapEnd);
+    cachedHeapEnd += bytes;
+    cachedHeapUsed += bytes;
+    writeHeapCounters();
+    invalidateNumberRegion();
+    invalidateStringRegion();
+    invalidateBooleanRegion();
+    invalidateNamesRegion();
+    clearSerializedCache();
+    addedReferences = false;
+    return true;
+  }
+
   /** The slots that a page of rows has from fragments in the slotted form, {@code null} without one. */
   public @Nullable KeyValueLeafPage slottedRest() {
     final RowLeaf leaf = rowLeaf;
@@ -5192,6 +5258,10 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * @return primitive int array of populated slot indices in ascending order
    */
   public int[] populatedSlots() {
+    final RowLeaf leaf = rowLeaf;
+    if (leaf != null && holdsRowsAlone()) {
+      return slotsOf(leaf.rows(recordPageKey));
+    }
     // First pass: count populated slots using SIMD
     int count = populatedSlotCount();
 
@@ -5210,6 +5280,17 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
         final int bit = Long.numberOfTrailingZeros(remaining);
         result[idx++] = baseSlot + bit;
         remaining &= remaining - 1; // Clear lowest set bit
+      }
+    }
+    return result;
+  }
+
+  private static int[] slotsOf(final RowPage rows) {
+    final int[] result = new int[rows.coveredSlots()];
+    int count = 0;
+    for (int slot = 0; count < result.length; slot++) {
+      if (rows.covers(slot)) {
+        result[count++] = slot;
       }
     }
     return result;

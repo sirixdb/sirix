@@ -108,6 +108,11 @@ final class RowLeaf {
     }
   }
 
+  /** Whether every record is a row of an opened page. A page merged with slotted fragments has slots besides. */
+  boolean hasRowsAlone() {
+    return rows != null && rest == null;
+  }
+
   /** The records of the page, removed markers and those that are only in an overflow page included. */
   int size(final long pageKey, final Map<Long, PageReference> references) {
     final RowPage open = rows(pageKey);
@@ -288,7 +293,13 @@ final class RowLeaf {
       return at;
     }
 
-    private void addRows(final RowPage rows) {
+    private void clear() {
+      Arrays.fill(placeOf, -1);
+      heapEnd = 0;
+    }
+
+    /** @param wanted the slots to take, {@code null} for all */
+    private void addRows(final RowPage rows, final long @Nullable [] wanted) {
       for (int fragment = 0; fragment < rows.fragments(); fragment++) {
         final int bytes = rows.bodyBytes(fragment);
         body = ScratchBytes.withRoom(body, bytes + Long.BYTES);
@@ -297,7 +308,7 @@ final class RowLeaf {
         decoder.decode(body, bytes, rows.pageKey(), rows.shapes());
         for (int i = 0; i < decoder.records(); i++) {
           final int slot = decoder.slot(i);
-          if (rows.fragmentOf(slot) != fragment) {
+          if (wanted != null && (wanted[slot >>> 6] >>> slot & 1) == 0 || rows.fragmentOf(slot) != fragment) {
             continue;
           }
           record = ScratchBytes.withRoom(record, decoder.maxBytes(i));
@@ -306,6 +317,23 @@ final class RowLeaf {
           System.arraycopy(record, 0, heap, at, length);
         }
       }
+    }
+
+    /**
+     * Name the records in the directory of a frame that has the heap from {@code base} on.
+     *
+     * @return their number
+     */
+    private int publish(final MemorySegment frame, final int base) {
+      int count = 0;
+      for (int slot = 0; slot < PageLayout.SLOT_COUNT; slot++) {
+        if (placeOf[slot] >= 0) {
+          PageLayout.setDirEntry(frame, slot, base + placeOf[slot], lengthOf[slot], kindOf[slot]);
+          PageLayout.markSlotPopulated(frame, slot);
+          count++;
+        }
+      }
+      return count;
     }
 
     private void addSlots(final KeyValueLeafPage page) {
@@ -333,6 +361,32 @@ final class RowLeaf {
   }
 
   /**
+   * Take rows into the calling thread's memory in the form of slots.
+   *
+   * @param wanted the slots to take, 16 words
+   * @return the bytes of the records, for {@link #copyTaken}
+   */
+  int take(final long pageKey, final long[] wanted) {
+    final Expander expander = Expander.SCRATCH.get();
+    expander.clear();
+    expander.addRows(rows(pageKey), wanted);
+    return expander.heapEnd;
+  }
+
+  /**
+   * Put what {@link #take} took into a frame that has none of these slots.
+   *
+   * @param heapEnd the end of the heap of the frame, behind which there is room for it
+   * @return the number of records
+   */
+  static int copyTaken(final MemorySegment frame, final int heapEnd) {
+    final Expander expander = Expander.SCRATCH.get();
+    MemorySegment.copy(expander.heap, 0, frame, ValueLayout.JAVA_BYTE, PageLayout.heapAbsoluteOffset(heapEnd),
+        expander.heapEnd);
+    return expander.publish(frame, heapEnd);
+  }
+
+  /**
    * Make a slotted frame of the rows and the slots beside them, record by record as they were before the
    * page was encoded. It has room for all of them, also when that is more than a page that is written may
    * have: rows are merged from several fragments, each of which had such a page of its own.
@@ -343,9 +397,8 @@ final class RowLeaf {
       final MemorySegmentAllocator allocator) {
     final RowPage open = rows(pageKey);
     final Expander expander = Expander.SCRATCH.get();
-    Arrays.fill(expander.placeOf, -1);
-    expander.heapEnd = 0;
-    expander.addRows(open);
+    expander.clear();
+    expander.addRows(open, null);
     if (rest != null) {
       expander.addSlots(rest);
     }
@@ -353,15 +406,7 @@ final class RowLeaf {
         allocator.allocate(Math.max(PageLayout.INITIAL_PAGE_SIZE, PageLayout.HEAP_START + expander.heapEnd));
     PageLayout.initializePage(frame, pageKey, revision, IndexType.DOCUMENT.getID(), areDeweyIDsStored);
     MemorySegment.copy(expander.heap, 0, frame, ValueLayout.JAVA_BYTE, PageLayout.HEAP_START, expander.heapEnd);
-    int count = 0;
-    for (int slot = 0; slot < PageLayout.SLOT_COUNT; slot++) {
-      if (expander.placeOf[slot] >= 0) {
-        PageLayout.setDirEntry(frame, slot, expander.placeOf[slot], expander.lengthOf[slot], expander.kindOf[slot]);
-        PageLayout.markSlotPopulated(frame, slot);
-        count++;
-      }
-    }
-    PageLayout.setPopulatedCount(frame, count);
+    PageLayout.setPopulatedCount(frame, expander.publish(frame, 0));
     PageLayout.setHeapEnd(frame, expander.heapEnd);
     PageLayout.setHeapUsed(frame, expander.heapEnd);
     EXPANDED.increment();

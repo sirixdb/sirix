@@ -52,7 +52,9 @@ final class RowFormChoice {
   private boolean forced;
   private boolean rowsFirst;
   private boolean bounded;
+  /** Whether the row form was made, or as much of it as the answer needed, and whether the slotted one was. */
   private boolean encoded;
+  private boolean slotted;
   private @Nullable String declined;
   /** The bytes of the image in front of the body. */
   private long front;
@@ -77,7 +79,7 @@ final class RowFormChoice {
         ? 0
         : rule.form(page.getPageKey(), page.getRevision());
     if (form < 0) {
-      rule.stored(page, false, null);
+      rule.stored(page, false, null, false);
       return null;
     }
     final RowFormChoice choice = SCRATCH.get();
@@ -89,6 +91,7 @@ final class RowFormChoice {
     choice.rowsFirst = choice.forced || forms.guess().rowsFirst(choice.records);
     choice.bounded = false;
     choice.encoded = false;
+    choice.slotted = false;
     choice.declined = null;
     choice.front = RowPageImage.bytes(page.getPageKey(), page.getRevision(), salted
         ? 1
@@ -133,6 +136,7 @@ final class RowFormChoice {
    * @param slottedBytes the bytes of the image of the page in the slotted form
    */
   boolean takesRows(final long slottedBytes) {
+    slotted = true;
     if (declined != null) {
       return false;
     }
@@ -183,7 +187,7 @@ final class RowFormChoice {
   void end(final boolean rows) {
     requireForms().guess().learn(records, rows);
     if (rule != null) {
-      rule.stored(requirePage(), rows, declined);
+      rule.stored(requirePage(), rows, declined, encoded && slotted);
     }
     release();
   }

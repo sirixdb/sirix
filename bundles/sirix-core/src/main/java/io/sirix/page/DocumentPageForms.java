@@ -45,8 +45,14 @@ public final class DocumentPageForms {
     /** Above 0: the row form, if the page has one. Below 0: the slotted form. 0: what FMT-265 says. */
     int form(long pageKey, int revision);
 
-    /** The writer has stored the page so. {@code declined} says why it keeps the slotted form, if it was asked. */
-    default void stored(final KeyValueLeafPage page, final boolean rows, final @Nullable String declined) {}
+    /**
+     * The writer has stored the page.
+     *
+     * @param declined why it keeps the slotted form, if it was asked
+     * @param both whether the page was encoded in both forms to know it
+     */
+    default void stored(final KeyValueLeafPage page, final boolean rows, final @Nullable String declined,
+        final boolean both) {}
 
     /** Change the image of a row page that starts at {@code start}. */
     default void change(final KeyValueLeafPage page, final BytesOut<?> image, final long start,

@@ -50,26 +50,26 @@ final class RowLeafConformanceTest {
   /** They change the page, its place in a cache or what a writer keeps with it. */
   private static final Set<String> CHANGES = Set.of("acquireGuard", "addReferences", "clearHot", "clearRecordsForGC",
       "clearSideSlots", "close", "commit", "compactForFinalEncoding", "completeDirectWrite", "compressStringValues",
-      "copyDecompressedStringSlotFrom", "copyNodeHistoryRuns", "copySideSlotFrom", "copySlotFromPage",
+      "copyDecompressedStringSlotFrom", "copyNodeHistoryRuns", "copySideSlotFrom", "copyRows", "copySlotFromPage",
       "copySlottedPageFrom", "ensureAllChunks", "ensureChunkFor", "ensureColumnRegions", "ensureNumberRegion",
       "ensureRegionsFor", "ensureSlottedPage", "getOrCreateReference", "incrementVersion", "markAccessed",
       "markAdoptedImmutableForFlush", "markOrphaned", "markSlotForPreservation", "materializePendingRecords",
       "newInstance", "noteFlushDeferral", "openRows", "prepareHeapForDirectWrite", "prepareHeapForDirectWriteOrOverflow",
       "prepareSideSlot", "propagateFsstSymbolTableToNodes", "publishSideSlot", "releaseGuard", "removeSideSlot", "reset",
       "resetFlushDeferralsIfCarriersResolved", "resizeRecord", "resizeRecordField", "serializeNewRecord",
-      "setBytes", "setCompletePageRef", "setCompressedSegment", "setDeweyId", "setFsstSymbolTable",
+      "setBytes", "setCompletePageRef", "setCompressedSegment", "setDeweyId", "setDocumentPageForms", "setFsstSymbolTable",
       "setFsstSymbolTableId", "setGlobalStringDictionaries", "setHasGlobalStringTags", "setHashCode", "setLastCacheKey", "setNewRecord",
       "setOrCreateReference", "setPageReference", "setRecord", "setRegionTable", "setResolvedGlobalStrings", "setSlot",
       "setSlotDirect", "setSlotWithNodeKind", "setSlottedPage", "tryAcquireGuard");
 
   /** They say which form the page has, where its memory is, how it was made and filled, or who holds it. */
   private static final Set<String> ABOUT_THE_FORM = Set.of("equals", "getActualMemorySize", "getClass", "getCloseSite",
-      "getCreationStackTrace", "getGuardCount", "getLastSlotIndex", "hashCode", "holdsFrameOfClass", "holdsRows", "isHot", "isReadable",
+      "getCreationStackTrace", "getGuardCount", "getLastSlotIndex", "hashCode", "holdsFrameOfClass", "holdsRows", "holdsRowsAlone", "isHot", "isReadable",
       "needsShapes", "nonFrameRetainedBytes", "notify", "notifyAll", "overflowReferenceState", "readStamp",
       "readStampBinding", "rows", "slottedPageIfPresent", "slottedRest", "validateStamp", "wait");
 
-  /** Tested below, for they need more than a slot. */
-  private static final Set<String> WITH_ARGUMENTS = Set.of("bulkDecodeObjectKeyColumns",
+  /** Tested below, or in {@link RowCopyConformanceTest}, for they need more than a slot. */
+  private static final Set<String> WITH_ARGUMENTS = Set.of("addRowSlotsTo", "bulkDecodeObjectKeyColumns",
       "bulkDecodeObjectKeyParentAndChildKeys", "collectFsstStringSamples", "copySideSlotBitmapTo", "decodeRawIfCompressed",
       "deepCopy", "forEachPopulatedSlot", "getFusedObjectNamedNumberValueDecimalFromSlot",
       "getObjectKeySlotsForNameKey", "readNodeHistory", "refuseUnresolvedGlobalTags", "regionPayload");

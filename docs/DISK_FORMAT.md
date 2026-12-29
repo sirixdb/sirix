@@ -543,7 +543,10 @@ fail-fast lookups, never ordinals.
 - **Shape-table page** (page kind 23, revision-root slot 14;
   [FMT-266](../spec/FMT-disk-format.md#fmt-266--shape-table)): a segment of the shapes that the row
   form of document pages names by number, and the references of the older segments. Only a resource
-  with row pages has one; no 1.0 writer emits row pages yet, so no store has one today.
+  with row pages has one.
+- **Row page** (page kind 22; [FMT-260](../spec/FMT-disk-format.md#fmt-260--row-page)): a document page of a
+  JSON resource whose records are stored as rows with a common shape. The writer takes this form for a page when it
+  saves a tenth ([FMT-265](../spec/FMT-disk-format.md#fmt-265--choice-of-the-form-and-limits)).
 - **Node-history page** (page kind 21;
   [FMT-241](../spec/FMT-disk-format.md#fmt-241--node-history-page)): the leaf page of the
   record-to-revisions index (index type 3). It stores runs of neighbouring nodes with the same

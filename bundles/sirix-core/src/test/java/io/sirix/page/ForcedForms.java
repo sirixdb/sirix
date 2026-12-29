@@ -43,6 +43,7 @@ public final class ForcedForms implements AutoCloseable {
 
   private static final AtomicLong ROW_PAGES = new AtomicLong();
   private static final AtomicLong SLOTTED_PAGES = new AtomicLong();
+  private static final AtomicLong BOTH_FORMS = new AtomicLong();
   private static final Map<String, Integer> DECLINED = new TreeMap<>();
 
   private ForcedForms() {}
@@ -106,7 +107,11 @@ public final class ForcedForms implements AutoCloseable {
 
   private abstract static class Counting implements DocumentPageForms.Rule {
     @Override
-    public void stored(final KeyValueLeafPage page, final boolean rows, final @Nullable String declined) {
+    public void stored(final KeyValueLeafPage page, final boolean rows, final @Nullable String declined,
+        final boolean both) {
+      if (both) {
+        BOTH_FORMS.incrementAndGet();
+      }
       (rows
           ? ROW_PAGES
           : SLOTTED_PAGES).incrementAndGet();
@@ -124,6 +129,11 @@ public final class ForcedForms implements AutoCloseable {
 
   public static long slottedPages() {
     return SLOTTED_PAGES.get();
+  }
+
+  /** Pages that were encoded in both forms before it was known which one they take. */
+  public static long bothForms() {
+    return BOTH_FORMS.get();
   }
 
   public static long expandedPages() {

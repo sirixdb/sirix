@@ -1091,8 +1091,12 @@ public enum VersioningType {
       final @Nullable FsstAwareSlotCopier copier) {
     final long[] runSlots = slotsToTakeAsRuns(src);
     if (runSlots != null) {
-      PageLayout.copyBitmapTo(src.getSlottedPage(), runSlots);
-      dst.copyNodeHistoryRuns(src, runSlots);
+      if (src.holdsNodeHistoryRuns()) {
+        PageLayout.copyBitmapTo(src.getSlottedPage(), runSlots);
+      } else {
+        src.addRowSlotsTo(runSlots);
+      }
+      takeRuns(src, dst, runSlots);
       return;
     }
     for (final int offset : src.populatedSlots()) {
@@ -1129,11 +1133,11 @@ public enum VersioningType {
 
   /**
    * An empty bitmap in which a combine collects the slots it takes from a fragment that holds node
-   * history as runs, so that {@link #takeRuns} copies whole runs; {@code null} for a slotted
-   * fragment.
+   * history as runs, or rows, so that {@link #takeRuns} copies them all at once; {@code null} for a
+   * slotted fragment.
    */
   private static long @Nullable [] slotsToTakeAsRuns(final KeyValueLeafPage src) {
-    if (!src.holdsNodeHistoryRuns()) {
+    if (!src.holdsNodeHistoryRuns() && !src.holdsRowsAlone()) {
       return null;
     }
     final long[] runSlots = RUN_SLOTS.get();
@@ -1153,8 +1157,18 @@ public enum VersioningType {
 
   private static void takeRuns(final KeyValueLeafPage src, final KeyValueLeafPage dst,
       final long @Nullable [] runSlots) {
-    if (runSlots != null) {
+    if (runSlots == null) {
+      return;
+    }
+    if (src.holdsNodeHistoryRuns()) {
       dst.copyNodeHistoryRuns(src, runSlots);
+    } else if (!dst.copyRows(src, runSlots)) {
+      // More than a page can hold: one after the other, until the rest goes to overflow pages.
+      for (int word = 0; word < runSlots.length; word++) {
+        for (long wanted = runSlots[word]; wanted != 0; wanted &= wanted - 1) {
+          dst.copySlotFromPage(src, (word << 6) + Long.numberOfTrailingZeros(wanted));
+        }
+      }
     }
   }
 
