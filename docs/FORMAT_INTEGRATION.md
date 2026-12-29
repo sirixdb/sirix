@@ -506,13 +506,14 @@ The histories therefore draw no half surrogate pairs, and the XML ones use neith
   same process, on main too.
 * Three tests of `io.sirix.query.MainTest` store in `bundles/sirix-query/build/sirix-data` and do not clean up, so they
   fail when the suite runs a second time in the same checkout, on main too. Delete that directory before a rerun.
-* The fail-before evidence of parts 1 and 5 (4 entries in `.github/evidence/hot-unchanged-pages.json`, 7 in
-  `.github/evidence/revert-history.json`) cannot be recorded by the script on this branch. The script puts every test
+* The fail-before evidence of parts 1 and 5 cannot be recorded by the script on this branch. The script puts every test
   that the change touches on main, and the tests of the other parts do not compile there, so it reports `no-result`
-  ([CONV-308](../spec/CONV-conventions.md#conv-308--mechanical-fail-before-proof)). The manifests therefore keep the
-  entries that the parts proved, and the check of
-  [CONV-307](../spec/CONV-conventions.md#conv-307--evidence-manifest-and-its-freshness-check) calls the 7 of part 5 stale. The 4 of
-  part 1 are on main, so the check does not ask for them again.
+  ([CONV-308](../spec/CONV-conventions.md#conv-308--mechanical-fail-before-proof)). For such a change CONV-308 asks
+  for the failing runs in prose, which is the table below. The 4 entries of part 1 are on main in
+  `.github/evidence/hot-unchanged-pages.json`, and the check does not ask for them again. The manifest of part 5 (13
+  entries, recorded on `0eadfd1f5` of pull request 1673) is not part of this branch: the check of
+  [CONV-307](../spec/CONV-conventions.md#conv-307--evidence-manifest-and-its-freshness-check) would call each entry
+  stale, because 692 files differ from that commit.
   The runs were made by hand instead, with the result of the parts' own entries in every class. "Main" is
   `0f01d501e` with only these 11 classes and the test classes they use; for the HOT classes both are taken from the
   last commit of part 1, because here their helpers name classes of part 2:
@@ -531,8 +532,10 @@ The histories therefore draw no half surrogate pairs, and the XML ones use neith
   | `HistoryAfterRevertQueryTest` (1 skipped) | 0 of 8 | 5 of 8 |
   | `TemporalNavigationTest` | 0 of 828 | 39 of 828 |
 
-  A pull request of the whole branch needs a decision about the manifest of part 5; parts that go to main one by one can
-  prove their entries with the script.
+  The tests that the repairs of 2026-12-29 added failed before their repairs too: `RevertLineageTest` (asked twice
+  instead of once), `NodeHistoryReadWorkBudgetTest` (opened the revisions 1 to 9 instead of 8 and 9),
+  `NodeHistoryAcrossRevertsConformanceTest` (0 bytes bound instead of 20) and `NamesReissuedRevisionTest` (expected
+  `second`, was empty). Parts that go to main one by one can prove their entries with the script.
 * Two test classes fail in a worker with 512 MB, the default of Gradle, on a machine that grants a JVM no more:
   `GroupTableSpillPassPlanTest`, which stops the whole worker (on main too), and `ProjectionBulkVsPerEntryBench`,
   which then finds nothing to measure. Both pass with 2 GB.
