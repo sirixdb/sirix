@@ -9,6 +9,10 @@ import io.sirix.page.row.RowPage;
 import io.sirix.page.row.ValueClass;
 import io.sirix.settings.Constants;
 
+import it.unimi.dsi.fastutil.ints.IntArrays;
+import it.unimi.dsi.fastutil.longs.LongArrays;
+import org.jspecify.annotations.Nullable;
+
 import java.util.Arrays;
 
 /**
@@ -19,36 +23,64 @@ import java.util.Arrays;
  */
 final class RowFieldScan {
 
-  private final RowLanes lanes;
-  private final int nameKey;
+  private final int[] nameKeys;
+  private final long pathNodeKey;
+  // The view and all room for rows are made at the first page of rows: a scan of a store that has
+  // none pays nothing for them.
+  private @Nullable RowLanes lanes;
   private int groups;
   private boolean hasName;
   private int slotCount;
-  private final int[] slots = new int[Constants.NDP_NODE_COUNT];
-  private final int[] slotsOfRows = new int[Constants.NDP_NODE_COUNT];
+  private int[] slots = IntArrays.EMPTY_ARRAY;
+  private int[] slotsOfRows = IntArrays.EMPTY_ARRAY;
 
   /**
    * For each row of the group that {@link #decode} was called for: a number, or a place in the
    * dictionary.
    */
-  final long[] values = new long[Constants.NDP_NODE_COUNT];
-  private final long[] rowsTaken = new long[Constants.NDP_NODE_COUNT >>> 6];
-  private final long[] counted = new long[Constants.NDP_NODE_COUNT >>> 6];
+  long[] values = LongArrays.EMPTY_ARRAY;
+  private long[] rowsTaken = LongArrays.EMPTY_ARRAY;
+  private long[] counted = LongArrays.EMPTY_ARRAY;
   /** How many rows have each text of a dictionary. */
-  final int[] counts = new int[Constants.NDP_NODE_COUNT];
+  int[] counts = IntArrays.EMPTY_ARRAY;
 
   /** Sum, smallest and largest number of {@link #aggregate}. */
   long sum;
   long min;
   long max;
 
-  RowFieldScan(final RowLanes lanes, final int nameKey) {
-    this.lanes = lanes;
-    this.nameKey = nameKey;
+  private RowFieldScan(final int[] nameKeys, final long pathNodeKey) {
+    this.nameKeys = nameKeys;
+    this.pathNodeKey = pathNodeKey;
   }
 
   static RowFieldScan ofField(final int nameKey, final long pathNodeKey) {
-    return new RowFieldScan(RowLanes.ofField(nameKey, pathNodeKey), nameKey);
+    return new RowFieldScan(new int[] {nameKey}, pathNodeKey);
+  }
+
+  /**
+   * A scan for the first of some fields, whose lanes also have the others of the same object.
+   *
+   * @param nameKeys is not copied
+   */
+  static RowFieldScan ofFields(final int[] nameKeys, final long pathNodeKey) {
+    return new RowFieldScan(nameKeys, pathNodeKey);
+  }
+
+  private RowLanes makeRoom() {
+    // One field needs no object, which can be in another row: a field that changed later has a row of
+    // its own.
+    final RowLanes made = nameKeys.length == 1
+        ? RowLanes.ofField(nameKeys[0], pathNodeKey)
+        : RowLanes.ofObject(nameKeys, pathNodeKey);
+    slots = new int[Constants.NDP_NODE_COUNT];
+    slotsOfRows = new int[Constants.NDP_NODE_COUNT];
+    values = new long[Constants.NDP_NODE_COUNT];
+    rowsTaken = new long[Constants.NDP_NODE_COUNT >>> 6];
+    counted = new long[Constants.NDP_NODE_COUNT >>> 6];
+    counts = new int[Constants.NDP_NODE_COUNT];
+    lanes = made;
+    return made;
   }
 
   /**
@@ -61,15 +93,18 @@ final class RowFieldScan {
     if (rows == null) {
       return false;
     }
-    groups = lanes.open(rows);
+    final RowLanes view = lanes == null
+        ? makeRoom()
+        : lanes;
+    groups = view.open(rows);
     Arrays.fill(counted, 0, groups + 63 >>> 6, 0);
-    hasName = lanes.hasName();
-    slotCount = lanes.otherCount();
-    System.arraycopy(lanes.others(), 0, slots, 0, slotCount);
+    hasName = view.hasName();
+    slotCount = view.otherCount();
+    System.arraycopy(view.others(), 0, slots, 0, slotCount);
     final KeyValueLeafPage rest = page.slottedRest();
     if (rest != null) {
       // Slots of older or newer fragments in the slotted form. No row covers any of them.
-      final int[] besideRows = rest.getObjectKeySlotsForNameKey(nameKey);
+      final int[] besideRows = rest.getObjectKeySlotsForNameKey(nameKeys[0]);
       hasName |= besideRows.length != 0;
       System.arraycopy(besideRows, 0, slots, slotCount, besideRows.length);
       slotCount += besideRows.length;
@@ -77,8 +112,13 @@ final class RowFieldScan {
     return true;
   }
 
+  /** The lanes of the page, for whoever got {@code true} from {@link #open}. */
   RowLanes lanes() {
-    return lanes;
+    final RowLanes view = lanes;
+    if (view == null) {
+      throw new IllegalStateException("No page of rows was opened");
+    }
+    return view;
   }
 
   int groups() {

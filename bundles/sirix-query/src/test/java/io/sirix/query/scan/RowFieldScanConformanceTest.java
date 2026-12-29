@@ -187,6 +187,25 @@ final class RowFieldScanConformanceTest {
     assertTrue(requireFields("z", "s").full > 0, "no page has a row in every slot");
   }
 
+  /**
+   * A name that an object and an object in it both have is in one row twice. Such fields are not in
+   * lanes; each is given as a record to read, and none of the page before.
+   */
+  @Test
+  void aNameThatComesTwiceInARowIsReadRecordByRecord() {
+    final StringBuilder json = new StringBuilder("[");
+    for (int i = 0; i < 1_500; i++) {
+      json.append(i == 0
+          ? "{\"a\":"
+          : ",{\"a\":").append(i).append(",\"in\":{\"a\":\"").append(i % 11).append("\"}}");
+    }
+    write(false, List.of("jn:store('db','r','" + json + "]')"));
+    final Found found = requireFields("a", "in");
+    // Three fields, looked for twice. An object that is cut at the end of a page has them in several rows.
+    assertEquals(2 * 3 * 1_500, found.inLanes + found.beside, found.toString());
+    assertTrue(found.beside > 2 * 2 * 1_400, found.toString());
+  }
+
   private record Found(int partly, int full, int inLanes, int beside) {
   }
 
@@ -341,6 +360,7 @@ final class RowFieldScanConformanceTest {
   void aSumIsNotTakenWhenItsNumbersAreVeryLarge() {
     final RowFieldScan scan = RowFieldScan.ofField(1, -1);
     final long limit = 1L << 52;
+    scan.values = new long[1_024];
     for (final long value : new long[] {limit, -limit}) {
       Arrays.fill(scan.values, value);
       assertTrue(scan.aggregate(1_024));

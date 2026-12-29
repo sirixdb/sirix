@@ -4,6 +4,7 @@
 package io.sirix.query.scan;
 
 import io.sirix.page.KeyValueLeafPage;
+import io.sirix.page.pax.DoubleRegion;
 import io.sirix.page.row.RowLanes;
 import io.sirix.page.row.TimeBounds;
 import io.sirix.page.row.TimestampText;
@@ -11,6 +12,8 @@ import io.sirix.page.row.ValueClass;
 import io.sirix.query.scan.SirixVectorizedExecutor.CompiledPredicate;
 import io.sirix.settings.Constants;
 
+import it.unimi.dsi.fastutil.bytes.ByteArrays;
+import it.unimi.dsi.fastutil.longs.LongArrays;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.foreign.MemorySegment;
@@ -31,8 +34,9 @@ import java.util.Arrays;
  */
 final class RowPredicate {
 
+  private static final long[][] NONE = {};
   private static final int WORDS = Constants.NDP_NODE_COUNT >>> 6;
-  private static final int SCALES = 32;
+  private static final int SCALES = DoubleRegion.MAX_DECIMAL_SCALE + 1;
   /** The classes of times are among the first few; a leaf keeps two bounds for each. */
   private static final int CLASSES = 16;
 
@@ -45,48 +49,51 @@ final class RowPredicate {
   }
 
   private final CompiledPredicate predicate;
-  private final RowLanes lanes;
   private final RowFieldScan scan;
-  private final long[][] bitmaps;
+  // The rest is made at the first page of rows, as in the scan; bitmaps has a bitmap for each node then.
+  private RowLanes lanes;
+  private long[][] bitmaps = NONE;
   // For each leaf the texts of a dictionary that satisfy it, and which dictionary that is, 0 for none
   // on this page yet.
-  private final long[][] satisfying;
-  private final long[] dictionaries;
+  private long[][] satisfying = NONE;
+  private long[] dictionaries = LongArrays.EMPTY_ARRAY;
   private long testedTexts;
-  private final long[] numbers = new long[Constants.NDP_NODE_COUNT];
-  private final byte[] text = new byte[TimestampText.MAX_LENGTH];
+  private long[] numbers = LongArrays.EMPTY_ARRAY;
+  private byte[] text = ByteArrays.EMPTY_ARRAY;
   private final int[] scale = new int[1];
 
   // For each leaf that compares with a number: the range of whole numbers, and of doubles in their
   // total order.
-  private final long[] low;
-  private final long[] high;
-  private final long[] lowDouble;
-  private final long[] highDouble;
+  private long[] low = LongArrays.EMPTY_ARRAY;
+  private long[] high = LongArrays.EMPTY_ARRAY;
+  private long[] lowDouble = LongArrays.EMPTY_ARRAY;
+  private long[] highDouble = LongArrays.EMPTY_ARRAY;
   // The same for decimals of each scale, and the bounds of a text for each class of times; made when
   // they are needed.
-  private final long[][] decimalBounds;
-  private final long[] texts = new long[Constants.NDP_NODE_COUNT];
-  private final long[][] timeBounds;
+  private long[][] decimalBounds = NONE;
+  private long[] texts = LongArrays.EMPTY_ARRAY;
+  private long[][] timeBounds = NONE;
 
   private RowPredicate(final CompiledPredicate predicate, final long pathNodeKey) {
     this.predicate = predicate;
-    // One field needs no object, which can be in another row: a field that changed later has a row of
-    // its own.
-    this.lanes = predicate.fieldNameKeys.length == 1
-        ? RowLanes.ofField(predicate.fieldNameKeys[0], pathNodeKey)
-        : RowLanes.ofObject(predicate.fieldNameKeys, pathNodeKey);
-    this.scan = new RowFieldScan(lanes, predicate.fieldNameKeys[0]);
+    this.scan = RowFieldScan.ofFields(predicate.fieldNameKeys, pathNodeKey);
+  }
+
+  private void makeRoom() {
     final int nodes = predicate.ops.length;
-    this.bitmaps = new long[nodes][WORDS];
-    this.satisfying = new long[nodes][];
-    this.dictionaries = new long[nodes];
-    this.low = new long[nodes];
-    this.high = new long[nodes];
-    this.lowDouble = new long[nodes];
-    this.highDouble = new long[nodes];
-    this.decimalBounds = new long[nodes][];
-    this.timeBounds = new long[nodes][];
+    lanes = scan.lanes();
+    numbers = new long[Constants.NDP_NODE_COUNT];
+    texts = new long[Constants.NDP_NODE_COUNT];
+    text = new byte[TimestampText.MAX_LENGTH];
+    bitmaps = new long[nodes][WORDS];
+    satisfying = new long[nodes][];
+    dictionaries = new long[nodes];
+    low = new long[nodes];
+    high = new long[nodes];
+    lowDouble = new long[nodes];
+    highDouble = new long[nodes];
+    decimalBounds = new long[nodes][];
+    timeBounds = new long[nodes][];
     for (int node = 0; node < nodes; node++) {
       prepare(node);
     }
@@ -228,8 +235,14 @@ final class RowPredicate {
    * @return false for a page that has no rows
    */
   boolean open(final KeyValueLeafPage page) {
+    if (!scan.open(page)) {
+      return false;
+    }
+    if (bitmaps.length == 0) {
+      makeRoom();
+    }
     Arrays.fill(dictionaries, 0);
-    return scan.open(page);
+    return true;
   }
 
   /** How many texts of dictionaries were compared so far, for budgets of work. */
@@ -405,7 +418,7 @@ final class RowPredicate {
 
   private boolean isNumberOfBytesIn(final int node, final long found) {
     final long unscaled = lanes.decimal(found, scale);
-    return scale[0] < 0 || scale[0] >= SCALES
+    return scale[0] == KeyValueLeafPage.DECIMAL_SCALE_UNAVAILABLE
         ? isNumberIn(node, lanes.numberOf(found))
         : isDecimalIn(node, unscaled, scale[0]);
   }
@@ -454,11 +467,13 @@ final class RowPredicate {
         if (different != 0) {
           if (isNewDictionary(node, different)) {
             final long[] found = satisfying[node];
-            for (int code = 0; code < different; code++) {
+            int code = 0;
+            for (; code < different; code++) {
               if (isTextIn(node, memory, lanes.textOfCode(code))) {
                 found[code >>> 6] |= 1L << code;
               }
             }
+            testedTexts += code;
           }
           lanes.selectTexts(group, satisfying[node], target);
           return;
@@ -494,7 +509,6 @@ final class RowPredicate {
       satisfying[node] = new long[WORDS];
     }
     Arrays.fill(satisfying[node], 0, different + 63 >>> 6, 0);
-    testedTexts += different;
     return true;
   }
 

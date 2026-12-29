@@ -3,6 +3,7 @@
  */
 package io.sirix.query.scan;
 
+import com.sun.management.ThreadMXBean;
 import io.brackit.query.compiler.optimizer.PredicateNode;
 import io.sirix.access.Databases;
 import io.sirix.access.trx.page.NodeStorageEngineReader.PageReferenceToPage;
@@ -25,12 +26,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 
+import java.lang.management.ManagementFactory;
 import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -129,6 +132,35 @@ final class RowScanAllocationBudgetTest {
         });
       }
     });
+  }
+
+  /**
+   * A store without row pages pays nothing for the scans of rows: neither a filter nor a scan for a
+   * field makes room for the values of a page before it sees one that has rows.
+   */
+  @Test
+  void aStoreWithoutRowPagesPaysForNoRoom() throws Exception {
+    final Path location = directory.resolve("slotted");
+    RowScanStores.writeSlotted(location, RECORDS);
+    final ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(location.resolve("db"));
+        final JsonResourceSession session = database.beginResourceSession("r");
+        final StorageEngineReader reader = session.beginStorageEngineReader()) {
+      final SirixVectorizedExecutor executor = new SirixVectorizedExecutor(session, 1, 1);
+      final CompiledPredicate compiled = executor.compile(new PredicateNode.And(
+          List.of(new PredicateNode.NumCmp("id", "lt", 1_200), new PredicateNode.StrContains("own", "7"))));
+      final KeyValueLeafPage page =
+          (KeyValueLeafPage) reader.getRecordPage(new IndexLogKey(IndexType.DOCUMENT, 1, 0, 1)).page();
+      long least = Long.MAX_VALUE;
+      for (int run = 0; run < 20; run++) {
+        final long before = threads.getCurrentThreadAllocatedBytes();
+        final RowPredicate filter = RowPredicate.of(compiled, -1);
+        final boolean rows = filter.open(page) | RowFieldScan.ofField(compiled.fieldNameKeys[0], -1).open(page);
+        least = Math.min(least, threads.getCurrentThreadAllocatedBytes() - before);
+        assertFalse(rows, "a page of rows");
+      }
+      assertTrue(least <= 600, least + " bytes for three objects without rows");
+    }
   }
 
   @Test

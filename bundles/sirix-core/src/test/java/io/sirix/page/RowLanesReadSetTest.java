@@ -14,6 +14,8 @@ import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
@@ -157,6 +159,51 @@ final class RowLanesReadSetTest {
       final BitSet read =
           bytesOf(() -> 1_000_000L * lanes.open(ofOneShape.rows()) + 1_000L * lanes.rows(0) + lanes.liveCount(0));
       assertTrue(!read.isEmpty() && lines(read) <= 2, "the number of rows depends on the bytes " + read);
+    }
+  }
+
+  /**
+   * Whichever way the shapes come in a page, the rows of each are known from the shapes, the header of
+   * the body and the codes of the shapes. The runs of the page, eight bytes for one or more rows, are
+   * not asked for.
+   */
+  @ParameterizedTest
+  @CsvSource({"1, 40", "8, 8", "9, 9", "40, 40", "2, 3", "3, 20", "8, 21", "2, 64", "2, 65", "5, 200", "8, 300"})
+  void theRowsOfEachShapeAreCountedWithoutTheRuns(final int shapesOfPage, final int rowsOfPage) {
+    final List<RowRecordFixture> records = new ArrayList<>();
+    final int[] rowsOf = new int[shapesOfPage];
+    for (int row = 0; row < rowsOfPage; row++) {
+      final int root = 3 * row;
+      final int shape = row % shapesOfPage;
+      rowsOf[shape]++;
+      records.add(new RowRecordFixture(root, 24, new long[] {5_000, root + 3, -1, root + 1, root + 2}, 2, 2, 0, 0, -1,
+          3, null));
+      records.add(field(root + 1, 49, root, root + 2, NUMBER, RowRecordFixture.number(2, row)));
+      records.add(field(root + 2, 49, root, root + 2, 100 + shape, RowRecordFixture.number(2, row)));
+    }
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final KeyValueLeafPage slotted = RowPageFixture.page(0, 3, records);
+    try (slotted; KeyValueLeafPage ofShapes = RowPageReaderPropertyTest.open(
+        RowPageRoundTrip.encode(RowPageFixture.CONFIG, slotted, shapes), shapes.table())) {
+      final RowPage opened = ofShapes.rows();
+      final RowLanes lanes = RowLanes.ofField(NUMBER, -1);
+      assertEquals(shapesOfPage, lanes.open(opened));
+      for (int group = 0; group < shapesOfPage; group++) {
+        assertEquals(rowsOf[group], lanes.rows(group), "rows of the shape " + group);
+        assertEquals(rowsOf[group], lanes.liveCount(group), "live rows of the shape " + group);
+      }
+      memory = lanes.memory();
+      final BitSet read = bytesOf(() -> {
+        long answer = lanes.open(opened);
+        for (int group = 0; group < shapesOfPage; group++) {
+          answer = 1_031 * (1_031 * answer + lanes.rows(group)) + lanes.liveCount(group);
+        }
+        return answer;
+      });
+      final int codeWidth = Integer.SIZE - Integer.numberOfLeadingZeros(shapesOfPage - 1);
+      final int bound = 2 * Integer.BYTES * shapesOfPage + Long.BYTES + (rowsOfPage * codeWidth + 7) / 8;
+      assertTrue(!read.isEmpty() && read.cardinality() <= bound,
+          "the rows depend on " + read.cardinality() + " bytes, and may read " + bound + ": " + read);
     }
   }
 

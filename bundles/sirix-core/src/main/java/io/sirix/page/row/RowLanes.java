@@ -65,8 +65,7 @@ public final class RowLanes {
   private final boolean ofOneObject;
 
   // What is known of the shapes of a table, by the first long of a shape: the span of records that
-  // must be live, then
-  // the record of each field.
+  // must be live, then the record of each field.
   private long[] entries = new long[0];
   /**
    * For the first long of a shape how many records it has, and in the high 32 bits where its template
@@ -195,14 +194,14 @@ public final class RowLanes {
 
   private void growTo(final int usedShapes) {
     if (usedShapes > shapes.length) {
-      final int larger = Math.max(2 * shapes.length, usedShapes);
-      groupOfShape = new int[larger];
-      recordsOfShape = new int[larger];
-      shapes = new int[larger];
-      template = new int[larger];
-      rows = new int[larger];
-      live = new int[larger];
-      liveRows = new long[larger * WORDS];
+      // All are as long as the first, so they grow together.
+      groupOfShape = IntArrays.grow(groupOfShape, usedShapes, 0);
+      recordsOfShape = IntArrays.grow(recordsOfShape, usedShapes, 0);
+      shapes = IntArrays.grow(shapes, usedShapes, 0);
+      template = IntArrays.grow(template, usedShapes, 0);
+      rows = IntArrays.grow(rows, usedShapes, 0);
+      live = IntArrays.grow(live, usedShapes, 0);
+      liveRows = LongArrays.grow(liveRows, shapes.length * WORDS, 0);
     }
   }
 

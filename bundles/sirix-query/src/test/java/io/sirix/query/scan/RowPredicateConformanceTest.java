@@ -66,6 +66,8 @@ final class RowPredicateConformanceTest {
                   "-9223372036854775808"}),
           Map.entry("decimal",
               new String[] {"1.5", "1.50", "-0.01", "2.0", "2.25", "99999999999999999999.5", "40.125", "-7.75",
+                  // Up to 14 digits behind the point a decimal is compared as a whole number.
+                  "0.12345678901234", "0.123456789012345", "2.00000000000000",
                   "0.00000000000000000000000000000001", "0.0000000000000000000000000000001"}),
           Map.entry("price", new String[] {"#.5", "#.25", "-#.01", "#.125", "#.0"}),
           Map.entry("double", new String[] {"1.5e0", "0.0e0", "2.0e0", "1.0e300", "-1.0e-300", "4.0e1"}),
@@ -93,7 +95,8 @@ final class RowPredicateConformanceTest {
       new BigDecimal("1.5"), new BigDecimal("2"), new BigDecimal("2.25"), new BigDecimal("2.250"),
       new BigDecimal("-0.01"), new BigDecimal("-0.011"), new BigDecimal("99999999999999999999.5"),
       new BigDecimal("-99999999999999999999"), new BigDecimal("40.125"), 500L, 500.5, new BigDecimal("500.25"),
-      Double.NEGATIVE_INFINITY, new BigDecimal("0.00000000000000000000000000000001")};
+      Double.NEGATIVE_INFINITY, new BigDecimal("0.00000000000000000000000000000001"),
+      new BigDecimal("0.12345678901234"), new BigDecimal("0.123456789012345")};
   private static final String[] TEXTS = {"", "a", "ab", "aa", "b", "ba", "z", "\u00FC", "\uFFFD", "\uD83D\uDE00",
       "own 7", "own ", "7", "2024", "2024-02-29", "2024-02-30", "2024-03-01T10:15:30", "2024-03-01T10:15:30Z",
       "2024-03-01T10:15:30.125Z", "1969-12-31", "-", "~", "0"};
