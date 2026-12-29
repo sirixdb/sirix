@@ -1601,6 +1601,129 @@ WritePrecondition.insertionPointUnchanged otherwise, so the request is answered 
 and one conditional jump either way, with no extra step, allocation or read."""
 
 [[mutant]]
+class = "io.sirix.page.pax.NumberRegionSimd"
+method = "aggregateOffsets"
+descriptor = "(Ljava/lang/foreign/MemorySegment;IIJIIJJ[JZ[J)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [50]
+description = "changed conditional boundary"
+kind = "killed-out-of-lane"
+checked_at = "5f83f1688de0c7f04e80790db1ceaba756993fcd"
+test = "io.sirix.page.pax.NumberRegionFilteredAggregateAllocationTest#aCompiledCallAllocatesNothing"
+justification = """QRY-905: LANES > 2 becomes LANES >= 2, so the vector loops also run with two lanes. The answers are
+equal, but HotSpot compiles neither masks nor shuffles of two longs on x86, and every group of values
+allocates. The lane's JVM has wider vectors, where the two conditions agree. The allocation budget with
+128-bit vectors runs in a JVM of its own, because PIT's instrumentation allocates."""
+
+[mutant.evidence]
+patch = '''
+--- a/bundles/sirix-core/src/main/java/io/sirix/page/pax/NumberRegionSimd.java
++++ b/bundles/sirix-core/src/main/java/io/sirix/page/pax/NumberRegionSimd.java
+@@ -894,7 +894,7 @@
+     final int offered = liveBits == null
+         ? n
+         : valuesWorthGrouping(liveCount(liveBits, n), n, bitWidth);
+-    if (LANES > 2 && (bitWidth == Long.SIZE || BitUnpackSimd.supports(bitWidth))
++    if (LANES >= 2 && (bitWidth == Long.SIZE || BitUnpackSimd.supports(bitWidth))
+         && BitUnpackSimd.vectorProfitable(offered)) {
+       final BitUnpackSimd.Plan plan = bitWidth == Long.SIZE
+           ? null
+'''
+command = ["./gradlew", "--max-workers=2", "-q", "-PtestHeapMin=256m", "-PtestHeapMax=1g", ":sirix-core:hotLeafNarrowVectorAllocationTest", "--fail-fast", "--tests", "io.sirix.page.pax.NumberRegionFilteredAggregateAllocationTest.aCompiledCallAllocatesNothing"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+2 tests completed, 1 failed, 1 skipped
+Execution failed for task ':sirix-core:hotLeafNarrowVectorAllocationTest'.
+> There were failing tests.'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-core/src/main/java/io/sirix/page/pax/NumberRegionSimd.java"
+sha256 = "ff76eb6b6717551dc64b3dcf4cc7ef345e03dcfb8b5c621be5a5a228cfa80bda"
+
+[[mutant]]
+class = "io.sirix.page.pax.NumberRegionSimd"
+method = "aggregateOffsets"
+descriptor = "(Ljava/lang/foreign/MemorySegment;IIJIIJJ[JZ[J)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [50]
+description = "negated conditional"
+kind = "killed-out-of-lane"
+checked_at = "5f83f1688de0c7f04e80790db1ceaba756993fcd"
+test = "io.sirix.page.pax.NumberRegionFilteredAggregateAllocationTest#aCompiledCallAllocatesNothing"
+justification = """QRY-905: LANES > 2 becomes LANES <= 2, so the vector loops run with two lanes and with no other
+number. The answers are equal, but with two lanes every group of values allocates, because HotSpot
+compiles neither masks nor shuffles of two longs on x86. The allocation budget with 128-bit vectors
+runs in a JVM of its own, because PIT's instrumentation allocates."""
+
+[mutant.evidence]
+patch = '''
+--- a/bundles/sirix-core/src/main/java/io/sirix/page/pax/NumberRegionSimd.java
++++ b/bundles/sirix-core/src/main/java/io/sirix/page/pax/NumberRegionSimd.java
+@@ -894,7 +894,7 @@
+     final int offered = liveBits == null
+         ? n
+         : valuesWorthGrouping(liveCount(liveBits, n), n, bitWidth);
+-    if (LANES > 2 && (bitWidth == Long.SIZE || BitUnpackSimd.supports(bitWidth))
++    if (LANES <= 2 && (bitWidth == Long.SIZE || BitUnpackSimd.supports(bitWidth))
+         && BitUnpackSimd.vectorProfitable(offered)) {
+       final BitUnpackSimd.Plan plan = bitWidth == Long.SIZE
+           ? null
+'''
+command = ["./gradlew", "--max-workers=2", "-q", "-PtestHeapMin=256m", "-PtestHeapMax=1g", ":sirix-core:hotLeafNarrowVectorAllocationTest", "--fail-fast", "--tests", "io.sirix.page.pax.NumberRegionFilteredAggregateAllocationTest.aCompiledCallAllocatesNothing"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+2 tests completed, 1 failed, 1 skipped
+Execution failed for task ':sirix-core:hotLeafNarrowVectorAllocationTest'.
+> There were failing tests.'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-core/src/main/java/io/sirix/page/pax/NumberRegionSimd.java"
+sha256 = "ff76eb6b6717551dc64b3dcf4cc7ef345e03dcfb8b5c621be5a5a228cfa80bda"
+
+[[mutant]]
+class = "io.sirix.page.pax.NumberRegionSimd"
+method = "aggregateOffsets"
+descriptor = "(Ljava/lang/foreign/MemorySegment;IIJIIJJ[JZ[J)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [63]
+description = "negated conditional"
+kind = "killed-out-of-lane"
+checked_at = "5f83f1688de0c7f04e80790db1ceaba756993fcd"
+test = "io.sirix.page.pax.NumberRegionFilteredAggregateAllocationTest#aCallBeforeTheKernelsAreWarmAllocatesNothing"
+justification = """QRY-905: the answer of vectorProfitable is inverted, so the vector loops run before the kernels are
+warm. The answers are equal, but a vector operation creates an object until it is compiled. The test
+needs a JVM in which nothing has compiled the loops yet, which a PIT process that has run other tests is
+not."""
+
+[mutant.evidence]
+patch = '''
+--- a/bundles/sirix-core/src/main/java/io/sirix/page/pax/NumberRegionSimd.java
++++ b/bundles/sirix-core/src/main/java/io/sirix/page/pax/NumberRegionSimd.java
+@@ -895,7 +895,7 @@
+         ? n
+         : valuesWorthGrouping(liveCount(liveBits, n), n, bitWidth);
+     if (LANES > 2 && (bitWidth == Long.SIZE || BitUnpackSimd.supports(bitWidth))
+-        && BitUnpackSimd.vectorProfitable(offered)) {
++        && !BitUnpackSimd.vectorProfitable(offered)) {
+       final BitUnpackSimd.Plan plan = bitWidth == Long.SIZE
+           ? null
+           : BitUnpackSimd.planFor(bitWidth);
+'''
+command = ["./gradlew", "--max-workers=2", "-q", "-PtestHeapMin=256m", "-PtestHeapMax=1g", ":sirix-core:numberColumnAvx2AllocationTest", "--fail-fast", "--tests", "io.sirix.page.pax.NumberRegionFilteredAggregateAllocationTest.aCallBeforeTheKernelsAreWarmAllocatesNothing"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+1 test completed, 1 failed
+Execution failed for task ':sirix-core:numberColumnAvx2AllocationTest'.
+> There were failing tests.'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-core/src/main/java/io/sirix/page/pax/NumberRegionSimd.java"
+sha256 = "ff76eb6b6717551dc64b3dcf4cc7ef345e03dcfb8b5c621be5a5a228cfa80bda"
+
+[[mutant]]
 class = "io.sirix.query.scan.SirixVectorizedExecutor$PageLeafSelector"
 method = "selectDecimalTag"
 descriptor = "(Ljava/lang/foreign/MemorySegment;Lio/sirix/page/pax/DoubleRegion$Header;ILio/sirix/query/scan/DecimalBounds;[J)Z"
