@@ -7,17 +7,29 @@ import io.sirix.access.InMemoryLifetimeFixture.Model;
 import io.sirix.api.Database;
 import io.sirix.api.ResourceReplacement;
 import io.sirix.api.ResourceSession;
+import io.sirix.counts.CountSubprocess;
+import io.sirix.exception.CommitOutcomeUnknownException;
+import io.sirix.io.DurableFiles;
 import io.sirix.io.StorageType;
+import io.sirix.io.fault.ForceFaults;
+import io.sirix.io.fault.ForceFaults.Loss;
+import io.sirix.spec.Verifies;
+import io.sirix.utils.SirixFiles;
+import java.io.IOException;
 import java.lang.management.ManagementFactory;
 import java.io.PrintWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -25,21 +37,28 @@ import org.junit.jupiter.api.Timeout.ThreadMode;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.platform.launcher.core.LauncherDiscoveryRequestBuilder;
 import org.junit.platform.launcher.core.LauncherFactory;
 import org.junit.platform.launcher.listeners.SummaryGeneratingListener;
+import org.mockito.MockedStatic;
 
 import static io.sirix.access.InMemoryLifetimeFixture.commitFirstValue;
+import static io.sirix.access.InMemoryLifetimeFixture.commitNextValue;
 import static io.sirix.access.InMemoryLifetimeFixture.createDatabase;
 import static io.sirix.access.InMemoryLifetimeFixture.createResource;
 import static io.sirix.access.InMemoryLifetimeFixture.open;
 import static io.sirix.access.InMemoryLifetimeFixture.resourceNames;
 import static io.sirix.access.InMemoryLifetimeFixture.valueAt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass;
 import static org.junit.platform.engine.discovery.DiscoverySelectors.selectMethod;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.mockStatic;
 
 /**
  * TXN-405: replacement must progress with common-pool callers and preserve failure semantics under
@@ -47,6 +66,8 @@ import static org.junit.platform.engine.discovery.DiscoverySelectors.selectMetho
  * suite; it is deliberately not associated with changed-line PIT, which cannot mutate child JVMs.
  */
 final class ResourceReplacementForkedJvmTest {
+  private static final String TARGET = "orders";
+
   @TempDir
   Path directory;
 
@@ -73,6 +94,132 @@ final class ResourceReplacementForkedJvmTest {
     } finally {
       child.destroyForcibly();
       child.waitFor(10, TimeUnit.SECONDS);
+    }
+  }
+
+  /**
+   * TXN-705 clause 5: a crash at every step from the refused publish of an uncertain staged resource
+   * to the end of its cleanup leaves the old resource, read back in a new process. The steps are the
+   * refusal, the rename of the staged resource before and after its directory entry is durable, and
+   * each deletion below it. {@code KEPT} is a process that dies, {@code LOST} a device that never
+   * stored what the failed force should have covered.
+   */
+  @ParameterizedTest
+  @EnumSource(Loss.class)
+  @Verifies("TXN-705")
+  void aCrashAtAnyStepOfARefusedPublishKeepsTheOldResource(final Loss loss) throws Exception {
+    final Path databasePath = Files.createDirectory(directory.resolve("database"));
+    final List<Path> crashes = new ArrayList<>();
+    createDatabase(Model.JSON, databasePath);
+    try (ForceFaults faults = ForceFaults.install(databasePath);
+        Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+      stage(database, TARGET, "old");
+      final ResourceReplacement replacement = database.beginResourceReplacement(TARGET);
+      final String staged = replacement.stagedResourceName();
+      stage(database, staged, "new");
+      try (ResourceSession<?, ?> session = database.beginResourceSession(staged)) {
+        faults.arm(1, loss);
+        assertThrows(CommitOutcomeUnknownException.class, () -> commitNextValue(session, Model.JSON, 2, "uncertain"));
+      }
+      try (MockedStatic<DurableFiles> files = mockStatic(DurableFiles.class, CALLS_REAL_METHODS);
+          MockedStatic<SirixFiles> removals = mockStatic(SirixFiles.class, CALLS_REAL_METHODS)) {
+        files.when(() -> DurableFiles.rename(any(Path.class), any(Path.class))).thenAnswer(rename -> {
+          crashes.add(crashImage(databasePath, crashes.size()));
+          final Path to = rename.getArgument(1);
+          Files.move(rename.getArgument(0), to, StandardCopyOption.ATOMIC_MOVE);
+          crashes.add(crashImage(databasePath, crashes.size()));
+          DurableFiles.syncDirectory(to.getParent());
+          return null;
+        });
+        removals.when(() -> SirixFiles.recursiveRemove(any(Path.class))).thenAnswer(removal -> {
+          final List<Path> entries;
+          try (Stream<Path> tree = Files.walk(removal.getArgument(0))) {
+            entries = tree.sorted(Comparator.reverseOrder()).toList();
+          }
+          for (final Path entry : entries) {
+            Files.delete(entry);
+            crashes.add(crashImage(databasePath, crashes.size()));
+          }
+          return null;
+        });
+        assertTrue(assertThrows(CommitOutcomeUnknownException.class, replacement::publish).isRefusal());
+        assertTrue(crashes.isEmpty(), "a refused publish renames and removes nothing");
+        crashes.add(crashImage(databasePath, crashes.size()));
+        replacement.close();
+      }
+    }
+    assertTrue(crashes.size() > 5, "the cleanup renames the staged resource and deletes its files: " + crashes);
+    for (final Path crash : crashes) {
+      assertSameFiles(targetOf(crashes.getFirst()), targetOf(crash));
+    }
+    final String[] images = crashes.stream().map(Path::toString).toArray(String[]::new);
+    assertEquals(Collections.nCopies(crashes.size(), "[orders] 1 old [orders]"),
+        CountSubprocess.run(directory, Reader.class, List.of(), images).lines().toList(),
+        "resources, head, content and directories after a crash at each step");
+  }
+
+  private static Path targetOf(final Path database) {
+    return database.resolve(DatabaseConfiguration.DatabasePaths.DATA.getFile()).resolve(TARGET);
+  }
+
+  /** The bytes themselves: no cache of the reading process can hide a change of the old resource. */
+  private static void assertSameFiles(final Path expected, final Path actual) throws IOException {
+    final List<Path> files = filesBelow(expected);
+    assertEquals(files, filesBelow(actual));
+    for (final Path file : files) {
+      assertEquals(-1, Files.mismatch(expected.resolve(file), actual.resolve(file)),
+          () -> "changed: " + actual.resolve(file));
+    }
+  }
+
+  private static List<Path> filesBelow(final Path root) throws IOException {
+    try (Stream<Path> tree = Files.walk(root)) {
+      return tree.filter(Files::isRegularFile).map(root::relativize).sorted().toList();
+    }
+  }
+
+  private Path crashImage(final Path databasePath, final int step) throws IOException {
+    final Path image = directory.resolve("crash-" + step);
+    final List<Path> entries;
+    try (Stream<Path> tree = Files.walk(databasePath)) {
+      entries = tree.toList();
+    }
+    for (final Path entry : entries) {
+      Files.copy(entry, image.resolve(databasePath.relativize(entry).toString()));
+    }
+    return image;
+  }
+
+  /**
+   * Opens each database as a new process does and prints its resources, the head and the content of
+   * the old one, and the resource directories that are left.
+   */
+  static final class Reader {
+    private Reader() {
+      throw new AssertionError("no instances");
+    }
+
+    public static void main(final String[] arguments) throws IOException {
+      for (final String argument : arguments) {
+        final Path path = Path.of(argument);
+        final String seen;
+        try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, path);
+            ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
+          final int revision = session.getMostRecentRevisionNumber();
+          seen = resourceNames(database) + " " + revision + " " + valueAt(session, Model.JSON, revision, 2);
+        }
+        try (Stream<Path> left = Files.list(path.resolve(DatabaseConfiguration.DatabasePaths.DATA.getFile()))) {
+          System.out.println(seen + " " + left.map(directory -> directory.getFileName().toString()).toList());
+        }
+      }
+    }
+  }
+
+  private static void stage(final Database<? extends ResourceSession<?, ?>> database, final String name,
+      final String value) {
+    createResource(database, name, StorageType.FILE_CHANNEL);
+    try (ResourceSession<?, ?> session = database.beginResourceSession(name)) {
+      commitFirstValue(session, Model.JSON, value);
     }
   }
 
@@ -144,14 +291,6 @@ final class ResourceReplacementForkedJvmTest {
       try (ResourceReplacement replacement = database.beginResourceReplacement("orders")) {
         stage(database, replacement.stagedResourceName(), value);
         replacement.publish();
-      }
-    }
-
-    private static void stage(final Database<? extends ResourceSession<?, ?>> database, final String name,
-        final String value) {
-      createResource(database, name, StorageType.FILE_CHANNEL);
-      try (ResourceSession<?, ?> session = database.beginResourceSession(name)) {
-        commitFirstValue(session, Model.JSON, value);
       }
     }
   }

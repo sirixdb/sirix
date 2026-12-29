@@ -1017,6 +1017,123 @@ final class ResourceReplacementTest {
     }
   }
 
+  /**
+   * The fence of the replaced resource goes with it: the published content is another resource, whose
+   * writer is admitted, and nothing is left fenced under any name the replacement used.
+   */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  @Verifies("TXN-705")
+  void aPublishedReplacementLeavesNoFenceBehind(final boolean uncertainTarget) {
+    createDatabase(Model.JSON, databasePath);
+    try (ForceFaults faults = ForceFaults.install(databasePath)) {
+      try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+        stage(database, TARGET, OLD);
+        if (uncertainTarget) {
+          failNextCommit(database, TARGET, faults);
+        }
+        final Set<Path> names = new HashSet<>(Set.of(resourceDirectory(TARGET)));
+        try (ResourceReplacement replacement = database.beginResourceReplacement(TARGET);
+            MockedStatic<DurableFiles> files = mockStatic(DurableFiles.class, CALLS_REAL_METHODS)) {
+          stage(database, replacement.stagedResourceName(), NEW);
+          files.when(() -> DurableFiles.rename(any(Path.class), any(Path.class))).thenAnswer(rename -> {
+            names.add(rename.getArgument(0));
+            names.add(rename.getArgument(1));
+            return rename.callRealMethod();
+          });
+          replacement.publish();
+        }
+        assertEquals(4, names.size(), "target, staged, superseded and tombstone: " + names);
+        for (final Path name : names) {
+          final DurabilityFence fence = fenceOf(name);
+          assertFalse(fence.isFenced(), "an unknown outcome is left under " + name);
+          assertNull(fence.failedBarrier(), "a failed barrier is left under " + name);
+        }
+        try (ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
+          commitNextValue(session, Model.JSON, 2, "next");
+        }
+      }
+      assertSurvivesReopen(NEW, 2);
+    }
+  }
+
+  /** The fence of a derived companion follows it aside and back when the paired publication fails. */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  @Verifies("TXN-705")
+  void aFailedPairedPublicationRetainsTheCompanionsFence(final boolean afterSourceMove) {
+    createDatabase(Model.JSON, databasePath);
+    createPairedTarget();
+    try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+      final Path companion = resourceDirectory(TARGET + DerivedIndexMaintainer.SUFFIX);
+      latchUnknownOutcome(companion);
+      try (ResourceReplacement replacement = database.beginResourceReplacement(TARGET)) {
+        final String staged = replacement.stagedResourceName();
+        stage(database, staged, NEW);
+        try (MockedStatic<DurableFiles> files = mockStatic(DurableFiles.class, CALLS_REAL_METHODS)) {
+          files.when(() -> DurableFiles.rename(resourceDirectory(staged), resourceDirectory(TARGET)))
+               .thenAnswer(rename -> {
+                 if (afterSourceMove) {
+                   rename.callRealMethod();
+                 }
+                 throw new IOException("injected paired source move failure");
+               });
+          assertThrows(SirixIOException.class, replacement::publish);
+          files.verify(() -> DurableFiles.rename(eq(companion), any(Path.class)), atLeastOnce());
+        }
+      }
+      assertTrue(Files.exists(companion), "the companion is back under its name");
+      assertFenceRefusesBarrier(companion);
+      assertTrue(fenceOf(companion).isFenced());
+    }
+    assertSurvivesReopen(OLD, 1);
+  }
+
+  /**
+   * A staged resource whose companion has an unknown outcome is no more publishable than its source.
+   */
+  @Test
+  @Verifies("TXN-705")
+  void anUncertainStagedCompanionCannotPublish() {
+    createDatabase(Model.JSON, databasePath);
+    createPairedTarget();
+    try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+      try (ResourceReplacement replacement = database.beginResourceReplacement(TARGET)) {
+        final String staged = replacement.stagedResourceName();
+        stage(database, staged, NEW);
+        stage(database, "new-companion", "new-derived");
+        renameResource("new-companion", staged + DerivedIndexMaintainer.SUFFIX);
+        latchUnknownOutcome(resourceDirectory(staged + DerivedIndexMaintainer.SUFFIX));
+        try (MockedStatic<DurableFiles> files = mockStatic(DurableFiles.class, CALLS_REAL_METHODS)) {
+          assertTrue(assertThrows(CommitOutcomeUnknownException.class, replacement::publish).isRefusal());
+          files.verify(() -> DurableFiles.rename(any(Path.class), any(Path.class)), never());
+        }
+        assertNull(ReplacementNames.readPublishMarker(resourceDirectory(TARGET)));
+        assertNull(ReplacementNames.readPublishMarker(resourceDirectory(staged)));
+      }
+    }
+    assertSurvivesReopen(OLD, 1);
+    assertNoLeftovers();
+  }
+
+  /** A target with a companion under the derived name, built from two ordinary resources. */
+  private void createPairedTarget() {
+    try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+      stage(database, TARGET, OLD);
+      stage(database, "old-companion", "old-derived");
+    }
+    renameResource("old-companion", TARGET + DerivedIndexMaintainer.SUFFIX);
+  }
+
+  private static DurabilityFence fenceOf(final Path resource) {
+    return DurabilityFence.of(resource.resolve(ResourceConfiguration.ResourcePaths.DATA.getPath()));
+  }
+
+  private static void latchUnknownOutcome(final Path resource) {
+    fenceOf(resource).commitOutcomeUnknown("database", resource.getFileName().toString(), 2, 1L,
+        new IOException("injected force failure"));
+  }
+
   private static void assertFenceRefusesBarrier(final Path resource) {
     final FileChannel device = mock(FileChannel.class);
     final FileChannel guarded = DurabilityFence.of(resource.resolve("data")).guard(device, false);
