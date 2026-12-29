@@ -227,8 +227,9 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
   }
 
   @Override
-  public void detachRow() {
-    parseLazyFields();
+  public void copyRow(final RowRecord record) {
+    bindRow(record);
+    parseRowFields(record);
     lazySource = null;
   }
 

@@ -601,6 +601,12 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     ReplayWorkDiagnostics.recordVisited(indexType);
     requireNonNull(indexType);
     assertNotClosed();
+    if (indexType == IndexType.DOCUMENT && recordKey >= 0) {
+      final KeyValueLeafPage held = heldDocumentPage(recordKey >> Constants.NDP_NODE_COUNT_EXPONENT);
+      if (held != null) {
+        return (V) checkItemIfDeleted(getSlottedValue(held, recordKey));
+      }
+    }
     validateKeyedTrieRoute(this, indexType, index);
 
     if (recordKey == Fixed.NULL_NODE_KEY.getStandardProperty()) {
@@ -643,6 +649,23 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
 
     // noinspection unchecked
     return (V) checkItemIfDeleted(dataRecord);
+  }
+
+  /**
+   * The document page of the last lookup if it is the one asked for and this reader still holds its guard: what
+   * {@link #loadRecordPage} answers in that case, without the way there. A page that is held has gone that way once, so
+   * its symbol tables are loaded.
+   */
+  private @Nullable KeyValueLeafPage heldDocumentPage(final long recordPageKey) {
+    final RecordPage recent = mostRecentDocumentPage;
+    final PageGuard guard = currentPageGuard;
+    if (recent == null || guard == null || recent.recordPageKey != recordPageKey || recent.revision != revisionNumber) {
+      return null;
+    }
+    final KeyValueLeafPage page = recent.page();
+    return guard.page() == page && !guard.isClosed() && page.isReadable() && !page.needsGlobalStringResolution()
+        ? page
+        : null;
   }
 
   @Override
@@ -797,11 +820,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       case RowRecord.REMOVED -> new DeletedNode(
           new NodeDelegate(nodeKey, 0, resourceConfig.nodeHashFunction, 0, 0, (SirixDeweyID) null));
       case RowRecord.OVERFLOW -> null;
-      default -> {
-        final FlyweightNode node = FlyweightNodeFactory.createFromRow(record, resourceConfig.nodeHashFunction);
-        node.detachRow();
-        yield (DataRecord) node;
-      }
+      default -> (DataRecord) FlyweightNodeFactory.createFromRow(record, resourceConfig.nodeHashFunction);
     };
   }
 

@@ -59,8 +59,6 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Random;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicReference;
-import java.util.stream.LongStream;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -530,6 +528,55 @@ final class RowCursorConformanceTest {
     }
   }
 
+  /** The page is not held on a record in an overflow page, so a view of another one answers right or not at all. */
+  @Test
+  void aViewDoesNotReadAPageThatTheCursorLeftForAnOverflowPage() {
+    final Path path = directory.resolve("overflow");
+    try (final RowPagesSwitch _ = RowPagesSwitch.on()) {
+      write(path, VersioningType.FULL, 5, 1);
+    }
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx(1);
+        final JsonNodeReadOnlyTrx expected = session.beginNodeReadOnlyTrx(1)) {
+      final InternalNodeReadOnlyTrx<?> internal = (InternalNodeReadOnlyTrx<?>) cursor;
+      int refused = 0;
+      int left = 0;
+      for (long other = 1; other < cursor.getMaxNodeKey(); other++) {
+        assertTrue(expected.moveTo(other));
+        if (!expected.isStringValue() || expected.getValue().length() < 1_000) {
+          continue;
+        }
+        left++;
+        final long page = other & -1_024;
+        for (long key = Math.max(1, page); key < page + 200 && key < cursor.getMaxNodeKey(); key++) {
+          assertTrue(expected.moveTo(key));
+          final Object right = ((InternalNodeReadOnlyTrx<?>) expected).getCurrentNode();
+          assertTrue(cursor.moveTo(key));
+          final DataRecord view = (DataRecord) internal.getStructuralNodeView();
+          assertTrue(cursor.moveTo(other));
+          for (final Method accessor : accessorsOf(view.getClass())) {
+            if (!isValue(accessor)) {
+              continue;
+            }
+            final String answer = String.valueOf(call(accessor, view));
+            if (answer.endsWith("IllegalStateException")) {
+              refused++;
+            } else {
+              assertEquals(String.valueOf(call(accessor, right)), answer,
+                  accessor.getName() + " of node " + key + " after node " + other);
+            }
+          }
+          assertTrue(cursor.moveTo(key));
+          assertEquals(key, internal.getStructuralNodeView().getNodeKey());
+        }
+      }
+      assertTrue(left > 0, "no record in an overflow page");
+      assertTrue(refused > 100, "only " + refused);
+    }
+  }
+
+  /** The next record of another kind that no overflow page has. */
   private static long keyOfAnotherKind(final JsonNodeReadOnlyTrx cursor, final long key) {
     final NodeKind kind = cursor.getKind();
     long other = key;
@@ -538,7 +585,7 @@ final class RowCursorConformanceTest {
           ? 2
           : other + 1;
       assertTrue(cursor.moveTo(other));
-    } while (cursor.getKind() == kind);
+    } while (cursor.getKind() == kind || cursor.isStringValue() || cursor.isNumberValue());
     return other;
   }
 
@@ -587,13 +634,12 @@ final class RowCursorConformanceTest {
   }
 
   /**
-   * Rule 8: a damaged link fails the move, whether it goes to another page or not, and the cursor stays where it
-   * was, on a record of the same kind, too. Nothing stays held.
+   * Rule 8: a page with a damaged link is refused whole. The move to each of its records fails, however often it is
+   * tried, the cursor stays where it was with every answer that it had, and nothing stays held.
    */
   @Test
   void aDamagedLinkFailsTheMoveAndTheCursorStaysWhereItWas() {
     final Path path = directory.resolve("link");
-    final AtomicReference<RowPagesInStores.DamagedLink> damage = new AtomicReference<>();
     try (final RowPagesSwitch _ = RowPagesSwitch.on(new RowPagesInStores.Choice() {
       @Override
       public boolean takesRows(final long pageKey, final int revision) {
@@ -602,22 +648,19 @@ final class RowCursorConformanceTest {
 
       @Override
       public byte[] image(final long pageKey, final int revision, final byte[] image, final ShapeTable shapes) {
-        if (pageKey != 1) {
-          return image;
-        }
-        damage.set(RowPagesInStores.withDamagedLink(image, shapes, 50));
-        return damage.get().image();
+        return pageKey == 1
+            ? RowPagesInStores.withDamagedLink(pageKey, image, shapes)
+            : image;
       }
     })) {
       write(path, VersioningType.FULL, 3, 1);
     }
-    final long damaged = 1_024 + damage.get().slot();
     final Set<NodeKind> seen = EnumSet.noneOf(NodeKind.class);
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
         final JsonResourceSession session = database.beginResourceSession(RESOURCE);
         final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx(1)) {
-      final LongStream samePage = Arrays.stream(damage.get().whole()).mapToLong(slot -> 1_024 + slot);
-      for (final long key : LongStream.concat(samePage, LongStream.rangeClosed(0, 120)).toArray()) {
+      for (long key = 0; key <= 120; key++) {
+        final long damaged = 1_024 + key * 7;
         for (int asked = 0; asked < 3; asked++) {
           assertTrue(cursor.moveTo(key));
           seen.add(cursor.getKind());
@@ -629,7 +672,8 @@ final class RowCursorConformanceTest {
             assertEquals(key, ((InternalNodeReadOnlyTrx<?>) cursor).getCurrentNode().getNodeKey());
           }
           final SirixIOException refused = assertThrows(SirixIOException.class, () -> cursor.moveTo(damaged));
-          assertTrue(refused.getMessage().startsWith("Damaged row page 1: "), refused.getMessage());
+          assertTrue(refused.getMessage().startsWith("Damaged row page 1: a link leads to node key -"),
+              refused.getMessage());
           assertEquals(key, cursor.getNodeKey());
           assertEquals(before, answers(cursor), "node " + key);
           assertTrue(guards() <= 2, "pages stay held");

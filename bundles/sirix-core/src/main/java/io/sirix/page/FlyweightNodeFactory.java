@@ -1,5 +1,6 @@
 package io.sirix.page;
 
+import io.sirix.node.AbstractFlyweightNode;
 import io.sirix.node.interfaces.FlyweightNode;
 import io.sirix.node.json.ArrayNode;
 import io.sirix.node.json.BooleanNode;
@@ -79,15 +80,16 @@ public final class FlyweightNodeFactory {
   }
 
   /**
-   * Create a node with the fields of a record of a row page. It stays a view of the page until
-   * {@link FlyweightNode#detachRow()}.
+   * Create a node with everything that a record of a row page has. It does not refer to the page.
    *
    * @param record neither a removed marker nor one with its value in an overflow page
    * @param hashFunction the hash function from resource config
    */
   public static FlyweightNode createFromRow(final RowRecord record, final LongHashFunction hashFunction) {
-    final FlyweightNode node = createShell(record.kind(), record.nodeKey(), hashFunction);
-    node.bindRow(record);
+    // By their class and not by the interface, whose table is searched at each call.
+    final AbstractFlyweightNode node =
+        (AbstractFlyweightNode) createShell(record.kind(), record.nodeKey(), hashFunction);
+    node.copyRow(record);
     return node;
   }
 

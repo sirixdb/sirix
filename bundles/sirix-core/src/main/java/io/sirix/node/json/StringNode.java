@@ -266,24 +266,23 @@ public final class StringNode extends AbstractFlyweightNode
   }
 
   @Override
-  public void detachRow() {
-    parseMetadataFields();
-    parseValueField();
+  public void copyRow(final RowRecord record) {
+    bindRow(record);
+    readRowFields(record);
+    readRowValue(record);
     lazySource = null;
   }
 
-  /** The fields of a view of a row page, whose record the lazy source is then. */
-  private void readRowFields() {
-    final RowRecord row = ((RowRecord) lazySource).at(nodeKey);
+  /** Everything but the value of a record of a row page that is read later. */
+  private void readRowFields(final RowRecord row) {
     previousRevision = row.previousRevision();
     lastModifiedRevision = row.lastModifiedRevision();
     metadataParsed = true;
   }
 
-  /** The value of a view of a row page, whose record the lazy source is then. */
-  private void readRowValue() {
-    final RowRecord row = ((RowRecord) lazySource).at(nodeKey);
-    value = row.page().text(row.valueReference());
+  /** The value of a record of a row page. */
+  private void readRowValue(final RowRecord row) {
+    value = row.text();
     valueParsed = true;
   }
 
@@ -1026,7 +1025,7 @@ public final class StringNode extends AbstractFlyweightNode
 
     BytesIn<?> bytesIn = createBytesIn(lazyOffset);
     if (bytesIn == null) {
-      readRowFields();
+      readRowFields(((RowRecord) lazySource).at(nodeKey));
       return;
     }
 
@@ -1049,7 +1048,7 @@ public final class StringNode extends AbstractFlyweightNode
     // Must parse metadata first to know where value starts
     if (!metadataParsed) {
       if (lazySource instanceof RowRecord) {
-        readRowValue(); // a row says where its values are
+        readRowValue(((RowRecord) lazySource).at(nodeKey)); // a row says where its values are
         return;
       }
       parseMetadataFields();
@@ -1062,7 +1061,7 @@ public final class StringNode extends AbstractFlyweightNode
 
     BytesIn<?> bytesIn = createBytesIn(valueOffset);
     if (bytesIn == null) {
-      readRowValue();
+      readRowValue(((RowRecord) lazySource).at(nodeKey));
       return;
     }
 

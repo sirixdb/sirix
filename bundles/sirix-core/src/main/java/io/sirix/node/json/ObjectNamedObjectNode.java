@@ -247,8 +247,9 @@ public final class ObjectNamedObjectNode extends AbstractTrailingCountFlyweightN
   }
 
   @Override
-  public void detachRow() {
-    parseLazyFields();
+  public void copyRow(final RowRecord record) {
+    bindRow(record);
+    parseRowFields(record);
     lazySource = null;
   }
 

@@ -7,6 +7,7 @@ import com.google.gson.JsonParser;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.AbstractNodeReadOnlyTrx;
 import io.sirix.access.trx.node.InternalResourceSession;
+import io.sirix.access.trx.node.json.objectvalue.PrimitiveNumberValue;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.api.ResourceSession;
@@ -42,9 +43,11 @@ import io.sirix.node.json.ObjectNamedObjectNode;
 import io.sirix.node.json.ObjectNamedStringNode;
 import io.sirix.node.json.ObjectNode;
 import io.sirix.node.json.StringNode;
+import io.sirix.page.row.RowRecord;
 import io.sirix.service.json.BasicJsonDiff;
 import io.sirix.service.xml.xpath.ItemListImpl;
 import io.sirix.settings.Constants;
+import io.sirix.settings.Fixed;
 import io.brackit.query.atomic.QNm;
 
 import java.io.IOException;
@@ -54,6 +57,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
@@ -84,12 +88,20 @@ public final class JsonNodeReadOnlyTrxImpl extends
   @Override
   public boolean hasLastChild() {
     assertNotClosed();
-    return getStructuralNodeView().hasLastChild();
+    final RowRecord row = rowWithoutView();
+    return row != null
+        ? row.lastChildKey() != Fixed.NULL_NODE_KEY.getStandardProperty()
+        : getStructuralNodeView().hasLastChild();
   }
 
   @Override
   public boolean moveToLastChild() {
     assertNotClosed();
+    final RowRecord row = rowWithoutView();
+    if (row != null) {
+      final long lastChildKey = row.lastChildKey();
+      return lastChildKey != Fixed.NULL_NODE_KEY.getStandardProperty() && moveTo(lastChildKey);
+    }
     if (getStructuralNodeView().hasLastChild()) {
       moveTo(getStructuralNodeView().getLastChildKey());
       return true;
@@ -241,6 +253,10 @@ public final class JsonNodeReadOnlyTrxImpl extends
   @Override
   public String getValue() {
     assertNotClosed();
+    final RowRecord row = rowForValue();
+    if (row != null) {
+      return valueOf(row);
+    }
     // iter#31 Option B: fused OBJECT_NAMED_* carries the inline primitive value. Read
     // directly off the structural node — no synthetic-child indirection.
     return switch (getKind()) {
@@ -256,9 +272,38 @@ public final class JsonNodeReadOnlyTrxImpl extends
     };
   }
 
+  private String valueOf(final RowRecord row) {
+    return switch (getKind()) {
+      case STRING_VALUE, OBJECT_NAMED_STRING -> textOf(row);
+      case BOOLEAN_VALUE, OBJECT_NAMED_BOOLEAN -> String.valueOf(row.booleanValue());
+      case NULL_VALUE, OBJECT_NAMED_NULL -> "null";
+      case NUMBER_VALUE, OBJECT_NAMED_NUMBER -> String.valueOf(row.numberValue());
+      default -> "";
+    };
+  }
+
+  /** The bytes of a text on their way into a string, so that no other array is made for them. */
+  private byte[] textBytes = new byte[64];
+
+  private String textOf(final RowRecord row) {
+    int length = row.copyText(textBytes);
+    if (length < 0) {
+      textBytes = new byte[Math.max(-1 - length, 2 * textBytes.length)];
+      length = row.copyText(textBytes);
+    }
+    return row.isTimeText()
+        ? new String(textBytes, 0, length, StandardCharsets.ISO_8859_1) // which has nothing to check
+        : new String(textBytes, 0, length, StandardCharsets.UTF_8);
+  }
+
   @Override
   public boolean valueEquals(final byte[] expected) {
     assertNotClosed();
+    final RowRecord row = rowWithoutView();
+    if (row != null && expected != null
+        && (getKind() == NodeKind.STRING_VALUE || getKind() == NodeKind.OBJECT_NAMED_STRING)) {
+      return row.page().isText(row.valueReference(), expected);
+    }
     // Only the standalone string node has an in-place comparison today; everything else takes the
     // interface default, which materializes exactly as before.
     if (getKind() == NodeKind.STRING_VALUE) {
@@ -270,7 +315,14 @@ public final class JsonNodeReadOnlyTrxImpl extends
   @Override
   public byte[] getValueBytes() {
     assertNotClosed();
-    return switch (getKind()) {
+    final NodeKind kind = getKind();
+    if (kind == NodeKind.STRING_VALUE || kind == NodeKind.OBJECT_NAMED_STRING) {
+      final RowRecord row = rowForValue();
+      if (row != null) {
+        return row.text();
+      }
+    }
+    return switch (kind) {
       case STRING_VALUE -> ((ValueNode) getStructuralNodeView()).getRawValue();
       case OBJECT_NAMED_STRING -> ((ObjectNamedStringNode) getStructuralNodeView()).getRawValue();
       default -> {
@@ -286,6 +338,10 @@ public final class JsonNodeReadOnlyTrxImpl extends
   public boolean getBooleanValue() {
     assertNotClosed();
     final NodeKind kind = getKind();
+    final RowRecord row = rowWithoutView();
+    if (row != null && (kind == NodeKind.BOOLEAN_VALUE || kind == NodeKind.OBJECT_NAMED_BOOLEAN)) {
+      return row.booleanValue();
+    }
     if (kind == NodeKind.BOOLEAN_VALUE)
       return ((BooleanNode) getStructuralNodeView()).getValue();
     else if (kind == NodeKind.OBJECT_NAMED_BOOLEAN)
@@ -297,11 +353,46 @@ public final class JsonNodeReadOnlyTrxImpl extends
   public Number getNumberValue() {
     assertNotClosed();
     final NodeKind kind = getKind();
+    if (kind == NodeKind.NUMBER_VALUE || kind == NodeKind.OBJECT_NAMED_NUMBER) {
+      final RowRecord row = rowForValue();
+      if (row != null) {
+        return row.numberValue();
+      }
+    }
     if (kind == NodeKind.NUMBER_VALUE)
       return ((NumberNode) getStructuralNodeView()).getValue();
     else if (kind == NodeKind.OBJECT_NAMED_NUMBER)
       return ((ObjectNamedNumberNode) getStructuralNodeView()).getValue();
     throw new IllegalStateException("Current node is no number node.");
+  }
+
+  @Override
+  public byte readFusedPrimitiveNumber(final long[] valueOut, final int index) {
+    final RowRecord row = rowWithoutView();
+    if (row == null) {
+      return InternalJsonNodeReadOnlyTrx.super.readFusedPrimitiveNumber(valueOut, index);
+    }
+    if (getKind() != NodeKind.OBJECT_NAMED_NUMBER) {
+      return PrimitiveNumberValue.NONE;
+    }
+    Objects.checkIndex(index, valueOut.length);
+    return row.page().readPrimitive(row.valueReference(), valueOut, index);
+  }
+
+  @Override
+  public int readFusedStringUtf8(final byte[] valueOut) {
+    final RowRecord row = rowWithoutView();
+    if (row == null) {
+      return InternalJsonNodeReadOnlyTrx.super.readFusedStringUtf8(valueOut);
+    }
+    if (getKind() != NodeKind.OBJECT_NAMED_STRING) {
+      return FusedStringCursor.UNAVAILABLE;
+    }
+    Objects.requireNonNull(valueOut, "valueOut must not be null");
+    final int length = row.copyText(valueOut);
+    return length < 0
+        ? FusedStringCursor.insufficientCapacity(-1 - length)
+        : length;
   }
 
   @Override
@@ -436,6 +527,12 @@ public final class JsonNodeReadOnlyTrxImpl extends
   }
 
   private int getFusedNamedNodeKey(final NodeKind kind) {
+    final RowRecord row = rowWithoutView();
+    if (row != null) {
+      return kind.playsObjectKeyRole()
+          ? row.nameKey()
+          : -1;
+    }
     // Transient int read — the VIEW avoids materializing a snapshot per object-key emit.
     return switch (kind) {
       case OBJECT_NAMED_BOOLEAN -> ((ObjectNamedBooleanNode) getStructuralNodeView()).getNameKey();

@@ -103,7 +103,7 @@ public interface FlyweightNode extends DataRecord {
    * Take everything from a record of a row page (FMT-272). Links, counts, names, path and revisions
    * are in the fields of the node afterwards and {@link #isBound()} is {@code false}. A text or a number
    * is read from the page when somebody asks for it, so the page has to stay open until then or until
-   * {@link #detachRow()}.
+   * the cursor leaves it.
    *
    * @param record a record of the kind of this node, whose value is not in an overflow page
    */
@@ -111,9 +111,12 @@ public interface FlyweightNode extends DataRecord {
     throw new UnsupportedOperationException("A row page has no record of kind " + getKind());
   }
 
-  /** Read what a view of a row page has left there, so that the page is not needed any more. */
-  default void detachRow() {
-    // Only texts and numbers are left there.
+  /**
+   * {@link #bindRow} for a node that outlives the page: everything is read at once, and nothing of the page is needed
+   * afterwards.
+   */
+  default void copyRow(final RowRecord record) {
+    bindRow(record);
   }
 
   /**

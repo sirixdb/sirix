@@ -178,7 +178,7 @@ final class RowPageReaderConformanceTest {
     assertEquals(tables[0], tables[1]);
   }
 
-  private static RowRecordFixture moved(final RowRecordFixture record, final int slots) {
+  static RowRecordFixture moved(final RowRecordFixture record, final int slots) {
     final long[] links = record.links().clone();
     for (int i = 0; i < links.length; i++) {
       links[i] = links[i] < 0 || links[i] == 5_000_000
@@ -365,11 +365,10 @@ final class RowPageReaderConformanceTest {
         if (reader.moveTo(rows, slot) <= 0 || rows.kind(slot) == RowRecord.REMOVED) {
           continue;
         }
-        reader.parentKey();
-        reader.rightSiblingKey();
-        reader.leftSiblingKey();
-        reader.firstChildKey();
-        reader.lastChildKey();
+        for (final long link : new long[] {reader.parentKey(), reader.rightSiblingKey(), reader.leftSiblingKey(),
+            reader.firstChildKey(), reader.lastChildKey()}) {
+          assertTrue(link >= -1, () -> "a page is open with a link to " + link);
+        }
         reader.childCount();
         reader.descendantCount();
         final long reference = reader.valueReference();

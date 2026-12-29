@@ -2542,10 +2542,12 @@ page when one does not hold:
    negative;
 6. the groups, dictionaries and own texts end where the image ends; the offsets of a dictionary start at
    0, do not descend and end at the number of its bytes;
-7. overflow references ascend and agree with the rows (FMT-260).
+7. overflow references ascend and agree with the rows (FMT-260);
+8. the target of every link is a node key, that is not negative: of each link of a root, whether it is a code of
+   its lane or an outlier, of each listed link, and of each link inside a shape at the place where the row has it.
 
 *When a value is read.* A reader MUST check at the latest then that a code is within its dictionary,
-that a text lies within *own texts* and does not end before it starts, that a target is a node key,
+that a text lies within *own texts* and does not end before it starts,
 that a number is one that its class has (FMT-263), and that the bytes of class 9 are one number of FMT-219 from
 the first to the last.
 
@@ -2707,10 +2709,12 @@ shapes byte for byte with those of a build in which the feature cannot be reache
 
 8. *Typed views.* A node of any kind of FMT-261 that a reader hands out MUST answer every accessor of
    its type as the node from the slotted form does, and an answer MUST NOT depend on what was asked before.
-   A view of the cursor has its links when the cursor arrives, so a damaged link fails the move and the
-   cursor stays where it was. It may read everything else when it is asked, from the page that the
+   A link cannot fail when it is read, because opening the page has checked it (FMT-268): a page with a damaged
+   link is refused whole, the move to any of its records fails, and the cursor stays where it was. The reader need
+   not read a link before it is asked for one. A view may read everything when it is asked, from the page that the
    cursor holds. If the cursor has gone to another record of the page by then, the view MUST still speak of its own
-   record; if it has left the page, the view MUST fail or answer for its own record. A copy that outlives
+   record; if it has left the page, the view MUST fail or answer for its own record. A record whose value is in an
+   overflow page is not on the page: the cursor that goes there holds the page no longer, and nobody may read it. A copy that outlives
    the position of the cursor MUST NOT refer to the page.
 
 9. *Values.* A number has the type of its tag and the same bits. A text has the bytes it was written with;

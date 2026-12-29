@@ -312,10 +312,29 @@ public final class RowPageOpener {
         ? word
         : (block & 1) == 0
             ? word & 0xFFFF_FFFFL
-            : word >>> 32;
+            : word & 0xFFFF_FFFF_0000_0000L;
+  }
+
+  /** Say in each run how many times it repeats behind itself, from the last run to the first. */
+  private void countRepeats() {
+    long behind = 0;
+    long repeats = 0;
+    for (int word = WORDS - 1; word >= 0; word--) {
+      for (long rest = starts[word]; rest != 0; rest &= ~Long.highestOneBit(rest)) {
+        final int slot = (word << 6) + Long.SIZE - 1 - Long.numberOfLeadingZeros(rest);
+        final long run = runAt[slot];
+        final long one = 1L << RowPage.RUN_REPEATS_SHIFT;
+        repeats = behind == run + RowPage.toNextRun(RowPage.last(run) - slot + 1) + one
+            ? Math.min(repeats + 1, RowPage.THREE_BITS)
+            : 0;
+        runAt[slot] = run + repeats * one;
+        behind = run;
+      }
+    }
   }
 
   private void writeBlocks() {
+    countRepeats();
     long inFront = 0;
     int next = runsAt;
     for (int block = 0; block < RowRecords.SLOTS >>> blockShift; block++) {
@@ -333,7 +352,7 @@ public final class RowPageOpener {
       frame.set(LE.LONG, to, inFront);
       for (long rest = here; rest != 0; rest &= rest - 1) {
         to += Long.BYTES;
-        inFront = runAt[(block << blockShift) + Long.numberOfTrailingZeros(rest)];
+        inFront = runAt[(block << blockShift & -Long.SIZE) + Long.numberOfTrailingZeros(rest)];
         frame.set(LE.LONG, to, inFront);
       }
     }

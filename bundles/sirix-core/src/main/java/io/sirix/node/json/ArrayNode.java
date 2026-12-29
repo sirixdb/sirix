@@ -262,8 +262,9 @@ public final class ArrayNode extends AbstractTrailingCountFlyweightNode
   }
 
   @Override
-  public void detachRow() {
-    parseLazyFields();
+  public void copyRow(final RowRecord record) {
+    bindRow(record);
+    parseRowFields(record);
     lazySource = null;
   }
 

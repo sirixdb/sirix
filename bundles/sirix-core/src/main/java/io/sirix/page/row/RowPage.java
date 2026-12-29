@@ -9,6 +9,9 @@ import io.sirix.access.trx.node.json.objectvalue.PrimitiveNumberValue;
 
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
+import java.nio.ByteOrder;
 import java.util.Arrays;
 
 /**
@@ -40,6 +43,12 @@ public final class RowPage {
   static final int RUN_ROW_SHIFT = 40;
   static final int RUN_FIRST_SHIFT = 50;
   static final int TEN_BITS = 0x3FF;
+  /**
+   * How many of the runs behind this one are the same but for their place: the same shape, the next row, as many slots.
+   * It is a lower bound, for there is room for seven only.
+   */
+  static final int RUN_REPEATS_SHIFT = 60;
+  static final int THREE_BITS = 7;
 
   // A block: where rows start, which is its first long, where its runs are if they are not here, the run in front, five runs.
   static final int BLOCK_BYTES = 64;
@@ -101,17 +110,21 @@ public final class RowPage {
   /** So large may a frame be, for the references. */
   static final int MAX_FRAME_BYTES = 1 << 26;
 
-  private final MemorySegment frame;
+  private static final int SHORT_TEXT = 64;
+  private static final VarHandle LONG_LE = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
+
+  // The fields without an access modifier are read by RowRecord#moveToRow, which has to be one piece.
+  final MemorySegment frame;
   private final int usedBytes;
   private final long pageKey;
-  private final long firstKey;
+  final long firstKey;
   private final ShapeTable table;
-  private final long[] entries;
-  private final int blocksAt;
-  private final int blockShift;
+  final long[] entries;
+  final int blocksAt;
+  final int blockShift;
   private final int lanesAt;
   private final int fragments;
-  private final int shapesAt;
+  final int shapesAt;
   private final int shapes;
   private final int slots;
 
@@ -233,25 +246,37 @@ public final class RowPage {
    * @return the run, which is negative, or a number that is not when no row covers the slot
    */
   long run(final int slot) {
-    final long block = blocksAt + (long) (slot >>> blockShift) * BLOCK_BYTES;
-    // Bits behind the slot are shifted out. A shift takes its count modulo 64, and so does a block.
-    final int upToSlot = Long.bitCount(word(block) << ~slotInBlock(slot));
-    final long elsewhere = word(block + BLOCK_ELSEWHERE);
-    final long run = word((elsewhere == 0
+    final long block = block(slot);
+    final long starts = word(block);
+    // Bits behind the slot are shifted out. A shift takes its count modulo 64, and so do the bits.
+    final int upToSlot = Long.bitCount(starts << ~slot);
+    final long runs = Long.bitCount(starts) <= RUNS_IN_BLOCK
         ? block + BLOCK_RUNS
-        : elsewhere) + (long) upToSlot * Long.BYTES);
+        : word(block + BLOCK_ELSEWHERE);
+    final long run = word(runs + (long) upToSlot * Long.BYTES);
     return slot <= ((int) (run >>> RUN_LAST_SHIFT) & TEN_BITS)
         ? run
         : 0;
   }
 
-  private int slotInBlock(final int slot) {
-    return slot & (1 << blockShift) - 1;
+  /** Where the block of a slot is. The bit of a slot in it is its number modulo 64, in a block of 32 slots, too. */
+  long block(final int slot) {
+    return blocksAt + (long) (slot >>> blockShift) * BLOCK_BYTES;
   }
 
   /** Whether a row covers a slot, be it one of removed markers. */
   public boolean covers(final int slot) {
     return run(slot) < 0;
+  }
+
+  /**
+   * The difference between a run that repeats and the one behind it.
+   *
+   * @param slots how many slots each of them has
+   */
+  static long toNextRun(final long slots) {
+    return slots * (1L << RUN_ROW_SLOT_SHIFT | 1L << RUN_LAST_SHIFT | 1L << RUN_FIRST_SHIFT)
+        + ((1L << RUN_RANK_SHIFT | 1L << RUN_ROW_SHIFT) - (1L << RUN_REPEATS_SHIFT));
   }
 
   static int rowSlot(final long run) {
@@ -310,7 +335,7 @@ public final class RowPage {
     return run < 0 && ValueClass.isOverflow(ShapeEntry.valueClass(entries[entry(run, slot)]));
   }
 
-  private int entry(final long run, final int slot) {
+  int entry(final long run, final int slot) {
     return (int) word(shapeAt(shape(run))) + (slot - rowSlot(run)) * ShapeEntry.LONGS;
   }
 
@@ -324,7 +349,8 @@ public final class RowPage {
   }
 
   /**
-   * A link of the root of a row.
+   * A link of the root of a row. That it is a node key was checked when the page was opened, and so it is with every
+   * other link (FMT-268).
    *
    * @param lanes where the lanes of the fragment are
    * @param root the node key of the root
@@ -340,12 +366,12 @@ public final class RowPage {
       if ((lane & LANE_NULL) != 0 && code == 0) {
         return RowRecords.NO_LINK;
       }
-      return requireKey(root + outlier(body, lane, row));
+      return root + outlier(body, lane, row);
     }
     final long target = word(at) + code - marks;
-    return requireKey((lane & LANE_RELATIVE) != 0
+    return (lane & LANE_RELATIVE) != 0
         ? root + target
-        : target);
+        : target;
   }
 
   private long outlier(final long body, final long lane, final int row) {
@@ -366,8 +392,12 @@ public final class RowPage {
     return signed(rows + count * (long) Short.BYTES + low * (long) bytes, bytes);
   }
 
-  /** The previous (0) or the last-modified (1) revision of a row that is not one of removed markers. */
-  int revision(final int lanes, final long body, final int which, final int row) {
+  /** Both revisions of a row that is not one of removed markers: the previous one, and the last-modified one above it. */
+  long revisions(final int lanes, final long body, final int row) {
+    return revision(lanes, body, 0, row) & 0xFFFF_FFFFL | (long) revision(lanes, body, 1, row) << Integer.SIZE;
+  }
+
+  private int revision(final int lanes, final long body, final int which, final int row) {
     final long at = lanes + LANES_REVISIONS + (long) which * LANE_BYTES;
     final long lane = word(at + Long.BYTES);
     final long code = bits(body, (lane & BIT_MASK) + (long) row * ((int) (lane >>> LANE_STRIDE_SHIFT) & SIX_BITS),
@@ -402,13 +432,6 @@ public final class RowPage {
     return signed(keys + count * (long) Short.BYTES + low * (long) bytes, bytes);
   }
 
-  long requireKey(final long target) {
-    if (target < 0) {
-      throw damage("a link leads to node key " + target);
-    }
-    return target;
-  }
-
   SirixIOException damage(final String what) {
     return new SirixIOException("Damaged row page " + pageKey + ": " + what);
   }
@@ -440,12 +463,23 @@ public final class RowPage {
    * @param reference from {@link RowRecord#valueReference()}
    */
   long number(final long reference) {
-    final int valueClass = classOf(reference);
-    final long at = valueOf(reference);
-    final long body = bodyOf(reference);
+    return number(classOf(reference), valueOf(reference), bodyOf(reference), rankOf(reference));
+  }
+
+  /** The number of a record, by its run and the first long of its shape: from there to the value in one go. */
+  long number(final long run, final long head) {
+    final long shape = shapeAt(shape(run));
+    return number(ShapeEntry.valueClass(head), valueAt(shape, head), word(shape + Long.BYTES) >>> 32, rank(run));
+  }
+
+  private long valueAt(final long shape, final long head) {
+    return (word(shape) >>> 32) + ShapeEntry.valueIndex(head) * (long) VALUE_BYTES;
+  }
+
+  private long number(final int valueClass, final long at, final long body, final int rank) {
     final long where = word(at + Long.BYTES);
     final int width = (int) (where >>> VALUE_WIDTH_SHIFT) & SEVEN_BITS;
-    final long bit = (where & BIT_MASK) + (long) rankOf(reference) * ((int) (where >>> VALUE_STRIDE_SHIFT) & SEVEN_BITS);
+    final long bit = (where & BIT_MASK) + (long) rank * ((int) (where >>> VALUE_STRIDE_SHIFT) & SEVEN_BITS);
     // A value of 64 bits starts at a whole byte, every other has at most 56.
     long code = word(body + (bit >>> 3)) >>> (bit & 7) & ((1L << width) - 1 | -(long) (width >>> 6));
     final long divisor = where >>> VALUE_DIVISOR_SHIFT;
@@ -470,11 +504,13 @@ public final class RowPage {
 
   /** Find a value of a text column: its place in the frame, and in the high 32 bits its length. */
   private long findText(final long reference) {
-    final long at = valueOf(reference);
-    final long body = bodyOf(reference);
+    return findText(valueOf(reference), bodyOf(reference), rankOf(reference));
+  }
+
+  private long findText(final long at, final long body, final int rank) {
     final long texts = word(at);
     final long where = word(at + Long.BYTES);
-    final long bit = (where & BIT_MASK) + (long) rankOf(reference) * ((int) (where >>> VALUE_STRIDE_SHIFT) & SEVEN_BITS);
+    final long bit = (where & BIT_MASK) + (long) rank * ((int) (where >>> VALUE_STRIDE_SHIFT) & SEVEN_BITS);
     final long code = bits(body, bit, (int) (where >>> VALUE_WIDTH_SHIFT) & SEVEN_BITS);
     if (texts < 0) {
       final long different = texts >>> DIFFERENT_SHIFT & TEN_BITS;
@@ -483,8 +519,11 @@ public final class RowPage {
       }
       final int width = (int) (texts >>> OFFSET_WIDTH_SHIFT) & FIVE_BITS;
       final long offset = ((texts & PLACE_MASK) << 3) + code * width;
-      final long start = bits(body, offset, width);
-      return body + (texts >>> TEXTS_SHIFT & PLACE_MASK) + start | bits(body, offset + width, width) - start << 32;
+      // Two offsets have 36 bits at most, so one load has both wherever they start.
+      final long offsets = word(body + (offset >>> 3)) >>> (offset & 7);
+      final long mask = (1L << width) - 1;
+      final long start = offsets & mask;
+      return body + (texts >>> TEXTS_SHIFT & PLACE_MASK) + start | (offsets >>> width & mask) - start << 32;
     }
     final long group = bits(body, bit - (texts >>> OWN_START_BACK_SHIFT & SIX_BITS),
         (int) (where >>> OWN_START_WIDTH_SHIFT) & FIVE_BITS);
@@ -504,16 +543,38 @@ public final class RowPage {
    * @param reference from {@link RowRecord#valueReference()} of a record with a text
    */
   public byte[] text(final long reference) {
-    final int valueClass = classOf(reference);
+    return text(classOf(reference), valueOf(reference), bodyOf(reference), rankOf(reference));
+  }
+
+  byte[] text(final long run, final long head) {
+    final long shape = shapeAt(shape(run));
+    return text(ShapeEntry.valueClass(head), valueAt(shape, head), word(shape + Long.BYTES) >>> 32, rank(run));
+  }
+
+  private byte[] text(final int valueClass, final long at, final long body, final int rank) {
     if (valueClass != ValueClass.TEXT) {
       final byte[] text = new byte[TimestampText.length(valueClass)];
-      TimestampText.write(number(reference), valueClass, text, 0);
+      TimestampText.write(number(valueClass, at, body, rank), valueClass, text, 0);
       return text;
     }
-    final long found = findText(reference);
+    final long found = findText(at, body, rank);
     final byte[] text = new byte[(int) (found >>> 32)];
-    MemorySegment.copy(frame, ValueLayout.JAVA_BYTE, (int) found, text, 0, text.length);
+    copy((int) found, text, text.length);
     return text;
+  }
+
+  /** Most texts are short, and for those the call of a copy costs more than the bytes: eight are taken at a time. */
+  private void copy(final long from, final byte[] target, final int length) {
+    if (length < Long.BYTES || length > SHORT_TEXT) {
+      MemorySegment.copy(frame, ValueLayout.JAVA_BYTE, from, target, 0, length);
+      return;
+    }
+    // The last eight overlap those in front of them.
+    final int last = length - Long.BYTES;
+    for (int i = 0; i < last; i += Long.BYTES) {
+      LONG_LE.set(target, i, word(from + i));
+    }
+    LONG_LE.set(target, last, word(from + last));
   }
 
   /**
@@ -523,19 +584,27 @@ public final class RowPage {
    * @return its length, or -1 - length when {@code target} has fewer bytes, and then nothing is written
    */
   public int copyText(final long reference, final byte[] target) {
-    final int valueClass = classOf(reference);
+    return copyText(classOf(reference), valueOf(reference), bodyOf(reference), rankOf(reference), target);
+  }
+
+  int copyText(final long run, final long head, final byte[] target) {
+    final long shape = shapeAt(shape(run));
+    return copyText(ShapeEntry.valueClass(head), valueAt(shape, head), word(shape + Long.BYTES) >>> 32, rank(run), target);
+  }
+
+  private int copyText(final int valueClass, final long at, final long body, final int rank, final byte[] target) {
     if (valueClass != ValueClass.TEXT) {
       final int length = TimestampText.length(valueClass);
       return length > target.length
           ? -1 - length
-          : TimestampText.write(number(reference), valueClass, target, 0);
+          : TimestampText.write(number(valueClass, at, body, rank), valueClass, target, 0);
     }
-    final long found = findText(reference);
+    final long found = findText(at, body, rank);
     final int length = (int) (found >>> 32);
     if (length > target.length) {
       return -1 - length;
     }
-    MemorySegment.copy(frame, ValueLayout.JAVA_BYTE, (int) found, target, 0, length);
+    copy((int) found, target, length);
     return length;
   }
 
@@ -563,17 +632,25 @@ public final class RowPage {
    * @param reference from {@link RowRecord#valueReference()} of a record with a number
    */
   public Number numberValue(final long reference) {
-    return switch (classOf(reference)) {
-      case ValueClass.INTEGER -> (int) number(reference);
-      case ValueClass.LONG -> number(reference);
-      case ValueClass.DOUBLE -> Double.longBitsToDouble(number(reference));
-      default -> bytesNumber(reference);
+    return numberValue(classOf(reference), valueOf(reference), bodyOf(reference), rankOf(reference));
+  }
+
+  Number numberValue(final long run, final long head) {
+    final long shape = shapeAt(shape(run));
+    return numberValue(ShapeEntry.valueClass(head), valueAt(shape, head), word(shape + Long.BYTES) >>> 32, rank(run));
+  }
+
+  private Number numberValue(final int valueClass, final long at, final long body, final int rank) {
+    return switch (valueClass) {
+      case ValueClass.INTEGER -> (int) number(valueClass, at, body, rank);
+      case ValueClass.LONG -> number(valueClass, at, body, rank);
+      case ValueClass.DOUBLE -> Double.longBitsToDouble(number(valueClass, at, body, rank));
+      default -> bytesNumber(findText(at, body, rank));
     };
   }
 
   /** A number that is stored as its tag and its bytes. */
-  private Number bytesNumber(final long reference) {
-    final long found = findText(reference);
+  private Number bytesNumber(final long found) {
     final int length = (int) (found >>> 32);
     if (!RowRecords.isNumberOfBytes(frame, (int) found, length)) {
       throw damage(RowRecords.NOT_ONE_NUMBER);
