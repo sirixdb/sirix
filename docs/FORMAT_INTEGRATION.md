@@ -141,45 +141,48 @@ Counted with [PageKindCensus.java](../bundles/sirix-query/bench/format-bytes/Pag
 the frames of `sirix.data`. SH1 is the repository's bitemporal generator. *Orders* is a JSON store of 100,000
 orders with times of day to the second, written in 20 commits behind the load.
 
+Counted on 2026-12-29 against main `1162284379`, which already leaves out unchanged index pages (#1692).
+
 | Store | Main | Joined | Share |
 |---|---:|---:|---:|
-| SH1 100k, all pages | 458,674,615 | 240,544,189 | 52.4 % |
-| SH1 100k, files | 473,686,016 | 255,582,208 | 54.0 % |
-| SH1 25k, all pages | 120,211,887 | 61,226,058 | 50.9 % |
+| SH1 100k, all pages | 453,230,889 | 242,641,263 | 53.5 % |
+| SH1 100k, files | 465,297,408 | 255,582,208 | 54.9 % |
+| SH1 25k, all pages | 116,712,216 | 61,898,237 | 53.0 % |
 | SH1 25k, files | 132,653,056 | 71,188,480 | 53.7 % |
-| Orders, all pages | 103,899,085 | 54,266,093 | 52.2 % |
+| Orders, all pages | 103,934,707 | 55,485,973 | 53.4 % |
 | Orders, files | 109,445,120 | 59,113,472 | 54.0 % |
 
-By page kind, SH1 100k (155,401 pages on main, 148,465 joined) and orders:
+By page kind, SH1 100k (155,065 pages on main, 148,459 joined) and orders:
 
 | Pages | SH1 100k main | Joined | Orders main | Joined |
 |---|---:|---:|---:|---:|
-| Leaves: value index | 58,599,158 | 15,200,331 | 72,938,608 | 31,784,489 |
-| Leaves: change log | 54,621,118 | 14,327,234 | | |
-| Leaves: temporal aggregates | 111,649,092 | 22,488,908 | | |
-| Leaves: valid time | 23,548,375 | 6,440,740 | 8,713,990 | 2,084,190 |
-| Leaves: projection | 14,741,303 | 9,688,121 | 2,112,158 | 1,293,229 |
-| Overflow (projection segments) | 51,163,001 | 41,174,374 | | |
+| Leaves: value index | 58,599,152 | 15,200,325 | 72,536,158 | 31,784,489 |
+| Leaves: change log | 53,664,026 | 14,327,234 | | |
+| Leaves: temporal aggregates | 107,242,465 | 22,488,908 | | |
+| Leaves: valid time | 23,547,739 | 6,440,740 | 8,639,472 | 2,084,190 |
+| Leaves: projection | 14,705,677 | 9,688,121 | 2,041,935 | 1,293,229 |
+| Overflow (projection segments) | 51,163,001 | 41,174,374 | 3,341,890 | 3,341,890 |
 | Node history | 14,284,009 | 3,889,814 | 270,762 | 27,554 |
-| Parents of index leaves | 1,470,603 | 525,124 | | |
-| Parents of record pages | 3,624,728 | 1,858,180 | | |
-| Document records | 124,832,312 | 124,832,312 | | |
+| Parents of index leaves | 1,429,912 | 1,304,132 | 956,464 | **1,050,341** |
+| Parents of record pages | 3,624,728 | 3,175,256 | 709,146 | 474,893 |
+| Document records | 124,832,312 | 124,832,312 | 7,687,224 | 7,687,224 |
 
-Document records are now half of the store. No part touches them.
+Document records are now half of the store. No part touches them. The parents hold the checksum of every reference (M1),
+about 2.1 MB of SH1 100k and 1.2 MB of the orders: 0.9 % and 2.2 % of all pages.
 
-Bytes of one commit to the store of orders, mean of four:
+Bytes of one commit to a store of 100,000 orders, mean of four:
 
 | Records changed | Main | Joined | Share |
 |---:|---:|---:|---:|
-| 1 | 398,919 | 376,870 | 94.5 % |
-| 200 | 1,630,080 | 940,884 | 57.7 % |
-| 5,000 | 5,682,339 | 2,996,064 | 52.7 % |
+| 1 | 398,804 | 381,137 | 95.6 % |
+| 200 | 1,617,359 | 963,014 | 59.5 % |
+| 5,000 | 5,381,847 | 2,912,409 | 54.1 % |
 
 ### The sum of the parts
 
 Alone, the parts save in the files of SH1 100k: 1 and 2 together 50.3 MB, 3 about 10 MB, 4 85.5 MB, 5 10.4 MB,
 6 83.9 MB, 7 about 2.7 MB. That is about 243 MB; together they save 218.1 MB. The missing 25 MB were promised
-twice: the sections of part 6 and the columns of parts 2 and 4 both remove the slot directories, lengths and
+twice (counted against main before #1692): the sections of part 6 and the columns of parts 2 and 4 both remove the slot directories, lengths and
 repeated key bytes of the same leaves. No part stores more in the joined format than alone.
 
 | Lane | Its part alone | Joined |
@@ -210,16 +213,43 @@ One process per figure: a point read has compiled forms that differ by some perc
 
 | Commit to the same store | Instructions | Allocated |
 |---|---:|---:|
-| 1 record | 34.93 → 35.91 million (+2.8 %) | 4,067,557 → 3,978,230 (−2.2 %) |
-| 1 record, after 700 commits in the process | 31.43 → 32.93 million (+4.8 %) | 4,113,721 → 4,029,250 (−2.1 %) |
-| 200 records | 770.1 → 772.6 million (+0.3 %) | 76,858,821 → 72,388,810 (−5.8 %) |
-| 5,000 records | N5000 | A5000 |
+| 1 record | 34.93 → 35.94 million (+2.9 %) | 4,067,557 → 3,509,292 (−13.7 %) |
+| 1 record, after 700 commits in the process | 31.43 → 33.11 million (+5.3 %) | 4,113,721 → 3,560,149 (−13.5 %) |
+| 200 records | 770.1 → 753.8 million (−2.1 %) | 76,858,821 → 65,942,378 (−14.2 %) |
+| 5,000 records | 8,545 → 8,589 million (+0.5 %) | 2,036,052,941 → 1,971,595,870 (−3.2 %) |
 
 The checksum of every reference (M1) is what a small commit costs more: it reads about 300 older pages with 1.86 MB, and
 hashing them takes two million instructions. Less these, the commit of one record is cheaper than on main
 ([numbers](FORMAT_FREEZE_AUDIT.md#0-state-of-the-repairs)). In the first count of the joined branch a commit of 200 records
-took 9.0 % more. Two causes are removed: the hash of the library, which called a method for each 8 bytes, and a search of the
-whole leaf for each entry that a commit carries forward.
+took 9.0 % more. Three causes are removed: the hash of the library, which called a method for each 8 bytes; a search of the
+whole leaf for each entry that a commit carries forward; and a key array and a search for each entry when a leaf is rebuilt
+from its fragments.
+
+### Allocated bytes per operation
+
+Bytes that the calling thread allocates for one operation, counted on 2026-12-29 by the kits of the parts, and the test
+that holds each. Leaves are those of the kit `hot-leaf`, `NUMBERS`; histories are `ALTERNATING` of the kit `node-history`;
+the change log has blocks of 1,024 records.
+
+| Operation | Main | Joined | Held by |
+|---|---:|---:|---|
+| Lookup of a key in a loaded index leaf, there or absent; first of the next changes | 0 | 0 | `HOTLeafLookupAllocationTest`, `HOTLeafCodecAllocationTest` |
+| Loading an index leaf from its bytes: numbers, random texts | 2,320, 2,320 | 1,400, 1,560 | `HOTLeafCodecAllocationTest` |
+| Writing an index leaf, all entries or one changed | 0 | 0 | `HOTLeafCodecAllocationTest` |
+| Rebuilding an index leaf from three fragments | 21,648 | 6,624 | `HOTCarryForwardAllocationBudgetTest`: nothing for each entry |
+| Finding the entries that a commit carries forward | one array for each entry | one array for a leaf | `HOTCarryForwardAllocationBudgetTest` |
+| Point read of a value index, last revision | 4,256 | 4,255 | the lane `topTierAllocationBudgetTest` |
+| Decoding a parent page of 1,024 references with two older fragments each | 217,560 | 217,560 | `ReferenceBlockWriteAllocationBudgetTest`: 40 bytes for each entry |
+| Writing the references of a parent page | 0 | 0 | `ReferenceBlockWriteAllocationBudgetTest` |
+| Lookup of a node history | 176 | 136 | `NodeHistoryLookupAllocationBudgetTest`, `NodeHistoryReadAllocationBudgetTest`: the record and its array |
+| Loading and writing a page of node histories | 913, 1,182 | 729, 966 | the kit `node-history` counts it |
+| Lookup of the flags of a record, there or absent, in the change log | 232, 32 | 32, 0 | `ChangeLogLookupAllocationBudgetTest` |
+| Writing and reading a slab of 200 records | 46,672, 87,480 | 15,064, 66,808 | the kit `change-log` counts it |
+| Sum over a segment of 1,024 numbers of a projection | 72 | 24 | `ProjectionIntegerFormsAllocationTest`: 0 for a lane and a column |
+| Aggregate at one point of SH1: extrema, sums, last revision | 5,345, 9,466 | 1,208, 3,145 | `TemporalAggregatePointWorkBudgetTest` |
+| Reading the settings of a resource | 16,411 | 11,272 | `ResourceSettingsReadAllocationBudgetTest` |
+
+Whole commits are in the table above; `HOTCommitAllocationBudgetTest` holds their fixed parts.
 
 ## What costs more than on main
 
@@ -233,23 +263,35 @@ operations:
 
 | Operation | Main | Joined | Remark |
 |---|---:|---:|---|
-| Point read of a text, first revision, instructions | 19,093 | 20,179 | Part 6: keys lie in packed sections. With part 6 alone +4.5 % |
-| The same, last revision | 19,598 | 20,006 | as above |
-| Range of 1,000 records, last revision, instructions | 3.604 million | 3.694 million | Part 6. The first revision needs 1.9 % fewer |
-| Point read of a number, last revision, instructions | 15,319 | 15,513 | Part 6 |
-| Extrema of all groups, empty cache, last revision, bytes read | 13,866,275 | 14,892,242 | Part 4: fuller leaves. 18 % fewer read calls, 61 % fewer bytes allocated |
-| Publication of one record, 1,500 rows, commits 201 to 400, bytes | 16,653 | 22,713 | [below](#small-aggregate-trees) |
-| The same in the change-log kit's store of 2,000 records, bytes | 4,784 | 16,953 | [below](#small-aggregate-trees) |
-| Read of the history of a node with common irregular changes, instructions | 4,463 to 4,509 | 2,106 to 2,245 | [below](#nodes-that-change-together) |
+| Point read of a text, first revision, instructions | 18,615 | 19,800 (+6.4 %) | Part 6: keys lie in packed sections |
+| The same, last revision | 18,966 | 19,493 (+2.8 %) | as above |
+| Point read of a number, first and last revision, instructions | 14,597, 14,851 | 14,824, 15,022 (+1.6 %, +1.2 %) | Part 6 |
+| Range of 1,000 records, last revision, instructions | 3.620 million | 3.685 million (+1.8 %) | Part 6. The first revision needs 2.2 % fewer |
+| Grouping over a projection, first revision, instructions | 15.09 million | 15.17 million (+0.5 %) | The last revision needs 0.4 % fewer |
+| Commit of one record, instructions; the same after 700 commits | 34.93, 31.43 million | 35.94, 33.11 million (+2.9 %, +5.3 %) | M1: about two million for the hash of 300 older pages. [Table](#work-of-reads) |
+| Commit of 5,000 records, instructions | 8,545 million | 8,589 million (+0.5 %) | Part 6 writes the sections of about 1,000 leaves; M1 hashes the pages it reads |
+| Extrema of all groups, empty cache, last revision, bytes read | 13,437,719 | 15,065,260 (+12.1 %) | Part 4: fuller leaves. 18 % fewer read calls, 62 % fewer bytes allocated |
+| Parents of index leaves, all of the orders, bytes | 956,464 | 1,050,341 (+9.8 %) | M1: 8 bytes for each reference. Without it they take less than on main |
+| Publication of one record, 1,500 rows, commits 201 to 400, bytes | 15,402 | 23,053 | [below](#small-aggregate-trees). The commit before it stores 97,017 → 74,975 with its publication |
+| The same in the change-log kit's store of 2,000 records, bytes stored | 1,877 | 16,945 | [below](#small-aggregate-trees) |
+| The same, bytes read | 29,468 | 62,519 | The leaf that is stored again is read whole |
 | Leaves of the path and name index, commit of one record, bytes | 148,916 | 148,940 | 3 bytes for each leaf |
-| Pages written by a commit of 5,000 records to 10,000 orders | 669 | 674 | 11 more valid-time leaves, in fewer bytes |
+
+Nothing on this list allocates more than on main. Three things did, and are repaired:
+
+| Operation | Main | Before | Now | Cause |
+|---|---:|---:|---:|---|
+| Reading the settings of a resource, bytes allocated | 16,411 | 23,936 | 11,272 | The file was parsed twice, once to look for another format version |
+| Point read behind an empty cache (node-history kit, `ALTERNATING`), bytes allocated | 147,102 | 164,726 | 128,686 | the same |
+| Decoding a parent page of 1,024 references with two older fragments each, bytes allocated | 217,560 | 250,328 | 217,560 | The checksum in each entry (M1); the entries now share the identifiers of their resource |
 
 ### Small aggregate trees
 
 A leaf of an index is stored again as a whole when its last whole image leaves the versioning window. In a small
 aggregate tree the leaf that every publication touches also holds data that did not change. Narrow parts let such a
 leaf hold more of it, so alone part 4 stored 13,050 → 22,212 bytes per publication at 1,500 rows and
-373 → 444 kB for 24 commits at 20,000 rows.
+373 → 444 kB for 24 commits at 20,000 rows. The numbers of this section are counted against main before #1692. Since then
+main stores less for a small publication, so the difference is larger: 1,877 → 16,945 bytes in the change-log kit's store.
 
 Parts 1 and 6 settle the second case: those 24 commits now store 46 kB. They do not fully settle the first. Mean
 bytes per publication of one record, by hundreds of commits:

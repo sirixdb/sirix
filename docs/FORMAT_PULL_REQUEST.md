@@ -6,7 +6,8 @@ ways to take a part out are in [FORMAT_INTEGRATION.md](FORMAT_INTEGRATION.md).
 ## What does this PR do?
 
 It joins seven parts of the 1.0 on-disk format and the repairs of the [format audit](FORMAT_FREEZE_AUDIT.md) on current
-main. A store takes about half of the bytes, commits write fewer bytes, and a damaged page is reported instead of read as a
+main. A store takes about half of the bytes (SH1 with 100,000 contracts 465.3 → 255.6 MB, 100,000 orders with three indexes
+103.9 → 55.5 MB), a commit of 1, 200 and 5,000 records writes 4 %, 40 % and 46 % fewer, and a damaged page is reported instead of read as a
 shorter answer. There is one format: a store written before is refused with a message, and nothing reads or converts it.
 
 ## Related issue
@@ -56,7 +57,9 @@ nodes that change together share a list. The history, the temporal axes and the 
 
 ### 6. Index leaves in sections
 
-FMT-233 to FMT-236. A stored leaf of an index keeps keys, lengths and values in sections and is searched in this form.
+FMT-233 to FMT-236. A stored leaf of an index keeps keys, lengths and values in sections and is searched in this form. To pay
+for the packing, a commit searches the entries it carries forward in order, and a leaf is rebuilt from its fragments without a
+key array for each entry.
 [Design and costs](HOT_LEAF_SECTIONS.md).
 
 ### 7. Compact parent pages
@@ -68,7 +71,8 @@ FMT-228 to FMT-232, VER-305, VER-306, TXN-617. A parent page stores its referenc
 
 FMT-102, FMT-224, FMT-245 to FMT-248, FMT-305, FMT-502, FMT-503, CONF-113 to CONF-115: strict heads and lengths, 64-bit
 reference counts, checksums of the settings files and index catalogues, names instead of class names in the settings, and an
-error for a page that cannot be read. FMT-249 (**M1**, a checksum in every reference) is **open until the timing**, and
+error for a page that cannot be read. The page checksum has a loop of its own, because the library called a method for each
+8 bytes, and the settings file is parsed once for each read. FMT-249 (**M1**, a checksum in every reference) is **open until the timing**, and
 removable. [What each repairs](FORMAT_FREEZE_AUDIT.md).
 
 ## Spec
@@ -106,7 +110,9 @@ Decided already, with their dates, on the condition that nothing gets measurably
    ([the runs](FORMAT_FREEZE_AUDIT.md#0-state-of-the-repairs)).
 2. **The compact parent pages** (part 7), after the timing. Recommended: keep them if no lane is slower.
 3. **Leaves of the aggregate tree of at most 33,024 bytes.** One line, not built in. It ends the larger commits of small
-   aggregate trees and costs read calls in an empty cache ([numbers](FORMAT_INTEGRATION.md#small-aggregate-trees)).
+   aggregate trees: a publication of one record stores 16,945 bytes in the store of the change-log kit, 1,877 on main. It
+   costs one more read call for a point in an empty cache and 3 % more for all groups
+   ([numbers](FORMAT_INTEGRATION.md#small-aggregate-trees)). Recommended: leave it out.
 4. **Half a surrogate pair in JSON text**, on main too: today it is stored as `?` without a word. Recommended: refuse it, as
    XML does. The price is a check of every text that is written.
 5. **The Dewey ID of a node between two others**, on main too: two siblings can get the same one. Recommended: repair
