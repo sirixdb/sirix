@@ -120,13 +120,12 @@
   zero inserted-leaf writes and zero captured-leaf preparations, with canonical recomputation
   checking every root's contribution. `XmlHashRefreshWorkBudgetTest` covers short and overflow
   value updates and removals, requiring one contribution read and no leaf hash persist.
-  Its move cases require that the hash maintenance of a move adds no document-record read to the
-  move's own four (the entry's two reads of the moved record and one parent lookup per index
-  notification of the value in the moved subtree), also with six containers above the common
-  ancestor of the two parents. Every record the maintenance needs is rewritten by the move, so it
-  reads them through the write path, which binds the engine's reusable record where a read creates
-  a record view. Earlier versions of this change read them, 15 times per move (13 behind a last
-  child), detached the moved subtree from every ancestor up to the document root, attached it
+  For the current move read budget, including the case with six containers above the common
+  ancestor of the two parents, see
+  [TXN-910's verification mapping](../../spec/TXN-transactions-durability.md#txn-910--hash-maintenance-of-moves-and-renames).
+  Every record the maintenance needs is rewritten by the move, so it reads them through the write
+  path, which binds the engine's reusable record where a read creates a record view. Earlier versions
+  of this change read them, 15 times per move (13 behind a last child), detached the moved subtree from every ancestor up to the document root, attached it
   again and then carried the own-hash replacements up a third time; against the code before the
   fix that cost a hashed XML move 1,405 to 2,248 bytes and 35 to 55 per cent of its time in the
   timed comparison, which is what the budget now forbids.
