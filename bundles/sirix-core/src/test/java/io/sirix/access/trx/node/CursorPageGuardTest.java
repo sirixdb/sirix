@@ -14,6 +14,7 @@ import io.sirix.cache.PageGuard;
 import io.sirix.index.IndexType;
 import io.sirix.node.NodeKind;
 import io.sirix.node.SirixDeweyID;
+import io.sirix.node.interfaces.immutable.ImmutableNode;
 import io.sirix.page.ChunkedBodyConfig;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageLayout;
@@ -51,6 +52,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -937,6 +939,35 @@ final class CursorPageGuardTest {
         assertFalse(page.isClosed(), "the page is still held");
         assertEquals(1, page.getGuardCount());
         assertEquals(nextOnA, store.recordAt(cursor));
+      }
+    }
+  }
+
+  /** Going back to where the cursor stands costs nothing: what it has read already is still there. */
+  @Verifies("JAPI-114")
+  @ParameterizedTest
+  @MethodSource("stores")
+  void aMoveToTheRecordTheCursorStandsOnReadsNothingAgain(final Format format, final VersioningType versioning)
+      throws Exception {
+    try (CursorStore store = store(format, versioning)) {
+      final List<Object> onA = expected(store, ON_A);
+      try (NodeCursor cursor = store.reader()) {
+        final InternalNodeReadOnlyTrx<?> transaction = (InternalNodeReadOnlyTrx<?>) cursor;
+        final ImmutableNode root = transaction.getCurrentNode();
+        assertTrue(cursor.moveTo(cursor.getNodeKey()));
+        assertSame(root, transaction.getCurrentNode(), "the copy of the document root");
+
+        assertTrue(cursor.moveTo(ON_A));
+        final KeyValueLeafPage page = store.pageOf(cursor, ON_A);
+        final ImmutableNode copy = transaction.getCurrentNode();
+        store.evictEverything();
+        assertTrue(cursor.moveTo(ON_A));
+        assertSame(copy, transaction.getCurrentNode(), "the copy of the record");
+        assertEquals(1, page.getGuardCount(), "the page is held once, as before");
+        assertEquals(onA, store.recordAt(cursor));
+
+        assertTrue(cursor.moveTo(ON_A + 1));
+        assertNotSame(copy, transaction.getCurrentNode(), "another record is another node");
       }
     }
   }

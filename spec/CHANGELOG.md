@@ -5,7 +5,8 @@
 - Add [JAPI-114](JAPI-java-api.md#japi-114--a-cursor-holds-the-page-of-its-record): a read-only cursor
   holds the page of its record exactly once and from the moment it is opened, a page that disappears before it is held is looked up
   again and never read as an absent node, a move that fails or throws leaves the cursor as it was,
-  and a move to a record in memory allocates nothing. No stored byte changes its form.
+  a move to a record in memory allocates nothing, and a move to the record the cursor stands on
+  reads nothing again. No stored byte changes its form.
 - Add [TXN-912](TXN-transactions-durability.md#txn-912--a-write-takes-effect-or-is-refused). A call that
   returns normally has taken effect, however large the value and however full the page, and a commit
   stores what the transaction read. A change that cannot be stored is refused with an exception that

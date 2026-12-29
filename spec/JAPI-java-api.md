@@ -296,6 +296,10 @@ A move of a read-only cursor to a record that lies complete in a page in memory 
 whether the code is interpreted or compiled. The same holds for reading the structural keys and the
 kind of the record.
 
+A move of a read-only cursor to the record it already stands on, while it holds the page of that
+record, MUST find what the cursor has: it MUST NOT look the page up or read the record again, and a
+copy of the record that the cursor has made MUST be handed out again rather than made anew.
+
 ### JAPI-201 — Hook API guarantees
 
 - **Level:** MUST

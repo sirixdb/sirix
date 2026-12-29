@@ -724,8 +724,9 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     // Placed AFTER the fused-synthetic-child reset and invalidateStructKeys() above, so the
     // observable side effects of a moveTo still happen -- only the redundant re-bind is skipped.
     // There is no TIL here, and the guard keeps the bound page alive, so reusing the binding is sound
-    // and nobody has to ask whether the page is closed.
-    if (nodeKey == currentNodeKey && currentPage != null && (currentSingleton != null || currentNode != null)) {
+    // and nobody has to ask whether the page is closed. A reader that holds a page has a record on it.
+    if (nodeKey == currentNodeKey && currentPage != null) {
+      assert currentSingleton != null || currentNode != null : "no record at " + nodeKey;
       return true;
     }
 
