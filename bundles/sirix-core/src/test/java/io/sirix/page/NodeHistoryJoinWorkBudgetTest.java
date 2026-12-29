@@ -23,6 +23,7 @@ import static io.sirix.page.NodeHistoryPageFixture.assertSays;
 import static io.sirix.page.NodeHistoryPageFixture.read;
 import static io.sirix.page.NodeHistoryPageFixture.record;
 import static io.sirix.page.NodeHistoryPageFixture.workingPage;
+import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -554,7 +555,7 @@ final class NodeHistoryJoinWorkBudgetTest {
     for (int more = 20; more < 900 && !(toTheLastByte && oneByteTooMany); more++) {
       // A list that is like no other takes the bytes that make the difference.
       int left = room - NodeHistoryFrame.REVISIONS_IMAGE_HEADER - more;
-      int joined = 0;
+      final Set<Integer> joined = new HashSet<>();
       boolean exact = false;
       boolean beyond = false;
       for (int i = 0; i < nodes; i++) {
@@ -562,29 +563,56 @@ final class NodeHistoryJoinWorkBudgetTest {
         beyond |= growth[i] == left + 1;
         if (growth[i] <= left) {
           left -= growth[i];
-          joined++;
+          joined.add(((int[]) entries[i])[0]);
         }
       }
       if (exact || beyond) {
         toTheLastByte |= exact;
         oneByteTooMany |= beyond;
         entries[nodes] = listOf(more);
-        assertEquals(joined, joinedToTheFirstCommonList(entries), more + " bytes in the last list");
+        assertEquals(joined, firstsOfTheFirstCommonList(entries), more + " bytes in the last list");
       }
     }
     assertTrue(toTheLastByte && oneByteTooMany, "fixture: lists on both sides of the limit, " + room + " bytes left for " + Arrays.stream(growth).sum());
   }
 
-  private static int joinedToTheFirstCommonList(final Object[] entries) {
+  /** The first revisions, which differ, of the lists that joined the first common list. */
+  private static Set<Integer> firstsOfTheFirstCommonList(final Object[] entries) {
     final KeyValueLeafPage page = read(UNSALTED, written(entries).image);
     try {
       assertSays(entries, page);
       final MemorySegment frame = page.getSlottedPage();
-      return (int) IntStream.range(0, NodeHistoryFrame.joinedLists(frame))
-                            .filter(joined -> NodeHistoryFrame.commonNumber(frame, joined) == 0)
-                            .count();
+      final Set<Integer> firsts = new HashSet<>();
+      for (int joined = 0; joined < NodeHistoryFrame.joinedLists(frame); joined++) {
+        if (NodeHistoryFrame.commonNumber(frame, joined) == 0) {
+          final long own = NodeHistoryFrame.longListRange(frame, NodeHistoryFrame.longLists(frame) + joined);
+          firsts.add(requireNonNull(
+              RevisionListCodec.decode(frame, own & 0xFFFF_FFFFL, own >>> Integer.SIZE))[0]);
+        }
+      }
+      return firsts;
     } finally {
       page.close();
+    }
+  }
+
+  /** A joined list costs one byte more than its own part, so a part one byte shorter saves nothing. */
+  @Test
+  void aListThatSavesNothingStaysAlone() {
+    for (final int count : new int[] {32, 33}) {
+      final int[] start = unlike(1, 20);
+      final int first = start[19] + 50;
+      final int[] end = IntStream.rangeClosed(1, count).map(i -> first + i).toArray();
+      final int[] common = IntStream.concat(Arrays.stream(start), Arrays.stream(end)).toArray();
+      final Object[] entries = new Object[SLOTS];
+      for (int i = 0; i < 9; i++) {
+        entries[i] = member(1 + i, common);
+      }
+      entries[20] = member(first, end);
+      final int saved =
+          NodeHistoryImage.packed((int[]) entries[20]).length - NodeHistoryImage.packed(new int[] {first}).length - 1;
+      assertEquals(count - 32, saved, "fixture: 32 revisions in a row take one byte");
+      assertJoined(1, 1 - saved, entries, written(entries));
     }
   }
 
