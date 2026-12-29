@@ -15,6 +15,7 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.FutureTask;
 import java.util.stream.IntStream;
 import static io.sirix.page.NodeHistoryPageFixture.SLOTS;
 import static io.sirix.page.NodeHistoryPageFixture.UNSALTED;
@@ -389,6 +390,19 @@ final class NodeHistoryJoinWorkBudgetTest {
 
   private static int[] behind(final int first, final int[] common) {
     return member(first, Arrays.stream(common).filter(revision -> revision > first).toArray());
+  }
+
+  /** One node changed once more than the others, and the thread has no memory of longer lists. */
+  @Test
+  void aListMayEndBehindTheOthers() throws Exception {
+    final Object[] entries = groups(9);
+    final int[] longer = Arrays.copyOf((int[]) entries[4], 202);
+    longer[201] = longer[200] + 5;
+    entries[4] = longer;
+    final FutureTask<Written> task = new FutureTask<>(() -> written(entries));
+    final Thread thread = new Thread(task, "fresh-joiner");
+    thread.start();
+    assertJoined(1, 0, entries, task.get());
   }
 
   /** The common list says no more than what comes behind the first revision of a node. */
