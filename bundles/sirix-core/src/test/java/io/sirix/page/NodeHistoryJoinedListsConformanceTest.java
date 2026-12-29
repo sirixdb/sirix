@@ -783,6 +783,60 @@ final class NodeHistoryJoinedListsConformanceTest {
     }
   }
 
+  /** The packed lists of a page grow with it, to the byte: 16 KB is where a thread starts. */
+  @Test
+  void packedListsOfAnyLengthTogetherAreWritten() throws Exception {
+    final int[][] lists = new int[18][];
+    int bytes = 0;
+    for (int i = 0; i < 17; i++) {
+      lists[i] = random(20 + i, 730);
+      bytes += NodeHistoryImage.packed(lists[i]).length;
+    }
+    for (int more = 1; more <= 24; more++) {
+      final int total = 16 * 1024 - 8 + more;
+      lists[17] = randomOf(total - bytes);
+      assertEquals(total - bytes, NodeHistoryImage.packed(lists[17]).length, "fixture: " + total + " bytes");
+      final Object[] entries = new Object[SLOTS];
+      for (int i = 0; i < 18; i++) {
+        entries[3 * i] = lists[i];
+      }
+      final KeyValueLeafPage page = read(UNSALTED, onAFreshThread(() -> written(entries)));
+      try {
+        assertSays(entries, page);
+      } finally {
+        page.close();
+      }
+    }
+  }
+
+  /** A list whose packed form has this many bytes. */
+  private static int[] randomOf(final int packedBytes) {
+    int[] list = {};
+    for (int seed = 99; seed < 200; seed++) {
+      list = random(seed, packedBytes);
+      int bytes = NodeHistoryImage.packed(list).length;
+      while (bytes > packedBytes) {
+        list = Arrays.copyOf(list, list.length - Math.max(1, (bytes - packedBytes) / 2));
+        bytes = NodeHistoryImage.packed(list).length;
+      }
+      if (bytes == packedBytes) {
+        break;
+      }
+    }
+    return list;
+  }
+
+  private static int[] random(final int seed, final int count) {
+    final Random random = new Random(seed);
+    final int[] list = new int[count];
+    int revision = 0;
+    for (int i = 0; i < count; i++) {
+      revision += 1 + random.nextInt(700);
+      list[i] = revision;
+    }
+    return list;
+  }
+
   private static byte[] onAFreshThread(final Callable<byte[]> work) throws Exception {
     final FutureTask<byte[]> task = new FutureTask<>(work);
     final Thread thread = new Thread(task, "fresh-encoder");

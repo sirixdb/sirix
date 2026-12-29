@@ -4,6 +4,7 @@
 package io.sirix.page;
 
 import io.sirix.exception.SirixIOException;
+import io.sirix.node.RevisionListCodec;
 import io.sirix.node.RevisionReferencesNode;
 import io.sirix.node.interfaces.DataRecord;
 import io.sirix.spec.Verifies;
@@ -21,8 +22,10 @@ import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.stream.IntStream;
 import static io.sirix.page.NodeHistoryPageFixture.UNSALTED;
 import static io.sirix.page.NodeHistoryPageFixture.read;
+import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -297,6 +300,39 @@ final class NodeHistoryCommonListsTest {
         }
       }
     }
+  }
+
+  /** The limit contains the stored bytes of the lists; the list that ends at it is kept as well. */
+  @Test
+  void theListsOfAPageUnderModificationMayReachTheLimit() {
+    final int[] first = ascending(1, 8_000);
+    final SlottedCommonLists one = with(SlottedCommonLists.NONE, first);
+    assertEquals(LIST_BYTES + 4 * first.length + NodeHistoryImage.packed(first).length + RevisionListCodec.SLACK,
+        one.bytes());
+    boolean reached = false;
+    for (int own = 0; own < 4; own++) {
+      // Each change at another distance takes a byte more, so one of these lists ends at the limit.
+      final int[] start = Arrays.copyOf(new int[] {1, 90, 101, 230}, 1 + own);
+      for (int count = 8_300; count < 8_400 && !reached; count++) {
+        final int[] second = IntStream.concat(Arrays.stream(start), Arrays.stream(ascending(1_000, count))).toArray();
+        final int bytes = LIST_BYTES + 4 * second.length + NodeHistoryImage.packed(second).length + RevisionListCodec.SLACK;
+        if (one.bytes() + bytes == LIMIT) {
+          reached = true;
+          assertEquals(LIMIT, with(one, second).bytes(), "both are kept");
+          final int[] longer = Arrays.copyOf(second, second.length + 1);
+          longer[second.length] = second[second.length - 1] + 2;
+          final SlottedCommonLists alone = with(one, longer);
+          assertTrue(alone.bytes() < LIMIT - one.bytes() + 16, "the first is gone");
+          assertArrayEquals(longer, alone.newest());
+        }
+      }
+    }
+    assertTrue(reached, "fixture: a list that ends at the limit");
+  }
+
+  private static SlottedCommonLists with(final SlottedCommonLists lists, final int[] list) {
+    final byte[] packed = NodeHistoryImage.packed(list);
+    return requireNonNull(lists.with(MemorySegment.ofArray(packed), 0, packed.length));
   }
 
   @Test

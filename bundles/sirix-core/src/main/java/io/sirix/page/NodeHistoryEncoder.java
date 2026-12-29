@@ -119,7 +119,7 @@ final class NodeHistoryEncoder {
     Arrays.fill(encoder.inline, 0L);
     encoder.overflows = 0;
     Arrays.fill(encoder.table, 0);
-    if (encoder.commons > 0) {
+    if (encoder.commons != 0) {
       Arrays.fill(encoder.commonOf, 0, encoder.lists + 1, 0);
       encoder.commons = 0;
     }
@@ -793,7 +793,7 @@ final class NodeHistoryEncoder {
       ends[slotLists + 1 + i] = end;
     }
     HeapBits.pack(encoded, lanes.longEndsAt, ends, 0, lanes.packedLists() + 1, 0, lanes.longEndWidth);
-    if (lanes.commonNumberWidth > 0) {
+    if (lanes.commonNumberWidth != 0) {
       encodeCommonNumbers();
     }
   }
