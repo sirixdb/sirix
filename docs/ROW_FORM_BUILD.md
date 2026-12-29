@@ -232,11 +232,12 @@ values of arrays 249 to 282 · 247 to 280 · **414 to 421**.
   five links. That is a slowdown in instructions; whether it can be measured in time is not known. Opening costs a
   fourteenth. Read once from the store, a page of 1,024
   records takes 0.59 million instructions with a move to each, and 4.33 million in the slotted form.
-- **Today's pages before and after.** All operations lie between −1.0 and +1.0 % (`FULL`: a move −5 %). With the compiler
-  stopped at its first level, which leaves less to chance, a random key takes 0.1 to 0.7 % fewer instructions than
-  before for every operation, and opening a page 0.09 % more (21,606,194 and 21,626,382). Two runs of the same build
-  differ by as much: a number at a random key took 1,661 and 1,721 instructions before the change, depending on how long the
-  compiler had warmed up. A number of one run alone means nothing below that.
+- **Today's pages before and after.** All operations lie between −1.0 and +1.0 % (`FULL`: a move −5 %). Two runs of the
+  same build differ by as much: a number at a random key took 1,661 and 1,721 instructions before the change, depending
+  on how long the compiler had warmed up, and a recount of 64 keys on the final code gave −0.4 to +1.4 %. A number of
+  one run alone means nothing below that. With the compiler stopped at its first level, which leaves less to
+  chance, a random key takes 0.1 to 0.7 % fewer instructions than before for every operation, and opening a page 0.09 %
+  more (21,606,194 and 21,626,382).
 - **Page reads** are the same in both forms (`RowReadWorkBudgetTest`). A reader of rows also reads the segments of the
   shape table, once for each opened resource: two or three pages in the test.
 
@@ -393,8 +394,10 @@ every page as rows that can be (1 and 3 revisions to restore) or with a random c
 |---|---|---:|---:|---:|---:|---:|---:|
 | default suite | 1 | 76 | 653 | 384 | 9,548 | 487, 500 | 75 s |
 | long runs | 2 to 51 | 3,800 | 33,875 | 87,626 | 746,993 | 18,826, 32,605 | 41 min |
+| again, after the last change of the reader | 201 to 212 | 912 | 7,890 | 21,024 | 178,506 | 5,081, 6,512 | 6.7 min |
 
-No difference was found. In addition, the tests of `sirix-core` and `sirix-query` ran once with a storage that writes every page as rows
+No difference was found. The log of a long run has errors of `JsonDiffSidecar`: a power loss can leave half of a file of update
+diffs, and a truncation says so and goes on. Such a file is a cache next to the store, and its reader refuses it. In addition, the tests of `sirix-core` and `sirix-query` ran once with a storage that writes every page as rows
 that can be one: about 20,000 tests, of which about 100 failed and none with a wrong answer. Those that failed ask for bytes of the slotted form, or
 that a scan is served from columns, or need options of the build. The 89 classes of `io.sirix.index.hot` did not run in this way.
 
