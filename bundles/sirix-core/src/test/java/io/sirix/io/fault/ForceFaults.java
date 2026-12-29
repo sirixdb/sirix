@@ -105,6 +105,7 @@ public final class ForceFaults implements StorageChannels.Decorator, AutoCloseab
   /** The unit in which the page cache is written back. */
   public static final int PAGE_BYTES = 4096;
 
+  @SuppressWarnings("ArrayRecordComponent") // These records are never compared.
   private record Undo(long position, byte[] previous, long previousSize, int length) {
   }
 

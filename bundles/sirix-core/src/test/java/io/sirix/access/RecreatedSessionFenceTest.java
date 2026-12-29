@@ -93,6 +93,7 @@ final class RecreatedSessionFenceTest {
   }
 
   /** What a session shows of its resource. */
+  @SuppressWarnings("ArrayRecordComponent") // These records are never compared.
   private record View(int head, long[] timestampsMicros, List<String> contents, int newestByTime) {
 
     static View of(final ResourceSession<?, ?> session) {
