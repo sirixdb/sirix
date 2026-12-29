@@ -151,8 +151,8 @@ The cap is a memory bound, not a tuned constant — move it only against the tab
 
 The per-entry slot writes a fresh projection build performs, and the key pattern each produces —
 the input any bulk sink has to cover. Every site funnels into
-`ProjectionIndexHOTStorage.writeSlotValue` / `putBlob` — one `descendToLeaf` descent, a
-branch-escape dispatch, a `leaf.put`, and an update-or-split cascade per call — unless noted. Each
+`ProjectionIndexHOTStorage.writeSlotValue` / `putBlob` through the
+[insert path](HOT_INDEX_SPECIFICATION.md#451-driver) — unless noted. Each
 slot key reaches the trie as its sign-flipped 8-byte big-endian image (`slotKeyBytes`), so the
 namespaces below are ordered by the same comparison the trie uses. "Append-ordered" means keys are
 non-decreasing across the calls of one fresh build. Symbols, not line numbers: these resolve by

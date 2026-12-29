@@ -526,14 +526,16 @@ public interface StorageEngineWriter extends StorageEngineReader {
    * <p>
    * The first call for an exact revision-root slot fully copies the persisted page before it is
    * published to the transaction-intent log. Later calls return that same modified page. This is the
-   * only supported mutation gateway for the PATH, CAS, NAME, PROJECTION, and VALIDTIME container
-   * pages; callers must never mutate a page obtained from the underlying reader.
+   * only supported mutation gateway for the PATH, CAS, NAME, PROJECTION, VALIDTIME,
+   * TEMPORAL_AGGREGATE, CHANGE_LOG and VECTOR container pages; callers must never mutate a page
+   * obtained from the underlying reader.
    * </p>
    *
-   * @param indexType one of PATH, CAS, NAME, PROJECTION, or VALIDTIME
+   * @param indexType one of PATH, CAS, NAME, PROJECTION, VALIDTIME, TEMPORAL_AGGREGATE, CHANGE_LOG or
+   *        VECTOR
    * @param <P> the concrete container-page type selected by {@code indexType}
    * @return the transaction-private page which may be mutated by this writer
-   * @throws IllegalArgumentException if {@code indexType} is not a secondary HOT index type
+   * @throws IllegalArgumentException if {@code indexType} is not a secondary index type
    * @throws IllegalStateException if the revision-root slot or TIL entry has the wrong page type
    */
   <P extends Page> P prepareSecondaryIndexPage(IndexType indexType);

@@ -668,32 +668,38 @@ public final class HOTLeafBody {
     }
   }
 
-  /** Compare the first {@code length} bytes of a key tail; the caller checked the tail's length. */
-  int compareKeyTail(final int index, final byte[] key, final int keyStart, final int length) {
+  /**
+   * Compare the first {@code length} bytes of a key tail; the caller checked the tail's length.
+   *
+   * @param searching whether the comparison belongs to the search of a key, which is counted apart
+   */
+  int compareKeyTail(final int index, final byte[] key, final int keyStart, final int length, final boolean searching) {
     if (!bitKeys) {
       return compareRange(keyPool + (int) (span(index, leastKey, keyTotal, keyColumn, keyWidth) >>> Integer.SIZE), key,
-          keyStart, length);
+          keyStart, length, searching);
     }
     if (length <= 0) {
       return 0;
     }
     // The first word decides most comparisons; the loop behind it stays out of the caller's code.
-    final int comparison = compareWord(index, 0, key, keyStart, length);
+    final int comparison = compareWord(index, 0, key, keyStart, length, searching);
     return comparison != 0 || length <= Long.BYTES
         ? comparison
-        : compareNextWords(index, key, keyStart, length);
+        : compareNextWords(index, key, keyStart, length, searching);
   }
 
-  private int compareNextWords(final int index, final byte[] key, final int keyStart, final int length) {
+  private int compareNextWords(final int index, final byte[] key, final int keyStart, final int length,
+      final boolean searching) {
     int comparison = 0;
     for (int word = 1; comparison == 0 && word << 3 < length; word++) {
-      comparison = compareWord(index, word, key, keyStart, length);
+      comparison = compareWord(index, word, key, keyStart, length, searching);
     }
     return comparison;
   }
 
-  private int compareWord(final int index, final int word, final byte[] key, final int keyStart, final int length) {
-    HOTLeafPage.countSuffixProbe();
+  private int compareWord(final int index, final int word, final byte[] key, final int keyStart, final int length,
+      final boolean searching) {
+    HOTLeafPage.countSuffixRead(searching);
     final int pos = word << 3;
     final int behind = Math.max(0, pos + Long.BYTES - length) << 3;
     final int from = keyStart + pos;
@@ -703,10 +709,11 @@ public final class HOTLeafBody {
     return Long.compareUnsigned(bitWord(index, word) >>> behind, probe >>> behind);
   }
 
-  private int compareRange(final int sourceStart, final byte[] key, final int keyStart, final int length) {
+  private int compareRange(final int sourceStart, final byte[] key, final int keyStart, final int length,
+      final boolean searching) {
     int i = 0;
     for (; i <= length - Long.BYTES; i += Long.BYTES) {
-      HOTLeafPage.countSuffixProbe();
+      HOTLeafPage.countSuffixRead(searching);
       final long actual = longBE(sourceStart + i);
       final long expected = (long) ARRAY_LONG_BE.get(key, keyStart + i);
       if (actual != expected) {
@@ -714,7 +721,7 @@ public final class HOTLeafBody {
       }
     }
     if (i < length) {
-      HOTLeafPage.countSuffixProbe();
+      HOTLeafPage.countSuffixRead(searching);
       return Long.compareUnsigned(wordBE(sourceStart + i, length - i), probeWord(key, keyStart + i, length - i));
     }
     return 0;
@@ -764,7 +771,7 @@ public final class HOTLeafBody {
       HOTLeafPage.countSuffixProbe();
       int comparison = Long.compareUnsigned(wordBE(start, length), probe);
       if (comparison == 0) {
-        comparison = compareRange(start, key, prefixLength, Math.min(wanted, length));
+        comparison = compareRange(start, key, prefixLength, Math.min(wanted, length), true);
         if (comparison == 0) {
           comparison = length - wanted;
         }

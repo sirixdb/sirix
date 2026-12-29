@@ -9,8 +9,9 @@ own document. Everything here is counted, except the processor time in
 
 ## Parts
 
-`Main` is the merge base `ac48cdf65`. Main `0f01d501e` was merged after the seven parts (`2aa440070`); it changes no
-format, and the counts below are against the merge base. Each part is one merge commit, in this order. "Later commits"
+`Main` is the merge base `ac48cdf65`. Main `0f01d501e` was merged after the seven parts (`2aa440070`), and main
+`1162284379` after the repairs of the format audit; [what main's versions decided](#decisions-of-the-merge-of-main) is listed
+below. Each part is one merge commit, in this order. "Later commits"
 are those that change the same files under `src/main`.
 
 | # | Part | Requirements | Head | Merge | Later commits that touch the same code |
@@ -19,7 +20,7 @@ are those that change the same files under `src/main`.
 | 2 | Change log as columns and flag blocks | FMT-237 to FMT-239 | `85a0a181e` | `e00cd8c2c` | `9cf1ab90d` (`BitUnpackSimd`, `ChangeLogFlagBlock`, `ChangeLogSlabDecoder`, `ChangeLogSlabEncoder`), parts 5 and 6 (`BitUnpackSimd`, `NodeStorageEngineReader`) |
 | 3 | Integer forms of projection columns | FMT-240 | `8e501d3dc` | `237ff0ff3` | none |
 | 4 | Temporal aggregates in narrow columns | FMT-601 to FMT-605 | `61163601b` | `081d9df35` | part 6 (`HeapBits`) |
-| 5 | Node history | FMT-241 to FMT-243, with TXN-406, VER-104, VER-207, VER-208 | `0f4b2ce47`, then `532d6cce3` | `1441901fc`, then `7d24c9ce7` | part 6 (`BitUnpackSimd`, `NodeStorageEngineReader`, `PageKind`), part 7 (`PageKind`), `606ade684` (`VersioningType`) |
+| 5 | Node history | FMT-241 to FMT-243, with TXN-406, VER-104, VER-207, VER-208 | `0f4b2ce47`, then `532d6cce3` | `1441901fc`, then `7d24c9ce7` | part 6 (`BitUnpackSimd`, `NodeStorageEngineReader`, `PageKind`), part 7 (`PageKind`), main's 1682 (`VersioningType`) |
 | 6 | Index leaves in sections | FMT-233 to FMT-236 | `7b19d5e93` | `f90ae8c14` | part 7 (`PageKind`), `fb6c6a9e3` |
 | 7 | Compact parent pages | FMT-228 to FMT-232, VER-305, VER-306, TXN-617 | `8d5714350` | `32794fac3` | `b481b64d1` (`SerializationType`) |
 
@@ -45,8 +46,25 @@ and all others stay.
 **The joined lists of node history** (FMT-244) came after the seven parts, as three commits of their own: "Let nodes that
 change together share their revisions", the repair of its lookup, "Decode a common list once per loaded page", and
 "Count the repaired lookup of joined lists". No other commit touches their code. `git revert` of the three, the newest
-first, needs no other change and leaves part 5 as it was; [the maintainer decides](#nodes-that-change-together) whether it stays. To take out
+first, needs no other change and leaves part 5 as it was; they are [accepted](#nodes-that-change-together) under a condition. To take out
 part 5, revert them first.
+
+## Decisions of the maintainer
+
+| Decided | On | Where |
+|---|---|---|
+| Choices 2 to 9 of the index leaves, as built | 2026-12-26 | [HOT_LEAF_SECTIONS](HOT_LEAF_SECTIONS.md#choices) |
+| Choice 1 of the index leaves, the key form with at most two runs | 2026-12-27 | the same |
+| Node histories of more than ten revisions in the packed form | 2026-12-26 | [NODE_HISTORY_LAYOUT_STUDY](NODE_HISTORY_LAYOUT_STUDY.md#choices-a-maintainer-could-take-differently) |
+| Joined lists (FMT-244), if a lookup is no slower than on main | 2026-12-26 | [below](#nodes-that-change-together) |
+| A page that cannot be read is reported as an error (FMT-248) | 2026-12-26 | [FMT-248](../spec/FMT-disk-format.md#fmt-248--a-page-that-cannot-be-read) |
+
+All of them hold on one condition: nothing gets measurably slower, for reads and for commits.
+
+**Still open**, both decided after the timing, both removable until then:
+
+* **M1**, the checksum in every reference (FMT-249). [How to take it out](FORMAT_FREEZE_AUDIT.md#0-state-of-the-repairs).
+* **The compact parent pages** (part 7, FMT-228 to FMT-232). [How to take them out](#taking-a-part-out).
 
 ## Decisions where the parts met
 
@@ -65,18 +83,45 @@ part 5, revert them first.
   is main's decision for cold queries. The shared functions would be two to three times as fast when warm.
   Changing that is a decision about cold queries, not about the format.
 * **Leaves without a change.** Part 6 encodes a leaf when it is written, and part 1 forbids one that did not
-  change. The check of TXN-313 refuses such a leaf. Its own branch is about to turn the check into an
-  assertion and to store such a page as a complete image; `HOTLeafSectionsPropertyTest`, which expects the
-  refusal, must follow in the merge that brings it.
+  change. The check of TXN-313 is an assertion, as on main; a process without assertions stores a complete image.
 * **Two readers were lenient and are now strict.** A slot bitmap with zero bytes at its end and a negative
   count of references are refused as damage (`b481b64d1`).
+
+### Decisions of the merge of main
+
+Main `1162284379` holds later, validated versions of several repairs. Its version replaced the older copy here, tests included;
+what a part adds on top was carried over by hand.
+
+* **Unchanged index pages (1692, part 1).** Main's position-taking `storeEntry` and its rule for a changed page
+  ([HOT_INDEX_SPECIFICATION](HOT_INDEX_SPECIFICATION.md)) hold. The leaf limit of part 2 is one check in front of it, and no
+  work for an index without a limit.
+* **Restore windows (1682).** Main's `olderFragmentKeys` lists the fragments. The key of the newest one is made by
+  `PageFragmentKeyImpl.ofNewest`, because it has to carry the checksum of FMT-249; main's own line would have dropped it.
+* **At most 255 older fragments.** The reference blocks of part 7 use main's `SerializationType.MAX_OLDER_FRAGMENTS`
+  instead of a number of their own.
+* **Routing index of a leaf (1730).** Main builds it only when a leaf of 16 to 32 entries is decoded, and FMT-236 says so. Part 6
+  adds one condition: a leaf whose packed keys have no suffix bytes gets none, since its keys are compared as words.
+* **Extraction positions (1691 and FMT-305).** The stored position stays the distance from the leading bit; main's width test
+  decides which vector routine reads the key.
+* **Copied keys (1732).** `copyKey` of main and `copyKeyPrefix` of part 6 both stay: one copies a whole key, the other a
+  bounded prefix. `copyKey` reads the tail from the packed sections.
+* **Vectors of later commits (1704).** Main's `VectorPage` as it is, with its two forms and the highest index number.
+* **A projection behind a truncate.** Main has no repair yet, so the one of this branch stays (`truncateTo`).
+* **A packed leaf takes a key in place.** Main asks a leaf whether a key fits without a split. A packed leaf (part 6) answers
+  with the bytes its entries have in the ordinary form, which it never exceeds. It is no longer split just because it is packed.
+* **Searches and other comparisons are counted apart.** Main counts the key bytes a search reads. Comparing two keys of a
+  packed leaf outside a search counted there too; it now has a counter of its own (`HOTLeafPage.packedComparisonReads`), and
+  the budget of the valid-time scan bounds the sum of both.
+* **Two inputs of main's restore window test.** It changed the settings file without its checksum (CONF-114) and stored node
+  histories that go down (`2004, 1008`), which VER-207 excludes and FMT-241 refuses to write. The test now writes a settings
+  file with its checksum and ascending histories. What it asserts is unchanged.
 
 ### Errors the joined tests found
 
 | Error | On main too | Where |
 |---|---|---|
-| A restore window of one listed an older fragment nobody reads | yes | `606ade684`; in main pull request 1682 |
-| Vectors added by a later commit were lost | yes | `3d66dd2cc`; in main pull request 1704 |
+| A restore window of one listed an older fragment nobody reads | no longer | main's version (1682) |
+| Vectors added by a later commit were lost | no longer | main's version (1704) |
 | A projection kept in memory outlived a truncate | yes | `3d66dd2cc` (`NodeStorageEngineWriter.truncateTo`); main gets a repair of all caches from another branch |
 | Node history was wrong after some reverts | yes | part 5; in main pull request 1673 |
 | An allocation test failed beside tests with mocks | no, the test is new | `5ca22dc1d`, [write-up](postmortems/allocation-test-beside-mocks.md) |
@@ -267,7 +312,7 @@ A lookup of such a node took 7,340 to 7,521 instructions at first, against 4,373
 keeps its common lists decoded, within its size in the cache. Now it takes 2,106 to 2,245 instructions, against 4,463 to 4,509 on main in
 the same count.
 
-**The maintainer decides** before the freeze whether it stays. Without it the numbers of the middle column hold.
+**Accepted** by the maintainer on 2026-12-26, if a lookup is no slower than on main. Without it the numbers of the middle column hold.
 What it brings and costs is in [the study](NODE_HISTORY_LAYOUT_STUDY.md#joined-lists).
 
 ## Counting and timing it
@@ -288,11 +333,24 @@ they stay, and does not run unless it is named:
 bundles/sirix-benchmarks/scripts/format-integration-timing.sh <directory> checksums
 ```
 
+## Found on main as well
+
+The random histories of `io.sirix.durability` found four faults that main `1162284379` has in the same way. No part of this
+branch touches their code, and none is repaired here: each repair is a change of its own, and the first two need a decision.
+
+| Fault | Smallest example | What happens | Cause |
+|---|---|---|---|
+| **Half a surrogate pair is stored as `?`** (JSON) | `setStringValue("\uD800")`, commit, read | The commit succeeds and the text reads back as `?`. The same holds for inserted strings, for record names and for names in loaded JSON, so two different names can become one. XML refuses such a text. | The text is encoded with `getBytes(UTF_8)`, which replaces what it cannot encode. |
+| **Two siblings get the same Dewey ID** (JSON and XML, `useDeweyIDs(true)`) | An array with one number; insert at positions 0, 0, 1, 2; remove the item at 1; insert at 1 | The commit succeeds. Items 0 and 1 both have the ID `1.17.5`, so an order by Dewey ID is wrong. A later insert between them fails. | `SirixDeweyID.newBetween("1.17.5", "1.17.8.17")` returns `1.17.5`: the middle of 5 and 8 is 6, and making it odd subtracts 1. It has to add 1 when the left number is odd and the right one is 3 higher. |
+| **A compressed XML text of about 1,400 bytes or more cannot be read** (`useTextCompression(true)`, off by default) | Insert a comment of 1,400 random letters, commit, read | The commit succeeds. Every read fails with `incorrect header check`; the plain text is still in the file. The same holds for text and processing instructions. | `NodeKind.serialize` writes the mark "compressed" and then calls `getRawValue()`, which returns the plain bytes. |
+| **An XML move fails after a commit** (`useDeweyIDs(true)`) | Two children, commit, move the second to the front with the same writer | `NullPointerException`; nothing is stored. A new writer can do it. | `XmlDeweyIDManager` keeps the storage writer of the first transaction. |
+
+The histories therefore draw no half surrogate pairs, and the XML ones use neither Dewey IDs nor text compression.
+
 ## Left for a pull request
 
-* Main has these repairs in pull requests of their own, and their version replaces the one here when they are merged:
-  1682 (it replaces `606ade684`), 1704 (it replaces the vector half of `3d66dd2cc`) and 1673 (part 5 needs its last
-  state). Pull request 1692 has later commits of part 1 than this branch.
+* Main has one more repair in a pull request of its own, 1673 (history after a revert). Part 5 needs its last state, and
+  its version replaces the one here when it is merged.
 * The mutation report of the joined lists has 156 survivors among 1,868 mutants of the five classes they touch. The 50
   in `NodeHistoryJoiner` are nearly all limits that decide how much the writer tries. Survivors in two other places
   showed behaviour without a test, which has one now. None has a disposition yet, and the dispositions of part 5 for
@@ -326,13 +384,7 @@ bundles/sirix-benchmarks/scripts/format-integration-timing.sh <directory> checks
 
   A pull request of the whole branch needs a decision about the two manifests; parts that go to main one by one can
   prove their entries with the script.
-* Pull request 1704 has got a second repair that this branch lacks: vector indexes whose numbers have gaps lose their
-  highest key at a commit, and the next vector replaces the description of the index. It comes with the merge of main
-  after 1704. The copy constructor of `VectorPage` conflicts there: only this branch copies a third form of the page.
-* Part 1 will get later commits. They replace the refusal of TXN-313, see [above](#decisions-where-the-parts-met).
 * The traceability tool reports the unknown status `implemented` of FMT-307 and FMT-308. That is on main too.
-* One new line has no test: the copy of a vector page in its largest form (`VectorPage`), which a resource reaches with
-  more than 1,023 vector indexes.
 * Two test classes fail in a worker with 512 MB, the default of Gradle, on a machine that grants a JVM no more:
   `GroupTableSpillPassPlanTest`, which stops the whole worker (on main too), and `ProjectionBulkVsPerEntryBench`,
   which then finds nothing to measure. Both pass with 2 GB.

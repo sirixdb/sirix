@@ -7,6 +7,8 @@ import io.brackit.query.atomic.DateTime;
 import io.brackit.query.atomic.Str;
 import io.brackit.query.jdm.Sequence;
 import io.brackit.query.jdm.json.Object;
+import io.sirix.access.ValidTimeConfig;
+import io.sirix.access.XmlValidTimePaths;
 import io.sirix.access.trx.node.DescendantCountSupport;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.query.function.DateTimeToInstant;
@@ -29,8 +31,11 @@ public final class XmlStoreOptions {
   private static final String DESCENDANT_COUNTS = "descendantCounts";
   private static final String COMMIT_MESSAGE = "commitMessage";
   private static final String COMMIT_TIMESTAMP = "commitTimestamp";
+  private static final String VALID_FROM_PATH = "validFromPath";
+  private static final String VALID_TO_PATH = "validToPath";
+  private static final String USE_CONVENTIONAL_VALID_TIME = "useConventionalValidTime";
 
-  private static final XmlStoreOptions NONE = new XmlStoreOptions(null, null, null, null);
+  private static final XmlStoreOptions NONE = new XmlStoreOptions(null, null, null, null, null);
 
   private static final DateTimeToInstant DATE_TIME_TO_INSTANT = new DateTimeToInstant();
 
@@ -38,11 +43,14 @@ public final class XmlStoreOptions {
   private final @Nullable Boolean descendantCounts;
   private final @Nullable String commitMessage;
   private final @Nullable Instant commitTimestamp;
+  private final @Nullable ValidTimeConfig validTimeConfig;
 
   private XmlStoreOptions(final @Nullable HashType hashType, final @Nullable Boolean descendantCounts,
-      final @Nullable String commitMessage, final @Nullable Instant commitTimestamp) {
+      final @Nullable ValidTimeConfig validTimeConfig, final @Nullable String commitMessage,
+      final @Nullable Instant commitTimestamp) {
     this.hashType = hashType;
     this.descendantCounts = descendantCounts;
+    this.validTimeConfig = validTimeConfig;
     this.commitMessage = commitMessage;
     this.commitTimestamp = commitTimestamp;
   }
@@ -67,7 +75,7 @@ public final class XmlStoreOptions {
       final @Nullable Instant commitTimestamp) {
     return commitMessage == null && commitTimestamp == null
         ? NONE
-        : new XmlStoreOptions(null, null, commitMessage, commitTimestamp);
+        : new XmlStoreOptions(null, null, null, commitMessage, commitTimestamp);
   }
 
   /**
@@ -84,6 +92,9 @@ public final class XmlStoreOptions {
     Boolean descendantCounts = null;
     String commitMessage = null;
     Instant commitTimestamp = null;
+    String validFromPath = null;
+    String validToPath = null;
+    boolean conventionalValidTime = false;
     for (int i = 0, members = options.len(); i < members; i++) {
       final String name = options.name(i).getLocalName();
       final Sequence value = options.value(i);
@@ -92,9 +103,13 @@ public final class XmlStoreOptions {
         case DESCENDANT_COUNTS -> descendantCounts = descendantCounts(value, function);
         case COMMIT_MESSAGE -> commitMessage = string(value, name, function);
         case COMMIT_TIMESTAMP -> commitTimestamp = timestamp(value, function);
+        case VALID_FROM_PATH -> validFromPath = string(value, name, function);
+        case VALID_TO_PATH -> validToPath = string(value, name, function);
+        case USE_CONVENTIONAL_VALID_TIME -> conventionalValidTime = bool(value, name, function);
         default -> throw new QueryException(ErrorCode.ERR_TYPE_INAPPROPRIATE_TYPE,
-            "Unknown option %s of %s: the options are %s, %s, %s and %s", name, function, HASH_TYPE, DESCENDANT_COUNTS,
-            COMMIT_MESSAGE, COMMIT_TIMESTAMP);
+            "Unknown option %s of %s: the options are %s, %s, %s, %s, %s, %s and %s", name, function, HASH_TYPE,
+            DESCENDANT_COUNTS, COMMIT_MESSAGE, COMMIT_TIMESTAMP, VALID_FROM_PATH, VALID_TO_PATH,
+            USE_CONVENTIONAL_VALID_TIME);
       }
     }
     if (hashType != null && descendantCounts != null) {
@@ -102,9 +117,51 @@ public final class XmlStoreOptions {
       // chooses one of them is checked against the store's other setting when the two are combined.
       requireCountsWithHashes(hashType, descendantCounts);
     }
-    return hashType == null && descendantCounts == null && commitMessage == null && commitTimestamp == null
-        ? NONE
-        : new XmlStoreOptions(hashType, descendantCounts, commitMessage, commitTimestamp);
+    final ValidTimeConfig validTimeConfig = conventionalValidTime
+        ? ValidTimeConfig.withConventionalXmlPaths()
+        : validTimePaths(validFromPath, validToPath, function);
+    return hashType == null && descendantCounts == null && validTimeConfig == null && commitMessage == null
+        && commitTimestamp == null
+            ? NONE
+            : new XmlStoreOptions(hashType, descendantCounts, validTimeConfig, commitMessage, commitTimestamp);
+  }
+
+  /** CONF-112: the two paths come as a pair, and a path an XML resource cannot have is refused. */
+  private static @Nullable ValidTimeConfig validTimePaths(final @Nullable String from, final @Nullable String to,
+      final String function) {
+    if (from == null && to == null) {
+      return null;
+    }
+    if (from == null || to == null) {
+      throw new QueryException(ErrorCode.ERR_TYPE_INAPPROPRIATE_TYPE, "Options %s and %s of %s must be given together",
+          VALID_FROM_PATH, VALID_TO_PATH, function);
+    }
+    final ValidTimeConfig config = new ValidTimeConfig(from, to);
+    try {
+      XmlValidTimePaths.of(config);
+    } catch (final IllegalArgumentException refused) {
+      throw new QueryException(refused, ErrorCode.ERR_TYPE_INAPPROPRIATE_TYPE, "Options %s and %s of %s: %s",
+          VALID_FROM_PATH, VALID_TO_PATH, function, refused.getMessage());
+    }
+    return config;
+  }
+
+  /** A boolean, or its text as {@code jn:store} reads it: the string "false" is false. */
+  private static boolean bool(final @Nullable Sequence value, final String name, final String function) {
+    if (value instanceof Bool chosen) {
+      return chosen.bool;
+    }
+    if (value instanceof Str string) {
+      final String text = string.stringValue();
+      if ("true".equalsIgnoreCase(text)) {
+        return true;
+      }
+      if ("false".equalsIgnoreCase(text)) {
+        return false;
+      }
+    }
+    throw new QueryException(ErrorCode.ERR_TYPE_INAPPROPRIATE_TYPE, "Option %s of %s must be a boolean", name,
+        function);
   }
 
   /**
@@ -183,6 +240,15 @@ public final class XmlStoreOptions {
    */
   public @Nullable Boolean descendantCounts() {
     return descendantCounts;
+  }
+
+  /**
+   * The valid-time paths the call chose, valid for an XML resource (CONF-112).
+   *
+   * @return the paths, or {@code null} to keep the store's, which is none
+   */
+  public @Nullable ValidTimeConfig validTimeConfig() {
+    return validTimeConfig;
   }
 
   /**

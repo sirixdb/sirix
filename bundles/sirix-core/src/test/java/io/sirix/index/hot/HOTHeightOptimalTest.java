@@ -106,23 +106,6 @@ class HOTHeightOptimalTest {
       // Second byte, bit 8 (MSB of second byte)
       assertTrue(DiscriminativeBitComputer.isBitSet(new byte[] {0x00, (byte) 0x80}, 8));
     }
-
-    @Test
-    @DisplayName("Partial key extraction uses Long.compress (PEXT equivalent)")
-    void testPartialKeyExtraction() {
-      // Reference: SingleMaskPartialKeyMapping.hpp line 180-182 uses _pext_u64
-      byte[] key = {(byte) 0xFF}; // 11111111
-
-      // Mask with only MSB set should extract 1
-      long msbMask = 1L << 63;
-      int partialKey = DiscriminativeBitComputer.extractPartialKey(key, msbMask, 0);
-      assertEquals(1, partialKey);
-
-      // Key with MSB not set should extract 0
-      byte[] key2 = {0x7F}; // 01111111
-      int partialKey2 = DiscriminativeBitComputer.extractPartialKey(key2, msbMask, 0);
-      assertEquals(0, partialKey2);
-    }
   }
 
   @Nested

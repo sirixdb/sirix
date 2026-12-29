@@ -23,6 +23,7 @@ import io.sirix.page.PageLayout;
 import io.sirix.page.PageFragmentKeyImpl;
 import io.sirix.page.PageReference;
 import io.sirix.page.UberPage;
+import io.sirix.spec.Verifies;
 import io.sirix.utils.FSSTCompressor;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -323,6 +324,61 @@ final class VersioningTypeFsstMetadataCopyTest {
       }
       older.close();
       newer.close();
+    }
+  }
+
+  /**
+   * VER-301: a record with no room in the merged page is moved out of it, so its slot there is empty.
+   * What the directory still says about an empty slot means nothing. Reading it for an older
+   * reference to the same record ran outside the page, and the revision could not be read.
+   */
+  @Test
+  @Verifies("VER-301")
+  void anOlderReferenceIsNotComparedWithTheEmptySlotOfAMovedRecord() {
+    final ResourceConfiguration config =
+        new ResourceConfiguration.Builder("moved-record-empty-slot").useDeweyIDs(true).build();
+    final byte[] value = "v".repeat(900).getBytes(StandardCharsets.UTF_8);
+    final KeyValueLeafPage newest =
+        new KeyValueLeafPage(RECORD_PAGE_KEY, IndexType.DOCUMENT, config, 3, null, null, false);
+    final KeyValueLeafPage newer =
+        new KeyValueLeafPage(RECORD_PAGE_KEY, IndexType.DOCUMENT, config, 2, null, null, false);
+    final KeyValueLeafPage oldest =
+        new KeyValueLeafPage(RECORD_PAGE_KEY, IndexType.DOCUMENT, config, 1, null, null, false);
+    KeyValueLeafPage combined = null;
+    try {
+      final int heapBytes = KeyValueLeafPage.MAX_SLOTTED_PAGE_CAPACITY - PageLayout.HEAP_START;
+      for (int slot = 0; heapBytes - PageLayout.getHeapEnd(newest.getSlottedPage()) >= 1_000; slot++) {
+        final byte[] filler = objectNamedStringSlot(slot, value, false, 11, 12L);
+        newest.setSlotWithNodeKind(MemorySegment.ofArray(filler), slot, NodeKind.OBJECT_NAMED_STRING.getId());
+      }
+      PageLayout.setDirEntry(newest.getSlottedPage(), TARGET_SLOT, heapBytes, 900,
+          NodeKind.OBJECT_NAMED_STRING.getId());
+
+      final byte[] moved = objectNamedStringSlot(TARGET_SLOT, value, false, NEWER_NAME_KEY, NEWER_PATH_NODE_KEY);
+      newer.setSlotWithNodeKind(MemorySegment.ofArray(moved), TARGET_SLOT, NodeKind.OBJECT_NAMED_STRING.getId());
+      newer.setDeweyId(NEWER_DEWEY_ID, TARGET_SLOT);
+
+      final long targetRecordKey = recordKey(TARGET_SLOT);
+      final PageReference olderReference = new PageReference().setKey(4_096L);
+      oldest.setPageReference(targetRecordKey, olderReference);
+
+      @SuppressWarnings("rawtypes")
+      final ResourceSession resourceSession = mock(ResourceSession.class);
+      when(resourceSession.getResourceConfig()).thenReturn(config);
+      final StorageEngineReader reader = mock(StorageEngineReader.class);
+      when(reader.getResourceSession()).thenReturn(resourceSession);
+      when(reader.getRevisionNumber()).thenReturn(3);
+
+      combined = VersioningType.SLIDING_SNAPSHOT.combineRecordPages(List.of(newest, newer, oldest), 3, reader);
+
+      assertNewerTargetOnlyWinner(combined, targetRecordKey, olderReference);
+    } finally {
+      if (combined != null) {
+        combined.close();
+      }
+      oldest.close();
+      newer.close();
+      newest.close();
     }
   }
 

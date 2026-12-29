@@ -2032,7 +2032,6 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
 
   @Override
   public VectorPage getVectorPage(final RevisionRootPage revisionRoot) {
-    storageEngineReader.assertNotClosed();
     requireNonNull(revisionRoot);
     return revisionRoot == newRevisionRootPage
         ? prepareSecondaryIndexPage(IndexType.VECTOR)

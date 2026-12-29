@@ -101,9 +101,11 @@ class DiffCacheIdentityHttpTest {
             JsonDiffIntegrity.add(document)
             Files.writeString(sidecar, document.toString())
             for (includeData in listOf(false, true)) {
-                val fallback = diff(client, port, includeData, "&startNodeKey=2")
-                assertEquals("ORIGINAL-TIMELINE", fallback.getJsonArray("diffs")
-                    .getJsonObject(0).getJsonObject("update").getString("value"))
+                for (filter in listOf("&startNodeKey=2", "")) {
+                    val fallback = diff(client, port, includeData, filter)
+                    assertEquals("ORIGINAL-TIMELINE", fallback.getJsonArray("diffs")
+                        .getJsonObject(0).getJsonObject("update").getString("value"))
+                }
             }
             Databases.openJsonDatabase(databasePath).use { database ->
                 database.beginResourceSession("resource").use { session ->

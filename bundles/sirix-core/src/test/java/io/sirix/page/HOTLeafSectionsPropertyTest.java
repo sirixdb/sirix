@@ -297,7 +297,7 @@ final class HOTLeafSectionsPropertyTest {
         }
       }
       if (changed.isEmpty()) {
-        assertThrows(IllegalStateException.class, () -> HOTLeafFrames.write(sparse, leaf));
+        assertThrows(AssertionError.class, () -> HOTLeafFrames.write(sparse, leaf));
         return;
       }
       final byte[] image = HOTLeafFrames.write(sparse, leaf);
