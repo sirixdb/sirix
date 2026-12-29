@@ -452,7 +452,7 @@ public final class BasicXmlDBStore implements XmlDBStore {
       }
       return created.keep(collection);
     } catch (final SirixException e) {
-      throw new DocumentException(e.getCause());
+      throw NewDatabase.translateFailure(e);
     }
   }
 
@@ -516,7 +516,7 @@ public final class BasicXmlDBStore implements XmlDBStore {
       }
       return created.keep(collection);
     } catch (final ExecutionException e) {
-      throw new DocumentException(e.getCause());
+      throw NewDatabase.translateFailure(e);
     } catch (final SirixRuntimeException e) {
       throw new DocumentException(e);
     }

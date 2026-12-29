@@ -991,6 +991,8 @@ An ordinary commit that writes no catalogue MUST NOT add a directory barrier. Tr
 directory already holds something other than the lock file. In that case they MUST change nothing.
 Every filesystem failure MUST be raised as a `SirixIOException` that names the target path and
 carries the cause, and the target MUST hold nothing of the attempt, so a later attempt can succeed.
+This also holds for interrupted creation through either create API or either create-and-open API:
+cleanup MUST run with a pending interrupt cleared and MUST restore that interrupt on every exit.
 The settings file MUST appear complete and last. A crash during the creation therefore leaves the
 complete empty database, or files that do not pass for a database, and `removeDatabase` MUST clear
 either.

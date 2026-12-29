@@ -378,7 +378,9 @@ failure, attach cleanup failures (including errors), and restore an interrupt af
 When a creation fails after it has begun, for example because its input is not well-formed or the disk
 is full, the call MUST remove what it made and nothing else, and the name MUST be free again. A
 resource that another caller put into the database meanwhile MUST stay, and with it the database. The
-failure of the creation MUST be raised, with a failure of the removal attached to it.
+failure of the creation MUST be raised, with a failure of the removal attached to it. Store exception
+translation MUST retain attached cleanup failures as well as the original reason, including when a
+wrapper has no cause.
 
 The command-line tools `JsonShredder`, `JacksonJsonShredder`, `XmlShredder` and `WikipediaImport` MUST
 refuse an existing target database in the same way, before they open the input file. The public

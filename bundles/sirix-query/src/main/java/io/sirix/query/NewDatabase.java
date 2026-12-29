@@ -61,6 +61,15 @@ public final class NewDatabase<S extends ResourceSession<?, ?>> implements AutoC
     return new NewDatabase<>(database, removal);
   }
 
+  public static DocumentException translateFailure(final Throwable failure) {
+    final Throwable cause = failure.getCause();
+    final DocumentException translated = new DocumentException(cause == null ? failure : cause);
+    for (final Throwable cleanupFailure : failure.getSuppressed()) {
+      translated.addSuppressed(cleanupFailure);
+    }
+    return translated;
+  }
+
   public Database<S> database() {
     return database;
   }

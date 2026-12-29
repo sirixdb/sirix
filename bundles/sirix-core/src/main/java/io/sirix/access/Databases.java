@@ -393,42 +393,50 @@ public final class Databases {
     final Path canonicalPath = canonicalDatabasePath(databaseFile);
     checkNotRemoving(canonicalPath);
     final DatabaseLock ownership = DatabaseLock.acquire(canonicalPath);
+    boolean interrupted = false;
     Exception failure = null;
     T owned = null;
     try {
-      // Another creator may have published the database after our initial empty-directory check.
-      // Recheck while owning the lock before creating, serializing, or cleaning up any files.
-      if (hasDatabaseContents(canonicalPath)) {
-        return null;
-      }
       try {
-        createDatabaseFiles(dbConfig, canonicalPath);
-        owned = owner.take(canonicalPath, ownership);
-      } catch (final IOException | RuntimeException creationFailure) {
-        failure = creationFailure;
-        // The directory holds nothing of this attempt afterwards (TXN-617).
+        // Another creator may have published the database after our initial empty-directory check.
+        // Recheck while owning the lock before creating, serializing, or cleaning up any files.
+        if (hasDatabaseContents(canonicalPath)) {
+          return null;
+        }
         try {
-          removeDatabaseFiles(canonicalPath);
-        } catch (final IOException | RuntimeException cleanupFailure) {
-          failure.addSuppressed(cleanupFailure);
+          createDatabaseFiles(dbConfig, canonicalPath);
+          owned = owner.take(canonicalPath, ownership);
+        } catch (final IOException | RuntimeException creationFailure) {
+          failure = creationFailure;
+          interrupted = Thread.interrupted();
+          // The directory holds nothing of this attempt afterwards (TXN-617).
+          try {
+            removeDatabaseFiles(canonicalPath);
+          } catch (final IOException | RuntimeException cleanupFailure) {
+            failure.addSuppressed(cleanupFailure);
+          }
+        }
+      } catch (final IOException e) {
+        throw creationFailure(canonicalPath, e);
+      } finally {
+        if (owned == null) {
+          ownership.close();
         }
       }
-    } catch (final IOException e) {
-      throw creationFailure(canonicalPath, e);
+      if (failure != null) {
+        try {
+          removeEmptyDatabaseDirectory(canonicalPath);
+        } catch (final SirixIOException cleanupFailure) {
+          failure.addSuppressed(cleanupFailure);
+        }
+        throw creationFailure(canonicalPath, failure);
+      }
+      return owned;
     } finally {
-      if (owned == null) {
-        ownership.close();
+      if (interrupted) {
+        Thread.currentThread().interrupt();
       }
     }
-    if (failure != null) {
-      try {
-        removeEmptyDatabaseDirectory(canonicalPath);
-      } catch (final SirixIOException cleanupFailure) {
-        failure.addSuppressed(cleanupFailure);
-      }
-      throw creationFailure(canonicalPath, failure);
-    }
-    return owned;
   }
 
   /** Create the files of a new database in a directory whose lock the caller holds. */

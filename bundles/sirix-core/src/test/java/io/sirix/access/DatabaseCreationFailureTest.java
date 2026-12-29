@@ -8,6 +8,9 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.exception.SirixDatabaseLockException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.spec.Verifies;
+import io.sirix.io.DurableFiles;
+import java.nio.channels.ClosedByInterruptException;
+import org.junit.jupiter.params.provider.EnumSource;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
@@ -180,6 +183,48 @@ final class DatabaseCreationFailureTest {
     assertSame(unreadable, rootCause(failure));
     assertFalse(Files.exists(path), "the attempt left something behind");
     assertCanBeCreated(path);
+  }
+
+  enum Creation {
+    JSON, XML, OPEN_JSON, OPEN_XML;
+
+    void create(final Path path) {
+      final DatabaseConfiguration configuration = new DatabaseConfiguration(path);
+      switch (this) {
+        case JSON -> assertTrue(Databases.createJsonDatabase(configuration));
+        case XML -> assertTrue(Databases.createXmlDatabase(configuration));
+        case OPEN_JSON -> requireNonNull(Databases.createAndOpenJsonDatabase(configuration)).close();
+        case OPEN_XML -> requireNonNull(Databases.createAndOpenXmlDatabase(configuration)).close();
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Creation.class)
+  @Verifies("TXN-617")
+  void interruptedSettingsCreationLeavesThePathFree(final Creation creation) {
+    final Path path = directory.resolve("interrupted");
+    final ClosedByInterruptException interrupted = new ClosedByInterruptException();
+    try {
+      final SirixIOException failure;
+      try (MockedStatic<DurableFiles> barriers = mockStatic(DurableFiles.class, invocation -> {
+        if (invocation.getMethod().getName().equals("forceFile")) {
+          Thread.currentThread().interrupt();
+          throw new SirixIOException("interrupted settings force", interrupted);
+        }
+        return invocation.callRealMethod();
+      })) {
+        failure = assertThrows(SirixIOException.class, () -> creation.create(path));
+      }
+      assertSame(interrupted, rootCause(failure));
+      assertNames(path, failure);
+      assertTrue(Thread.currentThread().isInterrupted());
+      assertFalse(Files.exists(path), "interrupted creation left its name occupied");
+      assertEquals(0, failure.getCause().getSuppressed().length);
+    } finally {
+      Thread.interrupted();
+    }
+    creation.create(path);
   }
 
   private static void copy(final Path source, final Path target) {

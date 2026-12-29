@@ -4,6 +4,13 @@
 package io.sirix.query;
 
 import io.brackit.query.jdm.DocumentException;
+import io.brackit.query.node.stream.ArrayStream;
+import io.brackit.query.atomic.Str;
+import io.brackit.query.node.parser.NodeSubtreeParser;
+import io.sirix.exception.SirixException;
+import java.util.Set;
+import java.util.Arrays;
+import io.sirix.service.json.shredder.JsonShredder;
 import io.brackit.query.node.parser.DocumentParser;
 import io.sirix.access.Databases;
 import io.sirix.query.json.BasicJsonDBStore;
@@ -49,8 +56,72 @@ final class StoreCreationFailureTest {
     abstract void create(Path location, String content);
   }
 
+  enum Import {
+    JSON_STRINGS, JSON_PATHS, JSON_PARTITIONS, XML_SINGLE, XML_WORKERS, XML_NO_CAUSE;
+
+    void malformed(final Path directory) throws IOException {
+      if (this == XML_SINGLE || this == XML_WORKERS || this == XML_NO_CAUSE) {
+        final NodeSubtreeParser parser = handler -> {
+          if (this == XML_NO_CAUSE) {
+            throw new SirixException("invalid XML payload");
+          }
+          throw new SirixException(new IOException("invalid XML payload"));
+        };
+        try (var store = BasicXmlDBStore.newBuilder().location(directory).build()) {
+          if (this != XML_WORKERS) {
+            store.create("bt", parser);
+          } else {
+            store.create("bt", new ArrayStream<>(new NodeSubtreeParser[] {parser}));
+          }
+        }
+      } else {
+        try (var store = BasicJsonDBStore.newBuilder().location(directory).build()) {
+          switch (this) {
+            case JSON_STRINGS -> store.createFromJsonStrings("bt", new ArrayStream<>(new Str[] {new Str("[1,")}));
+            case JSON_PATHS -> store.createFromPaths("bt",
+                new ArrayStream<>(new Path[] {Files.writeString(directory.resolve("bad.json"), "[1,")}));
+            case JSON_PARTITIONS -> store.create("bt", Set.of(JsonShredder.createStringReader("[1,")));
+            default -> throw new AssertionError(this);
+          }
+        }
+      }
+    }
+  }
+
   @TempDir
   Path directory;
+
+  @ParameterizedTest
+  @EnumSource(Import.class)
+  @Verifies("JAPI-308")
+  void malformedImportRetainsTheRollbackFailure(final Import load) {
+    final IllegalStateException cleanup = new IllegalStateException("rollback denied");
+    try {
+      final DocumentException failure;
+      try (MockedStatic<Databases> databases = mockStatic(Databases.class, invocation -> {
+        if (invocation.getMethod().getName().equals("removeDatabase")) {
+          throw cleanup;
+        }
+        return invocation.callRealMethod();
+      })) {
+        failure = assertThrows(DocumentException.class, () -> load.malformed(directory));
+      }
+      assertTrue(failure.getCause() != null, "the original reason must remain the cause");
+      assertEquals(new DocumentException(failure.getCause()).getMessage(), failure.getMessage());
+      Throwable reason = failure.getCause();
+      while (reason.getCause() != null) {
+        reason = reason.getCause();
+      }
+      if (load == Import.XML_SINGLE || load == Import.XML_WORKERS || load == Import.XML_NO_CAUSE) {
+        assertEquals("invalid XML payload", reason.getMessage());
+      } else {
+        assertTrue(reason instanceof IOException, "malformed JSON must retain its parsing reason");
+      }
+      assertTrue(Arrays.asList(failure.getSuppressed()).contains(cleanup), "the rollback failure must survive translation");
+    } finally {
+      Databases.removeDatabase(directory.resolve("bt"));
+    }
+  }
 
   @ParameterizedTest
   @EnumSource

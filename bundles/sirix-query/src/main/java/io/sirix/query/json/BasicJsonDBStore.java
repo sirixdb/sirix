@@ -861,7 +861,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
       }
       return created.keep(collection);
     } catch (final SirixException e) {
-      throw new DocumentException(e.getCause());
+      throw NewDatabase.translateFailure(e);
     }
   }
 
@@ -1012,12 +1012,8 @@ public final class BasicJsonDBStore implements JsonDBStore {
       final JsonDBCollection collection = new JsonDBCollectionImpl(collName, database, this);
       addDatabase(collection, database);
       return created.keep(collection);
-    } catch (final SirixRuntimeException e) {
-      throw new DocumentException(e.getCause());
-    } catch (final SirixException e) {
-      throw new DocumentException(e.getCause() != null
-          ? e.getCause()
-          : e);
+    } catch (final SirixRuntimeException | SirixException e) {
+      throw NewDatabase.translateFailure(e);
     }
   }
 
@@ -1118,7 +1114,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
       }
       return created.keep(collection);
     } catch (final SirixRuntimeException e) {
-      throw new DocumentException(e.getCause());
+      throw NewDatabase.translateFailure(e);
     }
   }
 
@@ -1166,12 +1162,8 @@ public final class BasicJsonDBStore implements JsonDBStore {
       final JsonDBCollection collection = new JsonDBCollectionImpl(collName, database, this);
       addDatabase(collection, database);
       return created.keep(collection);
-    } catch (final SirixRuntimeException e) {
-      throw new DocumentException(e.getCause());
-    } catch (final SirixException e) {
-      throw new DocumentException(e.getCause() != null
-          ? e.getCause()
-          : e);
+    } catch (final SirixRuntimeException | SirixException e) {
+      throw NewDatabase.translateFailure(e);
     }
   }
 
