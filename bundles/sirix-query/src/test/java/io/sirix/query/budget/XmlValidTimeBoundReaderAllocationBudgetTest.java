@@ -45,8 +45,6 @@ import org.junit.jupiter.api.io.TempDir;
 final class XmlValidTimeBoundReaderAllocationBudgetTest {
   private static final int RECORDS = 2_000;
   private static final int RUNS = 5;
-  /** Bytes. Whatever reading a record allocates, it costs at least this much for each of them. */
-  private static final long SMALLEST_OBJECT = 16;
   private static final String FROM = "2027-01-01T00:00:00Z";
   private static final String TO = "2028-01-01T00:00:00Z";
   /** Long enough that parsing it once per row would show, and still one NCName. */
@@ -112,9 +110,10 @@ final class XmlValidTimeBoundReaderAllocationBudgetTest {
   }
 
   /**
-   * Reading {@code resource} may not allocate one object per record more than reading
-   * {@code reference}. The bytes of whole runs are compared, because an average per record would be
-   * rounded, and a run also allocates what does not depend on the records. The runs alternate, so
+   * Reading {@code resource} must allocate less than one extra byte per record over
+   * {@code reference}, compared over whole runs. Equal rounded averages already allow a difference
+   * of up to RECORDS - 1 bytes, so the largest accepted difference does not grow; only the accident
+   * of where the rounding boundary lies is gone. The runs alternate, so
    * that what the JVM compiles meanwhile changes both. The least of a few runs counts: the first ones
    * also pay for class loading and page reads.
    */
@@ -126,8 +125,10 @@ final class XmlValidTimeBoundReaderAllocationBudgetTest {
       expected = Math.min(expected, allocatedBytes(chain, context, reference, bound, answers));
       actual = Math.min(actual, allocatedBytes(chain, context, resource, bound, answers));
     }
-    assertTrue(actual - expected < SMALLEST_OBJECT * RECORDS, "sdb:" + bound + " of " + RECORDS + " records in '"
-        + resource + "': " + actual + " bytes, in '" + reference + "': " + expected);
+    final long difference = actual - expected;
+    assertTrue(difference < RECORDS, "sdb:" + bound + " of " + RECORDS + " records in '" + resource + "': "
+        + actual + " bytes, in '" + reference + "': " + expected + " bytes, difference: " + difference
+        + " bytes, limit (exclusive): " + RECORDS + " bytes");
   }
 
   private static long allocatedBytes(final SirixCompileChain chain, final SirixQueryContext context,
