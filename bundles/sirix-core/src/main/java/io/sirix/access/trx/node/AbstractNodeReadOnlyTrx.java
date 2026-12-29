@@ -725,8 +725,8 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
    */
   private ImmutableNode currentSingleton;
 
-  /** Where the cursor stands in a page of rows; it keeps the row from move to move. */
-  private final RowRecord rowRecord = new RowRecord();
+  /** Where the cursor stands in a page of rows; it keeps the row from move to move. Made for the first one. */
+  private @Nullable RowRecord rowRecord;
 
   /**
    * Array-based singleton lookup indexed by NodeKind.getId(). Replaces the 19-case switch in
@@ -1070,7 +1070,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
 
   /**
    * Put the cursor on a record of a page of rows (FMT-272, rules 2 and 8). The view that the cursor hands
-   * out has the links and counts in its fields; a text or a number is read from the page when somebody asks.
+   * out has the links in its fields; everything else is read from the page when somebody asks.
    *
    * @param newGuard the guard of {@code page} if the cursor comes from another page; it takes the place of
    *        the old one only when the record is bound. {@code null} for a move on the page
@@ -1082,22 +1082,31 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     if (rows == null) {
       return ROW_ELSEWHERE;
     }
-    final RowRecord record = rowRecord;
-    if (!record.moveTo(rows, slotOffset)) {
-      return bindSlotBesideRows(nodeKey, page, slotOffset, newGuard);
+    RowRecord record = rowRecord;
+    if (record == null) {
+      record = new RowRecord();
+      rowRecord = record;
     }
-    if (record.isRemoved()) {
-      return ROW_REMOVED;
+    final int kindId = record.moveTo(rows, slotOffset);
+    switch (kindId) {
+      case RowRecord.NO_ROW -> {
+        return bindSlotBesideRows(nodeKey, page, slotOffset, newGuard);
+      }
+      case RowRecord.REMOVED -> {
+        return ROW_REMOVED;
+      }
+      case RowRecord.OVERFLOW -> {
+        return ROW_ELSEWHERE;
+      }
+      default -> {
+      }
     }
-    if (record.hasOverflowValue()) {
-      return ROW_ELSEWHERE;
-    }
-    final NodeKind kind = NodeKind.getKind((byte) record.kind());
+    final NodeKind kind = NodeKind.getKind((byte) kindId);
     final ImmutableNode singleton = getSingletonForKind(kind);
     try {
       ((FlyweightNode) singleton).bindRow(record);
     } catch (final RuntimeException | Error failure) {
-      stayAfterDamage(singleton, failure);
+      stayAfterDamage(failure);
       throw failure;
     }
     enterRow(nodeKey, singleton, kind, newGuard);
@@ -1142,11 +1151,12 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   }
 
   /**
-   * A damaged link was found while the view was filled. If the cursor stands on that view, it gets an
-   * object of its old record, so that it still stands where it stood when the error reaches the caller.
+   * A damaged link was found while the view was filled, and the reader of the row has gone on. The cursor
+   * gets an object of its old record, so that it still stands where it stood when the error reaches the
+   * caller.
    */
-  private void stayAfterDamage(final ImmutableNode singleton, final Throwable failure) {
-    if (!singletonMode || currentSingleton != singleton) {
+  private void stayAfterDamage(final Throwable failure) {
+    if (!singletonMode) {
       return;
     }
     final long nodeKey = currentNodeKey;

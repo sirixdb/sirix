@@ -89,8 +89,9 @@ final class RowPageReaderPropertyTest {
     for (final int slot : slots) {
       final RowRecordFixture expected = bySlot.get(slot);
       assertEquals(expected != null, rows.covers(slot));
-      assertEquals(expected != null, reader.moveTo(rows, slot));
-      if (expected != null) {
+      if (expected == null) {
+        assertEquals(RowRecord.NO_ROW, reader.moveTo(rows, slot));
+      } else {
         requireRecord(rows, reader, expected, page.getPageKey() << 10);
       }
     }
@@ -99,13 +100,16 @@ final class RowPageReaderPropertyTest {
   static void requireRecord(final RowPage rows, final RowRecord reader, final RowRecordFixture expected,
       final long firstKey) {
     assertEquals(expected.kind(), rows.kind(expected.slot()));
+    final boolean overflow = RowPageFixture.isOverflow(expected);
+    assertEquals(overflow, rows.hasOverflowValue(expected.slot()));
+    assertEquals(overflow
+        ? RowRecord.OVERFLOW
+        : expected.kind(), reader.moveTo(rows, expected.slot()));
+    if (overflow || expected.kind() == RowRecord.REMOVED) {
+      return; // the reader stands where it stood
+    }
     assertEquals(expected.kind(), reader.kind());
     assertEquals(firstKey + expected.slot(), reader.nodeKey());
-    assertEquals(expected.kind() == 5, reader.isRemoved());
-    assertEquals(RowPageFixture.isOverflow(expected), rows.hasOverflowValue(expected.slot()));
-    if (expected.kind() == 5) {
-      return;
-    }
     assertEquals(expected.previous(), reader.previousRevision());
     assertEquals(expected.last(), reader.lastModifiedRevision());
     if (expected.kind() != 31) {
@@ -125,7 +129,7 @@ final class RowPageReaderPropertyTest {
     if (expected.kind() >= 48 || expected.kind() == 25) {
       assertEquals(expected.path(), reader.pathNodeKey());
     }
-    if (expected.value() != null && !RowPageFixture.isOverflow(expected)) {
+    if (expected.value() != null) {
       requireValue(rows, reader, expected);
     }
   }

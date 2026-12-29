@@ -6,6 +6,7 @@ package io.sirix.page;
 import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexType;
 import io.sirix.node.Bytes;
+import io.sirix.node.NodeKind;
 import io.sirix.page.row.RowPage;
 import io.sirix.page.row.RowPageDecoder;
 import io.sirix.page.row.RowPageEncoder;
@@ -85,20 +86,22 @@ final class RowPageReaderConformanceTest {
     final KeyValueLeafPage page = RowPageReaderPropertyTest.open(image, shapes.table());
     final RowPage rows = page.rows();
     final RowRecord reader = new RowRecord();
-    assertTrue(reader.moveTo(rows, 1));
-    assertTrue(reader.isRemoved());
-    assertTrue(reader.moveTo(rows, 4));
-    assertFalse(reader.isRemoved());
+    assertEquals(24, reader.moveTo(rows, 4));
+    assertEquals(RowRecord.REMOVED, reader.moveTo(rows, 1));
+    assertEquals(NodeKind.DELETE.getId(), rows.kind(1));
+    assertEquals(4, reader.nodeKey());
     for (final int slot : new int[] {5, 6}) {
-      assertTrue(reader.moveTo(rows, slot));
+      assertEquals(RowRecord.OVERFLOW, reader.moveTo(rows, slot));
+      assertEquals(4, reader.nodeKey());
       assertTrue(rows.hasOverflowValue(slot));
       assertEquals(8L * slot + 512, page.getPageReference(slot).getKey());
     }
     // Slot 9 is in no row, and neither is 2, but one has an overflow page. The reader stays.
     for (final int slot : new int[] {0, 2, 3, 7, 9, 1_023}) {
       assertFalse(rows.covers(slot));
-      assertFalse(reader.moveTo(rows, slot));
-      assertEquals(6, reader.nodeKey());
+      assertEquals(RowRecord.NO_ROW, reader.moveTo(rows, slot));
+      assertEquals(4, reader.nodeKey());
+      assertEquals(1, reader.lastModifiedRevision());
       assertEquals(0, rows.kind(slot));
       assertFalse(rows.hasOverflowValue(slot));
     }
@@ -196,10 +199,10 @@ final class RowPageReaderConformanceTest {
     for (int i = 0; i < 5_000; i++) {
       final int slot = random.nextInt(PageLayout.SLOT_COUNT);
       if (slot < records.size()) {
-        assertTrue(reader.moveTo(page.rows(), slot));
+        assertTrue(reader.moveTo(page.rows(), slot) > 0);
         RowPageReaderPropertyTest.requireRecord(page.rows(), reader, records.get(slot), 0);
       } else {
-        assertFalse(reader.moveTo(page.rows(), slot));
+        assertEquals(RowRecord.NO_ROW, reader.moveTo(page.rows(), slot));
       }
     }
     page.close();
@@ -217,13 +220,11 @@ final class RowPageReaderConformanceTest {
     final KeyValueLeafPage two = RowPageReaderPropertyTest.open(second, shapes.table());
     final RowRecord reader = new RowRecord();
     for (int slot = 0; slot < 27; slot++) {
-      assertTrue(reader.moveTo(one.rows(), slot));
+      assertTrue(reader.moveTo(one.rows(), slot) > 0);
       RowPageReaderPropertyTest.requireRecord(one.rows(), reader, wide.get(slot), 0);
-      assertTrue(reader.moveTo(two.rows(), slot));
+      assertTrue(reader.moveTo(two.rows(), slot) > 0);
       RowPageReaderPropertyTest.requireRecord(two.rows(), reader, narrow.get(slot), 0);
     }
-    reader.leave();
-    assertThrows(IllegalStateException.class, reader::page);
     one.close();
     two.close();
   }
@@ -278,7 +279,7 @@ final class RowPageReaderConformanceTest {
     final RowRecord reader = new RowRecord();
     for (int slot = 0; slot < PageLayout.SLOT_COUNT; slot++) {
       try {
-        if (!reader.moveTo(rows, slot) || reader.isRemoved()) {
+        if (reader.moveTo(rows, slot) <= 0 || rows.kind(slot) == RowRecord.REMOVED) {
           continue;
         }
         reader.parentKey();

@@ -57,6 +57,13 @@ public final class StorageProfiler {
     KIND_NAMES[13] = "HOT_INDIRECT_PAGE";
     KIND_NAMES[14] = "RESERVED_PAGE_KIND_14";
     KIND_NAMES[15] = "VECTORPAGE";
+    KIND_NAMES[16] = "PROJECTIONPAGE";
+    KIND_NAMES[17] = "VALIDTIMEPAGE";
+    KIND_NAMES[18] = "TEMPORAL_AGGREGATEPAGE";
+    KIND_NAMES[19] = "CHANGE_LOGPAGE";
+    KIND_NAMES[21] = "NODE_HISTORY_PAGE";
+    KIND_NAMES[22] = "ROW_PAGE";
+    KIND_NAMES[23] = "SHAPE_TABLE_PAGE";
   }
 
   public static void main(final String[] args) throws IOException {

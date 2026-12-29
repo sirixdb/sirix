@@ -6,6 +6,7 @@ package io.sirix.access.node.json;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.InternalNodeReadOnlyTrx;
 import io.sirix.access.trx.node.json.objectvalue.ArrayValue;
 import io.sirix.access.trx.node.json.objectvalue.BooleanValue;
 import io.sirix.access.trx.node.json.objectvalue.NullValue;
@@ -22,6 +23,7 @@ import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexType;
 import io.sirix.node.NodeKind;
 import io.sirix.node.interfaces.DataRecord;
+import io.sirix.node.interfaces.Node;
 import io.sirix.page.RowPagesInStores;
 import io.sirix.page.row.ShapeAppender;
 import io.sirix.page.row.ShapeFixture;
@@ -154,6 +156,7 @@ final class RowCursorConformanceTest {
     writer.insertStringValueAsLastChild("tag").moveToParent();
     writer.insertBooleanValueAsLastChild(true).moveToParent();
     writer.insertNullValueAsLastChild().moveToParent();
+    writer.insertArrayAsLastChild().moveToParent();
     writer.moveTo(object);
     writer.insertObjectRecordAsLastChild("in", new ObjectValue());
     writer.insertObjectRecordAsFirstChild("deep", new NumberValue(number / 2.0));
@@ -251,12 +254,8 @@ final class RowCursorConformanceTest {
   private static String answers(final DataRecord record) {
     final StringBuilder answers = new StringBuilder(record.getClass().getSimpleName()).append('\n');
     for (final Method accessor : accessorsOf(record.getClass())) {
-      final Class<?> type = accessor.getReturnType();
-      if (type.isPrimitive() || type == String.class || type == byte[].class || type == Number.class
-          || type.isEnum()) {
-        if (!Set.of("isBound", "isWriteSingleton", "getSlotIndex", "getOwnerPage").contains(accessor.getName())) {
-          answers.append(accessor.getName()).append('=').append(call(accessor, record)).append('\n');
-        }
+      if (isValue(accessor)) {
+        answers.append(accessor.getName()).append('=').append(call(accessor, record)).append('\n');
       }
     }
     return answers.toString();
@@ -352,6 +351,130 @@ final class RowCursorConformanceTest {
     if (expectedRecord != null) {
       assertEquals(answers(expectedRecord), answers(record), where);
     }
+  }
+
+  /** An answer does not depend on what was asked before it: each question is the first one after a move. */
+  @Test
+  void eachAnswerIsTheSameWhenItIsAskedFirst() {
+    final Path slotted = directory.resolve("slotted");
+    final Path rows = directory.resolve("rows");
+    write(slotted, VersioningType.FULL, 7, 2);
+    try (final RowPagesSwitch _ = RowPagesSwitch.on()) {
+      write(rows, VersioningType.FULL, 7, 2);
+    }
+    final int[] asked = new int[256];
+    final long[] sameKind = new long[256]; // the view of a kind is one object: another node leaves its answers there
+    final Set<NodeKind> seen = EnumSet.noneOf(NodeKind.class);
+    try (final Database<JsonResourceSession> expectedDatabase = Databases.openJsonDatabase(slotted);
+        final Database<JsonResourceSession> database = Databases.openJsonDatabase(rows);
+        final JsonResourceSession expectedSession = expectedDatabase.beginResourceSession(RESOURCE);
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        final JsonNodeReadOnlyTrx expected = expectedSession.beginNodeReadOnlyTrx(2);
+        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx(2)) {
+      for (long key = 0; key <= expected.getMaxNodeKey(); key++) {
+        if (!expected.moveTo(key) || asked[expected.getKind().getId() & 0xFF]++ >= 5) {
+          continue;
+        }
+        seen.add(expected.getKind());
+        final String where = expected.getKind() + " " + key + ": ";
+        final int kind = expected.getKind().getId() & 0xFF;
+        final long other = sameKind[kind];
+        sameKind[kind] = key;
+        for (final Method accessor : ACCESSORS) {
+          expected.moveTo(key);
+          askEverything(cursor, other);
+          assertTrue(cursor.moveTo(key));
+          assertEquals(call(accessor, expected), call(accessor, cursor), where + accessor.getName());
+        }
+        expected.moveTo(key);
+        final Object expectedView = view(expected);
+        for (final Method accessor : accessorsOf(expectedView.getClass())) {
+          if (!isValue(accessor)) {
+            continue;
+          }
+          expected.moveTo(key);
+          askEverything(cursor, other);
+          cursor.moveTo(key);
+          assertEquals(call(accessor, view(expected)), call(accessor, view(cursor)), where + accessor.getName());
+        }
+      }
+    }
+    assertEquals(KINDS, seen);
+  }
+
+  private static void askEverything(final JsonNodeReadOnlyTrx cursor, final long key) {
+    cursor.moveTo(key);
+    answers((DataRecord) view(cursor));
+  }
+
+  private static Object view(final JsonNodeReadOnlyTrx cursor) {
+    return ((InternalNodeReadOnlyTrx<?>) cursor).getStructuralNodeView();
+  }
+
+  private static boolean isValue(final Method accessor) {
+    final Class<?> type = accessor.getReturnType();
+    return (type.isPrimitive() || type == String.class || type == byte[].class || type == Number.class
+        || type.isEnum())
+        && !Set.of("isBound", "isWriteSingleton", "getSlotIndex", "getOwnerPage").contains(accessor.getName());
+  }
+
+  /**
+   * Rule 8: a view that the cursor hands out reads most of its record later. If the cursor has gone to
+   * another record of the page by then, the view still speaks of its own; if it has left the page, the view
+   * says so.
+   */
+  @Test
+  void aViewSpeaksOfItsOwnRecordWhenTheCursorHasGoneOn() {
+    final Path path = directory.resolve("views");
+    try (final RowPagesSwitch _ = RowPagesSwitch.on()) {
+      write(path, VersioningType.FULL, 5, 1);
+    }
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx(1);
+        final JsonNodeReadOnlyTrx expected = session.beginNodeReadOnlyTrx(1)) {
+      final InternalNodeReadOnlyTrx<?> internal = (InternalNodeReadOnlyTrx<?>) cursor;
+      final Set<NodeKind> seen = EnumSet.noneOf(NodeKind.class);
+      int refused = 0;
+      long far = 2_100;
+      while (!expected.moveTo(far) || !expected.isBooleanValue()) {
+        far++; // a kind that no overflow page has
+      }
+      for (long key = 2; key < 1_000; key++) {
+        assertTrue(expected.moveTo(key));
+        final DataRecord node = (DataRecord) ((InternalNodeReadOnlyTrx<?>) expected).getCurrentNode();
+        final NodeKind kind = expected.getKind();
+        final long other = keyOfAnotherKind(expected, key);
+        assertTrue(cursor.moveTo(key));
+        final DataRecord view = (DataRecord) internal.getStructuralNodeView();
+        assertTrue(cursor.moveTo(other));
+        assertEquals(answers(node), answers(view), "node " + key);
+        assertTrue(expected.moveTo(other));
+        assertEquals(answers(expected), answers(cursor), "node " + other + " after node " + key);
+        assertTrue(cursor.moveTo(key));
+        final boolean live = view == internal.getStructuralNodeView();
+        assertTrue(cursor.moveTo(far));
+        if (live && view instanceof Node revisioned && cursor.getKind() != kind) {
+          assertThrows(IllegalStateException.class, revisioned::getPreviousRevisionNumber, "node " + key);
+          refused++;
+        }
+        seen.add(kind);
+      }
+      assertTrue(seen.size() > 9, "only " + seen);
+      assertTrue(refused > 100, "only " + refused);
+    }
+  }
+
+  private static long keyOfAnotherKind(final JsonNodeReadOnlyTrx cursor, final long key) {
+    final NodeKind kind = cursor.getKind();
+    long other = key;
+    do {
+      other = other == 1_000
+          ? 2
+          : other + 1;
+      assertTrue(cursor.moveTo(other));
+    } while (cursor.getKind() == kind);
+    return other;
   }
 
   // ------------------------------------------------------------------------------------- damage

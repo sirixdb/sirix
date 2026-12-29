@@ -29,7 +29,6 @@
 package io.sirix.node.json;
 
 import io.sirix.node.AbstractFlyweightNode;
-import io.sirix.page.row.RowPage;
 import io.sirix.page.row.RowRecord;
 import io.sirix.utils.ToStringHelper;
 import java.util.Arrays;
@@ -258,12 +257,9 @@ public final class StringNode extends AbstractFlyweightNode
     parentKey = record.parentKey();
     rightSiblingKey = record.rightSiblingKey();
     leftSiblingKey = record.leftSiblingKey();
-    previousRevision = record.previousRevision();
-    lastModifiedRevision = record.lastModifiedRevision();
-    metadataParsed = true;
+    metadataParsed = false;
     valueParsed = false;
-    lazySource = record.page();
-    valueOffset = record.valueReference();
+    lazySource = record;
     isCompressed = false;
     fsstSymbolTable = null;
     decodedValue = null;
@@ -271,13 +267,23 @@ public final class StringNode extends AbstractFlyweightNode
 
   @Override
   public void detachRow() {
+    parseMetadataFields();
     parseValueField();
     lazySource = null;
   }
 
-  /** The value of a view of a row page, which the lazy source is then. */
+  /** The fields of a view of a row page, whose record the lazy source is then. */
+  private void readRowFields() {
+    final RowRecord row = ((RowRecord) lazySource).at(nodeKey);
+    previousRevision = row.previousRevision();
+    lastModifiedRevision = row.lastModifiedRevision();
+    metadataParsed = true;
+  }
+
+  /** The value of a view of a row page, whose record the lazy source is then. */
   private void readRowValue() {
-    value = ((RowPage) lazySource).text(valueOffset);
+    final RowRecord row = ((RowRecord) lazySource).at(nodeKey);
+    value = row.page().text(row.valueReference());
     valueParsed = true;
   }
 
@@ -370,8 +376,9 @@ public final class StringNode extends AbstractFlyweightNode
       return false;
     }
     if (page == null) {
-      if (!valueParsed && lazySource instanceof RowPage rows) {
-        return rows.isText(valueOffset, expected);
+      if (!valueParsed && lazySource instanceof RowRecord record) {
+        final RowRecord row = record.at(nodeKey);
+        return row.page().isText(row.valueReference(), expected);
       }
     } else if (!valueParsed) {
       final int payloadFieldOff =
@@ -1018,6 +1025,10 @@ public final class StringNode extends AbstractFlyweightNode
     }
 
     BytesIn<?> bytesIn = createBytesIn(lazyOffset);
+    if (bytesIn == null) {
+      readRowFields();
+      return;
+    }
 
     this.previousRevision = DeltaVarIntCodec.decodeSigned(bytesIn);
     this.lastModifiedRevision = DeltaVarIntCodec.decodeSigned(bytesIn);
@@ -1037,6 +1048,10 @@ public final class StringNode extends AbstractFlyweightNode
 
     // Must parse metadata first to know where value starts
     if (!metadataParsed) {
+      if (lazySource instanceof RowRecord) {
+        readRowValue(); // a row says where its values are
+        return;
+      }
       parseMetadataFields();
     }
 
@@ -1072,7 +1087,7 @@ public final class StringNode extends AbstractFlyweightNode
       var bytesIn = new ByteArrayBytesIn(bytes);
       bytesIn.position(offset);
       return bytesIn;
-    } else if (lazySource instanceof RowPage) {
+    } else if (lazySource instanceof RowRecord) {
       return null;
     } else {
       throw new IllegalStateException("Unknown lazy source type: " + lazySource.getClass());

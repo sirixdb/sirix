@@ -97,6 +97,9 @@ final class RowLeafConformanceTest {
     kinds.put("getObjectKeyFirstChildKeyFromSlot", named);
     kinds.put("getObjectKeyParentKeyFromSlot", named);
     kinds.put("getObjectKeyPathNodeKeyFromSlot", named);
+    final Set<Integer> texts = Set.of(NodeKind.OBJECT_NAMED_STRING.getId() & 0xFF);
+    kinds.put("readFusedObjectNamedStringBytes", texts);
+    kinds.put("readFusedObjectNamedStringStoredBytes", texts);
     return kinds;
   }
 
@@ -137,7 +140,7 @@ final class RowLeafConformanceTest {
       case long[] longs -> Arrays.toString(longs);
       case Object[] objects -> Arrays.deepToString(objects);
       case MemorySegment segment -> Arrays.toString(segment.toArray(ValueLayout.JAVA_BYTE));
-      case PageReference reference -> "reference " + reference.getKey() + ' ' + reference.getHash();
+      case PageReference reference -> "reference " + reference.getKey() + ' ' + Arrays.toString(reference.getHash());
       case Map.Entry<?, ?> entry -> entry.getKey() + "=" + value(entry.getValue());
       case Map<?, ?> map -> new TreeSet<>(map.entrySet().stream().map(RowLeafConformanceTest::value)
                                              .map(Object::toString).toList());
@@ -195,10 +198,15 @@ final class RowLeafConformanceTest {
         slots.replaceAll(slot -> slot >>> 6);
       }
       final Set<Integer> kinds = KINDS.get(method.getName());
-      for (final int slot : slots) {
-        if (kinds != null && !kinds.contains(slotted.getSlotNodeKindId(slot))) {
-          continue;
+      if (kinds != null) {
+        slots.clear();
+        for (final int slot : populated) {
+          if (kinds.contains(slotted.getSlotNodeKindId(slot)) && slots.size() < 40) {
+            slots.add(slot);
+          }
         }
+      }
+      for (final int slot : slots) {
         final KeyValueLeafPage page = RowPageReaderPropertyTest.open(image, shapes);
         try {
           final Object[] arguments = arguments(method, slotted.getPageKey(), slot);
@@ -318,6 +326,36 @@ final class RowLeafConformanceTest {
         target.close();
       }
     });
+  }
+
+  /** Few pages of the other tests are large; the slotted form of one may be four times as large as those. */
+  @Test
+  void theSlottedFormOfALargePageHasEveryRecord() {
+    for (final int bytes : new int[] {40, 63, 64, 65, 130, 230}) {
+      final List<RowRecordFixture> records = new ArrayList<>();
+      final Random random = new Random(bytes);
+      final long firstKey = 3L * PageLayout.SLOT_COUNT;
+      for (int slot = 0; slot < PageLayout.SLOT_COUNT; slot++) {
+        final byte[] text = new byte[bytes];
+        random.nextBytes(text);
+        records.add(new RowRecordFixture(slot, NodeKind.STRING_VALUE.getId(),
+            new long[] {0, firstKey + slot + 1, firstKey + slot - 1, -1, -1}, 0, 0, 0, 0, 1, 1,
+            RowRecordFixture.text(text)));
+      }
+      final KeyValueLeafPage slotted = RowPageFixture.page(3, 1, records);
+      final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+      final KeyValueLeafPage page = RowPageReaderPropertyTest.open(
+          RowPageRoundTrip.encode(RowPageFixture.CONFIG, slotted, shapes), shapes.table());
+      try {
+        assertEquals(PageLayout.SLOT_COUNT, page.populatedSlotCount());
+        for (int slot = 0; slot < PageLayout.SLOT_COUNT; slot++) {
+          assertArrayEquals(slotted.getSlotAsByteArray(slot), page.getSlotAsByteArray(slot), bytes + " slot " + slot);
+        }
+      } finally {
+        page.close();
+        slotted.close();
+      }
+    }
   }
 
   /** The slotted form is made once, belongs to the memory of the page and is released with it. */

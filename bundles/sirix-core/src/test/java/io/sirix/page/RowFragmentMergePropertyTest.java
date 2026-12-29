@@ -137,7 +137,6 @@ final class RowFragmentMergePropertyTest {
       if (inRest) {
         assertArrayEquals(said.record().image(firstKey), rest.getSlotAsByteArray(slot));
       } else if (rows.covers(slot)) {
-        assertTrue(reader.moveTo(rows, slot));
         RowPageReaderPropertyTest.requireRecord(rows, reader, said.record(), firstKey);
       }
     }

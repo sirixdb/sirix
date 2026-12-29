@@ -286,6 +286,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   private @Nullable ShapeTable shapes;
   /** Where the shapes of the pages come from that this reader opens, {@code null} for {@link #shapes()}. */
   private volatile @Nullable Supplier<ShapeTable> shapesOfPages;
+  /** Reads single records from pages of rows; the thread that uses the reader has it. */
+  private @Nullable RowRecord rowRecord;
 
   /**
    * {@link NamePage} of this revision, resolved LAZILY through {@link #namePage()}.
@@ -780,22 +782,27 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    */
   private @Nullable DataRecord getRecordFromRows(final KeyValueLeafPage page, final RowPage rows, final long nodeKey,
       final int offset) {
-    final RowRecord record = new RowRecord();
-    if (!record.moveTo(rows, offset)) {
-      final KeyValueLeafPage rest = page.slottedRest();
-      return rest == null
-          ? null
-          : getRecordFromSlottedPage(rest, nodeKey, offset);
+    RowRecord record = rowRecord;
+    if (record == null) {
+      record = new RowRecord();
+      rowRecord = record;
     }
-    if (record.isRemoved()) {
-      return new DeletedNode(new NodeDelegate(nodeKey, 0, resourceConfig.nodeHashFunction, 0, 0, (SirixDeweyID) null));
-    }
-    if (record.hasOverflowValue()) {
-      return null;
-    }
-    final FlyweightNode node = FlyweightNodeFactory.createFromRow(record, resourceConfig.nodeHashFunction);
-    node.detachRow();
-    return (DataRecord) node;
+    return switch (record.moveTo(rows, offset)) {
+      case RowRecord.NO_ROW -> {
+        final KeyValueLeafPage rest = page.slottedRest();
+        yield rest == null
+            ? null
+            : getRecordFromSlottedPage(rest, nodeKey, offset);
+      }
+      case RowRecord.REMOVED -> new DeletedNode(
+          new NodeDelegate(nodeKey, 0, resourceConfig.nodeHashFunction, 0, 0, (SirixDeweyID) null));
+      case RowRecord.OVERFLOW -> null;
+      default -> {
+        final FlyweightNode node = FlyweightNodeFactory.createFromRow(record, resourceConfig.nodeHashFunction);
+        node.detachRow();
+        yield (DataRecord) node;
+      }
+    };
   }
 
   /**

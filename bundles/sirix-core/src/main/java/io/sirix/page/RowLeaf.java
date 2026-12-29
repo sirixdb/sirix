@@ -306,7 +306,8 @@ final class RowLeaf {
             record = new byte[2 * decoder.maxBytes(i)];
           }
           final int length = decoder.writeRecord(i, record);
-          System.arraycopy(record, 0, heap, reserve(slot, length, decoder.directoryKind(i)), length);
+          final int at = reserve(slot, length, decoder.directoryKind(i)); // may replace the heap
+          System.arraycopy(record, 0, heap, at, length);
         }
       }
     }

@@ -203,13 +203,24 @@ public final class ObjectNamedBooleanNode extends AbstractFlyweightNode
     parentKey = record.parentKey();
     rightSiblingKey = record.rightSiblingKey();
     leftSiblingKey = record.leftSiblingKey();
-    nameKey = record.nameKey();
-    pathNodeKey = record.pathNodeKey();
-    previousRevision = record.previousRevision();
-    lastModifiedRevision = record.lastModifiedRevision();
-    value = record.booleanValue();
-    lazyFieldsParsed = true;
+    lazyFieldsParsed = false;
+    lazySource = record;
+  }
+
+  @Override
+  public void detachRow() {
+    parseLazyFields();
     lazySource = null;
+  }
+
+  /** What a view of a row page reads when somebody asks. */
+  private void parseRowFields(final RowRecord row) {
+    nameKey = row.nameKey();
+    pathNodeKey = row.pathNodeKey();
+    previousRevision = row.previousRevision();
+    lastModifiedRevision = row.lastModifiedRevision();
+    value = row.booleanValue();
+    lazyFieldsParsed = true;
   }
 
   public boolean isBound() {
@@ -796,6 +807,9 @@ public final class ObjectNamedBooleanNode extends AbstractFlyweightNode
     } else if (lazySource instanceof byte[] bytes) {
       bytesIn = new ByteArrayBytesIn(bytes);
       bytesIn.position(lazyOffset);
+    } else if (lazySource instanceof RowRecord row) {
+      parseRowFields(row.at(nodeKey));
+      return;
     } else {
       throw new IllegalStateException("Unknown lazy source type: " + lazySource.getClass());
     }

@@ -4,6 +4,7 @@
 package io.sirix.page;
 
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexType;
 import io.sirix.io.Writer;
 import io.sirix.node.Bytes;
@@ -98,6 +99,9 @@ public final class RowPagesInStores {
       SLOTTED_PAGES.incrementAndGet();
       return null;
     }
+    if (!config.byteHandlePipeline.isEmpty()) {
+      return declined("its bytes are encrypted, which this helper cannot undo");
+    }
     final PagePersister persister = new PagePersister();
     if (page.getCompressedSegment() == null && page.getBytes() == null) {
       persister.serializePage(config, Bytes.elasticOffHeapByteBuffer(), page, SerializationType.DATA);
@@ -106,11 +110,16 @@ public final class RowPagesInStores {
     final byte[] stored = cached != null
         ? cached.toArray(ValueLayout.JAVA_BYTE)
         : page.getBytes().toByteArray();
-    if (!config.byteHandlePipeline.isEmpty()) {
-      throw new IllegalStateException("These tests use resources whose pages are not compressed once more");
+    final KeyValueLeafPage slotted;
+    try {
+      slotted = (KeyValueLeafPage) persister.deserializePage(config,
+          new MemorySegmentBytesIn(MemorySegment.ofArray(stored)), SerializationType.DATA);
+    } catch (final SirixIOException e) {
+      if (!String.valueOf(e.getMessage()).contains("carries a global-dictionary tag")) {
+        throw e;
+      }
+      return declined("its texts are numbers in a dictionary that this helper cannot read");
     }
-    final KeyValueLeafPage slotted = (KeyValueLeafPage) persister.deserializePage(config,
-        new MemorySegmentBytesIn(MemorySegment.ofArray(stored)), SerializationType.DATA);
     try {
       final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer();
       final ShapeAppender appender = choice.shapes(page.getPageKey(), shapes.get());
@@ -119,11 +128,7 @@ public final class RowPagesInStores {
         reason = RowFormChoice.write(sink, config, slotted, 0, appender, RowPageRoundTrip.ALWAYS);
       }
       if (reason != null) {
-        SLOTTED_PAGES.incrementAndGet();
-        synchronized (RowPagesInStores.class) {
-          DECLINED.merge(reason, 1, Integer::sum);
-        }
-        return null;
+        return declined(reason);
       }
       ROW_PAGES.incrementAndGet();
       final KeyValueLeafPage substitute =
@@ -133,6 +138,12 @@ public final class RowPagesInStores {
     } finally {
       slotted.close();
     }
+  }
+
+  private static synchronized @Nullable KeyValueLeafPage declined(final String reason) {
+    SLOTTED_PAGES.incrementAndGet();
+    DECLINED.merge(reason, 1, Integer::sum);
+    return null;
   }
 
   /** Whether a stored image is a row page, for tests that look into a file. */

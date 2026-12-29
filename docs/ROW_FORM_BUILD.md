@@ -2,11 +2,12 @@
 
 The row form stores the records of a document page as rows with a common shape. The specification is
 [FMT-260 to FMT-273](../spec/FMT-disk-format.md#fmt-260--row-page). This document is for whoever builds
-the reader and the writer: what exists, how to call it, what was decided on the way and what the other
+the writer and the scans: what exists, how to call it, what was decided on the way and what the other
 choice would have cost.
 
-**Nothing calls it yet.** No store has a row page or a shape table. Page kind 22 is still refused as
-reserved when a page is read (FMT-269); it is assigned together with the reader.
+**Stores can be read with row pages, and no writer makes one.** Every page is still written in the slotted
+form. Row pages exist only in stores that a test wrote with the switch described under
+[The switch of the tests](#the-switch-of-the-tests).
 
 ## What is built
 
@@ -17,9 +18,12 @@ reserved when a page is read (FMT-269); it is assigned together with the reader.
 | Encoder | `page/row/RowPageEncoder` and the classes it uses | FMT-260 to FMT-265 |
 | Decoder and checks | `page/row/RowPageDecoder`, `RowPageDirectory`, `page/RowPageCheck` | FMT-268 |
 | Envelope of the page, choice of the form | `page/RowPageImage`, `page/RowFormChoice` | FMT-260, FMT-265 |
+| Page kind 22: read a page, open it with its table | `page/PageKind.ROW_PAGE`, `page/row/RowPageOpener` | FMT-268, FMT-272 |
+| Page in memory, lookup of a record in place | `page/row/RowPage`, `RowRecord` | FMT-272 |
+| Row form inside the page class, merge of fragments, slotted form on demand | `page/RowLeaf`, `page/KeyValueLeafPage` | FMT-272 |
+| Cursor and node views | `AbstractNodeReadOnlyTrx`, `NodeStorageEngineReader`, `bindRow` of the 13 JSON node classes | FMT-272 |
 
-Not built: the page class in memory, its table for reading, the merge of fragments, the cursor and the
-node views (FMT-272), the choice at flush, scans, the second layer (zstd), hashes, DeweyIDs and XML.
+Not built: the choice at flush, scans that read rows, the second layer (zstd), hashes, DeweyIDs and XML.
 
 ## Interfaces
 
@@ -47,33 +51,86 @@ if (reason != null) {
 - An overflow value without its reference throws `IllegalStateException`: the commit has to fail.
 - A page is encoded in the memory of its thread: 0.9 MB for each thread that encodes, 0.4 MB for each that decodes.
 
-### For the reader
+### For whoever reads pages
 
+- `KeyValueLeafPage` stays one final class with two forms inside. `holdsRows()` asks for the form,
+  `rows()` gives the rows to a reader that can use them, and `slottedPageIfPresent()` gives the slotted
+  frame without making one. Every other method answers as on the slotted form; if it has to, the page makes that
+  form **once** and keeps it. `RowLeafConformanceTest` holds every public method to that and fails for a new
+  method that nobody sorted into one of its lists.
+- A row page is read in two steps. `PageKind.ROW_PAGE` reads the envelope and leaves `needsShapes()`; the
+  reader calls `openRows(shapes)` before a cache or another thread sees the page.
+- `RowRecord.moveTo(rows, slot)` is the lookup: a bit in the bitmap of row starts, a population count, the
+  shape of the row and its entry. A record of the same row as the last one skips all of that.
+- `slottedRest()` has the records of a merged page that came from fragments in the slotted form.
+- A removed marker is a record of its own and says that the record is gone. A slot without a row can still have a
+  record: when a page names an overflow page for such a slot, the whole record is there (FMT-260).
 - `StorageEngineReader.shapes()` gives the shape table of the revision. It is read on the first call.
-  Afterwards the call takes no lock and allocates nothing. `ShapeTable.entries()` with `firstLong(shape)`
-  gives the records of a shape, four longs each, laid out as `ShapeEntry` says: one record of an object
-  behind the other, half a cache line each.
-- `PageKind.deserializePage` has no reader and no table. A row page therefore needs its table handed in
-  from outside, as FSST symbol tables are today, or opened in two steps.
-- `RowPageDirectory` checks a page and works out every place: slot and shape of each row, the five lanes,
-  and for each shape and value the bit, the distance of two rows and the width. The page in memory
-  needs a compact copy of these numbers; the arrays in the class are working memory of the thread.
-- The body can be read in place. It wants eight readable bytes behind its end (`RowPageImage.SLACK_BYTES`),
-  which are not stored.
-- The table can be shared by all pages with equal shapes and widths. The prototype's table was larger
-  than the page itself for wide rows: 5.3 kB beside 2.8 kB for ClickBench.
-- `RowPageDecoder.writeRecord` gives a record exactly as the slotted form has it. The first change of a page can
-  use it to make the slotted page.
-- A removed marker is a record of its own and says that the record is gone. A merge must not take it
-  for a missing one.
-- A slot without a row can still have a record: when a page names an overflow page for such a slot, the
-  whole record is there (FMT-260). Today's writer does this when a text is updated to one of several
-  thousand bytes, and a fragment can consist of nothing else. A merge has to count such a slot as filled.
+  Afterwards the call takes no lock and allocates nothing.
 
 ### For tools
 
 `RowPageCheck.check(image, table)` decodes every record, encodes it again and compares the images. It
 takes the table of any revision that is not older than the page.
+
+## What each piece of code does with a row page
+
+There are three answers. **In place:** it reads the rows. **Slotted:** it asks the page, which makes the
+slotted form of its records once and keeps it; the answer is right and costs that work. **Refused:** it is told by
+name that a row page has none of what it asks for, and takes its other way. Nothing answers wrongly in silence:
+the class of the page is the only way to its memory, and `RowLeafConformanceTest` compares every public method.
+
+| Code | Lines | With a row page |
+|---|---|---|
+| **Reader and cursor** (`sirix-core`) | | |
+| `NodeStorageEngineReader`: record by key | 682, 732, 3297 | in place; a value in an overflow page is read from there |
+| the same: slot for a cursor on another page | 1607, 1711 | in place; `SlotLocation.data()` is `null` for rows and the cursor binds the row |
+| the same: open a page, all fragments of a chain | 1859, 3118 | opens the rows with the shape table of the revision, merges them in place |
+| the same: is the cached page alive | 2209, 2237, 2243, 3361 | asks for a form of any kind |
+| the same: columns without the page | 2440, 2607 | refused: `null` when a page or a fragment is of rows, so the caller reads the page (FMT-272, rule 12) |
+| the same: columns of a page in memory | 2470, 2505 | slotted: made from all records of the page |
+| the same: symbol tables, texts that are numbers in a dictionary | 1127, 1255, 2151, 3255 | a row page has neither, and says so |
+| `AbstractNodeReadOnlyTrx`: move | 800, 949, 1081 | in place |
+| the same: move of a writer | 1348 | slotted, for its pages are changed |
+| node views of `node/json` | `bindRow` | in place |
+| `XmlNodeFactoryImpl`, XML node views | all | an XML store has no row page |
+| **Writer** (`sirix-core`) | | |
+| `NodeStorageEngineWriter`: record to change, slot to copy | 1410, 1439, 1456, 1506, 1527 | slotted: the first change makes that form of the whole page |
+| the same: page to write | 3950, 3972, 4041, 5241 | slotted, the only form a writer has today |
+| the same: samples for a symbol table | 4766 | slotted |
+| `VersioningType`: copy of the last pages for a change | 76, 177, 198, 281, 398, 492, 642, 749, 932, 1094 | slotted |
+| the same: merge beside rows | 1110 | in place for the fragments of rows |
+| `PageKind`: write a page | 1855, 1877, 2048, 2140, 2200 | slotted |
+| `NodeHistoryEncoder`, `GlobalValueDictionaryWriter`, `ElisionDeriver` | writer only | slotted |
+| `JsonNodeFactoryImpl`, `WorkerPageBuilder`, `ParallelBulkJsonImporter` | new records | see only pages that they made, or slotted through the methods above |
+| `FileChannelWriter` | 1455 to 1459 | takes the image that is there and does not look inside |
+| **Whole pages** (`sirix-core`) | | |
+| `PageScanIterator`, `ColumnarPageExtractor` | 132; 102, 244 | slotted |
+| `DiffReadPageCandidates` (difference of two revisions) | 136 to 192 | slotted: compares the bytes of the records, which come back as they were |
+| `JsonReplayPageWalk` (replay of changes) | 151 to 168 | slotted |
+| `DocumentLongColumn`, `PreparedLongReader`, `PreparedScalarReader` | their pages | refused through the reads of columns above |
+| **Tools and copies** | | |
+| export (`JsonSerializer`, `JsonRecordSerializer`) and every axis | | the cursor, in place |
+| building of name, path, value, valid-time and projection indexes | | the cursor, in place |
+| difference by hash or by structure, update of hashes | | the cursor, in place |
+| `BackupManager` | 338, 345, 614 | copies files; the format check comes first |
+| `RowPageCheck` (verification) | all | its purpose |
+| `PageSectionDiag` | all | counts only the parts of slotted pages, and is off by default |
+| `StorageProfiler` (benchmarks) | 45 | knows the kind by name now; it had counted it as unrecognized |
+| `CursorGuardCostBenchmark`, `PageRangeScanProbeMain` (benchmarks) | 254; 162 | make their own stores, without row pages |
+| **Queries** (`sirix-query`) | | |
+| `SirixVectorizedExecutor`: columns without the page | 10491, 10846, 24467, 29963, 30066, 30118 | refused, then the page |
+| the same: scans over pages | 3927, 4284, 4449, 5567, 5622, 5910, 10201, 10318, 13307, 24104, 24404, 24482, 24696, 24964 | slotted |
+| `DirectPageScanner`, `ArrayPageRangeSequence`, `ColumnarScanAxis` | 74, 80, 125; 162 to 202; 156 | slotted |
+| `PrefetchingDescendantAxis` (`sirix-kotlin-api`) | 326 | loads the page and does not look inside |
+
+How this was checked: the whole test suite of `sirix-query` and of `sirix-core` ran once with every document page
+that can be one as a row page (see [Proof that nothing is lost](#proof-that-nothing-is-lost)), and
+`RowPageQueryConformanceTest` compares 31 queries over three revisions with a store in the slotted form.
+
+A slotted form that is made on demand is counted in the memory of the page. The cache weighs a page when it
+comes in, so it learns of the frame only when the page comes in again. Today's columns that are made on
+demand behave in the same way.
 
 ## Sizes
 
@@ -198,6 +255,14 @@ The histories clear the caches after a truncation: what a process keeps in memor
 touched has a task of its own. They also leave out one length of text. `FULL` versioning misreads a text of 1,009 to 1,014 bytes on this base; main has the
 repair (#1682). Example: store `["x",["y",<text of 1,009 bytes>]]`, commit, reopen, remove the inner array:
 `NegativeArraySizeException`.
+
+### The switch of the tests
+
+No writer makes a row page yet, so the histories need one that does. `NodeStorageEngineWriter.STORAGE_OF_TESTS` is a
+package-private field of a test-only purpose: a test puts a function there that wraps the storage of each new
+writer. `RowPagesInStores` replaces the image of a page that is about to be written by its row form. No property,
+no option and no public method reaches the field, and it is `null` outside tests. **It goes before the format is
+frozen**: the writer takes its place, and the histories then run with the writer's own choice.
 
 ## Mutation testing
 

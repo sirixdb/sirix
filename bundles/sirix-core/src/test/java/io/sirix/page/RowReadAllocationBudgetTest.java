@@ -1,0 +1,220 @@
+/*
+ * Copyright (c) 2026, SirixDB. All rights reserved.
+ */
+package io.sirix.page;
+
+import com.sun.management.ThreadMXBean;
+import io.sirix.access.DatabaseConfiguration;
+import io.sirix.access.Databases;
+import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.page.RowPagesSwitch;
+import io.sirix.api.Database;
+import io.sirix.api.json.JsonNodeReadOnlyTrx;
+import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.api.json.JsonResourceSession;
+import io.sirix.budget.ZeroAllocationBudget;
+import io.sirix.budget.ZeroAllocationBudget.Lane;
+import io.sirix.budget.ZeroAllocationBudget.Windows;
+import io.sirix.page.row.RowPage;
+import io.sirix.page.row.RowRecord;
+import io.sirix.page.row.RowRecordFixture;
+import io.sirix.page.row.ShapeAppender;
+import io.sirix.page.row.ShapeTable;
+import io.sirix.page.row.ValueClass;
+import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.spec.Verifies;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Isolated;
+
+import java.lang.management.ManagementFactory;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * FMT-272, <em>Work</em>: a lookup on a row page and a read of its fields, numbers and texts into a
+ * buffer allocate 0 bytes, a cursor that stays on the page as well, and what is allocated when a page is
+ * opened does not grow with its records.
+ */
+@Isolated
+@Verifies("FMT-272")
+final class RowReadAllocationBudgetTest {
+
+  private static final int OPERATIONS = 200;
+  private static final int SECOND_FRAME = 200;
+  private static final byte[] TIME = RowRecordFixture.text("2024-02-29T10:11:12Z");
+
+  @TempDir
+  private Path directory;
+
+  /** {@code records} records in rows of four: an object with a number, a text or time, and another text. */
+  private static KeyValueLeafPage page(final int records) {
+    final List<RowRecordFixture> rows = new ArrayList<>();
+    for (int slot = 0; slot < records; slot += 4) {
+      final long[] links = {slot, -1, -1, -1, -1};
+      rows.add(new RowRecordFixture(slot, 24, new long[] {5_000, slot + 4, slot == 0
+          ? -1
+          : slot - 4, slot + 1, slot + 3}, 3, 3, 0, 0, -1, slot / 100, null));
+      rows.add(new RowRecordFixture(slot + 1, 49, links, 0, 0, 1, 1, -1, slot / 100,
+          RowRecordFixture.number(3, slot * 1_000L)));
+      rows.add(new RowRecordFixture(slot + 2, 50, links, 0, 0, 2, 2, -1, slot / 100, slot % 8 == 0
+          ? TIME
+          : RowRecordFixture.text("word " + slot % 3)));
+      rows.add(new RowRecordFixture(slot + 3, 50, links, 0, 0, 3, 3, -1, slot / 100,
+          RowRecordFixture.text("own text " + slot)));
+    }
+    return RowPageFixture.page(0, 9, rows);
+  }
+
+  private static long read(final RowPage rows, final RowRecord record, final int slot, final byte[] text,
+      final long[] number) {
+    if (record.moveTo(rows, slot) <= 0) {
+      return Long.MIN_VALUE;
+    }
+    long sum = record.nodeKey() + record.parentKey() + record.rightSiblingKey() + record.leftSiblingKey()
+        + record.previousRevision() + record.lastModifiedRevision();
+    switch (record.kind()) {
+      case 24 -> sum += record.firstChildKey() + record.lastChildKey() + record.childCount() + record.descendantCount();
+      case 49 -> {
+        rows.readPrimitive(record.valueReference(), number, 0);
+        sum += number[0] + record.nameKey() + record.pathNodeKey();
+      }
+      default -> {
+        sum += rows.copyText(record.valueReference(), text) + record.nameKey() + record.pathNodeKey();
+        if (record.valueClass() == ValueClass.TEXT && rows.isText(record.valueReference(), text)) {
+          sum++;
+        }
+      }
+    }
+    return sum;
+  }
+
+  @Test
+  void readingEveryRecordOfAPageAllocatesNothing() throws Exception {
+    final KeyValueLeafPage slotted = page(PageLayout.SLOT_COUNT);
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final KeyValueLeafPage page =
+        RowPageReaderPropertyTest.open(RowPageRoundTrip.encode(RowPageFixture.CONFIG, slotted, shapes), shapes.table());
+    final RowPage rows = page.rows();
+    assertNotNull(rows);
+    final RowRecord record = new RowRecord();
+    final byte[] text = new byte[64];
+    final long[] number = new long[1];
+    long once = 0;
+    for (int slot = 0; slot < PageLayout.SLOT_COUNT; slot++) {
+      once += read(rows, record, slot, text, number);
+    }
+    final Windows windows = ZeroAllocationBudget.assertAllocatesNothing(Lane.NO_TOP_TIER, "reading a row page",
+        OPERATIONS, 3, (operations, plantedObjects) -> {
+          long sum = 0;
+          for (int i = 0; i < operations; i++) {
+            // 389 is odd, so every slot comes once and hardly two of one row behind each other.
+            for (int slot = 0, n = 0; n < PageLayout.SLOT_COUNT; n++, slot = slot + 389 & PageLayout.SLOT_COUNT - 1) {
+              sum += read(rows, record, slot, text, number);
+            }
+            if (i < plantedObjects) {
+              ZeroAllocationBudget.plant();
+            }
+          }
+          return sum;
+        });
+    assertEquals(once * OPERATIONS, windows.results()[0]);
+    page.close();
+    slotted.close();
+  }
+
+  private static long walk(final JsonNodeReadOnlyTrx cursor, final long from) {
+    long sum = 0;
+    cursor.moveTo(from);
+    do {
+      final long object = cursor.getNodeKey();
+      sum += object + cursor.getChildCount() + cursor.getDescendantCount();
+      cursor.moveToFirstChild();
+      do {
+        sum += cursor.getNodeKey() + cursor.getNameKey() + cursor.getPathNodeKey() + cursor.getParentKey()
+            + cursor.getLeftSiblingKey() + cursor.getKind().getId();
+      } while (cursor.moveToRightSibling());
+      cursor.moveToParent();
+    } while (cursor.moveToRightSibling() && cursor.getNodeKey() < 900);
+    return sum;
+  }
+
+  @Test
+  void aCursorThatStaysOnAPageOfRowsAllocatesNothing() throws Exception {
+    final Path file = directory.resolve("db");
+    Databases.createJsonDatabase(new DatabaseConfiguration(file));
+    try (final RowPagesSwitch _ = RowPagesSwitch.on();
+        final Database<JsonResourceSession> database = Databases.openJsonDatabase(file)) {
+      database.createResource(ResourceConfiguration.newBuilder("r").build());
+      try (final JsonResourceSession session = database.beginResourceSession("r");
+          final JsonNodeTrx writer = session.beginNodeTrx()) {
+        final StringBuilder document = new StringBuilder("[{\"n\":0,\"t\":\"zero\",\"b\":true,\"z\":null}");
+        for (int i = 1; i < 400; i++) {
+          document.append(",{\"n\":").append(i).append(",\"t\":\"text ").append(i).append("\",\"b\":true,\"z\":null}");
+        }
+        writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(document.append(']').toString()));
+      }
+    }
+    Databases.clearGlobalCaches();
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(file);
+        final JsonResourceSession session = database.beginResourceSession("r");
+        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx()) {
+      cursor.moveToDocumentRoot();
+      cursor.moveToFirstChild();
+      cursor.moveToFirstChild();
+      final long first = cursor.getNodeKey();
+      final long expanded = RowLeaf.expandedPages();
+      final long once = walk(cursor, first);
+      final Windows windows = ZeroAllocationBudget.assertAllocatesNothing(Lane.NO_TOP_TIER, "a cursor on a row page",
+          OPERATIONS, 3, (operations, plantedObjects) -> {
+            long sum = 0;
+            for (int i = 0; i < operations; i++) {
+              sum += walk(cursor, first);
+              if (i < plantedObjects) {
+                ZeroAllocationBudget.plant();
+              }
+            }
+            return sum;
+          });
+      assertEquals(once * OPERATIONS, windows.results()[0]);
+      assertEquals(expanded, RowLeaf.expandedPages(), "the page made its slotted form");
+    }
+  }
+
+  private static long bytesToOpen(final byte[] image, final ShapeTable shapes) {
+    final ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+    long least = Long.MAX_VALUE;
+    // The least of many: what else a thread allocates now and then does not belong to the page.
+    for (int i = 0; i < 200; i++) {
+      final long before = threads.getCurrentThreadAllocatedBytes();
+      final KeyValueLeafPage page = RowPageReaderPropertyTest.open(image, shapes);
+      least = Math.min(least, threads.getCurrentThreadAllocatedBytes() - before);
+      page.close();
+    }
+    return least;
+  }
+
+  @Test
+  void openingAPageAllocatesNothingForItsRecords() {
+    long expected = -1;
+    for (final int records : new int[] {4, 64, 512, PageLayout.SLOT_COUNT}) {
+      final KeyValueLeafPage slotted = page(records);
+      final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+      final byte[] image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, slotted, shapes);
+      final long bytes = bytesToOpen(image, shapes.table());
+      if (expected < 0) {
+        expected = bytes;
+      }
+      // A table that does not fit behind the body takes a second frame, whose view is an object or two. One
+      // object for each of the 256 rows of the last page would be 4 kB.
+      assertTrue(bytes <= expected + SECOND_FRAME, "a page of " + records + " records allocates " + bytes
+          + " bytes, one of 4 records " + expected);
+      slotted.close();
+    }
+  }
+}

@@ -240,15 +240,26 @@ public final class ObjectNamedArrayNode extends AbstractTrailingCountFlyweightNo
     leftSiblingKey = record.leftSiblingKey();
     firstChildKey = record.firstChildKey();
     lastChildKey = record.lastChildKey();
-    nameKey = record.nameKey();
-    pathNodeKey = record.pathNodeKey();
-    previousRevision = record.previousRevision();
-    lastModifiedRevision = record.lastModifiedRevision();
-    childCount = record.childCount();
-    descendantCount = record.descendantCount();
+    lazyFieldsParsed = false;
+    lazySource = record;
+  }
+
+  @Override
+  public void detachRow() {
+    parseLazyFields();
+    lazySource = null;
+  }
+
+  /** What a view of a row page reads when somebody asks. */
+  private void parseRowFields(final RowRecord row) {
+    nameKey = row.nameKey();
+    pathNodeKey = row.pathNodeKey();
+    previousRevision = row.previousRevision();
+    lastModifiedRevision = row.lastModifiedRevision();
+    childCount = row.childCount();
+    descendantCount = row.descendantCount();
     hash = 0;
     lazyFieldsParsed = true;
-    lazySource = null;
   }
 
   public boolean isBound() {
@@ -970,6 +981,9 @@ public final class ObjectNamedArrayNode extends AbstractTrailingCountFlyweightNo
     } else if (lazySource instanceof byte[] bytesArr) {
       bytesIn = new ByteArrayBytesIn(bytesArr);
       bytesIn.position(lazyOffset);
+    } else if (lazySource instanceof RowRecord row) {
+      parseRowFields(row.at(nodeKey));
+      return;
     } else {
       throw new IllegalStateException("Unknown lazy source type: " + lazySource.getClass());
     }

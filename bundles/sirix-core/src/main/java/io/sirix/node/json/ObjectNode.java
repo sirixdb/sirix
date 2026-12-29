@@ -271,13 +271,24 @@ public final class ObjectNode extends AbstractTrailingCountFlyweightNode
     leftSiblingKey = record.leftSiblingKey();
     firstChildKey = record.firstChildKey();
     lastChildKey = record.lastChildKey();
-    previousRevision = record.previousRevision();
-    lastModifiedRevision = record.lastModifiedRevision();
-    childCount = record.childCount();
-    descendantCount = record.descendantCount();
+    lazyFieldsParsed = false;
+    lazySource = record;
+  }
+
+  @Override
+  public void detachRow() {
+    parseLazyFields();
+    lazySource = null;
+  }
+
+  /** What a view of a row page reads when somebody asks. */
+  private void parseRowFields(final RowRecord row) {
+    previousRevision = row.previousRevision();
+    lastModifiedRevision = row.lastModifiedRevision();
+    childCount = row.childCount();
+    descendantCount = row.descendantCount();
     hash = 0;
     lazyFieldsParsed = true;
-    lazySource = null;
   }
 
   /** Check if this node is bound to a page MemorySegment. */
@@ -1072,6 +1083,9 @@ public final class ObjectNode extends AbstractTrailingCountFlyweightNode
     } else if (lazySource instanceof byte[] bytes) {
       bytesIn = new ByteArrayBytesIn(bytes);
       bytesIn.position(lazyOffset);
+    } else if (lazySource instanceof RowRecord row) {
+      parseRowFields(row.at(nodeKey));
+      return;
     } else {
       throw new IllegalStateException("Unknown lazy source type: " + lazySource.getClass());
     }
