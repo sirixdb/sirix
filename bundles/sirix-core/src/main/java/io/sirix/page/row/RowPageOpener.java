@@ -101,8 +101,9 @@ public final class RowPageOpener {
     }
     shapes = directory.shapes;
     final int textsEnd = directory.placeTexts(bodyBytes);
-    if (textsEnd != bodyBytes) {
-      texts = ScratchBytes.withRoom(texts, textsEnd - bodyBytes);
+    final int textBytes = textsEnd - bodyBytes;
+    if (textBytes != 0) {
+      texts = ScratchBytes.withRoom(texts, textBytes + Long.BYTES);
       directory.writeTexts(image, texts, bodyBytes);
     }
     final int used = place(aligned(textsEnd), 1, directory.columns.places);
@@ -115,7 +116,7 @@ public final class RowPageOpener {
       MemorySegment.copy(image, 0, frame, 0, bodyBytes);
       RowFrames.release(image);
     }
-    MemorySegment.copy(texts, 0, frame, ValueLayout.JAVA_BYTE, bodyBytes, textsEnd - bodyBytes);
+    MemorySegment.copy(texts, 0, frame, ValueLayout.JAVA_BYTE, bodyBytes, textBytes);
     writeLanes(bodyBytes, textsEnd);
     for (int shape = 0; shape < shapes; shape++) {
       writeShape(shape, directory.firstLongOfShape[shape],

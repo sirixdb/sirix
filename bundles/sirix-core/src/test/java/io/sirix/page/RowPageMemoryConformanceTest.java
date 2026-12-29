@@ -3,6 +3,8 @@
  */
 package io.sirix.page;
 
+import io.sirix.node.BytesIn;
+import io.sirix.node.Bytes;
 import io.sirix.cache.Allocators;
 import io.sirix.cache.FrameSlotAllocator;
 import io.sirix.exception.SirixIOException;
@@ -20,6 +22,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.lang.reflect.Proxy;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.util.ArrayList;
@@ -119,6 +122,20 @@ final class RowPageMemoryConformanceTest {
     final int[] body = new int[1];
     final int used = bytesWithTexts(List.of(PackedColumnFixture.texts(texts)), bytes -> body[0] = bytes);
     assertEquals(aligned(body[0] + 2 * Long.BYTES + texts.length * (digits + 1)), used);
+  }
+
+  /** The largest code that the divisor leaves in the range of a number is no reason for more place. */
+  @Test
+  void aHeldPageHasTheLargestNumberOfADivisorAtItsLength() {
+    final String[] texts = new String[128];
+    for (int i = 0; i < texts.length; i++) {
+      texts[i] = i == 0
+          ? "0"
+          : Long.toString((1L << 53) - i << 10);
+    }
+    final int[] body = new int[1];
+    final int used = bytesWithTexts(List.of(PackedColumnFixture.texts(texts)), bytes -> body[0] = bytes);
+    assertEquals(aligned(body[0] + 2 * Long.BYTES + texts.length * 20), used);
   }
 
   /** A thread opens page after page with the same arrays; a page has no place for what only the one before it had. */
@@ -227,6 +244,27 @@ final class RowPageMemoryConformanceTest {
       page.close();
       assertArrayEquals(before, liveFrames(), "page " + i);
     }
+  }
+
+  /** The file can end, or its device fail, when a page is read. */
+  @Test
+  void aReadThatFailsGivesItsFrameBack() {
+    final byte[] image = RowPageReaderConformanceTest.image(0, RowPageReaderConformanceTest.objects(1, 2),
+        new ShapeAppender(ShapeTable.EMPTY));
+    final BytesIn<?> bytes = Bytes.wrapForRead(image);
+    bytes.readByte();
+    final BytesIn<?> failing = (BytesIn<?>) Proxy.newProxyInstance(BytesIn.class.getClassLoader(),
+        new Class<?>[] {BytesIn.class}, (_, method, arguments) -> {
+          if (arguments != null && arguments.length > 0 && arguments[0] instanceof MemorySegment) {
+            throw new SirixIOException("the file cannot be read");
+          }
+          return method.invoke(bytes, arguments);
+        });
+    final int[] before = liveFrames();
+    final String message = String.valueOf(assertThrows(SirixIOException.class,
+        () -> RowPageImage.readPage(RowPageFixture.CONFIG, failing)).getMessage());
+    assertEquals("the file cannot be read", message);
+    assertArrayEquals(before, liveFrames());
   }
 
   @Test

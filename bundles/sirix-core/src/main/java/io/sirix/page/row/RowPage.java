@@ -595,8 +595,7 @@ public final class RowPage {
 
   /** Whether these bytes stand at a place of the frame. Eight are compared at a time, the last ones twice. */
   private boolean hasBytes(final long at, final byte[] expected) {
-    final int last = expected.length - Long.BYTES;
-    if (last < 0) {
+    if (expected.length >>> 3 == 0) {
       for (int i = 0; i < expected.length; i++) {
         if (frame.get(ValueLayout.JAVA_BYTE, at + i) != expected[i]) {
           return false;
@@ -604,11 +603,13 @@ public final class RowPage {
       }
       return true;
     }
-    for (int i = 0; i < last; i += Long.BYTES) {
-      if (word(at + i) != (long) LONG.get(expected, i)) {
+    int from = 0;
+    for (int words = expected.length - 1 >>> 3; words != 0; words--, from += Long.BYTES) {
+      if (word(at + from) != (long) LONG.get(expected, from)) {
         return false;
       }
     }
+    final int last = expected.length - Long.BYTES;
     return word(at + last) == (long) LONG.get(expected, last);
   }
 

@@ -15,9 +15,11 @@ import io.sirix.spec.Verifies;
 import net.jqwik.api.ForAll;
 import net.jqwik.api.Property;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 
 import java.lang.foreign.ValueLayout;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -27,10 +29,13 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.BiConsumer;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -171,8 +176,166 @@ final class PackedLanePropertyTest {
     }
     lane.selectText(texts.size(), text, selected);
     assertArrayEquals(expected, selected, () -> new String(text, StandardCharsets.ISO_8859_1));
+    final int found = lane.find(text);
     if (any) {
-      assertFalse(lane.find(text) == PackedLane.NO_ROW);
+      assertNotEquals(PackedLane.NO_ROW, found);
     }
+    if (lane.different() != 0) {
+      // The dictionary of a column can have texts of other shapes too.
+      assertNotEquals(PackedLane.BY_TEXT, found);
+      if (found == PackedLane.BY_CODE) {
+        assertArrayEquals(text, bytes(lane, lane.textOfPlace((int) lane.code())));
+      }
+    } else if (found == PackedLane.BY_CODE) {
+      requireCode(lane, texts, text);
+    }
+  }
+
+  /** Codes are as far from each other as the numbers, or that many times less as all numbers can be divided by. */
+  private static void requireCode(final PackedLane lane, final List<byte[]> texts, final byte[] text) {
+    final BigInteger number = number(text);
+    final BigInteger code = codeOf(lane, text);
+    BigInteger divisor = null;
+    for (final byte[] row : texts) {
+      final BigInteger distance = number(row).subtract(number);
+      final BigInteger codes = codeOf(lane, row).subtract(code);
+      assertEquals(distance.signum(), codes.signum());
+      if (distance.signum() != 0) {
+        final BigInteger[] times = distance.divideAndRemainder(codes);
+        assertEquals(BigInteger.ZERO, times[1]);
+        assertEquals(divisor == null
+            ? times[0]
+            : divisor, times[0]);
+        divisor = times[0];
+      }
+    }
+  }
+
+  private static BigInteger number(final byte[] text) {
+    return new BigInteger(new String(text, StandardCharsets.US_ASCII));
+  }
+
+  private static BigInteger codeOf(final PackedLane lane, final byte[] text) {
+    assertEquals(PackedLane.BY_CODE, lane.find(text));
+    return new BigInteger(Long.toUnsignedString(lane.code()));
+  }
+
+  private static void withPage(final List<RowRecordFixture> records, final BiConsumer<RowPage, RowRecord> body) {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final KeyValueLeafPage page =
+        RowPageReaderPropertyTest.open(RowPageReaderConformanceTest.image(0, records, shapes), shapes.table());
+    try {
+      body.accept(page.rows(), new RowRecord());
+    } finally {
+      page.close();
+    }
+  }
+
+  private static long reference(final RowPage rows, final RowRecord reader, final int slot) {
+    reader.moveTo(rows, slot);
+    return reader.valueReference();
+  }
+
+  /** 19 digits can be more than the largest number, and are not the smallest one then. */
+  @Test
+  void aTextAboveTheRangeOfANumberIsInNoRow() {
+    final List<byte[]> texts = Stream.of("-9223372036854775808", "0", "9223372036854775807", "17")
+                                     .map(text -> text.getBytes(StandardCharsets.US_ASCII))
+                                     .toList();
+    withPage(PackedColumnFixture.rows(PackedColumnFixture.TEXT, new ArrayList<>(texts)), (rows, reader) -> {
+      final PackedLane lane = new PackedLane();
+      assertTrue(lane.open(rows, reference(rows, reader, 1)));
+      for (final String other : OTHER_TEXTS) {
+        requireSelection(lane, texts, other.getBytes(StandardCharsets.US_ASCII));
+      }
+      texts.forEach(text -> requireSelection(lane, texts, text));
+    });
+  }
+
+  /** The dictionary of the next column begins where the one before it ends. */
+  @Test
+  void aTextOfTheNextColumnIsInNoRowOfThisOne() {
+    final List<List<byte[]>> columns = List.of(new ArrayList<>(), new ArrayList<>());
+    final String[] different = {"hqzkvowjxmbtnrgypflcaesd", "wmdexhajtyknsvzbcgqoriup", "ybnfoqtluspwjrekmzahvxci",
+        "rkgsjzbwpvxoymeqitnhfdla", "eatpcrlguhdmxwfznbyisovk", "xvljhimyfsacgpqedkrztuwn"};
+    for (int row = 0; row < 120; row++) {
+      columns.get(0).add(different[row % 3].getBytes(StandardCharsets.US_ASCII));
+      columns.get(1).add(different[3 + row % 3].getBytes(StandardCharsets.US_ASCII));
+    }
+    final int[] kinds = {PackedColumnFixture.TEXT, PackedColumnFixture.TEXT};
+    withPage(PackedColumnFixture.rows(kinds, new ArrayList<>(columns)), (rows, reader) -> {
+      final PackedLane lane = new PackedLane();
+      for (int column = 0; column < 2; column++) {
+        assertTrue(lane.open(rows, reference(rows, reader, 1 + column)));
+        assertEquals(3, lane.different());
+        for (final byte[] text : columns.get(1 - column).subList(0, 3)) {
+          requireSelection(lane, columns.get(column), text);
+        }
+      }
+    });
+  }
+
+  private static void requireRefused(final String message, final Executable question) {
+    assertEquals(message, assertThrows(IllegalStateException.class, question).getMessage());
+  }
+
+  /** A lane that is not at a packed column has no answer, also if it was at one before. */
+  @Test
+  void aColumnThatIsNotPackedAnswersNothing() {
+    final List<RowRecordFixture> packed =
+        PackedColumnFixture.rows(PackedColumnFixture.TEXT, PackedColumnFixture.texts("1000", "2000", "3500", "7000"));
+    final List<RowRecordFixture> texts =
+        PackedColumnFixture.rows(PackedColumnFixture.TEXT, PackedColumnFixture.texts("a", "bcd", "", "ef gh"));
+    final List<RowRecordFixture> numbers = PackedColumnFixture.rows(PackedColumnFixture.NUMBER,
+        List.of(PackedColumnFixture.stored(5), PackedColumnFixture.stored(17), PackedColumnFixture.stored(1_000)));
+    final byte[] text = "1000".getBytes(StandardCharsets.US_ASCII);
+    final PackedLane lane = new PackedLane();
+    requireNoAnswer(lane, text);
+    for (final List<RowRecordFixture> other : List.of(texts, numbers)) {
+      withPage(packed, (rows, reader) -> assertTrue(lane.open(rows, reference(rows, reader, 1))));
+      withPage(other, (rows, reader) -> {
+        assertFalse(lane.open(rows, reference(rows, reader, 1)));
+        requireNoAnswer(lane, text);
+      });
+    }
+  }
+
+  private static void requireNoAnswer(final PackedLane lane, final byte[] text) {
+    final String message = "No packed column is open";
+    final long[] target = {5};
+    requireRefused(message, lane::hasLetters);
+    requireRefused(message, lane::different);
+    requireRefused(message, lane::memory);
+    requireRefused(message, () -> lane.textOfRow(0));
+    requireRefused(message, () -> lane.textOfPlace(0));
+    requireRefused(message, () -> lane.find(text));
+    requireRefused(message, () -> lane.selectText(1, text, target));
+    requireRefused(message, () -> lane.numbers(1, target));
+    requireRefused(message, () -> lane.decimals(1, target, new int[1]));
+    assertArrayEquals(new long[] {5}, target);
+  }
+
+  /** Decimal numbers are no texts, and texts are no decimal numbers. */
+  @Test
+  void aColumnRefusesTheQuestionsOfTheOtherKind() {
+    final PackedLane lane = new PackedLane();
+    final long[] target = {5};
+    withPage(PackedColumnFixture.rows(PackedColumnFixture.NUMBER, PackedColumnFixture.decimals("1.25", "7.5", "1.25",
+        "7.5", "1.25", "7.5", "1.25", "7.5", "1.25", "7.5", "1.25", "7.5")), (rows, reader) -> {
+          assertTrue(lane.open(rows, reference(rows, reader, 1)));
+          final String message = "The column has numbers and no texts";
+          final byte[] text = "1.25".getBytes(StandardCharsets.US_ASCII);
+          requireRefused(message, () -> lane.textOfRow(0));
+          requireRefused(message, () -> lane.textOfPlace(0));
+          requireRefused(message, () -> lane.find(text));
+          requireRefused(message, () -> lane.selectText(1, text, target));
+          requireRefused("The column has no such numbers", () -> lane.numbers(1, target));
+        });
+    withPage(PackedColumnFixture.rows(PackedColumnFixture.TEXT, PackedColumnFixture.texts("1000", "2000", "3500")),
+        (rows, reader) -> {
+          assertTrue(lane.open(rows, reference(rows, reader, 1)));
+          requireRefused("The column has no such numbers", () -> lane.decimals(1, target, new int[1]));
+        });
+    assertArrayEquals(new long[] {5}, target);
   }
 }

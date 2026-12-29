@@ -20,6 +20,9 @@ public final class RowRecord {
   /** {@link #moveTo}: the value of the record is in the overflow page of its slot, and with it the record. */
   public static final int OVERFLOW = -1;
 
+  /** The page has not written out a text for the row. */
+  private static final long NOT_OF_ROWS = -1;
+
   private @Nullable RowPage page;
   private long[] entries = new long[0];
   // The row, and which of its slots the page has.
@@ -282,14 +285,14 @@ public final class RowRecord {
    * Find a text that the page has written out for the row, without a reference: this is the shortest way, and packed columns
    * go it.
    *
-   * @return the place and in the high 32 bits the length, or -1 for every other value
+   * @return the place and in the high 32 bits the length, or {@link #NOT_OF_ROWS}
    */
   private long findOfRow(final RowPage current) {
     long texts = textsOfRows;
     if (texts == 0) {
       final long where = current.word(value() + Long.BYTES);
       if (!PackedTexts.isOfRows(where)) { // true for no other column, of whatever class
-        return -1;
+        return NOT_OF_ROWS;
       }
       texts = where + body(); // the place is in the lowest bits, and no place of a page fills them
       textsOfRows = texts;
@@ -301,7 +304,7 @@ public final class RowRecord {
   public byte[] text() {
     final RowPage current = page();
     final long found = findOfRow(current);
-    return found >= 0
+    return found != NOT_OF_ROWS
         ? current.textAt(found)
         : current.text(valueReference());
   }
@@ -310,7 +313,7 @@ public final class RowRecord {
   public int copyText(final byte[] target) {
     final RowPage current = page();
     final long found = findOfRow(current);
-    return found >= 0
+    return found != NOT_OF_ROWS
         ? current.copyTextAt(found, target)
         : current.copyText(valueReference(), target);
   }
@@ -319,7 +322,7 @@ public final class RowRecord {
   public boolean isText(final byte[] expected) {
     final RowPage current = page();
     final long found = findOfRow(current);
-    return found >= 0
+    return found != NOT_OF_ROWS
         ? current.isTextAt(found, expected)
         : current.isText(valueReference(), expected);
   }

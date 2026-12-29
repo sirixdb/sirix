@@ -48,10 +48,14 @@ public final class RowFrames {
 
   /** Give memory of {@link #allocate} back, from any thread. */
   public static void release(final MemorySegment frame) {
+    release(Allocators.getInstance(), frame);
+  }
+
+  static void release(final MemorySegmentAllocator allocator, final MemorySegment frame) {
     if (frame.byteSize() <= LARGEST_FRAME) {
-      Allocators.getInstance().release(frame);
+      allocator.release(frame);
     } else {
-      Allocators.getInstance().releaseSlab(frame);
+      allocator.releaseSlab(frame);
     }
   }
 

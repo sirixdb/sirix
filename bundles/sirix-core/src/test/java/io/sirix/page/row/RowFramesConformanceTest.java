@@ -64,6 +64,12 @@ final class RowFramesConformanceTest {
     }
 
     @Override
+    public boolean releaseSlab(final MemorySegment slab) {
+      slabs--;
+      return true;
+    }
+
+    @Override
     public long getMaxBufferSize() {
       return Long.MAX_VALUE;
     }
@@ -84,14 +90,20 @@ final class RowFramesConformanceTest {
     final MemorySegment frame = RowFrames.allocate(allocator, LARGEST_FRAME);
     assertSame(allocator.frames.getFirst(), frame);
     assertEquals(0, allocator.slabs);
+    RowFrames.release(allocator, frame);
+    assertTrue(allocator.frames.isEmpty(), "the frame was not given back");
+    assertEquals(0, allocator.slabs);
   }
 
   @Test
   void aLargerPageMakesTheCachesGivePagesBack() {
     final FullAllocator allocator = new FullAllocator(true);
-    assertEquals(LARGEST_FRAME + 1, RowFrames.allocate(allocator, LARGEST_FRAME + 1L).byteSize());
+    final MemorySegment slab = RowFrames.allocate(allocator, LARGEST_FRAME + 1L);
+    assertEquals(LARGEST_FRAME + 1, slab.byteSize());
     assertEquals(1, allocator.slabs);
     assertTrue(allocator.frames.isEmpty(), "memory of one thread is left");
+    RowFrames.release(allocator, slab);
+    assertEquals(0, allocator.slabs);
   }
 
   @Test
@@ -99,6 +111,18 @@ final class RowFramesConformanceTest {
     final FullAllocator allocator = new FullAllocator(false);
     assertThrows(OutOfMemoryError.class, () -> RowFrames.allocate(allocator, LARGEST_FRAME + 1L));
     assertTrue(allocator.frames.isEmpty(), "memory is left");
+  }
+
+  /** Each frame has a scope of its own, and who goes from page to page would load it each time. */
+  @Test
+  void theViewsOfAllFramesHaveOneScope() {
+    try (final Arena one = Arena.ofShared(); final Arena other = Arena.ofShared()) {
+      final MemorySegment.Scope scope = RowFrames.toRead(one.allocate(4_096)).scope();
+      assertEquals(scope, RowFrames.toRead(other.allocate(4_096)).scope());
+      assertEquals(scope, RowFrames.toRead(other.allocate(LARGEST_FRAME)).scope());
+      final MemorySegment slab = other.allocate(LARGEST_FRAME + 1L);
+      assertSame(slab, RowFrames.toRead(slab)); // slabs have one already
+    }
   }
 
   /** A reader has the bounds of the frame, and not those of the memory around it. */

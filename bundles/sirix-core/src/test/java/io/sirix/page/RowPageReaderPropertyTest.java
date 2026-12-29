@@ -142,6 +142,8 @@ final class RowPageReaderPropertyTest {
       case 30, 50 -> {
         final byte[] text = RowRecordFixture.textOf(stored);
         assertArrayEquals(text, rows.text(reference));
+        // The reader has a shorter way to the texts of some columns.
+        assertArrayEquals(text, reader.text());
         final byte[] target = new byte[text.length + 1];
         target[text.length] = 77;
         assertEquals(text.length, rows.copyText(reference, target));
@@ -151,9 +153,12 @@ final class RowPageReaderPropertyTest {
           final byte[] other = text.clone();
           other[text.length - 1]++;
           assertFalse(rows.isText(reference, other));
+          assertFalse(reader.isText(other));
         }
         assertTrue(rows.isText(reference, text));
+        assertTrue(reader.isText(text));
         assertFalse(rows.isText(reference, target));
+        assertEquals(text.length, reader.copyText(target));
       }
       default -> requireNumber(rows, reference, stored);
     }

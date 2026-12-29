@@ -62,7 +62,7 @@ public final class PackedLane {
     final long at = RowPage.valueOf(reference);
     second = page.word(at + Long.BYTES);
     where = second;
-    if (where >= 0) {
+    if (!PackedTexts.isPacked(where)) {
       return false;
     }
     frame = page.frame();
@@ -92,7 +92,7 @@ public final class PackedLane {
   }
 
   private void requirePacked() {
-    if (where >= 0) {
+    if (!PackedTexts.isPacked(where)) {
       throw new IllegalStateException("No packed column is open");
     }
   }
@@ -199,9 +199,8 @@ public final class PackedLane {
    * @param target gets a bit for each row
    */
   public void selectText(final int rows, final byte[] text, final long[] target) {
-    requireTexts();
-    Arrays.fill(target, 0, rows + Long.SIZE - 1 >>> 6, 0);
     final int found = find(text);
+    Arrays.fill(target, 0, rows + Long.SIZE - 1 >>> 6, 0);
     if (found == BY_TEXT) {
       selectLetters(rows, text, target);
     }
@@ -249,6 +248,7 @@ public final class PackedLane {
    */
   public void numbers(final int rows, final long[] target) {
     requireNumbers(ValueClass.TEXT);
+    // The page was opened, so each of them is a number.
     for (int row = 0; row < rows; row++) {
       target[row] = base + PackedTexts.raw(frame, body, numbers, where, row, pageKey) * divisor;
     }
@@ -266,7 +266,7 @@ public final class PackedLane {
     final int scaleBits = PackedTexts.scaleBits(numbers, where);
     for (int row = 0; row < rows; row++) {
       final long raw = PackedTexts.raw(frame, body, numbers, where, row, pageKey);
-      target[row] = base + (raw >>> scaleBits);
+      target[row] = PackedTexts.sum(base, raw >>> scaleBits, pageKey);
       scales[row] = PackedTexts.scale(raw, largest, scaleBits, pageKey);
     }
   }

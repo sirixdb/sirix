@@ -182,6 +182,23 @@ final class PackedColumnDamageConformanceTest {
     final byte[] damaged = change(PackedColumnConformanceTest.image(records, shapes), "0a34 00 b80b0000", "0a34 00 ffffff03");
     final String message = message(() -> readAll(damaged, shapes.table(), records));
     assertTrue(message.contains("a number is larger than a number can be"), message);
+    assertEquals(message, message(() -> RowPageCheck.check(damaged, shapes.table())));
+  }
+
+  /** The smallest number is 6 below the largest that there is, and the last code, 4, becomes 7. */
+  @ParameterizedTest
+  @ValueSource(ints = {PackedColumnFixture.TEXT, PackedColumnFixture.NUMBER})
+  void aCodeThatLeavesTheRangeOfANumberIsRefused(final int kind) {
+    final List<RowRecordFixture> records = PackedColumnFixture.rows(kind, kind == PackedColumnFixture.TEXT
+        ? PackedColumnFixture.texts("9223372036854775801", "9223372036854775803", "9223372036854775805")
+        : PackedColumnFixture.decimals("922337203685477580.1", "922337203685477580.3", "922337203685477580.5"));
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] image = PackedColumnConformanceTest.image(records, shapes);
+    RowPageCheck.check(change(image, "1001", "9001"), shapes.table()); // 6 is the largest number itself
+    final byte[] damaged = change(image, "1001", "d001");
+    final String message = message(() -> readAll(damaged, shapes.table(), records));
+    assertTrue(message.contains("a number is larger than a number can be"), message);
+    assertEquals(message, message(() -> RowPageCheck.check(damaged, shapes.table())));
   }
 
   /** Every byte of a body with every value: an undamaged page or a named error, never another exception. */

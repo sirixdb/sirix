@@ -863,7 +863,8 @@ final class RowPageDirectory {
    * Write the texts of the packed columns out, each different one once.
    *
    * @param memory has the body from its first byte on, and eight bytes behind it
-   * @param target gets the texts, that at {@code from} first
+   * @param target gets the texts, that at {@code from} first, and has eight bytes more; the columns come in the order of
+   *        their places, since letters are written over what stands behind them
    * @param from what {@link #placeTexts} was called with
    * @throws SirixIOException if a number is none
    */
@@ -919,11 +920,8 @@ final class RowPageDirectory {
       if (Long.compareUnsigned(code, most) > 0) {
         throw damage("a number is larger than a number can be");
       }
-      final long number = base + code * divisor;
+      final long number = PackedTexts.sum(base, code * divisor, pageKey);
       final int length = WholeNumberText.length(number);
-      if (length >= distance) {
-        throw damage("a number is larger than a number can be");
-      }
       WholeNumberText.write(number, length, target, to);
       target[to + distance - 1] = (byte) length;
     }

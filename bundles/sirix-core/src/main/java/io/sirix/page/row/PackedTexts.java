@@ -196,7 +196,7 @@ final class PackedTexts {
 
   /** Whether each text of a dictionary behind the body says its length: they are numbers. */
   static boolean hasLengths(final long first) {
-    return first < 0;
+    return (first & LENGTHS) != 0;
   }
 
   static int width(final long where) {
@@ -205,6 +205,11 @@ final class PackedTexts {
 
   static int differentNumbers(final long first) {
     return (int) (first >>> NUMBERS_DIFFERENT_SHIFT) & TEN_BITS;
+  }
+
+  /** Whether the second long of a column describes values that the body has packed. */
+  static boolean isPacked(final long second) {
+    return (second & PACKED) != 0;
   }
 
   /** Find a text that the page has behind its body, as {@link RowPage} does for others, or answer {@link #PACKED}. */
@@ -312,7 +317,16 @@ final class PackedTexts {
         raw *= divisor;
       }
     }
-    return base(memory, body, first, where) + raw;
+    return sum(base(memory, body, first, where), raw, pageKey);
+  }
+
+  /** The number that is {@code more}, which has no sign, above the smallest of the column. */
+  static long sum(final long base, final long more, final long pageKey) {
+    final long number = base + more;
+    if (number < base) {
+      throw RowPage.damage(pageKey, "a number is larger than a number can be");
+    }
+    return number;
   }
 
   static int largestScale(final long first, final long where) {
@@ -339,7 +353,7 @@ final class PackedTexts {
       final int rank, final long pageKey) {
     final long raw = raw(memory, body, first, where, rank, pageKey);
     final int scaleBits = scaleBits(first, where);
-    return BigDecimal.valueOf(base(memory, body, first, where) + (raw >>> scaleBits),
+    return BigDecimal.valueOf(sum(base(memory, body, first, where), raw >>> scaleBits, pageKey),
         scale(raw, largestScale(first, where), scaleBits, pageKey));
   }
 
@@ -349,30 +363,23 @@ final class PackedTexts {
    * Write the bytes of a value as they were stored: a text, or the tag and the bytes of a number.
    *
    * @param decimals whether the column is one of numbers
-   * @param target gets them from index 0 on
-   * @return how many, or -1 - how many when {@code target} has fewer, and then nothing is written
+   * @param target gets them from index 0 on, and has room for the longest letters
+   * @return how many
    */
   static int write(final MemorySegment memory, final long body, final long first, final long where, final int rank,
       final boolean decimals, final byte[] target, final long pageKey) {
     if (isLetters(where)) {
-      final long head = head(body, first);
-      final int length = PackedLetters.length(memory.get(LE.LONG, head));
-      return length > target.length
-          ? -1 - length
-          : PackedLetters.write(memory, head, letterBit(memory, body, first, where, rank, pageKey), letterWidth(first),
-              target, 0);
+      return PackedLetters.write(memory, head(body, first), letterBit(memory, body, first, where, rank, pageKey),
+          letterWidth(first), target, 0);
     }
     if (decimals) {
       final long raw = raw(memory, body, first, where, rank, pageKey);
       final int scaleBits = scaleBits(first, where);
-      return DecimalBytes.write(base(memory, body, first, where) + (raw >>> scaleBits),
+      return DecimalBytes.write(sum(base(memory, body, first, where), raw >>> scaleBits, pageKey),
           scale(raw, largestScale(first, where), scaleBits, pageKey), target, 0);
     }
     final long number = wholeNumber(memory, body, first, where, rank, pageKey);
     final int length = WholeNumberText.length(number);
-    if (length > target.length) {
-      return -1 - length;
-    }
     WholeNumberText.write(number, length, target, 0);
     return length;
   }

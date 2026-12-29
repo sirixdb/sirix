@@ -3,6 +3,7 @@
  */
 package io.sirix.page;
 
+import io.sirix.page.row.RowPageEncoder;
 import io.sirix.page.row.RowRecord;
 import io.sirix.page.row.RowRecordFixture;
 import io.sirix.page.row.ShapeAppender;
@@ -14,6 +15,10 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.jspecify.annotations.Nullable;
 
+import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
@@ -22,6 +27,7 @@ import java.util.Random;
 import java.util.Set;
 import java.util.stream.Stream;
 
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -91,11 +97,14 @@ final class PackedColumnConformanceTest {
     form(page.records);
   }
 
-  /** The form of the only value column, after the page as stored and as held has been compared with the model. */
+  /** The form of the only value column, after the page has been compared with the model: as stored, as decoded and as held. */
   private static String form(final List<RowRecordFixture> records) {
     final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
     final byte[] image = image(records, shapes);
     final Set<String> sections = RowPagePropertyTest.requireAsSpecified(image, shapes.table(), 0, records).sections;
+    final KeyValueLeafPage slotted = RowPageFixture.page(0, 9, records);
+    new RowPageRoundTrip().requireSame(slotted, image, shapes.table());
+    slotted.close();
     final KeyValueLeafPage page = RowPageReaderPropertyTest.open(image, shapes.table());
     try {
       final RowRecord reader = new RowRecord();
@@ -210,6 +219,110 @@ final class PackedColumnConformanceTest {
       };
       assertTrue(image.contains(head), image);
       assertTrue(form(records).startsWith("letters"));
+    }
+  }
+
+  /** Letters with a common front, or a common middle and one letter behind it; and numbers beside them. */
+  private static List<RowRecordFixture> manyBytes(final int rows, final int numbers, final int front, final int middle) {
+    final Random random = new Random(rows);
+    final String alphabet = "!+,-6789ABCDEFGHIJKLMNOPQRSTabcdefghijklmnopqrstwxyz";
+    final List<byte @Nullable []> texts = new ArrayList<>();
+    final List<byte @Nullable []> others = new ArrayList<>();
+    for (int row = 0; row < rows; row++) {
+      final StringBuilder text = new StringBuilder("/".repeat(front));
+      while (text.length() < 128) {
+        if (middle > 0 && text.length() == 127 - middle) {
+          text.append("=".repeat(middle));
+        }
+        text.append(alphabet.charAt(random.nextInt(alphabet.length())));
+      }
+      texts.add(text.toString().getBytes(StandardCharsets.US_ASCII));
+      others.add(Long.toString(Long.MIN_VALUE + row % numbers * 0x0123_4567_89AB_CDEFL).getBytes(StandardCharsets.US_ASCII));
+    }
+    return PackedColumnFixture.rows(PackedColumnFixture.TEXT, texts, others);
+  }
+
+  private static void onANewThread(final Runnable body) {
+    final AtomicReference<Throwable> failed = new AtomicReference<>();
+    final Thread thread = new Thread(body);
+    thread.setUncaughtExceptionHandler((_, thrown) -> failed.set(thrown));
+    thread.start();
+    try {
+      thread.join();
+    } catch (final InterruptedException e) {
+      throw new IllegalStateException(e);
+    }
+    if (failed.get() != null) {
+      throw new AssertionError(failed.get());
+    }
+  }
+
+  private static void requireSame(final List<RowRecordFixture> records) {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] image = image(records, shapes);
+    final KeyValueLeafPage page = RowPageReaderPropertyTest.open(image, shapes.table());
+    try {
+      final RowRecord reader = new RowRecord();
+      for (final RowRecordFixture record : records) {
+        RowPageReaderPropertyTest.requireRecord(Objects.requireNonNull(page.rows()), reader, record, 0);
+      }
+    } finally {
+      page.close();
+    }
+    RowPageCheck.check(image, shapes.table());
+  }
+
+  /** A thread has its own arrays, small ones at first. The first page of a thread has room in them, whatever its size. */
+  @Test
+  void theFirstPageOfAThreadHasRoomForItsPackedColumns() {
+    for (int rows = 150; rows < 230; rows++) {
+      final int count = rows;
+      onANewThread(() -> requireSame(manyBytes(count, 2 + count % 7, 100, 0)));
+      onANewThread(() -> requireSame(manyBytes(count, 2 + count % 5, 0, 99)));
+    }
+    for (int rows = 185; rows < 196; rows++) {
+      for (int numbers = 2; numbers < 14; numbers++) {
+        final int count = rows;
+        final int different = numbers;
+        onANewThread(() -> requireSame(manyBytes(count, different, 100, 0)));
+      }
+    }
+  }
+
+  @Test
+  void theFirstPageOfAThreadHasRoomForManyDescriptions() {
+    final List<List<byte @Nullable []>> columns = new ArrayList<>();
+    for (int column = 0; column < 120; column++) {
+      final long least = Long.MIN_VALUE + column;
+      columns.add(PackedColumnFixture.texts(Long.toString(least), Long.toString(least + (5L << 22)),
+          Long.toString(least + (3L << 22)), Long.toString(least + (1L << 22))));
+    }
+    final int[] kinds = new int[columns.size()];
+    Arrays.fill(kinds, PackedColumnFixture.TEXT);
+    onANewThread(() -> requireSame(PackedColumnFixture.rows(kinds, columns)));
+  }
+
+  static Stream<Arguments> withoutOwnTexts() {
+    final String[] plain = {"h\u00FCbsch und lang genug, damit ein W\u00F6rterbuch lohnt", "\u00FCber den Bergen",
+        "ganz anders"};
+    return Stream.of(
+        Arguments.of("letters", PackedColumnFixture.rows(PackedColumnFixture.TEXT,
+            column(200, i -> "%064x".formatted(new BigInteger(255, new Random(i)))))),
+        Arguments.of("dictionary", PackedColumnFixture.rows(PackedColumnFixture.TEXT, column(200, i -> plain[i % 3]))),
+        Arguments.of("numbers", PackedColumnFixture.rows(PackedColumnFixture.TEXT,
+            column(200, i -> Long.toString(new Random(i).nextLong())))));
+  }
+
+  /** The size of a page without texts in its rows is known, up to the ends of lanes, before a value is written. */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("withoutOwnTexts")
+  void aPageThatIsTooLargeIsGivenUp(final String form, final List<RowRecordFixture> records) {
+    try (final KeyValueLeafPage page = RowPageFixture.page(0, 1, records)) {
+      final RowPageEncoder encoder = RowPageEncoder.current();
+      assertNull(encoder.encode(page.getSlottedPage(), 0));
+      final long bytes = encoder.bodyBytes();
+      assertNull(encoder.encode(page.getSlottedPage(), 0, null, bytes, 0));
+      assertEquals(RowPageEncoder.TOO_LARGE, encoder.encode(page.getSlottedPage(), 0, null, bytes - 8, 0));
     }
   }
 }

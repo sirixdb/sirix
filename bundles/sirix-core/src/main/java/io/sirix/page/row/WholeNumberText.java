@@ -93,11 +93,8 @@ final class WholeNumberText {
     if (text[sign] == '0') {
       return length == 1;
     }
-    final long number = parse(text);
-    // Nineteen digits are below 2^64, and only the smallest number is its own opposite.
-    return digits < POWERS.length || (sign == 0
-        ? number >= 0
-        : number < 0);
+    // Nineteen digits are below 2^64: above the range of a number the sign is the other one.
+    return parse(text) >>> 63 == sign;
   }
 
   /** The number of a text that {@link #isNumber(byte[])}. */
@@ -121,13 +118,13 @@ final class WholeNumberText {
     if (magnitude < 0) {
       return MOST_LENGTH;
     }
-    // 1233 / 4096 is the logarithm of 2: this is the number of digits or one less.
-    final int digits = (Long.SIZE - Long.numberOfLeadingZeros(magnitude | 1)) * 1233 >>> 12;
-    return sign + digits + (digits < POWERS.length && magnitude >= POWERS[digits]
+    // 1233 / 4096 is the logarithm of 2: this is the number of digits or one less. The lowest bit makes a digit of 0, and
+    // no number below a power of 10 gets there with it.
+    final long atLeastOne = magnitude | 1;
+    final int digits = (Long.SIZE - Long.numberOfLeadingZeros(atLeastOne)) * 1233 >>> 12;
+    return sign + digits + (atLeastOne >= POWERS[digits]
         ? 1
-        : 0) + (magnitude == 0
-            ? 1
-            : 0);
+        : 0);
   }
 
   /**
@@ -138,20 +135,18 @@ final class WholeNumberText {
    */
   static void write(final long number, final int length, final byte[] target, final int from) {
     long left = Math.abs(number);
-    final int first = from + (int) (number >>> 63);
     int at = from + length;
-    while (at - first >= Long.BYTES) {
+    // A minus sign counts as a digit, 0, and is written at the end.
+    for (int words = length >>> 3; words != 0; words--) {
       final long next = Long.divideUnsigned(left, EIGHT_DIGITS);
       at -= Long.BYTES;
       LONG.set(target, at, digits(left - next * EIGHT_DIGITS));
       left = next;
     }
-    if (at > first) {
-      long rest = digits(left);
-      while (at > first) {
-        target[--at] = (byte) (rest >>> 56);
-        rest <<= Byte.SIZE;
-      }
+    long rest = digits(left);
+    while (at != from) {
+      target[--at] = (byte) (rest >>> 56);
+      rest <<= Byte.SIZE;
     }
     if (number < 0) {
       target[from] = '-';

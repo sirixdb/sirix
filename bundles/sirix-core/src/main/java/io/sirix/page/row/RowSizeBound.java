@@ -65,7 +65,6 @@ public final class RowSizeBound {
   public void clear() {
     bits = 0;
     times = 0;
-    startTexts();
   }
 
   /** Start with the texts of a path, which {@link #takeText} is told of one by one. */

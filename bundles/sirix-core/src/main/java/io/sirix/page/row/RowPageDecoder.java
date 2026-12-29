@@ -30,7 +30,7 @@ public final class RowPageDecoder {
   private int nextListed;
   /** The body and behind it the texts that it has packed, for a page with such ones. */
   private final RowBytes unpacked = new RowBytes(0);
-  private final byte[] oneText = new byte[Math.max(PackedLetters.MOST_LENGTH, WholeNumberText.MOST_LENGTH)];
+  private final byte[] oneText = new byte[Math.max(PackedLetters.MOST_LENGTH, WholeNumberText.MOST_LENGTH) + Long.BYTES];
   /** The body, made again only for another array. */
   private MemorySegment source = MemorySegment.NULL;
   private byte @Nullable [] arrayOfSource;
@@ -58,9 +58,8 @@ public final class RowPageDecoder {
     byte[] texts = body;
     if (directory.bytesOfPacked != 0) {
       unpacked.size = 0;
-      unpacked.reserve(length + Long.BYTES + (long) directory.bytesOfPacked);
+      unpacked.reserve(length + (long) directory.bytesOfPacked); // and a word, for who reads the last bits of the body
       unpacked.appendBytes(body, 0, length);
-      unpacked.append(0, Long.BYTES); // a reader of packed texts reads whole words
       texts = unpacked.bytes;
     }
     records.textArray = texts;

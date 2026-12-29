@@ -127,13 +127,14 @@ final class PackedLetters {
   }
 
   /**
-   * Write a text.
+   * Write a text. It is written in words, the parts one after the other: what one writes behind its end, the next one
+   * writes again.
    *
-   * @param page has the head and the letters, and eight readable bytes behind them
+   * @param page has the head and the letters, and seven readable bytes behind them
    * @param headAt where the head is
    * @param bit the first bit of the letters of the text
    * @param width the bits of a letter
-   * @param text gets the text from {@code from} on; it has room for it
+   * @param text gets the text from {@code from} on; it has room for it and for seven bytes more, which are changed
    * @return the length of the text
    */
   static int write(final MemorySegment page, final long headAt, final long bit, final int width, final byte[] text,
@@ -149,45 +150,26 @@ final class PackedLetters {
         ? 0
         : head >>> STEP_SHIFT;
     final long more = moreSteps(page, headAt, steps);
-    final int last = from + length - Long.BYTES;
+    final long constants = headAt + HEAD_BYTES + (long) steps * STEP_BYTES;
     final int eight = width << 3;
-    int out = from + front + between + middle;
-    long in = bit + (long) between * width;
-    for (; out <= last; out += Long.BYTES, in += eight) {
+    int out = from;
+    for (int at = 0; at < front; at += Long.BYTES) {
+      LONG.set(text, out + at, page.get(LE.LONG, constants + at));
+    }
+    out += front;
+    long in = bit;
+    for (int at = 0; at < between; at += Long.BYTES, in += eight) {
+      LONG.set(text, out + at, letters(page, in, width, first, step, more));
+    }
+    out += between;
+    for (int at = 0; at < middle; at += Long.BYTES) {
+      LONG.set(text, out + at, page.get(LE.LONG, constants + front + at));
+    }
+    out += middle;
+    in = bit + (long) between * width;
+    for (final int end = from + length; out < end; out += Long.BYTES, in += eight) {
       LONG.set(text, out, letters(page, in, width, first, step, more));
     }
-    final int left = from + length - out;
-    if (left > 0) {
-      final int missing = Long.BYTES - left;
-      // Letters in front of these are read again if the text has them; what stands there is written later otherwise.
-      LONG.set(text, last, length - front - middle - between >= Long.BYTES
-          ? letters(page, in - (long) missing * width, width, first, step, more)
-          : letters(page, in, width, first, step, more) << (missing << 3));
-    }
-    final long constants = headAt + HEAD_BYTES + (long) steps * STEP_BYTES;
-    if (middle != 0) {
-      in = bit;
-      for (int at = 0; at < between; at += Long.BYTES, in += eight) {
-        LONG.set(text, from + front + at, letters(page, in, width, first, step, more));
-      }
-      copy(page, constants + front, text, from + front + between, middle);
-    }
-    if (front >= Long.BYTES) {
-      copy(page, constants, text, from, front);
-    } else if (front != 0) {
-      final long own = -1L >>> Long.SIZE - (front << 3);
-      LONG.set(text, from, (long) LONG.get(text, from) & ~own | page.get(LE.LONG, constants) & own);
-    }
     return length;
-  }
-
-  /** Copy eight bytes or more. */
-  private static void copy(final MemorySegment page, final long from, final byte[] text, final int to,
-      final int length) {
-    final int last = length - Long.BYTES;
-    for (int at = 0; at < last; at += Long.BYTES) {
-      LONG.set(text, to + at, page.get(LE.LONG, from + at));
-    }
-    LONG.set(text, to + last, page.get(LE.LONG, from + last));
   }
 }

@@ -132,12 +132,17 @@ final class PackedColumnEncoder {
     for (int text = 0; text < found && common != 1; text++) {
       common = RowColumnEncoder.commonDivisor(common, numbers[text] - least);
     }
-    return bits(range > 0 && common > 1
+    return bits(isDivisible(range) && common != 0
         ? range / common
         : range);
   }
 
   // ==================== NUMBERS ====================
+
+  /** Whether a range is below 2^63. The divisor of a wider one is not found, as its differences have a sign. */
+  private static boolean isDivisible(final long range) {
+    return range >>> 63 == 0;
+  }
 
   private boolean areNumbers(final boolean decimals, final MemorySegment texts, final long[] textAt,
       final int[] textLength, final int[] different, final int first, final int found) {
@@ -195,7 +200,8 @@ final class PackedColumnEncoder {
       for (int text = 0; text < found && common != 1; text++) {
         common = RowColumnEncoder.commonDivisor(common, numbers[text] - least);
       }
-      if (range > 0 && common > 1 && common <= RowPageLayout.MAX_TEXT_DIVISOR) {
+      // Not 0, since the numbers have a width; with 1 nothing is narrower.
+      if (isDivisible(range) && common <= RowPageLayout.MAX_TEXT_DIVISOR) {
         final int narrow = widthOf(range / common);
         if ((long) (plainWidth - narrow) * values > LEAST_DIVISOR_BITS) {
           divisor = common;
@@ -209,7 +215,8 @@ final class PackedColumnEncoder {
       form = NUMBERS;
       width = ownWidth;
     }
-    if (found < values && inDictionary < best) {
+    // With as many texts as values this is always longer.
+    if (inDictionary < best) {
       best = inDictionary;
       form = NUMBERS_IN_DICTIONARY;
       width = plainWidth;
@@ -339,7 +346,7 @@ final class PackedColumnEncoder {
    */
   private boolean completeLetters(final int missing) {
     int left = missing;
-    while (left > 0) {
+    while (left != 0) {
       int smallest = left + 1;
       int behind = 0;
       int last = nextLetter(0);
@@ -351,9 +358,8 @@ final class PackedColumnEncoder {
         last = letter;
       }
       if (smallest > left) {
-        final int above = Math.min(left, PackedLetters.LARGEST_LETTER - last);
-        addLetters(last + 1, above);
-        final int below = left - above;
+        // Letters behind the last one change nothing that is written.
+        final int below = left - Math.min(left, PackedLetters.LARGEST_LETTER - last);
         final int lowest = nextLetter(0);
         if (below > lowest) {
           return false;
@@ -386,9 +392,9 @@ final class PackedColumnEncoder {
       }
     }
     final int above = Math.max(0, from - LETTERS_OF_WORD);
-    final long rest = above < LETTERS_OF_WORD
-        ? highLetters >>> above
-        : 0;
+    final long rest = above == LETTERS_OF_WORD
+        ? 0
+        : highLetters >>> above;
     return rest == 0
         ? PackedLetters.LARGEST_LETTER + 1
         : LETTERS_OF_WORD + above + Long.numberOfTrailingZeros(rest);
@@ -430,7 +436,7 @@ final class PackedColumnEncoder {
     }
     final long inDictionary =
         head + Byte.SIZE * (DIFFERENT_BYTES + laneBytes(found, bitsOfText)) + (long) values * bits(found - 1L);
-    if (found < values && inDictionary < best) {
+    if (inDictionary < best) {
       best = inDictionary;
       form = LETTERS_IN_DICTIONARY;
     }
@@ -520,7 +526,8 @@ final class PackedColumnEncoder {
   private void writeLetters(final MemorySegment texts, final long textFrom, final int from, final int to,
       final byte[] target) {
     final int last = length - Long.BYTES;
-    for (int at = from; at < to; at += Long.BYTES) {
+    int at = from;
+    for (int words = to - from + Long.BYTES - 1 >>> 3; words != 0; words--, at += Long.BYTES) {
       // The last word ends with the text, so nothing behind the text is read.
       final int read = Math.min(at, last);
       final long letters = texts.get(LE.LONG, textFrom + read) >>> (at - read << 3);
@@ -535,8 +542,8 @@ final class PackedColumnEncoder {
         codes &= (1L << (left << 3)) - 1;
       }
       final int place = (int) (bit >>> 3);
-      final int within = (int) bit & 7;
-      LONG.set(target, place, target[place] & (1L << within) - 1 | PackedLetters.gather(codes, width) << within);
+      // Behind the last letter are zeros, from the word that was written before.
+      LONG.set(target, place, target[place] | PackedLetters.gather(codes, width) << (bit & 7));
       bit += bits;
     }
   }
