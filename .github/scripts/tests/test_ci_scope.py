@@ -792,6 +792,7 @@ class RetryEvidenceTest(unittest.TestCase):
 
     def test_newer_bad_or_incomplete_evidence_never_falls_back_to_success(self):
         for conclusion, status, expected in (('failure', 'completed', 'failed'),
+                ('skipped', 'completed', 'not judged'),
                 ('cancelled', 'completed', 'not judged'), (None, 'in_progress', 'not judged'),
                 ('success', 'queued', 'not judged'), (None, 'completed', 'not judged')):
             with self.subTest(conclusion=conclusion, status=status):
@@ -806,6 +807,23 @@ class RetryEvidenceTest(unittest.TestCase):
         code, result = self.verdict([{'jobs': [self.record(name, 2) for name in self.CORE[:2]]}])
         self.assertEqual(code, 1)
         self.assertEqual(result['checks'][self.CORE[2]]['state'], 'not judged')
+
+    def test_unexpanded_matrix_records_do_not_abort_the_verdict(self):
+        # CONV-502: these are skipped job placeholders, not individual check evidence.
+        placeholders = [self.record(name, 2, 'skipped') for name in (
+            'Cross-platform tests (${{ matrix.os }} / ${{ matrix.lane.name }})',
+            'Test sirix-core (${{ matrix.lane }})',
+            'Native Image (${{ matrix.module }})',
+            'PIT analysis of a divided change (${{ matrix.lane }} ${{ matrix.part }})')]
+        for missing in (False, True):
+            with self.subTest(missing=missing):
+                core = self.CORE[:2] if missing else self.CORE
+                pages = [{'jobs': [self.record(name, 1) for name in core] + placeholders},
+                         {'jobs': placeholders}]
+                code, result = self.verdict(pages)
+                self.assertEqual(code, int(missing))
+                self.assertEqual(result['checks'][self.CORE[2]]['state'],
+                                 'not judged' if missing else 'passed')
 
     def test_ambiguous_duplicate_foreign_and_future_records_are_rejected(self):
         base = [self.record(name, 1) for name in self.CORE]
@@ -825,7 +843,7 @@ class RetryEvidenceTest(unittest.TestCase):
         expected += ['cancelled', 'success']
         jobs = [self.record(name, 1) for name in names]
         jobs += [self.record(name, 2, outcome) for name, outcome in zip(names, expected) if outcome != 'success']
-        found = ci_scope.latest_job_results([{'jobs': jobs}], self.RUN, 2)
+        found = ci_scope.latest_job_results([{'jobs': jobs}], self.RUN, 2, set(names))
         self.assertEqual([found[name] for name in names], expected)
         code, result = self.verdict([{'jobs': jobs}], parts)
         self.assertEqual(code, 1)

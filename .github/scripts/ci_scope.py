@@ -272,6 +272,12 @@ def format_plan(plan):
 PASSED, LEFT_OUT, FAILED, NOT_JUDGED = 'passed', 'left out', 'failed', 'not judged'
 
 
+def check_names(name, parts):
+    if name == 'MutationParts' and parts:
+        return tuple(f"PIT analysis of a divided change ({part['lane']} {part['part']})" for part in parts)
+    return JOBS[name].checks
+
+
 def judge(plan, results, advisory=(), individual=None, parts=()):
     """{check: {job, state, reason}} and the checks that fail the verdict (CONV-502)."""
     if set(plan) != set(results) or set(plan) != set(JOBS):
@@ -280,10 +286,8 @@ def judge(plan, results, advisory=(), individual=None, parts=()):
     individual = individual or {}
     checks, failing = {}, []
     for name, entry in plan.items():
-        names = JOBS[name].checks
+        names = check_names(name, parts)
         matrix = len(names) > 1 or name == 'MutationParts'
-        if name == 'MutationParts' and parts:
-            names = tuple(f"PIT analysis of a divided change ({part['lane']} {part['part']})" for part in parts)
         for check in names:
             result = (individual.get(check, 'missing') if matrix and entry['run'] else results[name])
             if result == 'skipped' and not entry['run']:
@@ -346,7 +350,7 @@ def own_result(need):
     return 'failure' if need['result'] == 'success' and outcome != 'success' else need['result']
 
 
-def latest_job_results(pages, run_id, current_attempt):
+def latest_job_results(pages, run_id, current_attempt, declared_checks):
     if run_id <= 0 or current_attempt <= 0:
         raise ValueError('invalid workflow run identity')
     latest, seen = {}, set()
@@ -356,6 +360,9 @@ def latest_job_results(pages, run_id, current_attempt):
             if job['run_id'] != run_id or type(attempt) is not int or not 1 <= attempt <= current_attempt:
                 raise ValueError('job evidence is not from an applicable attempt of this run')
             name = job['name']
+            # Unexpanded skipped matrix jobs can share a name; they are not check evidence.
+            if name not in declared_checks:
+                continue
             identity = (name, attempt)
             if identity in seen:
                 raise ValueError('duplicate job evidence: ' + name)
@@ -373,12 +380,13 @@ def run_verdict(args):
         # Without a plan nothing was left out on purpose: every job counts as planned.
         plan = {name: {'run': True, 'reason': 'there is no plan'} for name in JOBS}
     individual = {}
+    parts = json.loads(os.environ.get('MUTATION_PARTS') or '[]')
     if args.jobs:
         individual = latest_job_results(json.loads(args.jobs.read_text()),
                                         int(os.environ['GITHUB_RUN_ID']),
-                                        int(os.environ['GITHUB_RUN_ATTEMPT']))
-    checks, failing = judge(plan, results, args.advisory, individual,
-                            json.loads(os.environ.get('MUTATION_PARTS') or '[]'))
+                                        int(os.environ['GITHUB_RUN_ATTEMPT']),
+                                        {check for name in JOBS for check in check_names(name, parts)})
+    checks, failing = judge(plan, results, args.advisory, individual, parts)
     args.output.write_text(json.dumps({'passed': not failing, 'checks': checks}, indent=2) + '\n',
                            encoding='utf-8')
     text = format_verdict(checks, failing)

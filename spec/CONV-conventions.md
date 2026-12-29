@@ -1525,6 +1525,9 @@ For a rerun, each matrix check uses its latest applicable job record across atte
 workflow run, retaining successful siblings that were not rerun. Two records for the same check
 and attempt are duplicate evidence. Retried producers replace their uniquely named verdict and
 mutation-part artifacts so that consumers receive the current evidence.
+Only declared check names contribute individual evidence. Skipped, unexpanded matrix names
+are not checks and may repeat; they must not prevent a verdict. A missing declared check still
+remains not judged when planned, even if an unexpanded record exists.
 
 ### CONV-503 — A new push ends the older run of its pull request
 

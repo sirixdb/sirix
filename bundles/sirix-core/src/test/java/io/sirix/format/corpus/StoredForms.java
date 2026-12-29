@@ -132,8 +132,8 @@ final class StoredForms {
   }
 
   /** The caller owns the allocator's lifetime; also permits measuring the scan's native budget. */
-  static SortedSet<String> of(final DeclaredForms declared, final Path resource,
-      final SegmentAllocator allocator) throws IOException {
+  static SortedSet<String> of(final DeclaredForms declared, final Path resource, final SegmentAllocator allocator)
+      throws IOException {
     final ByteBuffer file = ByteBuffer.wrap(Files.readAllBytes(resource.resolve("data").resolve("sirix.data")))
                                       .order(ByteOrder.LITTLE_ENDIAN);
     final StoredForms scan =

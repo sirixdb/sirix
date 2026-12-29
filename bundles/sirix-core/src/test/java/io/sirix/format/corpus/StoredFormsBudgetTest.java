@@ -36,14 +36,17 @@ final class StoredFormsBudgetTest {
   void manyPageMemberUsesConstantNativeScratch() throws Exception {
     // Oracle: the scanner budget in FMT-corpus-inventory, independent of page count.
     // A per-body output allocation (the reported failure) exceeds this bound.
-    final CorpusMember member = CorpusMembers.all().stream()
-        .filter(candidate -> candidate.name().equals("json-full-8")).findFirst().orElseThrow();
+    final CorpusMember member = CorpusMembers.all()
+                                             .stream()
+                                             .filter(candidate -> candidate.name().equals("json-full-8"))
+                                             .findFirst()
+                                             .orElseThrow();
     final Path home = Files.createDirectory(directory.resolve(member.name()));
     member.script().write(home);
     final Path resource = home.resolve(CorpusHistory.STORE).resolve("resources").resolve(CorpusHistory.RESOURCE);
     // sirix.data is the persisted frame protocol, not implementation source.
-    final ByteBuffer frames = ByteBuffer.wrap(Files.readAllBytes(resource.resolve("data/sirix.data")))
-        .order(ByteOrder.LITTLE_ENDIAN);
+    final ByteBuffer frames =
+        ByteBuffer.wrap(Files.readAllBytes(resource.resolve("data/sirix.data"))).order(ByteOrder.LITTLE_ENDIAN);
     int pages = 0;
     for (long offset = IOStorage.DATA_REGION_START; offset + Integer.BYTES <= frames.capacity();) {
       final int length = frames.getInt((int) offset);
@@ -73,8 +76,8 @@ final class StoredFormsBudgetTest {
     final byte[] longer = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
     final byte[] shorter = {7, 8, 9};
     try (Arena arena = Arena.ofConfined()) {
-      final StoredForms scan = new StoredForms(declared,
-          CorpusHistory.settings("scratch-test").build(), ByteBuffer.allocate(0), arena);
+      final StoredForms scan =
+          new StoredForms(declared, CorpusHistory.settings("scratch-test").build(), ByteBuffer.allocate(0), arena);
       for (final int codec : new int[] {0, 1, 2, 3, (int) declared.value("ChunkedBodyConfig.CODEC_STORED")}) {
         for (final byte[] raw : new byte[][] {longer, shorter}) {
           final byte[] encoded = encode(raw, codec);
