@@ -498,7 +498,8 @@ public final class RowPage {
   // ==================== A COPY OF A RECORD ====================
 
   // A copy has its node key and the run of its row, and reads a field when somebody asks, long after the reader has gone,
-  // and nobody holds the page for it. So each of these looks last whether the page was still there while it read. Whoever
+  // and nobody holds the page for it. So each of these looks first whether the page is there, because its memory may not
+  // even be that of this process any more, and last whether it still was while it read. Whoever
   // reads all of a copy takes each long of the shape entry once, gives it to the methods below, which do not look, and
   // looks at the end with requireOpenAfterCopy.
 
@@ -523,6 +524,7 @@ public final class RowPage {
 
   /** The place of the shape entry of the record of a copy. */
   public int entryAt(final long run, final long key) {
+    requireOpen();
     return (int) word(shapesAt + (long) shape(run) * SHAPE_BYTES)
         + ((int) (key - firstKey) - rowSlot(run)) * ShapeEntry.LONGS;
   }
@@ -590,6 +592,7 @@ public final class RowPage {
   }
 
   private int revisionOfCopy(final long run, final int lane) {
+    requireOpen();
     try {
       RowFormDiagnostics.pageLongs(3);
       final MemorySegment here = frame; // the checks of the segment are made once then
@@ -785,6 +788,7 @@ public final class RowPage {
 
   /** What {@link RowRecord#valueReference()} says of the record of a copy. */
   private long referenceOfCopy(final long run, final long key) {
+    requireOpen();
     final long at = shapeAt(shape(run));
     final long places = word(at);
     return referenceOf(places, headAt((int) places + ((int) (key - firstKey) - rowSlot(run)) * ShapeEntry.LONGS),
@@ -842,12 +846,24 @@ public final class RowPage {
   /** A text of a row, as the bytes that were stored. */
   public byte[] textOfCopy(final long run, final long key) {
     try {
-      final byte[] text = text(referenceOfCopy(run, key));
+      final byte[] text = textAt(referenceOfCopy(run, key));
       requireOpen();
       return text;
     } catch (final RuntimeException thrown) {
       throw failure(thrown);
     }
+  }
+
+  /** {@link #text(long)} for a copy, which does not make an array as long as other memory says. */
+  public byte[] textAt(final long reference) {
+    if (classOf(reference) != ValueClass.TEXT) {
+      return text(reference);
+    }
+    final long found = findText(reference);
+    requireOpen();
+    final byte[] text = new byte[(int) (found >>> 32)];
+    copy((int) found, text, text.length);
+    return text;
   }
 
   /** {@link #copyText(long, byte[])} for a copy. */

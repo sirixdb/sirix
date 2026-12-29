@@ -51,6 +51,7 @@ import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Random;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -375,6 +376,50 @@ final class RowCopyConformanceTest {
       default -> {
         // The other kinds have no value.
       }
+    }
+  }
+
+  /**
+   * A record is found by its key whatever is in memory: the page of the last record or another, pages that were
+   * evicted, keys that no page and no indirect page has. The reader of another revision has its own pages.
+   */
+  @Test
+  void aRecordIsFoundWhateverIsInMemory() {
+    final Random random = new Random(3);
+    final long last = rows.getMaxNodeKey();
+    final long[] nowhere = {last + 1, last + 2_000, 1L << 21, (1L << 31) + 7, 1L << 40, 1L << 62, Long.MAX_VALUE};
+    try (final JsonNodeReadOnlyTrx olderSlots = slottedSession.beginNodeReadOnlyTrx(1);
+        final JsonNodeReadOnlyTrx olderRows = rowSession.beginNodeReadOnlyTrx(1)) {
+      int absent = 0;
+      for (int i = 0; i < 6_000; i++) {
+        if (random.nextInt(400) == 0) {
+          Databases.clearGlobalCaches();
+        }
+        final long key = random.nextInt(20) == 0
+            ? nowhere[random.nextInt(nowhere.length)]
+            : random.nextLong(last + 1);
+        final boolean older = random.nextInt(4) == 0;
+        final JsonNodeReadOnlyTrx slots = older
+            ? olderSlots
+            : slotted;
+        final boolean there = slots.moveTo(key);
+        for (final JsonNodeReadOnlyTrx cursor : new JsonNodeReadOnlyTrx[] {slots, older
+            ? olderRows
+            : rows}) {
+          final DataRecord record = record(cursor, key);
+          assertEquals(there, record != null, "node " + key);
+          if (there) {
+            assertEquals(key, record.getNodeKey());
+            assertEquals(slots.getKind(), record.getKind(), "node " + key);
+            assertEquals(slots.getParentKey(), ((Node) record).getParentKey(), "node " + key);
+            assertEquals(slots.getPreviousRevisionNumber(), ((Node) record).getPreviousRevisionNumber(), "node " + key);
+          }
+        }
+        absent += there
+            ? 0
+            : 1;
+      }
+      assertTrue(absent > 200, "only " + absent);
     }
   }
 

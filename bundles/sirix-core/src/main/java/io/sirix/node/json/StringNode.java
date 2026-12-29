@@ -309,7 +309,7 @@ public final class StringNode extends AbstractFlyweightNode
       lastModifiedRevision = (int) (revisions >>> Integer.SIZE);
       final byte[] own = valueParsed
           ? value
-          : rows.text(rows.referenceAt(head, lanes, run));
+          : rows.textAt(rows.referenceAt(head, lanes, run));
       rows.requireOpenAfterCopy();
       value = own;
       valueParsed = true;
