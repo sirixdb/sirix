@@ -3,6 +3,7 @@ package io.sirix.diff.algorithm.fmse;
 import io.sirix.settings.Fixed;
 import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.ints.IntArrays;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 
 import java.util.Arrays;
@@ -27,7 +28,7 @@ public abstract class EditScript {
   protected static final long NO_KEY = Fixed.NULL_NODE_KEY.getStandardProperty();
 
   /** Partner of a node that has none. */
-  static final int UNMATCHED = -1;
+  protected static final int UNMATCHED = TreeSnapshot.NONE;
 
   private final TreeSnapshot oldTree;
 
@@ -55,7 +56,7 @@ public abstract class EditScript {
   /**
    * @param oldTree the stored tree
    * @param newTree the new tree
-   * @param oldOfNew for each new node the stored node it is matched with, or a negative number; each
+   * @param oldOfNew for each new node the stored node it is matched with, or {@link #UNMATCHED}; each
    *        stored node at most once, and the two roots with each other
    */
   protected EditScript(final TreeSnapshot oldTree, final TreeSnapshot newTree, final int[] oldOfNew) {
@@ -70,13 +71,13 @@ public abstract class EditScript {
     frames = new BitSet(newTree.size());
     for (int node = newTree.size() - 1; node >= 0; node--) {
       final int partner = oldOfNew[node];
-      if (partner >= 0) {
-        if (newOfOld[partner] >= 0) {
+      if (partner != UNMATCHED) {
+        if (newOfOld[partner] != UNMATCHED) {
           throw new IllegalArgumentException("A stored node is matched twice.");
         }
         newOfOld[partner] = node;
       }
-      if (node > 0 && (partner >= 0 || frames.get(node)) && oldOfNew[newTree.parent(node)] < 0) {
+      if (node != 0 && (partner != UNMATCHED || frames.get(node)) && oldOfNew[newTree.parent(node)] == UNMATCHED) {
         frames.set(newTree.parent(node));
       }
     }
@@ -86,7 +87,7 @@ public abstract class EditScript {
   public final void apply() {
     for (int node = 0; node < newTree.size();) {
       final int partner = oldOfNew[node];
-      if (partner >= 0) {
+      if (partner != UNMATCHED) {
         final long key = oldTree.key(partner);
         update(key, newTree.key(node));
         placeChildren(node, partner, key);
@@ -104,7 +105,7 @@ public abstract class EditScript {
     for (int node = 1; node < oldTree.size(); node++) {
       // What a node without a partner has left goes with it: its matched descendants were moved to
       // their places, but one of these can again have a child without a partner.
-      if (newOfOld[node] < 0 && newOfOld[oldTree.parent(node)] >= 0) {
+      if (newOfOld[node] == UNMATCHED && newOfOld[oldTree.parent(node)] != UNMATCHED) {
         surplus.add(oldTree.key(node));
       }
     }
@@ -115,10 +116,10 @@ public abstract class EditScript {
     final int end = newTree.end(node);
     staying.clear();
     boolean ordered = true;
-    if (partner >= 0) {
+    if (partner != UNMATCHED) {
       for (int child = node + 1; child < end; child = newTree.end(child)) {
         final int stored = oldOfNew[child];
-        if (stored >= 0 && oldTree.parent(stored) == partner) {
+        if (stored != UNMATCHED && oldTree.parent(stored) == partner) {
           ordered &= staying.isEmpty() || staying.getInt(staying.size() - 1) < stored;
           staying.add(stored);
         }
@@ -132,7 +133,7 @@ public abstract class EditScript {
     long left = NO_KEY;
     for (int child = node + 1; child < end; child = newTree.end(child)) {
       final int stored = oldOfNew[child];
-      if (stored < 0) {
+      if (stored == UNMATCHED) {
         if (frames.get(child)) {
           left = insertNode(newTree.key(child), key, left);
           frameKeys.put(child, left);
@@ -154,10 +155,8 @@ public abstract class EditScript {
    */
   private void retainIncreasingSubsequence() {
     final int size = staying.size();
-    if (tails.length < size) {
-      tails = new int[size + (size >> 1)];
-      predecessors = new int[tails.length];
-    }
+    tails = IntArrays.grow(tails, size, 0);
+    predecessors = IntArrays.grow(predecessors, size, 0);
     int length = 0;
     for (int i = 0; i < size; i++) {
       final int value = staying.getInt(i);

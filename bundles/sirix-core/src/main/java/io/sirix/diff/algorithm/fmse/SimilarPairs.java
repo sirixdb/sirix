@@ -1,7 +1,9 @@
 package io.sirix.diff.algorithm.fmse;
 
 import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.ints.IntArrays;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongArrays;
 
 import java.util.Arrays;
 
@@ -68,6 +70,10 @@ final class SimilarPairs {
 
   private final IntArrayList touched = new IntArrayList();
 
+  /** Index of the new node in the upper half, index of the stored one in the lower half, ascending. */
+  private final LongArrayList candidates = new LongArrayList();
+
+  /** What the similarity lacks in the upper half, index of the candidate in the lower half. */
   private final LongArrayList pairs = new LongArrayList();
 
   private final int[] best = new int[CANDIDATES];
@@ -99,20 +105,21 @@ final class SimilarPairs {
     oldBags.fill(oldTree, oldNodes);
     newBags.fill(newTree, newNodes);
     final int size = index(oldNodes.size());
-    if (scores.length < oldNodes.size()) {
-      scores = new int[oldNodes.size()];
-    }
+    scores = IntArrays.grow(scores, oldNodes.size(), 0);
+    candidates.clear();
     pairs.clear();
     // Rounded down as every similarity is, so that a share of exactly the threshold is enough.
     final int least = (int) (threshold * ONE);
     for (int item = 0; item < newNodes.size(); item++) {
       propose(item, size);
       final int count = selectBest(oldNodes, newNodes.getInt(item));
+      Arrays.sort(best, 0, count);
       for (int i = 0; i < count; i++) {
         final int similarity = similarity(best[i], item);
-        if (similarity >= least && best[i] < 1 << 21 && item < 1 << 21) {
+        if (similarity >= least) {
           // The most similar pair first, then in document order.
-          pairs.add((long) (ONE - similarity) << 42 | (long) item << 21 | best[i]);
+          pairs.add((long) (ONE - similarity) << 32 | candidates.size());
+          candidates.add((long) item << 32 | best[i]);
         }
       }
       for (int i = 0; i < touched.size(); i++) {
@@ -122,9 +129,9 @@ final class SimilarPairs {
     }
     pairs.sort(null);
     for (int i = 0; i < pairs.size(); i++) {
-      final long pair = pairs.getLong(i);
-      final int oldNode = oldNodes.getInt((int) pair & (1 << 21) - 1);
-      final int newNode = newNodes.getInt((int) (pair >>> 21) & (1 << 21) - 1);
+      final long candidate = candidates.getLong((int) pairs.getLong(i));
+      final int oldNode = oldNodes.getInt((int) candidate);
+      final int newNode = newNodes.getInt((int) (candidate >>> 32));
       if (filter.mayMatch(oldNode, newNode)) {
         sink.match(oldNode, newNode);
       }
@@ -133,9 +140,7 @@ final class SimilarPairs {
 
   private int index(final int items) {
     final int size = oldBags.words.size();
-    if (postings.length < size) {
-      postings = new long[size + (size >> 1)];
-    }
+    postings = LongArrays.grow(postings, size, 0);
     for (int item = 0; item < items; item++) {
       for (int i = oldBags.start(item); i < oldBags.end(item); i++) {
         postings[i] = (long) oldBags.words.getInt(i) << 32 | item;
@@ -146,8 +151,8 @@ final class SimilarPairs {
   }
 
   private void propose(final int item, final int size) {
-    int rarest = -1;
-    int rarestCount = Integer.MAX_VALUE;
+    // The number of nodes with the word in the upper half, its first posting in the lower half.
+    long rarest = Long.MAX_VALUE;
     boolean proposed = false;
     for (int i = newBags.start(item); i < newBags.end(item); i++) {
       final int word = newBags.words.getInt(i);
@@ -159,13 +164,12 @@ final class SimilarPairs {
       if (to - from <= COMMON_WORD) {
         proposed = true;
         score(from, to, WordHashes.weight(word));
-      } else if (to - from < rarestCount) {
-        rarest = from;
-        rarestCount = to - from;
+      } else {
+        rarest = Math.min(rarest, (long) (to - from) << 32 | from);
       }
     }
-    if (!proposed && rarest >= 0) {
-      score(rarest, rarest + COMMON_WORD, 1);
+    if (!proposed && rarest != Long.MAX_VALUE) {
+      score((int) rarest, (int) rarest + COMMON_WORD, 1);
     }
   }
 
@@ -210,34 +214,25 @@ final class SimilarPairs {
   /** The share of the words that both nodes have, repeated words counted once for each repetition. */
   private int similarity(final int oldItem, final int newItem) {
     long common = 0;
-    long total = 0;
     int i = oldBags.start(oldItem);
     int j = newBags.start(newItem);
     final int oldEnd = oldBags.end(oldItem);
     final int newEnd = newBags.end(newItem);
-    while (i < oldEnd || j < newEnd) {
-      final int oldWord = i < oldEnd
-          ? oldBags.words.getInt(i)
-          : 0;
-      final int newWord = j < newEnd
-          ? newBags.words.getInt(j)
-          : 0;
-      if (i < oldEnd && j < newEnd && oldWord == newWord) {
-        common += 2L * WordHashes.weight(oldWord);
-        total += 2L * WordHashes.weight(oldWord);
+    while (i < oldEnd && j < newEnd) {
+      final int oldWord = oldBags.words.getInt(i);
+      final int newWord = newBags.words.getInt(j);
+      if (oldWord < newWord) {
         i++;
+      } else if (oldWord > newWord) {
         j++;
-      } else if (j == newEnd || i < oldEnd && oldWord < newWord) {
-        total += WordHashes.weight(oldWord);
-        i++;
       } else {
-        total += WordHashes.weight(newWord);
+        common += WordHashes.weight(oldWord);
+        i++;
         j++;
       }
     }
-    return total == 0
-        ? 0
-        : (int) (common * ONE / total);
+    // A candidate has a word in common, so there is one.
+    return (int) (2 * common * ONE / (oldBags.weight(oldItem) + newBags.weight(newItem)));
   }
 
   /** The sorted words of several nodes, one after the other. */
@@ -250,9 +245,12 @@ final class SimilarPairs {
 
     private final IntArrayList starts = new IntArrayList();
 
+    private final IntArrayList weights = new IntArrayList();
+
     private void fill(final TreeSnapshot tree, final IntArrayList nodes) {
       words.clear();
       starts.clear();
+      weights.clear();
       for (int i = 0; i < nodes.size(); i++) {
         final int start = words.size();
         starts.add(start);
@@ -262,6 +260,11 @@ final class SimilarPairs {
         }
         words.size(Math.min(words.size(), start + MAX_WORDS));
         Arrays.sort(words.elements(), start, words.size());
+        int weight = 0;
+        for (int word = start; word < words.size(); word++) {
+          weight += WordHashes.weight(words.getInt(word));
+        }
+        weights.add(weight);
       }
       starts.add(words.size());
     }
@@ -272,6 +275,10 @@ final class SimilarPairs {
 
     private int end(final int item) {
       return starts.getInt(item + 1);
+    }
+
+    private int weight(final int item) {
+      return weights.getInt(item);
     }
   }
 }

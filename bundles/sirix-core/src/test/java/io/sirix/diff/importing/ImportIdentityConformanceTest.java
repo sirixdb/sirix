@@ -397,6 +397,26 @@ final class ImportIdentityConformanceTest {
     assertNotEquals(section(identity.before(), 0), section(identity.after(), 0));
   }
 
+  /** The attributes of an element are a part of it: the same long title is, another one is not. */
+  @ParameterizedTest
+  @CsvSource({"true", "false"})
+  void aMovedSectionIsKnownByItsAttributes(final boolean sameTitle) {
+    final String text = LONG_TEXTS.getFirst();
+    final String title = "of the fees that a person has to pay to a court";
+    final String other = "when nobody may enter this building at night";
+    final Identity identity = load(Format.XML, VersioningType.FULL,
+        "<l><c><q>" + LONG_TEXTS.get(1) + "</q><s t=\"" + title + "\"><p>" + text + "</p></s></c><c><q>"
+            + LONG_TEXTS.get(2) + "</q></c></l>",
+        "<l><c><q>" + LONG_TEXTS.get(1) + "</q></c><c><q>" + LONG_TEXTS.get(2) + "</q><s t=\""
+            + (sameTitle
+                ? title
+                : other)
+            + "\"><p>" + text + "</p><p>zebra</p></s></c></l>");
+
+    assertEquals(key(identity.before(), 0), key(identity.after(), 0));
+    assertEquals(sameTitle, section(identity.before(), 0) == section(identity.after(), 0));
+  }
+
   private static String item(final Format format, final String text) {
     return format == Format.XML
         ? "<p>" + text + "</p>"

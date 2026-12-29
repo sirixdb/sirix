@@ -64,7 +64,7 @@ final class XmlNodeContent implements NodeContent {
     final long element = rtx.getNodeKey();
     for (int i = 0, count = rtx.getNamespaceCount(); i < count; i++) {
       rtx.moveToNamespace(i);
-      content += WordHashes.mix(name(NodeKind.NAMESPACE));
+      content ^= WordHashes.mix(name(NodeKind.NAMESPACE));
       rtx.moveTo(element);
     }
     for (int i = 0, count = rtx.getAttributeCount(); i < count; i++) {
@@ -80,7 +80,8 @@ final class XmlNodeContent implements NodeContent {
   private long addValue(final long name) {
     final String value = rtx.getValue();
     final long hash = WordHashes.hash(value);
-    content += WordHashes.mix(name * 31 + hash);
+    // Their order is no part of a document, and no two of one element have the same name.
+    content ^= WordHashes.mix(name ^ hash);
     letters = Math.min(WordHashes.MAX_LETTERS, letters + WordHashes.letters(value));
     return hash;
   }
@@ -124,7 +125,7 @@ final class XmlNodeContent implements NodeContent {
       WordHashes.words(rtx.getValue(), words);
       return;
     }
-    for (int i = 0, count = rtx.getAttributeCount(); i < count; i++) {
+    for (int i = rtx.getAttributeCount() - 1; i >= 0; i--) {
       rtx.moveToAttribute(i);
       WordHashes.words(rtx.getValue(), words);
       rtx.moveTo(key);

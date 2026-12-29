@@ -93,7 +93,7 @@ public final class TreeSnapshot {
 
   private int add(final long key, final int parent) {
     if (size == keys.length) {
-      grow(size + (size >> 1));
+      grow(2 * size);
     }
     content.read();
     keys[size] = key;
@@ -131,7 +131,7 @@ public final class TreeSnapshot {
   private void combine() {
     for (int node = size - 1; node > 0; node--) {
       final int parent = parents[node];
-      bodies[parent] = bodies[parent] * CHILD_FACTOR + subtree(node);
+      bodies[parent] = bodies[parent] * CHILD_FACTOR ^ subtree(node);
       weights[parent] = Math.min(MAX_WEIGHT, weights[parent] + weights[node]);
     }
   }

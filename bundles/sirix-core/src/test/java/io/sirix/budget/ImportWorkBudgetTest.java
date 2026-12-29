@@ -7,6 +7,7 @@ import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.diff.importing.ImportFixture;
 import io.sirix.settings.VersioningType;
+import io.sirix.spec.Verifies;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -32,6 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * The script is counted at the writer, the values at the cursor of the new document. What an import
  * allocates is measured in a clean JVM by {@link ImportAllocationBudgetTest}.
  */
+@Verifies("JAPI-309")
 final class ImportWorkBudgetTest {
 
   private static final int ENTRIES = 200;

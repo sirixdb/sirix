@@ -54,6 +54,13 @@ final class ImportConformanceTest {
           <l><p>alpha beta</p></l> | <l><p id="1">alpha beta</p></l>
           # an id that repeats
           <l><p id="1">alpha</p><p id="1">beta</p></l> | <l><p id="1">beta</p><p id="1">gamma</p><p id="1">alpha</p></l>
+          # a declaration that repeats the one of the parent, for the prefix of the element
+          <m:a xmlns:m="u"><m:b>alpha</m:b></m:a> | <m:a xmlns:m="u"><m:b xmlns:m="u">alpha</m:b></m:a>
+          <m:a xmlns:m="u"><m:b xmlns:m="u">alpha</m:b></m:a> | <m:a xmlns:m="u"><m:b>alpha</m:b></m:a>
+          # a new text where a text stood that is now in another element
+          <l><p>alpha beta gamma</p></l> | <l><p>one two three<b>alpha beta gamma</b></p></l>
+          <l><p>alpha beta gamma</p></l> | <l><p><b>alpha beta gamma</b>one two three</p></l>
+          <l><p>alpha beta gamma<b>delta</b></p></l> | <l><p><b>delta</b>one two three</p><p>alpha beta gamma</p></l>
           # an id on the root element
           <l id="1"><p>alpha</p></l> | <l id="2"><p>alpha</p><p>beta</p></l>
           """)

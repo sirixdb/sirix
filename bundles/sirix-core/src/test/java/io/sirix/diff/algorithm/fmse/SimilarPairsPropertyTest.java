@@ -91,14 +91,47 @@ final class SimilarPairsPropertyTest {
     assertEquals(expected, find(stored, imported, Set.of(), 50));
   }
 
-  /** Texts of common words only: the least common of them proposes the candidates. */
+  /** Texts of common words only: the least common of them proposes the candidates, whichever word it is. */
   @Example
   void theLeastCommonWordFindsATextWhenAllWordsAreCommon() throws IOException {
-    final List<String> stored = new ArrayList<>(Collections.nCopies(200, "the court may act"));
-    stored.addAll(Collections.nCopies(80, "the person may pay"));
+    final List<String> words = List.of("court", "person", "duty", "clerk", "judge", "fee", "noon", "book");
+    for (final String rare : words) {
+      final List<String> stored = new ArrayList<>(Collections.nCopies(200, "the court may act"));
+      stored.addAll(Collections.nCopies(80, "the " + rare + "s may pay"));
 
-    // The first text with "person", although the first ones with "the" and "may" stand before it.
-    assertEquals(List.of(new Pair(200, 0)), find(stored, List.of("the person may pay less"), Set.of(), 50));
+      // The first text with the rare word, although the first ones with "the" and "may" stand before it.
+      assertEquals(List.of(new Pair(200, 0)), find(stored, List.of("the " + rare + "s may pay less"), Set.of(), 50));
+    }
+  }
+
+  @Example
+  void aTextOfOneWordThatAllHaveFindsAPartner() throws IOException {
+    assertEquals(List.of(new Pair(0, 0)), find(Collections.nCopies(100, "yes"), List.of("yes sir"), Set.of(), 50));
+  }
+
+  /** A word of 64 texts still proposes all of them, also when a rarer word proposes another text. */
+  @Example
+  void aWordOfSixtyFourTextsStillFindsTheMostSimilarOne() throws IOException {
+    final List<String> stored = new ArrayList<>();
+    for (final String common : List.of("duty", "fee", "court")) {
+      IntStream.range(0, 63).forEach(i -> stored.add(common + " " + word(i) + common));
+    }
+    stored.add("duty fee court");
+    stored.add("zebra crossing near a school");
+
+    assertEquals(List.of(new Pair(189, 0)), find(stored, List.of("duty fee court zebra"), Set.of(), 50));
+  }
+
+  /** Equal ones are paired in document order, and better ones that come late are not missed. */
+  @Example
+  void amongEqualOnesTheOrderOfTheDocumentDecides() throws IOException {
+    final List<String> stored =
+        List.of("duty one", "duty two", "duty three", "duty four", "duty five", "duty fee six", "duty fee seven");
+
+    assertEquals(IntStream.range(0, 4).mapToObj(i -> new Pair(i, i)).toList(),
+        find(stored.subList(0, 5), Collections.nCopies(4, "duty"), Set.of(), 50));
+    assertEquals(List.of(new Pair(5, 0), new Pair(6, 1), new Pair(0, 2), new Pair(1, 3)),
+        find(stored, Collections.nCopies(4, "duty fee"), Set.of(), 50));
   }
 
   /** Of many texts with a word in common the most similar one is taken, wherever it stands. */
