@@ -893,7 +893,9 @@ public final class NumberRegionSimd {
     int i = start;
     final int offered = liveBits == null
         ? n
-        : valuesWorthGrouping(liveCount(liveBits, n), n, bitWidth);
+        : extremes && span == -1L
+            ? 0 // every long is inside, so extremesOfGroups has no value to put for a deleted one
+            : valuesWorthGrouping(liveCount(liveBits, n), n, bitWidth);
     if (LANES > 2 && (bitWidth == Long.SIZE || BitUnpackSimd.supports(bitWidth))
         && BitUnpackSimd.vectorProfitable(offered)) {
       final BitUnpackSimd.Plan plan = bitWidth == Long.SIZE
@@ -1086,35 +1088,49 @@ public final class NumberRegionSimd {
 
   /**
    * Count and extremes of the matching values of the groups up to {@code groupsEnd}, into
-   * {@code out}. The stored values are compared, not the offsets: they order signed at every width,
-   * and the offsets of a wide span do not.
+   * {@code out}.
+   *
+   * <p>
+   * The loop keeps the smallest distance from {@code lo} and the smallest one to {@code hi}, each
+   * less 2^63, so that the signed order of the lanes is the unsigned order of the distances. A value
+   * outside the interval is farther than {@code span} from both ends, behind every match, and needs
+   * no mask. A value that is not current is replaced by {@code lo - 1}, which is outside unless the
+   * interval holds every long; the caller keeps that one away.
+   *
+   * <p>
+   * Do not call a masked {@code lanewise} here: depending on what else the process has compiled,
+   * HotSpot boxes the vectors of every group for it. {@code min}, {@code blend} and the masked
+   * {@code add} of the sums stayed free of that in the same processes.
    *
    * @return {@code groupsEnd}
    */
   private static int extremesOfGroups(final MemorySegment payload, final int valueBytesOffset,
       final BitUnpackSimd.Plan plan, final long base, final int start, final int groupsEnd, final long lo,
       final long span, final long[] liveBits, final long[] out) {
-    final LongVector packedLoV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, lo - base);
-    final LongVector spanV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, span);
-    LongVector minV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, Long.MAX_VALUE);
-    LongVector maxV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, Long.MIN_VALUE);
+    final long packedLo = lo - base;
+    final LongVector lowEndV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, packedLo + Long.MIN_VALUE);
+    final LongVector highEndV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, packedLo + span + Long.MIN_VALUE);
+    final LongVector spanV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, span + Long.MIN_VALUE);
+    final LongVector outsideV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, packedLo - 1L);
+    LongVector fromLowV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, Long.MAX_VALUE);
+    LongVector toHighV = fromLowV;
     long count = 0L;
     for (int i = start; i < groupsEnd; i += LANES) {
-      final LongVector stored = plan == null
+      LongVector stored = plan == null
           ? ColumnLoad.loadWords(payload, valueBytesOffset + (long) i * Long.BYTES)
           : plan.unpack(payload, valueBytesOffset, i);
-      VectorMask<Long> m = stored.sub(packedLoV).compare(VectorOperators.ULE, spanV);
       if (liveBits != null) {
-        m = m.and(laneMask(liveBits, i - start));
+        stored = outsideV.blend(stored, laneMask(liveBits, i - start));
       }
-      count += m.trueCount();
-      minV = minV.lanewise(VectorOperators.MIN, stored, m);
-      maxV = maxV.lanewise(VectorOperators.MAX, stored, m);
+      final LongVector fromLow = stored.sub(lowEndV);
+      count += fromLow.compare(VectorOperators.LE, spanV).trueCount();
+      fromLowV = fromLowV.min(fromLow);
+      toHighV = toHighV.min(highEndV.sub(stored));
     }
     if (count != 0L) {
       out[AGG_COUNT] = count;
-      out[AGG_MIN] = LaneExtremes.min(minV, LANES) + base;
-      out[AGG_MAX] = LaneExtremes.max(maxV, LANES) + base;
+      out[AGG_MIN] = lo + (LaneExtremes.min(fromLowV, LANES) - Long.MIN_VALUE);
+      out[AGG_MAX] = lo + span - (LaneExtremes.min(toHighV, LANES) - Long.MIN_VALUE);
     }
     return groupsEnd;
   }

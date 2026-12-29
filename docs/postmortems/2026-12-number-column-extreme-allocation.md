@@ -36,3 +36,29 @@
 - Lesson: run a vector kernel's allocation budget at every vector width that ships, with inputs that
   enter the vector loop. The permanent destination is [LESSONS.md](../LESSONS.md), added through
   [the lesson fragment](../lessons.d/number-column-extreme-allocation.md).
+
+## The same symptom again, from the loop itself
+
+- Symptom: after the HOT lookup suites had run in the same JVM, a compiled filtered minimum or maximum
+  over 512 values allocated 17,600 bytes per call with AVX-512, a few vectors for every group. The
+  results were right. The form of the kernel before it was replaced allocated the same for a filtered
+  sum too, because it kept the extremes for every query.
+- Trigger: `HOTLeafLookupAllocationTest` and `HOTNodeLookupAllocationTest`, in that order, before
+  `NumberRegionFilteredAggregateAllocationTest` in one JVM. Each of the two alone does not cause it. The
+  kernel's own suite alone passes.
+- Root cause: the loop called the masked `lanewise(MIN, v, m)` and `lanewise(MAX, v, m)`. HotSpot
+  inlined every operation in the good and in the bad JVM and still boxed the running extremes in the
+  bad one. The same call for the sum, `lanewise(ADD, v, m)`, boxes as well, while `add(v, m)`, `min(v)`
+  and `blend(v, m)` do not. Which state left by the other suites decides it is not established: neither
+  a second vector width of longs nor compiled comparisons of other lane types reproduced it, and moving
+  the final reduction or casting the vector to its class did not remove it.
+- Fix: the loop no longer needs a mask. It takes the smallest distance from the lower and to the upper
+  end of the interval; a value outside is farther from both than every match
+  (`NumberRegionSimd.extremesOfGroups`).
+- Why tests missed it: the budget had been run alone. Its lane runs it behind the HOT suites.
+- Regression test: `NumberRegionFilteredAggregateAllocationTest` within its whole lane,
+  `:sirix-core:topTierAllocationBudgetTest`. Run without Gradle, the lane failed in 3 of 3 JVMs before the
+  fix and in none of 4 after it. `theWidestIntervalLeavesOutWhatIsNotCurrent` pins the one interval that
+  has no value outside.
+- Lesson: run an allocation budget within its whole lane, not alone; what a process compiled before
+  decides whether HotSpot removes a vector.

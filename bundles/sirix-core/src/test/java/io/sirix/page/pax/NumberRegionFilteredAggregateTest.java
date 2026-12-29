@@ -137,6 +137,25 @@ final class NumberRegionFilteredAggregateTest {
   }
 
   /**
+   * The interval of all longs excludes no value. A value that is not current stays out all the same,
+   * from the count and from the extremes, whichever end of the range it holds.
+   */
+  @Test
+  void theWidestIntervalLeavesOutWhatIsNotCurrent() {
+    final long[] values = randomResiduals(1024, 64, 3L);
+    values[5] = Long.MIN_VALUE;
+    values[700] = Long.MAX_VALUE;
+    final FilteredAggregateFixture column = FilteredAggregateFixture.perTag(values, 64, 0L);
+    final long[] live = randomLiveBits(1024, 17L);
+    for (int ends = 0; ends < 4; ends++) {
+      live[5 >>> 6] = live[5 >>> 6] & ~(1L << 5) | (ends & 1L) << 5;
+      live[700 >>> 6] = live[700 >>> 6] & ~(1L << (700 & 63)) | (ends >>> 1 & 1L) << (700 & 63);
+      final String what = "current ends " + ends;
+      inBothLoops(() -> column.assertMatchesReference(Long.MIN_VALUE, Long.MAX_VALUE, live, what));
+    }
+  }
+
+  /**
    * The offsets the vector loop adds are {@code value - lo}. Their sum fits 64 bits only up to a
    * span; one below it, at it and above it must all be exact.
    */
