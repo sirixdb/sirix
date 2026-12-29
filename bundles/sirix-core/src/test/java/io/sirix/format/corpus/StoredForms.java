@@ -43,6 +43,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
+import java.lang.foreign.SegmentAllocator;
 import java.lang.foreign.ValueLayout;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -71,6 +72,9 @@ final class StoredForms {
   private static final int DECODER_SLACK = 64;
   private static final int MAX_BODY_BYTES = 8 << 20;
 
+  private final MemorySegment output;
+  private final MemorySegment input;
+  private final FFILz4Compressor lz4 = new FFILz4Compressor();
   private final DeclaredForms declared;
   private final ResourceConfiguration configuration;
   private final PagePersister persister = new PagePersister();
@@ -78,7 +82,10 @@ final class StoredForms {
   private final List<String> magics;
   private final ByteBuffer file;
 
-  private StoredForms(final DeclaredForms declared, final ResourceConfiguration configuration, final ByteBuffer file) {
+  StoredForms(final DeclaredForms declared, final ResourceConfiguration configuration, final ByteBuffer file,
+      final SegmentAllocator allocator) {
+    output = allocator.allocate(MAX_BODY_BYTES);
+    input = allocator.allocate(MAX_BODY_BYTES + DECODER_SLACK, Long.BYTES);
     this.declared = declared;
     this.configuration = configuration;
     this.file = file;
@@ -119,10 +126,18 @@ final class StoredForms {
    * @return the names of all forms its pages hold, sorted
    */
   static SortedSet<String> of(final DeclaredForms declared, final Path resource) throws IOException {
+    try (Arena arena = Arena.ofConfined()) {
+      return of(declared, resource, arena);
+    }
+  }
+
+  /** The caller owns the allocator's lifetime; also permits measuring the scan's native budget. */
+  static SortedSet<String> of(final DeclaredForms declared, final Path resource,
+      final SegmentAllocator allocator) throws IOException {
     final ByteBuffer file = ByteBuffer.wrap(Files.readAllBytes(resource.resolve("data").resolve("sirix.data")))
                                       .order(ByteOrder.LITTLE_ENDIAN);
     final StoredForms scan =
-        new StoredForms(Objects.requireNonNull(declared), ResourceConfiguration.deserialize(resource), file);
+        new StoredForms(Objects.requireNonNull(declared), ResourceConfiguration.deserialize(resource), file, allocator);
     scan.settings(JsonParser.parseString(Files.readString(resource.resolve("ressetting.obj"))).getAsJsonObject());
     scan.settings();
     scan.beacon();
@@ -198,7 +213,7 @@ final class StoredForms {
   private byte[] decompress(final byte[] frame) throws IOException {
     final ByteHandler handler = configuration.byteHandlePipeline;
     if (handler.supportsMemorySegments()) {
-      try (ByteHandler.DecompressionResult result = handler.decompressScoped(copyOf(frame))) {
+      try (ByteHandler.DecompressionResult result = handler.decompressScoped(nativeInput(frame, frame.length))) {
         return result.segment().toArray(ValueLayout.JAVA_BYTE);
       }
     }
@@ -207,10 +222,9 @@ final class StoredForms {
     }
   }
 
-  private static MemorySegment copyOf(final byte[] bytes) {
-    final MemorySegment segment = Arena.ofAuto().allocate(Math.max(1, bytes.length), Long.BYTES);
-    MemorySegment.copy(bytes, 0, segment, ValueLayout.JAVA_BYTE, 0L, bytes.length);
-    return segment.asSlice(0, bytes.length);
+  private MemorySegment nativeInput(final byte[] bytes, final int length) {
+    MemorySegment.copy(bytes, 0, input, ValueLayout.JAVA_BYTE, 0L, length);
+    return input.asSlice(0, length);
   }
 
   private void page(final byte[] image) throws IOException {
@@ -267,7 +281,7 @@ final class StoredForms {
   }
 
   private Page decode(final byte[] image) throws IOException {
-    return persister.deserializePage(configuration, Bytes.wrapForRead(copyOf(image)), SerializationType.DATA);
+    return persister.deserializePage(configuration, Bytes.wrapForRead(image), SerializationType.DATA);
   }
 
   /** Adds every constant with {@code prefix} whose bits are all set in {@code stored}. */
@@ -300,7 +314,7 @@ final class StoredForms {
     if ((envelope & declared.value("PageKind.1.FLAG_OVERFLOW_SLOT_SIDECAR")) != 0) {
       add("PageKind.1.FLAG_OVERFLOW_SLOT_SIDECAR");
     }
-    final MemorySegment segment = copyOf(image);
+    final MemorySegment segment = MemorySegment.ofArray(image);
     final BytesIn<?> prefix = Bytes.wrapForRead(segment);
     prefix.readByte();
     final long[] probe = new long[5];
@@ -308,7 +322,7 @@ final class StoredForms {
     regionTable(Bytes.wrapForRead(segment.asSlice(regions)));
 
     final KeyValueLeafPage page = (KeyValueLeafPage) persister.deserializePageLazily(configuration,
-        Bytes.wrapForRead(copyOf(image)), SerializationType.DATA, null);
+        Bytes.wrapForRead(image), SerializationType.DATA, null);
     try {
       add("IndexType." + page.getIndexType().name());
       for (final int slot : page.populatedSlots()) {
@@ -342,7 +356,7 @@ final class StoredForms {
 
   /** The body between the prefix and the region table: codec and structural columns. */
   private void body(final byte[] image, final boolean chunked) {
-    final BytesIn<?> in = Bytes.wrapForRead(copyOf(image));
+    final BytesIn<?> in = Bytes.wrapForRead(image);
     in.skip(3);
     if ((image[2] & declared.value("PageExtensions.FLAG_EXTENSION_BLOCK")) != 0) {
       in.skip(in.readStopBit());
@@ -401,14 +415,15 @@ final class StoredForms {
     }
   }
 
-  private MemorySegment decodeBody(final BytesIn<?> in, final int codec, final int length) {
+  /** The returned view is consumed by metadata() before any subsequent decode or region read. */
+  MemorySegment decodeBody(final BytesIn<?> in, final int codec, final int length) {
     final byte[] encoded = new byte[length + DECODER_SLACK];
     for (int i = 0; i < length; i++) {
       encoded[i] = in.readByte();
     }
-    final MemorySegment out = Arena.ofAuto().allocate(MAX_BODY_BYTES);
+    final MemorySegment out = output;
     if (codec == 1) {
-      final int decoded = new FFILz4Compressor().decompressSegment(copyOf(encoded).asSlice(0, length), out, length);
+      final int decoded = lz4.decompressSegment(nativeInput(encoded, length), out, length);
       return out.asSlice(0, decoded);
     }
     final int decoded = switch (codec) {
@@ -485,7 +500,7 @@ final class StoredForms {
       for (int i = 0; i < length; i++) {
         encoded[i] = in.readByte();
       }
-      final MemorySegment payload = Arena.ofAuto().allocate(rawLength + (long) DECODER_SLACK, Long.BYTES);
+      final MemorySegment payload = output;
       if (codec == 0) {
         MemorySegment.copy(encoded, 0, payload, ValueLayout.JAVA_BYTE, 0L, length);
       } else {

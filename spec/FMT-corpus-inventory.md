@@ -28,6 +28,16 @@ by the scripts, because the code gives it no constant.
 A change that adds a form adds its row here, and a script that produces it when no member does yet.
 The row names one JSON and one XML member where both kinds hold the form; others may hold it too.
 
+## Scanner resource budget
+
+A resource scan owns at most two 8 MiB native scratch buffers (plus 64 bytes of
+encoded-input decoder slack), independent of page count. Both buffers are released
+when that resource scan ends, including on failure. Decoded body views end at the
+decoded length and are consumed before decoding another body; a shorter body must
+never expose a preceding body's tail. This applies to every body codec and both
+chunked and unchunked pages. Page images remain independently readable while nested
+page reads occur.
+
 ## Forms that block the freeze
 
 - `versioning:INCREMENTAL/1` and `versioning:SLIDING_SNAPSHOT/1`: the
