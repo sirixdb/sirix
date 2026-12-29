@@ -16,9 +16,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 /**
- * TXN-921: the refusal of half a surrogate pair is part of the encoding and allocates nothing of its
- * own. A text costs the bytes that {@link String#getBytes} costs, which wrote the {@code ?}; so a
- * check that builds an encoder, a buffer or a copy is seen.
+ * TXN-921: the refusal of half a surrogate pair is part of the encoding and allocates nothing of
+ * its own. A text costs the bytes that {@link String#getBytes} costs, which wrote the {@code ?}; so
+ * a check that builds an encoder, a buffer or a copy is seen.
  */
 @Isolated
 final class TextEncodingAllocationBudgetTest {

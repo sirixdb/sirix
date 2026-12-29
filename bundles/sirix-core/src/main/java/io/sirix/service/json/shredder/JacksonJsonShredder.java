@@ -153,8 +153,7 @@ public final class JacksonJsonShredder implements Callable<Long> {
    */
   private static JsonFactory createJsonFactory() {
     // A store takes a member name of any length, so a load must not refuse a long one (TXN-921).
-    final StreamReadConstraints constraints =
-        StreamReadConstraints.builder().maxNameLength(Integer.MAX_VALUE).build();
+    final StreamReadConstraints constraints = StreamReadConstraints.builder().maxNameLength(Integer.MAX_VALUE).build();
     final JsonFactory factory = JsonFactory.builder().streamReadConstraints(constraints).build();
     // Enable lenient parsing features (equivalent to Gson's setLenient(true))
     factory.configure(JsonParser.Feature.ALLOW_COMMENTS, true);
