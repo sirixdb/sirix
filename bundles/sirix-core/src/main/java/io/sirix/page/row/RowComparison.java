@@ -9,8 +9,8 @@ import java.lang.foreign.MemorySegment;
 
 /**
  * Whether two pages, one of rows and another of either form, have the same record at a slot (FMT-274,
- * rule 1): two revisions of one page, most of whose records did not change. Keeps its place in both pages, so slots are best
- * asked for in their order. For one thread.
+ * rule 1): two revisions of one page, most of whose records did not change. Keeps its place in the
+ * pages of rows, so slots are best asked for in their order. For one thread.
  */
 public final class RowComparison {
 
@@ -49,14 +49,12 @@ public final class RowComparison {
    */
   public boolean isSame(final RowPage rows, final MemorySegment page, final int slot) {
     final int kind = left.moveTo(rows, slot);
-    if (kind <= 0 || kind == RowRecord.REMOVED) {
-      return false;
-    }
     RowRecords records = slotted;
     if (records == null) {
       records = slotted = new RowRecords();
     }
-    if (!records.parse(page, rows.pageKey(), slot) || kind != records.kind[0]) {
+    // Without a row for the slot the kind is none of a record.
+    if (kind == RowRecord.REMOVED || !records.parse(page, rows.pageKey(), slot) || kind != records.kind[0]) {
       return false;
     }
     return left.pathNodeKey() == records.path[0] && left.nameKey() == records.name[0]

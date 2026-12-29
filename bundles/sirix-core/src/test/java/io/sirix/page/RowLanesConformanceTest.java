@@ -729,6 +729,37 @@ final class RowLanesConformanceTest {
     page.close();
   }
 
+  /**
+   * A damaged shape can say that a field is its own parent. Its children are not the fields beside it,
+   * so the record is read one by one and the other field is not taken from them.
+   */
+  @Test
+  void aFieldThatIsItsOwnParentIsReadOneByOne() {
+    final List<RowRecordFixture> records = new ArrayList<>();
+    for (int slot = 0; slot < 300; slot += 3) {
+      records.add(
+          new RowRecordFixture(slot, 24, new long[] {5_000, -1, -1, slot + 1, slot + 1}, 1, 2, -1, -1, -1, 1, null));
+      records.add(new RowRecordFixture(slot + 1, NAMED_OBJECT, new long[] {slot, -1, -1, slot + 2, slot + 2}, 1, 1, 1,
+          1, -1, 1, null));
+      records.add(new RowRecordFixture(slot + 2, 49, new long[] {slot + 1, -1, -1, -1, -1}, 0, 0, 2, 2, -1, 1,
+          RowRecordFixture.number(2, slot)));
+    }
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final KeyValueLeafPage page =
+        RowPageReaderPropertyTest.open(RowPageReaderConformanceTest.image(0, records, shapes), shapes.table());
+    final ShapeTable table = shapes.table();
+    final int name = table.firstLong(0) + ShapeEntry.LONGS + 1;
+    assertEquals(-1, ShapeEntry.parent(table.entries()[name]));
+    table.entries()[name] &= ~(0xFFFFL << 32);
+    assertEquals(0, ShapeEntry.parent(table.entries()[name]));
+    final RowLanes lanes = RowLanes.ofObject(new int[] {1, 2}, -1);
+    for (int group = lanes.open(page.rows()) - 1; group >= 0; group--) {
+      assertEquals(0, lanes.liveCount(group));
+    }
+    assertEquals(100, lanes.otherCount());
+    page.close();
+  }
+
   private static void requireAllOneByOne(final List<RowRecordFixture> records, final int expected) {
     requireAllOneByOne(records, expected, new ShapeAppender(ShapeTable.EMPTY));
   }
