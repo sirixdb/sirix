@@ -4,6 +4,7 @@ import io.brackit.query.util.path.PathParser;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeTrx;
@@ -11,6 +12,7 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
+import io.sirix.access.trx.node.json.JsonIndexController;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexDefs;
 import io.sirix.node.NodeKind;
@@ -19,6 +21,8 @@ import io.sirix.service.xml.shredder.XmlShredder;
 import io.sirix.settings.VersioningType;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import com.google.gson.stream.JsonReader;
+import io.sirix.page.ForcedForms;
+
 import java.io.BufferedReader;
 import java.io.FileInputStream;
 import java.io.IOException;
@@ -47,12 +51,13 @@ import static io.brackit.query.util.path.Path.parse;
  * </pre>
  *
  * An index is {@code cas:STR:/[]/a}, or {@code column:LON:/[]/a} for a column of one projection.
- * Properties: {@code gap.versioning}, {@code gap.hash}, {@code gap.dewey}.
+ * Properties: {@code gap.versioning}, {@code gap.hash}, {@code gap.dewey}, {@code gap.rows}.
  */
 public final class GapStores {
 
   private static final String RESOURCE = "r";
   private static final long SEED = 20261229L;
+  private static final int FLUSH_NODES = 131_072;
 
   private GapStores() {}
 
@@ -62,6 +67,10 @@ public final class GapStores {
       throw new IllegalArgumentException("refusing to overwrite " + path);
     }
     Files.createDirectories(path.getParent());
+    if (Boolean.getBoolean("gap.rows")) {
+      // Each document page in the row form, also where it saves too little for the rule of FMT-265.
+      ForcedForms.rows();
+    }
     if (args[0].equals("json")) {
       final List<String> indexes = List.of(args).subList(6, args.length);
       json(path, Path.of(args[2]), Integer.parseInt(args[3]), Integer.parseInt(args[4]), Integer.parseInt(args[5]), indexes);
@@ -131,17 +140,29 @@ public final class GapStores {
     Databases.createJsonDatabase(new DatabaseConfiguration(path));
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path); BufferedReader source = lines(file)) {
       database.createResource(configuration());
-      try (JsonResourceSession session = database.beginResourceSession(RESOURCE); JsonNodeTrx wtx = session.beginNodeTrx()) {
-        // Before the load, as the loaders of the kits do.
+      // The transaction of an import: it flushes its pages in the middle, and the dictionaries of a projection grow in
+      // steps of a limited size.
+      try (JsonResourceSession session = database.beginResourceSession(RESOURCE);
+          JsonNodeTrx wtx = session.beginNodeTrx(FLUSH_NODES, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)) {
+        final JsonIndexController indexController = session.getWtxIndexController(wtx.getRevisionNumber());
         final Set<IndexDef> definitions = definitions(indexes);
-        if (!definitions.isEmpty()) {
-          session.getWtxIndexController(wtx.getRevisionNumber()).createIndexes(definitions, wtx);
+        // The projection comes before the load, as in the loaders of the kits, and is filled by it.
+        for (final IndexDef definition : definitions) {
+          if (definition.isProjectionIndex()) {
+            indexController.createProjectionIndexAtLoadStart(definition, wtx, records);
+          }
         }
+        definitions.removeIf(IndexDef::isProjectionIndex);
         final JsonReader all = new JsonReader(new ArrayOfLines(source, records));
         all.setLenient(true);
         wtx.insertSubtreeAsFirstChild(all, JsonNodeTrx.Commit.NO);
+        if (!definitions.isEmpty()) {
+          indexController.createIndexes(definitions, wtx);
+        }
         wtx.commit();
         System.out.println("loaded, last node key " + wtx.getMaxNodeKey());
+      }
+      try (JsonResourceSession session = database.beginResourceSession(RESOURCE); JsonNodeTrx wtx = session.beginNodeTrx()) {
         wtx.moveToDocumentRoot();
         wtx.moveToFirstChild();
         final long array = wtx.getNodeKey();

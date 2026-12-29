@@ -3,6 +3,8 @@
  */
 package io.sirix.page.row;
 
+import org.jspecify.annotations.Nullable;
+
 import java.lang.foreign.MemorySegment;
 import java.util.Arrays;
 
@@ -25,13 +27,15 @@ final class GapPage {
 
   // Per column, in bits.
   final long[] descriptorBits = new long[RowRecords.SLOTS];
+  /** Equal descriptors have equal hashes. */
+  final long[] descriptorHash = new long[RowRecords.SLOTS];
   final long[] wordBits = new long[RowRecords.SLOTS];
   final long[] offsetBits = new long[RowRecords.SLOTS];
   final long[] textBits = new long[RowRecords.SLOTS];
 
-  RowPageDecoder decoder;
-  RowPageDirectory directory;
-  RowColumns columns;
+  RowPageDecoder decoder = RowPageDecoder.current();
+  RowPageDirectory directory = decoder.directory;
+  RowColumns columns = directory.columns;
   int bodyBytes;
   /** The first value of a column; one more entry behind the last. */
   final int[] firstValue = new int[RowRecords.SLOTS + 1];
@@ -39,7 +43,7 @@ final class GapPage {
   final int[] recordOfValue = new int[RowRecords.SLOTS];
   final int[] rowOfValue = new int[RowRecords.SLOTS];
 
-  private byte[] body;
+  private byte[] body = new byte[0];
   private int at;
   private int listedRecords;
 
@@ -131,9 +135,10 @@ final class GapPage {
       laneWidth[lane] = descriptor & RowPageLayout.WIDTH_MASK;
       if (lane >= RowPageLayout.LINK_LANES) {
         final int size = 1 << (descriptor >>> RowPageLayout.REVISION_SIZE_SHIFT & 3);
-        at += (descriptor & RowPageLayout.REVISION_DICTIONARY) != 0
-            ? u(1) * size
-            : size;
+        final int revisions = (descriptor & RowPageLayout.REVISION_DICTIONARY) != 0
+            ? u(1)
+            : 1;
+        at += revisions * size;
         add(Part.REVISION_DESCRIPTORS, (long) (at - from) << 3);
         continue;
       }
@@ -173,6 +178,10 @@ final class GapPage {
         different[column] = u(Short.BYTES);
       }
       descriptorBits[column] = (long) (at - from) << 3;
+      descriptorHash[column] = 0;
+      for (int i = from; i < at; i++) {
+        descriptorHash[column] = (descriptorHash[column] ^ body[i]) * 0xFF51_AFD7_ED55_8CCDL;
+      }
     }
     final Part[] words = {Part.PARENT_WORDS, Part.RIGHT_WORDS, Part.LEFT_WORDS, Part.PREVIOUS_REVISION_WORDS, Part.LAST_REVISION_WORDS};
     for (int from = 0; from < RowPageLayout.LANES;) {
@@ -274,7 +283,8 @@ final class GapPage {
    * @param dropped columns whose values the body does not hold, as if they were in overflow pages
    * @return the encoder, whose body names the shapes of this page
    */
-  RowBodyEncoder encodeWith(final byte[] texts, final long[] textAt, final int[] textLength, final boolean[] dropped) {
+  RowBodyEncoder encodeWith(final byte[] texts, final long[] textAt, final int[] textLength,
+      final boolean @Nullable [] dropped) {
     final RowRecords from = decoder.records;
     final RowPageEncoder page = RowPageEncoder.current();
     final RowRecords to = page.records;

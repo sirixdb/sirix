@@ -3,13 +3,15 @@
  */
 package io.sirix.page.row;
 
-import java.util.ArrayList;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.nio.ByteOrder;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
 
 /**
  * A symbol table for texts (FSST, Boncz, Neumann and Leis 2020): up to 255 symbols of 1 to 8 bytes, a
@@ -27,6 +29,7 @@ final class GapSymbolTable {
   static final int ESCAPE = 255;
   private static final int MAX_LENGTH = 8;
   private static final int ROUNDS = 5;
+  private static final int MOST_ROUNDS = 16;
   private static final VarHandle LONG = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
 
   /** The bytes of each symbol, the first in the lowest bits. */
@@ -105,8 +108,14 @@ final class GapSymbolTable {
     return cost[0];
   }
 
+  /** A symbol that could be in the next table, and the bytes that it covers. */
+  private record Candidate(long value, int length, long gain) {
+  }
+
   /**
-   * Train a table.
+   * Train a table. The first rounds are those of the paper: the 255 symbols and pairs of symbols that cover the most
+   * bytes. With the best cut many of them are not used then, for a longer one goes over them. The rounds behind them
+   * keep what is used and fill the free codes, as long as the sample gets shorter.
    *
    * @param starts where each sample starts, and behind the last where it ends
    */
@@ -115,75 +124,113 @@ final class GapSymbolTable {
     table.index();
     GapSymbolTable best = table;
     long bestBytes = Long.MAX_VALUE;
-    for (int round = 0; round <= ROUNDS; round++) {
+    int failed = 0;
+    for (int round = 0; round < MOST_ROUNDS && failed < 3; round++) {
       final Long2LongOpenHashMap[] gains = new Long2LongOpenHashMap[MAX_LENGTH + 1];
       for (int i = 1; i <= MAX_LENGTH; i++) {
         gains[i] = new Long2LongOpenHashMap();
       }
-      long bytes = 0;
-      for (int sample = 0; sample < samples; sample++) {
-        final int from = starts[sample];
-        final int to = starts[sample + 1];
-        bytes += table.cut(text, from, to);
-        long previous = 0;
-        int previousLength = 0;
-        for (int i = 0; i < to - from;) {
-          final int symbol = table.choice[i];
-          final int n = symbol < 0 ? 1 : table.lengths[symbol];
-          final long value = load(text, from + i, to) & mask(n);
-          // A byte without a symbol costs two, so a symbol for it saves more than its length says.
-          gains[n].addTo(value, n == 1 ? 8 : n);
-          if (previousLength > 0 && previousLength < MAX_LENGTH) {
-            final int joined = Math.min(MAX_LENGTH, previousLength + n);
-            gains[joined].addTo((previous | value << (previousLength << 3)) & mask(joined), joined);
-          }
-          if (n > 1 && previousLength > 0 && previousLength < MAX_LENGTH) {
-            gains[previousLength + 1].addTo(previous | (value & 0xFF) << (previousLength << 3), previousLength + 1);
-          }
-          previous = value;
-          previousLength = n;
-          i += n;
-        }
-      }
-      bytes += table.storedBytes();
-      if (bytes < bestBytes && round > 0) {
+      final long[] uses = new long[256];
+      final long bytes = table.count(text, starts, samples, gains, uses) + table.storedBytes();
+      if (bytes < bestBytes) {
         bestBytes = bytes;
         best = table;
+        failed = 0;
+      } else {
+        failed++;
       }
-      if (round < ROUNDS) {
-        table = pick(gains);
-      }
+      table = round < ROUNDS
+          ? new GapSymbolTable()
+          : table.used(uses);
+      table.fill(gains);
     }
     return best.pruned(text, starts, samples);
   }
 
-  private static GapSymbolTable pick(final Long2LongOpenHashMap[] gains) {
-    record Candidate(long value, int length, long gain) {
+  private long count(final byte[] text, final int[] starts, final int samples, final Long2LongOpenHashMap[] gains,
+      final long[] uses) {
+    long bytes = 0;
+    for (int sample = 0; sample < samples; sample++) {
+      final int from = starts[sample];
+      final int to = starts[sample + 1];
+      bytes += cut(text, from, to);
+      long previous = 0;
+      int previousLength = 0;
+      for (int i = 0; i < to - from;) {
+        final int symbol = choice[i];
+        final int n = symbol < 0 ? 1 : lengths[symbol];
+        if (symbol >= 0) {
+          uses[symbol]++;
+        }
+        final long value = load(text, from + i, to) & mask(n);
+        // A byte without a symbol costs two, so a symbol for it saves more than its length says.
+        gains[n].addTo(value, n == 1 ? 8 : n);
+        if (previousLength > 0 && previousLength < MAX_LENGTH) {
+          final int joined = Math.min(MAX_LENGTH, previousLength + n);
+          gains[joined].addTo((previous | value << (previousLength << 3)) & mask(joined), joined);
+          if (n > 1) {
+            gains[previousLength + 1].addTo(previous | (value & 0xFF) << (previousLength << 3), previousLength + 1);
+          }
+        }
+        previous = value;
+        previousLength = n;
+        i += n;
+      }
     }
-    final var candidates = new ArrayList<Candidate>();
+    return bytes;
+  }
+
+  /** The symbols that save more than they take, one in eight of them less to make room for others. */
+  private GapSymbolTable used(final long[] uses) {
+    final long[] saved = new long[size];
+    int good = 0;
+    for (int symbol = 0; symbol < size; symbol++) {
+      saved[symbol] = uses[symbol] * Math.max(1, lengths[symbol] - 1) - lengths[symbol];
+      good += saved[symbol] > 0 ? 1 : 0;
+    }
+    final long[] sorted = saved.clone();
+    Arrays.sort(sorted);
+    final int most = Math.min(good, MAX_SYMBOLS - MAX_SYMBOLS / 8);
+    final long least = most == 0 ? Long.MAX_VALUE : Math.max(1, sorted[size - most]);
+    final GapSymbolTable table = new GapSymbolTable();
+    for (int symbol = 0; symbol < size; symbol++) {
+      if (saved[symbol] >= least) {
+        table.symbols[table.size] = symbols[symbol];
+        table.lengths[table.size++] = lengths[symbol];
+      }
+    }
+    return table;
+  }
+
+  /** Give the free codes to the candidates that cover the most bytes. */
+  private void fill(final Long2LongOpenHashMap[] gains) {
+    final List<Candidate> candidates = new ArrayList<>();
     for (int n = 1; n <= MAX_LENGTH; n++) {
       final int length = n;
       gains[n].long2LongEntrySet().fastForEach(e -> {
-        if (e.getLongValue() > 2L * length) {
+        if (e.getLongValue() > 2L * length && !has(e.getLongKey(), length)) {
           candidates.add(new Candidate(e.getLongKey(), length, e.getLongValue()));
         }
       });
     }
-    candidates.sort((a, b) -> a.gain != b.gain
-        ? Long.compare(b.gain, a.gain)
-        : a.length != b.length
-            ? b.length - a.length
-            : Long.compareUnsigned(a.value, b.value));
-    final GapSymbolTable table = new GapSymbolTable();
-    for (final Candidate candidate : candidates) {
-      if (table.size == MAX_SYMBOLS) {
-        break;
-      }
-      table.symbols[table.size] = candidate.value;
-      table.lengths[table.size++] = (byte) candidate.length;
+    candidates.sort(Comparator.comparingLong(Candidate::gain)
+                              .thenComparingInt(Candidate::length)
+                              .thenComparingLong(Candidate::value)
+                              .reversed());
+    for (int i = 0; i < candidates.size() && size < MAX_SYMBOLS; i++) {
+      symbols[size] = candidates.get(i).value;
+      lengths[size++] = (byte) candidates.get(i).length;
     }
-    table.index();
-    return table;
+    index();
+  }
+
+  private boolean has(final long value, final int length) {
+    for (int symbol = 0; symbol < size; symbol++) {
+      if (symbols[symbol] == value && lengths[symbol] == length) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** Without the symbols that save less than they take, and in the order of the stored form. */
