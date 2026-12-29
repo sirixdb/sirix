@@ -96,6 +96,8 @@ final class PackedColumnDamageConformanceTest {
       letters            | 0d0201083000 | 0d020108ff00 | packed texts have letters that are none
       letters            | 0d0201083000 | 0d0201083005 | packed texts have letters in too many runs
       letters            | e413e9       | e413         | it ends in its letters
+      letters and a rest | e41301       | e41305       | a bit behind the last value of its letters is set
+      letters and a rest | e41301       | e41381       | a bit behind the last value of its letters is set
       steps              | 020703270404 | 000703270404 | the runs of the letters of packed texts do not ascend
       steps              | 020703270404 | 020702270404 | the runs of the letters of packed texts do not ascend
       steps              | 020703270404 | 020701270404 | the runs of the letters of packed texts do not ascend
@@ -115,6 +117,8 @@ final class PackedColumnDamageConformanceTest {
       decimals           | 020b020207   | 400b020207   | a text column has an unknown form
       decimal dictionary | 0201f1       | 4001f1       | a column of decimal numbers has an impossible scale
       decimal dictionary | 0201f1       | 0203f1       | a column of decimal numbers has an impossible scale
+      decimal dictionary | 5a6202       | 5a6206       | a bit behind the last value of its dictionaries is set
+      decimal dictionary | 5a6202       | 5a6282       | a bit behind the last value of its dictionaries is set
       """)
   void openingAPageRefusesAFieldOutOfItsRange(final String name, final String from, final String to,
       final String reason) {

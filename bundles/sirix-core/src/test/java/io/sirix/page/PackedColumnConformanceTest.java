@@ -49,6 +49,9 @@ final class PackedColumnConformanceTest {
         // Length 13, 2 in front, 1 between, 8 in the middle, first letter 0, no step; three letters of 2 bits each.
         text("letters", "4002", "0d 02 01 08 30 00 6162 2d2d2d2d2d2d2d2d e413e9", "ab0--------12", "ab3--------30",
             "ab1--------01", "ab2--------23"),
+        // The same with three texts: 18 bits, and six without a value.
+        text("letters and a rest", "4002", "0d 02 01 08 30 00 6162 2d2d2d2d2d2d2d2d e41301", "ab0--------12", "ab3--------30",
+            "ab1--------01"),
         // The letters 0, 1, 9, a and f, and to fill three bits g, h and i: from code 2 on 7 more, from 3 on 39, from 4 on 4.
         text("steps", "4003", "08 00 00 00 30 03 0207 0327 0404 884644d48209013585", "019af019", "f9a10a90", "10f9a91f"),
         text("letter dictionary", "c002 0200", "1603 10 00 00 00 30 00 e4e4e4e4 1b1b1b1b", "0123012301230123",
