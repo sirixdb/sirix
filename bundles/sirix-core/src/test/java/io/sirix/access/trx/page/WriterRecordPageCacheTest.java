@@ -4,6 +4,7 @@ import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.AfterCommitState;
+import io.sirix.access.trx.node.json.objectvalue.StringValue;
 import io.sirix.api.Database;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
@@ -11,11 +12,13 @@ import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.index.IndexType;
 import io.sirix.io.StorageType;
+import io.sirix.io.fault.PageReadCounts;
 import io.sirix.node.ValueDictionaryEntryNode;
 import io.sirix.page.KeyValueLeafPage;
-import io.sirix.page.ValuePage;
+import io.sirix.page.NamePage;
 import io.sirix.page.PageFragmentKeyImpl;
 import io.sirix.page.PageReference;
+import io.sirix.page.ValuePage;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -26,6 +29,7 @@ import io.sirix.settings.VersioningType;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -33,6 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -216,6 +221,42 @@ final class WriterRecordPageCacheTest {
               ? "neighbor"
               : "revision-two", read(trx.getStorageEngineReader(), 2));
         }
+      }
+    }
+  }
+
+  /**
+   * A transaction that wrote its pages out before the commit reads a value or a name again without
+   * another read of the storage.
+   */
+  @Test
+  void aSecondReadOfAValueOrANameThatWasWrittenOutReadsNoPage() {
+    final Path path = directory.resolve("reads");
+    Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    try (PageReadCounts reads = PageReadCounts.install();
+        Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
+      database.createResource(
+          ResourceConfiguration.newBuilder("resource").storageType(StorageType.FILE_CHANNEL).build());
+      try (JsonResourceSession session = database.beginResourceSession("resource");
+          JsonNodeTrx trx = session.beginNodeTrx(Integer.MAX_VALUE, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)) {
+        trx.insertObjectAsFirstChild();
+        trx.insertObjectRecordAsFirstChild("name", new StringValue("text"));
+        final NodeStorageEngineWriter writer = (NodeStorageEngineWriter) trx.getStorageEngineWriter();
+        put(writer, 1, "value");
+        writer.asyncFlush();
+        writer.awaitPendingAsyncFlush();
+
+        reads.take();
+        assertEquals("value", read(writer, 1));
+        assertTrue(reads.take().containsKey("KeyValueLeafPage"));
+        assertEquals("value", read(writer, 1));
+        assertEquals(Map.of(), reads.take());
+
+        assertNotNull(writer.getRecord(1, IndexType.NAME, NamePage.JSON_OBJECT_KEY_REFERENCE_OFFSET));
+        assertTrue(reads.take().containsKey("KeyValueLeafPage"));
+        assertNotNull(writer.getRecord(1, IndexType.NAME, NamePage.JSON_OBJECT_KEY_REFERENCE_OFFSET));
+        assertEquals(Map.of(), reads.take());
+        trx.rollback();
       }
     }
   }

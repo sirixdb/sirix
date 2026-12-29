@@ -41,6 +41,7 @@ import io.sirix.node.ValueDictionaryEntryNode;
 import io.sirix.node.interfaces.DataRecord;
 import io.sirix.page.ChunkedBodyConfig;
 import io.sirix.page.PageKind;
+import io.sirix.page.RevisionRootPage;
 import io.sirix.page.ValuePage;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.StringCompressionType;
@@ -708,6 +709,47 @@ final class ValuePageStoreConformanceTest {
       return reference == null
           ? null
           : reference.getKey();
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(DatabaseType.class)
+  void aTransactionReadsItsOwnValuePageAndThoseOfOlderRevisions(final DatabaseType type) {
+    create(type, VersioningType.INCREMENTAL);
+    commit(type, writer -> addTable(writer, "first"), writer -> addTable(writer, "second"));
+    try (final var database = open(type, store());
+        final var session = database.beginResourceSession(RESOURCE);
+        final NodeTrx transaction = session.beginNodeTrx()) {
+      final StorageEngineWriter writer = transaction.getStorageEngineWriter();
+      assertEquals(2, latestTable(writer, writer.getActualRevisionRootPage()));
+      addTable(transaction, "third");
+      assertEquals(3, latestTable(writer, writer.getActualRevisionRootPage()));
+      assertEquals(1, latestTable(writer, writer.loadRevRoot(1)));
+      assertEquals(2, latestTable(writer, writer.loadRevRoot(2)));
+    }
+  }
+
+  private static long latestTable(final StorageEngineReader reader, final RevisionRootPage revision) {
+    return ValuePage.latestSymbolTable(reader.getValuePage(revision));
+  }
+
+  @ParameterizedTest
+  @EnumSource(DatabaseType.class)
+  void theRecordsOfAnUnknownSubTrieAreRefusedByName(final DatabaseType type) {
+    create(type, VersioningType.FULL);
+    commit(type, writer -> addTable(writer, "table"));
+    try (final var database = open(type, store());
+        final var session = database.beginResourceSession(RESOURCE);
+        final StorageEngineReader reader = session.beginStorageEngineReader(1);
+        final NodeTrx transaction = session.beginNodeTrx()) {
+      for (final StorageEngineReader asked : List.of(reader, transaction.getStorageEngineWriter())) {
+        for (final int number : new int[] {-1, 2, 63, 64}) {
+          final var refused =
+              assertThrows(IllegalArgumentException.class, () -> asked.getRecord(1, IndexType.VALUE, number));
+          assertTrue(refused.getMessage().startsWith("Unknown sub-trie " + number + " of a value page"),
+              refused.getMessage());
+        }
+      }
     }
   }
 
