@@ -118,7 +118,7 @@ final class WholeFormatHistoryDifferentialTest {
   static Stream<Arguments> stores() {
     final List<Arguments> stores = new ArrayList<>();
     for (final VersioningType versioning : VersioningType.values()) {
-      for (final int window : new int[] {1, 3, 8}) {
+      for (final int window : new int[] {1, 2, 3, 8}) {
         stores.add(Arguments.of(versioning, window));
       }
     }
