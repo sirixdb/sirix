@@ -32,6 +32,7 @@ import io.sirix.node.json.ObjectNamedStringNode;
 import io.sirix.node.json.ObjectNode;
 import io.sirix.node.json.StringNode;
 import io.sirix.page.KeyValueLeafPage;
+import io.sirix.page.row.RowFormDiagnostics;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 
@@ -43,6 +44,7 @@ import org.junit.jupiter.api.parallel.Isolated;
 
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -51,8 +53,10 @@ import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -156,8 +160,13 @@ final class RowCopyConformanceTest {
       pages.add(reader.getCurrentPage());
     }
     record(rows, KEYS + 5);
-    Databases.clearGlobalCaches();
+    giveBackAllPages();
     pages.forEach(page -> assertTrue(page.isClosed(), "page " + page.getPageKey() + " is still there"));
+  }
+
+  /** All pages but that of the last record are given back, and their memory gets other bytes. */
+  private static void giveBackAllPages() {
+    Databases.clearGlobalCaches();
     final MemorySegmentAllocator allocator = Allocators.getInstance();
     final List<MemorySegment> frames = new ArrayList<>();
     for (int bytes = 1 << 12; bytes <= 1 << 18; bytes <<= 1) {
@@ -316,8 +325,7 @@ final class RowCopyConformanceTest {
       refused(structure::getParentKey, node);
       refused(structure::getLeftSiblingKey, node);
       refused(structure::getRightSiblingKey, node);
-      if (expected instanceof ObjectNode || expected instanceof ArrayNode || expected instanceof ObjectNamedObjectNode
-          || expected instanceof ObjectNamedArrayNode) {
+      if (isStructure(expected)) {
         refused(structure::getFirstChildKey, node);
         refused(structure::getLastChildKey, node);
         refused(structure::getChildCount, node);
@@ -329,6 +337,225 @@ final class RowCopyConformanceTest {
       }
       assertEquals(keys.get(i), copy.getNodeKey());
       assertEquals(expected.getKind(), copy.getKind());
+    }
+  }
+
+  /**
+   * Another thread can give the page back while a copy reads it. The memory has other bytes from then on, so whatever is read
+   * is worth nothing. This gives it back at each place where a question reads the page, one after the other.
+   */
+  @Test
+  void aCopySaysThatItsPageWasGivenBackWhileItWasRead() {
+    assertTrue(RowFormDiagnostics.ENABLED, "nobody would be told of a read");
+    final Set<Object> seen = new HashSet<>();
+    for (final long key : keys()) {
+      final DataRecord expected = expected(key);
+      final Set<Object> interrupted = new HashSet<>();
+      questions(expected).forEach((name, question) -> {
+        final Object answer = question.apply(expected);
+        for (int read = 1; read < 100; read++) {
+          final DataRecord copy = record(rows, key);
+          record(rows, KEYS + 5);
+          final int[] left = {read};
+          RowFormDiagnostics.atPageRead(() -> {
+            if (--left[0] == 0) {
+              giveBackAllPages();
+            }
+          });
+          final String node = expected.getKind() + " " + key + ", " + name + ", given back at read " + read;
+          final Object found;
+          try {
+            found = question.apply(copy);
+          } catch (final IllegalStateException refusal) {
+            assertTrue(left[0] <= 0 && refusal.getMessage().contains("was given back"), node + ": " + refusal);
+            interrupted.add(name);
+            continue;
+          } finally {
+            RowFormDiagnostics.atPageRead(null);
+          }
+          assertTrue(left[0] > 0, node + " gave " + found);
+          assertEquals(answer, found, node);
+          return;
+        }
+        throw new AssertionError(expected.getKind() + " " + key + ", " + name + " reads without an end");
+      });
+      assertTrue(interrupted.containsAll(Set.of("getParentKey", "getRightSiblingKey", "getPreviousRevisionNumber", "unbind", "image")),
+          expected.getKind() + ": " + interrupted);
+      seen.addAll(interrupted);
+    }
+    assertTrue(seen.containsAll(Set.of("getFirstChildKey", "getLastChildKey", "getLeftSiblingKey", "getChildCount",
+        "getDescendantCount", "getLastModifiedRevisionNumber", "getLocalNameKey", "getPathNodeKey", "getValue", "getRawValue",
+        "primitive", "bytes", "same")), seen.toString());
+  }
+
+  /** What can be asked of a node like this, each with an answer that has an equality. */
+  private static Map<String, Function<DataRecord, Object>> questions(final DataRecord node) {
+    final Map<String, Function<DataRecord, Object>> questions = new TreeMap<>();
+    for (final Method accessor : accessors(node)) {
+      questions.put(accessor.getName(), asked -> {
+        try {
+          final Object answer = accessor.invoke(asked);
+          return answer instanceof byte[] bytes
+              ? Arrays.toString(bytes)
+              : String.valueOf(answer);
+        } catch (final InvocationTargetException e) {
+          if (e.getCause() instanceof IllegalStateException refusal) {
+            throw refusal;
+          }
+          return e.getCause().getClass();
+        } catch (final IllegalAccessException e) {
+          throw new AssertionError(e);
+        }
+      });
+    }
+    questions.put("unbind", asked -> {
+      ((FlyweightNode) asked).unbind();
+      return "";
+    });
+    questions.put("image", asked -> Arrays.toString(image((FlyweightNode) asked)));
+    if (node instanceof NumericValueNode) {
+      questions.put("primitive", asked -> {
+        final long[] target = new long[2];
+        return primitive(asked, target) + Arrays.toString(target);
+      });
+    }
+    if (node instanceof ObjectNamedStringNode text) {
+      final int length = text.getRawValue().length;
+      questions.put("bytes", asked -> {
+        final byte[] target = new byte[length];
+        return ((ObjectNamedStringNode) asked).readFusedStringUtf8(target) + Arrays.toString(target);
+      });
+    }
+    if (node instanceof StringNode text) {
+      final byte[] value = text.getRawValue();
+      questions.put("same", asked -> ((StringNode) asked).rawValueEquals(value));
+    }
+    return questions;
+  }
+
+  /** A changed copy has its new value and all others of the page, which may be gone then. */
+  @Test
+  void aCopyIsFreeAfterEachChangeAndHasTheOtherFieldsOfItsPage() {
+    final List<DataRecord> changed = new ArrayList<>();
+    final List<DataRecord> expected = new ArrayList<>();
+    final List<String> names = new ArrayList<>();
+    for (final long key : keys()) {
+      for (final Map.Entry<String, Consumer<DataRecord>> change : changes(expected(key)).entrySet()) {
+        final String name = expected(key).getKind() + " " + key + ": " + change.getKey();
+        final DataRecord slot = expected(key);
+        final DataRecord copy = record(rows, key);
+        assertEquals(refusalOf(change.getValue(), slot), refusalOf(change.getValue(), copy), name);
+        assertEquals(RowCursorConformanceTest.answers(expected(key)), RowCursorConformanceTest.answers(record(rows, key)),
+            name + " changed the page");
+        expected.add(slot);
+        changed.add(copy);
+        names.add(name);
+      }
+    }
+    // A change of what the kind does not have changes nothing, and the copy may still be one that reads its page.
+    for (int i = 0; i < changed.size(); i++) {
+      if (((FlyweightNode) changed.get(i)).isBound()) {
+        final boolean mayHaveChildren = isStructure(changed.get(i));
+        assertTrue(names.get(i).matches(mayHaveChildren
+            ? ".*(Type|URI|Prefix).*"
+            : ".*(Type|URI|Prefix|Child|Count|Hash).*"), names.get(i) + " left it bound");
+        ((FlyweightNode) changed.get(i)).unbind();
+      }
+    }
+    giveBackThePages();
+    for (int i = 0; i < changed.size(); i++) {
+      assertEquals(RowCursorConformanceTest.answers(expected.get(i)), RowCursorConformanceTest.answers(changed.get(i)), names.get(i));
+      assertArrayEquals(image((FlyweightNode) expected.get(i)), image((FlyweightNode) changed.get(i)), names.get(i));
+    }
+  }
+
+  private static boolean isStructure(final DataRecord node) {
+    return node instanceof ObjectNode || node instanceof ArrayNode || node instanceof ObjectNamedObjectNode
+        || node instanceof ObjectNamedArrayNode;
+  }
+
+  private static Object refusalOf(final Consumer<DataRecord> change, final DataRecord node) {
+    try {
+      change.accept(node);
+      return "";
+    } catch (final RuntimeException refusal) {
+      return refusal.getClass();
+    }
+  }
+
+  private static Map<String, Consumer<DataRecord>> changes(final DataRecord node) {
+    final Map<String, Consumer<DataRecord>> changes = new TreeMap<>();
+    for (final Method method : node.getClass().getMethods()) {
+      if (!method.getName().startsWith("set") || method.getParameterCount() != 1 || method.isBridge()) {
+        continue;
+      }
+      final Class<?> type = method.getParameterTypes()[0];
+      final Object value;
+      if (type == long.class) {
+        value = node.getNodeKey() + 3;
+      } else if (type == int.class) {
+        value = 77;
+      } else {
+        continue;
+      }
+      changes.put(method.getName(), changed -> {
+        try {
+          method.invoke(changed, value);
+        } catch (final InvocationTargetException e) {
+          if (e.getCause() instanceof RuntimeException refusal) {
+            throw refusal;
+          }
+          throw new AssertionError(e);
+        } catch (final IllegalAccessException e) {
+          throw new AssertionError(e);
+        }
+      });
+    }
+    if (node instanceof ValueNode || node instanceof NumericValueNode || node instanceof BooleanNode
+        || node instanceof ObjectNamedBooleanNode) {
+      changes.put("value", changed -> changeValue((Node) changed));
+    }
+    final byte[] plain = "plain".getBytes(StandardCharsets.UTF_8);
+    if (node instanceof StringNode) {
+      changes.put("value with a table", changed -> ((StringNode) changed).setRawValue(plain, false, null));
+    } else if (node instanceof ObjectNamedStringNode) {
+      changes.put("value with a table", changed -> ((ObjectNamedStringNode) changed).setRawValue(plain, false, null));
+    }
+    return changes;
+  }
+
+  /** Two nodes are the same whether their fields were read yet or not. */
+  @Test
+  void aCopyIsEqualToTheSameNodeAndSaysTheSameOfItself() {
+    final List<Long> keys = keys();
+    for (final long key : keys) {
+      final DataRecord expected = expected(key);
+      final String node = expected.getKind() + " " + key;
+      assertEquals(expected.hashCode(), record(rows, key).hashCode(), node);
+      assertEquals(expected.toString(), record(rows, key).toString(), node);
+      assertTrue(record(rows, key).equals(expected), node);
+      assertTrue(expected.equals(record(rows, key)), node);
+      assertTrue(record(rows, key).equals(record(rows, key)), node);
+      for (final long other : keys) {
+        assertEquals(key == other, record(rows, key).equals(record(rows, other)), node + " and " + other);
+      }
+    }
+  }
+
+  /** What stays in the page of a value that went to an overflow page is made of the fields of the copy. */
+  @Test
+  void aCopyWritesTheDescriptorOfItsOverflowPage() {
+    for (final long key : keys()) {
+      final MemorySegment slot = MemorySegment.ofArray(new byte[1_024]);
+      final MemorySegment row = MemorySegment.ofArray(new byte[1_024]);
+      if (expected(key) instanceof ObjectNamedStringNode text) {
+        text.serializeOverflowDescriptorToHeap(slot, 0);
+        ((ObjectNamedStringNode) record(rows, key)).serializeOverflowDescriptorToHeap(row, 0);
+      } else if (expected(key) instanceof ObjectNamedNumberNode number) {
+        number.serializeOverflowDescriptorToHeap(slot, 0);
+        ((ObjectNamedNumberNode) record(rows, key)).serializeOverflowDescriptorToHeap(row, 0);
+      }
+      assertArrayEquals(slot.toArray(ValueLayout.JAVA_BYTE), row.toArray(ValueLayout.JAVA_BYTE), "node " + key);
     }
   }
 

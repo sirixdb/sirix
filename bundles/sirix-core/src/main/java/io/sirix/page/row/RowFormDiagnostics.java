@@ -3,6 +3,8 @@
  */
 package io.sirix.page.row;
 
+import org.jspecify.annotations.Nullable;
+
 import java.util.concurrent.atomic.LongAdder;
 
 /**
@@ -22,6 +24,9 @@ public final class RowFormDiagnostics {
   private static final LongAdder PAGE_LONGS = new LongAdder();
   private static final LongAdder LANE_WIDTHS = new LongAdder();
   private static final LongAdder LINKS_CHECKED = new LongAdder();
+
+  /** What a test does in the middle of a read. */
+  private static volatile @Nullable Runnable atPageRead;
 
   private RowFormDiagnostics() {
     throw new AssertionError("no instances");
@@ -55,8 +60,24 @@ public final class RowFormDiagnostics {
 
   static void pageLongs(final int count) {
     if (ENABLED) {
-      PAGE_LONGS.add(count);
+      pageRead(count);
     }
+  }
+
+  private static void pageRead(final int count) {
+    PAGE_LONGS.add(count);
+    final Runnable action = atPageRead;
+    if (action != null) {
+      action.run();
+    }
+  }
+
+  /**
+   * Run this wherever {@link #pageLongs()} counts, just before the page memory is read, or {@code null} for nothing. A test
+   * gives a page back there, which another thread does at any time. Without the counters nothing runs.
+   */
+  public static void atPageRead(final @Nullable Runnable action) {
+    atPageRead = action;
   }
 
   static void laneWidth() {

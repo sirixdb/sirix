@@ -1010,6 +1010,7 @@ public final class ArrayNode extends AbstractTrailingCountFlyweightNode
 
   @Override
   public void setNodeKey(final long nodeKey) {
+    leaveRow();
     this.nodeKey = nodeKey;
   }
 
