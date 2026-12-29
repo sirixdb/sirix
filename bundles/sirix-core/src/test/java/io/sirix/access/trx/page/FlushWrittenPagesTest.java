@@ -15,6 +15,7 @@ import io.sirix.page.StoredPageCensus;
 import io.sirix.page.StoredPageCensus.StoredPage;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.service.xml.shredder.XmlShredder;
+import io.sirix.settings.Constants;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
@@ -25,6 +26,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
@@ -132,6 +134,92 @@ final class FlushWrittenPagesTest {
         wtx.commit();
       }
     }
+  }
+
+  /**
+   * The next inserts change the last two pages of the document and the last page of the revisions.
+   * They also change the array on the first page: the second flush writes that page, and from the
+   * third on it is one that was written before and has changed again.
+   */
+  @Test
+  void aFlushHoldsThePagesTheInsertsGoOnWith() {
+    final Path database = directory.resolve("db");
+    Databases.createJsonDatabase(new DatabaseConfiguration(database));
+    try (final var db = Databases.openJsonDatabase(database)) {
+      db.createResource(configuration(VersioningType.SLIDING_SNAPSHOT));
+      try (final var session = db.beginResourceSession(RESOURCE);
+          final JsonNodeTrx wtx =
+              session.beginNodeTrx(Integer.MAX_VALUE, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)) {
+        final NodeStorageEngineWriter writer = (NodeStorageEngineWriter) wtx.getStorageEngineWriter();
+        wtx.insertArrayAsFirstChild();
+        wtx.insertStringValueAsFirstChild("a");
+        long inserted = 0;
+        for (final int pages : new int[] {1, 3, 2}) {
+          for (int i = 0; i < pages * Constants.NDP_NODE_COUNT; i++) {
+            inserted = wtx.insertStringValueAsRightSibling("a").getNodeKey();
+          }
+          writer.asyncFlush();
+          writer.awaitPendingAsyncFlush();
+
+          final long last = inserted / Constants.NDP_NODE_COUNT;
+          assertEquals(last == 6
+              ? List.of(0L, last - 1, last)
+              : List.of(last - 1, last), pages(writer, IndexType.DOCUMENT), "document, last page " + last);
+          assertEquals(List.of(last), pages(writer, IndexType.RECORD_TO_REVISIONS), "revisions, last page " + last);
+        }
+        wtx.commit();
+      }
+    }
+  }
+
+  /** A page in the middle rests, is written, and comes back: from then on it is held. */
+  @Test
+  void aPageThatIsReadBackAndChangedIsHeld() {
+    final Path database = directory.resolve("db");
+    Databases.createJsonDatabase(new DatabaseConfiguration(database));
+    try (final var db = Databases.openJsonDatabase(database)) {
+      db.createResource(ResourceConfiguration.newBuilder(RESOURCE).storeNodeHistory(false).build());
+      try (final var session = db.beginResourceSession(RESOURCE);
+          final JsonNodeTrx wtx =
+              session.beginNodeTrx(Integer.MAX_VALUE, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)) {
+        final NodeStorageEngineWriter writer = (NodeStorageEngineWriter) wtx.getStorageEngineWriter();
+        wtx.insertArrayAsFirstChild();
+        final long text = wtx.insertStringValueAsFirstChild("a").getNodeKey();
+        for (int i = 0; i < 4 * Constants.NDP_NODE_COUNT; i++) {
+          wtx.insertStringValueAsRightSibling("a");
+        }
+        // Two flushes without a change: the first page is in the file and no longer in the log.
+        for (int flush = 0; flush < 2; flush++) {
+          writer.asyncFlush();
+          writer.awaitPendingAsyncFlush();
+        }
+        assertEquals(List.of(), pages(writer, IndexType.DOCUMENT));
+
+        assertTrue(wtx.moveTo(text));
+        wtx.setStringValue("b");
+        writer.asyncFlush();
+        writer.awaitPendingAsyncFlush();
+        assertEquals(List.of(0L), pages(writer, IndexType.DOCUMENT), "written before and changed again");
+
+        writer.asyncFlush();
+        writer.awaitPendingAsyncFlush();
+        assertEquals(List.of(), pages(writer, IndexType.DOCUMENT), "it rested and was written");
+        assertTrue(wtx.moveTo(text));
+        assertEquals("b", wtx.getValue());
+        wtx.commit();
+      }
+    }
+  }
+
+  private static List<Long> pages(final NodeStorageEngineWriter writer, final IndexType index) {
+    return writer.getLog()
+                 .getList()
+                 .stream()
+                 .filter(container -> container != null && container.getModified() instanceof KeyValueLeafPage page
+                     && page.getIndexType() == index)
+                 .map(container -> ((KeyValueLeafPage) container.getModified()).getPageKey())
+                 .sorted()
+                 .toList();
   }
 
   private static PageContainer documentPage(final NodeStorageEngineWriter writer) {

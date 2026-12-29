@@ -1332,3 +1332,8 @@ tests = ["io.sirix.query.function.xml.temporal.XmlTemporalFunctionsTest", "io.si
 [[association]]
 class = "io.sirix.access.ValidTimeConfig"
 tests = ["io.sirix.access.XmlValidTimePathTest"]
+
+# TXN-314: the visit of the pages a flush writes.
+[[association]]
+class = "io.sirix.cache.TransactionIntentLog"
+tests = ["io.sirix.cache.TransactionIntentLogActiveRecordPageTest"]

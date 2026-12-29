@@ -316,7 +316,14 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   public static final int MAX_SLOTTED_PAGE_CAPACITY =
       (int) FrameSlotAllocator.SIZE_CLASSES[FrameSlotAllocator.SIZE_CLASSES.length - 1];
 
-  /** Bytes of garbage in the largest frame from which on {@link #reclaimHeap()} moves its records. */
+  /**
+   * The heap end behind which the largest frame counts as full: what is left may be too small for a
+   * record and for the second copy of it that is stored with its DeweyID.
+   */
+  private static final int FULL_HEAP_END =
+      MAX_SLOTTED_PAGE_CAPACITY - PageLayout.HEAP_START - 2 * PageConstants.MAX_RECORD_SIZE;
+
+  /** Bytes of garbage in a full heap from which on {@link #reclaimHeap()} moves its records. */
   private static final int LEAST_GARBAGE = MAX_SLOTTED_PAGE_CAPACITY >>> 3;
 
   /**
@@ -1363,32 +1370,23 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   }
 
   /**
-   * Make room for {@code bytes} at the end of the heap by removing garbage, if the largest frame has
-   * no such room left (TXN-314). A smaller frame grows.
+   * Move the live records of a full heap to a new frame, without the bytes that replaced and resized
+   * records left behind (TXN-314). Less garbage than {@link #LEAST_GARBAGE} stays, so that a page
+   * full of live records is not copied for every record. A smaller frame grows.
    *
    * <p>
-   * Only {@link #addReferences} asks, when a flush or the commit places the records of the page. The
-   * records get other offsets, and a writer in the middle of an operation can hold a node that is
-   * bound to its old one: a write singleton is in no list from which it could be unbound. An update
-   * that finds no room leaves its record in {@link #records} for {@link #processEntries}.
-   *
-   * @return whether the records moved
+   * Only {@link #addReferences} asks for it, when a flush or the commit places the records of the
+   * page. The records get other offsets, and a writer in the middle of an operation can hold a node
+   * that is bound to its old one: a write singleton is in no list from which it could be unbound. An
+   * update that finds no room leaves its record in {@link #records} for {@link #processEntries}.
    */
-  private boolean reclaimHeapFor(final long bytes) {
-    return MAX_SLOTTED_PAGE_CAPACITY - PageLayout.HEAP_START - cachedHeapEnd < bytes && reclaimHeap();
-  }
-
-  /**
-   * Move the live records to a new frame of the same size, without the bytes that replaced and
-   * resized records left behind. Less garbage than {@link #LEAST_GARBAGE} stays, so that a page full
-   * of live records is not copied for every record.
-   */
-  private boolean reclaimHeap() {
-    if (slottedPage == null || slottedPageCapacity != MAX_SLOTTED_PAGE_CAPACITY
-        || cachedHeapEnd - cachedHeapUsed < LEAST_GARBAGE || needsGlobalStringResolution()) {
-      return false;
+  private void reclaimHeap() {
+    if (slottedPageCapacity != MAX_SLOTTED_PAGE_CAPACITY || cachedHeapEnd - cachedHeapUsed < LEAST_GARBAGE
+        || needsGlobalStringResolution()) {
+      return;
     }
-    ensureAllChunks();
+    // The writer changes a copy or an expanded page, so every record is in the heap.
+    assert isFullyMaterialized() : "a chunk that is expanded later would go to the former offsets";
     final int capacity = slottedPageCapacity;
     final MemorySegment allocated = segmentAllocator.allocate(capacity);
     final MemorySegment compacted = allocated.reinterpret(capacity);
@@ -1410,11 +1408,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       }
       unbindFlyweightsOwnedBy(previous);
     } catch (final RuntimeException | Error failure) {
-      try {
-        segmentAllocator.release(allocated);
-      } catch (final Throwable cleanupFailure) {
-        addSuppressedBestEffort(failure, cleanupFailure);
-      }
+      segmentAllocator.release(allocated);
       throw failure;
     }
     // Published before the former frame goes back, for the reason growSlottedPage() gives.
@@ -1422,7 +1416,6 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     updateHeapEnd(end);
     updateHeapUsed(end);
     segmentAllocator.release(previous.reinterpret(capacity));
-    return true;
   }
 
   /** Ensure append capacity without ever asking the allocator for a frame above its final class. */
@@ -8080,7 +8073,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
           final boolean needsPreservation = PageLayout.isSlotPreserved(slottedPage, i);
           if (needsPreservation && !hasLogicalCarrierShadowingPreservation(i, completePageRef)) {
             // Copies inline or sidecar carrier, preserving kind, Dewey metadata and companion ref.
-            reclaimHeapFor(PageConstants.MAX_RECORD_SIZE);
+            if (cachedHeapEnd > FULL_HEAP_END) {
+              reclaimHeap();
+            }
             copySlotFromPage(completePageRef, i);
           }
         }
@@ -8110,6 +8105,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
           // their data is already serialized to the slotted page heap via serializeToHeap() in setRecord().
           continue;
         }
+        if (cachedHeapEnd > FULL_HEAP_END) {
+          reclaimHeap();
+        }
         if (record instanceof FlyweightNode fn) {
           if (fn.isBound()) {
             // Record data is already in the heap via serializeToHeap() — skip serialization.
@@ -8119,8 +8117,6 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
             if (areDeweyIDsStored && fn.getDeweyID() != null && fn.getNodeKey() != 0) {
               final byte[] deweyIdBytes = fn.getDeweyIDAsBytes();
               if (deweyIdBytes != null && deweyIdBytes.length > 0) {
-                // The record is stored again with the DeweyID behind it.
-                reclaimHeapFor(PageConstants.MAX_RECORD_SIZE + (long) deweyIdBytes.length);
                 setDeweyIdToHeap(MemorySegment.ofArray(deweyIdBytes), i);
               }
             }
@@ -8138,8 +8134,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
           if (slottedPage != null) {
             final long nodeKey = record.getNodeKey();
             final int offset = StorageEngineReader.recordPageOffset(nodeKey);
-            if (serializeToHeap(fn, nodeKey, offset)
-                || reclaimHeapFor(PageConstants.MAX_RECORD_SIZE) && serializeToHeap(fn, nodeKey, offset)) {
+            if (serializeToHeap(fn, nodeKey, offset)) {
               records[i] = null;
               continue;
             }
@@ -8179,12 +8174,6 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
         // full scan metadata beside an OverflowPage holding the value.
         final boolean fusedInlineRefused =
             record instanceof FlyweightNode && isFusedAnyObjectNamedKindId(((NodeKind) record.getKind()).getId());
-        if (!fusedInlineRefused && slotTotalSize <= PageConstants.MAX_RECORD_SIZE) {
-          // The DeweyID is appended with a second copy of the record.
-          reclaimHeapFor(deweyIdLen > 0
-              ? 2 * slotTotalSize
-              : slotTotalSize);
-        }
         if (fusedInlineRefused || slotTotalSize > PageConstants.MAX_RECORD_SIZE
             || slotTotalSize > (long) MAX_SLOTTED_PAGE_CAPACITY - PageLayout.HEAP_START - cachedHeapEnd) {
           // Overflow page (#1076): the record is either larger than the per-record threshold or
