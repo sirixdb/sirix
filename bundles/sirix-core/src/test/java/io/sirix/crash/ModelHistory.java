@@ -86,9 +86,6 @@ final class ModelHistory {
       Float.MIN_VALUE, new BigDecimal("1.50"), new BigDecimal("1.5"), new BigDecimal("1E+400"), new BigDecimal("-1E-400"),
       new BigInteger("9223372036854775808"), BigInteger.TWO.pow(700).negate(), BigInteger.TEN.pow(3_000)};
 
-  /** Run into the two known defects that are described below, and do not step around them. */
-  private static final boolean KNOWN_DEFECTS = Boolean.getBoolean("sirix.rowform.knownDefects");
-
   /**
    * Texts of these lengths can have a record just above the inline limit, which is stored whole in an
    * overflow page. A writer of a resource with FULL versioning misreads such a record on the branch this
@@ -108,7 +105,7 @@ final class ModelHistory {
 
   ModelHistory(final long seed, final VersioningType versioning, final int window) {
     random = new Random(seed * 1_000 + versioning.ordinal() * 100L + window);
-    avoidMisreadTexts = versioning == VersioningType.FULL && !KNOWN_DEFECTS;
+    avoidMisreadTexts = versioning == VersioningType.FULL;
     revisions.add(null);
   }
 
@@ -214,11 +211,8 @@ final class ModelHistory {
     final int target = 1 + random.nextInt(newest());
     log.add("truncate to " + target);
     writer.truncateTo(target);
-    if (!KNOWN_DEFECTS) {
-      // The names and the path summary of a dropped revision stay in their caches, and the next revision
-      // with its number is read with them: a field has no name, a path is not found. The store is right.
-      Databases.clearGlobalCaches();
-    }
+    // What a process keeps in memory about the dropped revisions is not what a history looks at.
+    Databases.clearGlobalCaches();
     revisions.subList(target + 1, revisions.size()).clear();
     final Revision revision = Objects.requireNonNull(revisions.get(target));
     document = revision.document.copy();

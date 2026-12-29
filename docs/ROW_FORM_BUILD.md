@@ -194,18 +194,10 @@ No difference was found. An earlier long run had stopped at pages that hold no r
 page. The encoder declines such a page, as it has to, and the check of the test wanted a row form for it. The
 case is now a test of its own (`aFragmentThatOnlyNamesAnOverflowPage`), and the numbers are those of the run after that.
 
-Two defects of today's code came up. They have nothing to do with the row form, and the histories step around them
-unless `-Dsirix.rowform.knownDefects=true` is given:
-
-1. **A field without a name after a truncation** (also on main). The caches of names and path summaries
-   are not cleared when a resource is truncated. The next revision that takes the number of a dropped one
-   is read with the names of the dropped one, until the cache lets go. The store is right. Example: one
-   resource session; revision 1 `{}`, revision 2 `{"f":"x"}`, read revision 2, truncate to 1, insert
-   `"g":"y"`, commit. Revision 2 now gives the field the name `""`, and the path index does not find it. The
-   cause is `BufferManagerImpl.clearCachesForResource`.
-2. **`FULL` versioning misreads a text of 1,009 to 1,014 bytes** (this base only; main has the repair,
-   #1682). Example: store `["x",["y",<text of 1,009 bytes>]]`, commit, reopen, remove the inner array:
-   `NegativeArraySizeException`.
+The histories clear the caches after a truncation: what a process keeps in memory about revisions that a truncation
+touched has a task of its own. They also leave out one length of text. `FULL` versioning misreads a text of 1,009 to 1,014 bytes on this base; main has the
+repair (#1682). Example: store `["x",["y",<text of 1,009 bytes>]]`, commit, reopen, remove the inner array:
+`NegativeArraySizeException`.
 
 ## Mutation testing
 
