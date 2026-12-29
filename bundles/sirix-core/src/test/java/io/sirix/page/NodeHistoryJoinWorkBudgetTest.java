@@ -259,6 +259,7 @@ final class NodeHistoryJoinWorkBudgetTest {
       unlike[i] = unlike(1 + i, 20);
     }
     assertFalse(joins(unlike), "without a change the page is not laid out again");
+    assertFalse(joins(groups(3)), "nor when its lists are too few to look at");
   }
 
   private static boolean joins(final Object[] entries) {
@@ -404,6 +405,31 @@ final class NodeHistoryJoinWorkBudgetTest {
     final Thread thread = new Thread(task, "fresh-joiner");
     thread.start();
     assertJoined(1, 0, entries, task.get());
+  }
+
+  /** Half of a group is enough, and each of its lists counts once, whichever list the others are like. */
+  @Test
+  void whatHalfOfAGroupHasIsCommon() {
+    final int[] common = common(0);
+    final int[] longer = member(common[0] - 7, common);
+    for (int one = 1; one <= 4; one++) {
+      for (int another = 1; another <= 4; another++) {
+        final Object[] entries = groups(5);
+        entries[0] = unlike(1, 60);
+        entries[one] = member(1 + one, longer);
+        entries[another] = member(1 + another, longer);
+        final KeyValueLeafPage page = read(UNSALTED, written(entries).image);
+        try {
+          final MemorySegment frame = page.getSlottedPage();
+          final long range = NodeHistoryFrame.commonListRange(frame, 0);
+          assertArrayEquals(one == another
+              ? common
+              : longer, RevisionListCodec.decode(frame, range & 0xFFFF_FFFFL, range >>> Integer.SIZE));
+        } finally {
+          page.close();
+        }
+      }
+    }
   }
 
   /** The common list says no more than what comes behind the first revision of a node. */
