@@ -1197,9 +1197,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
         PageLayout.heapAbsoluteOffset(PageLayout.getDirHeapOffset(slots, slotOffset)), nodeKey, slotOffset);
     // The merge has decompressed the texts, so there is no symbol table to hand on.
     if (newGuard != null) {
-      // The row that the cursor comes from is on a page that it holds no longer.
-      rowRecord.leave();
-      holdRows(rows, newGuard);
+      holdRows(rows, newGuard); // and leaveRows forgets the row that the cursor comes from
     }
     currentSingleton = singleton;
     currentNodeKind = kind;

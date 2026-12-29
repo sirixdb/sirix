@@ -6,20 +6,25 @@ package io.sirix.budget;
 import io.sirix.access.Databases;
 import io.sirix.access.trx.page.RowPagesSwitch;
 import io.sirix.api.Database;
+import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.format.ParentPageStores;
 import io.sirix.format.ParentPageStores.StoredPage;
+import io.sirix.index.IndexType;
+import io.sirix.node.interfaces.DataRecord;
 import io.sirix.page.PageKind;
 import io.sirix.page.RowPagesInStores;
 import io.sirix.settings.Constants;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -28,6 +33,7 @@ import java.util.Map;
 import java.util.function.ToLongFunction;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -149,5 +155,85 @@ final class RowReadWorkBudgetTest {
       assertEquals(0, counted[2], name + " again");
     });
     assertEquals(expanded, RowPagesInStores.expandedPages(), "row pages that somebody expanded");
+  }
+
+  private Path rows(final VersioningType versioning) {
+    final Path rows = directory.resolve("rows");
+    try (final RowPagesSwitch _ = RowPagesSwitch.on()) {
+      RowReadCounts.write(rows, versioning, RECORDS);
+    }
+    return rows;
+  }
+
+  /** The record of a page that the reader holds needs no way to the page, and those of a row one search at most. */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void recordsOfAHeldPageNeedOneLookupOfThePage(final boolean asRows) throws Exception {
+    final Path store = directory.resolve("slotted");
+    if (!asRows) {
+      RowReadCounts.write(store, VersioningType.FULL, RECORDS);
+    }
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(asRows
+        ? rows(VersioningType.FULL)
+        : store);
+        final JsonResourceSession session = database.beginResourceSession("resource");
+        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx()) {
+      final StorageEngineReader reader = cursor.getStorageEngineReader();
+      final long other = KEY - (1L << Constants.NDP_NODE_COUNT_EXPONENT);
+      assertNotNull(reader.getRecord(other, IndexType.DOCUMENT, -1));
+      WorkCapture.of(EngineWorkCounters.ROW_READS).call(() -> {
+        long sum = 0;
+        for (int i = 0; i < 100; i++) {
+          final DataRecord record = reader.getRecord(KEY + i, IndexType.DOCUMENT, -1);
+          assertNotNull(record);
+          sum += record.getNodeKey();
+        }
+        return sum;
+      }).work().assertExactly(EngineWorkCounters.ROW_PAGE_LOOKUPS, 1, "records of one page")
+          // The records of the fixture have 14 nodes, so a hundred nodes lie in nine rows at most.
+          .assertBetween(EngineWorkCounters.ROW_LOOKUPS, asRows
+              ? 1
+              : 0, asRows
+                  ? 9
+                  : 0, "records of one page");
+      WorkCapture.of(EngineWorkCounters.ROW_READS).call(() -> {
+        long sum = 0;
+        for (int i = 0; i < 100; i++) {
+          final DataRecord record = reader.getRecord(i % 2 == 0
+              ? other
+              : KEY, IndexType.DOCUMENT, -1);
+          assertNotNull(record);
+          sum += record.getNodeKey();
+        }
+        return sum;
+      }).work().assertExactly(EngineWorkCounters.ROW_PAGE_LOOKUPS, 100, "records of two pages in turn")
+          .assertExactly(EngineWorkCounters.ROW_LOOKUPS, asRows
+              ? 100
+              : 0, "records of two pages in turn");
+    }
+  }
+
+  /** The first question for a value goes to the row, the second makes the view, and the view keeps the value. */
+  @Test
+  void aValueIsReadTwiceAtMost() throws Exception {
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(rows(VersioningType.FULL));
+        final JsonResourceSession session = database.beginResourceSession("resource");
+        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx()) {
+      long key = KEY;
+      while (!cursor.moveTo(key) || !cursor.isNumberValue()) {
+        key++;
+      }
+      final Number number = cursor.getNumberValue();
+      assertTrue(cursor.moveToParent());
+      assertTrue(cursor.moveTo(key));
+      final WorkReport first = WorkCapture.of(EngineWorkCounters.ROW_READS).call(cursor::getNumberValue).work();
+      first.assertExactly(EngineWorkCounters.ROW_SHAPE_LONGS, 0, "no link is read for a value");
+      final WorkReport second = WorkCapture.of(EngineWorkCounters.ROW_READS).call(cursor::getNumberValue).work();
+      assertTrue(second.of(EngineWorkCounters.ROW_PAGE_LONGS) <= first.of(EngineWorkCounters.ROW_PAGE_LONGS));
+      final WorkCapture.Captured<Number> third = WorkCapture.of(EngineWorkCounters.ROW_READS).call(cursor::getNumberValue);
+      assertEquals(number, third.result());
+      third.work().assertZero(EngineWorkCounters.ROW_PAGE_LONGS, "the view keeps the value")
+           .assertZero(EngineWorkCounters.ROW_SHAPE_LONGS, "the view keeps the value");
+    }
   }
 }

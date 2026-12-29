@@ -190,6 +190,52 @@ final class RowReadAllocationBudgetTest {
     }
   }
 
+  /** A cursor keeps the bytes of a text on their way into the string. Texts that get longer do not each want a new array. */
+  @Test
+  void aCursorDoesNotMakeAnArrayForEachLongerText() {
+    final int texts = 60;
+    final int shortest = 65;
+    final Path file = directory.resolve("texts");
+    Databases.createJsonDatabase(new DatabaseConfiguration(file));
+    try (final RowPagesSwitch _ = RowPagesSwitch.on();
+        final Database<JsonResourceSession> database = Databases.openJsonDatabase(file)) {
+      database.createResource(ResourceConfiguration.newBuilder("r").build());
+      try (final JsonResourceSession session = database.beginResourceSession("r");
+          final JsonNodeTrx writer = session.beginNodeTrx()) {
+        final StringBuilder document = new StringBuilder("[\"\"");
+        for (int i = 0; i < texts; i++) {
+          document.append(",\"").append("x".repeat(shortest + i)).append('"');
+        }
+        writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(document.append(']').toString()));
+      }
+    }
+    Databases.clearGlobalCaches();
+    final ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+    long strings = 0;
+    for (int i = 0; i < texts; i++) {
+      strings += 24 + 16 + (shortest + i + 7 & -8);
+    }
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(file);
+        final JsonResourceSession session = database.beginResourceSession("r")) {
+      long bytes = Long.MAX_VALUE;
+      for (int round = 0; round < 5; round++) {
+        try (final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx()) {
+          assertTrue(cursor.moveTo(2));
+          assertEquals("", cursor.getValue());
+          final long before = threads.getCurrentThreadAllocatedBytes();
+          long length = 0;
+          while (cursor.moveToRightSibling()) {
+            length += cursor.getValue().length();
+          }
+          bytes = Math.min(bytes, threads.getCurrentThreadAllocatedBytes() - before);
+          assertEquals(texts * shortest + texts * (texts - 1) / 2, length);
+        }
+      }
+      final long once = 16 + 2 * 64; // the array grows from 64 bytes to 128, which is enough for all of them
+      assertTrue(bytes <= strings + once, bytes + " bytes for strings of " + strings);
+    }
+  }
+
   private static long bytesToOpen(final byte[] image, final ShapeTable shapes) {
     final ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
     long least = Long.MAX_VALUE;
