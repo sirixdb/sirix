@@ -119,18 +119,50 @@ final class PackedTexts {
         : 0);
   }
 
+  static long placeOfWritten(final long first) {
+    return first & WRITTEN_PLACE_MASK;
+  }
+
+  /** The bytes from one text behind the body to the next; the length of each if they have no lengths. */
+  static int distance(final long first) {
+    return (int) (first >>> DISTANCE_SHIFT) & BYTE_MASK;
+  }
+
+  /** The place of the first value of texts behind the body, or how many different ones there are. */
+  static int placeOrDifferent(final long first) {
+    return (int) (first >>> WRITTEN_FIRST_SHIFT) & TEN_BITS;
+  }
+
+  /** Whether each text behind the body says its length: they are numbers. */
+  static boolean hasLengths(final long first) {
+    return first < 0;
+  }
+
+  static int width(final long where) {
+    return (int) (where >>> VALUE_WIDTH_SHIFT) & SEVEN_BITS;
+  }
+
+  static int differentNumbers(final long first) {
+    return (int) (first >>> NUMBERS_DIFFERENT_SHIFT) & TEN_BITS;
+  }
+
   /** Find a text that the page has behind its body, as {@link RowPage} does for others, or answer {@link #PACKED}. */
   static long find(final MemorySegment memory, final long body, final long first, final long where, final int rank,
       final long pageKey) {
     if ((where & WRITTEN) == 0) {
       return PACKED;
     }
-    final int place = (int) (first >>> WRITTEN_FIRST_SHIFT) & TEN_BITS;
-    final int distance = (int) (first >>> DISTANCE_SHIFT) & BYTE_MASK;
-    final long at = body + (first & WRITTEN_PLACE_MASK) + (isInDictionary(where)
+    final int place = placeOrDifferent(first);
+    return findPlace(memory, body, first, isInDictionary(where)
         ? requirePlace(field(memory, body, where, rank), place, pageKey)
-        : place + rank) * distance;
-    return at | (first < 0
+        : place + rank);
+  }
+
+  /** Find a text behind the body by its place among those of the column. */
+  static long findPlace(final MemorySegment memory, final long body, final long first, final long place) {
+    final int distance = distance(first);
+    final long at = body + placeOfWritten(first) + place * distance;
+    return at | (hasLengths(first)
         ? (long) memory.get(ValueLayout.JAVA_BYTE, at + distance - 1)
         : distance) << 32;
   }
@@ -139,7 +171,7 @@ final class PackedTexts {
     return (where & LETTERS) != 0;
   }
 
-  private static boolean isInDictionary(final long where) {
+  static boolean isInDictionary(final long where) {
     return (where & DICTIONARY) != 0;
   }
 
@@ -149,7 +181,7 @@ final class PackedTexts {
   }
 
   /** What stands in the words of the values. */
-  private static long field(final MemorySegment memory, final long body, final long where, final int rank) {
+  static long field(final MemorySegment memory, final long body, final long where, final int rank) {
     return bits(memory, (body << 3) + (where & BIT_MASK)
         + (long) rank * ((int) (where >>> VALUE_STRIDE_SHIFT) & SEVEN_BITS), (int) (where >>> VALUE_WIDTH_SHIFT) & SEVEN_BITS);
   }
@@ -186,19 +218,19 @@ final class PackedTexts {
 
   // ==================== NUMBERS ====================
 
-  private static long raw(final MemorySegment memory, final long body, final long first, final long where,
+  static long raw(final MemorySegment memory, final long body, final long first, final long where,
       final int rank, final long pageKey) {
     final long field = field(memory, body, where, rank);
     if (!isInDictionary(where)) {
       return field;
     }
-    final long place = requirePlace(field, (int) (first >>> NUMBERS_DIFFERENT_SHIFT) & TEN_BITS, pageKey);
+    final long place = requirePlace(field, differentNumbers(first), pageKey);
     final int width = (int) (first >>> NUMBERS_WIDTH_SHIFT) & SEVEN_BITS;
     return bits(memory, (body + (first & PLACE_MASK) << 3) + place * width, width);
   }
 
   /** The smallest number of the column. */
-  private static long base(final MemorySegment memory, final long body, final long first, final long where) {
+  static long base(final MemorySegment memory, final long body, final long first, final long where) {
     if (!isInDictionary(where)) {
       return first;
     }
@@ -223,19 +255,19 @@ final class PackedTexts {
     return base(memory, body, first, where) + raw;
   }
 
-  private static int largestScale(final long first, final long where) {
+  static int largestScale(final long first, final long where) {
     return (int) (isInDictionary(where)
         ? first >>> NUMBERS_SCALE_SHIFT
         : where >>> SCALE_SHIFT) & SIX_BITS;
   }
 
-  private static int scaleBits(final long first, final long where) {
+  static int scaleBits(final long first, final long where) {
     return (int) (isInDictionary(where)
         ? first >>> NUMBERS_SCALE_BITS_SHIFT
         : where >>> SCALE_BITS_SHIFT) & THREE_BITS;
   }
 
-  private static int scale(final long raw, final int largest, final int scaleBits, final long pageKey) {
+  static int scale(final long raw, final int largest, final int scaleBits, final long pageKey) {
     final int scale = largest - ((int) raw & (1 << scaleBits) - 1);
     if (scale < 0) {
       throw RowPage.damage(pageKey, "a decimal number has scale " + scale);

@@ -75,6 +75,45 @@ final class WholeNumberText {
     return number;
   }
 
+  /** Whether this is the text of a number. */
+  static boolean isNumber(final byte[] text) {
+    final int length = text.length;
+    final int sign = length != 0 && text[0] == '-'
+        ? 1
+        : 0;
+    final int digits = length - sign;
+    if (digits == 0 || digits > POWERS.length) {
+      return false;
+    }
+    for (int i = sign; i < length; i++) {
+      if (text[i] < '0' || text[i] > '9') {
+        return false;
+      }
+    }
+    if (text[sign] == '0') {
+      return length == 1;
+    }
+    final long number = parse(text);
+    // Nineteen digits are below 2^64, and only the smallest number is its own opposite.
+    return digits < POWERS.length || (sign == 0
+        ? number >= 0
+        : number < 0);
+  }
+
+  /** The number of a text that {@link #isNumber(byte[])}. */
+  static long parse(final byte[] text) {
+    final int sign = text[0] == '-'
+        ? 1
+        : 0;
+    long number = 0;
+    for (int i = sign; i < text.length; i++) {
+      number = number * 10 + text[i] - '0';
+    }
+    return sign == 0
+        ? number
+        : -number;
+  }
+
   /** How many bytes the text of a number has. */
   static int length(final long number) {
     final long magnitude = Math.abs(number); // that of the smallest number is right if read as unsigned
@@ -117,23 +156,6 @@ final class WholeNumberText {
     if (number < 0) {
       target[from] = '-';
     }
-  }
-
-  /** Whether the text of a number is this one. */
-  static boolean isText(final long number, final byte[] expected) {
-    if (expected.length != length(number)) {
-      return false;
-    }
-    final int first = (int) (number >>> 63);
-    long left = Math.abs(number);
-    for (int at = expected.length - 1; at >= first; at--) {
-      final long next = Long.divideUnsigned(left, 10);
-      if (expected[at] != '0' + left - next * 10) {
-        return false;
-      }
-      left = next;
-    }
-    return first == 0 || expected[0] == '-';
   }
 
   /** The eight digits of a number below 100,000,000, the first of them in the lowest byte. */

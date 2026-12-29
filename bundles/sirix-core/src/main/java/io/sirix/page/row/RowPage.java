@@ -429,11 +429,11 @@ public final class RowPage {
         | (long) (body >>> BODY_ALIGNMENT_SHIFT) << REFERENCE_BODY_SHIFT;
   }
 
-  private static long valueOf(final long reference) {
+  static long valueOf(final long reference) {
     return (reference >>> REFERENCE_VALUE_SHIFT & (1L << REFERENCE_BODY_SHIFT - REFERENCE_VALUE_SHIFT) - 1) << VALUE_ALIGNMENT_SHIFT;
   }
 
-  private static long bodyOf(final long reference) {
+  static long bodyOf(final long reference) {
     return (reference >>> REFERENCE_BODY_SHIFT & (1L << REFERENCE_CLASS_SHIFT - REFERENCE_BODY_SHIFT) - 1) << BODY_ALIGNMENT_SHIFT;
   }
 
@@ -441,7 +441,7 @@ public final class RowPage {
     return (int) reference & TEN_BITS;
   }
 
-  private static int classOf(final long reference) {
+  static int classOf(final long reference) {
     return (int) (reference >>> REFERENCE_CLASS_SHIFT);
   }
 
