@@ -111,6 +111,12 @@ of TXN-314. The dead share of that import falls from 35 % to 21.5 %, and what is
 | the same with a power loss at every write and every sync: of the writes no sync covers none, all, half, or all with the last one torn (`FlushPowerLossSimulationTest`) | 128 with 16,788 crash states | pass |
 | a build in which every record a flush or commit places moves the records of its page, over the tests of the node transactions, shredders, path summary and flushes | 1,710 tests, 4.7 million moves; each asserts that all records are expanded and that the live bytes are the counted ones | pass |
 
+Mutation lane on the changed lines: 119 mutants, 116 killed, 3 found by the time limit, none survived, none
+without coverage, no disposition.
+
+The branch with the row form merged locally with this one (`9a330075`): the tests of TXN-314 and the first two
+checks of the table pass on the result as well.
+
 ## Counts against main
 
 Bytes, forced writes and reads are counted at the channels of the store, allocation over all threads.
