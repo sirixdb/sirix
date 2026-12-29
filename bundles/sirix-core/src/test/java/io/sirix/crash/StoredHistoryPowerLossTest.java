@@ -4,16 +4,18 @@ import io.sirix.access.Databases;
 import io.sirix.crash.PowerLossRecorder.Op;
 import io.sirix.crash.PowerLossRecorder.OpKind;
 import io.sirix.crash.PowerLossRecorder.TargetFile;
+import io.sirix.durability.ModelledHistory;
 import io.sirix.durability.StoredHistory;
 import io.sirix.durability.StoredHistory.Plan;
-import io.sirix.durability.StoredHistoryCheck;
+import io.sirix.durability.StoredXmlHistory;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -34,7 +36,7 @@ import java.util.stream.Stream;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * No loss across a crash: a random history of {@link StoredHistory} is cut off at every write and
+ * No loss across a crash: a random history of {@link StoredHistory} or {@link StoredXmlHistory} is cut off at every write and
  * every force of its last step, in the resource and in the resource of its derived indexes. The
  * writes in flight are lost, applied or torn. The reopened store holds the revisions from before
  * the step or those from after it, each of them whole through the cursor and every index, and goes
@@ -43,7 +45,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>
  * The small files beside the two data files are taken as they were at the moment of the crash;
  * {@link DirectoryCrashModel} is about losing those. {@code -Dsirix.history.crashes=N} crashes
- * every step of N histories for each of the four stores, {@code -Dsirix.history.seed} is the first
+ * every step of N histories for JSON and XML with each versioning type and each of the windows 1,
+ * 2, 3 and 8, {@code -Dsirix.history.seed} is the first
  * seed.
  */
 @Isolated
@@ -58,6 +61,10 @@ final class StoredHistoryPowerLossTest {
 
   /** Stands for the content of a directory in {@link #smallFiles}. */
   private static final byte[] IS_DIRECTORY = new byte[0];
+
+  private enum Content {
+    JSON, XML
+  }
 
   private enum InFlight {
     LOST, APPLIED, TORN
@@ -77,34 +84,53 @@ final class StoredHistoryPowerLossTest {
     Databases.clearGlobalCaches();
   }
 
-  @ParameterizedTest(name = "{0}, window {1}")
-  @CsvSource({"FULL, 1", "DIFFERENTIAL, 2", "INCREMENTAL, 3", "SLIDING_SNAPSHOT, 8"})
+  /** Four stores of each kind in every build; every versioning type with every window when asked to. */
+  static Stream<Arguments> stores() {
+    final int[] windows = {1, 2, 3, 8};
+    final List<Arguments> stores = new ArrayList<>();
+    for (final Content content : Content.values()) {
+      for (final VersioningType versioning : VersioningType.values()) {
+        for (int i = 0; i < windows.length; i++) {
+          if (COUNT > 0 || i == versioning.ordinal()) {
+            stores.add(Arguments.of(content, versioning, windows[i]));
+          }
+        }
+      }
+    }
+    return stores.stream();
+  }
+
+  @ParameterizedTest(name = "{0}, {1}, window {2}")
+  @MethodSource("stores")
   @Verifies("TXN-204")
   @Verifies("TXN-401")
-  void everyRevisionIsWholeAfterACrashAtAnyWrite(final VersioningType versioning, final int window) throws IOException {
+  void everyRevisionIsWholeAfterACrashAtAnyWrite(final Content content, final VersioningType versioning,
+      final int window) throws IOException {
     for (int i = 0; i < Math.max(1, COUNT); i++) {
-      crash(new Plan(versioning, window, SEED + i, RECORDS, 9_000), directory.resolve("recorded-" + i));
+      crash(content, new Plan(versioning, window, SEED + i, RECORDS, 9_000), directory.resolve("recorded-" + i));
       PowerLossRecordingStorage.uninstall();
       Databases.clearGlobalCaches();
       recorders.clear();
       smallFiles.clear();
     }
-    System.out.printf("%s, window %d: %d histories from seed %d, %d steps, %d crashed stores read%n", versioning,
-        window, Math.max(1, COUNT), SEED, STEPS, states);
+    System.out.printf("%s, %s, window %d: %d histories from seed %d, %d steps, %d crashed stores read%n", content,
+        versioning, window, Math.max(1, COUNT), SEED, STEPS, states);
   }
 
-  private void crash(final Plan plan, final Path recorded) throws IOException {
+  private void crash(final Content content, final Plan plan, final Path recorded) throws IOException {
     PowerLossRecordingStorage.install(recorded, resource -> recorders.computeIfAbsent(
         recorded.toAbsolutePath().normalize().relativize(resource.toAbsolutePath().normalize()), ignored -> {
           final PowerLossRecorder recorder = new PowerLossRecorder(sequence);
           recorder.setOpListener(op -> remember(recorded, op.seq));
           return recorder;
         }));
-    final StoredHistory history = new StoredHistory(plan, recorded);
+    final ModelledHistory history = content == Content.XML
+        ? new StoredXmlHistory(plan, recorded)
+        : new StoredHistory(plan, recorded);
     history.create();
     for (int step = 1; step <= STEPS; step++) {
       Databases.clearGlobalCaches();
-      final StoredHistory before = history.continuedAt(recorded, history.newestRevision());
+      final ModelledHistory before = history.continuedAt(recorded, history.newestRevision());
       final long start = sequence.get();
       final String what = history.step();
       if (COUNT > 0 || step == STEPS) {
@@ -150,7 +176,7 @@ final class StoredHistoryPowerLossTest {
     };
   }
 
-  private void crashDuring(final String what, final long start, final StoredHistory before, final StoredHistory after)
+  private void crashDuring(final String what, final long start, final ModelledHistory before, final ModelledHistory after)
       throws IOException {
     final Map<Path, List<Op>> operations = new HashMap<>();
     recorders.forEach((resource, recorder) -> operations.put(resource, recorder.snapshotOps()));
@@ -216,20 +242,20 @@ final class StoredHistoryPowerLossTest {
     return content;
   }
 
-  private static int recover(final String what, final Path crashed, final StoredHistory before,
-      final StoredHistory after) {
+  private static int recover(final String what, final Path crashed, final ModelledHistory before,
+      final ModelledHistory after) {
     try {
-      final int newest = StoredHistory.recoveredRevision(crashed);
+      final int newest = after.continuedAt(crashed, 0).recoveredRevision();
       assertTrue(newest == before.newestRevision() || newest == after.newestRevision(),
           what + ": the store opened at revision " + newest + " instead of " + before.newestRevision() + " or "
               + after.newestRevision());
-      final StoredHistory history = (newest == after.newestRevision()
+      final ModelledHistory history = (newest == after.newestRevision()
           ? after
           : before).continuedAt(crashed, newest);
-      StoredHistoryCheck.everyRevision(history, crashed, newest, what, true);
+      history.everyRevision(what, true);
       Databases.clearGlobalCaches();
       final String next = history.step();
-      StoredHistoryCheck.everyRevision(history, crashed, history.newestRevision(), what + ", then " + next, true);
+      history.everyRevision(what + ", then " + next, true);
       return newest;
     } catch (final RuntimeException e) {
       throw new AssertionError(what + ": the store failed", e);

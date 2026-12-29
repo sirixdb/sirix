@@ -46,7 +46,7 @@ import java.util.TreeMap;
  * every revision in plain Java objects. The seed decides everything that is written, so a failure
  * is repeated by its seed.
  */
-public final class StoredHistory {
+public final class StoredHistory implements ModelledHistory {
 
   /** What decides a history. {@code records} are there after the first commit. */
   public record Plan(VersioningType versioning, int window, long seed, int records, int longestText) {
@@ -101,7 +101,7 @@ public final class StoredHistory {
     random = new SplittableRandom(plan.seed);
   }
 
-  /** This history up to {@code newest}, to be continued in a copy of the store at another place. */
+  @Override
   public StoredHistory continuedAt(final java.nio.file.Path copy, final int newest) {
     final StoredHistory continued = new StoredHistory(plan, copy);
     continued.revisions.addAll(revisions.subList(0, newest + 1));
@@ -114,6 +114,7 @@ public final class StoredHistory {
     return Path.parse(text, PathParser.Type.JSON);
   }
 
+  @Override
   public int newestRevision() {
     return revisions.size() - 1;
   }
@@ -122,6 +123,7 @@ public final class StoredHistory {
   // Writing
   // ---------------------------------------------------------------------------------------------
 
+  @Override
   public void create() {
     Databases.createJsonDatabase(new DatabaseConfiguration(location));
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(location)) {
@@ -180,21 +182,22 @@ public final class StoredHistory {
     VECTORS.createIndex(writer.getStorageEngineWriter(), VECTOR_DEFINITION, DatabaseType.JSON);
   }
 
-  /** Opens a store after a crash, which repairs it, and lets the derived indexes catch up. */
-  public static int recoveredRevision(final java.nio.file.Path crashed) {
+  @Override
+  public int recoveredRevision() {
     Databases.clearGlobalCaches();
-    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(crashed);
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(location);
         JsonResourceSession session = database.beginResourceSession(RESOURCE)) {
       DerivedIndexTestSupport.await(session);
       return session.getMostRecentRevisionNumber();
     }
   }
 
-  /**
-   * Opens the store, writes what leads to one more revision, or takes revisions away, and closes it.
-   *
-   * @return what it did, for the report of a failure
-   */
+  @Override
+  public long everyRevision(final String when, final boolean recovered) {
+    return StoredHistoryCheck.everyRevision(this, location, newestRevision(), when, recovered);
+  }
+
+  @Override
   public String step() {
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(location);
         JsonResourceSession session = database.beginResourceSession(RESOURCE);
