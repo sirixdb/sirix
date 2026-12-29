@@ -752,8 +752,8 @@ and back. In half of the histories three of the fields repeat three texts each, 
 Packed columns that were written: 145,912 with letters, 68,416 with letters in a dictionary, 79,672 with numbers, 69,264 with numbers in a dictionary, 150,454 with decimals.
 
 These histories found no difference. Two more, seed 17 under `INCREMENTAL` with a window of 8, once with slotted pages only, stopped at a move: a link or a count of a record was lost before it. They hold no
-packed column, and `85e3f918`, the head of the writer's branch without packed columns, fails in the same way: 7 of 8 runs over both. The cause is that a JSON move reads links from memory which an automatic flush
-has released. Main has the repair (#1727); with it on that head, the seed passes in 4 of 4. It is not taken over here, because it comes with the next merge of main.
+packed column, and `85e3f918`, the head of the writer's branch without packed columns, fails in the same way: 7 of 8 runs over both. Main has repaired it with #1727, which keeps
+writes from being lost in full or just released pages: with it on that head, the seed passes in 4 of 4. Which of its repairs does it was not looked at; the one for moves after an automatic flush fits. It is not taken over here, because it comes with the next merge of main.
 
 
 These histories found an error that is older than the row form: after a flush the writer could lose the name of a path, and the next insert at the
