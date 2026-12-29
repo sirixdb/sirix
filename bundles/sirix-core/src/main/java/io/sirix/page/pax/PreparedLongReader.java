@@ -124,16 +124,12 @@ public final class PreparedLongReader {
     // VER-207: after a revert the stored entries are completed; one lineage serves every key of
     // the page. Without a revert there is none and nothing is allocated for it.
     final RevertLineage lineage = RevertLineage.of(pin);
-    boolean readable = true;
     try {
       for (int i = lowerBound(base); i < keys.length && keys[i] - base < Constants.NDP_NODE_COUNT; i++) {
-        if (changes[i] == null) {
-          readable = readable && bindHistory(i, lineage);
-          if (!readable) {
-            // The revision before a revert is gone, for every key alike: this node and the page's
-            // later ones are read exactly.
-            changes[i] = UNAVAILABLE;
-          }
+        if (changes[i] == null && !bindHistory(i, lineage)) {
+          // This node needs a revision that is gone and is read exactly. A node created after the
+          // revert needs none; the lineage refuses the others without asking for the revision again.
+          changes[i] = UNAVAILABLE;
         }
       }
     } finally {

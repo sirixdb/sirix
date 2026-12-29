@@ -8,21 +8,30 @@ import io.sirix.access.trx.node.json.objectvalue.StringValue;
 import io.sirix.api.Database;
 import io.sirix.api.ResourceSession;
 import io.sirix.api.StorageEngineReader;
+import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.exception.SirixRevisionPrunedException;
+import io.sirix.io.IOStorage;
 import io.sirix.spec.Verifies;
+import io.sirix.utils.CommitTimestamps;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -111,6 +120,63 @@ final class RevertLineageTest {
         assertHistory(session, never, 0);
         assertHistory(session, before, 1, 22, 23);
       }
+    }
+  }
+
+  /**
+   * VER-207: the lineage that many keys share asks once for a revision that retention has pruned
+   * (VER-303). Every key that needs it is refused, a key that does not need it is answered.
+   */
+  @Test
+  void aSharedLineageAsksOnceForAPrunedRevision() throws IOException {
+    final Path path = directory.resolve("pruned");
+    Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    final long later;
+    final Path revisions;
+    final long timestampMicros;
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
+      assertTrue(database.createResource(ResourceConfiguration.newBuilder(RESOURCE).build()));
+      try (final JsonResourceSession session = database.beginResourceSession(RESOURCE)) {
+        write(session);
+        try (final JsonNodeTrx writer = session.beginNodeTrx()) {
+          later = insert(writer, "later");
+          writer.commit(); // 22
+        }
+        revisions = session.getResourceConfig().getResource().resolve("data").resolve(IOStorage.REVISIONS_FILENAME);
+        try (final JsonNodeReadOnlyTrx beforeTheRevert = session.beginNodeReadOnlyTrx(HEAD - 1)) {
+          timestampMicros = CommitTimestamps.toEpochMicros(beforeTheRevert.getRevisionTimestamp());
+        }
+      }
+    }
+    final ByteBuffer tombstone = ByteBuffer.allocate(IOStorage.REVISIONS_FILE_RECORD_SIZE);
+    try (final FileChannel channel = FileChannel.open(revisions, StandardOpenOption.WRITE)) {
+      IOStorage.writePrunedRevisionRecord(tombstone, timestampMicros);
+      channel.write(tombstone.flip(), IOStorage.revisionsFileOffset(HEAD - 1));
+    }
+    Databases.clearGlobalCaches();
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        final StorageEngineReader pin = session.beginStorageEngineReader()) {
+      final int before = held(session);
+      final int[] asked = new int[1];
+      final ResourceSession<?, ?> counting = proxy(ResourceSession.class, (proxy, method, arguments) -> {
+        if ("beginStorageEngineReader".equals(method.getName())) {
+          asked[0]++;
+        }
+        return invoke(() -> method.invoke(session, arguments));
+      });
+      final StorageEngineReader observed = withSession(pin, counting);
+      try (final RevertLineage lineage = RevertLineage.of(observed)) {
+        assertThrows(SirixRevisionPrunedException.class,
+            () -> RecordRevisionsLookup.revisionsFor(observed, lineage, MEMBER));
+        assertArrayEquals(new int[] {HEAD + 1}, RecordRevisionsLookup.revisionsFor(observed, lineage, later),
+            "a node created after the last revert needs no older revision");
+        final SirixRevisionPrunedException again = assertThrows(SirixRevisionPrunedException.class,
+            () -> RecordRevisionsLookup.revisionsFor(observed, lineage, 1));
+        assertEquals(HEAD - 1, again.getRevision());
+        assertEquals(1, asked[0], "the pruned revision is asked for once, not once for each key");
+      }
+      assertEquals(before, held(session), "a refused read leaves no reader open");
     }
   }
 

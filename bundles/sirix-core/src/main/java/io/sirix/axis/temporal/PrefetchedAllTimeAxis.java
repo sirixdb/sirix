@@ -17,7 +17,8 @@ import static java.util.Objects.requireNonNull;
  * <p>
  * Iteration semantics match {@link AllTimeAxis} byte-for-byte:
  * <ul>
- * <li>Walks revisions 1 through the most-recent revision in ascending order.</li>
+ * <li>Walks the revisions up to the most-recent one in ascending order, from the one that created
+ * the node when the resource stores node histories, else from revision 1.</li>
  * <li>Yields the rtx for each revision in which {@code moveTo(nodeKey)} succeeds.</li>
  * <li>A revision without the node after one with it does not end the axis when a later revision
  * published a revert: the axis continues at that revision (VER-208). Without one it ends there; the
@@ -52,7 +53,9 @@ public final class PrefetchedAllTimeAxis<R extends NodeReadOnlyTrx & NodeCursor,
     this.resourceSession = requireNonNull(resourceSession);
     this.nodeKey = rtx.getNodeKey();
     this.maxRevision = maxRevision;
-    this.prefetcher = ascendingFrom(1);
+    // VER-207: the stored history names the revision that created the node, in one lookup. Opening
+    // the revisions before it costs a transaction each and finds nothing.
+    this.prefetcher = ascendingFrom(RecordRevisionsLookup.firstRevisionOf(rtx, nodeKey, 1));
   }
 
   /** A prefetcher over {@code startRevision}, {@code startRevision + 1}, ... up to the bound. */

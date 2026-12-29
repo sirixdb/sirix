@@ -1,6 +1,7 @@
 package io.sirix.axis.temporal;
 
 import io.sirix.api.StorageEngineReader;
+import io.sirix.exception.SirixRevisionPrunedException;
 import io.sirix.index.IndexType;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import org.jspecify.annotations.Nullable;
@@ -25,7 +26,7 @@ import static java.util.Objects.requireNonNull;
  * It exists only for a pin whose revision root carries a last-revert revision; {@link #of} returns
  * {@code null} otherwise and the stored entry is the history. An instance opens one reader per
  * revert it walks; one for many keys keeps them until {@link #close()}, so that the keys share
- * them. Not thread-safe.
+ * them. A revision that retention has pruned is asked for once. Not thread-safe.
  */
 public final class RevertLineage implements AutoCloseable {
 
@@ -42,6 +43,13 @@ public final class RevertLineage implements AutoCloseable {
   private @Nullable StorageEngineReader[] readers = new StorageEngineReader[4];
 
   private int opened;
+
+  /**
+   * The refusal of the revision that the next reader would read, once retention has pruned it
+   * (VER-303). It holds for every key, so a key that needs the revision is refused without asking the
+   * session again.
+   */
+  private @Nullable SirixRevisionPrunedException refused;
 
   /** The history under construction, newest revision first; reused across keys. */
   private final IntArrayList descending = new IntArrayList();
@@ -165,7 +173,16 @@ public final class RevertLineage implements AutoCloseable {
     if (level == readers.length) {
       readers = Arrays.copyOf(readers, level << 1);
     }
-    final StorageEngineReader reader = pin.getResourceSession().beginStorageEngineReader(revision);
+    if (refused != null) {
+      throw refused;
+    }
+    final StorageEngineReader reader;
+    try {
+      reader = pin.getResourceSession().beginStorageEngineReader(revision);
+    } catch (final SirixRevisionPrunedException pruned) {
+      refused = pruned;
+      throw pruned;
+    }
     readers[opened++] = reader;
     return reader;
   }

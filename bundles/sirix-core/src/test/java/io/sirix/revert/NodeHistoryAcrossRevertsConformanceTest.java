@@ -55,6 +55,11 @@ final class NodeHistoryAcrossRevertsConformanceTest {
   private static final int[][] JSON_HISTORIES = {RevertScript.UNCHANGED_HISTORY, RevertScript.WRITTEN_HISTORY,
       RevertScript.WRITTEN_HISTORY, RevertScript.Z_HISTORY, RevertScript.N_HISTORY, RevertScript.M_HISTORY};
 
+  /** The two members that the fixture with a pruned revision holds from revision 1 on. */
+  private static final long PRUNED_C = 3;
+
+  private static final long PRUNED_D = 4;
+
   @TempDir
   Path temporary;
 
@@ -211,8 +216,72 @@ final class NodeHistoryAcrossRevertsConformanceTest {
   @Test
   void aPrunedRevisionBeforeARevertEndsAHistoryReadButNotAPreparedReader() throws IOException {
     final Path path = temporary.resolve("pruned");
-    final long c = 3;
-    final long d = 4;
+    final long c = PRUNED_C;
+    final long d = PRUNED_D;
+    final long created = writeWithThePrunedRevisionBeforeARevert(path);
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
+        final JsonResourceSession session = database.beginResourceSession(RevertScript.RESOURCE);
+        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx();
+        final StorageEngineReader pin = session.beginStorageEngineReader()) {
+      assertThrows(SirixRevisionPrunedException.class, () -> session.getRecordChangeRevisions(c));
+      assertArrayEquals(new int[] {5}, session.getRecordChangeRevisions(created),
+          "a node created after the revert needs no revision from before it");
+      assertTrue(cursor.moveTo(c));
+      final int openReaders = openStorageReaders(session);
+      final PreparedLongReader reader =
+          PreparedLongReader.forPersistentMembers(pin, cursor.getNameKey(), cursor.getPathNodeKey(), 1 << 16, c, d);
+      final long[] values = {0, 10, 20, 0, 10, 50};
+      for (final int revision : new int[] {5, 4, 2, 1}) {
+        assertTrue(reader.tryRead(c, revision), "c at revision " + revision);
+        assertEquals(values[revision], reader.value(), "c at revision " + revision);
+        assertTrue(reader.tryRead(d, revision), "d at revision " + revision);
+        assertEquals(7, reader.value(), "d at revision " + revision);
+      }
+      assertThrows(SirixRevisionPrunedException.class, () -> reader.tryRead(c, 3));
+      assertEquals(0, reader.historyBytes(), "no incomplete history is bound");
+      assertEquals(openReaders, openStorageReaders(session), "a refused history closes the readers it opened");
+    }
+  }
+
+  /**
+   * VER-207: only a node whose history needs the pruned revision is read exactly. A member created
+   * after the revert needs no older revision, so its history stays prepared although the keys bound
+   * before it on the page were refused.
+   */
+  @Test
+  void aPrunedRevisionBeforeARevertLeavesTheHistoryOfALaterNodePrepared() throws IOException {
+    final Path path = temporary.resolve("pruned-later-node");
+    final long created = writeWithThePrunedRevisionBeforeARevert(path);
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
+        final JsonResourceSession session = database.beginResourceSession(RevertScript.RESOURCE);
+        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx();
+        final StorageEngineReader pin = session.beginStorageEngineReader()) {
+      assertTrue(created > PRUNED_D, "fixture: the refused keys stand before the new one on the page");
+      assertTrue(cursor.moveTo(created));
+      final int openReaders = openStorageReaders(session);
+      final PreparedLongReader reader = PreparedLongReader.forPersistentMembers(pin, cursor.getNameKey(),
+          cursor.getPathNodeKey(), 1 << 16, PRUNED_C, PRUNED_D, created);
+      assertTrue(reader.tryRead(created, 5));
+      assertEquals(9, reader.value());
+      assertEquals(Integer.BYTES + 2L * Long.BYTES, reader.historyBytes(),
+          "the one revision of the new member is bound, and nothing of the refused keys");
+      assertTrue(reader.tryRead(PRUNED_C, 5));
+      assertEquals(50, reader.value());
+      assertTrue(reader.tryRead(PRUNED_D, 2));
+      assertEquals(7, reader.value());
+      assertThrows(SirixRevisionPrunedException.class, () -> reader.tryRead(PRUNED_C, 3));
+      assertEquals(openReaders, openStorageReaders(session), "binding closes the readers it opened");
+    }
+  }
+
+  /**
+   * Revisions 2 and 3 write {@code c}, revision 4 reverts to revision 1, revision 5 writes {@code c}
+   * and creates a member. Revision 3, the one before the revert, is then marked as pruned.
+   *
+   * @return the key of the member that revision 5 created
+   */
+  private static long writeWithThePrunedRevisionBeforeARevert(final Path path) throws IOException {
+    final long c = PRUNED_C;
     final long created;
     final Path revisions;
     final long timestampMicros;
@@ -244,28 +313,7 @@ final class NodeHistoryAcrossRevertsConformanceTest {
       channel.write(tombstone.flip(), IOStorage.revisionsFileOffset(3));
     }
     Databases.clearGlobalCaches();
-    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
-        final JsonResourceSession session = database.beginResourceSession(RevertScript.RESOURCE);
-        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx();
-        final StorageEngineReader pin = session.beginStorageEngineReader()) {
-      assertThrows(SirixRevisionPrunedException.class, () -> session.getRecordChangeRevisions(c));
-      assertArrayEquals(new int[] {5}, session.getRecordChangeRevisions(created),
-          "a node created after the revert needs no revision from before it");
-      assertTrue(cursor.moveTo(c));
-      final int openReaders = openStorageReaders(session);
-      final PreparedLongReader reader =
-          PreparedLongReader.forPersistentMembers(pin, cursor.getNameKey(), cursor.getPathNodeKey(), 1 << 16, c, d);
-      final long[] values = {0, 10, 20, 0, 10, 50};
-      for (final int revision : new int[] {5, 4, 2, 1}) {
-        assertTrue(reader.tryRead(c, revision), "c at revision " + revision);
-        assertEquals(values[revision], reader.value(), "c at revision " + revision);
-        assertTrue(reader.tryRead(d, revision), "d at revision " + revision);
-        assertEquals(7, reader.value(), "d at revision " + revision);
-      }
-      assertThrows(SirixRevisionPrunedException.class, () -> reader.tryRead(c, 3));
-      assertEquals(0, reader.historyBytes(), "no incomplete history is bound");
-      assertEquals(openReaders, openStorageReaders(session), "a refused history closes the readers it opened");
-    }
+    return created;
   }
 
   /**

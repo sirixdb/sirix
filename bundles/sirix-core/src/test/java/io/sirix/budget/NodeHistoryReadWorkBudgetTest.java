@@ -14,6 +14,7 @@ import io.sirix.axis.IncludeSelf;
 import io.sirix.axis.temporal.AllTimeAxis;
 import io.sirix.axis.temporal.FutureAxis;
 import io.sirix.axis.temporal.PastAxis;
+import io.sirix.axis.temporal.PrefetchedAllTimeAxis;
 import io.sirix.axis.temporal.RecordRevisionsLookup;
 import io.sirix.index.IndexType;
 import io.sirix.node.interfaces.DataRecord;
@@ -25,8 +26,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.function.Function;
 
@@ -190,6 +194,53 @@ final class NodeHistoryReadWorkBudgetTest {
     looked.work()
           .assertExactly(PAGE_READS, stored.work().of(PAGE_READS),
               "the first revision is read from the stored entry, without the revisions before the reverts");
+  }
+
+  /**
+   * VER-207: the all-time axis that fetches ahead, which is the one the query functions create,
+   * starts at the revision that created the node as the plain one does. Opening revision 1 to the one
+   * before the creation cost a transaction for each of them.
+   */
+  @Test
+  void theAllTimeAxisThatFetchesAheadOpensNoRevisionFromBeforeTheNodeWasCreated() throws Exception {
+    final Path path = write(directory.resolve("fetch-ahead"), true);
+    final long created;
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        final JsonNodeTrx writer = session.beginNodeTrx()) {
+      assertTrue(writer.moveTo(1));
+      writer.insertObjectRecordAsLastChild("new", new StringValue("1"));
+      created = writer.getNodeKey();
+      writer.commit(); // 8
+      assertTrue(writer.moveTo(created));
+      writer.setStringValue("2");
+      writer.commit(); // 9
+    }
+
+    final List<Integer> opened = Collections.synchronizedList(new ArrayList<>());
+    final List<Integer> yielded = cold(path, session -> {
+      final JsonResourceSession observing =
+          (JsonResourceSession) Proxy.newProxyInstance(NodeHistoryReadWorkBudgetTest.class.getClassLoader(),
+              new Class<?>[] {JsonResourceSession.class}, (proxy, method, arguments) -> {
+                if ("beginNodeReadOnlyTrx".equals(method.getName()) && arguments != null
+                    && arguments[0] instanceof Integer revision) {
+                  opened.add(revision);
+                }
+                try {
+                  return method.invoke(session, arguments);
+                } catch (final InvocationTargetException failure) {
+                  throw failure.getCause();
+                }
+              });
+      try (final JsonNodeReadOnlyTrx at = session.beginNodeReadOnlyTrx()) {
+        assertTrue(at.moveTo(created));
+        return drain(new PrefetchedAllTimeAxis<>(observing, at));
+      }
+    });
+    assertEquals(List.of(8, 9), yielded);
+    final List<Integer> sorted = new ArrayList<>(opened);
+    Collections.sort(sorted);
+    assertEquals(List.of(8, 9), sorted, "the revisions the axis opened");
   }
 
   @Test
