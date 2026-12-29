@@ -79,8 +79,8 @@ public class CursorMoveBenchmark {
   /** Operations per invocation. */
   public static final int OPERATIONS = 4_096;
 
-  /** Transactions one invocation of {@link #open} begins. */
-  static final int OPENED = 32;
+  /** Transactions one invocation of {@link #open} begins: enough to have it compiled in a short warm-up. */
+  static final int OPENED = 512;
 
   /** Records one commit changes, each on a page of its own as far as the store has as many. */
   private static final int CHANGED_BY_COMMIT = 64;

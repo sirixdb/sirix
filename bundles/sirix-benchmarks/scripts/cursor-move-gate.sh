@@ -112,10 +112,11 @@ count_shape() { # <arm> <format> <versioning> <transaction> <keys>
   rm -rf "$dir"
   make_store "$1" "$2" "$3" "$dir/store" || return 1
   # Compiled in the foreground and by both compilers, so that what is counted is finished code.
+  # Each thread has a dump of its own, so that the report can leave the compilers out.
   # The JVM tests its signal handler at the start and needs the exact registers for that. The young
   # generation holds what one operation allocates, so that no collection is counted; only what is used
   # of it takes memory.
-  valgrind --tool=callgrind --instr-atstart=no --cache-sim=yes --smc-check=all-non-file \
+  valgrind --tool=callgrind --instr-atstart=no --cache-sim=yes --separate-threads=yes --smc-check=all-non-file \
     --px-default=allregs-at-mem-access \
     --callgrind-out-file="$dir/callgrind.out" "$java" "${flags[@]}" -Xbatch -XX:UseAVX=2 -XX:+UseSerialGC \
     -Xmx4g -Xmn3g -XX:-UsePerfData -cp "$out/$1.jar" io.sirix.benchmark.CursorMoveCounts callgrind "$dir/store" \

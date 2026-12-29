@@ -22,6 +22,8 @@ ARMS = ("baseline", "candidate")
 EMPTY = "nothing"
 # The simulated caches and the threads of the JVM add this much to equal code (CURSOR_MOVE_GATE.md).
 INSTRUCTION_TOLERANCE = 0.01
+# Every compiler thread of HotSpot runs this function, and no other thread does.
+COMPILER = "CompileBroker::compiler_thread_loop"
 
 Shape = tuple[str, ...]
 Figures = dict[str, dict[str, float]]
@@ -32,10 +34,15 @@ class ReportError(ValueError):
 
 
 def callgrind_dumps(directory: Path) -> Figures:
-    """The totals of every dump in a directory by the operation its trigger names."""
+    """The totals of every dump in a directory by the operation its trigger names.
+
+    A dump has a file per thread. The threads of an operation are added up without those of the JIT
+    compilers: they work on whatever became hot, in one operation or in the next.
+    """
     dumps: Figures = {}
+    numbers: dict[str, str] = {}
     for path in sorted(directory.glob("callgrind.out*")):
-        operation, events, totals = None, None, None
+        operation, events, totals, compiler = None, None, None, False
         with path.open(encoding="utf-8", errors="replace") as lines:
             for line in lines:
                 if line.startswith("desc: Trigger: "):
@@ -45,13 +52,18 @@ def callgrind_dumps(directory: Path) -> Figures:
                     events = line.split()[1:]
                 elif line.startswith(("summary: ", "totals: ")):
                     totals = [int(value) for value in line.split()[1:]]
+                elif line.startswith("fn=") and COMPILER in line:
+                    compiler = True
         if events is None or totals is None:
             raise ReportError(f"{path}: not a callgrind profile")
-        if operation in (None, "termination", "settle"):
+        if operation in (None, "termination", "settle") or compiler:
             continue
-        if operation in dumps:
+        number = path.name.removeprefix("callgrind.out").partition("-")[0]
+        if numbers.setdefault(operation, number) != number:
             raise ReportError(f"{path}: a second dump of {operation}")
-        dumps[operation] = dict(zip(events, totals + [0] * (len(events) - len(totals))))
+        sums = dumps.setdefault(operation, dict.fromkeys(events, 0))
+        for event, value in zip(events, totals):
+            sums[event] += value
     if EMPTY not in dumps:
         raise ReportError(f"{directory}: no dump of the empty loop")
     return dumps

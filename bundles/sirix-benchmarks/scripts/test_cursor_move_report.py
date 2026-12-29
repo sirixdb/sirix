@@ -56,6 +56,33 @@ class CursorMoveReportTest(unittest.TestCase):
         self.assertIn("| JSON FULL READ RANDOM | move | 1000 → 500 | -50.0 % | 0.4 → 0.4 | 0.00 → 0.00 |", out)
         self.assertNotIn("nothing", out)
 
+    def test_threads_of_a_dump_are_added_and_compiler_threads_left_out(self):
+        """The JVM compiles at its own pace: what that costs is no part of an operation."""
+        self.shapes(101_000, 101_000)
+        for arm, compiled in (("baseline", 10_000), ("candidate", 90_000)):
+            shape = self.directory / f"{arm}-JSON-FULL-READ-RANDOM"
+            for path, thread, function, instructions in (
+                (shape / "callgrind.out.2-02", "java", "(1) 0x1c69c290", 100_000),
+                (shape / "callgrind.out.2-07", "worker", "(1) copy", 1_000),
+                (shape / "callgrind.out.2-09", "compiler", "(4) CompileBroker::compiler_thread_loop()", compiled),
+            ):
+                path.write_text(
+                    f"desc: Trigger: Client Request: move\n{EVENTS}fn={function}\n1 {instructions}\n"
+                    f"totals: {instructions}\n",
+                    encoding="utf-8",
+                )
+            (shape / "callgrind.out.2").unlink()
+        status, out, _ = self.run_tool("counts", self.directory)
+        self.assertEqual(0, status)
+        self.assertIn("| move | 1000 → 1000 | +0.0 % |", out)
+
+    def test_an_operation_dumped_twice_is_refused(self):
+        self.shapes(101_000, 101_000)
+        self.dump("candidate-JSON-FULL-READ-RANDOM", 3, "move", 5)
+        status, _, err = self.run_tool("counts", self.directory)
+        self.assertEqual(2, status)
+        self.assertIn("a second dump of move", err)
+
     def test_a_candidate_that_executes_more_fails(self):
         self.shapes(101_000, 103_100)
         status, out, _ = self.run_tool("counts", self.directory)

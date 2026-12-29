@@ -46,10 +46,11 @@ about 90 seconds.
 
 ## Reading the output
 
-- `counts` subtracts a loop that does nothing and marks a row `MORE`, and exits 1, when the candidate
-  executes over 1 % more instructions. Two runs of one jar differ because the JVM's other threads are
-  counted as well and the compiler does not always inline the same; repeat a marked shape before
-  believing it. The caches are simulated ones, and no time follows from them.
+- `counts` adds up all threads but those of the JIT compilers, which work at their own pace and would
+  make a commit differ by a tenth. It subtracts a loop that does nothing and marks a row `MORE`, and
+  exits 1, when the candidate executes over 1 % more instructions. Two runs of one jar differ because
+  the JVM's other threads are counted as well and the compiler does not always inline the same; repeat
+  a marked shape before believing it. The caches are simulated ones, and no time follows from them.
   A garbage collection inside a count would add tens of instructions per operation to one arm by
   chance, so the heap is cleared before each count, the young generation is large, and a count that a
   collection ran into is refused.
