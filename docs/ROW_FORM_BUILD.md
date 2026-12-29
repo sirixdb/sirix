@@ -211,7 +211,21 @@ Callgrind counted the native code of the first compiler, which gives the same co
 Instructions repeat to 0.1 %. Cache misses do not, because the place of the memory changes from run to run: three runs of one build gave
 147 to 174 thousand instruction misses for a page of *every tenth object* of the generated contracts, and those of the new code 164 to 190. So this row,
 which is above the base in the mean, shows no difference that is certain. Instruction misses are fewer for small commits and for one record
-on each page (7 to 34 %), and within 1.2 % for the loads. <!-- @D1@ -->
+on each page (7 to 34 %), and within 1.2 % for the loads.
+
+The column of the data misses is one run in a cache with 12 ways, and it does not repeat for the loads: three runs of the base gave 115 to 143 thousand for
+a page of the SH1 load, and three of the new code 136 to 179. Read there *not known* and take these counts, made with 64 ways, so that two addresses
+seldom compete for a place. Two runs each, on the final code; they agree within 2 %:
+
+| Work, for each page | L1 data misses, thousand | Misses of the last level, data |
+|---|---:|---:|
+| SH1, load | 421 → 445 (+5.6 %) | 4,476 → 4,512 (+0.8 %) |
+| Generated contracts, every tenth object | 77.3 → 62.3 (−19 %) | 6,498 → 3,787 (−42 %) |
+| SH1, the encoder alone | 5.6 → 4.9 (−12 %) | 181 → 128 |
+
+The +5.6 % of the SH1 load is above the base. It is not the encoder. About half of it is in functions that execute exactly the same number of instructions
+in both builds, so the same code finds its data in the cache less often. The likely reason is where the objects of the load lie on the heap; that is
+not proven, and the measurement on the quiet machine has to show whether it costs time.
 
 Five numbers of the table are above the base. All have one of three reasons:
 
