@@ -4,14 +4,12 @@ import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.Database;
-import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
-import io.sirix.diff.algorithm.fmse.json.JsonFMSE;
-import io.sirix.diff.service.JsonFMSEImport;
 import io.sirix.fidelity.JsonHistory.Kind;
 import io.sirix.fidelity.JsonHistory.Node;
 import io.sirix.service.InsertPosition;
+import io.sirix.service.json.JsonNewVersion;
 import io.sirix.service.json.serialize.JsonSerializer;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.VersioningType;
@@ -69,15 +67,7 @@ final class JsonImportHistory implements AutoCloseable {
           : edited(revisions.getLast());
       final String json = JsonHistory.json(next, true);
       log.add(json);
-      final Path given = store.resolve("given" + step);
-      new JsonFMSEImport().shredder(JsonShredder.createStringReader(json), given);
-      try (var other = Databases.openJsonDatabase(given);
-          var source = other.beginResourceSession("shredded");
-          JsonNodeReadOnlyTrx reader = source.beginNodeReadOnlyTrx();
-          JsonNodeTrx writer = session.beginNodeTrx();
-          JsonFMSE diff = JsonFMSE.createInstance()) {
-        diff.diff(writer, reader);
-      }
+      JsonText.parse(new StringReader(JsonNewVersion.store(session, json)));
       revisions.add(next);
       check();
     }

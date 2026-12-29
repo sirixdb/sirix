@@ -43,12 +43,10 @@ test {
     def jfrOutput = System.getenv("JFR_OUTPUT") ?: "/tmp/sirix-kotlin-flight.jfr"
     
     def baseArgs = [
-        '--add-opens', 'java.base/sun.nio.ch=ALL-UNNAMED',
-        '--add-opens', 'java.base/java.nio=ALL-UNNAMED',
         '--add-modules', 'jdk.incubator.vector',
         '--enable-native-access=ALL-UNNAMED',
         '-XX:+UnlockDiagnosticVMOptions',
-        '-XX:+DebugNonSafepoints',
+        '-XX:+DebugNonSafepoints'
     ]
     
     if (jfrProfile) {

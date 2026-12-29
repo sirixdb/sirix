@@ -1,6 +1,5 @@
 package io.sirix.query.function.jn.io;
 
-import com.google.gson.stream.JsonReader;
 import io.brackit.query.QueryContext;
 import io.brackit.query.QueryException;
 import io.brackit.query.atomic.QNm;
@@ -10,18 +9,13 @@ import io.brackit.query.function.json.JSONFun;
 import io.brackit.query.jdm.Sequence;
 import io.brackit.query.jdm.Signature;
 import io.brackit.query.module.StaticContext;
-import io.sirix.access.Databases;
 import io.sirix.access.MutationGate;
-import io.sirix.diff.algorithm.fmse.json.JsonFMSE;
 import io.sirix.diff.service.JsonFMSEImport;
 import io.sirix.query.MutationAuthorization;
 import io.sirix.query.function.ImportInput;
 import io.sirix.query.json.JsonDBCollection;
 import io.sirix.query.json.JsonDBStore;
-import io.sirix.service.json.shredder.JsonShredder;
-import io.sirix.utils.SirixFiles;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 
 /** Imports inline JSON as one FMSE revision, preserving the identity of unchanged nodes. */
@@ -54,23 +48,7 @@ public final class Import extends AbstractFunction {
       final var targetSession = collection.getDatabase().beginResourceSession(resourceName);
       MutationAuthorization.requireWritable(ctx, collection.getName(), targetSession.getResourceConfig().getName());
       final String content = ImportInput.json(args[2]);
-      // Keep the private parent intact while the shredder replaces its database directory.
-      final Path temporary = Files.createTempDirectory(databasePath, ".sirix-json-import-");
-      final Path stagedDatabase = temporary.resolve("database");
-      try {
-        try (final JsonReader reader = JsonShredder.createStringReader(content)) {
-          new JsonFMSEImport().shredder(reader, stagedDatabase);
-        }
-        try (final var database = Databases.openJsonDatabase(stagedDatabase);
-            final var session = database.beginResourceSession("shredded");
-            final var reader = session.beginNodeReadOnlyTrx();
-            final var writer = targetSession.beginNodeTrx();
-            final var diff = JsonFMSE.createInstance()) {
-          diff.diff(writer, reader);
-        }
-      } finally {
-        SirixFiles.recursiveRemove(temporary);
-      }
+      new JsonFMSEImport().importNewVersion(targetSession, content);
       return collection.getDocument(resourceName);
     } catch (final IOException failure) {
       throw new QueryException(failure, new QNm("JSON import failed"));
