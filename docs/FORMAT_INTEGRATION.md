@@ -441,6 +441,10 @@ A fourth run followed the merge of main's #1727, with new seeds: JSON 4000 (300 
 700 and 800, XML 1798537439, 1798537552 and 1798537684, power loss 41, 51 and 61. Again 368 histories, and 12 with 2,368 stores
 after a crash, 17 minutes, all pass.
 
+A fifth run followed the last change of the code that puts node histories into a page under modification, with new seeds again:
+JSON 6000 (300 records, 15 revisions), 7000 (500 records), 900, 910 and 920, XML 1798547073, 1798547176 and 1798547285, power
+loss 71, 81 and 91. 368 histories, and 12 with 2,372 stores after a crash, 13 minutes, all pass.
+
 `ExactOrRefusedTest` adds 51 values that only look like a time or are odd doubles: each is stored exactly or not in the narrow
 form. `FormatDamageFuzz` damaged 1,700 places (seeds 11, 99, and 77 on a store with `FULL`): 1,053 were refused or declined, 647
 changed no answer, none gave a wrong one. The commands are in [VERIFICATION.md](VERIFICATION.md).
