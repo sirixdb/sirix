@@ -1638,6 +1638,7 @@ public enum VersioningType {
       boolean pastACompleteDump = false;
       int walked = 0;
       int walkedPastDump = 0;
+      byte[] key = {};
       for (int i = 1; i < pages.size(); i++) {
         final HOTLeafPage olderPage = pages.get(i);
         walked++;
@@ -1646,38 +1647,18 @@ public enum VersioningType {
         }
         final int olderCount = olderPage.getEntryCount();
         for (int j = 0; j < olderCount; j++) {
-          if (result.getIndexType() == IndexType.CAS || result.getIndexType() == IndexType.VALIDTIME) {
-            if (!result.fillPostingEntry(olderPage, j)) {
-              throw new IllegalStateException("HOT fragment merge cannot fit key from leaf " + olderPage.getPageKey()
-                  + " into leaf " + result.getPageKey());
-            }
-            continue;
-          }
-          if (result.getIndexType().hasOpaqueValues()) {
-            if (!result.fillProjectionEntry(olderPage, j)) {
-              throw new IllegalStateException("HOT fragment merge cannot fit key from leaf " + olderPage.getPageKey()
-                  + " into leaf " + result.getPageKey());
-            }
-            continue;
-          }
-          final byte[] key = olderPage.getKey(j);
+          key = olderPage.getKey(j, key);
           if (key == null) {
             throw new IllegalStateException(
                 "HOT fragment merge cannot read key " + j + " of leaf " + olderPage.getPageKey());
           }
-          final int existingIdx = result.findEntry(key);
-          if (existingIdx >= 0) {
-            // Newer fragment owns this key (possibly as a tombstone); skip older.
-            continue;
-          }
-          // Add the entry — including tombstones — to the result. A tombstone in the older
-          // fragment is the SHADOW that hides any non-tombstone value in still-older fragments;
-          // skipping it would let the older value resurrect on the next iteration. Exact-copying
-          // from the packed reference preserves the posting tombstone and fails closed on an
-          // unreadable extent instead of silently converting corruption into a deletion.
-          final byte[] value = olderPage.copyStoredValue(j);
-          final boolean inserted = result.mergeWithNodeRefsAt(existingIdx, key, key.length, value, value.length);
-          if (!inserted) {
+          // If a newer fragment owns this key (possibly as a tombstone), the older entry is skipped.
+          // Otherwise it is added, a tombstone too: a tombstone in the older fragment is the SHADOW
+          // that hides any non-tombstone value in still-older fragments; skipping it would let the
+          // older value resurrect on the next iteration. The exact copy preserves the posting
+          // tombstone and fails closed on an unreadable extent instead of silently converting
+          // corruption into a deletion.
+          if (!result.fillMissingEntry(olderPage, j, key)) {
             throw new IllegalStateException("HOT fragment merge cannot fit key from leaf " + olderPage.getPageKey()
                 + " into leaf " + result.getPageKey());
           }
@@ -2046,7 +2027,7 @@ public enum VersioningType {
       if (tombstone) {
         continue;
       }
-      key = nextKey(oldest, j, key);
+      key = oldest.getKey(j, key);
       boolean shadowedByNewerFragment = false;
       for (int f = 0; f < fragmentCount - 1; f++) {
         final int found = fragmentsNewestFirst.get(f).findEntryFrom(key, places[f]);
@@ -2082,16 +2063,6 @@ public enum VersioningType {
     }
   }
 
-  /** The key of an entry, in the array of the key before when both have the same length. */
-  private static byte[] nextKey(final HOTLeafPage leaf, final int index, final byte[] keyBefore) {
-    final int length = leaf.getKeyLength(index);
-    final byte[] key = keyBefore.length == length
-        ? keyBefore
-        : new byte[length];
-    leaf.copyKeyPrefix(index, key);
-    return key;
-  }
-
   /**
    * DIFFERENTIAL cumulative delta: mark on {@code modifiedLeaf} every entry the prior cumulative
    * delta carried, so this commit's new delta re-emits the FULL set of entries changed since the last
@@ -2113,7 +2084,7 @@ public enum VersioningType {
     int place = 0;
     byte[] key = {};
     for (int j = 0; j < priorEntryCount; j++) {
-      key = nextKey(priorDelta, j, key);
+      key = priorDelta.getKey(j, key);
       final int idx = modifiedLeaf.findEntryFrom(key, place);
       place = idx < 0
           ? -idx - 1

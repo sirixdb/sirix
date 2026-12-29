@@ -89,4 +89,31 @@ final class HOTCarryForwardAllocationBudgetTest {
     assertTrue(few > 0, "the counter is live");
     assertEquals(few, allocated(400, stored), "bytes of " + CALLS + " calls, " + few / CALLS + " each for 50 entries");
   }
+
+  /** Rebuilding a leaf allocates the leaf and one key, however many entries come from the older fragment. */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aRebuiltLeafAllocatesNothingPerEntry(final boolean stored) throws IOException {
+    final long few = allocatedByRebuilding(50, stored);
+    assertTrue(few > 0, "the counter is live");
+    assertEquals(few, allocatedByRebuilding(400, stored), "bytes of " + CALLS + " calls");
+  }
+
+  private static long allocatedByRebuilding(final int rows, final boolean stored) throws IOException {
+    try (HOTLeafPage older = leaf(rows, 1, stored); HOTLeafPage newer = leaf(rows, 10, stored)) {
+      final List<HOTLeafPage> newestFirst = List.of(newer, older);
+      final long thread = Thread.currentThread().threadId();
+      long least = Long.MAX_VALUE;
+      for (int window = 0; window <= WINDOWS; window++) {
+        final long before = ZeroAllocationBudget.counter().getThreadAllocatedBytes(thread);
+        for (int call = 0; call < CALLS; call++) {
+          try (HOTLeafPage merged = VersioningType.INCREMENTAL.combineHOTLeafPages(newestFirst, 8, null)) {
+            assertEquals(rows, merged.getEntryCount());
+          }
+        }
+        least = Math.min(least, ZeroAllocationBudget.counter().getThreadAllocatedBytes(thread) - before);
+      }
+      return least;
+    }
+  }
 }

@@ -18,6 +18,8 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.NavigableMap;
 import java.util.Random;
 import java.util.TreeMap;
 import net.jqwik.api.ForAll;
@@ -27,6 +29,7 @@ import net.jqwik.api.lifecycle.BeforeContainer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -42,6 +45,8 @@ final class HOTAscendingSearchPropertyTest {
 
   private static final ResourceConfiguration CONFIG = ResourceConfiguration.newBuilder("ascending-search").build();
   private static final byte[] TOMBSTONE = {(byte) 0xFE};
+  private static final IndexType[] MERGED =
+      {IndexType.PATH, IndexType.NAME, IndexType.CAS, IndexType.VALIDTIME, IndexType.PROJECTION};
   private static final byte[] LIVE = {1, 2, 3};
 
   @BeforeContainer
@@ -64,8 +69,14 @@ final class HOTAscendingSearchPropertyTest {
     return key;
   }
 
-  private static HOTLeafPage leaf(final TreeMap<byte[], byte[]> entries, final boolean stored) throws IOException {
-    final HOTLeafPage leaf = new HOTLeafPage(7, 1, IndexType.PATH);
+  private static HOTLeafPage leaf(final NavigableMap<byte[], byte[]> entries, final boolean stored)
+      throws IOException {
+    return leaf(IndexType.PATH, entries, stored);
+  }
+
+  private static HOTLeafPage leaf(final IndexType type, final NavigableMap<byte[], byte[]> entries,
+      final boolean stored) throws IOException {
+    final HOTLeafPage leaf = new HOTLeafPage(7, 1, type);
     entries.forEach((key, value) -> assertTrue(leaf.put(key, value)));
     if (!stored) {
       return leaf;
@@ -77,8 +88,8 @@ final class HOTAscendingSearchPropertyTest {
     }
   }
 
-  private static TreeMap<byte[], byte[]> entries(final Random random, final int count, final int shape) {
-    final TreeMap<byte[], byte[]> entries = new TreeMap<>(Arrays::compareUnsigned);
+  private static NavigableMap<byte[], byte[]> entries(final Random random, final int count, final int shape) {
+    final NavigableMap<byte[], byte[]> entries = new TreeMap<>(Arrays::compareUnsigned);
     for (int i = 0; i < count; i++) {
       entries.put(randomKey(random, shape), random.nextInt(4) == 0
           ? TOMBSTONE
@@ -92,9 +103,9 @@ final class HOTAscendingSearchPropertyTest {
       @ForAll @IntRange(max = 120) final int count, @ForAll @IntRange(max = 2) final int shape,
       @ForAll final boolean stored) throws IOException {
     final Random random = new Random(seed);
-    final TreeMap<byte[], byte[]> entries = entries(random, count, shape);
+    final NavigableMap<byte[], byte[]> entries = entries(random, count, shape);
     try (HOTLeafPage leaf = leaf(entries, stored)) {
-      final TreeMap<byte[], byte[]> probes = entries(random, 40, shape);
+      final NavigableMap<byte[], byte[]> probes = entries(random, 40, shape);
       probes.putAll(entries);
       for (final byte[] probe : probes.keySet()) {
         final int smaller = entries.headMap(probe).size();
@@ -108,16 +119,47 @@ final class HOTAscendingSearchPropertyTest {
     }
   }
 
+  /** A leaf that is rebuilt from fragments holds, for each key, the value of the newest one that has it. */
+  @Property(tries = 200)
+  void aRebuiltLeafHoldsTheNewestValueOfEachKey(@ForAll final long seed,
+      @ForAll @IntRange(min = 2, max = 4) final int fragments, @ForAll @IntRange(max = 2) final int shape,
+      @ForAll final boolean stored) throws IOException {
+    final Random random = new Random(seed);
+    for (final IndexType type : MERGED) {
+      final NavigableMap<byte[], byte[]> expected = new TreeMap<>(Arrays::compareUnsigned);
+      final List<HOTLeafPage> newestFirst = new ArrayList<>();
+      try {
+        for (int i = 0; i < fragments; i++) {
+          final NavigableMap<byte[], byte[]> fragment = entries(random, random.nextInt(80), shape);
+          final byte tag = (byte) i;
+          fragment.replaceAll((key, value) -> new byte[] {1, tag, (byte) key.length});
+          newestFirst.add(leaf(type, fragment, stored));
+          fragment.forEach(expected::putIfAbsent);
+        }
+        try (HOTLeafPage merged = VersioningType.INCREMENTAL.combineHOTLeafPages(newestFirst, 8, null)) {
+          assertEquals(expected.size(), merged.getEntryCount());
+          int index = 0;
+          for (final Map.Entry<byte[], byte[]> entry : expected.entrySet()) {
+            assertArrayEquals(entry.getKey(), merged.getKey(index));
+            assertArrayEquals(entry.getValue(), merged.copyStoredValue(index++));
+          }
+        }
+      } finally {
+        newestFirst.forEach(HOTLeafPage::close);
+      }
+    }
+  }
+
   /** What is carried forward: each live entry of the oldest leaf whose key no newer leaf holds. */
   @Property(tries = 200)
   void theEntriesOnlyTheOldestLeafHoldsAreCarriedForward(@ForAll final long seed,
       @ForAll @IntRange(min = 1, max = 4) final int fragments, @ForAll @IntRange(max = 2) final int shape,
       @ForAll final boolean stored) throws IOException {
     final Random random = new Random(seed);
-    final List<TreeMap<byte[], byte[]>> newestFirst = new ArrayList<>();
-    final TreeMap<byte[], byte[]> complete = new TreeMap<>(Arrays::compareUnsigned);
+    final List<NavigableMap<byte[], byte[]>> newestFirst = new ArrayList<>();
+    final NavigableMap<byte[], byte[]> complete = new TreeMap<>(Arrays::compareUnsigned);
     for (int i = 0; i < fragments; i++) {
-      final TreeMap<byte[], byte[]> fragment = entries(random, i == fragments - 1
+      final NavigableMap<byte[], byte[]> fragment = entries(random, i == fragments - 1
           ? 80
           : random.nextInt(30), shape);
       newestFirst.add(fragment);
@@ -125,7 +167,7 @@ final class HOTAscendingSearchPropertyTest {
     }
     final List<HOTLeafPage> pages = new ArrayList<>();
     try (HOTLeafPage current = leaf(complete, false)) {
-      for (final TreeMap<byte[], byte[]> fragment : newestFirst) {
+      for (final NavigableMap<byte[], byte[]> fragment : newestFirst) {
         pages.add(leaf(fragment, stored));
       }
       current.clearDirtyBitmap();
@@ -161,8 +203,8 @@ final class HOTAscendingSearchPropertyTest {
     assumeTrue(VersioningType.hotMergeDiagEnabled(), "suffix probes are counted with sirix.hot.mergeDiag");
     final int rows = 400;
     for (final boolean stored : new boolean[] {false, true}) {
-      final TreeMap<byte[], byte[]> oldest = new TreeMap<>(Arrays::compareUnsigned);
-      final TreeMap<byte[], byte[]> newer = new TreeMap<>(Arrays::compareUnsigned);
+      final NavigableMap<byte[], byte[]> oldest = new TreeMap<>(Arrays::compareUnsigned);
+      final NavigableMap<byte[], byte[]> newer = new TreeMap<>(Arrays::compareUnsigned);
       for (int row = 0; row < rows; row++) {
         oldest.put(key(row), LIVE);
         if (row % 10 == 5) {
@@ -179,6 +221,34 @@ final class HOTAscendingSearchPropertyTest {
         // Behind a key that the newer leaf holds, the current leaf is one entry further: one more.
         assertTrue(probes > 0 && probes <= rows + (rows - newer.size()) + newer.size(),
             probes + " suffixes read for " + rows + " entries");
+      }
+    }
+  }
+
+  /** Work budget: an entry of an older fragment is compared with its two neighbours in the leaf that is rebuilt. */
+  @Test
+  void rebuildingALeafSearchesForNoKey() throws IOException {
+    assumeTrue(VersioningType.hotMergeDiagEnabled(), "suffix probes are counted with sirix.hot.mergeDiag");
+    final int rows = 400;
+    for (final IndexType type : MERGED) {
+      for (final boolean stored : new boolean[] {false, true}) {
+        final NavigableMap<byte[], byte[]> older = new TreeMap<>(Arrays::compareUnsigned);
+        final NavigableMap<byte[], byte[]> newer = new TreeMap<>(Arrays::compareUnsigned);
+        for (int row = 0; row < rows; row++) {
+          older.put(key(row), LIVE);
+          if (row % 10 == 5) {
+            newer.put(key(row), LIVE);
+          }
+        }
+        try (HOTLeafPage last = leaf(type, older, stored); HOTLeafPage first = leaf(type, newer, stored)) {
+          final long before = HOTLeafPage.suffixProbeReads();
+          try (HOTLeafPage merged = VersioningType.INCREMENTAL.combineHOTLeafPages(List.of(first, last), 3, null)) {
+            final long probes = HOTLeafPage.suffixProbeReads() - before;
+            assertEquals(rows, merged.getEntryCount());
+            // The first key of the older fragment may be searched for.
+            assertTrue(probes > 0 && probes <= 2 * rows + 8, type + ": " + probes + " suffixes read for " + rows + " entries");
+          }
+        }
       }
     }
   }

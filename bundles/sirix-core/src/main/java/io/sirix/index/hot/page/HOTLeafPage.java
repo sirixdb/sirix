@@ -1020,7 +1020,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     if (!indexType.hasOpaqueValues() || older.indexType != indexType) {
       throw new IllegalArgumentException("projection fragments required");
     }
-    return fillMissingFragmentEntry(older, row);
+    return fillMissingEntry(older, row, readableKey(older, row));
   }
 
   /**
@@ -1033,13 +1033,27 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     if ((indexType != IndexType.CAS && indexType != IndexType.VALIDTIME) || older.indexType != indexType) {
       throw new IllegalArgumentException("matching CAS or VALIDTIME fragments required");
     }
-    return fillMissingFragmentEntry(older, row);
+    return fillMissingEntry(older, row, readableKey(older, row));
   }
 
-  private boolean fillMissingFragmentEntry(final HOTLeafPage older, final int row) {
+  private static byte[] readableKey(final HOTLeafPage older, final int row) {
     final byte[] key = older.getKey(row);
     if (key == null) {
       throw new IllegalStateException("Cannot read HOT fragment key " + row);
+    }
+    return key;
+  }
+
+  /**
+   * Fill the entry of an older fragment of the same index into this private result of a
+   * reconstruction, byte for byte, unless this leaf has its key.
+   *
+   * @param key the key of the entry, which is not kept
+   * @return whether the leaf has the key now; {@code false} if the entry does not fit
+   */
+  public boolean fillMissingEntry(final HOTLeafPage older, final int row, final byte[] key) {
+    if (older.indexType != indexType) {
+      throw new IllegalArgumentException("a fragment of " + older.indexType + " in a leaf of " + indexType);
     }
     final int position = findBehindLastFill(key);
     final int place = position < 0
@@ -1669,10 +1683,15 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
    * @return the full key as byte array
    */
   public byte[] getKey(int index) {
+    return getKey(index, EMPTY_PREFIX);
+  }
+
+  /** {@link #getKey(int)}, in the array {@code reused} if that has the length of the key. */
+  public byte[] getKey(final int index, final byte[] reused) {
     Objects.checkIndex(index, entryCount);
     if (packedBody != null) {
       final int tailLength = packedBody.keyTailLength(index);
-      final byte[] key = new byte[commonPrefixLen + tailLength];
+      final byte[] key = arrayOf(commonPrefixLen + tailLength, reused);
       System.arraycopy(commonPrefix, 0, key, 0, commonPrefixLen);
       packedBody.copyKeyTail(index, tailLength, key, commonPrefixLen);
       return key;
@@ -1685,7 +1704,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     if (offset + 2 + suffixLen > slotMemory.byteSize()) {
       return null;
     }
-    final byte[] fullKey = new byte[commonPrefixLen + suffixLen];
+    final byte[] fullKey = arrayOf(commonPrefixLen + suffixLen, reused);
     if (commonPrefixLen > 0) {
       System.arraycopy(commonPrefix, 0, fullKey, 0, commonPrefixLen);
     }
@@ -1693,6 +1712,12 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
       MemorySegment.copy(slotMemory, ValueLayout.JAVA_BYTE, offset + 2, fullKey, commonPrefixLen, suffixLen);
     }
     return fullKey;
+  }
+
+  private static byte[] arrayOf(final int length, final byte[] reused) {
+    return reused.length == length
+        ? reused
+        : new byte[length];
   }
 
   /**
