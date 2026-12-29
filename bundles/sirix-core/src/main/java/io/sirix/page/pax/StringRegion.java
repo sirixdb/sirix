@@ -1960,8 +1960,13 @@ public final class StringRegion {
           longest = Math.max(longest, length);
         }
         bound.addTimes(tagDictIds[tag].size(), entries);
-        if (different == entries) {
-          bound.addTexts(tagDictIds[tag].size(), different, bytes, longest);
+        if (different == entries && !tagSuppressed[tag]) {
+          final IntArrayList values = tagDictIds[tag];
+          long all = 0;
+          for (int value = 0, count = values.size(); value < count; value++) {
+            all += lengths[values.getInt(value)];
+          }
+          bound.addTexts(values.size(), all, different, bytes, longest);
         } else {
           bound.addSomeTexts(different, bytes, longest);
         }

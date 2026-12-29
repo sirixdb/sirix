@@ -59,23 +59,23 @@ public final class RowSizeBound {
   }
 
   /**
-   * Take the texts of a path.
+   * Take the texts of a path: all that the page has and none that is a time.
    *
    * @param values how many there are, at least {@code different}
+   * @param all the bytes of all of them
    * @param different how many different ones
    * @param bytes the bytes of the different ones
    * @param longest the bytes of the longest
    */
-  public void addTexts(final int values, final int different, final long bytes, final int longest) {
-    if (different == 0) {
-      return;
+  public void addTexts(final int values, final long all, final int different, final long bytes, final int longest) {
+    if (different > 0) {
+      bits += RowColumnEncoder.keepsTextsInRows(values, different, all, bytes)
+          ? all * Byte.SIZE + ownBits(values, longest)
+          : bytes * Byte.SIZE + dictionaryBits(values, different, bytes);
     }
-    bits += bytes * Byte.SIZE + (different == values
-        ? ownBits(values, longest)
-        : Math.min(ownBits(values, longest), dictionaryBits(values, different, bytes)));
   }
 
-  /** Take different texts of a path, each of which stands once or more often on the page. */
+  /** Take some different texts of a path, each of which stands once or more often on the page. */
   public void addSomeTexts(final int different, final long bytes, final int longest) {
     if (different > 0) {
       bits += bytes * Byte.SIZE

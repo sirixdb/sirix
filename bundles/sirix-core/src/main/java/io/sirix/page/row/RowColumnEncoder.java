@@ -109,6 +109,14 @@ final class RowColumnEncoder {
     out.append(startBits, 1);
   }
 
+  /**
+   * Whether a column has its texts in the rows and no dictionary, which has to save a fifth: a text beside the others
+   * of its row is found without a jump.
+   */
+  static boolean keepsTextsInRows(final int values, final int different, final long all, final long bytesOfDifferent) {
+    return different == values || bytesOfDifferent * 10 > all * 8;
+  }
+
   /** Number the different texts of a column in the order of first use. */
   private void findDifferent(final int column, final MemorySegment texts) {
     final int first = columns.firstValue[column];
@@ -138,8 +146,7 @@ final class RowColumnEncoder {
       codes[value] = stored - 1;
       all += length;
     }
-    // A dictionary has to save a fifth: a text beside the others of its row is found without a jump.
-    if (found == values || kept * 10 > all * 8) {
+    if (keepsTextsInRows(values, found, all, kept)) {
       ownTexts[column] = true;
       widthOfColumn[column] = 1;
     } else {
