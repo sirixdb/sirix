@@ -2098,7 +2098,6 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
 
   @Override
   public ValuePage prepareValuePage() {
-    storageEngineReader.assertNotClosed();
     assertTransactionWritable();
     final ValuePage page = currentValuePage;
     return page == null

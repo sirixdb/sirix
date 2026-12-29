@@ -3,7 +3,6 @@ package io.sirix.index.projection;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.node.ValueDictionaryEntryNode;
 import io.sirix.node.ValueDictionaryHeaderNode;
-import io.sirix.page.ValuePage;
 
 /**
  * Appends a rank-ordered value stream into one resource-wide dictionary, one bounded generation at

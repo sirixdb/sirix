@@ -164,11 +164,11 @@ public final class ValuePage implements IndexRootPage {
    */
   public static @Nullable DataRecord projectionValue(final long key, final StorageEngineReader reader) {
     requireKey(key);
-    final DataRecord own = reader.cachedProjectionDictionaryRecord(key);
-    if (own != null) {
-      return own;
-    }
     if (reader.hasTrxIntentLog()) {
+      final DataRecord own = reader.cachedProjectionDictionaryRecord(key);
+      if (own != null) {
+        return own;
+      }
       final DataRecord record = reader.getRecord(key, IndexType.VALUE, PROJECTION_VALUES);
       if (record != null) {
         reader.cacheProjectionDictionaryRecord(key, record);
@@ -185,7 +185,6 @@ public final class ValuePage implements IndexRootPage {
     }
     final DataRecord record = reader.getRecord(key, IndexType.VALUE, PROJECTION_VALUES);
     if (record != null) {
-      reader.cacheProjectionDictionaryRecord(key, record);
       cache.put(cacheKey, record);
     }
     return record;
@@ -392,7 +391,7 @@ public final class ValuePage implements IndexRootPage {
       throw refusal("it has no sub-trie");
     }
     final int unknown = present.nextSetBit(SUB_TRIES);
-    if (unknown >= 0) {
+    if (unknown != -1) {
       throw refusal(unknownSubTrie(unknown));
     }
     final ValuePage page = new ValuePage();

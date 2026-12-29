@@ -2,7 +2,6 @@ package io.sirix.access.trx.page;
 
 import io.sirix.JsonTestHelper;
 import io.sirix.access.DatabaseConfiguration;
-import io.sirix.access.DatabaseType;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.Database;
@@ -12,7 +11,6 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.index.projection.GlobalValueDictionary;
 import io.sirix.index.projection.GlobalValueDictionaryWriter;
 import io.sirix.node.ValueDictionaryValueBlockNode;
-import io.sirix.page.NamePage;
 import io.sirix.service.json.shredder.JsonShredder;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -74,7 +72,6 @@ final class OverflowPageSwizzleTest {
         dictionary.intern(utf8, 0, utf8.length);
       }
       final var writer = wtx.getStorageEngineWriter();
-      final NamePage namePage = writer.getNamePage(writer.getActualRevisionRootPage());
       final long headerKey = dictionary.flush(writer);
       wtx.commit();
       return headerKey;

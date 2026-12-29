@@ -247,6 +247,8 @@ public final class StoredHistory implements ModelledHistory {
       final int target = newestRevision() - random.nextInt(1, 4);
       writer.truncateTo(target);
       revisions.subList(target + 1, revisions.size()).clear();
+      // The derived resource is truncated in the background, and a reader that comes meanwhile has none.
+      DerivedIndexTestSupport.await(session);
       return "truncate to " + target;
     }
     final StringBuilder what = new StringBuilder();

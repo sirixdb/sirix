@@ -4,7 +4,6 @@
 package io.sirix.index.projection;
 
 import io.sirix.api.StorageEngineReader;
-import io.sirix.api.json.JsonResourceSession;
 import io.sirix.io.HashAccesses;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.node.ValueDictionaryBlockIndexNode;

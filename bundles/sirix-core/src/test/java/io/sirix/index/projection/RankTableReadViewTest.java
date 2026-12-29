@@ -5,7 +5,6 @@ package io.sirix.index.projection;
 
 import io.sirix.JsonTestHelper;
 import io.sirix.access.DatabaseConfiguration;
-import io.sirix.access.DatabaseType;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.page.AbstractForwardingStorageEngineWriter;
@@ -22,7 +21,6 @@ import io.sirix.node.ValueDictionaryHeaderNode;
 import io.sirix.node.ValueDictionaryRankTableNode;
 import io.sirix.node.ValueDictionaryValueBlockNode;
 import io.sirix.node.interfaces.DataRecord;
-import io.sirix.page.NamePage;
 import io.sirix.page.ValuePage;
 import io.sirix.service.json.shredder.JsonShredder;
 import org.junit.jupiter.api.AfterEach;
@@ -114,8 +112,7 @@ final class RankTableReadViewTest {
       try (final JsonNodeTrx wtx = session.beginNodeTrx()) {
         wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"k\":\"v\"}"), JsonNodeTrx.Commit.NO);
         final StorageEngineWriter writer = wtx.getStorageEngineWriter();
-        final NamePage namePage = writer.getNamePage(writer.getActualRevisionRootPage());
-        headerKey = flushRankOrdered(sorted, namePage, writer);
+        headerKey = flushRankOrdered(sorted, writer);
         GlobalValueDictionary.buildBlockIndex(headerKey, writer);
 
         // The permutation is checked ONCE, at attach: a repeated rank or a hole never reaches a page,
@@ -345,7 +342,6 @@ final class RankTableReadViewTest {
 
         // The two runs are reachable at the header's key: the forward record at tableKey covers the
         // prefix in mints, the inverse record right behind it covers the prefix in positions.
-        final NamePage namePage = reader.getNamePage(reader.getActualRevisionRootPage());
         final ValueDictionaryRankTableNode forward =
             (ValueDictionaryRankTableNode) ValuePage.projectionValue(tableKey, reader);
         assertNotNull(forward);
@@ -410,8 +406,7 @@ final class RankTableReadViewTest {
       try (final JsonNodeTrx wtx = session.beginNodeTrx()) {
         wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"k\":\"v\"}"), JsonNodeTrx.Commit.NO);
         final StorageEngineWriter writer = wtx.getStorageEngineWriter();
-        final NamePage namePage = writer.getNamePage(writer.getActualRevisionRootPage());
-        headerKey = flushRankOrdered(sorted, namePage, writer);
+        headerKey = flushRankOrdered(sorted, writer);
         GlobalValueDictionary.buildBlockIndex(headerKey, writer);
         GlobalValueDictionary.attachRankTable(headerKey, rankByMint, writer);
         wtx.commit();
@@ -526,8 +521,7 @@ final class RankTableReadViewTest {
       try (final JsonNodeTrx wtx = session.beginNodeTrx()) {
         wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"k\":\"v\"}"), JsonNodeTrx.Commit.NO);
         final StorageEngineWriter writer = wtx.getStorageEngineWriter();
-        final NamePage namePage = writer.getNamePage(writer.getActualRevisionRootPage());
-        headerKey = flushRankOrdered(sorted, namePage, writer);
+        headerKey = flushRankOrdered(sorted, writer);
         GlobalValueDictionary.buildBlockIndex(headerKey, writer);
         GlobalValueDictionary.attachRankTable(headerKey, rankByMint, writer);
         // A streaming (hashed) dictionary stores in intern order: it has no position space to walk.
@@ -673,8 +667,7 @@ final class RankTableReadViewTest {
       try (final JsonNodeTrx wtx = session.beginNodeTrx()) {
         wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"k\":\"v\"}"), JsonNodeTrx.Commit.NO);
         final StorageEngineWriter writer = wtx.getStorageEngineWriter();
-        final NamePage namePage = writer.getNamePage(writer.getActualRevisionRootPage());
-        headerKey = flushRankOrdered(sorted, namePage, writer);
+        headerKey = flushRankOrdered(sorted, writer);
         GlobalValueDictionary.buildBlockIndex(headerKey, writer);
         GlobalValueDictionary.attachRankTable(headerKey, rankByMint, writer);
         final GlobalValueDictionaryWriter hashed = new GlobalValueDictionaryWriter();
@@ -817,7 +810,6 @@ final class RankTableReadViewTest {
       try (final JsonNodeTrx wtx = session.beginNodeTrx()) {
         wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"k\":\"v\"}"), JsonNodeTrx.Commit.NO);
         final StorageEngineWriter writer = wtx.getStorageEngineWriter();
-        final NamePage namePage = writer.getNamePage(writer.getActualRevisionRootPage());
         final int[] identity = new int[sorted.size() + 1];
         for (int i = 1; i <= sorted.size(); i++) {
           identity[i] = i;
@@ -839,7 +831,7 @@ final class RankTableReadViewTest {
         // An ordered base extended by an intern-ordered generation keeps its ordered PREFIX and gains a
         // forward index over the tail. A table on top would drop that index (the header admits no
         // forward root beside a table), so the attach must refuse it — before reserving a single key.
-        final long tailedKey = flushRankOrdered(sorted, namePage, writer);
+        final long tailedKey = flushRankOrdered(sorted, writer);
         final GlobalValueDictionaryWriter tail = new GlobalValueDictionaryWriter();
         final byte[] appended = utf8("zz-appended-tail-value");
         tail.intern(appended, 0, appended.length);
@@ -861,7 +853,7 @@ final class RankTableReadViewTest {
         assertNotNull(stillTailed);
         assertEquals(tailed, stillTailed, "a refused attach leaves the header untouched");
 
-        final long orderedKey = flushRankOrdered(sorted, namePage, writer);
+        final long orderedKey = flushRankOrdered(sorted, writer);
         final long tableKey = GlobalValueDictionary.attachRankTable(orderedKey, identity, writer);
         assertTrue(tableKey > 0L);
         wtx.commit();
@@ -915,8 +907,7 @@ final class RankTableReadViewTest {
       try (final JsonNodeTrx wtx = session.beginNodeTrx()) {
         wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"k\":\"v\"}"), JsonNodeTrx.Commit.NO);
         final StorageEngineWriter writer = wtx.getStorageEngineWriter();
-        final NamePage namePage = writer.getNamePage(writer.getActualRevisionRootPage());
-        headerKey = flushRankOrdered(sorted, namePage, writer);
+        headerKey = flushRankOrdered(sorted, writer);
         tableKey = GlobalValueDictionary.attachRankTable(headerKey, rankByMint, writer);
         wtx.commit();
       }
@@ -992,7 +983,6 @@ final class RankTableReadViewTest {
     assertEquals(key, record.getNodeKey());
     try (final JsonNodeTrx wtx = session.beginNodeTrx()) {
       final StorageEngineWriter writer = wtx.getStorageEngineWriter();
-      final NamePage namePage = writer.getNamePage(writer.getActualRevisionRootPage());
       ValuePage.putProjectionValue(record, writer);
       wtx.commit();
     }
@@ -1052,8 +1042,7 @@ final class RankTableReadViewTest {
         try (final JsonNodeTrx wtx = session.beginNodeTrx()) {
           wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"k\":\"v\"}"), JsonNodeTrx.Commit.NO);
           final StorageEngineWriter real = wtx.getStorageEngineWriter();
-          final NamePage namePage = real.getNamePage(real.getActualRevisionRootPage());
-          final long headerKey = flushRankOrdered(sorted, namePage, real);
+          final long headerKey = flushRankOrdered(sorted, real);
           real.assertTransactionWritable();
           final FailingPersistWriter failing = new FailingPersistWriter(real, failAt);
           final IllegalStateException injected = assertThrows(IllegalStateException.class,
@@ -1072,8 +1061,7 @@ final class RankTableReadViewTest {
         try (final JsonNodeTrx wtx = session.beginNodeTrx()) {
           wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"k\":\"v\"}"), JsonNodeTrx.Commit.NO);
           final StorageEngineWriter real = wtx.getStorageEngineWriter();
-          final NamePage namePage = real.getNamePage(real.getActualRevisionRootPage());
-          final long headerKey = flushRankOrdered(sorted, namePage, real);
+          final long headerKey = flushRankOrdered(sorted, real);
           final FailingPersistWriter failing = new FailingPersistWriter(real, failAt);
           final IllegalStateException injected = assertThrows(IllegalStateException.class,
               () -> GlobalValueDictionary.buildBlockIndex(headerKey, failing));
@@ -1089,8 +1077,7 @@ final class RankTableReadViewTest {
       try (final JsonNodeTrx wtx = session.beginNodeTrx()) {
         wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"k\":\"v\"}"), JsonNodeTrx.Commit.NO);
         final StorageEngineWriter real = wtx.getStorageEngineWriter();
-        final NamePage namePage = real.getNamePage(real.getActualRevisionRootPage());
-        final long headerKey = flushRankOrdered(sorted, namePage, real);
+        final long headerKey = flushRankOrdered(sorted, real);
         final FailingPersistWriter counting = new FailingPersistWriter(real, Integer.MAX_VALUE);
         GlobalValueDictionary.buildBlockIndex(headerKey, counting);
         assertEquals(2, counting.calls(), "separator array + header");
@@ -1143,7 +1130,7 @@ final class RankTableReadViewTest {
     }
   }
 
-  private static long flushRankOrdered(final List<byte[]> sorted, final NamePage namePage,
+  private static long flushRankOrdered(final List<byte[]> sorted,
       final StorageEngineWriter writer) {
     final GlobalValueDictionaryWriter dictionary = new GlobalValueDictionaryWriter();
     dictionary.markRankOrdered();

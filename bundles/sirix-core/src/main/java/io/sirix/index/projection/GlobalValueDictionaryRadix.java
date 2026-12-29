@@ -699,58 +699,6 @@ final class GlobalValueDictionaryRadix {
   }
 
   /**
-   * Reverse lookup for a revision-bound {@link GlobalValueDictionary.ReadView}, allocating nothing of
-   * its own.
-   *
-   * <p>
-   * The general {@link #entryResult} path exists to report PROBE UNITS for the HFT telemetry the
-   * forward probe feeds, and it pays for that with three allocations per call: a three-element
-   * {@code int[]} radix path, a {@link LeafResult} and an {@link EntryResult}. The read view discards
-   * the unit count entirely, so on a high-cardinality scan — where the view's fixed 256-slot cache
-   * cannot hold the working set and nearly every row misses — those three objects were being
-   * allocated per row and immediately dropped.
-   *
-   * <p>
-   * This variant walks the same three reverse-radix levels with the path bytes computed inline and
-   * the leaf key carried in a local, so the traversal itself allocates nothing. It does NOT remove
-   * the cost of materialising a record the reader's own record cache has evicted: that decode is
-   * inherent to reading a page-resident record and is bounded by that cache, not by this method.
-   *
-   * <p>
-   * Semantics are those of {@link #entryResult} exactly — same bucket derivation, same
-   * {@code maximumId} refusal, same absent/short-bucket answers, same invalid-record failure.
-   *
-   * @return the entry, or {@code null} when this revision stores no such id
-   */
-  static ValueDictionaryEntryNode entry(final long reverseRootKey, final int id, final int maximumId,
-      final StorageEngineReader reader) {
-    if (reverseRootKey == 0 || id <= 0) {
-      return null;
-    }
-    if (id > maximumId) {
-      throw new IllegalStateException("value dictionary entry id exceeds header cardinality");
-    }
-    final int bucket = (id - 1) >>> 8;
-    // primaryPath(bucket) inlined: {bucket >>> 16, bucket >>> 8 & 0xFF, bucket & 0xFF}.
-    long key = reverseRootKey;
-    for (int depth = 0; depth < REVERSE_PATH_BYTES; depth++) {
-      if (key == 0) {
-        return null;
-      }
-      final int index = switch (depth) {
-        case 0 -> bucket >>> 16;
-        case 1 -> bucket >>> 8 & 0xFF;
-        default -> bucket & 0xFF;
-      };
-      key = radixNode(key, ValueDictionaryRadixNode.REVERSE, depth, reader).childKey(index);
-    }
-    if (key == 0) {
-      return null;
-    }
-    return entryInBucket(valueBucket(key, bucket, reader), id, reader);
-  }
-
-  /**
    * The reverse bucket owning {@code id}'s block of 256 ids, or {@code null} when this revision
    * stores none.
    *
@@ -785,20 +733,6 @@ final class GlobalValueDictionaryRadix {
         : valueBucket(key, bucket, reader);
   }
 
-  /**
-   * Resolve {@code id} inside an ALREADY resolved reverse bucket — the step a retained bucket lets a
-   * read view skip the radix walk for.
-   *
-   * @return the entry, or {@code null} when the bucket does not cover {@code id}
-   */
-  static ValueDictionaryEntryNode entryInBucket(final ValueDictionaryValueBucketNode values, final int id,
-      final StorageEngineReader reader) {
-    if (values == null || id < values.getFirstId() || (long) id >= (long) values.getFirstId() + values.size()) {
-      return null;
-    }
-    final ValueDictionaryEntryNode entry = resolveEntry(values, id, reader);
-    return entry;
-  }
 
   private static ValueResult valueResult(final long reverseRootKey, final int id, final StorageEngineReader reader) {
     final EntryResult result = entryResult(reverseRootKey, id, Integer.MAX_VALUE, reader);
@@ -978,10 +912,6 @@ final class GlobalValueDictionaryRadix {
     if (record == null)
       throw new IllegalStateException("missing value dictionary record " + key);
     return record;
-  }
-
-  private static ValueDictionaryCollisionNode collisionNode(final long key, final StorageEngineReader reader) {
-    return collisionNode(key, Integer.MAX_VALUE, reader);
   }
 
   private static ValueDictionaryCollisionNode collisionNode(final long key, final int maximumId,

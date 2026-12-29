@@ -10,7 +10,6 @@ import static io.sirix.utils.StringComparisonOracle.compareStrings;
 
 import io.sirix.JsonTestHelper;
 import io.sirix.access.DatabaseConfiguration;
-import io.sirix.access.DatabaseType;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.Database;

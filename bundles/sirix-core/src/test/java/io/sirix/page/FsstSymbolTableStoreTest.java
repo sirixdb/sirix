@@ -8,7 +8,6 @@ package io.sirix.page;
 
 import io.sirix.JsonTestHelper;
 import io.sirix.access.DatabaseConfiguration;
-import io.sirix.access.DatabaseType;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.Database;
@@ -207,19 +206,16 @@ public final class FsstSymbolTableStoreTest {
 
   private static byte[] readTableFromWriter(final JsonNodeTrx wtx, final long id) {
     final var writer = wtx.getStorageEngineWriter();
-    final NamePage namePage = writer.getNamePage(writer.getActualRevisionRootPage());
     return ValuePage.symbolTable(id, writer);
   }
 
   private static long storeTable(final JsonNodeTrx wtx, final byte[] table) {
     final var writer = wtx.getStorageEngineWriter();
-    final NamePage namePage = writer.getNamePage(writer.getActualRevisionRootPage());
     return ValuePage.addSymbolTable(table, writer);
   }
 
   private static byte[] readTable(final io.sirix.api.json.JsonNodeReadOnlyTrx rtx, final long id) {
     final var reader = rtx.getStorageEngineReader();
-    final NamePage namePage = reader.getNamePage(reader.getActualRevisionRootPage());
     return ValuePage.symbolTable(id, reader);
   }
 

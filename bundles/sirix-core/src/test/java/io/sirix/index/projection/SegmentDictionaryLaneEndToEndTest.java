@@ -9,7 +9,6 @@ import io.brackit.query.util.path.Path;
 import io.brackit.query.util.path.PathParser;
 import io.sirix.JsonTestHelper;
 import io.sirix.access.DatabaseConfiguration;
-import io.sirix.access.DatabaseType;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.AfterCommitState;
@@ -31,7 +30,6 @@ import io.sirix.node.SegmentDictionaryDirectoryNode.SlotTable;
 import io.sirix.node.ValueDictionaryHeaderNode;
 import io.sirix.node.interfaces.DataRecord;
 import io.sirix.page.ChunkedBodyConfig;
-import io.sirix.page.NamePage;
 import io.sirix.page.ValuePage;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -170,7 +168,6 @@ final class SegmentDictionaryLaneEndToEndTest {
           assertEquals(0, header.getGeneration(), "2,000 values fit one interner generation");
 
           // The directory at key 1, naming the same dictionary under the field's path class.
-          final NamePage namePage = reader.getNamePage(reader.getActualRevisionRootPage());
           final DataRecord atKeyOne = ValuePage.projectionValue(SegmentDictionaryDirectoryNode.DIRECTORY_KEY, reader);
           final SegmentDictionaryDirectoryNode directory =
               assertInstanceOf(SegmentDictionaryDirectoryNode.class, atKeyOne, "the directory lives at key 1");

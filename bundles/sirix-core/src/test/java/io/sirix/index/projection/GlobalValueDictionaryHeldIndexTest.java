@@ -3,7 +3,6 @@
  */
 package io.sirix.index.projection;
 
-import io.sirix.access.DatabaseType;
 import io.sirix.access.Databases;
 import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.api.Database;

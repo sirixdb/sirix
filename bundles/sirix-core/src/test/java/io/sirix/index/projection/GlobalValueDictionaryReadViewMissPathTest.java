@@ -11,8 +11,6 @@ import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
-import io.sirix.access.DatabaseType;
-import io.sirix.page.NamePage;
 import io.sirix.service.json.shredder.JsonShredder;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
@@ -118,7 +116,6 @@ final class GlobalValueDictionaryReadViewMissPathTest {
         dictionary.intern(utf8, 0, utf8.length);
       }
       final var writer = wtx.getStorageEngineWriter();
-      final NamePage namePage = writer.getNamePage(writer.getActualRevisionRootPage());
       final long headerKey = dictionary.flush(writer);
       wtx.commit();
       return headerKey;

@@ -10,6 +10,8 @@ import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.DatabaseType;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.json.JsonIndexController;
+import io.sirix.access.trx.node.json.ParallelBulkJsonImporter;
 import io.sirix.access.trx.node.json.objectvalue.StringValue;
 import io.sirix.api.Database;
 import io.sirix.api.NodeReadOnlyTrx;
@@ -29,14 +31,19 @@ import io.sirix.format.ParentPageStores.StoredPage;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexDefs;
 import io.sirix.index.IndexType;
+import io.sirix.index.projection.ProjectionBulkLoad;
+import io.sirix.index.projection.SegmentDictionaryLane;
 import io.sirix.io.StorageType;
 import io.sirix.io.bytepipe.ByteHandlerPipeline;
 import io.sirix.io.fault.PageReadCounts;
+import io.sirix.node.NodeKind;
 import io.sirix.node.ValueDictionaryEntryNode;
 import io.sirix.node.interfaces.DataRecord;
+import io.sirix.page.ChunkedBodyConfig;
 import io.sirix.page.PageKind;
 import io.sirix.page.ValuePage;
 import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.settings.StringCompressionType;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.jspecify.annotations.Nullable;
@@ -49,6 +56,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
@@ -111,6 +119,11 @@ final class ValuePageStoreConformanceTest {
   }
 
   private void create(final DatabaseType type, final VersioningType versioning) {
+    create(type, versioning, StringCompressionType.NONE);
+  }
+
+  private void create(final DatabaseType type, final VersioningType versioning,
+      final StringCompressionType compression) {
     final DatabaseConfiguration configuration = new DatabaseConfiguration(store());
     if (type == DatabaseType.JSON) {
       Databases.createJsonDatabase(configuration);
@@ -122,6 +135,7 @@ final class ValuePageStoreConformanceTest {
       database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                                    .storageType(StorageType.FILE_CHANNEL)
                                                    .versioningApproach(versioning)
+                                                   .stringCompressionType(compression)
                                                    .maxNumberOfRevisionsToRestore(3)
                                                    .byteHandlerPipeline(new ByteHandlerPipeline())
                                                    .build());
@@ -563,6 +577,99 @@ final class ValuePageStoreConformanceTest {
     assertEquals(List.of("[{\"a\":1,\"b\":\"x\"},{\"a\":2,\"b\":\"y\"}]",
         "[{\"a\":7,\"b\":\"x\"},{\"a\":2,\"b\":\"y\"}]", "[{\"a\":7,\"b\":\"another\"},{\"a\":2,\"b\":\"y\"}]",
         "[{\"c\":\"z\",\"a\":7,\"b\":\"another\"},{\"a\":2,\"b\":\"y\"}]"), ParentPageStores.contents(store()));
+  }
+
+  /** Both forms of a name are there for a transaction, old names and its own, and looking adds nothing. */
+  @ParameterizedTest
+  @EnumSource(value = DatabaseType.class, names = {"JSON", "XML"})
+  void aTransactionReadsOldAndNewNamesInBothForms(final DatabaseType type) throws IOException {
+    create(type, VersioningType.SLIDING_SNAPSHOT);
+    commit(type, writer -> addName(writer, 0));
+    final NodeKind kind = type == DatabaseType.JSON
+        ? NodeKind.OBJECT_NAMED_STRING
+        : NodeKind.ELEMENT;
+    commit(type, transaction -> {
+      final StorageEngineWriter writer = transaction.getStorageEngineWriter();
+      final int old = writer.keyForName("name0", kind);
+      assertEquals("name0", writer.getName(old, kind));
+      assertArrayEquals(bytes("name0"), writer.getRawName(old, kind));
+      changeText(transaction, "another text");
+    }, transaction -> {
+      final StorageEngineWriter writer = transaction.getStorageEngineWriter();
+      final int old = writer.keyForName("name0", kind);
+      final int added = writer.createNameKey("added", kind);
+      assertEquals("added", writer.getName(added, kind));
+      assertArrayEquals(bytes("added"), writer.getRawName(added, kind));
+      assertArrayEquals(bytes("name0"), writer.getRawName(old, kind));
+    });
+    final List<StoredPage> pages = ParentPageStores.pages(store());
+    // Every transaction of an XML resource counts the name of the node type.
+    assertEquals(type == DatabaseType.JSON
+        ? 0
+        : 1, count(pages, 2, PageKind.NAMEPAGE));
+    assertEquals(1, count(pages, 3, PageKind.NAMEPAGE));
+  }
+
+  /**
+   * A long load writes document pages out before its commit, and the commit reads them again to store
+   * them for good. Their texts can be keys of values that this very commit added below the value page.
+   */
+  @Test
+  void aLoadReadsItsOwnValuesWhenItsPagesWereWrittenOutBeforeTheCommit() throws IOException {
+    final int records = 3_072;
+    final Random random = new Random(1);
+    final StringBuilder json = new StringBuilder(records * 100).append('[');
+    for (int i = 0; i < records; i++) {
+      json.append(i == 0
+          ? ""
+          : ",").append("{\"code\":\"code-").append(i % 8).append("\",\"v\":\"value ").append(i);
+      // Texts that no table shortens and no page has room for: a page with keys of values has overflow
+      // records then, and such a page the commit has to read again.
+      for (int letter = i % 1_000 == 0
+          ? 4_096
+          : 0; letter > 0; letter--) {
+        json.append((char) ('a' + random.nextInt(26)));
+      }
+      json.append("\",\"id\":").append(i).append('}');
+    }
+    json.append(']');
+    final String lane = System.getProperty(SegmentDictionaryLane.ENABLED_PROPERTY);
+    final boolean chunked = ChunkedBodyConfig.setEnabledForTesting(true);
+    final int chunkBytes = ChunkedBodyConfig.setTargetChunkBytesForTesting(4096);
+    System.setProperty(SegmentDictionaryLane.ENABLED_PROPERTY, "true");
+    StorageEpochTestSupport.setPlainTransactionBound(StorageEpochTestSupport.IMPORT_BOUND);
+    try {
+      create(DatabaseType.JSON, VersioningType.FULL, StringCompressionType.FSST);
+      try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(store());
+          final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+          final JsonNodeTrx writer = session.beginNodeTrx()) {
+        final IndexDef projection =
+            IndexDefs.createProjectionIdxDef(new PathParser("/[]", PathParser.Type.JSON).parse(),
+                List.of(new PathParser("/[]/code", PathParser.Type.JSON).parse(),
+                    new PathParser("/[]/id", PathParser.Type.JSON).parse()),
+                List.of(Type.STR, Type.INT), 0, IndexDef.DbType.JSON);
+        final JsonIndexController controller = session.getWtxIndexController(writer.getRevisionNumber());
+        controller.createProjectionIndexAtLoadStart(projection, writer, records);
+        ParallelBulkJsonImporter.assembleBytes(writer, new ByteArrayInputStream(bytes(json.toString())), 1 << 20, 1);
+        assertTrue(StorageEpochTestSupport.rotatedEpochs(writer) > 0, "pages were written out before the commit");
+        writer.commit();
+        try (final StorageEngineReader reader = session.beginStorageEngineReader(1)) {
+          assertTrue(ValuePage.hasProjectionValues(reader.getValuePage(reader.getActualRevisionRootPage())));
+        }
+      }
+      Databases.clearGlobalCaches();
+      assertEquals(List.of(json.toString()), ParentPageStores.contents(store()));
+    } finally {
+      StorageEpochTestSupport.setPlainTransactionBound(0);
+      ProjectionBulkLoad.clearActive();
+      ChunkedBodyConfig.setEnabledForTesting(chunked);
+      ChunkedBodyConfig.setTargetChunkBytesForTesting(chunkBytes);
+      if (lane == null) {
+        System.clearProperty(SegmentDictionaryLane.ENABLED_PROPERTY);
+      } else {
+        System.setProperty(SegmentDictionaryLane.ENABLED_PROPERTY, lane);
+      }
+    }
   }
 
   private static void moveToFirstField(final JsonNodeTrx writer) {
