@@ -634,7 +634,15 @@ In a third of the histories the writer also stores its pages in the data file wi
 same pages again. In another third it spills them. Without that the histories did not see that `copyRows` refused a page which had records already
 ([post-mortem](postmortems/2026-12-row-copy-over-flushed-page.md)); with it they stop at the first seed.
 
-<!-- @HIST@ -->
+The histories of the writer, on its final code (seeds 1 to 40, 112 histories each):
+
+| Histories | Revisions | Crashes | Complete reads of a revision | Row pages, slotted pages | Different |
+|---:|---:|---:|---:|---:|---:|
+| 4,480 | 40,202 | 22,256 | 538,181 | 265,658, 204,503 | 0 |
+
+A page that was declined had a record that the row form does not give back exactly (3,144), did not save a tenth (592), was given up as too large (229) or
+had no record (13). 32 of the settings ran with 180 seeds each, 5,760 histories, over an allocator that overwrites each frame that
+is given back, so that a use after the release is seen: 0 different. That allocator is not in the repository.
 
 These histories found an error that is older than the row form: after a flush the writer could lose the name of a path, and the next insert at the
 path of a removed field failed ([post-mortem](postmortems/path-name-lost-after-flush.md)). Main had repaired it too (#1727), and its repair is the one in the code since the merge.
@@ -688,7 +696,12 @@ and the changed methods of `KeyValueLeafPage` and `StringRegion`. The survivors 
 - The class of a number behind a payload of any length, and texts of four letters at the end of their store.
 - A row page with an optional extension keeps its salt and its references.
 
-<!-- @MUT@ -->
+754 mutants were made on the final code, those of `RowRecords`, `copyRows` and the methods next to it included, and 741 are found.
+11 of the others change nothing that can be observed: nine have a new entry in the dispositions, and two had one. One belongs to the reader:
+`RowPageImage.readPage` releases its frame when the source fails, and no test lets a source fail there.
+
+One is open, for the same reason as the four above: `KeyValueLeafPage.forgetSlots` leaves early if a page has no record outside its frame and no
+reference. A program that does not leave asks each slot for both, up to 1,024 times, and gives the same page. No test counts that.
 
 ## What the next session must know
 
