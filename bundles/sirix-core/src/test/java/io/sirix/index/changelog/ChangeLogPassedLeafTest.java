@@ -76,8 +76,8 @@ final class ChangeLogPassedLeafTest {
 
   /**
    * A replaced value counts for its leaf with what it adds: a leaf that the change fills to the last
-   * byte of its limit is not split, wherever the slot lies and whatever it held, and only the replaced
-   * slot is stored. One byte more splits the leaf.
+   * byte of its limit is not split, wherever the slot lies and whatever it held, and only the
+   * replaced slot is stored. One byte more splits the leaf.
    */
   @ParameterizedTest
   @MethodSource("replacedValues")
@@ -124,8 +124,8 @@ final class ChangeLogPassedLeafTest {
   }
 
   /**
-   * The half that a new slot joins may be larger than the limit by that slot. A value that replaces one
-   * of its values with one as long, or shorter, does not split it.
+   * The half that a new slot joins may be larger than the limit by that slot. A value that replaces
+   * one of its values with one as long, or shorter, does not split it.
    */
   @ParameterizedTest
   @CsvSource({"0", "1", "2000"})

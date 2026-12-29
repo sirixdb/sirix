@@ -63,13 +63,16 @@ final class CorpusFiles {
         content = sha256(String.join("\n",
             Files.readAllLines(file).stream().filter(line -> !line.startsWith("revision ")).toList()));
       } else if (name.endsWith(".obj") || name.contains("/update-operations/")) {
-        final JsonObject document = withoutIdentity(name.endsWith(".obj") ? settings(file) : json(file));
+        final JsonObject document = withoutIdentity(name.endsWith(".obj")
+            ? settings(file)
+            : json(file));
         if (name.contains(DerivedIndexMaintainer.SUFFIX)) {
           document.remove("resourceUuid"); // drawn by the engine when it creates the hidden resource
         }
         content = sha256(document.toString());
       } else if (name.contains("/indexes/")) {
-        // The paths of a definition are a set and are written in no fixed order, on which the checksum depends.
+        // The paths of a definition are a set and are written in no fixed order, on which the checksum
+        // depends.
         content = sha256(String.join("\n", catalogue(file).lines().sorted().toList()));
       } else {
         content = sha256(Files.readAllBytes(file));
@@ -80,7 +83,8 @@ final class CorpusFiles {
   }
 
   /**
-   * The settings and change files name the identity drawn at the creation of the store. None names its place.
+   * The settings and change files name the identity drawn at the creation of the store. None names
+   * its place.
    */
   private static JsonObject withoutIdentity(final JsonObject document) {
     document.remove("incarnationId");
@@ -88,7 +92,10 @@ final class CorpusFiles {
     return document;
   }
 
-  /** A settings file without its checksum, which covers the drawn identity and has to be right (CONF-114). */
+  /**
+   * A settings file without its checksum, which covers the drawn identity and has to be right
+   * (CONF-114).
+   */
   private static JsonObject settings(final Path file) throws IOException {
     return JsonParser.parseString(TextFileChecksum.openJson(Files.readAllBytes(file), file)).getAsJsonObject();
   }

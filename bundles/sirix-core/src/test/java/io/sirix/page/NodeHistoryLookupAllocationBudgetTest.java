@@ -118,8 +118,8 @@ final class NodeHistoryLookupAllocationBudgetTest {
       assertEquals(expected, allocated(decode));
       BitUnpackSimd.setWarmupRemainingForTesting(0);
       final long warm = allocated(decode);
-      assertEquals(NativeVectors.WIDTH_256, warm > expected, "a warm process allocated " + warm + " bytes, the lists "
-          + expected);
+      assertEquals(NativeVectors.WIDTH_256, warm > expected,
+          "a warm process allocated " + warm + " bytes, the lists " + expected);
     } finally {
       BitUnpackSimd.resetWarmupForTesting();
     }

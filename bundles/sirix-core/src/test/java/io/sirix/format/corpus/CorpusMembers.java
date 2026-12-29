@@ -320,8 +320,8 @@ final class CorpusMembers {
   }
 
   /**
-   * Fields that change together, some of them now and then alone, one in every revision, one at regular
-   * intervals and one with a long pause. At the end one field of every record changes.
+   * Fields that change together, some of them now and then alone, one in every revision, one at
+   * regular intervals and one with a long pause. At the end one field of every record changes.
    */
   private static void histories(final JsonHistory history) {
     final int together = 8;
@@ -619,9 +619,8 @@ final class CorpusMembers {
     final SplittableRandom random = new SplittableRandom(SEED);
     final JsonArray records = new JsonArray(count);
     for (int i = 0; i < count; i++) {
-      final JsonObject record =
-          JsonHistory.record("{\"group\":\"group-" + i % 3 + "\",\"count\":" + random.nextInt(1_000)
-              + ",\"validFrom\":\"2020-01-01T00:00:00Z\",\"validTo\":\"2022-01-01T00:00:00Z\"}");
+      final JsonObject record = JsonHistory.record("{\"group\":\"group-" + i % 3 + "\",\"count\":"
+          + random.nextInt(1_000) + ",\"validFrom\":\"2020-01-01T00:00:00Z\",\"validTo\":\"2022-01-01T00:00:00Z\"}");
       record.add(SPARSE + random.nextInt(SPARSE_COLUMNS), switch (random.nextInt(3)) {
         case 0 -> new JsonPrimitive("no number");
         case 1 -> new JsonPrimitive(i + 0.5);
@@ -633,8 +632,8 @@ final class CorpusMembers {
   }
 
   private static IndexDef sparseProjection() {
-    final List<Path<QNm>> fields = new ArrayList<>(
-        List.of(path("/[]/group"), path("/[]/count"), path("/[]/validFrom"), path("/[]/validTo")));
+    final List<Path<QNm>> fields =
+        new ArrayList<>(List.of(path("/[]/group"), path("/[]/count"), path("/[]/validFrom"), path("/[]/validTo")));
     final List<Type> types = new ArrayList<>(List.of(Type.STR, Type.LON, Type.STR, Type.STR));
     for (int column = 0; column < SPARSE_COLUMNS; column++) {
       fields.add(path("/[]/" + SPARSE + column));

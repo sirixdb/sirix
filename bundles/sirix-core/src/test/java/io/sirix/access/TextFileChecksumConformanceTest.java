@@ -186,8 +186,8 @@ final class TextFileChecksumConformanceTest {
     final String foreign = settings.replace("\"binaryEncoding\":\"V0\"", "\"binaryEncoding\":\"V7\"");
     assertNotEquals(settings, foreign);
     final String unsealed = foreign.substring(0, foreign.indexOf(",\"checksum\"")) + '}';
-    final String otherOrder = new String(TextFileChecksum.sealJson("{\"later\":[{}]," + unsealed.substring(1)),
-        StandardCharsets.UTF_8);
+    final String otherOrder =
+        new String(TextFileChecksum.sealJson("{\"later\":[{}]," + unsealed.substring(1)), StandardCharsets.UTF_8);
     for (final String content : new String[] {foreign, unsealed, otherOrder}) {
       Files.writeString(file, content);
       final UnsupportedFormatVersionException refusal =

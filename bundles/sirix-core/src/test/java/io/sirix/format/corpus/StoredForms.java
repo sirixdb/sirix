@@ -89,7 +89,9 @@ final class StoredForms {
   private final SortedSet<String> forms = new TreeSet<>();
   private final List<String> magics;
   private final ByteBuffer file;
-  /** The body segments of projection columns by their checksum, which is how a descriptor names them. */
+  /**
+   * The body segments of projection columns by their checksum, which is how a descriptor names them.
+   */
   private final Map<Long, byte[]> bodies = new HashMap<>();
   /** The number of rows of every body whose column holds integers, by the same checksum. */
   private final Map<Long, Integer> integerBodies = new HashMap<>();
@@ -904,7 +906,10 @@ final class StoredForms {
     }
   }
 
-  /** The selector of every integer lane (FMT-240): behind the flags, the bounds, the presence and the base. */
+  /**
+   * The selector of every integer lane (FMT-240): behind the flags, the bounds, the presence and the
+   * base.
+   */
   private void integerLanes() {
     integerBodies.forEach((checksum, rows) -> {
       final byte[] body = Objects.requireNonNull(bodies.get(checksum), "A descriptor names a body no page holds");

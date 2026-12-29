@@ -4873,7 +4873,8 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     if (lanes.length > NodeHistoryFrame.MAX_LANE_BYTES) {
       return mergeIntoSlots(fragments, revision, references);
     }
-    // Everything that reads the fragments comes first, so nothing can fail while no page owns the frame.
+    // Everything that reads the fragments comes first, so nothing can fail while no page owns the
+    // frame.
     encoder.encodeLanes();
     final MemorySegment frame = NodeHistoryFrame.allocate(Allocators.getInstance(), lanes, newest.recordPageKey,
         revision, newest.areDeweyIDsStored, 0L);
@@ -5021,7 +5022,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     return PageLayout.HEAP_START + cachedHeapEnd + bytes <= MAX_SLOTTED_PAGE_CAPACITY;
   }
 
-  /** Give the page room for {@code bytes} more in its heap, which it {@linkplain #canHold can hold}. */
+  /**
+   * Give the page room for {@code bytes} more in its heap, which it {@linkplain #canHold can hold}.
+   */
   private void growFor(final int bytes) {
     while (slottedPageCapacity < PageLayout.HEAP_START + cachedHeapEnd + bytes) {
       growSlottedPage();

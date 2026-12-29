@@ -1508,8 +1508,8 @@ public enum NodeKind implements DeweyIdSerializer {
 
     private static int[] readPlain(final BytesIn<?> source, final long nodeKey, final int length) {
       if (length <= 0 || length > source.remaining() >>> 2) {
-        throw new IllegalStateException(
-            "The history of node " + nodeKey + " declares " + length + " revisions, " + source.remaining() + " bytes remain");
+        throw new IllegalStateException("The history of node " + nodeKey + " declares " + length + " revisions, "
+            + source.remaining() + " bytes remain");
       }
       final int[] revisions = new int[length];
       for (int i = 0; i < length; i++) {

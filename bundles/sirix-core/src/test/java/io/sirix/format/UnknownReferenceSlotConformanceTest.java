@@ -49,8 +49,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * A store of a later release whose revision roots hold a reference in a slot that 1.0 does not know is
- * refused wherever such a root is read, and no tool drops the slot (FMT-227).
+ * A store of a later release whose revision roots hold a reference in a slot that 1.0 does not know
+ * is refused wherever such a root is read, and no tool drops the slot (FMT-227).
  */
 @Verifies("FMT-227")
 class UnknownReferenceSlotConformanceTest {
@@ -114,7 +114,9 @@ class UnknownReferenceSlotConformanceTest {
     return database.resolve("resources").resolve(RESOURCE);
   }
 
-  /** Every file but the lock of the database, which each open writes anew and which is no stored data. */
+  /**
+   * Every file but the lock of the database, which each open writes anew and which is no stored data.
+   */
   private static Map<String, byte[]> files(final Path root) throws IOException {
     final Map<String, byte[]> files = new TreeMap<>();
     try (final Stream<Path> paths = Files.walk(root)) {
@@ -161,8 +163,8 @@ class UnknownReferenceSlotConformanceTest {
   }
 
   @ParameterizedTest(name = "{0}, slot {1}")
-  @CsvSource({"FILE_CHANNEL, 15", "FILE_CHANNEL, 16", "FILE_CHANNEL, 262135", "MEMORY_MAPPED, 15",
-      "MEMORY_MAPPED, 16", "MEMORY_MAPPED, 262135"})
+  @CsvSource({"FILE_CHANNEL, 15", "FILE_CHANNEL, 16", "FILE_CHANNEL, 262135", "MEMORY_MAPPED, 15", "MEMORY_MAPPED, 16",
+      "MEMORY_MAPPED, 262135"})
   @DisplayName("every route refuses a revision root with a reference in an unknown slot, and changes no byte")
   void everyRouteRefusesAnUnknownSlot(final StorageType storage, final int slot) throws IOException {
     assertTrue(slot <= LAST_POSSIBLE_SLOT);

@@ -23,8 +23,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
- * The current node as a node with a name or with a value: the kinds that have one answer with it, also
- * after the cursor has moved on, and the others are refused.
+ * The current node as a node with a name or with a value: the kinds that have one answer with it,
+ * also after the cursor has moved on, and the others are refused.
  */
 final class XmlNameAndValueNodeTest {
   @TempDir

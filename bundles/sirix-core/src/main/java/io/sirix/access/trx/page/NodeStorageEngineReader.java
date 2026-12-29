@@ -657,8 +657,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
 
   /** The record of an overflow page; the joined form of a history is one of memory only (FMT-244). */
   private static MemorySegment requireStoredForm(final MemorySegment record, final long nodeKey) {
-    if (record.get(ValueLayout.JAVA_BYTE, 0) == NodeKind.REVISION_REFERENCES_NODE.getId() && (record.byteSize() == 1
-        || record.get(ValueLayout.JAVA_BYTE, 1) == RevisionReferencesNode.JOINED_FORM)) {
+    if (record.get(ValueLayout.JAVA_BYTE, 0) == NodeKind.REVISION_REFERENCES_NODE.getId()
+        && (record.byteSize() == 1 || record.get(ValueLayout.JAVA_BYTE, 1) == RevisionReferencesNode.JOINED_FORM)) {
       throw new IllegalStateException("The overflow page of node " + nodeKey + " holds a history in no stored form");
     }
     return record;
@@ -685,8 +685,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     // Overflow page fallback
     final PageReference reference = page.getPageReference(nodeKey);
     if (isReadableOverflowReference(reference)) {
-      return getDataRecord(nodeKey, offset,
-          requireStoredForm(readOverflowPage(reference, page).getData(), nodeKey), page);
+      return getDataRecord(nodeKey, offset, requireStoredForm(readOverflowPage(reference, page).getData(), nodeKey),
+          page);
     }
     if (KeyValueLeafPage.DEBUG_MEMORY_LEAKS) {
       LOGGER.error(

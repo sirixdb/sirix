@@ -40,8 +40,8 @@ final class DeclaredForms {
       "io/sirix/access/trx/node/HashType", "io/sirix/diff/JsonDiff", "io/sirix/BinaryEncodingVersion");
 
   /** The words that mark a constant as an identifier; a word is a part between underscores. */
-  private static final Pattern IDENTIFIER =
-      Pattern.compile("(.*_)?(ENC|CODEC|KIND|LAYOUT|VERSION|FLAG|TAG|FORM|FORMAT|SCHEME|MODE|TYPE|MAGIC|MARKER|SELECTOR)(_.*)?");
+  private static final Pattern IDENTIFIER = Pattern.compile(
+      "(.*_)?(ENC|CODEC|KIND|LAYOUT|VERSION|FLAG|TAG|FORM|FORMAT|SCHEME|MODE|TYPE|MAGIC|MARKER|SELECTOR)(_.*)?");
 
   /** Classes whose integral constants are all identifiers, whatever their names. */
   private static final Set<String> WHOLE_CLASSES = Set.of("HOTLeafBody", "PageExtensions", "StoreFeatures");

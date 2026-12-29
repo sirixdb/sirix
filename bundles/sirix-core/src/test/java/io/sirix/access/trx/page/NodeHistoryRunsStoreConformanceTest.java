@@ -173,7 +173,10 @@ final class NodeHistoryRunsStoreConformanceTest {
     }
   }
 
-  /** 500 gaps of up to 21 bits that follow no rule: no packed form of them fits the 1,023 bytes of a slot. */
+  /**
+   * 500 gaps of up to 21 bits that follow no rule: no packed form of them fits the 1,023 bytes of a
+   * slot.
+   */
   private static int[] listForAnOverflowPage(final int seed) {
     final SplittableRandom gaps = new SplittableRandom(seed);
     final int[] list = new int[500];
@@ -353,7 +356,10 @@ final class NodeHistoryRunsStoreConformanceTest {
     }
   }
 
-  /** The lookups of the transaction leave the decoded common lists in the page under modification, once. */
+  /**
+   * The lookups of the transaction leave the decoded common lists in the page under modification,
+   * once.
+   */
   private static void assertCommonListsAreKept(final Script script) {
     final StorageEngineWriter engine = script.writer.getStorageEngineWriter();
     final KeyValueLeafPage page = engine.getModifiedPageForRead(0, IndexType.RECORD_TO_REVISIONS, 0);
@@ -411,9 +417,9 @@ final class NodeHistoryRunsStoreConformanceTest {
   }
 
   /**
-   * An overflow page holds a history in the plain or the packed form. Any other content is refused with
-   * the node's key, also the joined form, which only a page in memory has (FMT-244), and a length that
-   * its bytes do not hold.
+   * An overflow page holds a history in the plain or the packed form. Any other content is refused
+   * with the node's key, also the joined form, which only a page in memory has (FMT-244), and a
+   * length that its bytes do not hold.
    */
   @Test
   @Verifies("FMT-244")
@@ -437,16 +443,16 @@ final class NodeHistoryRunsStoreConformanceTest {
         script.store(key, list);
         script.commit();
         try (final StorageEngineReader reader = session.beginStorageEngineReader(1)) {
-          final KeyValueLeafPage page = (KeyValueLeafPage) reader.getRecordPage(
-              new IndexLogKey(IndexType.RECORD_TO_REVISIONS, 0, 0, 1)).page();
+          final KeyValueLeafPage page =
+              (KeyValueLeafPage) reader.getRecordPage(new IndexLogKey(IndexType.RECORD_TO_REVISIONS, 0, 0, 1)).page();
           final PageReference overflow = page.getPageReference(key);
           final byte kind = NodeKind.REVISION_REFERENCES_NODE.getId();
           for (final byte[] bytes : List.of(new byte[] {kind}, // cut off behind its kind
               new byte[] {kind, 2, 0, 0, 0, 4, 0, 1, 1, 1}, // joined
               new byte[] {kind, 3, 0, 0, 0, 1, 1}, // unknown
-              lengthed(kind, 0, Integer.MAX_VALUE, 8), lengthed(kind, 0, -1, 8), lengthed(kind, 0, 0, 8), lengthed(kind, 0, 3, 11),
-              lengthed(kind, 1, 0, 8),
-              lengthed(kind, 1, Integer.MAX_VALUE, 8), lengthed(kind, 1, -1, 8), lengthed(kind, 1, 9, 8))) {
+              lengthed(kind, 0, Integer.MAX_VALUE, 8), lengthed(kind, 0, -1, 8), lengthed(kind, 0, 0, 8),
+              lengthed(kind, 0, 3, 11), lengthed(kind, 1, 0, 8), lengthed(kind, 1, Integer.MAX_VALUE, 8),
+              lengthed(kind, 1, -1, 8), lengthed(kind, 1, 9, 8))) {
             overflow.setPage(new OverflowPage(bytes));
             final IllegalStateException refused = assertThrows(IllegalStateException.class,
                 () -> reader.getValue(page, key), () -> "bytes " + Arrays.toString(bytes));
@@ -466,7 +472,8 @@ final class NodeHistoryRunsStoreConformanceTest {
 
   /** A record of a history: its kind, a form, a length and so many zeros behind them. */
   private static byte[] lengthed(final byte kind, final int form, final int length, final int behind) {
-    return ByteBuffer.allocate(6 + behind).order(ByteOrder.LITTLE_ENDIAN)
+    return ByteBuffer.allocate(6 + behind)
+                     .order(ByteOrder.LITTLE_ENDIAN)
                      .put(kind)
                      .put((byte) form)
                      .putInt(length)
