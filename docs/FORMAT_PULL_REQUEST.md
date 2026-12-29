@@ -130,13 +130,14 @@ Run on 2026-12-28 and 2026-12-29 on JDK 25, one Gradle task at a time, Error Pro
 
 | Lane | Result |
 | --- | --- |
-| `:sirix-core:test`, the three lanes `non-index`, `remaining-index` and `hot-property` | passes; 18,718 tests in the first |
-| Isolated startup, allocation and work budgets of the core | pass: 76 in `zeroAllocationBudgetTest`, 53 in `topTierAllocationBudgetTest`, 60 in `hotLeafNarrowVectorAllocationTest` |
+| `:sirix-core:test`, the four lanes `non-index`, `remaining-index`, `hot-property` and `storage` | pass; 13,253 tests in the last |
+| Isolated startup, allocation and work budgets of the core | pass: 83 in `zeroAllocationBudgetTest`, 53 in `topTierAllocationBudgetTest`, 60 in `hotLeafNarrowVectorAllocationTest` |
+| The *Work budgets* commands of `docs/VERIFICATION.md`, compared with the inventory by `work_budget_selection.py` | pass; every budget of the inventory is selected |
 | `:sirix-core:durabilityTest --rerun -Dsirix.crash.run=true` with `durability.py` | 24 tests pass |
-| `:sirix-query:test` and its isolated lanes | passes |
+| `:sirix-query:test` and its isolated lanes | passes; 6,553 tests, 51 of them skipped |
 | `:sirix-rest-api:test` against Keycloak, `offlineTest` | 1,382 and 1,218 tests pass |
 | MCP, Kotlin API, CLI, benchmarks, changed-lines plugin | 134, 12, 90, 6 tests and the plugin's pass |
-| Script tests, format of the changelog fragments, documentation index, pinned vectors, private text | pass |
+| Script tests (1,587), format of the changelog fragments, documentation index and references, pinned vectors, frozen corpus, private text | pass |
 | `spotlessCheck` | passes |
 | Traceability | 389 requirements, no defect |
 | Changed-source mutation, 16 parts over 117 changed source files | 11,594 runs, no mutant open. The branch adds 126 entries: 122 equivalent, each with its proof, and 4 that an allocation test outside the lane kills, with their evidence |
