@@ -320,8 +320,21 @@ The measurement that led to these forms, with the ones that were not built, is `
 | A scan compares a constant in a column of letters as bytes | Coding the constant: it saves nothing, because the texts are written out and at one distance |
 | A held page is read through a view with the scope that all frames share | Reading the frame itself: its scope is an object of its own, and a read of another page misses one line more. The view is 40 bytes for each opened page |
 
-A read of a **plain** text in a row takes 81 to 142 instructions more than on main, and no more lines when one record follows the other. That was so before; packed columns do not have it, because their texts
-are found by the second long alone. The same short cut is open for plain columns with one length.
+A read of a **plain** text in a row still costs more instructions than on main when one record follows the other, and it touches fewer
+lines. Counted on a store of 20,000 records with twelve numbers and one text of 40 to 79 letters, which both row writers put into rows,
+instructions / lines per read with the move:
+
+| | Main | Rows before | Now |
+|---|---|---|---|
+| in order: `getValueBytes` | 1,151 / 5.07 | 1,268 / 3.42 | 1,206 / 3.40 |
+| in order: `getValue` | 1,416 / 6.73 | 1,519 / 5.03 | 1,462 / 5.03 |
+| in order: `valueEquals` | 1,209 / 5.06 | 1,326 / 3.39 | 1,265 / 3.40 |
+| random: `getValueBytes` | 2,200 / 14.98 | 2,118 / 16.56 | 2,184 / 15.39 |
+| random: `getValue` | 2,464 / 16.92 | 2,369 / 18.55 | 2,440 / 17.29 |
+
+So packed columns did not bring this difference; in order they halve it, in random order they cost 66 to 71 instructions and save 1.2
+lines. On the pages with 54 fields of the table below the difference to main is 81 to 143 instructions. Packed columns do not have it,
+because their texts are found by the second long alone. The same short cut is open for plain columns with one length.
 
 *Whole reads on a held page*, instructions / lines missed in the first cache, both sides with the same harness of about 400 instructions; main at `b04b5164`:
 
