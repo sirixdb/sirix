@@ -9,7 +9,18 @@
   [FMT-273](FMT-disk-format.md#fmt-273--no-record-is-lost-by-the-row-form): the row form of document pages. A
   page says what its rows have in common once, by the number of a shape in a table of the resource, and packs the
   rest; times are numbers. Page kind 22 is such a page, page kind 23 and slot 14 of the revision root hold the
-  shape table. A reader takes both; no writer emits either yet.
+  shape table. The writer gives a page the row form when that saves a tenth.
+- Amend FMT-220, FMT-260, FMT-262, FMT-263 and
+  [FMT-269](FMT-disk-format.md#fmt-269--room-left-in-the-row-form) before a writer emits page kind 22. Flag `0x04` of
+  its envelope is reserved for a compressed body, with the codec, the length and the dictionary number in front of it.
+  The place of the dictionary number inside the body is free again. Value class 16 and bit 1 of a text
+  descriptor are reserved. No image changes.
+- Amend [FMT-265](FMT-disk-format.md#fmt-265--choice-of-the-form-and-limits), FMT-267 and FMT-271: when a page is asked for
+  its form, for every way that writes pages; what is compared; what becomes of a row page that changes; and that a page
+  in the spill file of a transaction adds no shape before it is stored. A
+  text that was compressed with FSST no longer keeps a page in the slotted form by itself.
+- Amend [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write): it says that the
+  path summary stays consistent also after a transaction has written pages before its commit.
 - Add [FMT-227](FMT-disk-format.md#fmt-227--where-a-later-release-puts-a-new-structure). The dictionaries of the name
   page are closed. A structure that a later release adds has a reference slot of its own in the revision root,
   an index type or page kind of its own and an `incompat` bit. An unknown slot is refused and never dropped.

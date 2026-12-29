@@ -436,6 +436,7 @@ def zeroAllocationBudgetTest = tasks.register('zeroAllocationBudgetTest', Test) 
         includeTestsMatching 'io.sirix.page.row.TimestampTextAllocationTest'
         includeTestsMatching 'io.sirix.page.row.ShapeTableAllocationBudgetTest'
         includeTestsMatching 'io.sirix.page.RowPageAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.page.RowFormChoiceAllocationBudgetTest'
         includeTestsMatching 'io.sirix.page.RowReadAllocationBudgetTest'
         includeTestsMatching 'io.sirix.service.validtime.ValidTimeSplitAllocationBudgetTest'
         includeTestsMatching 'io.sirix.cache.CompactImageAllocationBudgetTest'
@@ -542,6 +543,7 @@ def storageEpochStoreIdentityTest = tasks.register('storageEpochStoreIdentityTes
         includeTestsMatching 'io.sirix.access.trx.page.StorageEpochStoreIdentityTest'
         includeTestsMatching 'io.sirix.access.trx.page.StorageEpochDifferentialTest'
         includeTestsMatching 'io.sirix.access.trx.page.StorageEpochFsstInlineDecisionTest'
+        includeTestsMatching 'io.sirix.access.trx.page.SpilledRowPagesConformanceTest'
     }
 }
 
@@ -851,6 +853,7 @@ tasks.named('test', Test).configure {
     exclude 'io/sirix/page/row/TimestampTextAllocationTest*.class'
     exclude 'io/sirix/page/row/ShapeTableAllocationBudgetTest*.class'
     exclude 'io/sirix/page/RowPageAllocationBudgetTest*.class'
+    exclude 'io/sirix/page/RowFormChoiceAllocationBudgetTest*.class'
     exclude 'io/sirix/page/RowReadAllocationBudgetTest*.class'
     exclude 'io/sirix/service/validtime/ValidTimeSplitAllocationBudgetTest*.class'
     exclude 'io/sirix/cache/ScratchLeaseTest*.class'
@@ -858,6 +861,7 @@ tasks.named('test', Test).configure {
     exclude 'io/sirix/access/trx/page/StorageEpochStoreIdentityTest*.class'
     exclude 'io/sirix/access/trx/page/StorageEpochDifferentialTest*.class'
     exclude 'io/sirix/access/trx/page/StorageEpochFsstInlineDecisionTest*.class'
+    exclude 'io/sirix/access/trx/page/SpilledRowPagesConformanceTest*.class'
     dependsOn validTimeDisabledLookupCacheTest
     dependsOn dictionaryReadViewAllocationTest
     dependsOn zeroAllocationBudgetTest

@@ -7,7 +7,6 @@ import com.sun.management.ThreadMXBean;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
-import io.sirix.access.trx.page.RowPagesSwitch;
 import io.sirix.api.Database;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
@@ -153,7 +152,7 @@ final class RowReadAllocationBudgetTest {
   void aCursorThatStaysOnAPageOfRowsAllocatesNothing() throws Exception {
     final Path file = directory.resolve("db");
     Databases.createJsonDatabase(new DatabaseConfiguration(file));
-    try (final RowPagesSwitch _ = RowPagesSwitch.on();
+    try (final ForcedForms _ = ForcedForms.rows();
         final Database<JsonResourceSession> database = Databases.openJsonDatabase(file)) {
       database.createResource(ResourceConfiguration.newBuilder("r").build());
       try (final JsonResourceSession session = database.beginResourceSession("r");
@@ -254,8 +253,10 @@ final class RowReadAllocationBudgetTest {
   void aCopyAllocatesNoMoreThanOneOfASlot() {
     final Path slotted = directory.resolve("slotted");
     final Path rows = directory.resolve("rows");
-    writeObjects(slotted);
-    try (final RowPagesSwitch _ = RowPagesSwitch.on()) {
+    try (final ForcedForms _ = ForcedForms.slotted()) {
+      writeObjects(slotted);
+    }
+    try (final ForcedForms _ = ForcedForms.rows()) {
       writeObjects(rows);
     }
     for (final NodeKind kind : List.of(NodeKind.OBJECT, NodeKind.OBJECT_NAMED_NUMBER, NodeKind.OBJECT_NAMED_STRING,
@@ -278,7 +279,7 @@ final class RowReadAllocationBudgetTest {
     final int shortest = 65;
     final Path file = directory.resolve("texts");
     Databases.createJsonDatabase(new DatabaseConfiguration(file));
-    try (final RowPagesSwitch _ = RowPagesSwitch.on();
+    try (final ForcedForms _ = ForcedForms.rows();
         final Database<JsonResourceSession> database = Databases.openJsonDatabase(file)) {
       database.createResource(ResourceConfiguration.newBuilder("r").build());
       try (final JsonResourceSession session = database.beginResourceSession("r");

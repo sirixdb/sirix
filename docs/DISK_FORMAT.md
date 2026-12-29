@@ -345,7 +345,9 @@ None of these features exists in 1.0. The values are constants of `FormatReserva
 |---|---|---|---|
 | page kind `20` | the page-kind byte of a page image | a redirect page, standing in for a rewritten one | refuses the page |
 | page kind `22` | the page-kind byte of a page image | the row form of a document page ([FMT-260](../spec/FMT-disk-format.md#fmt-260--row-page)); the encoder and the decoder exist, the page reader does not | refuses the page |
-| value classes `14` and `15` | the value class of a shape ([FMT-269](../spec/FMT-disk-format.md#fmt-269--room-left-in-the-row-form)) | times with microseconds and with a zone offset | refuses the shape-table page |
+| value classes `14`, `15` and `16` | the value class of a shape ([FMT-269](../spec/FMT-disk-format.md#fmt-269--room-left-in-the-row-form)) | times with microseconds, times with a zone offset, a class stated for each value | refuses the shape-table page |
+| flag `0x04` | the envelope of a row page (FMT-269) | a compressed body, with its codec, length and dictionary number | refuses the page |
+| bits 0 and 1 of a text descriptor | the columns of a row page (FMT-269) | texts coded with a symbol table, decimal numbers with a common scale | refuses the page |
 | record kind `46` | the kind of a record | the tombstone left where a record was erased | refuses the record |
 | record kind `47` | the kind of a record | a protected value, kept under a key that can be destroyed | refuses the record |
 | index type `14` | the index-type byte of a record page | the erasure log | refuses the page |
@@ -548,7 +550,10 @@ fail-fast lookups, never ordinals.
 - **Shape-table page** (page kind 23, revision-root slot 14;
   [FMT-266](../spec/FMT-disk-format.md#fmt-266--shape-table)): a segment of the shapes that the row
   form of document pages names by number, and the references of the older segments. Only a resource
-  with row pages has one; no 1.0 writer emits row pages yet, so no store has one today.
+  with row pages has one.
+- **Row page** (page kind 22; [FMT-260](../spec/FMT-disk-format.md#fmt-260--row-page)): a document page of a
+  JSON resource whose records are stored as rows with a common shape. The writer takes this form for a page when it
+  saves a tenth ([FMT-265](../spec/FMT-disk-format.md#fmt-265--choice-of-the-form-and-limits)).
 - **Node-history page** (page kind 21;
   [FMT-241](../spec/FMT-disk-format.md#fmt-241--node-history-page)): the leaf page of the
   record-to-revisions index (index type 3). It stores runs of neighbouring nodes with the same

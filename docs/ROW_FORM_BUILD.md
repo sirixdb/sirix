@@ -1,13 +1,13 @@
 # The row form of document pages: what is built
 
 The row form stores the records of a document page as rows with a common shape. The specification is
-[FMT-260 to FMT-273](../spec/FMT-disk-format.md#fmt-260--row-page). This document is for whoever builds
-the writer and the scans: what exists, how to call it, what was decided on the way and what the other
+[FMT-260 to FMT-274](../spec/FMT-disk-format.md#fmt-260--row-page). This document is for whoever builds
+on it: what exists, how to call it, what was decided on the way and what the other
 choice would have cost. [ROW_FORM_EXPLAINED.md](ROW_FORM_EXPLAINED.md) explains the form to a reader who knows no database.
 
-**Stores can be read with row pages, and no writer makes one.** Every page is still written in the slotted
-form. Row pages exist only in stores that a test wrote with the switch described under
-[The switch of the tests](#the-switch-of-the-tests).
+**The writer chooses the form of each document page by the rule of FMT-265, and stores contain row pages.** There
+is one format and no switch. What the writer does, what it costs and what it saves is in
+[The writer](#the-writer).
 
 ## What is built
 
@@ -21,34 +21,26 @@ form. Row pages exist only in stores that a test wrote with the switch described
 | Page kind 22: read a page, open it with its table | `page/PageKind.ROW_PAGE`, `page/row/RowPageOpener` | FMT-268, FMT-272 |
 | Page in memory, lookup of a record in place | `page/row/RowPage`, `RowRecord` | FMT-272 |
 | Row form inside the page class, merge of fragments, slotted form on demand | `page/RowLeaf`, `page/KeyValueLeafPage` | FMT-272 |
+| Choice at the place where a page is encoded | `page/DocumentPageForms`, `page/RowFormChoice`, `page/row/RowSizeBound`, `PageKind`, `NodeStorageEngineWriter` | FMT-265, FMT-271 |
 | Cursor and node views | `AbstractNodeReadOnlyTrx`, `NodeStorageEngineReader`, `bindRow` of the 13 JSON node classes | FMT-272 |
 
-Not built: the choice at flush, scans that read rows, the second layer (zstd), hashes, DeweyIDs and XML.
+Not built: the second layer (zstd), hashes, DeweyIDs and XML.
 
 ## Interfaces
 
-### For the writer
+### For whoever writes pages
 
-```java
-String reason = RowFormChoice.write(sink, config, page, salt, writer.shapeAppender(), slottedBytes);
-if (reason != null) {
-  // The sink and the shape table are as before: write the slotted form.
-}
-```
-
-- **Ask before texts are compressed with FSST.** A compressed text keeps the page in the slotted form.
-- **`slottedBytes` is the image of the slotted form before the codec of the page frame**, so the slotted
-  image has to be made first. That is one more encoding for each page that is stored as rows. An
-  estimate from the slotted heap would save it. Its error has to be known first, because the rule of
-  90 % is part of the format's promise and not only a matter of speed.
-- **Ask only for JSON resources.** `ResourceConfiguration` does not say whether a resource is JSON or
-  XML. The kinds of XML records are declined one by one, but a page that has only removed markers has none.
+- A writer gives a `KeyValueLeafPage` its `DocumentPageForms` (`setDocumentPageForms`) before the page is encoded.
+  `PageKind` then asks for the form. A page without it stays slotted, so a page of another index or of an XML resource
+  has none.
+- `DocumentPageForms` has a supplier of the `ShapeAppender`: a transaction whose pages are not asked never opens the table.
+  Before pages are encoded on other threads, `NodeStorageEngineWriter` opens it on its own.
+- `RowFormChoice.write` is the plain way: it takes the size of the slotted form and encodes. The writer uses the object behind
+  `RowFormChoice.begin`, which gives the same answer with less work; `RowFormWriterPropertyTest` compares both.
 - `shapeAppender()` may be used by several threads. `commitShapeTable` writes the new shapes behind the
   last page and in front of the revision root. Rollback, revert and truncation need no call.
-- The numbers of new shapes follow the order in which pages ask for them. With parallel encoders this
-  order, and with it the bytes of the pages, can differ from run to run. A store that has to be the
-  same byte for byte needs the calls of `addShapes` in page order.
-- An overflow value without its reference throws `IllegalStateException`: the commit has to fail.
+- `KeyValueLeafPage.copyRows` puts rows as slots into a page that is changed, without a slotted form of the page that was
+  read.
 - A page is encoded in the memory of its thread: 0.9 MB for each thread that encodes, 0.4 MB for each that decodes.
 
 ### For whoever reads pages
@@ -67,6 +59,8 @@ if (reason != null) {
 - The bits 60 to 62 of a run in an **opened** page say how many runs behind it (at most 7) are the same but for their place.
   The opener writes them; no stored byte has them.
 - `slottedRest()` has the records of a merged page that came from fragments in the slotted form.
+  A row gives a record of its own, but a record from there is a view of the page. Who releases the page first takes a
+  copy (`NodeStorageEngineReader.withoutPage`).
 - A removed marker is a record of its own and says that the record is gone. A slot without a row can still have a
   record: when a page names an overflow page for such a slot, the whole record is there (FMT-260).
 - `StorageEngineReader.shapes()` gives the shape table of the revision. It is read on the first call.
@@ -99,12 +93,13 @@ the class of the page is the only way to its memory, and `RowLeafConformanceTest
 | node views of `node/json` | `bindRow` | in place |
 | `XmlNodeFactoryImpl`, XML node views | all | an XML store has no row page |
 | **Writer** (`sirix-core`) | | |
-| `NodeStorageEngineWriter`: record to change, slot to copy | 1410, 1439, 1456, 1506, 1527 | slotted: the first change makes that form of the whole page |
-| the same: page to write | 3950, 3972, 4041, 5241 | slotted, the only form a writer has today |
+| `NodeStorageEngineWriter`: record to change, slot to copy | 1410, 1439, 1456, 1506, 1527 | reads the page of the transaction, which is slotted |
+| the same: page to write | 3950, 3972, 4041, 5241 | slotted in memory; `PageKind` chooses the form on storage |
 | the same: samples for a symbol table | 4766 | slotted |
-| `VersioningType`: copy of the last pages for a change | 76, 177, 198, 281, 398, 492, 642, 749, 932, 1094 | slotted |
+| `VersioningType`: copy of the last pages for a change | `slotsToTakeAsRuns`, `takeRuns`, `copyAllSlots` | the rows go as slots straight into the page of the transaction; the page that was read stays as it is |
+| the same: merge of slotted fragments for a reader | `combineRecordPages` | not reached with rows: `mergeRows` takes them |
 | the same: merge beside rows | 1110 | in place for the fragments of rows |
-| `PageKind`: write a page | 1855, 1877, 2048, 2140, 2200 | slotted |
+| `PageKind`: write a page | `serializeKeyValueLeafPage` | writes either form |
 | `NodeHistoryEncoder`, `GlobalValueDictionaryWriter`, `ElisionDeriver` | writer only | slotted |
 | `JsonNodeFactoryImpl`, `WorkerPageBuilder`, `ParallelBulkJsonImporter` | new records | see only pages that they made, or slotted through the methods above |
 | `FileChannelWriter` | 1455 to 1459 | takes the image that is there and does not look inside |
@@ -142,6 +137,204 @@ A slotted form that is made on demand is counted in the memory of the page. The 
 comes in, so it learns of the frame only when the page comes in again. Today's columns that are made on
 demand behave in the same way.
 
+## The writer
+
+### How a page gets its form
+
+- **Where.** The choice is made in the encoder of a record page, `PageKind.KEYVALUELEAFPAGE`, which every way of writing goes through:
+  a commit, a flush within a transaction, an asynchronous commit, the parallel import, a spilled epoch, a revert. FMT-265 lists
+  when each makes its images. `RowFormWritersConformanceTest` runs all of them and fails if one leaves a page unasked.
+- **Before FSST and numbers.** The row form always has the plain texts. The slotted form it is compared with is the one that
+  would be stored, so with compressed texts or numbers of a dictionary. See [FSST and rows](#fsst-and-rows).
+- **One form first.** `DocumentPageForms.Guess` remembers for pages of a similar number of records which form won last, and that
+  form is made first. If rows come first, a lower bound of the slotted form can already be enough. If the slotted form comes first, a lower bound
+  of the rows can.
+- **The bound.** `RowSizeBound` adds what the columns of the row form need at least. It is fed by the regions of the slotted form, which have
+  each text and number of a path anyway: bytes and number of the texts, whether a dictionary or the rows would keep them, the range and
+  the divisor of numbers and of times. It reads no record again.
+- **An early stop.** A page that the bound does not tell is encoded as rows, but the encoder stops as soon as its size is certain to be over
+  the limit: after the links and before the texts, and again before the words of the values.
+- **The answer is that of the rule.** `RowFormWriterPropertyTest` runs the writer and the plain way, which makes both images of every page, over the same
+  sequences of pages and compares the forms, bytes, shapes and accounts. 46,080 pages on the last run, no difference;
+  2,201 of them within 3 % of the limit, 3,191 that needed the credit of other pages, 13,914 with compressed texts.
+
+### When a row page is changed
+
+The first change of a page in a transaction takes its rows straight into the page that is written
+(`KeyValueLeafPage.copyRows`). The page that was read stays as it is: no slotted form of it is made, neither in the cache
+nor beside it. A page of several fragments does the same with each of them. A page that the transaction flushed and
+changes again is read as every other; its records replace the older ones.
+`RowFormWriterWorkBudgetTest` counts this: 30 row pages with one change each, five times, and no page is expanded, in any
+versioning type.
+
+### Pages that are spilled
+
+A large plain transaction writes pages into a spill file and takes back what it changes again (a storage epoch). A shape cannot be taken
+out of the table once a later page may have a higher number. So a spilled page has no part in the table:
+
+- `DocumentPageForms.ofSpilledPages` gives the transaction a second set of numbers (`SpilledShapes`) that begins with those of the table. A
+  page gets the row form if it saves a tenth, whatever its shapes cost.
+- A reader inside the transaction takes the table by the key of the page: spill keys belong to the second set, all others to the table.
+- The commit copies the image and puts the numbers of the table into it (`RowPageImage.renumber`). All have three bytes, so nothing
+  moves, and the checksum is made anew. If the table lacks one of the shapes, the page is read and asked again. So the shapes of images that
+  nobody stores cost nothing, and `StorageEpochStoreIdentityTest` finds the same bytes with and without epochs.
+- Behind a byte pipeline the numbers cannot be reached: such a row page is read and encoded again. A page that found no room among the
+  numbers of the second set is asked again too.
+
+A load of 6,000 objects whose transaction may keep 32 pages in memory, for each page, against the base. Counted as the
+[table below](#what-a-commit-costs):
+
+| Data | Instructions, million | L1 data misses, thousand | Allocated bytes | Stored bytes |
+|---|---:|---:|---:|---:|
+| SH1 events | 142.1 → 74.7 (−47.4 %) | 191.2 → 166.0 | 223,876 → 204,080 | 2,300 → 1,005 |
+| Generated contracts | 135.0 → 115.4 (−14.5 %) | 180.5 → 197.5 | 215,029 → 208,890 | 5,384 → 4,981 |
+| JSONBench posts | 161.6 → 162.9 (+0.8 %) | 248.1 → 246.8 | 258,930 → 260,314 | 15,605 → 15,603 |
+
+The posts stay slotted; their +0.8 % and the 1,384 bytes are the pages near the limit and the accounts of the shapes, the same reasons as in
+the table below. What the data misses of the generated contracts come from was not isolated; see there how far such counts carry.
+
+An earlier state of this branch added the shapes when the page was spilled
+([post-mortem](postmortems/spilled-page-shapes.md)). A flush into the data file (`KEEP_OPEN_ASYNC_FLUSH`, the parallel import) still does:
+its images are stored where they are, so their numbers are final, and a shape of an image that is replaced later stays in the table.
+
+### What a commit costs
+
+Counts and not times. *Base* is `2e59ba5c`, where every page is slotted.
+
+| Data and work, per | Instructions, million | L1 data misses, thousand | Allocated bytes | Stored bytes |
+|---|---:|---:|---:|---:|
+| SH1 events: rows. One record per commit, a commit | 53.6 → 29.4 (−45.1 %) | 62.3 → 51.7 | 539,422 → 395,026 | 4,245 → 3,485 |
+| One record on each page, a page | 68.8 → 20.1 (−70.8 %) | 49.7 → 25.9 | 218,813 → 54,664 | 1,104 → 460 |
+| Every tenth object, a page of the store | 69.7 → 24.6 (−64.6 %) | 57.6 → 33.7 | 314,811 → 95,696 | 1,335 → 795 |
+| Load, a page | 58.6 → 55.2 (−5.8 %) | 142.9 → 135.9 | 181,768 → 181,441 | 2,484 → 1,206 |
+| Generated contracts: near the limit. One record per commit, a commit | 44.1 → 30.3 (−31.3 %) | 62.6 → 55.4 | 469,514 → 377,154 | 4,192 → 3,674 |
+| One record on each page, a page | 69.0 → 65.5 (−5.2 %) | 53.6 → 44.0 | 171,517 → 67,791 | 2,339 → 2,174 |
+| Every tenth object, a page of the store | 68.5 → 64.2 (−6.2 %) | 63.4 → 50.9 | 271,199 → 129,894 | 2,114 → 1,821 |
+| Load, a page | 60.7 → 68.4 (+12.8 %) | 186.4 → 157.3 | 185,231 → 188,386 | 5,582 → 5,282 |
+| JSONBench posts: full pages stay slotted. One record per commit, a commit | 42.9 → 43.9 (+2.3 %) | 68.8 → 60.7 | 523,951 → 440,702 | 6,672 → 6,430 |
+| One record on each page, a page | 69.4 → 65.9 (−5.1 %) | 68.3 → 57.6 | 183,912 → 85,330 | 6,618 → 6,470 |
+| Every tenth object, a page of the store | 65.4 → 64.7 (−1.0 %) | 70.4 → 57.6 | 241,892 → 114,664 | 4,726 → 4,364 |
+| Load, a page | 65.3 → 67.8 (+3.9 %) | 164.8 → 164.1 | 231,676 → 231,749 | 16,972 → 16,961 |
+
+Callgrind counted the native code of the first compiler, which gives the same code in both builds. The optimising compiler moves the shares by a few points.
+
+Instructions repeat to 0.1 %. Cache misses do not, because the place of the memory changes from run to run: three runs of one build gave
+147 to 174 thousand instruction misses for a page of *every tenth object* of the generated contracts, and those of the new code 164 to 190. So this row,
+which is above the base in the mean, shows no difference that is certain. Instruction misses are fewer for small commits and for one record
+on each page (7 to 34 %), and within 1.2 % for the loads.
+
+The column of the data misses is one run in a cache with 12 ways, and it does not repeat for the loads: three runs of the base gave 115 to 143 thousand for
+a page of the SH1 load, and three of the new code 136 to 179. Read there *not known* and take these counts, made with 64 ways, so that two addresses
+seldom compete for a place. Two runs each, on the final code; they agree within 2 %:
+
+| Work, for each page | L1 data misses, thousand | Misses of the last level, data |
+|---|---:|---:|
+| SH1, load | 421 → 445 (+5.6 %) | 4,476 → 4,512 (+0.8 %) |
+| Generated contracts, every tenth object | 77.3 → 62.3 (−19 %) | 6,498 → 3,787 (−42 %) |
+| SH1, the encoder alone | 5.6 → 4.9 (−12 %) | 181 → 128 |
+
+The +5.6 % of the SH1 load is above the base. It is not the encoder. About half of it is in functions that execute exactly the same number of instructions
+in both builds, so the same code finds its data in the cache less often. The likely reason is where the objects of the load lie on the heap; that is
+not proven, and the measurement on the quiet machine has to show whether it costs time.
+
+Five numbers of the table are above the base. All have one of three reasons:
+
+- **Pages near the limit are made in both forms.** The rule compares two sizes, and where they are nearly equal no bound can tell which is
+  smaller. This is the load of generated contracts (+12.8 %; 92 of 100 pages lie there) and of JSONBench posts
+  (+3.9 %; 11 % of the pages). In JSONBench 5 of 22 full pages of the store are of this kind, which is most of the +2.3 % of small commits;
+  the rest is fragments of one or two records, which become rows from the first commit on.
+- **The accounts of the shapes.** A resource that declines a page because of its shapes takes 64 kB for them, once for each session
+  (FMT-265). The load of generated contracts makes 24 pages for each new resource, so the table shows +3,155 bytes for each. It is 69 kB for each
+  load, with a warm process too. A load of 100,000 objects allocates 0.1 % more for JSONBench posts and less for the other data.
+- **References to overflow pages.** The choice walks over them: 112 bytes for a page that has any, 312 if it is made in both forms
+  (table under [Allocation](#allocation)).
+
+Pages that stay slotted and are clear cost no instruction that can be counted: with the slotted form forced, 470 JSONBench pages take
+8,855.0 million instructions, and the base takes 8,855.5. With the choice the encoder takes 71 per mille more for these pages (39 of a whole load), and for 200 pages of
+GitHub events 14. This is not the "per mille" that was asked for, and it is all in the pages near the limit. A closer bound would also have to
+know the shapes and links, which means reading every record: that costs all pages what it saves on some, and 6 % of the JSONBench pages
+would still be made twice.
+
+A load of 100,000 objects, for each page, in an ordinary process:
+
+| Data | Allocated bytes | Stored bytes |
+|---|---:|---:|
+| SH1 | 178,020 → 177,492 | 2,126 → 813 |
+| ClickBench | 219,253 → 218,713 | 4,378 → 3,034 |
+| JSONBench | 214,332 → 214,595 | 15,698 → 15,697 |
+
+Encoding alone, instructions for each page, made by the optimising compiler: SH1 1,234,795 → 1,125,356, ClickBench 4,864,296 → 4,268,703.
+The tables were made before the joined format branch (`143e8279e`) was merged in. Counted again as that branch without and with the writer,
+the twelve rows keep their sign and size. Instructions, in the order of the table: −45.2, −70.8, −64.6 and −5.6 %; −31.4, −5.1, −6.2 and
++13.1 %; +2.6, −5.0, −0.8 and +4.3 %. The stored bytes are the same as in the table.
+
+A commit that adds a shape writes one page more, the table page. Any other writes and reads the same number of pages as before
+(`ShapeTableUnusedWorkBudgetTest`).
+
+### Order and equal bytes
+
+Encoders on several threads give a new shape its number in the order in which they come to it. The same input can therefore
+give other shape numbers, and near the limit other forms. The bytes were not the same before either: each page has a random salt, and
+which codec the slotted form tries first depends on the pages that the same thread wrote before. FMT-267 says so. The records
+are the same always. A writer on one thread gives the same shape numbers each time.
+
+### FSST and rows
+
+A page has texts with a symbol table or it has rows. The writer takes rows when they save a tenth **of the slotted form with its
+compressed texts**. Data files in MB, the same load four times:
+
+| Data | Slotted, plain | Rows allowed, plain | Slotted, FSST | Rows allowed, FSST |
+|---|---:|---:|---:|---:|
+| SH1, 234,884 contract records as objects | 6.90 | **2.49** | 6.90 | **2.49** |
+| ClickBench, 200,000 rows | 90.60 | **62.69** | 85.68 | **62.79** |
+| JSONBench, 1,000,000 posts | 245.85 | 245.82 | **227.84** | **227.84** |
+| GitHub, 30,000 events | **37.93** | **37.93** | 38.51 | 38.51 |
+
+The other order, FSST where the resource asks for it and rows only without, would keep ClickBench at the third column: a third
+more than now. Where texts are nearly everything FSST wins by itself, and the rule sees it. The price of
+asking rows first: symbol tables are built for pages that then do not use them, and a row page has its texts plain until a
+second layer exists.
+
+### Choices of the writer
+
+| Choice | Other choice and its price |
+|---|---|
+| A guess per size of page says which form is made first | Always the slotted form first: each row page is encoded twice. Always rows first: each page that stays slotted pays for a row form |
+| A lower bound from numbers that the regions have | An exact size without encoding needs the rows and shapes, and finding these is most of the work. The bound leaves 11 % of the JSONBench pages open. With the exact number of shapes, starts and links added it would still leave 6 % |
+| Rows are compared with the slotted form as it would be stored | With a fixed state of the codec choice the answer would not depend on the pages before, but it would compare with bytes that are never written |
+| Numbers of a global dictionary are given out before the page is asked | Asking first saves the numbers of texts that only row pages have. They cost a dictionary entry each, once, and only in a resource with a projection index. The other order needs the whole slotted form twice |
+| The page that a commit leaves in memory is slotted | Handing over the rows saves memory, but the next change of the page would copy them back |
+| A changed page is asked like a new one | Remembering that it was a row page would save the guess, but a fragment of three records is another page |
+| Spilled pages have shape numbers of their own, exchanged at the commit | Adding shapes when a page is spilled leaves shapes for ever that no page has, and gives other bytes. Spilling every page slotted and asking at the commit reads and encodes each row page a second time |
+| No setting | A switch would be a second format in practice |
+
+### Room for more forms of text
+
+Bit 1 (numbers kept as texts) and bit 6 (letters in bits) of a text descriptor are free: the writer sets neither, and a reader refuses both.
+The form of a text column is chosen in one place, `RowColumnEncoder` (`findDifferent`, `describe` and the static `keepsTextsInRows`).
+`RowSizeBound` asks the same `keepsTextsInRows`. Whoever adds a form that is smaller than the present ones has to lower the bound of the texts there too, or
+the writer keeps pages slotted that would now be rows; `RowSizeBoundPropertyTest` fails then.
+
+### Shapes that differ only in a value class
+
+Asked for before the format is frozen: numbers only, nothing was built for it. *Pages declined for shapes* would be rows if their
+shapes cost nothing. The last columns say how many shapes are left if a number may be whole or a fraction, a time with or without
+milliseconds and a value inline or in an overflow page; if in addition `null` fits every value; and if all value classes are one.
+
+| Store (100,000 contracts; 200,000 rows; 1,000,000 posts; 30,000 events) | Document pages | Row pages | Declined for shapes only | Declined for size | Shapes in the table at the end | … numbers and times one | … and `null` fits | … all classes one |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| SH1 | 40,550 | 40,550 | 0 | 0 | 45 | 45 | 45 | 45 |
+| ClickBench | 20,706 | 20,536 | 68 | 102 | 167 | 108 | 108 | 108 |
+| JSONBench | 15,671 | 22 | 126 | 15,523 | 104 | 104 | 104 | 102 |
+| GitHub events | 1,967 | 1 | 0 | 1,966 | 1 | 1 | 1 | 1 |
+
+Shapes of all pages, as if each were stored as rows: SH1 45 · 45 · 45 · 45; ClickBench 173 · 109 · 109 · 109; JSONBench 2,646 · 2,550 ·
+2,550 · 2,462, of which 1,089 stand on one page only; GitHub events 3,626 · 3,473 · 2,715 · 2,706.
+
+A shape with varying types would save 59 shapes of ClickBench and could at most turn its 68 pages of 20,706 into rows. Irregular
+data does not get rows by it: GitHub events and JSONBench posts have thousands of shapes because their fields differ, not their types, and
+their pages are declined because texts are nearly all of them.
+
 ## Sizes
 
 Document pages in MB, shapes included, before a second layer.
@@ -158,6 +351,24 @@ Document pages in MB, shapes included, before a second layer.
   second layer. The 0.2 MB more than the prototype are 11 bytes for each page. They do not come from the
   limit of 64 for links: with the prototype's limit the sum is the same. The cause was not looked for further.
 - Every record of every page of the SH1, ClickBench and JSONBench stores came back byte for byte: 15.4, 21.2 and 16.0 million.
+
+Whole stores as the writer leaves them, in bytes, plain texts. A data file grows in steps of up to 8 MiB, so the sum of all files can
+flatter or hide a saving. The last columns end at the last byte that is written.
+
+| Data | All files, before | All files, after | Data written, before | Data written, after | |
+|---|---:|---:|---:|---:|---:|
+| SH1, 100,000 contracts, six resources | 255,984,730 | 149,832,795 | 243,237,762 | **144,377,724** | −41 % |
+| ClickBench, the first 200,000 rows | 92,734,364 | 59,179,932 | 85,999,684 | **58,966,543** | −31 % |
+| JSONBench, one million posts | 252,117,914 | 252,117,915 | 246,778,182 | 246,752,505 | 0 |
+
+**Path summaries.** An import with asynchronous flushes stores records of the path summary again at each flush, each on an overflow page of its own
+(another session repairs that on main). **The share of these pages in the stores above is 0**: plain transactions loaded them, which write each
+page once, and no page of a path summary names an overflow page there. All overflow pages together are 0.09 MB of the ClickBench store and
+0.10 MB of the JSONBench store, all of document pages, and 39.9 MB of SH1, of which 28.2 MB are projections and the rest belongs to indexes. They are the
+same before and after. The writer of rows makes no overflow page and stores none twice.
+
+What rows and FSST do together: [FSST and rows](#fsst-and-rows). ClickBench is larger there before and after, because it is
+another loader.
 
 Pages with awkward content, per page (`RowPageAwkwardStoreTest` holds them to these bounds):
 
@@ -183,6 +394,18 @@ Absolute numbers per operation, after the first use of a thread. The test holds 
 | encode, choose and write a page of 1,024 records | 0 | `RowPageAllocationBudgetTest` |
 | open a page and give back its 1,024 records | 0 | `RowPageAllocationBudgetTest` |
 | commit without a new shape: page writes, bytes, page reads | none more | `ShapeTableUnusedWorkBudgetTest` |
+
+The writer, bytes for each page that a commit encodes. The choice itself allocates only where a page names
+overflow pages: iterators over the references, and a bitmap where both forms are made. `RowFormChoiceAllocationBudgetTest` holds each line
+to these bytes, below the top tier of the compiler:
+
+| Page | Before | Now |
+|---|---:|---:|
+| the least size of the rows is enough: stays slotted | 51,768 | 51,768 |
+| near the limit, encoded in both forms: stays slotted | 20,280 | 20,280 |
+| becomes a row page | 8,760 | 6,320 |
+| the first, with three overflow pages | 52,176 | 52,288 |
+| the second, with three overflow pages | 22,232 | 22,544 |
 
 A resource session takes 24 bytes more, once when it is opened. The first shape that a process adds to a
 table takes room for 512 records, 18 kB, and the table doubles from there.
@@ -596,7 +819,7 @@ These were open or came up on the way:
 | The header is one 64-bit word | Separate fields: more loads when a page is opened, no smaller page |
 | Widths 57 to 63 become 64 | A value of up to 63 bits that is not on a byte limit needs nine bytes and a second load |
 | No divisor for times with milliseconds | A divisor would keep some columns smaller, and each read would need a multiplication to find the day |
-| Texts with FSST are declined | Taking them needs the symbol table on the page or in the resource, and a second way to read each text |
+| A row page has its texts as they were before FSST | Compressed texts in rows need the symbol table on the page or in the resource, and a second way to read each text. Bit 0 of the text descriptor is reserved for it. See [FSST and rows](#fsst-and-rows) |
 | The eight bytes behind the body are not stored | Storing them costs 0.3 MB for SH1 100k and saves a copy when a page is read into memory of its exact size |
 | A record that is not exactly what the writer gives keeps its page slotted | Bringing it into the usual form would change stored bytes without an order to do so |
 | Working memory for the largest body is taken at once | Growing in steps needs a check in front of each field. The price is about 180 kB for each thread that encodes |
@@ -688,9 +911,8 @@ page. The encoder declines such a page, as it has to, and the check of the test 
 case is now a test of its own (`aFragmentThatOnlyNamesAnOverflowPage`), and the numbers are those of the run after that.
 
 The histories clear the caches after a truncation: what a process keeps in memory about revisions that a truncation
-touched has a task of its own. They also leave out one length of text. `FULL` versioning misreads a text of 1,009 to 1,014 bytes on this base; main has the
-repair (#1682). Example: store `["x",["y",<text of 1,009 bytes>]]`, commit, reopen, remove the inner array:
-`NegativeArraySizeException`.
+touched has a task of its own. The runs of this part left out one length of text, because a writer misread a text of 1,009 to 1,014 bytes on
+the base they ran on. Main repaired that (#1682). Since the merge of the joined format branch the histories have texts of every length.
 
 The same with row pages in the store, which the reader reads. Each setting runs twice: once in the slotted form, and once with
 every page as rows that can be (1 and 3 revisions to restore) or with a random choice for each page and revision (2 and 8).
@@ -717,13 +939,37 @@ queries, which are filters, aggregates, groups and sorted scans, have to give th
 The suite runs one history for each versioning type, and `-Dsirix.rowform.scanHistories=N` runs N. A run of 25 each, on stores
 with rows everywhere and with a mixture of both forms, found no difference.
 
-### The switch of the tests
+### Forms that a test chooses
 
-No writer makes a row page yet, so the histories need one that does. `NodeStorageEngineWriter.STORAGE_OF_TESTS` is a
-package-private field of a test-only purpose: a test puts a function there that wraps the storage of each new
-writer. `RowPagesInStores` replaces the image of a page that is about to be written by its row form. No property,
-no option and no public method reaches the field, and it is `null` outside tests. **It goes before the format is
-frozen**: the writer takes its place, and the histories then run with the writer's own choice.
+The histories run with the writer's own choice, and with the slotted form, the row form or a random one of both forced
+for each page. `ForcedForms` of the tests puts a `DocumentPageForms.Rule` into a package-private field, which is `null`
+outside tests; no property, no option and no public method reaches it. A rule can only ask for the row form: a page that has none
+stays slotted, and what the writer stores is counted. The storage that replaced finished images is gone.
+
+In a third of the histories the writer also stores its pages in the data file within the transaction, after every few changes, and changes the
+same pages again. In another third it spills them. Without that the histories did not see that `copyRows` refused a page which had records already
+([post-mortem](postmortems/2026-12-row-copy-over-flushed-page.md)); with it they stop at the first seed.
+
+<!-- @HIST@ -->
+
+These histories found an error that is older than the row form: after a flush the writer could lose the name of a path, and the next insert at the
+path of a removed field failed ([post-mortem](postmortems/path-name-lost-after-flush.md)). Main had repaired it too (#1727), and its repair is the one in the code since the merge.
+They also found that a record out of the slots beside the rows referred to a page that the writer had released
+([post-mortem](postmortems/row-page-record-bound-to-released-page.md)). That one needs row pages in a store, so no release has it.
+
+### The frozen corpus
+
+The corpus of FMT-404 came with the joined format branch, whose inventory did not know the row form. It has a section *Row pages* now: every page
+kind and flag, every value class, every form of the descriptors of links, revisions, numbers and texts, and each record kind that a
+shape can hold. A new constant of `ValueClass` without a row stops the check, so the next text form has to give the corpus a member.
+`json-rows` holds these forms, `json-defaults` the salt.
+
+The rule turned the pages of most members into rows, and 26 forms of the slotted page were in no store any more. The members that hold
+them store hashes now, so that both forms stay in the corpus; the rule itself keeps their pages slotted, and nothing is forced. The price is that
+these members no longer show their form without hashes. The other choice, a second member for each, would show both; its price is more files that are frozen for ever and a longer test.
+
+The suite of the joined branch also found that rows were joined without the refusal of a chain that is longer than the restore window (VER-307;
+[post-mortem](postmortems/row-pages-longer-chain-than-window.md)).
 
 ## Mutation testing
 
@@ -773,16 +1019,8 @@ lane of a pull request can confirm them.
 
 ## What the next session must know
 
-- The reader is ready for whatever mixture of forms the writer makes (FMT-272). The first change of a row page in a
-  transaction makes its slotted form in memory, once; the writer decides again when it writes the page.
-- Make the row form from the records **before** texts are compressed or replaced by numbers of the global
-  dictionary: a page with either stays slotted. The switch of the tests replaces finished images and therefore
-  cannot make rows of such pages, nor of encrypted resources.
-- When the writer chooses the form itself, take `STORAGE_OF_TESTS` and `RowPagesInStores` out and run the histories of FMT-273
-  with the writer's choice.
 - The page that a commit leaves in the cache is slotted. The next reader gets the row page only from the
-  store. Whether a writer should hand over the row form is open; it would save memory.
-- Take the exception for `FULL` out of `ModelHistory` once the base has main's repair.
+  store. A writer that handed over the rows would save memory and pay for it at the next change of the page.
 - Scans read rows ([Scans](#scans)). `DirectPageScanner`, `ColumnarScanAxis`, `PageScanIterator`, `ColumnarPageExtractor`
   and `DocumentLongColumn` still make or ask for the slotted form; no query reaches them. Whoever wires one of them has to
   give it lanes first, or `expandedPages` in `RowScanWorkBudgetTest` will tell.

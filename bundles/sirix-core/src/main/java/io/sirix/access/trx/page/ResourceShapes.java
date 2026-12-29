@@ -6,6 +6,7 @@ package io.sirix.access.trx.page;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.exception.SirixIOException;
 import io.sirix.io.Reader;
+import io.sirix.page.DocumentPageForms;
 import io.sirix.page.PageReference;
 import io.sirix.page.ShapeTablePage;
 import io.sirix.page.interfaces.Page;
@@ -33,6 +34,7 @@ public final class ResourceShapes {
   private volatile @Nullable ShapeTable newest;
   private volatile @Nullable AtomicReferenceArray<ShapeTable> others;
   private @Nullable ShapeCredits credits;
+  private final DocumentPageForms.Guess guess = new DocumentPageForms.Guess();
 
   /**
    * The table of a revision.
@@ -119,6 +121,11 @@ public final class ResourceShapes {
       credits = accounts;
     }
     return new ShapeAppender(base, accounts);
+  }
+
+  /** What the writers of this resource have learned about the form of its pages. It outlives a transaction. */
+  DocumentPageForms.Guess guess() {
+    return guess;
   }
 
   /** Take the table that a commit has written. */

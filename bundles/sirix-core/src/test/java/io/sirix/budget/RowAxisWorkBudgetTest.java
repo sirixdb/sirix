@@ -4,10 +4,10 @@
 package io.sirix.budget;
 
 import io.sirix.access.Databases;
-import io.sirix.access.trx.page.RowPagesSwitch;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.page.ForcedForms;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
@@ -90,8 +90,10 @@ final class RowAxisWorkBudgetTest {
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
   void aStepOfAnAxisReadsNoMoreThanItNeeds(final boolean writing) throws Exception {
-    RowReadCounts.write(directory.resolve("slotted"), VersioningType.SLIDING_SNAPSHOT, RECORDS);
-    try (final RowPagesSwitch _ = RowPagesSwitch.on()) {
+    try (final ForcedForms _ = ForcedForms.slotted()) {
+      RowReadCounts.write(directory.resolve("slotted"), VersioningType.SLIDING_SNAPSHOT, RECORDS);
+    }
+    try (final ForcedForms _ = ForcedForms.rows()) {
       RowReadCounts.write(directory.resolve("rows"), VersioningType.SLIDING_SNAPSHOT, RECORDS);
     }
     final Map<String, WorkCapture.Captured<Long>> slotted = walk("slotted", writing);

@@ -85,6 +85,7 @@ import io.sirix.index.hot.HOTCommitNormalizer;
 import io.sirix.index.hot.page.HOTIndirectPage;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.page.IndirectPage;
+import io.sirix.page.DocumentPageForms;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.pax.GlobalStringDictionaries;
 import io.sirix.index.projection.ProjectionIndexCatalog;
@@ -149,7 +150,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
-import java.util.function.BiFunction;
 import java.util.function.LongConsumer;
 import java.util.function.LongFunction;
 import java.util.concurrent.ForkJoinPool;
@@ -252,14 +252,6 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   private final Writer storagePageReaderWriter;
 
   /**
-   * The development switch of the row form: a test puts something between a new writer and its storage
-   * that stores document pages in the row form. No property and no public method reaches it, and it goes
-   * before the format is frozen (docs/ROW_FORM_BUILD.md).
-   */
-  static final AtomicReference<@Nullable BiFunction<Writer, NodeStorageEngineWriter, Writer>> STORAGE_OF_TESTS =
-      new AtomicReference<>();
-
-  /**
    * First cleanup failure that happened after the last commit crossed its commit point, or
    * {@code null}. Volatile because the asynchronous commit pipeline hardens on a background thread.
    * {@code spec: TXN-307}
@@ -300,6 +292,12 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
 
   /** The shapes this transaction adds, once it needs the table. */
   private volatile @Nullable ShapeAppender shapeAppender;
+
+  /** Gives document pages their form when their images are made; {@code null} for a resource without a row form. */
+  private final @Nullable DocumentPageForms documentPageForms;
+
+  /** The same for the pages that storage epochs spill, once there is one; made by the thread of the transaction. */
+  private volatile @Nullable DocumentPageForms spilledPageForms;
 
   /** Told each encoded document leaf's key, so a segment-scoped dictionary knows when it may seal. */
   private volatile @Nullable LongConsumer documentPageEncodedListener;
@@ -1155,20 +1153,21 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       final NodeStorageEngineReader storageEngineReader, final IndexController<?, ?> indexController,
       final int representRevision, final boolean isBoundToNodeTrx) {
     this.keyedTrieWriter = new KeyedTrieWriter();
-    final BiFunction<Writer, NodeStorageEngineWriter, Writer> between = STORAGE_OF_TESTS.get();
-    storagePageReaderWriter = between == null
-        ? requireNonNull(writer)
-        : between.apply(writer, this);
+    storagePageReaderWriter = requireNonNull(writer);
     this.log = requireNonNull(log);
     newRevisionRootPage = requireNonNull(revisionRootPage);
     this.storageEngineReader = requireNonNull(storageEngineReader);
     storageEngineReader.readShapesFrom(this::shapes);
+    storageEngineReader.readSpilledShapesFrom(this::spilledShapes);
     this.indexController = requireNonNull(indexController);
     checkArgument(representRevision >= 0, "The represented revision must be >= 0.");
     this.representRevision = representRevision;
     this.isBoundToNodeTrx = isBoundToNodeTrx;
     pinnedTrieSpillShadowReference.setDatabaseId(storageEngineReader.getDatabaseId())
                                   .setResourceId(storageEngineReader.getResourceId());
+    this.documentPageForms = databaseTypeOfSession() == DatabaseType.JSON
+        ? new DocumentPageForms(this::shapeAppender, storageEngineReader.guessOfForms())
+        : null;
     // Immutable per-resource configuration, resolved once — the insert hot path only branches
     // on a final field.
     this.insertFsstEnabled =
@@ -1966,6 +1965,8 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   private void clearRecordSnapshot() {
     epochFsstSamples = null;
     spilledLeavesToEncode = null;
+    spilledRowPages = null;
+    spilledPageForms = null;
     epochFsstSampleCount = 0;
     commitFsstTable = null;
     commitFsstTableId = 0;
@@ -2385,6 +2386,8 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
 
   private boolean spillingStorageEpochs;
   private @Nullable LongOpenHashSet spilledLeavesToEncode;
+  /** The spill keys of row pages. Their shapes have numbers that only the spill file knows. */
+  private @Nullable LongOpenHashSet spilledRowPages;
 
   @Override
   public void setStorageEpochSpilling(final boolean enabled) {
@@ -2518,6 +2521,13 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
           recordPinnedTrieFullEpochState();
         }
         spillEligiblePinnedTriePages();
+        if (documentPageForms != null) {
+          // The workers add shapes. Only this thread may read, so the table is read now.
+          final ShapeAppender appender = shapeAppender();
+          if (spillingStorageEpochs && spilledPageForms == null) {
+            spilledPageForms = documentPageForms.ofSpilledPages(appender.table());
+          }
+        }
       }
 
       injectAsyncFlushFault("prepare");
@@ -2911,19 +2921,19 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
           page.setFsstSymbolTable(table);
           page.setFsstSymbolTableId(commitFsstTableId);
         }
-        if (bindTable || hasSpilledCarriers(page)) {
-          prepareFinalCommitKeyValuePage(config, page);
-          page.commit(this);
-          requireNoSpillKeys(reference, page);
-          writeUncommittedPage(config, reference, page, bufferBytes);
-        } else {
-          storagePageReaderWriter.copySpilledPage(config, reference, bufferBytes);
+        if (bindTable || hasSpilledCarriers(page) || mustAskAgain(page) || !copySpilledPage(config, reference)) {
+          encodeSpilledPage(config, reference, page);
         }
       } finally {
         page.retire();
       }
-    } else {
-      storagePageReaderWriter.copySpilledPage(config, reference, bufferBytes);
+    } else if (!copySpilledPage(config, reference)) {
+      final KeyValueLeafPage page = storageEngineReader.readRecordPageForRewrite(reference);
+      try {
+        encodeSpilledPage(config, reference, page);
+      } finally {
+        page.retire();
+      }
     }
     firstUncommittedPageOffset = Math.min(firstUncommittedPageOffset, reference.getKey());
     final int logKey = reference.getLogKey();
@@ -2935,6 +2945,39 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       }
     }
     reference.refreshTransactionLogReference();
+  }
+
+  /** Whether a page that was spilled in the slotted form might have the row form in the data file (FMT-265). */
+  private boolean mustAskAgain(final KeyValueLeafPage page) {
+    final DocumentPageForms forms = spilledPageForms;
+    return forms != null && forms.hasRefusedPages() && page.getIndexType() == IndexType.DOCUMENT;
+  }
+
+  /**
+   * Copy a spilled page as it is, or with the numbers of the shape table if it is a row page (FMT-265).
+   *
+   * @return {@code false} if it has to be asked for its form again; nothing is written then
+   */
+  private boolean copySpilledPage(final ResourceConfiguration config, final PageReference reference) {
+    if (spilledRowPages == null || !spilledRowPages.contains(reference.getKey())) {
+      storagePageReaderWriter.copySpilledPage(config, reference, bufferBytes);
+      return true;
+    }
+    final DocumentPageForms forms = requireNonNull(spilledPageForms);
+    // Who read the page before the commit left it here, with the numbers of the spill file.
+    reference.setPage(null);
+    // Behind a pipeline the numbers cannot be reached.
+    return config.byteHandlePipeline.isEmpty() && storagePageReaderWriter.copySpilledPage(config, reference, bufferBytes,
+        image -> forms.store(image, shapeAppender()));
+  }
+
+  private void encodeSpilledPage(final ResourceConfiguration config, final PageReference reference,
+      final KeyValueLeafPage page) {
+    page.setDocumentPageForms(documentPageForms);
+    prepareFinalCommitKeyValuePage(config, page);
+    page.commit(this);
+    requireNoSpillKeys(reference, page);
+    writeUncommittedPage(config, reference, page, bufferBytes);
   }
 
   private void collectSpilledIndexSidePages(final Page page, final List<PageReference> sidePages) {
@@ -3436,8 +3479,14 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
                   }
                   if (spillRecordPages) {
                     storagePageReaderWriter.writeSpilled(config, shadowRef, serializationCopy, bgBuffer);
+                    if (serializationCopy.isStoredAsRows()) {
+                      if (spilledRowPages == null) {
+                        spilledRowPages = new LongOpenHashSet();
+                      }
+                      spilledRowPages.add(shadowRef.getKey());
+                    }
                     if (hasSpilledCarriers(serializationCopy)
-                        || (insertFsstEnabled && needsSymbolTable(serializationCopy))) {
+                        || (insertFsstEnabled && needsSymbolTable(serializationCopy)) || mustAskAgain(serializationCopy)) {
                       if (spilledLeavesToEncode == null) {
                         spilledLeavesToEncode = new LongOpenHashSet();
                       }
@@ -4133,6 +4182,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
               ? kvl
               : kvl.deepCopy();
           try {
+            serializationCopy.setDocumentPageForms(spillingStorageEpochs
+                ? spilledPageForms
+                : documentPageForms);
             if (!serializeDisposableSnapshotKeyValuePage(config, serializationCopy, carriersKnownResolved)) {
               // Overlong records still carrying NULL disk keys and identity encodings larger than
               // the disposable native frame cannot enter this window. Mark the slot so
@@ -5196,8 +5248,10 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
    * </p>
    */
   private void prepareAndNoteKeyValuePage(final ResourceConfiguration resourceConfig, final Page page) {
+    final KeyValueLeafPage leaf = (KeyValueLeafPage) page;
+    leaf.setDocumentPageForms(documentPageForms);
     prepareFinalCommitKeyValuePage(resourceConfig, page);
-    noteDocumentPageEncoded((KeyValueLeafPage) page);
+    noteDocumentPageEncoded(leaf);
   }
 
   /**
@@ -6121,6 +6175,13 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   @Override
   public ShapeTable shapes() {
     return shapeAppender().table();
+  }
+
+  private ShapeTable spilledShapes() {
+    final DocumentPageForms forms = spilledPageForms;
+    return forms == null
+        ? shapes()
+        : forms.spilledTable();
   }
 
   @Override

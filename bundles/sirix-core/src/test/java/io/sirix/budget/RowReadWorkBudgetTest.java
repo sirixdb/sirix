@@ -6,7 +6,6 @@ package io.sirix.budget;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
-import io.sirix.access.trx.page.RowPagesSwitch;
 import io.sirix.api.Database;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
@@ -19,7 +18,7 @@ import io.sirix.node.NodeKind;
 import io.sirix.node.interfaces.DataRecord;
 import io.sirix.node.json.ObjectNamedNumberNode;
 import io.sirix.page.PageKind;
-import io.sirix.page.RowPagesInStores;
+import io.sirix.page.ForcedForms;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.Constants;
 import io.sirix.settings.VersioningType;
@@ -140,14 +139,16 @@ final class RowReadWorkBudgetTest {
   void aReaderOfRowPagesReadsNoOtherPages(final VersioningType versioning) throws IOException {
     final Path slotted = directory.resolve("slotted");
     final Path rows = directory.resolve("rows");
-    RowReadCounts.write(slotted, versioning, RECORDS);
-    final long stored = RowPagesInStores.rowPages();
-    try (final RowPagesSwitch _ = RowPagesSwitch.on()) {
+    try (final ForcedForms _ = ForcedForms.slotted()) {
+      RowReadCounts.write(slotted, versioning, RECORDS);
+    }
+    final long stored = ForcedForms.rowPages();
+    try (final ForcedForms _ = ForcedForms.rows()) {
       RowReadCounts.write(rows, versioning, RECORDS);
     }
-    assertTrue(RowPagesInStores.rowPages() - stored >= 8, "too few row pages: " + RowPagesInStores.declined());
+    assertTrue(ForcedForms.rowPages() - stored >= 8, "too few row pages: " + ForcedForms.declined());
     final int segments = segmentsOfTheShapeTable(rows);
-    final long expanded = RowPagesInStores.expandedPages();
+    final long expanded = ForcedForms.expandedPages();
     final Map<String, ToLongFunction<JsonNodeReadOnlyTrx>> operations = new LinkedHashMap<>();
     operations.put("point read", RowReadWorkBudgetTest::pointRead);
     operations.put("walk of an object", RowReadWorkBudgetTest::walkOfAnObject);
@@ -162,12 +163,12 @@ final class RowReadWorkBudgetTest {
       assertEquals(0, expected[2], name + " again");
       assertEquals(0, counted[2], name + " again");
     });
-    assertEquals(expanded, RowPagesInStores.expandedPages(), "row pages that somebody expanded");
+    assertEquals(expanded, ForcedForms.expandedPages(), "row pages that somebody expanded");
   }
 
   private Path rows(final VersioningType versioning) {
     final Path rows = directory.resolve("rows");
-    try (final RowPagesSwitch _ = RowPagesSwitch.on()) {
+    try (final ForcedForms _ = ForcedForms.rows()) {
       RowReadCounts.write(rows, versioning, RECORDS);
     }
     return rows;
@@ -179,7 +180,9 @@ final class RowReadWorkBudgetTest {
   void recordsOfAHeldPageNeedOneLookupOfThePage(final boolean asRows) throws Exception {
     final Path store = directory.resolve("slotted");
     if (!asRows) {
-      RowReadCounts.write(store, VersioningType.FULL, RECORDS);
+      try (final ForcedForms _ = ForcedForms.slotted()) {
+        RowReadCounts.write(store, VersioningType.FULL, RECORDS);
+      }
     }
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(asRows
         ? rows(VersioningType.FULL)
@@ -321,12 +324,57 @@ final class RowReadWorkBudgetTest {
     }
   }
 
+  /**
+   * A page says itself that it has no record in a slot, with the marker of a removed one in a row or in a slotted
+   * fragment beside the rows. A move there is one visit, as on a page in the slotted form, and not a second search.
+   */
+  @ParameterizedTest
+  @ValueSource(ints = {-1, 0, 1})
+  void aMoveToARecordThatIsNotThereIsOneVisit(final int slottedRevisions) throws Exception {
+    final Path store = directory.resolve("removed");
+    Databases.createJsonDatabase(new DatabaseConfiguration(store));
+    try (final ForcedForms _ = ForcedForms.on((_, revision) -> revision % 2 != slottedRevisions);
+        final Database<JsonResourceSession> database = Databases.openJsonDatabase(store)) {
+      database.createResource(
+          ResourceConfiguration.newBuilder("resource").versioningApproach(VersioningType.INCREMENTAL).build());
+      try (final JsonResourceSession session = database.beginResourceSession("resource");
+          final JsonNodeTrx writer = session.beginNodeTrx()) {
+        final StringBuilder text = new StringBuilder("[{\"n\":0}");
+        for (int i = 1; i < 60; i++) {
+          text.append(",{\"n\":").append(i).append('}');
+        }
+        writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(text.append(']').toString()));
+        assertTrue(writer.moveTo(20));
+        writer.remove();
+        writer.commit();
+      }
+    }
+    Databases.clearGlobalCaches();
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(store);
+        final JsonResourceSession session = database.beginResourceSession("resource");
+        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx()) {
+      assertEquals(2, session.getMostRecentRevisionNumber());
+      for (final long inFront : new long[] {0, 30}) {
+        for (final long gone : new long[] {20, 21, 900}) {
+          assertTrue(cursor.moveTo(inFront));
+          final WorkCapture.Captured<Boolean> move =
+              WorkCapture.of(EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS, EngineWorkCounters.ROW_LONG_WAYS)
+                         .call(() -> cursor.moveTo(gone));
+          assertEquals(false, move.result());
+          move.work().assertExactly(EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS, 1, "the move to " + gone)
+              .assertZero(EngineWorkCounters.ROW_LONG_WAYS, "the page itself says that it has no record " + gone);
+          assertEquals(inFront, cursor.getNodeKey());
+        }
+      }
+    }
+  }
+
   /** The control for the budgets of zero above: a text in an overflow page is looked for on the long way. */
   @Test
   void aRecordOfAnOverflowPageTakesTheLongWay() throws Exception {
     final Path store = directory.resolve("overflow");
     Databases.createJsonDatabase(new DatabaseConfiguration(store));
-    try (final RowPagesSwitch _ = RowPagesSwitch.on();
+    try (final ForcedForms _ = ForcedForms.rows();
         final Database<JsonResourceSession> database = Databases.openJsonDatabase(store)) {
       database.createResource(ResourceConfiguration.newBuilder("resource").build());
       try (final JsonResourceSession session = database.beginResourceSession("resource");

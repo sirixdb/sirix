@@ -3,10 +3,12 @@
  */
 package io.sirix.page;
 
+import io.sirix.BinaryEncodingVersion;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.cache.Allocators;
 import io.sirix.cache.MemorySegmentAllocator;
 import io.sirix.exception.SirixIOException;
+import io.sirix.node.Bytes;
 import io.sirix.node.BytesIn;
 import io.sirix.node.BytesOut;
 import io.sirix.node.Utils;
@@ -14,7 +16,9 @@ import io.sirix.page.pax.VarInt;
 import io.sirix.page.row.RowPageDecoder;
 import io.sirix.page.row.RowPageEncoder;
 import io.sirix.page.row.RowPageOpener;
+import io.sirix.page.row.ShapeAppender;
 import io.sirix.page.row.ShapeTable;
+import io.sirix.page.row.SpilledShapes;
 import io.sirix.settings.Constants;
 
 import java.lang.foreign.MemorySegment;
@@ -193,9 +197,28 @@ final class RowPageImage {
     return (int) bytes;
   }
 
+  /**
+   * Put the numbers of the shape table into the image of a page that a transaction spilled.
+   *
+   * @param image the whole image, from its page kind on
+   * @return {@code false} if the table does not have all shapes; the image is unchanged then
+   */
+  static boolean renumber(final MemorySegment image, final SpilledShapes shapes, final ShapeAppender table) {
+    final BytesIn<?> source = Bytes.wrapForRead(image);
+    if (source.readByte() != PageKind.ROW_PAGE.getID()) {
+      throw new IllegalArgumentException("Not the image of a row page");
+    }
+    readFront(source);
+    return shapes.renumber(image, source.position(), table);
+  }
+
   private static RowPageImage readFront(final BytesIn<?> source) {
     requireRemaining(source, -1, ENVELOPE_BYTES - 1);
-    final byte flags = PageKind.readVersionAndFlagsAllowing(source, ALLOWED_FLAGS);
+    BinaryEncodingVersion.fromByte(source.readByte());
+    byte flags = source.readByte();
+    if ((flags & ~ALLOWED_FLAGS) != 0) {
+      flags = readExtensionsOrRefuse(source, flags);
+    }
     final long pageKey = readVarint(source, -1, "page key", MAX_PAGE_KEY);
     final int revision = (int) readVarint(source, pageKey, "revision", Integer.MAX_VALUE);
     long salt = 0;
@@ -210,6 +233,14 @@ final class RowPageImage {
         ? Map.of()
         : readReferences(source, pageKey);
     return new RowPageImage(pageKey, revision, salt, references, NO_BODY);
+  }
+
+  /** The flags without the one of an extension block. A compressed body is refused in front of that block. */
+  private static byte readExtensionsOrRefuse(final BytesIn<?> source, final byte flags) {
+    if ((flags & FormatReservations.RESERVED_ROW_PAGE_FLAG_COMPRESSED_BODY) != 0) {
+      throw new IllegalStateException(FormatReservations.refusedCompressedRowPageMessage());
+    }
+    return PageExtensions.readOrRefuse(source, flags, ALLOWED_FLAGS);
   }
 
   private static Map<Long, PageReference> readReferences(final BytesIn<?> source, final long pageKey) {

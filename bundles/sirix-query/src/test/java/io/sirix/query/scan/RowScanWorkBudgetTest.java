@@ -7,7 +7,7 @@ import io.brackit.query.Query;
 import io.brackit.query.util.serialize.StringSerializer;
 import io.sirix.budget.EngineWorkCounters;
 import io.sirix.io.StorageType;
-import io.sirix.page.RowPagesInStores;
+import io.sirix.page.ForcedForms;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.json.BasicJsonDBStore;
@@ -92,7 +92,7 @@ final class RowScanWorkBudgetTest {
     final Path rows = directory.resolve("rows");
     RowScanStores.writeSlotted(slotted, RECORDS);
     RowScanStores.writeRows(rows, RECORDS);
-    final long expanded = RowPagesInStores.expandedPages();
+    final long expanded = ForcedForms.expandedPages();
     for (final String query : SCANS) {
       final Work today = scan(slotted, query);
       final Work ofRows = scan(rows, query);
@@ -103,6 +103,6 @@ final class RowScanWorkBudgetTest {
       assertTrue(ofRows.warm <= today.warm,
           query + " reads " + ofRows.warm + " pages of rows warm, and " + today.warm + " today");
     }
-    assertEquals(expanded, RowPagesInStores.expandedPages(), "a scan made the slotted form of a page");
+    assertEquals(expanded, ForcedForms.expandedPages(), "a scan made the slotted form of a page");
   }
 }

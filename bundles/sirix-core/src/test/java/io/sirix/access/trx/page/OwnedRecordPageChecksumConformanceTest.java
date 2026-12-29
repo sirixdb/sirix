@@ -26,6 +26,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -84,7 +85,7 @@ final class OwnedRecordPageChecksumConformanceTest {
         assertEquals(FRAGMENTS, readAndClose(reader, reference));
 
         int refused = 0;
-        for (final StoreFrames.Frame frame : frames.ofKind(PageKind.KEYVALUELEAFPAGE.getID())) {
+        for (final StoreFrames.Frame frame : documentPages(frames)) {
           final int position = frame.image() + frame.length() - 2;
           frames.damage(position, (byte) (frames.image(frame)[frame.length() - 2] ^ 1));
           if (frame.offset() == reference.getKey()
@@ -100,6 +101,13 @@ final class OwnedRecordPageChecksumConformanceTest {
         assertEquals("revision " + REVISIONS, transaction.getValue());
       }
     }
+  }
+
+  /** Of both forms, for the checksum of a reference covers either. */
+  private static List<StoreFrames.Frame> documentPages(final StoreFrames frames) {
+    final List<StoreFrames.Frame> pages = new ArrayList<>(frames.ofKind(PageKind.KEYVALUELEAFPAGE.getID()));
+    pages.addAll(frames.ofKind(PageKind.ROW_PAGE.getID()));
+    return pages;
   }
 
   private static int readAndClose(final NodeStorageEngineReader reader, final PageReference reference) {

@@ -16,6 +16,9 @@ import java.util.Arrays;
  */
 public final class RowPageEncoder {
 
+  /** The page has more bytes than the caller asked for. */
+  public static final String TOO_LARGE = "the row form is too large";
+
   private static final ThreadLocal<RowPageEncoder> SCRATCH = ThreadLocal.withInitial(RowPageEncoder::new);
 
   final RowRecords records = new RowRecords();
@@ -40,18 +43,40 @@ public final class RowPageEncoder {
    * @return {@code null}, or why the page cannot have the row form
    */
   public @Nullable String encode(final MemorySegment page, final long pageKey) {
+    return encode(page, pageKey, null, RowPageOpener.MAX_BODY_BYTES, 0);
+  }
+
+  /**
+   * Encode a page if it has a chance to be small enough.
+   *
+   * @param page a page in the slotted form, with every record in its heap
+   * @param symbols the symbol table of its compressed texts, {@code null} if it has none
+   * @param mostBytes the encoder may give up as soon as it knows that the body has more bytes
+   * @param valueBytes so many bytes of the body the values are known to need, {@link RowSizeBound#valueBytes}; 0 if
+   *        nothing is known
+   * @return {@code null}, or why the page cannot have the row form or {@link #TOO_LARGE}
+   */
+  public @Nullable String encode(final MemorySegment page, final long pageKey, final byte @Nullable [][] symbols,
+      final long mostBytes, final long valueBytes) {
     finished = false;
-    final String reason = records.parse(page, pageKey);
+    final String reason = symbols == null
+        ? records.parse(page, pageKey)
+        : records.parse(page, pageKey, symbols);
     if (reason != null) {
       return reason;
     }
     if (records.count == 0) {
       return "the page has no record";
     }
-    encoder.encode(records);
-    return bodyBytes() > RowPageOpener.MAX_BODY_BYTES
-        ? "the row form is larger than a page may be"
-        : null;
+    final boolean limited = mostBytes < RowPageOpener.MAX_BODY_BYTES;
+    if (encoder.encode(records, limited
+        ? mostBytes
+        : RowPageOpener.MAX_BODY_BYTES, valueBytes) && bodyBytes() <= RowPageOpener.MAX_BODY_BYTES) {
+      return null;
+    }
+    return limited
+        ? TOO_LARGE
+        : "the row form is larger than a page may be";
   }
 
   /**
@@ -77,7 +102,7 @@ public final class RowPageEncoder {
       // A decoder that has read the page completely has refused such a record.
       throw new IllegalStateException("A decoded record of the page is not in the form that the writer gives");
     }
-    encoder.encode(records);
+    encoder.encode(records, Long.MAX_VALUE, 0);
     final ShapeBatch shapes = encoder.rows.shapes;
     final RowPageDirectory directory = decoder.directory;
     if (shapes.size != directory.shapes) {
@@ -108,6 +133,14 @@ public final class RowPageEncoder {
    */
   public boolean paysForShapes(final ShapeAppender shapes, final long saved) {
     return shapes.isWorth(encoder.rows.shapes, saved, scratch);
+  }
+
+  /**
+   * What {@link #paysForShapes} is going to say if this says yes for at most as many bytes. It leaves nothing
+   * on an account.
+   */
+  public boolean wouldPayForShapes(final ShapeAppender shapes, final long saved) {
+    return saved >= 0 && shapes.missing(encoder.rows.shapes, scratch) <= saved;
   }
 
   /**

@@ -3,6 +3,8 @@
  */
 package io.sirix.page.row;
 
+import io.sirix.page.FormatReservations;
+
 /** The constants of the body of a row page (FMT-262), for whoever writes or reads one. */
 final class RowPageLayout {
 
@@ -24,9 +26,8 @@ final class RowPageLayout {
   static final int SHAPES_SHIFT = 26;
   static final int FIRST_SLOT_SHIFT = 36;
   static final int TEN_BITS = 0x3FF;
-  static final int DICTIONARY_SHIFT = 48;
-  /** Bits 8 to 15, 46 and 47. */
-  static final long ZERO_HEADER_BITS = 0xC000_0000_FF00L;
+  /** Bits 8 to 15 and 46 to 63. */
+  static final long ZERO_HEADER_BITS = 0xFFFF_C000_0000_FF00L;
 
   static final int GAP_LIST_BITS = 20;
   static final int GAP_LANE_BITS = 10;
@@ -65,10 +66,17 @@ final class RowPageLayout {
   static final int NUMBER_SIZE_MASK = 3;
   static final int NUMBER_DIVISOR = 1 << 2;
   static final int NUMBER_ZERO_BITS = 0xF8 | 1 << 15;
-  static final int TEXT_CODED = 1;
+  /** The bits of a text column that a later version may use. */
+  static final int TEXT_RESERVED_BITS =
+      FormatReservations.RESERVED_ROW_PAGE_TEXT_CODED_BIT | FormatReservations.RESERVED_ROW_PAGE_TEXT_DECIMAL_BIT;
   static final int TEXT_OWN = 1 << 2;
-  static final int TEXT_ZERO_BITS = 0xFA | 1 << 15;
+  static final int TEXT_ZERO_BITS = 0xF8 | 1 << 15;
   static final int MAX_DIVISOR = (1 << 27) - 1;
+
+  /** The number of shapes that a page with this header has. */
+  static int shapesOf(final long header) {
+    return ((int) (header >>> SHAPES_SHIFT) & TEN_BITS) + 1;
+  }
 
   /** How many bits hold the numbers up to {@code largest}, which is read as unsigned. */
   static int bits(final long largest) {

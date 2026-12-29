@@ -5,7 +5,6 @@ package io.sirix.access.node.json;
 
 import io.sirix.access.Databases;
 import io.sirix.access.trx.page.NodeStorageEngineReader;
-import io.sirix.access.trx.page.RowPagesSwitch;
 import io.sirix.api.Database;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
@@ -31,6 +30,7 @@ import io.sirix.node.json.ObjectNamedObjectNode;
 import io.sirix.node.json.ObjectNamedStringNode;
 import io.sirix.node.json.ObjectNode;
 import io.sirix.node.json.StringNode;
+import io.sirix.page.ForcedForms;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
@@ -91,8 +91,10 @@ final class RowCopyConformanceTest {
   void open() {
     final Path slottedPath = directory.resolve("slotted");
     final Path rowPath = directory.resolve("rows");
-    RowCursorConformanceTest.write(slottedPath, VersioningType.FULL, 7, 3);
-    try (final RowPagesSwitch _ = RowPagesSwitch.on()) {
+    try (final ForcedForms _ = ForcedForms.slotted()) {
+      RowCursorConformanceTest.write(slottedPath, VersioningType.FULL, 7, 3);
+    }
+    try (final ForcedForms _ = ForcedForms.rows()) {
       RowCursorConformanceTest.write(rowPath, VersioningType.FULL, 7, 3);
     }
     Databases.clearGlobalCaches();

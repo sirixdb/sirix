@@ -5,10 +5,9 @@ package io.sirix.query.scan;
 
 import io.brackit.query.Query;
 import io.sirix.access.Databases;
-import io.sirix.access.trx.page.RowPagesSwitch;
 import io.sirix.index.projection.ProjectionIndexCatalog;
 import io.sirix.io.StorageType;
-import io.sirix.page.RowPagesInStores;
+import io.sirix.page.ForcedForms;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.json.BasicJsonDBStore;
@@ -69,16 +68,18 @@ final class RowScanStores {
   }
 
   static void writeSlotted(final Path location, final int records) {
-    write(location, records);
+    try (final ForcedForms _ = ForcedForms.slotted()) {
+      write(location, records);
+    }
   }
 
   static void writeRows(final Path location, final int records) {
-    final long rowPages = RowPagesInStores.rowPages();
-    try (final RowPagesSwitch _ = RowPagesSwitch.on()) {
+    final long rowPages = ForcedForms.rowPages();
+    try (final ForcedForms _ = ForcedForms.rows()) {
       write(location, records);
     }
-    assertTrue(RowPagesInStores.rowPages() - rowPages > records / 200,
-        "too few row pages: " + RowPagesInStores.declined());
+    assertTrue(ForcedForms.rowPages() - rowPages > records / 200,
+        "too few row pages: " + ForcedForms.declined());
   }
 
   static void clearCaches() {

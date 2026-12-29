@@ -4,8 +4,10 @@
 package io.sirix.page.row;
 
 import io.sirix.node.LE;
+import io.sirix.page.PageConstants;
 import io.sirix.page.PageLayout;
 import io.sirix.page.pax.VarInt;
+import io.sirix.utils.FSSTCompressor;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.foreign.MemorySegment;
@@ -52,6 +54,7 @@ final class RowRecords {
 
   // The first byte of a stored text.
   private static final int TEXT_RAW = 0;
+  private static final int TEXT_COMPRESSED = 1;
   private static final int TEXT_OVERFLOW = 2;
   // The first byte of a stored number (FMT-219).
   static final String NOT_ONE_NUMBER = "the bytes of a number are not one number";
@@ -87,8 +90,15 @@ final class RowRecords {
   /** Has the texts of a decoded page in place of {@link #texts}, which would be an object per page. */
   byte[] textArray = new byte[0];
 
+  /** The symbol table of the page being read, if its texts can be compressed, and then all of its texts. */
+  private byte @Nullable [][] symbols;
+  private final RowBytes plainTexts = new RowBytes(0);
+  private MemorySegment plainMemory = MemorySegment.ofArray(new byte[0]);
+  private byte[] storedText = new byte[0];
+
   // The record image being read. After an image that is not in the expected form nothing is read.
   private MemorySegment source = MemorySegment.NULL;
+  private long start;
   private long at;
   private long end;
   private boolean exact;
@@ -104,7 +114,28 @@ final class RowRecords {
    * @return {@code null}, or why the row form cannot hold the page exactly
    */
   @Nullable String parse(final MemorySegment page, final long pageKey) {
+    symbols = null;
     texts = page;
+    return parseRecords(page, pageKey);
+  }
+
+  /**
+   * Read every record of a page in the slotted form that can have texts compressed with FSST. The records get
+   * the texts as they were before.
+   *
+   * @param parsedSymbols the symbol table of the page
+   */
+  @Nullable String parse(final MemorySegment page, final long pageKey, final byte[][] parsedSymbols) {
+    symbols = parsedSymbols;
+    texts = MemorySegment.NULL;
+    plainTexts.size = 0;
+    final String reason = parseRecords(page, pageKey);
+    symbols = null;
+    texts = plainMemory;
+    return reason;
+  }
+
+  private @Nullable String parseRecords(final MemorySegment page, final long pageKey) {
     source = page;
     firstKey = pageKey << PageLayout.SLOT_COUNT_EXPONENT;
     int record = 0;
@@ -155,6 +186,7 @@ final class RowRecords {
    * @param starts where the image of each record starts in {@code images}, and the end of the last one
    */
   boolean parse(final RowRecords others, final MemorySegment images, final int[] starts) {
+    symbols = null;
     texts = images;
     source = images;
     firstKey = others.firstKey;
@@ -167,11 +199,11 @@ final class RowRecords {
   }
 
   /** Read one record image. */
-  private boolean parse(final int record, final int recordSlot, final long start, final int length, final long key) {
+  private boolean parse(final int record, final int recordSlot, final long image, final int length, final long key) {
     if (length < 1) {
       return false;
     }
-    final int recordKind = source.get(ValueLayout.JAVA_BYTE, start) & 0xFF;
+    final int recordKind = source.get(ValueLayout.JAVA_BYTE, image) & 0xFF;
     final int fields = RowRecordKinds.fields(recordKind);
     reset(record, recordSlot, recordKind);
     if (recordKind == REMOVED) {
@@ -182,8 +214,9 @@ final class RowRecords {
       return false;
     }
     exact = true;
-    end = start + length;
-    final long table = start + 1;
+    start = image;
+    end = image + length;
+    final long table = image + 1;
     final long data = table + fieldCount;
     at = data;
     int field = 0;
@@ -411,23 +444,58 @@ final class RowRecords {
       exact &= length == 0;
       return;
     }
-    if (form != TEXT_RAW || !exact || length != end - at) {
+    if (!exact || length != end - at || form != TEXT_RAW && !(form == TEXT_COMPRESSED && symbols != null)) {
       exact = false;
       return;
     }
-    final int found = TimestampText.classOf(source, at, length);
+    if (symbols != null) {
+      readPlainText(record, form, length, symbols);
+      return;
+    }
+    readText(record, source, at, length);
+    at = end;
+  }
+
+  /** Put a text behind the others in {@link #plainTexts}, without its compression. */
+  private void readPlainText(final int record, final int form, final int length, final byte[][] table) {
+    final int text = plainTexts.size;
+    int textEnd = text + length;
+    if (form == TEXT_COMPRESSED) {
+      if (storedText.length < length) {
+        storedText = new byte[PageConstants.MAX_RECORD_SIZE];
+      }
+      MemorySegment.copy(source, ValueLayout.JAVA_BYTE, at, storedText, 0, length);
+      plainTexts.reserve(FSSTCompressor.maxDecodedLength(length));
+      textEnd = FSSTCompressor.decodeInto(storedText, 0, length, table, plainTexts.bytes, text);
+    } else {
+      plainTexts.reserve(length);
+      MemorySegment.copy(source, ValueLayout.JAVA_BYTE, at, plainTexts.bytes, text, length);
+    }
+    final int plainLength = textEnd - text;
+    // A reader gives the record back in the slotted form, where it has to have a place.
+    exact &= at - start - VarInt.sizeOfSigned(length) + VarInt.sizeOfSigned(plainLength)
+        + plainLength <= PageConstants.MAX_RECORD_SIZE;
+    at = end;
+    plainTexts.size = textEnd;
+    if (plainMemory.byteSize() != plainTexts.bytes.length) {
+      plainMemory = MemorySegment.ofArray(plainTexts.bytes);
+    }
+    readText(record, plainMemory, text, plainLength);
+  }
+
+  private void readText(final int record, final MemorySegment memory, final long offset, final int length) {
+    final int found = TimestampText.classOf(memory, offset, length);
     final long time = found == ValueClass.TEXT
         ? TimestampText.NOT_A_TIME
-        : TimestampText.parse(source, at, found);
+        : TimestampText.parse(memory, offset, found);
     if (time == TimestampText.NOT_A_TIME) {
       valueClass[record] = ValueClass.TEXT;
-      textAt[record] = at;
+      textAt[record] = offset;
       textLength[record] = length;
     } else {
       valueClass[record] = found;
       number[record] = time;
     }
-    at = end;
   }
 
   /** The most bytes that {@link #write} takes for a record. */

@@ -29,9 +29,43 @@ final class StoredDocumentPages {
 
   private StoredDocumentPages() {}
 
+  /** Takes the image of a page of any kind. */
+  interface Images {
+    void take(byte[] image) throws IOException;
+  }
+
+  /** The pages in the slotted form. */
   static ResourceConfiguration visit(final Path resource, final Visitor visitor) throws IOException {
     final ResourceConfiguration config = ResourceConfiguration.deserialize(resource);
     final PagePersister persister = new PagePersister();
+    images(resource, image -> {
+      if (image[0] == PageKind.KEYVALUELEAFPAGE.getID()) {
+        final KeyValueLeafPage page = (KeyValueLeafPage) persister.deserializePage(config,
+            new ByteArrayBytesIn(image), SerializationType.DATA);
+        try {
+          if (page.getIndexType() == IndexType.DOCUMENT) {
+            visitor.visit(page, image.length);
+          }
+        } finally {
+          page.close();
+        }
+      }
+    });
+    return config;
+  }
+
+  /** How many images of a kind the file has. */
+  static int count(final Path resource, final PageKind kind) throws IOException {
+    final int[] count = {0};
+    images(resource, image -> {
+      if (image[0] == kind.getID()) {
+        count[0]++;
+      }
+    });
+    return count[0];
+  }
+
+  private static void images(final Path resource, final Images images) throws IOException {
     try (FileChannel file = FileChannel.open(resource.resolve("data").resolve("sirix.data"))) {
       final ByteBuffer prefix = ByteBuffer.allocate(Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN);
       long position = IOStorage.DATA_REGION_START;
@@ -47,20 +81,9 @@ final class StoredDocumentPages {
         }
         final byte[] image = new byte[length];
         file.read(ByteBuffer.wrap(image), position + Integer.BYTES);
-        if (image[0] == PageKind.KEYVALUELEAFPAGE.getID()) {
-          final KeyValueLeafPage page = (KeyValueLeafPage) persister.deserializePage(config,
-              new ByteArrayBytesIn(image), SerializationType.DATA);
-          try {
-            if (page.getIndexType() == IndexType.DOCUMENT) {
-              visitor.visit(page, length);
-            }
-          } finally {
-            page.close();
-          }
-        }
+        images.take(image);
         position = (position + Integer.BYTES + length + FRAME_ALIGNMENT - 1) & -FRAME_ALIGNMENT;
       }
     }
-    return config;
   }
 }

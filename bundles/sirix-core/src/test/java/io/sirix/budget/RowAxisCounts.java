@@ -21,6 +21,7 @@ import io.sirix.axis.PostOrderAxis;
 import io.sirix.axis.PrecedingAxis;
 import io.sirix.axis.PrecedingSiblingAxis;
 import io.sirix.node.NodeKind;
+import io.sirix.page.ForcedForms;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.VersioningType;
 
@@ -166,14 +167,9 @@ final class RowAxisCounts {
     final Path file = directory.resolve("db");
     final Path lines = Path.of(arguments[3]);
     final int records = Integer.parseInt(arguments[4]);
-    if (arguments[0].equals("ROWS")) {
-      // By name, for this class is also compiled against commits that have no rows.
-      try (final AutoCloseable _ = (AutoCloseable) Class.forName("io.sirix.access.trx.page.RowPagesSwitch")
-                                                        .getMethod("on")
-                                                        .invoke(null)) {
-        write(file, lines, records);
-      }
-    } else {
+    try (final ForcedForms _ = arguments[0].equals("ROWS")
+        ? ForcedForms.rows()
+        : ForcedForms.slotted()) {
       write(file, lines, records);
     }
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(file);

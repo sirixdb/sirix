@@ -13,6 +13,7 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.io.bytepipe.ByteHandlerPipeline;
 import io.sirix.page.ChunkedBodyConfig;
 import io.sirix.page.PageKind;
+import io.sirix.page.SlottedPages;
 import io.sirix.service.InsertPosition;
 import io.sirix.service.json.serialize.JsonSerializer;
 import io.sirix.service.json.shredder.JsonShredder;
@@ -43,6 +44,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * same document both ways and requires both to read back as the document.
  */
 @DisplayName("Chunk-framed body through the shredder")
+@SlottedPages("the framed body of a slotted page")
 final class ChunkedBodyShredRoundTripTest {
 
   /**

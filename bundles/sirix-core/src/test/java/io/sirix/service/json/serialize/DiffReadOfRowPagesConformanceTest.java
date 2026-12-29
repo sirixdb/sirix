@@ -6,13 +6,12 @@ package io.sirix.service.json.serialize;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.HashType;
-import io.sirix.access.trx.page.RowPagesSwitch;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.page.ChunkedBodyConfig;
 import io.sirix.page.PageLayout;
-import io.sirix.page.RowPagesInStores;
+import io.sirix.page.ForcedForms;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 
@@ -102,13 +101,15 @@ final class DiffReadOfRowPagesConformanceTest extends CoreDiffReadFixture {
   @ParameterizedTest
   @ValueSource(ints = {-1, 1, 0})
   void theDifferenceIsReadFromTheRows(final int rest) throws Exception {
-    write("slotted");
-    final long rowPages = RowPagesInStores.rowPages();
-    try (final RowPagesSwitch _ = RowPagesSwitch.on((_, revision) -> rest < 0 || revision % 2 == rest)) {
+    try (final ForcedForms _ = ForcedForms.slotted()) {
+      write("slotted");
+    }
+    final long rowPages = ForcedForms.rowPages();
+    try (final ForcedForms _ = ForcedForms.on((_, revision) -> rest < 0 || revision % 2 == rest)) {
       write("rows");
     }
-    assertTrue(RowPagesInStores.rowPages() > rowPages + 1, "too few row pages: " + RowPagesInStores.declined());
-    final long expanded = RowPagesInStores.expandedPages();
+    assertTrue(ForcedForms.rowPages() > rowPages + 1, "too few row pages: " + ForcedForms.declined());
+    final long expanded = ForcedForms.expandedPages();
     for (final int[] pair : PAIRS) {
       final CoreDiffRead.Response slotted = read("slotted", pair[0], pair[1], new CoreDiffRead.Request()).result();
       final CoreDiffRead.Response rows = rest == 0
@@ -123,7 +124,7 @@ final class DiffReadOfRowPagesConformanceTest extends CoreDiffReadFixture {
         assertTrue(rows.work().reads() <= FEW, name + " reads " + rows.work().reads() + " records");
       }
     }
-    assertEquals(expanded, RowPagesInStores.expandedPages(), "a page made its slotted form");
+    assertEquals(expanded, ForcedForms.expandedPages(), "a page made its slotted form");
   }
 
   /** Each revision writes the whole page, so a record that did not change is in a row before and in a slot after. */
@@ -131,8 +132,10 @@ final class DiffReadOfRowPagesConformanceTest extends CoreDiffReadFixture {
   @ValueSource(ints = {1, 0})
   void aRecordThatDidNotChangeIsKnownAcrossTheForms(final int rest) throws Exception {
     versioning = VersioningType.FULL;
-    write("slotted");
-    try (final RowPagesSwitch _ = RowPagesSwitch.on((_, revision) -> revision % 2 == rest)) {
+    try (final ForcedForms _ = ForcedForms.slotted()) {
+      write("slotted");
+    }
+    try (final ForcedForms _ = ForcedForms.on((_, revision) -> revision % 2 == rest)) {
       write("rows");
     }
     final CoreDiffRead.Response slotted = read("slotted", 3, 4, new CoreDiffRead.Request()).result();
@@ -157,13 +160,15 @@ final class DiffReadOfRowPagesConformanceTest extends CoreDiffReadFixture {
   @ParameterizedTest
   @ValueSource(ints = {-1, 1})
   void theDifferenceOfPagesReadInChunksIsThatOfWholePages(final int rest) throws Exception {
-    write("slotted");
+    try (final ForcedForms _ = ForcedForms.slotted()) {
+      write("slotted");
+    }
     final boolean enabled = ChunkedBodyConfig.setEnabledForTesting(true);
     final boolean poison = ChunkedBodyConfig.setPoisonForTesting(true);
     final boolean diag = ChunkedBodyConfig.setDiagForTesting(true);
     final int chunkBytes = ChunkedBodyConfig.setTargetChunkBytesForTesting(1024); // several of them in a page
     try {
-      try (final RowPagesSwitch _ = RowPagesSwitch.on((_, revision) -> revision % 2 == rest)) {
+      try (final ForcedForms _ = ForcedForms.on((_, revision) -> revision % 2 == rest)) {
         write("rows");
       }
       ChunkedBodyConfig.resetDiag();

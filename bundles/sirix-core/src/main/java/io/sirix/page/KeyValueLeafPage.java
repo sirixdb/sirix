@@ -3101,6 +3101,25 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
         && isFusedOverflowDescriptor(record, scanRecordBase(record, slotNumber), Integer.MAX_VALUE, nodeKindId);
   }
 
+  /**
+   * Whether a slot says that its record was removed. A row has a kind for that. In the slotted form it is stored in
+   * serialized form: the slot directory names no kind for it, its first byte does. A live record close to the largest
+   * inline size can be stored in that form as well.
+   */
+  public boolean isRemovedMarker(final int slotNumber) {
+    final MemorySegment page = slottedPage;
+    if (page == null) {
+      final RowLeaf rows = rowsAsSlots();
+      return rows != null && rows.isRemovedMarker(slotNumber);
+    }
+    if (!PageLayout.isSlotPopulated(page, slotNumber) || PageLayout.getDirNodeKindId(page, slotNumber) != 0) {
+      return false;
+    }
+    ensureChunkFor(slotNumber);
+    return page.get(ValueLayout.JAVA_BYTE,
+        PageLayout.heapAbsoluteOffset(PageLayout.getDirHeapOffset(page, slotNumber))) == NodeKind.DELETE.getId();
+  }
+
   /** Metadata descriptors are not complete inline values and must never be flyweight-bound. */
   public boolean isFusedOverflowDescriptor(final int slotNumber) {
     final int kindId = getSlotNodeKindId(slotNumber);
@@ -3595,6 +3614,14 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       return DeltaVarIntCodec.decodeSignedLongFromSegment(sp, payloadStart + 1);
     }
     return Long.MIN_VALUE; // Sentinel: caller falls back to full path
+  }
+
+  /** The type tag (FMT-219) of a number that {@link #getFusedObjectNamedNumberValueLongFromSlot} gave. */
+  byte getFusedObjectNamedNumberTagFromSlot(final int slotNumber) {
+    final MemorySegment segment = Objects.requireNonNull(scanRecordSegment(slotNumber));
+    final long fields = scanRecordBase(segment, slotNumber) + 1;
+    return segment.get(ValueLayout.JAVA_BYTE, fields + NodeFieldLayout.OBJECT_NAMED_NUMBER_FIELD_COUNT
+        + (segment.get(ValueLayout.JAVA_BYTE, fields + NodeFieldLayout.OBJNAMEDNUM_PAYLOAD) & 0xFF));
   }
 
   /** Written to {@code scaleOut[0]} when a slot holds no decimal this column can carry exactly. */
@@ -5049,6 +5076,88 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
         : leaf.rows(recordPageKey);
   }
 
+  /**
+   * Whether every record is a row and nobody has asked for the slotted form yet, so that {@link #copyRows} saves
+   * making one. Another reader of the page can make one at any time, which does not take the rows away.
+   */
+  public boolean holdsRowsAlone() {
+    final RowLeaf leaf = rowLeaf;
+    return leaf != null && slottedPage == null && leaf.hasRowsAlone();
+  }
+
+  /** Add the slots of the rows of a page for which {@link #holdsRowsAlone} was true to a bitmap of 16 words. */
+  public void addRowSlotsTo(final long[] bitmap) {
+    Objects.requireNonNull(rowLeaf).rows(recordPageKey).addCoveredTo(bitmap);
+  }
+
+  /**
+   * Take rows of a page into the slotted form of this one, without making the slotted form of that page. A
+   * transaction that changes a row page does this once, in the page it changes. What this page has in such a slot,
+   * or names for it, is replaced.
+   *
+   * @param source a page for which {@link #holdsRowsAlone} was true
+   * @param wanted a bitmap of the slots to take, 16 words. The source has a row for each
+   * @return {@code false} if this page has no room for them all, and has taken none
+   */
+  public boolean copyRows(final KeyValueLeafPage source, final long[] wanted) {
+    if (source.recordPageKey != recordPageKey) {
+      throw new IllegalArgumentException(
+          "Source and target page keys differ: " + source.recordPageKey + " != " + recordPageKey);
+    }
+    final RowLeaf leaf = source.rowLeaf;
+    if (leaf == null || !leaf.hasRowsAlone()) {
+      throw new IllegalArgumentException("Source page " + recordPageKey + " does not have rows alone");
+    }
+    ensureSlottedPage();
+    final int bytes = leaf.take(recordPageKey, wanted);
+    if (PageLayout.HEAP_START + (long) cachedHeapEnd + bytes > MAX_SLOTTED_PAGE_CAPACITY) {
+      return false;
+    }
+    while (slottedPageCapacity - PageLayout.HEAP_START - cachedHeapEnd < bytes) {
+      growSlottedPage();
+    }
+    for (int word = 0; word < BITMAP_WORDS; word++) {
+      forgetSlots(word, wanted[word]);
+    }
+    if (!source.references.isEmpty()) {
+      final RowPage rows = leaf.rows(recordPageKey);
+      for (final Map.Entry<Long, PageReference> entry : source.references.entrySet()) {
+        final int slot = StorageEngineReader.recordPageOffset(entry.getKey());
+        if ((wanted[slot >>> 6] >>> slot & 1) != 0 && rows.hasOverflowValue(slot)) {
+          references.put(entry.getKey(), entry.getValue());
+        }
+      }
+    }
+    cachedPopulatedCount += RowLeaf.copyTaken(slottedPage, cachedHeapEnd);
+    updateHeapEnd(cachedHeapEnd + bytes);
+    updateHeapUsed(cachedHeapUsed + bytes);
+    updatePopulatedCount(cachedPopulatedCount);
+    invalidateNumberRegion();
+    invalidateStringRegion();
+    invalidateBooleanRegion();
+    invalidateNamesRegion();
+    clearSerializedCache();
+    addedReferences = false;
+    return true;
+  }
+
+  /** Take away whatever this page has or names for some slots of a bitmap word. */
+  private void forgetSlots(final int word, final long slots) {
+    for (long present = PageLayout.getBitmapWord(slottedPage, word) & slots; present != 0; present &= present - 1) {
+      clearInlineSlotForOverflow((word << 6) + Long.numberOfTrailingZeros(present));
+    }
+    final long preservedAt = PageLayout.PRESERVATION_BITMAP_OFF + ((long) word << 3);
+    slottedPage.set(LE.LONG, preservedAt, slottedPage.get(LE.LONG, preservedAt) & ~slots);
+    if (overflowSlotSidecar == null && references.isEmpty()) {
+      return;
+    }
+    for (long rest = slots; rest != 0; rest &= rest - 1) {
+      final int slot = (word << 6) + Long.numberOfTrailingZeros(rest);
+      removeSideSlot(slot);
+      removeOverflowReference((recordPageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slot);
+    }
+  }
+
   /** The slots that a page of rows has from fragments in the slotted form, {@code null} without one. */
   public @Nullable KeyValueLeafPage slottedRest() {
     final RowLeaf leaf = rowLeaf;
@@ -5392,6 +5501,10 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * @return primitive int array of populated slot indices in ascending order
    */
   public int[] populatedSlots() {
+    final RowLeaf leaf = rowLeaf;
+    if (leaf != null && holdsRowsAlone()) {
+      return slotsOf(leaf.rows(recordPageKey));
+    }
     // First pass: count populated slots using SIMD
     int count = populatedSlotCount();
 
@@ -5410,6 +5523,17 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
         final int bit = Long.numberOfTrailingZeros(remaining);
         result[idx++] = baseSlot + bit;
         remaining &= remaining - 1; // Clear lowest set bit
+      }
+    }
+    return result;
+  }
+
+  private static int[] slotsOf(final RowPage rows) {
+    final int[] result = new int[rows.coveredSlots()];
+    int count = 0;
+    for (int slot = 0; count < result.length; slot++) {
+      if (rows.covers(slot)) {
+        result[count++] = slot;
       }
     }
     return result;
@@ -6759,6 +6883,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     resolvedGlobalStrings = null;
     hasGlobalStringTags = false;
     globalStringDictionaries = null;
+    documentPageForms = null;
   }
 
   /**
@@ -6797,6 +6922,25 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    */
   public void setGlobalStringDictionaries(final @Nullable GlobalStringDictionaries resolver) {
     this.globalStringDictionaries = resolver;
+  }
+
+  /** Have the page asked for its form when its image is made next (FMT-265). */
+  public void setDocumentPageForms(final @Nullable DocumentPageForms forms) {
+    this.documentPageForms = forms;
+    storedAsRows = false;
+  }
+
+  @Nullable DocumentPageForms documentPageForms() {
+    return documentPageForms;
+  }
+
+  void setStoredAsRows(final boolean rows) {
+    storedAsRows = rows;
+  }
+
+  /** Whether the image that was made since {@link #setDocumentPageForms} is that of a row page. */
+  public boolean isStoredAsRows() {
+    return storedAsRows;
   }
 
   /** The resolver this page was given, or {@code null}; consulted by the string-region ENCODER. */
@@ -7491,6 +7635,10 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * </p>
    */
   private volatile @Nullable GlobalStringDictionaries globalStringDictionaries;
+
+  /** Of the writer that stores the page. Set and read by the thread that makes its image. */
+  private @Nullable DocumentPageForms documentPageForms;
+  private boolean storedAsRows;
 
   /**
    * True when this page's string region stores at least one tag as global dictionary ids.

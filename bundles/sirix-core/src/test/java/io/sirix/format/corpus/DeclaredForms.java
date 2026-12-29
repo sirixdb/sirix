@@ -44,7 +44,8 @@ final class DeclaredForms {
       "(.*_)?(ENC|CODEC|KIND|LAYOUT|VERSION|FLAG|TAG|FORM|FORMAT|SCHEME|MODE|TYPE|MAGIC|MARKER|SELECTOR)(_.*)?");
 
   /** Classes whose integral constants are all identifiers, whatever their names. */
-  private static final Set<String> WHOLE_CLASSES = Set.of("HOTLeafBody", "PageExtensions", "StoreFeatures");
+  private static final Set<String> WHOLE_CLASSES = Set.of("HOTLeafBody", "PageExtensions", "StoreFeatures",
+      "ValueClass");
 
   private static final Set<String> INTEGRAL = Set.of("B", "S", "I", "J", "C");
 

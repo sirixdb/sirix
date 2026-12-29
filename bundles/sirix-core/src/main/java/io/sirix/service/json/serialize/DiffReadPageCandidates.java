@@ -16,7 +16,6 @@ import it.unimi.dsi.fastutil.longs.LongArrayList;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.foreign.MemorySegment;
-import java.lang.foreign.ValueLayout;
 
 
 /**
@@ -172,8 +171,8 @@ final class DiffReadPageCandidates {
               continue;
             }
             // Tombstones are absent from both endpoint trees regardless of their bytes.
-            final boolean oldLive = oldPresent && !isTombstone(before, slot);
-            final boolean newLive = newPresent && !isTombstone(after, slot);
+            final boolean oldLive = oldPresent && !before.isRemovedMarker(slot);
+            final boolean newLive = newPresent && !after.isRemovedMarker(slot);
             if (oldLive || newLive) {
               keys.add(base + slot);
             }
@@ -190,20 +189,6 @@ final class DiffReadPageCandidates {
       return null;
     }
     return (KeyValueLeafPage) result.page();
-  }
-
-  /**
-   * A removed record is stored in serialized form: the slot directory names no kind for it, its first
-   * byte does. A live record close to the largest inline size can be stored in that form as well.
-   */
-  private static boolean isTombstone(final KeyValueLeafPage page, final int slot) {
-    if (page.getSlotNodeKindId(slot) != 0 || !page.isSlotSet(slot)) {
-      return false;
-    }
-    page.ensureChunkFor(slot);
-    final MemorySegment stored = page.getSlottedPage();
-    return stored.get(ValueLayout.JAVA_BYTE,
-        PageLayout.HEAP_START + (long) PageLayout.getDirHeapOffset(stored, slot)) == NodeKind.DELETE.getId();
   }
 
   private boolean identicalSlot(final KeyValueLeafPage before, final KeyValueLeafPage after, final int slot,

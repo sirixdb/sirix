@@ -7,9 +7,8 @@ import io.brackit.query.Query;
 import io.brackit.query.QueryException;
 import io.brackit.query.util.serialize.StringSerializer;
 import io.sirix.access.Databases;
-import io.sirix.access.trx.page.RowPagesSwitch;
 import io.sirix.index.projection.ProjectionIndexCatalog;
-import io.sirix.page.RowPagesInStores;
+import io.sirix.page.ForcedForms;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.json.BasicJsonDBStore;
@@ -252,7 +251,7 @@ final class RowScanValuesConformanceTest {
 
   private static void requireSameAnswers(final String form, final Path location, final List<String> queries,
       final List<String> expected) {
-    final long expanded = RowPagesInStores.expandedPages();
+    final long expanded = ForcedForms.expandedPages();
     final List<String> answers = answers(location, queries);
     final List<String> wrong = new ArrayList<>();
     for (int i = 0; i < expected.size(); i++) {
@@ -261,7 +260,7 @@ final class RowScanValuesConformanceTest {
       }
     }
     assertEquals(List.of(), wrong.subList(0, Math.min(wrong.size(), 25)), wrong.size() + " wrong answers of " + form);
-    assertEquals(expanded, RowPagesInStores.expandedPages(), "a query of " + form + " made the slots of a row page");
+    assertEquals(expanded, ForcedForms.expandedPages(), "a query of " + form + " made the slots of a row page");
   }
 
   /**
@@ -276,20 +275,22 @@ final class RowScanValuesConformanceTest {
       final long seed = versioning.ordinal() + 17 + 100L * history;
       final Path home = directory.resolve("history" + history);
       final List<List<String>> changes = history(seed);
-      write(home.resolve("slotted"), versioning, changes);
+      try (final ForcedForms _ = ForcedForms.slotted()) {
+        write(home.resolve("slotted"), versioning, changes);
+      }
       final List<String> expected = answers(home.resolve("slotted"), queries);
-      final long rowPages = RowPagesInStores.rowPages();
-      try (final RowPagesSwitch _ = RowPagesSwitch.on()) {
+      final long rowPages = ForcedForms.rowPages();
+      try (final ForcedForms _ = ForcedForms.rows()) {
         write(home.resolve("rows"), versioning, changes);
       }
-      final long afterRows = RowPagesInStores.rowPages();
-      assertTrue(afterRows > rowPages + 5, "too few row pages: " + RowPagesInStores.declined());
+      final long afterRows = ForcedForms.rowPages();
+      assertTrue(afterRows > rowPages + 5, "too few row pages: " + ForcedForms.declined());
       requireSameAnswers("rows, seed " + seed, home.resolve("rows"), queries, expected);
       final Random choice = new Random(seed);
-      try (final RowPagesSwitch _ = RowPagesSwitch.on((_, _) -> choice.nextBoolean())) {
+      try (final ForcedForms _ = ForcedForms.on((_, _) -> choice.nextBoolean())) {
         write(home.resolve("mixed"), versioning, changes);
       }
-      assertTrue(RowPagesInStores.rowPages() > afterRows + 2, "too few row pages: " + RowPagesInStores.declined());
+      assertTrue(ForcedForms.rowPages() > afterRows + 2, "too few row pages: " + ForcedForms.declined());
       requireSameAnswers("both forms, seed " + seed, home.resolve("mixed"), queries, expected);
     }
   }

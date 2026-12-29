@@ -674,6 +674,7 @@ the frame that follows it. The 1.0 format has these:
 | Chunked record-page body, the META frame and each chunk-table row | 1 | `0`, `2`, `3`, `4` stored |
 | Region payload of a record page's region table | 1 | `0` raw, `3` Sirix LZ77 |
 | Overflow payload (FMT-216) | 9 | `0`, `2`, `3` |
+| Compressed body of a row page, there only with envelope flag `0x04` (FMT-260) | 22 | none: the flag is refused before the field is read (FMT-269) |
 
 ID `5` MUST be reserved for Zstandard in every page-local codec ID field. A 1.0 writer MUST NOT
 emit it, under any configuration. A 1.0 reader that decodes a frame MUST refuse a frame whose
@@ -694,7 +695,8 @@ unassigned ID and require a refusal that does not. The region payload is checked
 read routes: a region that is materialised, one that is deferred and one that is stepped over
 because the reader does not want its kind. The chunked body is checked on the META frame and on a
 chunk-table row, and on a chunk that a lazy reader decodes only when a slot of it is first
-accessed. The overflow payload uses images written by hand from FMT-216. Pin the value 5.
+accessed. The overflow payload uses images written by hand from FMT-216. A row page is refused for its
+flag, whatever ID stands behind it. Pin the value 5.
 Every golden image stays byte-identical.
 
 ### FMT-221 — Reserved indirect-page reference-form flag
@@ -2140,9 +2142,9 @@ page. Pin the bytes of a reference with a hash in every body.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [RowPageEncoder.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageEncoder.java); [RowPageImage.java](../bundles/sirix-core/src/main/java/io/sirix/page/RowPageImage.java); [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`ROW_PAGE`
-- **Verified by:** [RowPageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageConformanceTest.java); [RowPagePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPagePropertyTest.java); [RowPageStoreRoundTripTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageStoreRoundTripTest.java)
+- **Verified by:** [RowPageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageConformanceTest.java); [RowPagePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPagePropertyTest.java); [RowPageStoreRoundTripTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageStoreRoundTripTest.java); [RowFormWritersConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowFormWritersConformanceTest.java)
 - **Evidence class:** code+test
-- **Gap/note:** Written on 2026-12-28 for the row form of document pages, FMT-260 to FMT-274. The encoder, the decoder, the page checks and the reader (FMT-272) exist. No writer that a user can reach emits page kind 22. What is built, the choices a maintainer could take differently and their price are in [ROW_FORM_BUILD.md](../docs/ROW_FORM_BUILD.md). Explained in plain words in [ROW_FORM_EXPLAINED.md](../docs/ROW_FORM_EXPLAINED.md), which decides nothing.
+- **Gap/note:** Written on 2026-12-28 for the row form of document pages, FMT-260 to FMT-274. The encoder, the decoder, the page checks, the reader (FMT-272), the scans (FMT-274) and the writer (FMT-265) exist. What is built, the choices a maintainer could take differently and their price are in [ROW_FORM_BUILD.md](../docs/ROW_FORM_BUILD.md). Explained in plain words in [ROW_FORM_EXPLAINED.md](../docs/ROW_FORM_EXPLAINED.md), which decides nothing.
 
 A leaf page of the document index (index type 0) of a JSON resource has one of two forms: the
 *slotted form*, which is the record page of kind 1, or the *row form*, a *row page* of kind `22`.
@@ -2163,12 +2165,21 @@ The image consists of these fields in this order and ends after the last one:
 
 | Field | Bytes | Meaning and limits |
 |---|---|---|
-| page kind, version, flags | 3 | FMT-201. Flag `0x01`: the page has a salt. `0x02`: it has overflow references. `0x80`: an extension block follows (FMT-203). Every other bit is zero |
+| page kind, version, flags | 3 | FMT-201. Flag `0x01`: the page has a salt. `0x02`: it has overflow references. `0x04`: its body is compressed, reserved (FMT-269). `0x80`: an extension block follows (FMT-203). Every other bit is zero |
 | page key | varint | 0 to 2^53 - 1 |
 | page revision | varint | 0 to 2^31 - 1 |
 | salt | 8 | only with flag `0x01`: the salt of FMT-206, not zero |
 | overflow count, hash form, slots, keys, hashes | varint, byte, 2 each, 8 each, 8 each | only with flag `0x02`: 1 to 1,024 references, in the form of FMT-241 and FMT-249 |
-| body | rest | FMT-262. It has at least one row and at most 262,080 bytes |
+| codec, body length, dictionary | byte, varint, varint | only with flag `0x04`: see *Compressed body* |
+| body | rest | FMT-262. It has at least one row and at most 262,080 bytes. With flag `0x04` its compressed form |
+
+*Compressed body.* With flag `0x04` the last field is not the body but its compressed form, and three
+fields stand in front of it: the ID of the codec (FMT-220: `5` is Zstandard), the number of bytes of the
+body before it was compressed, 1 to 262,080, and the number of the trained dictionary that the codec
+needs, 0 for none. The compressed form ends where the image ends, and gives exactly that many bytes, which are a body of
+FMT-262. Everything in front of the body stays readable without the codec. The checksum of the page
+(FMT-202) covers the image as it is stored. The three fields and the flag are reserved in 1.0: FMT-269 says
+what a writer and a reader do with them.
 
 The page has no index type: a row page is a page of the document index, and a page read for another
 index MUST be refused.
@@ -2183,7 +2194,7 @@ page with a salt and overflow references. For arbitrary records, and for every d
 of the bitemporal generator and of a JSON store with texts, times of day, deep nesting and large values,
 require that the decoded page has the record images of the page that was encoded, byte for byte, the same
 removed markers and the same references. Require that a page of kind 22 is refused where a page of another
-index is expected, and that a store holds no page of this kind.
+index is expected.
 
 ### FMT-261 — Rows and shapes
 
@@ -2250,7 +2261,7 @@ fields in this order:
 
 | Field | Bytes | Meaning and limits |
 |---|---|---|
-| header | 8 | one word. Bits 0–7: flags. Bits 8–15: free flags, zero. Bits 16–25: R - 1. Bits 26–35: T - 1. Bits 36–45: the first slot of the first row. Bits 46–47: zero. Bits 48–63: the number of a trained dictionary, reserved, zero (FMT-269) |
+| header | 8 | one word. Bits 0–7: flags. Bits 8–15: free flags, zero. Bits 16–25: R - 1. Bits 26–35: T - 1. Bits 36–45: the first slot of the first row. Bits 46–63: free, zero |
 | shapes | 3 each, T | the number of each shape in the shape table, in the order in which the rows first use them |
 | codes | lane, R values, width bits(T - 1) | which of the T shapes each row has |
 | gaps | see below | only with flag `0x01` or `0x02` |
@@ -2311,7 +2322,7 @@ is the greatest common divisor of all differences. The writer MUST use it when i
 the largest difference is below 2^63 and the narrower width saves more than 40 bits over all
 values of the column, and MUST NOT use one for the class *time with milliseconds*.
 A text column has a u16, bit 2 own texts, bits 8–14 the width, every other bit zero; bit 0 is reserved
-for coded texts (FMT-269). A column whose texts have a page dictionary has two more fields: the width of
+for coded texts and bit 1 for decimal numbers with a common scale (FMT-269). A column whose texts have a page dictionary has two more fields: the width of
 the offsets, one byte, and the number D of different texts, 1 to 1,023, as a u16. Its code is the place
 of the text in the dictionary, in the order of first use, and its width bits(D - 1). A column has a page
 dictionary when some text repeats and the different texts take at most 80 % of the bytes of all texts;
@@ -2336,7 +2347,7 @@ the shortest list of each kind, 1 and 1,024 rows, 1 and 1,024 shapes, and both s
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [ValueClass.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/ValueClass.java); [TimestampText.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/TimestampText.java); [MonthTable.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/MonthTable.java); [FormatReservations.java](../bundles/sirix-core/src/main/java/io/sirix/page/FormatReservations.java):`refusedValueClassMessage`
-- **Verified by:** [TimestampTextConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/TimestampTextConformanceTest.java); [TimestampTextPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/TimestampTextPropertyTest.java); [TimestampTextAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/TimestampTextAllocationTest.java); [RowPageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageConformanceTest.java)
+- **Verified by:** [TimestampTextConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/TimestampTextConformanceTest.java); [TimestampTextPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/TimestampTextPropertyTest.java); [TimestampTextAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/TimestampTextAllocationTest.java); [RowPageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageConformanceTest.java); [NumberOfBytesTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/NumberOfBytesTest.java)
 - **Evidence class:** code+test
 - **Gap/note:** The older [TemporalTextCodec.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/TemporalTextCodec.java) belongs to the string region of the slotted form and knows two of the five text forms. It goes when that region goes.
 
@@ -2360,7 +2371,8 @@ nothing about it.
 | 13 | overflow number | nothing, as 10 |
 
 Classes 3 and 9 are *text columns*, 10 and 13 have no column, all others are *number columns*. Class 14
-is reserved for times with microseconds and class 15 for times with a zone offset (FMT-269).
+is reserved for times with microseconds, class 15 for times with a zone offset, and class 16 for a
+field whose class is stated for each value (FMT-269).
 
 *Texts that become numbers.* A text MUST get one of the classes 4 to 7 and 12 exactly when it has the
 length and the separators of the form, an ASCII digit in every other place, a year from 0001 to 9999, a
@@ -2425,17 +2437,17 @@ and compare. The property test of FMT-262 covers arbitrary mixtures.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [RowPageEncoder.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageEncoder.java):`encode`; [RowFormChoice.java](../bundles/sirix-core/src/main/java/io/sirix/page/RowFormChoice.java); [ShapeCredits.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/ShapeCredits.java)
-- **Verified by:** [RowFormChoiceConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowFormChoiceConformanceTest.java); [RowPagePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPagePropertyTest.java); [ShapeAppenderTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeAppenderTest.java)
+- **Code:** [RowPageEncoder.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageEncoder.java):`encode`; [RowFormChoice.java](../bundles/sirix-core/src/main/java/io/sirix/page/RowFormChoice.java); [ShapeCredits.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/ShapeCredits.java); [DocumentPageForms.java](../bundles/sirix-core/src/main/java/io/sirix/page/DocumentPageForms.java); [RowSizeBound.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowSizeBound.java)
+- **Verified by:** [RowFormChoiceConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowFormChoiceConformanceTest.java); [RowPagePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPagePropertyTest.java); [ShapeAppenderTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeAppenderTest.java); [RowFormWriterPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowFormWriterPropertyTest.java); [RowFormWritersConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowFormWritersConformanceTest.java)
 - **Evidence class:** code+test
-- **Gap/note:** The rule and the refusals of the encoder exist; the writer that asks them does not yet. The accounts were added to the rule of the design: with that rule alone 18 of 20,725 ClickBench pages got the row form, with them 20,578 ([ROW_FORM_BUILD.md](../docs/ROW_FORM_BUILD.md)).
+- **Gap/note:** The accounts were added to the rule of the design: with that rule alone 18 of 20,725 ClickBench pages got the row form, with them 20,578 ([ROW_FORM_BUILD.md](../docs/ROW_FORM_BUILD.md)).
 
 A page that a transaction is changing has the slotted form in memory. The form on storage is chosen
 each time the page is written. It decides about bytes only: whichever form a page gets, every read gives the
 same answer (FMT-272). A writer MUST take the row form when none of the following holds and the
 image of the row page, together with the bytes that its new shapes count for, takes at
-most 90 % of the bytes of the slotted form, both before the codec of the page frame (FMT-220). It MUST take the slotted form otherwise. The choice of one
-page never fails a commit.
+most 90 % of the bytes of the slotted form, both before the byte pipeline of the resource. It MUST take the slotted form otherwise. The choice of one
+page never fails a commit. No setting of a user decides about it.
 
 | Limit | At the limit |
 |---|---|
@@ -2448,15 +2460,57 @@ page never fails a commit.
 | a link to a node key below 0, or a page key above 2^53 - 1 | slotted form |
 | a body of more than 262,080 bytes, which with its table would not fit the largest frame of page memory | slotted form |
 | a record in the overflow-slot sidecar of FMT-201's record page | slotted form |
-| a text compressed with FSST (string payload flag 1) | slotted form; a writer that wants the row form encodes the page before texts are compressed |
+| a text compressed with FSST (string payload flag 1) | the row form has the text as it was before; with more than 1,023 bytes then, or without its symbol table: slotted form |
 | a value above the inline limit of 1,023 bytes | overflow page, as in the slotted form |
 | a record in the general form, without a field table and with kind 0 in the slot directory. The writer gives it to a record that fits into 1,023 bytes only so, such as a text of 1,009 to 1,014 bytes | slotted form |
 | a record whose image is not the one the 1.0 record writer gives: a varint that is not minimal, a field that is not where the field table says, a kind, tag or flag that is not listed in FMT-261 and FMT-263, a stored hash other than 0 | slotted form |
 
+*When a page is asked.* The choice is made where the image of a record page is made, and nowhere else. Every
+way that writes document pages makes its images there, so a page is asked once for each image:
+
+| Way | When the image is made |
+|---|---|
+| commit | when the page is written, one page after the other in the order of the tree, each behind its overflow pages |
+| commit with a byte pipeline, or of a page with a symbol table or a global dictionary | ahead of the first page of the tree and on several threads; for a page with an overflow page that is not written yet, when the page is written |
+| flush within a transaction, asynchronous commit | on several threads, from a copy of the page, or from the page itself if nobody can change it any more |
+| parallel import | its workers hand over whole pages, which a flush or the commit then writes as all others |
+| page that a storage epoch spilled | when it is spilled, and its shapes count when the commit copies the image: see *A spilled page* |
+| revert | as a commit. Pages of the older revision that did not change are named again and keep their form |
+
+An image that names an overflow page without a place in the data file is never stored. A page MUST NOT be
+asked for it, so that it leaves no shape and nothing on an account. A page that is flushed, changed and
+written again in one transaction is asked again. If the first image is in the data file, its shapes stay in the
+table of the transaction then.
+
+*A spilled page.* A storage epoch writes pages into a file of its own, and a transaction may change them
+again before it commits. Such an image MUST NOT add a shape to the table, put anything on an account or keep the
+slotted form for want of room in the table. A commit that makes its images one after the other MUST store the
+same forms, shape numbers and table whether pages were spilled before it or not.
+
+When a page is spilled it therefore gets the row form if its image takes at most 90 % of the bytes of the slotted
+form, whatever its shapes would cost, and names them by numbers that mean something in this transaction only. When
+the commit copies the image, in the order of the tree, it MUST put the numbers of the table into it if the table has
+all of its shapes. Otherwise the page is asked again as if it had not been spilled. No number of the first kind may
+reach the data file.
+
+*What is compared.* The bytes of the slotted form are those of the image that this writer would write at this
+moment, with its regions, and with its texts compressed with FSST or replaced by numbers of a global
+dictionary where the resource has that. Where the encoder of that form prefers one of several codecs because
+of pages that it has written before, this preference counts as it is. Neither side counts what is outside
+of the page, such as the symbol table or the global dictionary. The writer MAY choose without making
+both images when bounds of their sizes already decide; the choice, the shapes that are added and the accounts
+MUST be the same as with both images.
+
+*A row page that changes.* The first change in a transaction gives the page the slotted form in
+memory. Nothing remembers that it was a row page: when it is written, it is asked like a new one. A fragment
+has the records that it stores and no others, and is asked by itself, so a chain of fragments can have
+both forms.
+
 *Nothing is guessed.* The encoder MUST either produce an image from which every record comes back
-byte for byte, or say that the page keeps the slotted form. It MUST NOT store a value that is only equal
-or near. Where the state of the page contradicts itself, such as an overflow value without its
-reference, the writer MUST refuse the commit.
+byte for byte, a text that was compressed with FSST as it was before, or say that the page keeps the slotted form. It MUST NOT store a value that is only equal
+or near. Where the encoder of the row form finds that the state of the page contradicts itself, such as
+an overflow value without its reference, the writer MUST refuse the commit. A writer that took the slotted form because
+of a bound has not looked.
 
 A shape that only a page in the slotted form would have used MUST NOT be added to the table.
 
@@ -2484,7 +2538,11 @@ the choice for sizes of exactly 90 % and one byte more, and for a page that is s
 shapes. Repeat a page that saves d, whose shape takes b bytes, and require the row form with the ceil(b / d)-th,
 also over several commits. Require that a page that saves nothing without its shapes puts nothing on an
 account, and that a store without a repeated shape gets no shape. In a store of objects with 105 fields
-require the row form for all but the first pages. Fill the table and require that known shapes still encode, that a new one is declined, and that
+require the row form for all but the first pages. For arbitrary pages compare form, image, shapes and accounts
+with those of a writer that makes both images of every page. For each way of the table above require row pages in the
+store, and for an image that is not stored that the shape table and the accounts are as before. Write one history with and without
+storage epochs, with pages that change after they were spilled and shapes that only a replaced image had, and require the same
+data file. Fill the table and require that known shapes still encode, that a new one is declined, and that
 the table is the same afterwards.
 
 ### FMT-266 — Shape table
@@ -2548,9 +2606,9 @@ every file, the page reads and the page writes of the same resource without the 
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [ShapeTable.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/ShapeTable.java); [ResourceShapes.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/ResourceShapes.java); [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java); [StorageEngineWriterFactory.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/StorageEngineWriterFactory.java)
-- **Verified by:** [ShapeTableStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/ShapeTableStoreConformanceTest.java); [ShapeTableHistoryPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeTableHistoryPropertyTest.java); [ShapeTableCrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/ShapeTableCrashRecoveryTest.java); [ResourceShapesTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/ResourceShapesTest.java); [ShapeTableAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeTableAllocationBudgetTest.java); [ShapeAppenderTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeAppenderTest.java)
+- **Verified by:** [ShapeTableStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/ShapeTableStoreConformanceTest.java); [ShapeTableHistoryPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeTableHistoryPropertyTest.java); [ShapeTableCrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/ShapeTableCrashRecoveryTest.java); [ResourceShapesTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/ResourceShapesTest.java); [ShapeTableAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeTableAllocationBudgetTest.java); [ShapeAppenderTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeAppenderTest.java); [RowFormShapeLifeConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/RowFormShapeLifeConformanceTest.java)
 - **Evidence class:** code+test
-- **Gap/note:** No product path adds a shape yet. The tests add shapes through the storage-engine writer.
+- **Gap/note:** The document pages add their shapes when they are written (FMT-265). Some tests add shapes of their own through the storage-engine writer.
 
 *Numbers are for ever.* A number that a committed revision gave to a shape MUST NOT mean another shape
 in any later revision. A shape is never changed or removed. A page may therefore name its shapes by
@@ -2562,6 +2620,11 @@ page, so a row page is never visible without the shapes it names. Within a commi
 written after the last page that can add a shape and before the revision root. A crash before the beacon
 leaves neither the pages nor the table reachable, and the shapes that the interrupted commit added do
 not exist; the next commit gives their numbers again.
+
+*Order.* Threads that make images at the same time number new shapes as they come to them, so two runs of one
+import can give one shape different numbers. Their pages differ without that too: the
+salt is random, and each thread has codec preferences of its own. A commit that makes its images one
+after the other gives the same numbers for the same history.
 
 *Rollback.* The shapes that a transaction adds are visible to itself only. A rollback or a failed
 commit forgets them.
@@ -2654,26 +2717,33 @@ exception, no access outside the image and no allocation beyond that of the unda
 - **Code:** [FormatReservations.java](../bundles/sirix-core/src/main/java/io/sirix/page/FormatReservations.java)
 - **Verified by:** [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`rowFormReservationsArePinned`; [RowPageDamageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageDamageConformanceTest.java); [FormatReservationsTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/FormatReservationsTest.java)
 - **Evidence class:** code+test
-- **Gap/note:** The class of the values and their purpose are fixed here; what they mean in detail is not.
+- **Gap/note:** Until 2026-12-29 bits 48–63 of the body header were reserved for the dictionary number. They are inside of what would be compressed, so a reader would have needed the dictionary to read its number. No writer had emitted a row page.
 
 A 1.0 writer MUST NOT emit any of these values, and a 1.0 reader MUST refuse each with an error that
 says what it is reserved for:
 
 | Value | Where | Reserved for |
 |---|---|---|
-| bits 48–63 of the header, not zero | body of a row page | the number of a trained dictionary that the second layer of the page was compressed with |
+| flag `0x04` | envelope of a row page | a compressed body: the codec, the length and the dictionary number of FMT-260 stand behind it |
 | bit 0 of a text descriptor | columns of a row page | texts coded with a symbol table |
+| bit 1 of a text descriptor | columns of a row page | decimal numbers with a common scale |
 | value class `14` | shapes | a time with microseconds, as two fields: day and microsecond of the day |
 | value class `15` | shapes | a time with a zone offset |
+| value class `16` | shapes | a field whose class is stated for each value |
 
-Free, and refused as unknown: flags `0x10` to `0x80` and bits 8–15 of the header, flags `0x04` to `0x40`
+A reader MUST refuse flag `0x04` before it reads any byte behind the flags, an extension block
+included: it knows neither the codec nor the dictionary. Of flag `0x04` the layout is fixed, so that a later release
+only has to change this requirement and the list of codecs of FMT-220. Of the other values only the
+purpose is fixed.
+
+Free, and refused as unknown: flags `0x10` to `0x80`, bits 8–15 and bits 46–63 of the header, flags `0x08` to `0x40`
 of the envelope of a row page, all flags of a shape-table page, bits of descriptors described as zero,
-value classes 0 and 16 to 255. A version other than 0 is refused by the common envelope (FMT-201). A
-later release takes them under FMT-403. A second layer around the page, such as Zstandard, is a codec of
-the page frame (FMT-220) and changes no byte of FMT-260 to FMT-264.
+value classes 0 and 17 to 255. A version other than 0 is refused by the common envelope (FMT-201). A
+later release takes them under FMT-403. A compressed body changes no byte of FMT-261 to FMT-264.
 
 **Acceptance criteria.** Pin each value. For each value require a refusal that names its purpose, and
-for a free neighbour one that does not.
+for a free neighbour one that does not. For flag `0x04` require the refusal of an image that ends behind the
+flags, of one whose three fields are damaged, and of one with an extension block.
 
 ### FMT-270 — Recovery, export and page tools with shapes
 
@@ -2683,7 +2753,7 @@ for a free neighbour one that does not.
 - **Code:** [ResourceShapes.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/ResourceShapes.java); [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`shapes`
 - **Verified by:** [ShapeTableStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/ShapeTableStoreConformanceTest.java); [ShapeTableCrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/ShapeTableCrashRecoveryTest.java)
 - **Evidence class:** code+test
-- **Gap/note:** No writer that a user can reach stores a row page yet; the tests of the reader do.
+- **Gap/note:** No known gap.
 
 A row page does not describe itself. Whoever reads one MUST find its shapes through the revision root:
 the revision under which the page is read, slot 14 of its root, the shape-table page, its older
@@ -2716,21 +2786,25 @@ rest of the resource reads.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [ResourceShapes.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/ResourceShapes.java); [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java)
-- **Verified by:** [ShapeTableUnusedWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ShapeTableUnusedWorkBudgetTest.java); [ShapeTableAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeTableAllocationBudgetTest.java); [RowPageAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageAllocationBudgetTest.java); [RowBytesTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/RowBytesTest.java)
+- **Verified by:** [ShapeTableUnusedWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ShapeTableUnusedWorkBudgetTest.java); [ShapeTableAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeTableAllocationBudgetTest.java); [RowPageAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageAllocationBudgetTest.java); [RowBytesTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/RowBytesTest.java); [RowFormChoiceAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowFormChoiceAllocationBudgetTest.java); [RowFormWriterWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/RowFormWriterWorkBudgetTest.java)
 - **Evidence class:** code+test
 - **Gap/note:** Counts, not times. The paired timing follows on a quiet machine.
 
 A resource without a row page MUST store the bytes, read the pages and write the pages that it would
 without FMT-260 to FMT-270, for its creation, for opening it, for every commit, and for every read.
-Opening a transaction MUST NOT look for a shape table. The one additional step of a commit is to see that no
-shape was added.
+Opening a transaction MUST NOT look for a shape table. A commit has two additional steps: it asks each document
+page for its form (FMT-265), and it sees whether a shape was added. For a page that stays in the slotted form, a
+bound that follows from what its image needed anyway answers the question unless both forms are nearly equal
+in size; only then is the size of the row form worked out. Which form is made first MAY follow from
+what earlier pages of the resource became. It is a guess about work and MUST NOT change an answer.
 
 Encoding a page MUST NOT allocate per record, row, column or value. An encoder keeps its working memory
 between pages.
 
 **Acceptance criteria.** Budgets for allocated bytes of encoding a page, decoding it, looking up a shape
 and writing a time as text, each with the absolute number. Compare the files of a resource without
-shapes byte for byte with those of a build in which the feature cannot be reached.
+shapes byte for byte with those of a build in which the feature cannot be reached. Budgets for a commit whose pages stay in the slotted form:
+how many pages were encoded in both forms, and the allocated bytes.
 
 ### FMT-272 — Row pages are read in place
 
@@ -2738,9 +2812,9 @@ shapes byte for byte with those of a build in which the feature cannot be reache
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [RowPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPage.java); [RowPageOpener.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageOpener.java); [RowRecord.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowRecord.java); [RowLeaf.java](../bundles/sirix-core/src/main/java/io/sirix/page/RowLeaf.java); [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java); [AbstractNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeReadOnlyTrx.java)
-- **Verified by:** [RowPageReaderConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageReaderConformanceTest.java); [RowRecordWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowRecordWorkBudgetTest.java); [RowPageReaderPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageReaderPropertyTest.java); [RowLeafConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowLeafConformanceTest.java); [RowFragmentMergePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowFragmentMergePropertyTest.java); [RowCursorConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/RowCursorConformanceTest.java); [RowReadAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowReadAllocationBudgetTest.java); [RowPageColumnsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/RowPageColumnsConformanceTest.java); [RowPageQueryConformanceTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/RowPageQueryConformanceTest.java); [RowReadWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/RowReadWorkBudgetTest.java); [RowAxisWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/RowAxisWorkBudgetTest.java); [RowPageMemoryConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageMemoryConformanceTest.java); [ScratchBytesTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ScratchBytesTest.java); [RowPageOwnershipConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/RowPageOwnershipConformanceTest.java)
+- **Verified by:** [RowPageReaderConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageReaderConformanceTest.java); [RowRecordWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowRecordWorkBudgetTest.java); [RowPageReaderPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageReaderPropertyTest.java); [RowLeafConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowLeafConformanceTest.java); [RowFragmentMergePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowFragmentMergePropertyTest.java); [RowCursorConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/RowCursorConformanceTest.java); [RowReadAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowReadAllocationBudgetTest.java); [RowPageColumnsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/RowPageColumnsConformanceTest.java); [RowPageQueryConformanceTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/RowPageQueryConformanceTest.java); [RowReadWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/RowReadWorkBudgetTest.java); [RowAxisWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/RowAxisWorkBudgetTest.java); [RowPageMemoryConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageMemoryConformanceTest.java); [ScratchBytesTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ScratchBytesTest.java); [RowPageOwnershipConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/RowPageOwnershipConformanceTest.java); [RowPageDetachedRecordConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/RowPageDetachedRecordConformanceTest.java)
 - **Evidence class:** code+test
-- **Gap/note:** The reader exists, the writer does not: a store gets row pages through a switch of the tests only. What the scans read is FMT-274. The place where every other reader of loaded pages stands is listed in [ROW_FORM_BUILD.md](../docs/ROW_FORM_BUILD.md).
+- **Gap/note:** What the scans read is FMT-274. The place where every other reader of loaded pages stands is listed in [ROW_FORM_BUILD.md](../docs/ROW_FORM_BUILD.md).
 
 1. *Same answer.* For each of the 1,024 node keys of a page a reader MUST give from a row page the
    answer that it gives from the slotted form of the same records: the kind, every link, both counts, the
@@ -2799,7 +2873,9 @@ shapes byte for byte with those of a build in which the feature cannot be reache
    Everything else it MAY read from the page when it is asked, wherever the reader has gone since, as a copy of a slot does. It MUST NOT hold the page for that. If the page was given back by then, the copy MUST
    fail with an error that says so, and MUST NOT answer from memory that may belong to another page. While a copy refers to a page it MUST
    say that it is bound. A copy that was unbound, changed, written or taken a snapshot of while the page was there has everything,
-   MUST NOT refer to the page any more, and answers every accessor after the page was given back.
+   MUST NOT refer to the page any more, and answers every accessor after the page was given back. A record that a caller gets from a page that is released before the record is
+   used MUST NOT refer to the page. This holds for every record of a page of rows, also for one that comes from a
+   fragment in the slotted form (rule 6).
 
 9. *Values.* A number has the type of its tag and the same bits. A text has the bytes it was written with;
    a text that is stored as a time is written from the table of months (FMT-263), and as a number it is what any
@@ -2848,7 +2924,7 @@ transaction that has changed nothing, budgets for row lookups, longs from shapes
 - **Code:** A proof obligation; its code is that of FMT-260 to FMT-272.
 - **Verified by:** [ModelHistoryConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/ModelHistoryConformanceTest.java); [ShapeTableCrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/ShapeTableCrashRecoveryTest.java); [RowPagePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPagePropertyTest.java)
 - **Evidence class:** test
-- **Gap/note:** The requirement is a proof obligation for each step that changes what is written or how it is read. For the first blocks this is the shape table in the store, and the round trip of every page of every history through encoder and decoder. The reader and the writer have to run the same histories against the row form.
+- **Gap/note:** The requirement is a proof obligation for each step that changes what is written or how it is read. The histories run with the choice of the writer, and with either form forced on every page or on some of them.
 
 For every history of a resource the store MUST give back every committed revision completely and
 unchanged, whichever form its pages have. A change to the row form, to the shape table or to the choice
@@ -3448,7 +3524,7 @@ refusal; write the image a 1.0 writer emits for the same content and require tha
 - **Gap/note:** Three rows are open and block the freeze, four are left out; the inventory gives the reasons. The identifiers of the page-body, region, chunk and overflow codecs, of the projection slot layouts and of the forms the inventory names with a colon are literals in the code, not constants. A new one is found only when a store holds it, not when the code declares it. A form listed as part of another one is not looked for separately.
 
 The [inventory](FMT-corpus-inventory.md) MUST list every form (FMT-404) of every page kind, every
-record kind, index kind and index key type, every versioning type with the restore windows 1, 2, 3
+record kind in each form of a document page that can hold it (FMT-265), every value class of a row (FMT-263), index kind and index key type, every versioning type with the restore windows 1, 2, 3
 and 8, every resource setting with each value of a boolean one, and these extremes: a resource
 without a commit, an empty document and an emptied one, a full record page and a full inner page, a
 record and a key too large for their page, a deleted record, more revisions than the ring of a

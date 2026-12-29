@@ -10,6 +10,7 @@ import io.sirix.cache.IndexLogKey;
 import io.sirix.index.IndexType;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageConstants;
+import io.sirix.page.SlottedPages;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.json.BasicJsonDBStore;
@@ -85,6 +86,7 @@ final class VersioningColumnScanTest {
 
   @ParameterizedTest
   @EnumSource(VersioningType.class)
+  @SlottedPages("fragments merged from their columns")
   void columnPathAgreesWithRecordPathAndGroundTruth(final VersioningType versioning) throws Exception {
     dbDir = Files.createTempDirectory("sirix-versioning-column-");
     shred(versioning);
@@ -156,6 +158,7 @@ final class VersioningColumnScanTest {
    */
   @ParameterizedTest
   @EnumSource(value = VersioningType.class, mode = EnumSource.Mode.EXCLUDE, names = {"FULL"})
+  @SlottedPages("fragments merged from their columns")
   void wideObjectWithoutNameRegionFallsBackWithoutUndercount(final VersioningType versioning) throws Exception {
     dbDir = Files.createTempDirectory("sirix-versioning-wide-object-");
     final StringBuilder json = new StringBuilder(4_096).append("[{\"target\":7");
@@ -203,6 +206,7 @@ final class VersioningColumnScanTest {
    */
   @ParameterizedTest
   @EnumSource(VersioningType.class)
+  @SlottedPages("fragments merged from their columns")
   void overflowValueNeverResurrectsOrDisappearsFromColumnCounts(final VersioningType versioning) throws Exception {
     dbDir = Files.createTempDirectory("sirix-versioning-overflow-column-");
     // The inline limit is a hard storage invariant across generic and fused direct-write paths.
@@ -325,6 +329,7 @@ final class VersioningColumnScanTest {
   /** A third, disjoint partial delta remains exact under DIFFERENTIAL's cumulative-delta merge. */
   @ParameterizedTest
   @EnumSource(value = VersioningType.class, names = {"DIFFERENTIAL"})
+  @SlottedPages("fragments merged from their columns")
   void differentialThirdRevisionMergesDisjointDeltasCorrectly(final VersioningType versioning) throws Exception {
     dbDir = Files.createTempDirectory("sirix-versioning-differential-mask-");
     shred(versioning);
@@ -374,6 +379,7 @@ final class VersioningColumnScanTest {
    */
   @ParameterizedTest
   @EnumSource(value = VersioningType.class, mode = EnumSource.Mode.EXCLUDE, names = {"FULL"})
+  @SlottedPages("fragments merged from their columns")
   void mixedTypeFragmentsMergeBothColumns(final VersioningType versioning) throws Exception {
     dbDir = Files.createTempDirectory("sirix-versioning-mixed-");
     shred(versioning);
@@ -435,6 +441,7 @@ final class VersioningColumnScanTest {
    */
   @ParameterizedTest
   @EnumSource(value = VersioningType.class, mode = EnumSource.Mode.EXCLUDE, names = {"FULL"})
+  @SlottedPages("fragments merged from their columns")
   void inexactThresholdsMergeThroughTheDecimalKernel(final VersioningType versioning) throws Exception {
     dbDir = Files.createTempDirectory("sirix-versioning-inexact-");
     shred(versioning);
@@ -488,6 +495,7 @@ final class VersioningColumnScanTest {
    */
   @ParameterizedTest
   @EnumSource(value = VersioningType.class, mode = EnumSource.Mode.EXCLUDE, names = {"FULL"})
+  @SlottedPages("fragments merged from their columns")
   void disjunctionsMergeMixedTypeFragments(final VersioningType versioning) throws Exception {
     dbDir = Files.createTempDirectory("sirix-versioning-mixed-or-");
     shred(versioning);
@@ -542,6 +550,7 @@ final class VersioningColumnScanTest {
    */
   @ParameterizedTest
   @EnumSource(value = VersioningType.class, mode = EnumSource.Mode.EXCLUDE, names = {"FULL"})
+  @SlottedPages("fragments merged from their columns")
   void fusedPredicatesServeFromReconstructedPages(final VersioningType versioning) throws Exception {
     dbDir = Files.createTempDirectory("sirix-versioning-fused-");
     shred(versioning);
@@ -602,6 +611,7 @@ final class VersioningColumnScanTest {
    */
   @ParameterizedTest
   @EnumSource(value = VersioningType.class, names = {"DIFFERENTIAL", "INCREMENTAL", "SLIDING_SNAPSHOT"})
+  @SlottedPages("fragments merged from their columns")
   void fusedStringPredicatesServeFromReconstructedPages(final VersioningType versioning) throws Exception {
     dbDir = Files.createTempDirectory("sirix-versioning-fused-str-");
     shred(versioning);

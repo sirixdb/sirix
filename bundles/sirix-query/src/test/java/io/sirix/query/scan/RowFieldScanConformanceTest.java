@@ -5,7 +5,6 @@ package io.sirix.query.scan;
 
 import io.brackit.query.Query;
 import io.sirix.access.Databases;
-import io.sirix.access.trx.page.RowPagesSwitch;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonResourceSession;
@@ -13,6 +12,7 @@ import io.sirix.cache.IndexLogKey;
 import io.sirix.index.IndexType;
 import io.sirix.io.StorageType;
 import io.sirix.node.NodeKind;
+import io.sirix.page.ForcedForms;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.row.RowLanes;
 import io.sirix.page.row.ValueClass;
@@ -119,7 +119,7 @@ final class RowFieldScanConformanceTest {
         var chain = SirixCompileChain.createWithJsonStore(store)) {
       for (int i = 0; i < queries.size(); i++) {
         final boolean rows = !mixed || i % 2 == 0;
-        try (final RowPagesSwitch _ = RowPagesSwitch.on((_, _) -> rows)) {
+        try (final ForcedForms _ = ForcedForms.on((_, _) -> rows)) {
           new Query(chain, queries.get(i)).evaluate(context);
         }
       }

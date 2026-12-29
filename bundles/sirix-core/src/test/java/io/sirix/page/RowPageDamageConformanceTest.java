@@ -5,6 +5,7 @@ package io.sirix.page;
 
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.UnsupportedFormatVersionException;
+import io.sirix.node.ByteArrayBytesIn;
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesIn;
 import io.sirix.page.row.RowPageDecoder;
@@ -15,6 +16,7 @@ import io.sirix.page.row.ShapeFixture;
 import io.sirix.page.row.ShapeTable;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
@@ -81,7 +83,9 @@ final class RowPageDamageConformanceTest {
       f0220000000000000e | f0220000000000004e | a bit that is not assigned
       f0220000000000000e00 | f0220000000000000e01 | a bit that is not assigned
       0d0c00000000 | 0d0c00400000   | a bit that is not assigned
-      0d0c00000000 | 0d0c00000700   | dictionary 7
+      0d0c00000000 | 0d0c00800000   | a bit that is not assigned
+      0d0c00000000 | 0d0c00000100   | a bit that is not assigned
+      0d0c00000000 | 0d0c00000080   | a bit that is not assigned
       0e000d0c   | 0f000d0c         | its gaps as a lane and as a list
       0e000d0c   | 0e000d3c         | more shapes than rows
       0100000200 | 0400000200       | it names shape 4, the shape table has 4
@@ -112,7 +116,9 @@ final class RowPageDamageConformanceTest {
       64000000   | 01000000         | a number column has an impossible divisor
       64000000   | 00000008         | a number column has an impossible divisor
       0001030200 | 0101030200       | symbol table
-      0001030200 | 0201030200       | a text column has an unknown form
+      0001030200 | 0201030200       | decimal numbers with a common scale
+      0402c63b   | 0602c63b         | decimal numbers with a common scale
+      0001030200 | 0801030200       | a text column has an unknown form
       0001030200 | 0001200200       | a text column has an impossible width
       0001030200 | 0001030300       | a dictionary of texts has an impossible size
       0402c63b   | 0400c63b         | a text column has an impossible width
@@ -413,6 +419,30 @@ final class RowPageDamageConformanceTest {
     assertTrue(message.contains("its rows are divided in another way than the writer does"), message);
   }
 
+  /** FMT-269: the reservation is refused at the flag, whatever stands behind it and whoever reads the page. */
+  @Test
+  void aCompressedBodyIsRefusedAtItsFlag() {
+    // Page key 1, revision 9, no salt: Zstandard, a body of 60 bytes, no dictionary; then each field damaged.
+    final String front = "160004" + "0109";
+    for (final String image : new String[] {front + "05" + "3c" + "00" + "28b52ffd", front + "05" + "3c" + "07",
+        front + "ff" + "8000" + "ffffffff", front, "160004", "160007" + "0109", "160084" + "ff", "160084",
+        "16000c", "1600fc"}) {
+      final byte[] bytes = HexFormat.of().parseHex(image);
+      for (final Executable reader : List.<Executable>of(() -> RowPageCheck.check(bytes, ShapeTable.EMPTY),
+          () -> new PagePersister().deserializePage(RowPageFixture.CONFIG, new ByteArrayBytesIn(bytes),
+              SerializationType.DATA))) {
+        assertEquals("The body of the row page is compressed — flag 0x04 of the envelope of a row page is reserved for "
+            + "compressed bodies and is not supported in this version; the page was written by a newer version",
+            assertThrows(IllegalStateException.class, reader, image).getMessage(), image);
+      }
+    }
+    for (final String free : new String[] {"160008", "160010", "160020", "160040"}) {
+      final String message = String.valueOf(assertThrows(IllegalStateException.class,
+          () -> RowPageCheck.check(HexFormat.of().parseHex(free + "0109"), ShapeTable.EMPTY)).getMessage());
+      assertTrue(message.startsWith("Unknown page envelope flags") && !message.contains("reserved"), message);
+    }
+  }
+
   @Test
   void anErrorInFrontOfThePageKeySaysSo() {
     for (final String image : new String[] {"16", "1600", "160000", "16000080"}) {
@@ -436,8 +466,9 @@ final class RowPageDamageConformanceTest {
       assertTrue(String.valueOf(refusal.getMessage()).startsWith("Damaged row page "), refusal::getMessage);
       return true;
     } catch (final IllegalStateException refusal) {
-      // The flags and the extension block that every page has (FMT-203).
-      assertTrue(String.valueOf(refusal.getMessage()).matches("(?i).*page (envelope flags|extension).*"),
+      // The flags and the extension block that every page has (FMT-203), and the reserved flag (FMT-269).
+      assertTrue(String.valueOf(refusal.getMessage())
+                       .matches("(?i).*page (envelope flags|extension|is reserved for compressed bodies).*"),
           refusal::getMessage);
       return true;
     }

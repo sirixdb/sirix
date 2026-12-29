@@ -8,7 +8,6 @@ import io.brackit.query.QueryException;
 import io.brackit.query.compiler.optimizer.PredicateNode;
 import io.sirix.access.Databases;
 import io.sirix.access.trx.node.json.objectvalue.NumberValue;
-import io.sirix.access.trx.page.RowPagesSwitch;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
@@ -16,6 +15,7 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.cache.IndexLogKey;
 import io.sirix.index.IndexType;
 import io.sirix.io.StorageType;
+import io.sirix.page.ForcedForms;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.row.RowLanes;
 import io.sirix.page.row.ValueClass;
@@ -237,12 +237,18 @@ final class RowPredicateConformanceTest {
   // ==================== THE STORE ====================
 
   private void write(final List<String> queries) {
-    try (final RowPagesSwitch _ = RowPagesSwitch.on()) {
-      writeSlotted(queries);
+    try (final ForcedForms _ = ForcedForms.rows()) {
+      load(queries);
     }
   }
 
   private void writeSlotted(final List<String> queries) {
+    try (final ForcedForms _ = ForcedForms.slotted()) {
+      load(queries);
+    }
+  }
+
+  private void load(final List<String> queries) {
     try (var store = BasicJsonDBStore.newBuilder().location(directory).storageType(StorageType.FILE_CHANNEL).build();
         var context =
             SirixQueryContext.createWithJsonStoreAndCommitStrategy(store, SirixQueryContext.CommitStrategy.AUTO);
@@ -567,7 +573,7 @@ final class RowPredicateConformanceTest {
   @Test
   void minusInfinityIsTheSmallestNumber() {
     write(List.of("jn:store('db','r','[{\"d\":2.5e0},{\"d\":-1.0e300}]')"));
-    try (final RowPagesSwitch _ = RowPagesSwitch.on();
+    try (final ForcedForms _ = ForcedForms.rows();
         final Database<JsonResourceSession> database = Databases.openJsonDatabase(directory.resolve("db"));
         final JsonResourceSession session = database.beginResourceSession("r");
         final JsonNodeTrx writer = session.beginNodeTrx()) {

@@ -6,14 +6,15 @@ package io.sirix.crash;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
-import io.sirix.access.trx.page.RowPagesSwitch;
+import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.crash.ModelHistory.Epochs;
 import io.sirix.crash.ModelHistory.Revision;
 import io.sirix.io.StorageType;
 import io.sirix.page.RowPageStoreCheck;
-import io.sirix.page.RowPagesInStores;
+import io.sirix.page.ForcedForms;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterAll;
@@ -58,18 +59,20 @@ final class ModelHistoryConformanceTest {
   private static final int HISTORIES = Integer.getInteger("sirix.rowform.histories", 1);
   private static final long FIRST_SEED = Long.getLong("sirix.rowform.firstSeed", 1);
   private static final int STEPS = 10;
+  private static final int CHANGES_OF_A_FLUSH = 5;
 
   private static final Covered COVERED = new Covered();
 
-  /** In which form the pages of a document are stored: as the writer does, all as rows, or either. */
+  /** In which form the pages of a document are stored: as FMT-265 says, or as the test says. */
   enum Form {
-    SLOTTED, ROWS, MIXED;
+    WRITER, SLOTTED, ROWS, MIXED;
 
-    RowPagesSwitch on(final long seed) {
+    ForcedForms on(final long seed) {
       return switch (this) {
-        case SLOTTED -> RowPagesSwitch.on((_, _) -> false);
-        case ROWS -> RowPagesSwitch.on();
-        case MIXED -> RowPagesSwitch.on((pageKey, revision) -> asRows(seed, pageKey, revision));
+        case WRITER -> ForcedForms.counted();
+        case SLOTTED -> ForcedForms.slotted();
+        case ROWS -> ForcedForms.rows();
+        case MIXED -> ForcedForms.on((pageKey, revision) -> asRows(seed, pageKey, revision));
       };
     }
 
@@ -95,8 +98,8 @@ final class ModelHistoryConformanceTest {
   static void report() {
     System.out.println("MODEL_HISTORIES seeds=" + FIRST_SEED + ".." + (FIRST_SEED + HISTORIES - 1) + " histories="
         + COVERED.histories + " revisions=" + COVERED.revisions + " crashes=" + COVERED.crashes + " revisionsRead="
-        + ModelHistory.REVISIONS_READ + " rowPages=" + RowPagesInStores.rowPages() + " slottedPages="
-        + RowPagesInStores.slottedPages() + " declined=" + RowPagesInStores.declined());
+        + ModelHistory.REVISIONS_READ + " rowPages=" + ForcedForms.rowPages() + " slottedPages="
+        + ForcedForms.slottedPages() + " declined=" + ForcedForms.declined());
   }
 
   /** Without this the histories say nothing about fragments of both forms in one chain. */
@@ -129,6 +132,7 @@ final class ModelHistoryConformanceTest {
     final List<Arguments> settings = new ArrayList<>();
     for (final VersioningType versioning : VersioningType.values()) {
       for (final int window : new int[] {1, 2, 3, 8}) {
+        settings.add(Arguments.of(versioning, window, Form.WRITER));
         settings.add(Arguments.of(versioning, window, Form.SLOTTED));
         settings.add(Arguments.of(versioning, window, window % 2 == 0
             ? Form.MIXED
@@ -136,6 +140,16 @@ final class ModelHistoryConformanceTest {
       }
     }
     return settings.stream();
+  }
+
+  /**
+   * A transaction that writes its pages at the commit or that a history has spill them, or one that also writes them
+   * into the data file after every few changes. Both may change the same pages again.
+   */
+  private static JsonNodeTrx writer(final JsonResourceSession session, final long seed) {
+    return Epochs.of(session.getResourceConfig().maxNumberOfRevisionsToRestore, seed) == Epochs.DATA_FILE
+        ? session.beginNodeTrx(CHANGES_OF_A_FLUSH, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)
+        : session.beginNodeTrx();
   }
 
   private static Database<JsonResourceSession> create(final Path path, final VersioningType versioning,
@@ -171,12 +185,12 @@ final class ModelHistoryConformanceTest {
   void everyRevisionIsReadBackAfterEveryCommitAndReopen(final VersioningType versioning, final int window,
       final Form form) throws IOException {
     for (long seed = FIRST_SEED; seed < FIRST_SEED + HISTORIES; seed++) {
-      final ModelHistory history = new ModelHistory(seed, versioning, window);
+      final ModelHistory history = new ModelHistory(seed, versioning, window, Epochs.of(window, seed));
       final Path path = directory.resolve("reopened-" + seed);
-      try (final RowPagesSwitch _ = form.on(seed)) {
+      try (final ForcedForms _ = form.on(seed)) {
         try (final Database<JsonResourceSession> database = create(path, versioning, window);
             final JsonResourceSession session = database.beginResourceSession(RESOURCE);
-            final JsonNodeTrx writer = session.beginNodeTrx()) {
+            final JsonNodeTrx writer = writer(session, seed)) {
           history.begin(session, writer);
         }
         requireStore(path, history);
@@ -193,7 +207,7 @@ final class ModelHistoryConformanceTest {
                 history.truncate(writer);
               }
             }
-            try (final JsonNodeTrx writer = session.beginNodeTrx()) {
+            try (final JsonNodeTrx writer = writer(session, seed)) {
               history.step(writer);
             }
             history.requireEveryRevision(session);
@@ -215,13 +229,13 @@ final class ModelHistoryConformanceTest {
   void everyRevisionIsReadBackFromTheFilesOfEachCommit(final VersioningType versioning, final int window,
       final Form form) throws IOException {
     for (long seed = FIRST_SEED; seed < FIRST_SEED + HISTORIES; seed++) {
-      final ModelHistory history = new ModelHistory(1_000_000 + seed, versioning, window);
+      final ModelHistory history = new ModelHistory(1_000_000 + seed, versioning, window, Epochs.of(window, seed));
       final Path path = directory.resolve("kept-" + seed);
       final List<List<@Nullable Revision>> stored = new ArrayList<>();
-      try (final RowPagesSwitch _ = form.on(seed)) {
+      try (final ForcedForms _ = form.on(seed)) {
         try (final Database<JsonResourceSession> database = create(path, versioning, window);
             final JsonResourceSession session = database.beginResourceSession(RESOURCE);
-            final JsonNodeTrx writer = session.beginNodeTrx()) {
+            final JsonNodeTrx writer = writer(session, seed)) {
           history.begin(session, writer);
           for (int step = 0; step < STEPS; step++) {
             history.step(writer);
@@ -260,7 +274,7 @@ final class ModelHistoryConformanceTest {
 
   private void crash(final VersioningType versioning, final int window, final Form form, final long seed)
       throws IOException {
-    final ModelHistory history = new ModelHistory(2_000_000 + seed, versioning, window);
+    final ModelHistory history = new ModelHistory(2_000_000 + seed, versioning, window, Epochs.of(window, seed));
     final Path path = directory.resolve("recorded-" + seed);
     final PowerLossRecorder recorder = new PowerLossRecorder();
     final List<List<@Nullable Revision>> stored = new ArrayList<>();
@@ -269,10 +283,10 @@ final class ModelHistoryConformanceTest {
         : 0;
     String where = "while recording";
     PowerLossRecordingStorage.install(path, recorder);
-    try (final RowPagesSwitch _ = form.on(seed)) {
+    try (final ForcedForms _ = form.on(seed)) {
       try (final Database<JsonResourceSession> database = create(path, versioning, window);
           final JsonResourceSession session = database.beginResourceSession(RESOURCE);
-          final JsonNodeTrx writer = session.beginNodeTrx()) {
+          final JsonNodeTrx writer = writer(session, seed)) {
         history.begin(session, writer);
         for (int step = 0; step < STEPS; step++) {
           if (step >= first) {

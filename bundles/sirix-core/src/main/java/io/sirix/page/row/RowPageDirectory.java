@@ -119,15 +119,11 @@ final class RowPageDirectory {
     require(length >= RowPageLayout.HEADER_BYTES, "its body ends in the header");
     final long header = HeapBits.decodeAt(body, 0, Long.SIZE);
     at = RowPageLayout.HEADER_BYTES;
-    final int dictionary = (int) (header >>> RowPageLayout.DICTIONARY_SHIFT);
-    if (dictionary != 0) {
-      throw damage(FormatReservations.refusedRowPageDictionaryMessage(dictionary));
-    }
     flags = (int) header & 0xFF;
     require((header & RowPageLayout.ZERO_HEADER_BITS) == 0 && (flags & ~RowPageLayout.KNOWN_FLAGS) == 0,
         "its header has a bit that is not assigned");
     rows = ((int) (header >>> RowPageLayout.ROWS_SHIFT) & RowPageLayout.TEN_BITS) + 1;
-    shapes = ((int) (header >>> RowPageLayout.SHAPES_SHIFT) & RowPageLayout.TEN_BITS) + 1;
+    shapes = RowPageLayout.shapesOf(header);
     readShapes(table);
     readCodes();
     readGaps((int) (header >>> RowPageLayout.FIRST_SLOT_SHIFT) & RowPageLayout.TEN_BITS);
@@ -457,8 +453,8 @@ final class RowPageDirectory {
 
   private void readTextColumn(final int column) {
     final int descriptor = readUnsigned(Short.BYTES, "columns");
-    if ((descriptor & RowPageLayout.TEXT_CODED) != 0) {
-      throw damage(FormatReservations.refusedCodedTextColumnMessage());
+    if ((descriptor & RowPageLayout.TEXT_RESERVED_BITS) != 0) {
+      throw damage(FormatReservations.refusedTextColumnMessage(descriptor));
     }
     final int width = descriptor >>> RowPageLayout.COLUMN_WIDTH_SHIFT & RowPageLayout.WIDTH_MASK;
     require((descriptor & RowPageLayout.TEXT_ZERO_BITS) == 0, "a text column has an unknown form");

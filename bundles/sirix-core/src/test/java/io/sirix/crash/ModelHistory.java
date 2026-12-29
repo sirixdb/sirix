@@ -29,7 +29,7 @@ import io.sirix.index.IndexType;
 import io.sirix.index.SearchMode;
 import io.sirix.index.path.json.JsonPCRCollector;
 import io.sirix.index.redblacktree.keyvalue.NodeReferences;
-import io.sirix.page.RowPagesInStores;
+import io.sirix.page.ForcedForms;
 import io.sirix.page.row.ShapeFixture;
 import io.sirix.page.row.ShapeFixture.Shape;
 import io.sirix.service.json.shredder.JsonShredder;
@@ -63,6 +63,24 @@ final class ModelHistory {
   /** How often a revision was read completely, for the line that a run ends with. */
   static final LongAdder REVISIONS_READ = new LongAdder();
 
+  /** Where the pages go that a transaction writes ahead of its commit. */
+  enum Epochs {
+    /** It writes none. */
+    NONE,
+    /** Into the data file, with the numbers that they keep. */
+    DATA_FILE,
+    /** Into the spill file, from which the commit takes those that were not changed again. */
+    SPILL_FILE;
+
+    /** Each history has one of them, and each setting gets all of them. */
+    static Epochs of(final int window, final long seed) {
+      return values()[Math.floorMod(seed + window, values().length)];
+    }
+  }
+
+  /** Before one of so many changes the pages are written into the spill file. */
+  private static final int CHANGES_OF_A_SPILL = 4;
+
   /** A committed revision: the document, its shapes and what the first complete read said beside that. */
   static final class Revision {
     final ModelDocument document;
@@ -91,16 +109,10 @@ final class ModelHistory {
       Float.MIN_VALUE, new BigDecimal("1.50"), new BigDecimal("1.5"), new BigDecimal("1E+400"), new BigDecimal("-1E-400"),
       new BigInteger("9223372036854775808"), BigInteger.TWO.pow(700).negate(), BigInteger.TEN.pow(3_000)};
 
-  /**
-   * Texts of these lengths can have a record just above the inline limit, which is stored whole in an
-   * overflow page. A writer of a resource with FULL versioning misreads such a record on the branch this
-   * was written for. Main has the repair (#1682, TXN-202); with it this exception has to go.
-   */
-  private static final int FIRST_MISREAD_LENGTH = 990;
-  private static final int LAST_MISREAD_LENGTH = 1_030;
-
-  private final boolean avoidMisreadTexts;
   private final Random random;
+  private final Epochs epochs;
+  /** On its own, so that a history has the same changes wherever its pages go. */
+  private final Random spills;
   /** Element r is revision r; element 0 is the empty resource. */
   final List<@Nullable Revision> revisions = new ArrayList<>();
   final List<String> log = new ArrayList<>();
@@ -108,9 +120,10 @@ final class ModelHistory {
   private Map<Integer, Shape> shapes = new HashMap<>();
   private int nextShape;
 
-  ModelHistory(final long seed, final VersioningType versioning, final int window) {
+  ModelHistory(final long seed, final VersioningType versioning, final int window, final Epochs epochs) {
     random = new Random(seed * 1_000 + versioning.ordinal() * 100L + window);
-    avoidMisreadTexts = versioning == VersioningType.FULL;
+    this.epochs = epochs;
+    spills = new Random(seed);
     revisions.add(null);
   }
 
@@ -239,6 +252,10 @@ final class ModelHistory {
   }
 
   private void change(final JsonNodeTrx writer) {
+    if (epochs == Epochs.SPILL_FILE && spills.nextInt(CHANGES_OF_A_SPILL) == 0) {
+      log.add("spill");
+      writer.getStorageEngineWriter().asyncFlushStorageEpoch();
+    }
     final List<Node> nodes = document.nodes();
     final Node node = nodes.get(random.nextInt(nodes.size()));
     final int action = random.nextInt(10);
@@ -445,16 +462,10 @@ final class ModelHistory {
   private String text() {
     return switch (random.nextInt(8)) {
       case 0, 1 -> ODD_TEXTS[random.nextInt(ODD_TEXTS.length)];
-      case 2 -> "x".repeat(length(random.nextInt(20_000)));
-      case 3 -> "z".repeat(length(1_000 + random.nextInt(50)));
+      case 2 -> "x".repeat(random.nextInt(20_000));
+      case 3 -> "z".repeat(1_000 + random.nextInt(50));
       default -> key();
     };
-  }
-
-  private int length(final int length) {
-    return avoidMisreadTexts && length >= FIRST_MISREAD_LENGTH && length <= LAST_MISREAD_LENGTH
-        ? LAST_MISREAD_LENGTH + 1
-        : length;
   }
 
   /** One of few texts, so that an index has several nodes for it. */
@@ -499,7 +510,7 @@ final class ModelHistory {
     revision.shapes.forEach((number, shape) -> assertEquals(shape, number < table.size()
         ? table.get(number)
         : null, () -> "shape " + number));
-    if (RowPagesInStores.rowPages() == 0) {
+    if (ForcedForms.rowPages() == 0) {
       assertEquals(revision.shapes.size(), table.size(), "shapes that nobody added");
     }
     if (revision.table == null) {

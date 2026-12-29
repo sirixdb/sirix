@@ -46,8 +46,13 @@ final class RowBodyEncoder {
   /** Values of one kind for each row. */
   private final long[] perRow = new long[RowPageLayout.MAX_ROWS];
 
-  /** Encode the records, of which there is at least one. */
-  void encode(final RowRecords records) {
+  /**
+   * Encode the records, of which there is at least one.
+   *
+   * @param valueBytes the columns of the values with their descriptors, dictionaries and texts have at least so many
+   * @return {@code false} if the body has more than {@code mostBytes}; there is none then
+   */
+  boolean encode(final RowRecords records, final long mostBytes, final long valueBytes) {
     rows.split(records);
     values.collect(records, rows);
     out.size = 0;
@@ -70,11 +75,19 @@ final class RowBodyEncoder {
       flags |= RowPageLayout.FLAG_LISTED;
       writeListed();
     }
+    final long rowWords = leastBytesOfRowWords();
+    // A page near the limit is often told by this, before its texts are compared with each other.
+    if (out.size + rowWords + valueBytes > mostBytes) {
+      return false;
+    }
     values.placeTexts(rows, records.texts, out);
     if (values.startBits > 0) {
       flags |= RowPageLayout.FLAG_OWN_TEXTS;
     }
     values.describe(out);
+    if (out.size + rowWords + values.leastBytesOfValues() > mostBytes) {
+      return false;
+    }
     writeRowWords();
     for (int shape = 0; shape < shapes; shape++) {
       writeValueWords(shape);
@@ -82,6 +95,7 @@ final class RowBodyEncoder {
     values.writeTexts(rows, records.texts, out);
     out.set(0, flags | (rows.rows - 1L) << RowPageLayout.ROWS_SHIFT | (shapes - 1L) << RowPageLayout.SHAPES_SHIFT
         | (long) records.slot[0] << RowPageLayout.FIRST_SLOT_SHIFT, Long.BYTES);
+    return true;
   }
 
   /** Put the numbers of the shapes into the body. */
@@ -128,6 +142,14 @@ final class RowBodyEncoder {
     for (int i = 0; i < rows.listed; i++) {
       out.append(rows.listedValues[i], 1 << size);
     }
+  }
+
+  private long leastBytesOfRowWords() {
+    long width = 0;
+    for (final int laneWidth : lanes.widths) {
+      width += laneWidth;
+    }
+    return width * rows.rows + 7 >>> 3;
   }
 
   private void writeRowWords() {

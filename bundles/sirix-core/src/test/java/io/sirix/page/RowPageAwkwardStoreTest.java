@@ -16,6 +16,7 @@ import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -42,6 +43,19 @@ final class RowPageAwkwardStoreTest {
 
   @TempDir
   Path directory;
+
+  private ForcedForms forms;
+
+  /** The test takes the slotted form of each page and makes the row form itself. */
+  @BeforeEach
+  void keepThePagesSlotted() {
+    forms = ForcedForms.slotted();
+  }
+
+  @AfterEach
+  void letTheWriterChoose() {
+    forms.close();
+  }
 
   @AfterEach
   void clearGlobalCaches() {

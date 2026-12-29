@@ -1,6 +1,7 @@
 package io.sirix.format.corpus;
 
 import com.google.gson.JsonArray;
+import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import io.brackit.query.atomic.QNm;
@@ -52,6 +53,13 @@ final class CorpusMembers {
   /** The names of the sparse columns, a number behind each, and how many there are. */
   private static final String SPARSE = "sparse";
   private static final int SPARSE_COLUMNS = 60;
+
+  /**
+   * Keeps every document page in the slotted form: a resource that stores hashes has no row page (FMT-265). For
+   * the members that hold a form of that page which the same data in rows would not have.
+   */
+  private static final UnaryOperator<ResourceConfiguration.Builder> SLOTTED =
+      settings -> settings.hashType(HashType.ROLLING);
 
   private CorpusMembers() {}
 
@@ -187,6 +195,41 @@ final class CorpusMembers {
     return records;
   }
 
+  /** Records of few shapes with a value of every class that a row can have (FMT-263). */
+  private static JsonArray rows(final int count) {
+    final Instant start = Instant.parse("2024-01-01T00:00:00Z");
+    final JsonArray records = new JsonArray(count);
+    for (int i = 0; i < count; i++) {
+      final String second = start.plusSeconds(i * 86_461L).toString();
+      final JsonObject record = new JsonObject();
+      record.addProperty("id", i);
+      record.addProperty("steps", i * 1_000);
+      record.addProperty("large", 10_000_000_000L + i);
+      record.addProperty("real", i / 8.0);
+      record.addProperty("price", new BigDecimal("1.10").add(BigDecimal.valueOf(i)));
+      record.addProperty("active", i % 3 == 0);
+      record.addProperty("text", "text number " + i);
+      record.addProperty("group", "group " + i % 5);
+      record.addProperty("day", second.substring(0, 10));
+      record.addProperty("local", second.substring(0, 19));
+      record.addProperty("spaced", second.substring(0, 19).replace('T', ' '));
+      record.addProperty("at", second);
+      record.addProperty("exactly", second.substring(0, 19) + ".125Z");
+      record.add("nothing", JsonNull.INSTANCE);
+      final JsonArray tags = new JsonArray();
+      tags.add("tag " + i % 7);
+      tags.add(i);
+      tags.add(true);
+      tags.add(JsonNull.INSTANCE);
+      record.add("tags", tags);
+      if (i % 2 == 0) {
+        record.add("within", JsonHistory.record("{\"id\":" + i + "}"));
+      }
+      records.add(record);
+    }
+    return records;
+  }
+
   /** The changes every setting is tried with: update, insert, delete, in revisions of their own. */
   private static void change(final JsonHistory history, final int records) {
     history.set(7, "name", "changed").set(records - 1, "id", -1).commit();
@@ -232,7 +275,7 @@ final class CorpusMembers {
       history.load(records(3)).commit();
       history.remove(2).remove(1).remove(0).commit();
     }));
-    members.add(json("json-values", settings -> settings, history -> {
+    members.add(json("json-values", SLOTTED, history -> {
       history.load(values()).commit();
       history.set(0, "double", -0.0d)
              .set(0, "float", 1.5f)
@@ -243,6 +286,21 @@ final class CorpusMembers {
              .commit();
       history.set(0, "string", "y".repeat(100_000)).commit();
       history.removeField(0, "string").commit();
+    }));
+    members.add(json("json-rows", settings -> settings.storeDiffs(false), history -> {
+      history.load(rows(400)).commit();
+      // Fragments of a few rows out of order, and rows whose revisions differ.
+      for (int i = 0; i < 30; i++) {
+        history.set(i * 13, "id", -i);
+        if (i % 10 == 9) {
+          history.commit();
+        }
+      }
+      history.set(5, "real", 0.1d).set(6, "real", -0.0d).commit();
+      history.remove(200).remove(120).remove(119).commit();
+      history.set(17, "text", "y".repeat(100_000)).set(18, "id", BigInteger.TWO.pow(20_000)).commit();
+      history.append(JsonHistory.record("{\"id\":1,\"another\":{\"list\":[[],{},[true,null,2,\"three\"]]}}")).commit();
+      history.set(396, "group", "changed").commit();
     }));
     // Without change files: their reader refuses a number of more than 1,024 digits.
     members.add(json("json-huge-number", settings -> settings.storeDiffs(false), history -> {
@@ -262,7 +320,7 @@ final class CorpusMembers {
              .commit();
       history.append(JsonHistory.record("{\"" + "n".repeat(5_000) + "\":\"" + "v".repeat(3_000) + "\"}")).commit();
     }));
-    members.add(json("json-real-numbers", settings -> settings, history -> {
+    members.add(json("json-real-numbers", SLOTTED, history -> {
       final SplittableRandom random = new SplittableRandom(SEED);
       final JsonArray records = new JsonArray();
       for (int i = 0; i < 600; i++) {
@@ -306,7 +364,7 @@ final class CorpusMembers {
       history.truncateTo(1);
       history.set(2, "name", "after the truncate").commit();
     }));
-    members.add(json("json-wide", settings -> settings.storeNodeHistory(false).storeDiffs(false), history -> {
+    members.add(json("json-wide", settings -> SLOTTED.apply(settings).storeNodeHistory(false).storeDiffs(false), history -> {
       // More pages than one inner page lists one by one, and more row groups than one summary covers.
       final JsonArray records = new JsonArray();
       final JsonObject record = JsonHistory.record("{\"a\":1,\"b\":\"same\",\"c\":true}");
@@ -433,14 +491,16 @@ final class CorpusMembers {
       history.append(large).commit();
     }));
     members.add(setting("json-without-extras",
-        settings -> settings.buildPathSummary(false)
+        settings -> SLOTTED.apply(settings)
+                           .buildPathSummary(false)
                             .storeChildCount(false)
                             .storeDiffs(false)
                             .storeNodeHistory(false)
                             .verifyChecksumsOnRead(false)
                             .regionCompressionType(RegionCompressionType.NONE)));
     members.add(setting("json-with-extras",
-        settings -> settings.buildPathStatistics(true)
+        settings -> SLOTTED.apply(settings)
+                           .buildPathStatistics(true)
                             .requirePreconditions(true)
                             .repairBulkInsertHashes(true)
                             .useTextCompression(true)
@@ -537,7 +597,7 @@ final class CorpusMembers {
              .commit();
       history.insert(40, JsonHistory.record("{\"id\":2000,\"group\":\"between\"}")).commit();
     }));
-    members.add(json("json-projection-of-inserts", settings -> settings, history -> {
+    members.add(json("json-projection-of-inserts", SLOTTED, history -> {
       // Nearly every record lies between two others, so that the labels of their order have no pattern.
       final SplittableRandom random = new SplittableRandom(SEED);
       history.load(codes(3)).index(codeProjection()).commit();
@@ -595,7 +655,7 @@ final class CorpusMembers {
     members.add(new CorpusMember("json-temporal-aggregate", CorpusProfile.DEFAULT,
         Set.of(CorpusVariation.PUBLICATION_IDENTITY), member -> {
           try (JsonHistory history = new JsonHistory(member,
-              CorpusHistory.settings("json-temporal-aggregate").validTimePaths("validFrom", "validTo"))) {
+              SLOTTED.apply(CorpusHistory.settings("json-temporal-aggregate")).validTimePaths("validFrom", "validTo"))) {
             history.load(typedRecords(300)).index(projection(0, null));
             temporalAggregate(history);
             history.commit();
@@ -680,7 +740,7 @@ final class CorpusMembers {
       final Set<CorpusVariation> variations = profile == CorpusProfile.NATIVE_CODEC
           ? Set.of(CorpusVariation.PLATFORM_COMPRESSOR)
           : Set.of();
-      members.add(json(name, profile, variations, settings -> settings, history -> {
+      members.add(json(name, profile, variations, SLOTTED, history -> {
         history.load(typedRecords(300)).index(projection(0, null)).commit();
         if (profile == CorpusProfile.PLAIN_COLUMNS) {
           // No appended record: a reader with other switches refuses an open row group of this profile. The

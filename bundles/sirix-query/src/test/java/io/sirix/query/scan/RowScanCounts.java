@@ -6,7 +6,6 @@ package io.sirix.query.scan;
 import com.sun.management.ThreadMXBean;
 import io.brackit.query.Query;
 import io.sirix.access.Databases;
-import io.sirix.access.trx.page.RowPagesSwitch;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonResourceSession;
@@ -15,7 +14,7 @@ import io.sirix.cache.IndexLogKey;
 import io.sirix.index.IndexType;
 import io.sirix.index.projection.ProjectionIndexCatalog;
 import io.sirix.page.KeyValueLeafPage;
-import io.sirix.page.RowPagesInStores;
+import io.sirix.page.ForcedForms;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.SirixStringSerializer;
@@ -46,7 +45,7 @@ import java.util.concurrent.TimeUnit;
  * <em>Work</em>): the tables of docs/ROW_FORM_BUILD.md.
  *
  * <pre>
- *   RowScanCounts load SLOTTED|ROWS SH1|CLICKBENCH|JSONBENCH STORE SOURCE
+ *   RowScanCounts load SLOTTED|ROWS|WRITER SH1|CLICKBENCH|JSONBENCH STORE SOURCE
  *   RowScanCounts forms STORE DATABASE RESOURCE
  *   RowScanCounts allocation|callgrind WORKLOAD STORE QUERIES|all WARMUP [cold|warm]
  * </pre>
@@ -81,12 +80,12 @@ public final class RowScanCounts {
     // Two of the loaders end the process.
     Runtime.getRuntime()
            .addShutdownHook(new Thread(() -> System.out.println(
-               "row pages " + RowPagesInStores.rowPages() + ", others " + RowPagesInStores.declined())));
-    if (arguments[1].equals("ROWS")) {
-      try (final RowPagesSwitch _ = RowPagesSwitch.on()) {
-        load(arguments[2], store, arguments[4]);
-      }
-    } else {
+               "row pages " + ForcedForms.rowPages() + ", others " + ForcedForms.declined())));
+    try (final ForcedForms _ = switch (arguments[1]) {
+      case "ROWS" -> ForcedForms.rows();
+      case "SLOTTED" -> ForcedForms.slotted();
+      default -> ForcedForms.counted();
+    }) {
       load(arguments[2], store, arguments[4]);
     }
   }
@@ -200,14 +199,14 @@ public final class RowScanCounts {
           }
           System.gc();
           final long reads = EngineWorkCounters.SCRATCH_READ_BORROWS.read();
-          final long expanded = RowPagesInStores.expandedPages();
+          final long expanded = ForcedForms.expandedPages();
           final long bytes = threads.getTotalThreadAllocatedBytes();
           final long start = System.nanoTime();
           final String answer = answer(store, context, query.getValue());
           final long nanos = System.nanoTime() - start;
           final long bytesAfter = threads.getTotalThreadAllocatedBytes();
           final long readsAfter = EngineWorkCounters.SCRATCH_READ_BORROWS.read();
-          final long expandedAfter = RowPagesInStores.expandedPages();
+          final long expandedAfter = ForcedForms.expandedPages();
           if (callgrind) {
             dump(store, context, query.getValue(), cold);
           }

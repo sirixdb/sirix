@@ -1087,7 +1087,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
 
   /** {@link #moveOnRows} has put the cursor on the record. */
   private static final int ROW_BOUND = 0;
-  /** The newest thing that the page says of the slot is that its record was removed. */
+  /** The page has no record there: the newest thing that it says is that it was removed, or it says nothing. */
   private static final int ROW_REMOVED = 1;
   /** The page itself does not have the record; an overflow page may. */
   private static final int ROW_ELSEWHERE = 2;
@@ -1117,8 +1117,12 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   private boolean moveBesideRows(final long nodeKey, final int kindId) {
     return switch (kindId) {
       case RowRecord.GONE -> false;
-      case RowRecord.NO_ROW -> bindSlotBesideRows(nodeKey, currentPage, currentRows,
-          StorageEngineReader.recordPageOffset(nodeKey), null) == ROW_BOUND || leaveRows(nodeKey);
+      case RowRecord.NO_ROW -> switch (bindSlotBesideRows(nodeKey, currentPage, currentRows,
+          StorageEngineReader.recordPageOffset(nodeKey), null)) {
+        case ROW_BOUND -> true;
+        case ROW_REMOVED -> false;
+        default -> leaveRows(nodeKey);
+      };
       default -> leaveRows(nodeKey);
     };
   }
@@ -1182,13 +1186,20 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   private int bindSlotBesideRows(final long nodeKey, final KeyValueLeafPage page, final RowPage rows,
       final int slotOffset, final @Nullable PageGuard newGuard) {
     final KeyValueLeafPage rest = page.slottedRest();
-    if (rest == null || !rest.hasSlot(slotOffset) || rest.isFusedOverflowDescriptor(slotOffset)) {
+    if (rest == null || !rest.hasSlot(slotOffset)) {
+      return page.getPageReference(nodeKey) == null
+          ? ROW_REMOVED
+          : ROW_ELSEWHERE;
+    }
+    if (rest.isFusedOverflowDescriptor(slotOffset)) {
       return ROW_ELSEWHERE;
     }
     final int kindId = rest.getSlotNodeKindId(slotOffset);
     if (kindId == 0) {
-      // Stored without a directory kind, as a removed marker is: the object path parses it.
-      return ROW_ELSEWHERE;
+      // Stored without a directory kind, as a removed marker is. The object path parses what is none.
+      return rest.isRemovedMarker(slotOffset)
+          ? ROW_REMOVED
+          : ROW_ELSEWHERE;
     }
     final NodeKind kind = NodeKind.getKind((byte) kindId);
     final ImmutableNode singleton = getSingletonForKind(kind);
