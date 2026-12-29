@@ -813,7 +813,7 @@ final class ProjectionIndexRowGroupCodec {
   }
 
   // No callbacks between unpacking and the last read. Neither array escapes the reader thread.
-  // Each decoder thread keeps two 1,024-int arrays (8 KiB of data) instead of allocating them per page.
+  // Reuse two 1,024-int arrays per decoder thread to avoid allocating 8 KiB per page.
   @SuppressWarnings("java:S5164")
   private static final ThreadLocal<DecodeLengths> DECODE_LENGTHS = ThreadLocal.withInitial(DecodeLengths::new);
 
