@@ -5,9 +5,11 @@ package io.sirix.access;
 
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.exception.SirixDatabaseLockException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.spec.Verifies;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.function.BiPredicate;
@@ -19,12 +21,17 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
 
+import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.times;
 
 /** TXN-617: {@code false} says that the path is taken and nothing else; a failure is raised. */
 @Isolated
@@ -65,7 +72,9 @@ final class DatabaseCreationFailureTest {
     assertEquals("kept", Files.readString(blocker));
   }
 
-  /** Each step of a creation, in its order: the folders, the settings, and what they are moved from. */
+  /**
+   * Each step of a creation, in its order: the folders, the settings, and what they are moved from.
+   */
   @ParameterizedTest
   @ValueSource(strings = {"createDirectories", "createDirectory", "createTempFile"})
   @Verifies("TXN-617")
@@ -95,6 +104,92 @@ final class DatabaseCreationFailureTest {
     assertNames(path, failure);
     assertSame(FAILURE, rootCause(failure));
     assertTrue(Databases.existsDatabase(path));
+  }
+
+  /** What a crash leaves right before the settings take their place: every other file is there. */
+  @Test
+  @Verifies("TXN-617")
+  void aCreationCutOffBeforeItsSettingsIsNoDatabaseAndCanBeRemoved() {
+    final Path path = directory.resolve("bt");
+    final Path crashed = directory.resolve("crashed");
+    failing((method, target) -> {
+      if (method.equals("move") && target.startsWith(path)) {
+        copy(path, crashed);
+        return true;
+      }
+      return false;
+    }, () -> assertThrows(SirixIOException.class, () -> Databases.createJsonDatabase(new DatabaseConfiguration(path))));
+    assertTrue(Files.exists(crashed.resolve("resources")), "the creation was not cut off where the test wants it");
+
+    assertFalse(Databases.existsDatabase(crashed));
+    Databases.removeDatabase(crashed);
+
+    assertFalse(Files.exists(crashed));
+    assertCanBeCreated(crashed);
+  }
+
+  @Test
+  @Verifies("JAPI-308")
+  void createAndOpenAnswersNullForATakenDirectoryAndLeavesItAlone() throws IOException {
+    final Path path = Files.createDirectory(directory.resolve("bt"));
+    final Path other = Files.writeString(path.resolve("other.txt"), "kept");
+
+    assertNull(Databases.createAndOpenJsonDatabase(new DatabaseConfiguration(path)));
+    assertNull(Databases.createAndOpenXmlDatabase(new DatabaseConfiguration(path)));
+
+    assertEquals("kept", Files.readString(other));
+  }
+
+  /**
+   * Between two holds of the lock another process could take the new database, or make its opening
+   * fail.
+   */
+  @Test
+  @Verifies("JAPI-308")
+  void createAndOpenHoldsTheOwnershipFromTheCreationOn() {
+    final Path path = directory.resolve("bt");
+    try (MockedStatic<DatabaseLock> locks = mockStatic(DatabaseLock.class, CALLS_REAL_METHODS)) {
+      try (Database<JsonResourceSession> database =
+          requireNonNull(Databases.createAndOpenJsonDatabase(new DatabaseConfiguration(path)))) {
+        locks.verify(() -> DatabaseLock.acquire(any()), times(1));
+        assertTrue(database.listResources().isEmpty());
+        assertThrows(SirixDatabaseLockException.class, () -> DatabaseLock.acquire(path));
+      }
+      DatabaseLock.acquire(path).close();
+    }
+  }
+
+  @Test
+  @Verifies("TXN-617")
+  void aNewDatabaseThatCannotBeOpenedLeavesThePathFree() {
+    final Path path = directory.resolve("bt");
+    final IllegalStateException unreadable = new IllegalStateException("unreadable settings");
+
+    final SirixIOException failure;
+    try (MockedStatic<DatabaseConfiguration> settings = mockStatic(DatabaseConfiguration.class, invocation -> {
+      if (invocation.getMethod().getName().equals("deserialize")) {
+        throw unreadable;
+      }
+      return invocation.callRealMethod();
+    })) {
+      failure = assertThrows(SirixIOException.class,
+          () -> Databases.createAndOpenXmlDatabase(new DatabaseConfiguration(path)));
+    }
+
+    assertNames(path, failure);
+    assertSame(unreadable, rootCause(failure));
+    assertFalse(Files.exists(path), "the attempt left something behind");
+    assertCanBeCreated(path);
+  }
+
+  private static void copy(final Path source, final Path target) {
+    try (var paths = Files.walk(source)) {
+      for (final Path path : paths.toList()) {
+        Files.copy(path, target.resolve(source.relativize(path)));
+      }
+    } catch (final IOException e) {
+      throw new UncheckedIOException(e);
+    }
   }
 
   private static void assertCanBeCreated(final Path path) {

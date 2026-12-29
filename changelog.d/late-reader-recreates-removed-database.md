@@ -9,5 +9,6 @@ section: Fixed
 - **Creating a database says why it failed.** `Databases.createJsonDatabase` and `createXmlDatabase`
   return `false` only if the directory already has contents. A filesystem failure, which was also
   answered with `false`, is now a `SirixIOException` with the path and the cause. The stores name what
-  takes the path, and no longer remove an existing database because they could not read its directory
+  takes the path, and no longer remove an existing database because they could not read its directory.
+  A crash while a database is created no longer leaves one that can be neither opened nor removed
   ([TXN-617](spec/TXN-transactions-durability.md#txn-617--creating-a-database-says-why-it-failed)).

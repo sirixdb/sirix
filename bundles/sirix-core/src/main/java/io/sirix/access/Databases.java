@@ -302,7 +302,53 @@ public final class Databases {
     return createTheDatabase(dbConfig.setDatabaseType(DatabaseType.JSON));
   }
 
+  /**
+   * Create an XML database and open it without giving its ownership up in between, so that no other
+   * process can use the new database first.
+   *
+   * @param dbConfig config which is used for the database, including storage location
+   * @return the open, empty database, or {@code null} if the directory already has contents, which
+   *         stay as they are (JAPI-308)
+   * @throws SirixIOException if the filesystem refuses the creation; the path is free again
+   * @throws SirixDatabaseLockException if another process is creating or using the database
+   */
+  public static @Nullable Database<XmlResourceSession> createAndOpenXmlDatabase(final DatabaseConfiguration dbConfig) {
+    return createTheDatabase(dbConfig.setDatabaseType(DatabaseType.XML),
+        (path, lock) -> openOwnedDatabase(path, lock, createAdminUser(), DatabaseType.XML));
+  }
+
+  /**
+   * Create a JSON database and open it without giving its ownership up in between, so that no other
+   * process can use the new database first.
+   *
+   * @param dbConfig config which is used for the database, including storage location
+   * @return the open, empty database, or {@code null} if the directory already has contents, which
+   *         stay as they are (JAPI-308)
+   * @throws SirixIOException if the filesystem refuses the creation; the path is free again
+   * @throws SirixDatabaseLockException if another process is creating or using the database
+   */
+  public static @Nullable Database<JsonResourceSession> createAndOpenJsonDatabase(
+      final DatabaseConfiguration dbConfig) {
+    return createTheDatabase(dbConfig.setDatabaseType(DatabaseType.JSON),
+        (path, lock) -> openOwnedDatabase(path, lock, createAdminUser(), DatabaseType.JSON));
+  }
+
+  /** What becomes of the ownership of a database that has just been created. */
+  @FunctionalInterface
+  private interface NewDatabaseOwner<T> {
+    /** Takes the ownership over, or fails and leaves it with the caller. */
+    T take(Path canonicalPath, DatabaseLock ownership);
+  }
+
   private static boolean createTheDatabase(final DatabaseConfiguration dbConfig) {
+    return createTheDatabase(dbConfig, (path, ownership) -> {
+      ownership.close();
+      return Boolean.TRUE;
+    }) != null;
+  }
+
+  private static <T> @Nullable T createTheDatabase(final DatabaseConfiguration dbConfig,
+      final NewDatabaseOwner<T> owner) {
     requireNonNull(dbConfig);
     ResourceAccessScope.checkDatabase(dbConfig.getDatabaseFile(), true);
     // Preserve fail-fast lifecycle admission before waiting, without holding the monitor at the gate.
@@ -311,7 +357,7 @@ public final class Databases {
       if (Files.exists(path)) {
         try {
           if (hasDatabaseContents(path)) {
-            return false;
+            return null;
           }
         } catch (final IOException e) {
           throw creationFailure(path, e);
@@ -319,22 +365,23 @@ public final class Databases {
         checkNotRemoving(canonicalDatabasePath(path));
       }
     }
-    // Creation replaces an existing database on some paths, so it takes the exclusive database hold
-    // and is ordered against removal and against every resource operation in that database.
+    // The exclusive database hold orders creation against removal and against every resource operation
+    // in that database.
     try (var gate = MutationGate.acquireDatabase(dbConfig.getDatabaseFile())) {
       synchronized (Databases.class) {
-        return createTheDatabaseUnderGate(dbConfig);
+        return createTheDatabaseUnderGate(dbConfig, owner);
       }
     }
   }
 
-  private static boolean createTheDatabaseUnderGate(final DatabaseConfiguration dbConfig) {
+  private static <T> @Nullable T createTheDatabaseUnderGate(final DatabaseConfiguration dbConfig,
+      final NewDatabaseOwner<T> owner) {
     initAllocator(dbConfig.getMaxSegmentAllocationSize());
 
     final Path databaseFile = dbConfig.getDatabaseFile();
     try {
       if (Files.exists(databaseFile) && hasDatabaseContents(databaseFile)) {
-        return false;
+        return null;
       }
       // The new directory names are durable here; the entries created inside the database directory
       // below are covered by the settings replacement's barrier on it (TXN-616).
@@ -345,16 +392,33 @@ public final class Databases {
 
     final Path canonicalPath = canonicalDatabasePath(databaseFile);
     checkNotRemoving(canonicalPath);
-    final Exception failure;
-    try (final DatabaseLock ownership = DatabaseLock.acquire(canonicalPath)) {
+    final DatabaseLock ownership = DatabaseLock.acquire(canonicalPath);
+    Exception failure = null;
+    T owned = null;
+    try {
       // Another creator may have published the database after our initial empty-directory check.
       // Recheck while owning the lock before creating, serializing, or cleaning up any files.
       if (hasDatabaseContents(canonicalPath)) {
-        return false;
+        return null;
       }
-      failure = createDatabaseFiles(dbConfig, canonicalPath);
+      try {
+        createDatabaseFiles(dbConfig, canonicalPath);
+        owned = owner.take(canonicalPath, ownership);
+      } catch (final IOException | RuntimeException creationFailure) {
+        failure = creationFailure;
+        // The directory holds nothing of this attempt afterwards (TXN-617).
+        try {
+          removeDatabaseFiles(canonicalPath);
+        } catch (final IOException | RuntimeException cleanupFailure) {
+          failure.addSuppressed(cleanupFailure);
+        }
+      }
     } catch (final IOException e) {
       throw creationFailure(canonicalPath, e);
+    } finally {
+      if (owned == null) {
+        ownership.close();
+      }
     }
     if (failure != null) {
       try {
@@ -364,42 +428,26 @@ public final class Databases {
       }
       throw creationFailure(canonicalPath, failure);
     }
-    return true;
+    return owned;
   }
 
-  /**
-   * Create the files of a new database in a directory whose lock the caller holds.
-   *
-   * @return {@code null}, or the failure, after which the directory holds nothing of this attempt
-   *         (TXN-617)
-   */
-  private static @Nullable Exception createDatabaseFiles(final DatabaseConfiguration dbConfig,
-      final Path canonicalPath) {
-    try {
-      for (final DatabaseConfiguration.DatabasePaths paths : DatabaseConfiguration.DatabasePaths.values()) {
-        if (paths == DatabaseConfiguration.DatabasePaths.LOCK) {
-          continue; // Acquiring ownership already created the persistent lock file.
-        }
-        final Path toCreate = canonicalPath.resolve(paths.getFile());
-        if (paths.isFolder()) {
-          Files.createDirectory(toCreate);
-        } else {
-          Files.createFile(toCreate);
-        }
+  /** Create the files of a new database in a directory whose lock the caller holds. */
+  private static void createDatabaseFiles(final DatabaseConfiguration dbConfig, final Path canonicalPath)
+      throws IOException {
+    for (final DatabaseConfiguration.DatabasePaths paths : DatabaseConfiguration.DatabasePaths.values()) {
+      if (paths == DatabaseConfiguration.DatabasePaths.LOCK
+          || paths == DatabaseConfiguration.DatabasePaths.CONFIG_BINARY) {
+        // Acquiring ownership already created the persistent lock file. The settings appear complete, by
+        // the rename below: after a crash an empty file would pass for a database that neither opens nor
+        // can be removed (TXN-617).
+        continue;
       }
-      if (dbConfig.getDatabaseId() == 0) {
-        dbConfig.setDatabaseId(mintDatabaseId(canonicalPath));
-      }
-      DatabaseConfiguration.serialize(dbConfig);
-      return null;
-    } catch (final IOException | RuntimeException failure) {
-      try {
-        removeDatabaseFiles(canonicalPath);
-      } catch (final IOException | RuntimeException cleanupFailure) {
-        failure.addSuppressed(cleanupFailure);
-      }
-      return failure;
+      Files.createDirectory(canonicalPath.resolve(paths.getFile()));
     }
+    if (dbConfig.getDatabaseId() == 0) {
+      dbConfig.setDatabaseId(mintDatabaseId(canonicalPath));
+    }
+    DatabaseConfiguration.serialize(dbConfig);
   }
 
   private static SirixIOException creationFailure(final Path databaseFile, final Exception cause) {
@@ -761,16 +809,7 @@ public final class Databases {
       // publishing a database. A mere .lock file is not evidence that a process still owns it.
       final DatabaseLock lock = DatabaseLock.acquire(canonicalPath);
       try {
-        final DatabaseConfiguration dbConfig = DatabaseConfiguration.deserialize(canonicalPath);
-        checkDatabaseType(dbConfig, databaseType);
-        final Database<M> database = createLocalDatabase(dbConfig, user);
-        // A new instance holds no IN_MEMORY state: what an earlier one left on disk goes (TXN-615).
-        ((LocalDatabase<?, ?>) database).retireInMemoryLeftovers();
-        // An interrupted replacement is resolved before anything reads the resources (TXN-405).
-        ((LocalDatabase<?, ?>) database).recoverInterruptedReplacements();
-        final OpenDatabase<M> owner = new OpenDatabase<>(canonicalPath, database, lock);
-        OPEN_DATABASES.put(canonicalPath, owner);
-        return owner.newHandle(user);
+        return openOwnedDatabase(canonicalPath, lock, user, databaseType);
       } catch (final RuntimeException | Error e) {
         try {
           lock.close();
@@ -780,6 +819,24 @@ public final class Databases {
         throw e;
       }
     }
+  }
+
+  /**
+   * Open the database whose lock the caller holds, inside the monitor of this class. The ownership
+   * passes to the open database, or stays with the caller if this fails.
+   */
+  private static <M extends ResourceSession<R, W>, R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & NodeCursor> Database<M> openOwnedDatabase(
+      final Path canonicalPath, final DatabaseLock lock, final User user, final DatabaseType databaseType) {
+    final DatabaseConfiguration dbConfig = DatabaseConfiguration.deserialize(canonicalPath);
+    checkDatabaseType(dbConfig, databaseType);
+    final Database<M> database = createLocalDatabase(dbConfig, user);
+    // A new instance holds no IN_MEMORY state: what an earlier one left on disk goes (TXN-615).
+    ((LocalDatabase<?, ?>) database).retireInMemoryLeftovers();
+    // An interrupted replacement is resolved before anything reads the resources (TXN-405).
+    ((LocalDatabase<?, ?>) database).recoverInterruptedReplacements();
+    final OpenDatabase<M> owner = new OpenDatabase<>(canonicalPath, database, lock);
+    OPEN_DATABASES.put(canonicalPath, owner);
+    return owner.newHandle(user);
   }
 
   private static Path canonicalDatabasePath(final Path path) {

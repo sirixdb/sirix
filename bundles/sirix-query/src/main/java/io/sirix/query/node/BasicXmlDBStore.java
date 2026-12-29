@@ -9,6 +9,7 @@ import io.sirix.access.ResourceAccessScope;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.query.ImplicitRevisionResolver;
 import io.sirix.query.MutationAuthorization;
+import io.sirix.query.NewDatabase;
 import io.sirix.query.TakenDatabasePath;
 import io.sirix.access.Databases;
 import io.sirix.access.MutationGate;
@@ -382,14 +383,10 @@ public final class BasicXmlDBStore implements XmlDBStore {
   public XmlDBCollection create(final String name) {
     final DatabaseConfiguration dbConf = new DatabaseConfiguration(resolveForCreate(location.resolve(name)));
     try (var gate = MutationGate.acquireDatabase(dbConf.getDatabaseFile())) {
-      if (!Databases.createXmlDatabase(dbConf)) {
-        if (Databases.existsDatabase(dbConf.getDatabaseFile())) {
-          throw new DocumentException("Document with name %s exists!", name);
-        }
-        throw new DocumentException("Could not create document with name %s", name);
+      final var database = Databases.createAndOpenXmlDatabase(dbConf);
+      if (database == null) {
+        throw TakenDatabasePath.refusal(name, dbConf.getDatabaseFile());
       }
-
-      final var database = Databases.openXmlDatabase(dbConf.getDatabaseFile());
       databases.add(database);
 
       final XmlDBCollection collection = new XmlDBCollectionImpl(name, database, resourceOptions, implicitRevisions);
@@ -431,19 +428,17 @@ public final class BasicXmlDBStore implements XmlDBStore {
   private XmlDBCollection createCollection(final String collName, final @Nullable String optResName,
       final NodeSubtreeParser parser, final XmlStoreOptions options) {
     // The call's choices apply to the resource it creates; the collection keeps the store's.
-    final XmlResourceOptions created = resourceOptions.with(options);
+    final XmlResourceOptions settings = resourceOptions.with(options);
     final String commitMessage = options.commitMessage();
     final Instant commitTimestamp = options.commitTimestamp();
     final Path dbPath = resolveForCreate(location.resolve(collName));
     final DatabaseConfiguration dbConf = new DatabaseConfiguration(dbPath);
-    try (var gate = MutationGate.acquireDatabase(dbPath)) {
-      createDatabase(collName, dbConf);
-      final var database = Databases.openXmlDatabase(dbPath);
-      databases.add(database);
+    try (var gate = MutationGate.acquireDatabase(dbPath); final var created = createNew(collName, dbConf)) {
+      final var database = created.database();
       final String resName = optResName != null
           ? optResName
-          : "resource" + (database.listResources().size() + 1);
-      if (!database.createResource(created.create(resName, commitTimestamp))) {
+          : "resource1";
+      if (!created.createResource(settings.create(resName, commitTimestamp))) {
         MutationAuthorization.requireStore(collName, resName, true);
       }
       final XmlDBCollection collection =
@@ -451,11 +446,11 @@ public final class BasicXmlDBStore implements XmlDBStore {
       collections.put(database, collection);
 
       try (final XmlResourceSession resourceSession = database.beginResourceSession(resName);
-          final XmlNodeTrx wtx = created.beginImportTrx(resourceSession)) {
+          final XmlNodeTrx wtx = settings.beginImportTrx(resourceSession)) {
         parser.parse(new SubtreeBuilder(collection, wtx, InsertPosition.AS_FIRST_CHILD, Collections.emptyList()));
         wtx.commit(commitMessage, commitTimestamp);
       }
-      return collection;
+      return created.keep(collection);
     } catch (final SirixException e) {
       throw new DocumentException(e.getCause());
     }
@@ -474,23 +469,21 @@ public final class BasicXmlDBStore implements XmlDBStore {
   public XmlDBCollection create(final String collName, final @Nullable Stream<NodeSubtreeParser> parsers,
       final XmlStoreOptions options) {
     requireNonNull(collName);
-    final XmlResourceOptions created = resourceOptions.with(requireNonNull(options));
+    final XmlResourceOptions settings = resourceOptions.with(requireNonNull(options));
     if (parsers == null) {
       return null;
     }
     final Path dbPath = resolveForCreate(location.resolve(collName));
     final DatabaseConfiguration dbConf = new DatabaseConfiguration(dbPath);
-    try (var gate = MutationGate.acquireDatabase(dbPath)) {
-      createDatabase(collName, dbConf);
-      final var database = Databases.openXmlDatabase(dbConf.getDatabaseFile());
-      databases.add(database);
+    try (var gate = MutationGate.acquireDatabase(dbPath); final var created = createNew(collName, dbConf)) {
+      final var database = created.database();
       final XmlDBCollection collection =
           new XmlDBCollectionImpl(collName, database, resourceOptions, implicitRevisions);
       // Register before importing, as the sibling creation sites do: `collections` and `databases`
       // must agree on what this store holds open, or a lookup mid-import wraps the database twice.
       collections.put(database, collection);
       final var imports = new ArrayList<Future<?>>();
-      int i = database.listResources().size() + 1;
+      int i = 1;
       // Resources close in reverse order: workers must finish before their source stream closes.
       try (parsers;
           final ExecutorService importPool = Executors.newFixedThreadPool(Runtime.getRuntime().availableProcessors())) {
@@ -498,12 +491,12 @@ public final class BasicXmlDBStore implements XmlDBStore {
         while ((parser = parsers.next()) != null) {
           final NodeSubtreeParser nextParser = parser;
           final String resourceName = "resource" + i++;
-          if (!database.createResource(created.create(resourceName, null))) {
+          if (!created.createResource(settings.create(resourceName, null))) {
             MutationAuthorization.requireStore(collName, resourceName, true);
           }
           imports.add(importPool.submit(() -> {
             try (final XmlResourceSession resourceSession = database.beginResourceSession(resourceName);
-                final XmlNodeTrx wtx = created.beginImportTrx(resourceSession)) {
+                final XmlNodeTrx wtx = settings.beginImportTrx(resourceSession)) {
               nextParser.parse(
                   new SubtreeBuilder(collection, wtx, InsertPosition.AS_FIRST_CHILD, Collections.emptyList()));
               wtx.commit();
@@ -521,7 +514,7 @@ public final class BasicXmlDBStore implements XmlDBStore {
           throw new DocumentException(e);
         }
       }
-      return collection;
+      return created.keep(collection);
     } catch (final ExecutionException e) {
       throw new DocumentException(e.getCause());
     } catch (final SirixRuntimeException e) {
@@ -555,37 +548,39 @@ public final class BasicXmlDBStore implements XmlDBStore {
     }
   }
 
-  private void createDatabase(final String name, final DatabaseConfiguration configuration) {
-    try {
-      // spec: TXN-617 -- false says only that the path is taken; a filesystem failure is raised, before
-      // anything is removed.
-      if (!Databases.createXmlDatabase(configuration)
-          && !(removeIfExisting(name, configuration) && Databases.createXmlDatabase(configuration))) {
-        throw TakenDatabasePath.refusal(name, configuration.getDatabaseFile());
-      }
-    } catch (final SirixRuntimeException e) {
-      throw new DocumentException(e, "Could not create document with name %s: %s", name, e.getMessage());
-    }
+  /**
+   * Create the database {@code name}, which removes itself on close unless the caller keeps it
+   * (JAPI-308).
+   */
+  private NewDatabase<XmlResourceSession> createNew(final String name, final DatabaseConfiguration configuration) {
+    final NewDatabase<XmlResourceSession> created = NewDatabase.create(name, configuration,
+        Databases::createAndOpenXmlDatabase, () -> removeDatabase(configuration));
+    databases.add(created.database());
+    return created;
   }
 
   private boolean removeIfExisting(final String name, final DatabaseConfiguration dbConfig) {
     try (var gate = MutationGate.acquireDatabase(dbConfig.getDatabaseFile())) {
       if (Databases.existsDatabase(dbConfig.getDatabaseFile())) {
         MutationAuthorization.requireDelete(name);
-        try {
-          final Predicate<Database<XmlResourceSession>> databasePredicate = currDatabase -> !currDatabase.isOpen()
-              || currDatabase.getDatabaseConfig().getDatabaseFile().equals(dbConfig.getDatabaseFile());
-
-          databases.removeIf(databasePredicate);
-          collections.keySet().removeIf(databasePredicate);
-          Databases.removeDatabase(dbConfig.getDatabaseFile());
-        } catch (final SirixRuntimeException e) {
-          throw new DocumentException(e);
-        }
+        removeDatabase(dbConfig);
         return true;
       }
 
       return false;
+    }
+  }
+
+  private void removeDatabase(final DatabaseConfiguration dbConfig) {
+    try {
+      final Predicate<Database<XmlResourceSession>> databasePredicate = currDatabase -> !currDatabase.isOpen()
+          || currDatabase.getDatabaseConfig().getDatabaseFile().equals(dbConfig.getDatabaseFile());
+
+      databases.removeIf(databasePredicate);
+      collections.keySet().removeIf(databasePredicate);
+      Databases.removeDatabase(dbConfig.getDatabaseFile());
+    } catch (final SirixRuntimeException e) {
+      throw new DocumentException(e);
     }
   }
 

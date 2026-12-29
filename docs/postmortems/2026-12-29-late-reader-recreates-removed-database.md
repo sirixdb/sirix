@@ -18,15 +18,23 @@
   - `createJsonDatabase` answered `false` for every I/O failure too, and the store turned both into one
     message. Nobody could see which of them had happened. A store also took a failure to *look at* an
     existing database for "it exists" and removed it.
+  - Found while proving the repair: a creation made an *empty* `dbsetting.obj` first and replaced it by the
+    finished one later. A crash in between left files that pass for a database, but opening and removing
+    both failed on the empty settings, so the name was stuck.
 - Fix: a closed storage refuses a reader, decided under the lock that `close` takes. A close that has
   returned is therefore final. Creating a database raises an I/O failure with its path and cause, and
-  `false` means only that the directory is taken; a store names what it found there.
+  `false` means only that the directory is taken; a store names what it found there. The settings file
+  appears complete and last. The loss itself
+  needed no late reader: any failed creation, unreadable input or crash after the removal had the same
+  end. So a store no longer replaces a database at all
+  ([JAPI-308](../../spec/JAPI-java-api.md#japi-308--a-store-creates-only-a-database-that-is-not-there)).
 - Why tests missed it: the window is the moment between the removal and the next creation. No test
   removed a database while a reader was on its way to the storage.
 - Regression test: `LateReaderAfterRemovalTest` holds a reader at the storage until the removal is done.
   On the code before, it fails with "the late reader put the directory of the removed database back", for
   both storages, and for a removed resource. `DatabaseCreationFailureTest` and
-  `StoreCreationFailureTest` cover the reason and the untouched old database.
+  `StoreCreationFailureTest` cover the reason and the untouched old database, `TakenDatabaseNameTest`
+  and `TakenShredderTargetTest` the refusal of a taken name.
 - Evidence for the CI failure: the failing test method itself, with its read-ahead workers held until the
   directory was gone, failed 5 of 5 times, twice with the message and stack of the CI run. With the
   repair, held in the same way, it passed 5 of 5 times.

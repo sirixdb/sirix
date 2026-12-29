@@ -1,6 +1,7 @@
 package io.sirix.rest.crud
 
 import io.brackit.query.atomic.QNm
+import io.brackit.query.jdm.DocumentException
 import io.brackit.query.node.parser.DocumentParser
 import io.brackit.query.node.parser.NodeSubtreeParser
 import io.brackit.query.node.stream.ArrayStream
@@ -87,15 +88,22 @@ class StoreMutationBoundaryTest {
 
     @ParameterizedTest
     @ValueSource(ints = [1, 2, 3, 4, 5])
-    fun xmlReplacementRequiresDeleteAtEveryParserEntryPoint(overload: Int) {
+    fun xmlCreateNeverReplacesADatabaseWhateverRolesAreHeld(overload: Int) {
         BasicXmlDBStore.newBuilder().location(directory).build().use { delegate ->
             delegate.create("auth", DocumentParser("<root>preserved</root>"))
             val before = xmlWitness(delegate)
-            val refused = XmlSessionDBStore(context(), delegate, user("view", "create"), authorizations(), resultWindow = false)
-            assertEquals(403, assertThrows(HttpException::class.java) { replaceXml(refused, overload) }.statusCode)
+            val creator = XmlSessionDBStore(context(), delegate, user("view", "create"), authorizations(), resultWindow = false)
+            val deleter = XmlSessionDBStore(context(), delegate, user("view", "create", "delete"), authorizations(), resultWindow = false)
+            for (store in listOf(creator, deleter)) {
+                val refusal = assertThrows(DocumentException::class.java) { replaceXml(store, overload) }
+                assertTrue(refusal.message!!.contains("already exists"), refusal.message)
+                assertEquals(before, xmlWitness(delegate))
+            }
+            // JAPI-308: dropping first replaces it, and that is what needs DELETE.
+            assertEquals(403, assertThrows(HttpException::class.java) { creator.drop("auth") }.statusCode)
             assertEquals(before, xmlWitness(delegate))
-            val allowed = XmlSessionDBStore(context(), delegate, user("view", "create", "delete"), authorizations(), resultWindow = false)
-            replaceXml(allowed, overload)
+            deleter.drop("auth")
+            replaceXml(deleter, overload)
             val resourceName = if (overload >= 4) "fresh" else "resource1"
             val after = xmlWitness(delegate, resourceName)
             assertEquals(setOf(resourceName), after.resources)
@@ -161,8 +169,9 @@ class StoreMutationBoundaryTest {
                             }
                         }
                         200
-                    } catch (failure: HttpException) {
-                        failure.statusCode
+                    } catch (refusal: DocumentException) {
+                        assertTrue(refusal.message!!.contains("already exists"), refusal.message)
+                        TAKEN
                     }
                     id to status
                 }
@@ -171,7 +180,7 @@ class StoreMutationBoundaryTest {
             start.countDown()
             calls.map { it.get(30, TimeUnit.SECONDS) }
         }
-        assertEquals(listOf(200, 403), results.map { it.second }.sorted())
+        assertEquals(listOf(TAKEN, 200), results.map { it.second }.sorted())
         val winner = results.single { it.second == 200 }.first
         Databases.clearGlobalCaches()
         if (xml) {
@@ -192,6 +201,11 @@ class StoreMutationBoundaryTest {
                 }
             }
         }
+    }
+
+    private companion object {
+        /** What the loser of a race is told, in the place of a status. */
+        const val TAKEN = 0
     }
 
     private fun replaceXml(store: XmlSessionDBStore, overload: Int) {

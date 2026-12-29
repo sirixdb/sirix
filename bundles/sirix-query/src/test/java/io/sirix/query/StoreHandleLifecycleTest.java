@@ -225,6 +225,7 @@ final class StoreHandleLifecycleTest {
       assertNotSame(reopened, canonical);
       assertEquals(2, requireNonNull(DatabasesInternals.getOpenDatabases().get(canonicalTarget)).size());
 
+      store.drop(aliasName);
       final JsonDBCollection replacement = switch (creationPath) {
         case "readers" -> store.create(aliasName, Set.of(new JsonReader(new StringReader("[\"replacement\"]"))));
         case "strings" ->
@@ -323,6 +324,7 @@ final class StoreHandleLifecycleTest {
       assertNotSame(reopened, canonical);
       assertEquals(2, requireNonNull(DatabasesInternals.getOpenDatabases().get(canonicalTarget)).size());
 
+      store.drop(aliasName);
       final XmlDBCollection replacement = store.create(aliasName, xml("<replacement/>"));
       assertFalse(reopened.getDatabase().isOpen());
       assertFalse(canonical.getDatabase().isOpen());

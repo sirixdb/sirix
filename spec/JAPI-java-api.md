@@ -351,6 +351,36 @@ Two stored JSON numbers are equal exactly when their JSON texts denote the same 
 
 Every comparison of two JSON revisions MUST use this rule: the flat diff in all its sources ([JAPI-306](#japi-306--a-flat-json-diff-applied-to-the-first-revision-yields-the-second)) and the change entries of a diff-annotated read ([REST-302](REST-api.md#rest-302--change-entries-are-a-function-of-the-two-revisions)). A revision that only spells a number differently therefore holds no change of it. The number itself is stored and served as it was written, and the node hash, which covers the stored encoding ([TXN-909](TXN-transactions-durability.md#txn-909--what-a-nodes-hash-covers)), changes with it. Comparing two integral numbers of at most 64 bits MUST allocate nothing.
 
+### JAPI-308 — A store creates only a database that is not there
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [Databases.java](../bundles/sirix-core/src/main/java/io/sirix/access/Databases.java):`createAndOpenJsonDatabase`, `createAndOpenXmlDatabase`; [BasicJsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/BasicJsonDBStore.java):`createNew`; [BasicXmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/BasicXmlDBStore.java):`createNew`; [NewDatabase.java](../bundles/sirix-query/src/main/java/io/sirix/query/NewDatabase.java); [TakenDatabasePath.java](../bundles/sirix-query/src/main/java/io/sirix/query/TakenDatabasePath.java); [ShredderTarget.java](../bundles/sirix-core/src/main/java/io/sirix/service/ShredderTarget.java)
+- **Verified by:** [TakenDatabaseNameTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/TakenDatabaseNameTest.java); [TakenShredderTargetTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/TakenShredderTargetTest.java); [DatabaseCreationFailureTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DatabaseCreationFailureTest.java)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** Decided by the maintainer on 2026-12-29. Until then every `create` with content removed an existing database, with all its resources, before it read its input, so unreadable input, a full disk or a crash left neither the old content nor the new. Partial until the tests have passed in a default CI lane. A crash during a creation leaves the unfinished new database under its name: `drop` clears it, and `Databases.removeDatabase` also clears one whose settings were not written yet ([TXN-617](TXN-transactions-durability.md#txn-617--creating-a-database-says-why-it-failed)).
+
+Every `create` of the two library stores MUST refuse a name under which a database exists: `create`,
+`createFromPaths`, `createFromUris`, `createFromJsonStrings` and `createParallel` of
+`BasicJsonDBStore`, and every `create` of `BasicXmlDBStore`. There MUST NOT be an option that replaces
+the database instead. The refusal MUST come before the call reads its input, opens a file, a URI or a
+stream, or changes anything in the directory. The existing database MUST stay readable and writable,
+also for a caller that has it open. The refusal MUST name the database and the two ways on: drop it
+first, or add a resource to it.
+
+Of several callers that create one name at the same time, in one process or in several, exactly one
+MUST succeed. The others MUST be refused, and nothing of the database that was created may change. The
+creator MUST own the database from its creation on, so no other process can use it before it is filled.
+
+When a creation fails after it has begun, for example because its input is not well-formed or the disk
+is full, the call MUST remove what it made and nothing else, and the name MUST be free again. A
+resource that another caller put into the database meanwhile MUST stay, and with it the database. The
+failure of the creation MUST be raised, with a failure of the removal attached to it.
+
+The command-line tools `JsonShredder`, `JacksonJsonShredder`, `XmlShredder` and `WikipediaImport` MUST
+refuse an existing target database in the same way, before they open the input file.
+
 ## Replacement rationale (informative)
 
 [XQuery Update Facility 1.0 §2.4.3](https://www.w3.org/TR/xquery-update-10/#id-replace)
@@ -390,3 +420,4 @@ JSON type changes; it is a Sirix node-key/diff contract, not a claim that XDM de
 | JAPI-303 | [XmlSubtreeCopyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlSubtreeCopyTest.java); [XmlSubtreeCopyPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/XmlSubtreeCopyPropertyTest.java); [XmlSubtreeCopyFidelityTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/xml/shredder/XmlSubtreeCopyFidelityTest.java); [XmlNodeReplacementCopyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/XmlNodeReplacementCopyTest.java) | partial |
 | JAPI-306 | See [JAPI-306 verification](#japi-306--a-flat-json-diff-applied-to-the-first-revision-yields-the-second). | partial |
 | JAPI-307 | See [JAPI-307 verification](#japi-307--equal-json-numbers). | partial |
+| JAPI-308 | [TakenDatabaseNameTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/TakenDatabaseNameTest.java); [TakenShredderTargetTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/TakenShredderTargetTest.java) | partial |

@@ -2,6 +2,9 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [JAPI-308](JAPI-java-api.md#japi-308--a-store-creates-only-a-database-that-is-not-there).
+  Every `create` of the library stores refuses the name of an existing database, before it reads its
+  input. It used to remove that database first. A creation that fails leaves its name free.
 - Add [TXN-206](TXN-transactions-durability.md#txn-206--a-closed-resource-opens-and-creates-nothing).
   Once a resource is closed, no reader can be opened on it, and an attempt creates no file. The name
   of a removed database or resource is free when the removal returns.

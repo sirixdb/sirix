@@ -146,6 +146,7 @@ final class JsonStoreHistogramInvalidationTest {
       }
       assertRegisteredHistograms(firstAlias, aliasHistograms);
       if (removal.equals("handle")) {
+        store.drop("orders");
         final JsonDBCollection unrelated = store.create("orders", RESOURCE, "{\"price\":[400,401],\"quantity\":[7,8]}");
         advanceToRevisionTwo(unrelated, 500);
       }
@@ -162,6 +163,9 @@ final class JsonStoreHistogramInvalidationTest {
 
       final String replacementData = "{\"price\":[900,901],\"quantity\":[9,10]}";
       final JsonDBCollection replacement;
+      if (!operation.endsWith("drop")) {
+        store.drop(secondAlias);
+      }
       switch (operation) {
         case "readers" ->
           replacement = store.create(secondAlias, Set.of(new JsonReader(new StringReader(replacementData))));
@@ -243,6 +247,9 @@ final class JsonStoreHistogramInvalidationTest {
 
       final String replacementData = "{\"price\":[900,901],\"quantity\":[9,10]}";
       final JsonDBCollection replacement;
+      if (!operation.endsWith("drop")) {
+        store.drop(requestedName);
+      }
       switch (operation) {
         case "readers" ->
           replacement = store.create(requestedName, Set.of(new JsonReader(new StringReader(replacementData))));

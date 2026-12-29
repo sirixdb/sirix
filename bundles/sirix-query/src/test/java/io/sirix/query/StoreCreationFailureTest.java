@@ -59,8 +59,7 @@ final class StoreCreationFailureTest {
     final Path path = Files.createDirectory(directory.resolve("bt"));
     final Path other = Files.writeString(path.resolve("other.txt"), "kept");
 
-    final DocumentException refusal =
-        assertThrows(DocumentException.class, () -> model.create(directory, "new"));
+    final DocumentException refusal = assertThrows(DocumentException.class, () -> model.create(directory, "new"));
 
     final String message = String.valueOf(refusal.getMessage());
     assertTrue(message.contains(path.toRealPath().toString()), message);

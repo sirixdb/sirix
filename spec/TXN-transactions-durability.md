@@ -982,7 +982,7 @@ An ordinary commit that writes no catalogue MUST NOT add a directory barrier. Tr
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [Databases.java](../bundles/sirix-core/src/main/java/io/sirix/access/Databases.java):`createJsonDatabase`, `createXmlDatabase`; [BasicJsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/BasicJsonDBStore.java):`createDatabase`; [BasicXmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/BasicXmlDBStore.java):`createDatabase`
+- **Code:** [Databases.java](../bundles/sirix-core/src/main/java/io/sirix/access/Databases.java):`createJsonDatabase`, `createXmlDatabase`; [BasicJsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/BasicJsonDBStore.java):`createNew`; [BasicXmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/BasicXmlDBStore.java):`createNew`
 - **Verified by:** [DatabaseCreationFailureTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DatabaseCreationFailureTest.java); [StoreCreationFailureTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/StoreCreationFailureTest.java)
 - **Evidence class:** code+test (CI verification pending)
 - **Gap/note:** Added on 2026-12-29. Until then an I/O failure was answered like an existing database, with `false`, and a store then removed the database it had not looked at.
@@ -991,10 +991,13 @@ An ordinary commit that writes no catalogue MUST NOT add a directory barrier. Tr
 directory already holds something other than the lock file. In that case they MUST change nothing.
 Every filesystem failure MUST be raised as a `SirixIOException` that names the target path and
 carries the cause, and the target MUST hold nothing of the attempt, so a later attempt can succeed.
+The settings file MUST appear complete and last. A crash during the creation therefore leaves the
+complete empty database, or files that do not pass for a database, and `removeDatabase` MUST clear
+either.
 
 A store that finds its target taken by something that is not a complete database MUST refuse the
-call, name the path and what it found there, and leave it as it is. A store MUST NOT remove a
-database because an attempt to create one failed on the filesystem.
+call, name the path and what it found there, and leave it as it is. A target that is a database is
+refused by [JAPI-308](JAPI-java-api.md#japi-308--a-store-creates-only-a-database-that-is-not-there).
 
 ### TXN-701 — Async flush semantics
 

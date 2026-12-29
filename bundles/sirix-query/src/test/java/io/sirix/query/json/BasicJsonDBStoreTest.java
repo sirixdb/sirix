@@ -203,6 +203,7 @@ class BasicJsonDBStoreTest {
     assertTrue(store.hasOnlyStockCollections());
     store.addDatabase(custom, reopened.getDatabase());
     assertFalse(store.hasOnlyStockCollections());
+    store.drop("first");
     store.create("first", "rows", "{\"value\":1}");
     assertTrue(store.hasOnlyStockCollections());
     final JsonDBCollection replacement = store.lookup("first");
