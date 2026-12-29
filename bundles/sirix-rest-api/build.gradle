@@ -93,7 +93,9 @@ shadowJar {
 jar {
 	manifest {
 		attributes('Main-Verticle': 'io.sirix.rest.SirixVerticle',
-				   'Main-Class': 'io.vertx.launcher.application.VertxApplication')
+				   'Main-Class': 'io.vertx.launcher.application.VertxApplication',
+				   // Read for the jar that `java -jar` starts. The vector module has no such entry.
+				   'Enable-Native-Access': 'ALL-UNNAMED')
 	}
     finalizedBy shadowJar
 }
@@ -101,8 +103,6 @@ jar {
 test {
     jvmArgs = [
         "-Duser.home=${buildDir}",
-        '--add-opens', 'java.base/sun.nio.ch=ALL-UNNAMED',
-        '--add-opens', 'java.base/java.nio=ALL-UNNAMED',
         '--add-modules', 'jdk.incubator.vector',
         '--enable-native-access=ALL-UNNAMED'
     ]
@@ -150,8 +150,6 @@ tasks.register('offlineTest', Test) {
     // One fork runs the whole suite. Gradle's 512 MB default is nearly full by its end.
     maxHeapSize = '2g'
     jvmArgs = [
-        '--add-opens', 'java.base/sun.nio.ch=ALL-UNNAMED',
-        '--add-opens', 'java.base/java.nio=ALL-UNNAMED',
         '--add-modules', 'jdk.incubator.vector',
         '--enable-native-access=ALL-UNNAMED'
     ]
@@ -180,9 +178,6 @@ tasks.register('nativeImageSmokeTest', Test) {
         includeTags 'native-image'
     }
     jvmArgs = [
-        '--enable-preview',
-        '--add-opens', 'java.base/sun.nio.ch=ALL-UNNAMED',
-        '--add-opens', 'java.base/java.nio=ALL-UNNAMED',
         '--add-modules', 'jdk.incubator.vector',
         '--enable-native-access=ALL-UNNAMED'
     ]
