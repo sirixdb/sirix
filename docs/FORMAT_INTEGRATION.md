@@ -495,6 +495,8 @@ The histories therefore draw no half surrogate pairs, and the XML ones use neith
   its version replaces the one here when it is merged.
 * `jn:load` tests of the query module fail when `io.sirix.query.function.jn.diff.DiffTest` runs before them in the
   same process, on main too.
+* Three tests of `io.sirix.query.MainTest` store in `bundles/sirix-query/build/sirix-data` and do not clean up, so they
+  fail when the suite runs a second time in the same checkout, on main too. Delete that directory before a rerun.
 * The fail-before evidence of parts 1 and 5 (4 entries in `.github/evidence/hot-unchanged-pages.json`, 7 in
   `.github/evidence/revert-history.json`) cannot be recorded by the script on this branch. The script puts every test
   that the change touches on main, and the tests of the other parts do not compile there, so it reports `no-result`

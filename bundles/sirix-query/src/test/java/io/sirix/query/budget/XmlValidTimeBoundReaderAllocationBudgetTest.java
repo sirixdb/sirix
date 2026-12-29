@@ -8,13 +8,13 @@ import io.brackit.query.Query;
 import io.brackit.query.atomic.IntNumeric;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.StoreTextFiles;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.node.BasicXmlDBStore;
 import io.sirix.spec.Verifies;
 import java.io.IOException;
 import java.lang.management.ManagementFactory;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -108,11 +108,11 @@ final class XmlValidTimeBoundReaderAllocationBudgetTest {
                                    .resolve(DatabaseConfiguration.DatabasePaths.DATA.getFile())
                                    .resolve("earlier")
                                    .resolve(ResourceConfiguration.ResourcePaths.CONFIG_BINARY.getPath());
-    final String earlier = Files.readString(settings)
-                                .replace("\"@validFrom\"", "\"$.validFrom\"")
-                                .replace("\"@validTo\"", "\"$.validTo\"");
+    final String earlier = StoreTextFiles.readSettings(settings)
+                                         .replace("\"@validFrom\"", "\"$.validFrom\"")
+                                         .replace("\"@validTo\"", "\"$.validTo\"");
     assertTrue(earlier.contains("\"$.validFrom\"") && earlier.contains("\"$.validTo\""), earlier);
-    Files.writeString(settings, earlier);
+    StoreTextFiles.writeSettings(settings, earlier);
   }
 
   /** The least of a few runs: the first ones also pay for class loading and page reads. */
