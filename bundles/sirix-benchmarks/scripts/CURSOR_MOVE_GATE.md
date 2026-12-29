@@ -7,16 +7,18 @@ results are in [CURSOR_PAGE_LOOKUP.md](../../../docs/CURSOR_PAGE_LOOKUP.md).
 Both arms run the same workload, `CursorMoveBenchmark`, which uses the public API only. The stage
 `build` lays it over the reference commit.
 
-The operations are the moves (`moveTo`, first child, both siblings, parent, a key without a node),
-reads of a record, opening and closing a cursor with one move (`open`), and one commit of 64 changed
-texts (`commit`). The last two exist for `TRANSACTIONS=READ` only and run last, because they change
-the store.
+The operations are the moves (`moveTo`, first child, both siblings, parent, a key without a node) and
+reads of a record. `LIFECYCLE` in `TRANSACTIONS` stands for two more, which `counts` and `allocation`
+run in a process of their own: opening a cursor, one move and closing it (`open`), and a commit of 64
+changed texts (`commit`). `time` runs these two with `TRANSACTIONS=READ`, its default.
+
+Each arm creates its own store first, outside callgrind.
 
 | Stage | Answers | Needs |
 | --- | --- | --- |
 | `build` | | git, Gradle |
 | `counts` | instructions and simulated cache misses per operation, compiled code | valgrind |
-| `allocation` | bytes per operation as the code is written: interpreter, exact counter | |
+| `allocation` | bytes per operation as the code is written: no second compiler, exact counter | |
 | `time` | alternating pairs of fresh JMH processes | a quiet machine |
 | `judge` | the verdict of [CONV-302](../../../spec/CONV-conventions.md#conv-302--timed-acceptance-verdict) over these pairs | ten pairs or more |
 
@@ -36,7 +38,11 @@ A tiny run that shows that every stage works, not a measurement:
 export RECORDS=1000 FORMATS=JSON VERSIONINGS=FULL TRANSACTIONS=READ PAIRS=2 WARMUP=5 BATCHES=2 \
   OPERATIONS='move|text' JMH_FLAGS='-wi 1 -w 100ms -i 1 -r 100ms'
 $kit all /tmp/moves-tiny
+TRANSACTIONS=LIFECYCLE $kit counts /tmp/moves-tiny
 ```
+
+The full matrix of `counts` takes hours; with `WARMUP=20 BATCHES=10 RECORDS=4000` a process takes
+about 90 seconds.
 
 ## Reading the output
 

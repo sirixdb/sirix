@@ -129,50 +129,78 @@ public class CursorMoveBenchmark {
 
   @Setup(Level.Trial)
   public void setUp() throws IOException {
+    final Path store = Files.createTempDirectory("cursor-move");
+    createStore(store);
+    openStore(store);
+  }
+
+  /** Create the store in an empty directory and close it again: three revisions, whatever the cursor. */
+  void createStore(final Path in) throws IOException {
     if (records < 1_000) {
       throw new IllegalArgumentException("records must be at least 1000 to fill several pages: " + records);
     }
-    final boolean json = switch (format) {
+    final Path file = in.resolve("db");
+    final ResourceConfiguration config =
+        ResourceConfiguration.newBuilder("r").versioningApproach(versioning).maxNumberOfRevisionsToRestore(3).build();
+    if (isJson()) {
+      Databases.createJsonDatabase(new DatabaseConfiguration(file));
+      try (Database<JsonResourceSession> created = Databases.openJsonDatabase(file)) {
+        created.createResource(config);
+        try (JsonResourceSession jsonSession = created.beginResourceSession("r");
+            JsonNodeTrx writer = jsonSession.beginNodeTrx()) {
+          writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(jsonDocument(records)));
+        }
+      }
+    } else {
+      Databases.createXmlDatabase(new DatabaseConfiguration(file));
+      try (Database<XmlResourceSession> created = Databases.openXmlDatabase(file)) {
+        created.createResource(config);
+        try (XmlResourceSession xmlSession = created.beginResourceSession("r");
+            XmlNodeTrx writer = xmlSession.beginNodeTrx()) {
+          writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader(xmlDocument(records)));
+        }
+      }
+    }
+    openSession(in);
+    final List<Long> allRecords = findRecords();
+    // A second and a third revision, so that pages of the incremental strategies have fragments.
+    changeEveryPage(allRecords, "second ", true);
+    changeEveryPage(allRecords, "third ", true);
+    session.close();
+    database.close();
+  }
+
+  /** Open a store that {@link #createStore} made, find the keys and begin the cursor's transaction. */
+  void openStore(final Path in) {
+    openSession(in);
+    final List<Long> allRecords = findKeys();
+    cursor = switch (transaction) {
+      case "READ" -> (NodeCursor) session.beginNodeReadOnlyTrx();
+      case "WRITE" -> (NodeCursor) session.beginNodeTrx();
+      case "WRITE_CHANGED" -> changeEveryPage(allRecords, "changed ", false);
+      default -> throw new IllegalArgumentException("transaction must be READ, WRITE or WRITE_CHANGED: " + transaction);
+    };
+  }
+
+  private void openSession(final Path in) {
+    directory = in;
+    if (isJson()) {
+      final Database<JsonResourceSession> opened = Databases.openJsonDatabase(in.resolve("db"));
+      database = opened;
+      session = opened.beginResourceSession("r");
+    } else {
+      final Database<XmlResourceSession> opened = Databases.openXmlDatabase(in.resolve("db"));
+      database = opened;
+      session = opened.beginResourceSession("r");
+    }
+  }
+
+  private boolean isJson() {
+    return switch (format) {
       case "JSON" -> true;
       case "XML" -> false;
       default -> throw new IllegalArgumentException("format must be JSON or XML: " + format);
     };
-    directory = Files.createTempDirectory("cursor-move");
-    final Path file = directory.resolve("db");
-    final ResourceConfiguration config =
-        ResourceConfiguration.newBuilder("r").versioningApproach(versioning).maxNumberOfRevisionsToRestore(3).build();
-    if (json) {
-      Databases.createJsonDatabase(new DatabaseConfiguration(file));
-      final Database<JsonResourceSession> jsonDatabase = Databases.openJsonDatabase(file);
-      jsonDatabase.createResource(config);
-      final JsonResourceSession jsonSession = jsonDatabase.beginResourceSession("r");
-      try (JsonNodeTrx writer = jsonSession.beginNodeTrx()) {
-        writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(jsonDocument(records)));
-      }
-      database = jsonDatabase;
-      session = jsonSession;
-    } else {
-      Databases.createXmlDatabase(new DatabaseConfiguration(file));
-      final Database<XmlResourceSession> xmlDatabase = Databases.openXmlDatabase(file);
-      xmlDatabase.createResource(config);
-      final XmlResourceSession xmlSession = xmlDatabase.beginResourceSession("r");
-      try (XmlNodeTrx writer = xmlSession.beginNodeTrx()) {
-        writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader(xmlDocument(records)));
-      }
-      database = xmlDatabase;
-      session = xmlSession;
-    }
-    final List<Long> allRecords = findKeys(json);
-    // A second and a third revision, so that pages of the incremental strategies have fragments.
-    changeEveryPage(json, allRecords, true);
-    changeEveryPage(json, allRecords, true);
-
-    switch (transaction) {
-      case "READ" -> cursor = (NodeCursor) session.beginNodeReadOnlyTrx();
-      case "WRITE" -> cursor = (NodeCursor) session.beginNodeTrx();
-      case "WRITE_CHANGED" -> cursor = changeEveryPage(json, allRecords, false);
-      default -> throw new IllegalArgumentException("transaction must be READ, WRITE or WRITE_CHANGED: " + transaction);
-    }
   }
 
   static String jsonDocument(final int records) {
@@ -211,20 +239,32 @@ public class CursorMoveBenchmark {
     return document.append("</all>").toString();
   }
 
-  /** Collect the start keys of every operation; returns the key of every record. */
-  private List<Long> findKeys(final boolean json) {
+  /** The key of every record. */
+  private List<Long> findRecords() {
     final List<Long> allRecords = new ArrayList<>(records);
-    final List<Long> any = new ArrayList<>(records * 8);
-    final List<Long> numbers = new ArrayList<>(records);
-    final List<Long> texts = new ArrayList<>(records);
     try (NodeReadOnlyTrx transactionOfCursor = session.beginNodeReadOnlyTrx()) {
       final NodeCursor reader = (NodeCursor) transactionOfCursor;
       reader.moveToDocumentRoot();
       reader.moveToFirstChild();
       reader.moveToFirstChild();
       do {
-        final long record = reader.getNodeKey();
-        allRecords.add(record);
+        allRecords.add(reader.getNodeKey());
+      } while (reader.moveToRightSibling());
+    }
+    return allRecords;
+  }
+
+  /** Collect the start keys of every operation; returns the key of every record. */
+  private List<Long> findKeys() {
+    final boolean json = isJson();
+    final List<Long> allRecords = findRecords();
+    final List<Long> any = new ArrayList<>(records * 8);
+    final List<Long> numbers = new ArrayList<>(records);
+    final List<Long> texts = new ArrayList<>(records);
+    try (NodeReadOnlyTrx transactionOfCursor = session.beginNodeReadOnlyTrx()) {
+      final NodeCursor reader = (NodeCursor) transactionOfCursor;
+      for (final long record : allRecords) {
+        reader.moveTo(record);
         any.add(record);
         reader.moveToFirstChild();
         for (int member = 0;; member++) {
@@ -241,8 +281,7 @@ public class CursorMoveBenchmark {
             break;
           }
         }
-        reader.moveTo(record);
-      } while (reader.moveToRightSibling());
+      }
     }
     final SplittableRandom random = new SplittableRandom(20_261_228);
     anyKeys = pick(any, random);
@@ -286,8 +325,12 @@ public class CursorMoveBenchmark {
     return picked;
   }
 
-  /** Change a text on every page of the store; commits, or returns the cursor with its changes. */
-  private NodeCursor changeEveryPage(final boolean json, final List<Long> allRecords, final boolean commit) {
+  /**
+   * Change a text on every page of the store; commits, or returns the cursor with its changes. The
+   * text must be new: setting the value a node has changes no page.
+   */
+  private NodeCursor changeEveryPage(final List<Long> allRecords, final String text, final boolean commit) {
+    final boolean json = isJson();
     final NodeTrx writer = session.beginNodeTrx();
     final NodeCursor writeCursor = (NodeCursor) writer;
     long changedPage = -1;
@@ -300,10 +343,10 @@ public class CursorMoveBenchmark {
       writeCursor.moveToFirstChild();
       writeCursor.moveToRightSibling();
       if (json) {
-        ((JsonNodeTrx) writer).setStringValue("changed " + record);
+        ((JsonNodeTrx) writer).setStringValue(text + record);
       } else {
         writeCursor.moveToFirstChild();
-        ((XmlNodeTrx) writer).setValue("changed " + record);
+        ((XmlNodeTrx) writer).setValue(text + record);
       }
     }
     if (!commit) {
@@ -498,10 +541,12 @@ public class CursorMoveBenchmark {
     return commits;
   }
 
-  /** The bytes of the store's files. */
+  /** The bytes of the store's files, without the lock file, which names the process. */
   long storedBytes() throws IOException {
     try (Stream<Path> files = Files.walk(directory)) {
-      return files.filter(Files::isRegularFile).mapToLong(file -> file.toFile().length()).sum();
+      return files.filter(file -> Files.isRegularFile(file) && !file.endsWith(".lock"))
+                  .mapToLong(file -> file.toFile().length())
+                  .sum();
     }
   }
 

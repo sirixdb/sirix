@@ -73,11 +73,14 @@ stage_build() {
 
 # each_shape <function>: run it for every arm and shape, JOBS at a time.
 each_shape() {
-  local format versioning transaction keys arm running=0 failed=0
+  local format versioning transaction keys key_sets arm running=0 failed=0
   for format in ${FORMATS:-JSON XML}; do
     for versioning in ${VERSIONINGS:-FULL DIFFERENTIAL INCREMENTAL SLIDING_SNAPSHOT}; do
-      for transaction in ${TRANSACTIONS:-READ WRITE WRITE_CHANGED}; do
-        for keys in ${KEYS:-RANDOM ONE_PAGE}; do
+      for transaction in ${TRANSACTIONS:-READ WRITE WRITE_CHANGED LIFECYCLE}; do
+        key_sets=${KEYS:-RANDOM ONE_PAGE}
+        # Opening a cursor and committing do not walk the keys, so one set is enough.
+        [ "$transaction" != LIFECYCLE ] || key_sets=${key_sets%% *}
+        for keys in $key_sets; do
           for arm in baseline candidate; do
             if [ "$running" -ge "${JOBS:-1}" ]; then
               wait -n || failed=1
@@ -97,10 +100,17 @@ each_shape() {
   [ "$failed" -eq 0 ] || die "$1 failed for at least one shape; see the logs in $out"
 }
 
+# The store is made by the arm itself, with neither valgrind nor a compiler switch in the way.
+make_store() { # <arm> <format> <versioning> <directory>
+  mkdir -p "$4"
+  "$java" "${flags[@]}" -cp "$out/$1.jar" io.sirix.benchmark.CursorMoveCounts store "$4" "$2" "$3" "$records" \
+    > "$4.txt" 2>&1 || { tail -n 20 "$4.txt" >&2; return 1; }
+}
+
 count_shape() { # <arm> <format> <versioning> <transaction> <keys>
   local dir=$out/counts/$1-$2-$3-$4-$5
   rm -rf "$dir"
-  mkdir -p "$dir"
+  make_store "$1" "$2" "$3" "$dir/store" || return 1
   # Compiled in the foreground and by both compilers, so that what is counted is finished code.
   # The JVM tests its signal handler at the start and needs the exact registers for that. The young
   # generation holds what one operation allocates, so that no collection is counted; only what is used
@@ -108,8 +118,8 @@ count_shape() { # <arm> <format> <versioning> <transaction> <keys>
   valgrind --tool=callgrind --instr-atstart=no --cache-sim=yes --smc-check=all-non-file \
     --px-default=allregs-at-mem-access \
     --callgrind-out-file="$dir/callgrind.out" "$java" "${flags[@]}" -Xbatch -XX:UseAVX=2 -XX:+UseSerialGC \
-    -Xmx4g -Xmn3g -XX:-UsePerfData -cp "$out/$1.jar" io.sirix.benchmark.CursorMoveCounts callgrind "$2" "$3" "$4" "$5" \
-    "$records" "${WARMUP:-100}" "${BATCHES:-80}" > "$dir/log.txt" 2>&1 \
+    -Xmx4g -Xmn3g -XX:-UsePerfData -cp "$out/$1.jar" io.sirix.benchmark.CursorMoveCounts callgrind "$dir/store" \
+    "$2" "$3" "$4" "$5" "${WARMUP:-100}" "${BATCHES:-80}" > "$dir/log.txt" 2>&1 \
     || { tail -n 20 "$dir/log.txt" >&2; return 1; }
 }
 
@@ -122,10 +132,14 @@ stage_counts() {
 }
 
 allocate_shape() { # <arm> <format> <versioning> <transaction> <keys>
-  # The interpreter allocates what the code says; no compiler removes an object.
-  "$java" "${flags[@]}" -Xint -cp "$out/$1.jar" io.sirix.benchmark.CursorMoveCounts allocation \
-    "$2" "$3" "$4" "$5" "$records" 1 "${BATCHES:-25}" > "$out/allocation/$1-$2-$3-$4-$5.txt" 2>&1 \
-    || { tail -n 20 "$out/allocation/$1-$2-$3-$4-$5.txt" >&2; return 1; }
+  local shape=$out/allocation/$1-$2-$3-$4-$5
+  make_store "$1" "$2" "$3" "$shape.store" || return 1
+  # The first compiler allocates what the code says, as the interpreter does; only the second removes
+  # objects. This is the lane of the exact-zero budgets (CONV-306), and far faster than -Xint.
+  "$java" "${flags[@]}" -XX:TieredStopAtLevel=1 -cp "$out/$1.jar" io.sirix.benchmark.CursorMoveCounts allocation \
+    "$shape.store" "$2" "$3" "$4" "$5" 1 "${BATCHES:-25}" > "$shape.txt" 2>&1 \
+    || { tail -n 20 "$shape.txt" >&2; return 1; }
+  rm "$shape.store.txt"
 }
 
 stage_allocation() {
