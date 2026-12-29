@@ -18,8 +18,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * What reading the settings of a resource allocates (CONF-114, CONV-306). Every open of a resource
  * reads them, some opens several times, so the check of the file must not cost a second parse. Runs
- * without a top compilation tier ({@code :sirix-core:zeroAllocationBudgetTest}), so that the counter
- * reads allocation as the code writes it.
+ * without a top compilation tier ({@code :sirix-core:zeroAllocationBudgetTest}), so that the
+ * counter reads allocation as the code writes it.
  */
 @Verifies("CONF-114")
 final class ResourceSettingsReadAllocationBudgetTest {

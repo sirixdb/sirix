@@ -29,7 +29,9 @@ Part 7 waits for its timing, so it came last. It is the easiest to take out.
 ### Taking a part out
 
 `git revert -m 1 <merge>` conflicts in these files, counted again on 2026-12-29 with the last code. Every removal
-changes the bytes of a page, so both fixture archives must be written again afterwards ([VERIFICATION.md](VERIFICATION.md) names the tool). The two
+changes the bytes of a page, so both fixture archives must be written again afterwards ([VERIFICATION.md](VERIFICATION.md) names the tool). The rows
+of its forms in the [corpus inventory](../spec/FMT-corpus-inventory.md), and what `StoredForms` reads for them, go too; without
+M1 the rows `SerializationType.HASH_FORM_NONE` and `reference:no-checksum` name members instead of "not stored". The two
 registries under `.github/` and the format chapter conflict nearly always; there the entries of the part go
 and all others stay.
 
@@ -44,7 +46,7 @@ and all others stay.
 | 1 | none to take: main has the part itself since #1692 |
 
 **Checksums and parent pages together.** The checksum of an older fragment and of an index child (M1, FMT-249) is stored in
-the reference block of part 7. So M1 goes first ([how](FORMAT_FREEZE_AUDIT.md)), then part 7. This order was tried on
+the reference block of part 7. So M1 goes first ([how](FORMAT_FREEZE_AUDIT.md)), then part 7. Format the sources again afterwards. This order was tried on
 2026-12-29: the rest compiles, and the 44 tests of the strict parent pages and of the random histories pass. To take out part
 7 and keep M1, the older form of a reference would need a checksum field, which is a change of the format of its own.
 
@@ -129,6 +131,14 @@ what a part adds on top was carried over by hand.
 * **Writes that leave a full page (#1727).** Merged on 2026-12-29, after the counts, without a conflict and without a decision.
   It stores no byte differently: the commits of 1, 200 and 5,000 records, counted again with it on both sides, are the same to
   the byte.
+* **The corpus of stored examples (#1733).** Main `b04b51642`, merged on 2026-12-29 without a conflict; no main source of the
+  format changed. Its [inventory](../spec/FMT-corpus-inventory.md) needs a row for each form, so the parts brought theirs: node
+  histories, sections of index leaves, integer lanes, flag blocks, aggregate parts and reference blocks. The scanner of the
+  corpus reads them from the stored bytes. Four new members hold what no member of main holds: node histories, a projection of
+  few numbers, indexes without an entry and an aggregate with few cells. Two more forms are left out, each with its reason. The three
+  rows that main has open stay open. Main's generator wrote another place into the settings of a member before it packed it.
+  Here no file names a place (CONF-113) and a changed settings file is refused (CONF-114), so the corpus is packed as it was written; two runs are
+  compared without the checksum, which covers the drawn identity. The number of members a test of main names is 66, not 62.
 * **Two inputs of main's restore window test.** It changed the settings file without its checksum (CONF-114) and stored node
   histories that go down (`2004, 1008`), which VER-207 excludes and FMT-241 refuses to write. The test now writes a settings
   file with its checksum and ascending histories. What it asserts is unchanged.
@@ -454,6 +464,10 @@ A fifth run followed the last change of the code that puts node histories into a
 JSON 6000 (300 records, 15 revisions), 7000 (500 records), 900, 910 and 920, XML 1798547073, 1798547176 and 1798547285, power
 loss 71, 81 and 91. 368 histories, and 12 with 2,372 stores after a crash, 13 minutes, all pass.
 
+A sixth run followed the last change of the code that reads a record (a branch that could never run went), with new seeds: JSON
+6100 (300 records, 15 revisions), 7100 (500 records), 1010, 1020 and 1030, XML 1798555478, 1798555567 and 1798555672, power loss
+101, 111 and 121. 368 histories, and 12 with 2,332 stores after a crash, 13 minutes beside the test suites, all pass.
+
 `ExactOrRefusedTest` adds 51 values that only look like a time or are odd doubles: each is stored exactly or not in the narrow
 form. `FormatDamageFuzz` damaged 1,700 places (seeds 11, 99, and 77 on a store with `FULL`): 1,053 were refused or declined, 647
 changed no answer, none gave a wrong one. The commands are in [VERIFICATION.md](VERIFICATION.md).
@@ -509,7 +523,6 @@ The histories therefore draw no half surrogate pairs, and the XML ones use neith
 
   A pull request of the whole branch needs a decision about the two manifests; parts that go to main one by one can
   prove their entries with the script.
-* The traceability tool reports the unknown status `implemented` of FMT-307 and FMT-308. That is on main too.
 * Two test classes fail in a worker with 512 MB, the default of Gradle, on a machine that grants a JVM no more:
   `GroupTableSpillPassPlanTest`, which stops the whole worker (on main too), and `ProjectionBulkVsPerEntryBench`,
   which then finds nothing to measure. Both pass with 2 GB.

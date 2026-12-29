@@ -311,16 +311,16 @@ final class NodeHistoryCommonListsTest {
       final int[] start = Arrays.copyOf(new int[] {1, 90, 101, 230}, 1 + own);
       for (int count = 16_250; count < 16_380; count++) {
         final int[] common = IntStream.concat(Arrays.stream(start), Arrays.stream(ascending(1_000, count))).toArray();
-        final int bytes = LIST_BYTES + 4 * common.length + NodeHistoryImage.packed(common).length + RevisionListCodec.SLACK;
+        final int bytes =
+            LIST_BYTES + 4 * common.length + NodeHistoryImage.packed(common).length + RevisionListCodec.SLACK;
         if (bytes < LIMIT || bytes > LIMIT + 4) {
           continue;
         }
         try (KeyValueLeafPage page = read(UNSALTED, image(2, List.of(common)).bytes());
             KeyValueLeafPage working = inSlots(page)) {
           for (int slot = 0; slot < 2; slot++) {
-            assertArrayEquals(revisions(slot, List.of(common)),
-                assertInstanceOf(RevisionReferencesNode.class,
-                    working.readLongNodeHistory(PAGE_KEY * NodeHistoryPageFixture.SLOTS + slot)).getRevisions());
+            assertArrayEquals(revisions(slot, List.of(common)), assertInstanceOf(RevisionReferencesNode.class,
+                working.readLongNodeHistory(PAGE_KEY * NodeHistoryPageFixture.SLOTS + slot)).getRevisions());
           }
           if (bytes == LIMIT) {
             atTheLimit++;
@@ -348,7 +348,8 @@ final class NodeHistoryCommonListsTest {
       final int[] start = Arrays.copyOf(new int[] {1, 90, 101, 230}, 1 + own);
       for (int count = 8_300; count < 8_400 && !reached; count++) {
         final int[] second = IntStream.concat(Arrays.stream(start), Arrays.stream(ascending(1_000, count))).toArray();
-        final int bytes = LIST_BYTES + 4 * second.length + NodeHistoryImage.packed(second).length + RevisionListCodec.SLACK;
+        final int bytes =
+            LIST_BYTES + 4 * second.length + NodeHistoryImage.packed(second).length + RevisionListCodec.SLACK;
         if (one.bytes() + bytes == LIMIT) {
           reached = true;
           assertEquals(LIMIT, with(one, second).bytes(), "both are kept");

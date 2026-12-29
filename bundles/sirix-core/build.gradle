@@ -1,5 +1,6 @@
 import java.io.File
 import org.gradle.api.GradleException
+import org.gradle.api.tasks.util.PatternSet
 import org.gradle.testing.jacoco.tasks.JacocoReport
 
 dependencies {
@@ -125,45 +126,75 @@ artifacts {
     testArtifacts tasks.named('testJar')
 }
 
+// CONV-504. The same Gradle patterns drive test and the compiled-class check below.
+// Keep the storage package list in one place. New packages fall into non-index.
+// See docs/CI_CORE_HEADROOM.md for the workload behind this cut.
+def hotPropertyClasses = 'io/sirix/index/hot/HOTStructuralPropertyTest*.class'
+def indexClasses = 'io/sirix/index/**/*.class'
+def storageClasses = ['axis', 'cache', 'format', 'io', 'node', 'page', 'service', 'settings'].collect {
+    "io/sirix/${it}/**/*.class".toString()
+}
+def linuxCoreLanes = [
+        'hot-property': new PatternSet().include(hotPropertyClasses),
+        'remaining-index': new PatternSet().include(indexClasses).exclude(hotPropertyClasses),
+        'storage': new PatternSet().include(storageClasses),
+        'non-index': new PatternSet().exclude(indexClasses).exclude(storageClasses)
+]
+def platformCoreLanes = [
+        'index': new PatternSet().include(indexClasses),
+        'non-index': new PatternSet().exclude(indexClasses)
+]
+
+tasks.register('verifyCoreTestLanes') {
+    group = 'verification'
+    description = 'Check that each compiled core test class has exactly one lane on each platform'
+    dependsOn testClasses
+    def classes = sourceSets.test.output.classesDirs.asFileTree.matching { include '**/*.class' }
+    doLast {
+        [linux: linuxCoreLanes, platforms: platformCoreLanes].each { platform, lanes ->
+            def owners = [:].withDefault { [] }
+            lanes.each { lane, patterns ->
+                def selected = classes.matching(patterns).files
+                if (selected.empty) {
+                    throw new GradleException("Empty core test lane: ${platform}/${lane}")
+                }
+                selected.each { owners[it].add(lane) }
+                logger.lifecycle("${platform}/${lane}: ${selected.size()} compiled classes")
+            }
+            classes.files.each { file ->
+                if (owners[file].size() != 1) {
+                    throw new GradleException("${platform}: expected one lane for ${file}, found ${owners[file]}")
+                }
+            }
+        }
+    }
+}
+
 test {
     // Inline fault injection redefines shared hot classes; run those isolated suites last.
     systemProperty 'junit.jupiter.testclass.order.default', 'org.junit.jupiter.api.ClassOrderer$OrderAnnotation'
     systemProperty 'sirix.changelog.workDiag', System.getProperty('sirix.changelog.workDiag', 'true')
     systemProperty 'sirix.projection.segmentDiag', System.getProperty('sirix.projection.segmentDiag', 'true')
-    // Partition the existing test task rather than copying its JVM flags, engine configuration,
-    // or diagnostic properties into new tasks. Without this property existing test selection
-    // is unchanged. Complementary class-file filters cover every current and future test class
-    // exactly once within each platform's partition, keeping nested property classes together.
     def coreTestLane = providers.gradleProperty('coreTestLane').orNull
-    def hotPropertyClasses = 'io/sirix/index/hot/HOTStructuralPropertyTest*.class'
-    // The macOS, Windows and Linux ARM lanes run with -PexcludeHeavyTests, which removes most of
-    // the HOT property work, so the hot-property cut above is lopsided there. They cut on the
-    // io.sirix.index package tree instead; the Linux x86 "remaining" set is cut the same way, with
-    // the HOT property classes (which live in that tree) taken out of its index side.
-    // docs/CI_CORE_HEADROOM.md owns the measurements. Only this task is partitioned; its isolated
-    // prerequisite test tasks still run in every lane.
-    def indexPackageClasses = 'io/sirix/index/**/*.class'
-    if (coreTestLane == 'hot-property') {
-        include hotPropertyClasses
-    } else if (coreTestLane == 'remaining') {
+    // Cross-platform jobs omit heavy tests and keep all non-index packages together.
+    def excludeHeavy = project.hasProperty('excludeHeavyTests')
+    if (coreTestLane == 'remaining') {
         exclude hotPropertyClasses
-    } else if (coreTestLane == 'remaining-index') {
-        include indexPackageClasses
-        exclude hotPropertyClasses
-    } else if (coreTestLane == 'index') {
-        include indexPackageClasses
-    } else if (coreTestLane == 'non-index') {
-        // Also the Linux non-index shard: the HOT property classes sit in the index tree.
-        exclude indexPackageClasses
     } else if (coreTestLane != null) {
-        throw new GradleException("Unknown coreTestLane '${coreTestLane}'; expected hot-property, remaining, " +
-            "remaining-index, index or non-index")
+        def platformLane = coreTestLane == 'index' || (coreTestLane == 'non-index' && excludeHeavy)
+        def patterns = (platformLane ? platformCoreLanes : linuxCoreLanes)[coreTestLane]
+        if (patterns == null) {
+            throw new GradleException("Unknown coreTestLane '${coreTestLane}'; expected hot-property, remaining, " +
+                    "remaining-index, storage, index or non-index")
+        }
+        include patterns.includes
+        exclude patterns.excludes
     }
 
     useJUnitPlatform {
         // The cross-platform CI lanes exclude soak-style suites that cannot fit the
         // runner budget there; Linux x86 CI runs everything.
-        if (project.hasProperty('excludeHeavyTests')) {
+        if (excludeHeavy) {
             excludeTags 'heavy'
         }
     }
@@ -603,6 +634,24 @@ tasks.register('confinedWriterArenaLeakCheck', JavaExec) {
     systemProperty 'sirix.diagnostics.allowUnsafeLifetime', 'false'
 }
 
+// FMT-406 and FMT-408: both write the frozen corpus with the same generator the tests use.
+['formatCorpusDigest': ['CorpusDigest', 'corpusDigests', 'Writes the digests of the generated format corpus to -PcorpusDigests=<file>.'],
+ 'freezeFormatCorpus': ['CorpusFreeze', 'release', 'Writes the frozen format corpus of -Prelease=<major.minor>, once.']].each { name, corpus ->
+    tasks.register(name, JavaExec) {
+        group = 'verification'
+        description = corpus[2]
+        classpath = sourceSets.test.runtimeClasspath
+        mainClass = "io.sirix.format.corpus.${corpus[0]}"
+        javaLauncher = javaToolchains.launcherFor(java.toolchain)
+        maxHeapSize = '1g'
+        jvmArgs '--enable-preview', '--enable-native-access=ALL-UNNAMED', '--add-modules=jdk.incubator.vector'
+        systemProperty 'sirix.allocator.maxSize', '256M'
+        if (project.hasProperty(corpus[1])) {
+            args project.property(corpus[1])
+        }
+    }
+}
+
 // Copy the complete fork options after all test conventions are configured, before Gradle
 // finalizes task inputs. This also preserves immutable JVM properties such as java.io.tmpdir.
 gradle.projectsEvaluated {
@@ -613,6 +662,12 @@ gradle.projectsEvaluated {
             // copyTo flattens argument providers (including JaCoCo) into jvmArgs. Keep only
             // explicit arguments here: this fork already has its own task-specific agent provider.
             isolatedTest.jvmArgs = standardTest.jvmArgs
+            // CONV-504: these tasks are not partitioned, so one lane of each platform runs them.
+            // The durability gate is no prerequisite of `test` and never depends on a lane.
+            if (isolatedTest.name != 'durabilityTest') {
+                isolatedTest.enabled = !(providers.gradleProperty('coreTestLane').orNull in
+                        ['hot-property', 'remaining-index', 'storage', 'index'])
+            }
         }
     }
     configurationStartupTest.configure {
@@ -725,10 +780,14 @@ tasks.register('jacocoMergedReport', JacocoReport) {
         html.required = false
     }
     doFirst {
-        for (final String lane : ['hot-property', 'remaining-index', 'non-index']) {
-            for (final String suite : ['test', 'validTimeDisabledLookupCacheTest',
-                                       'dictionaryReadViewAllocationTest', 'zeroAllocationBudgetTest',
-                                       'topTierAllocationBudgetTest', 'storageEpochStoreIdentityTest']) {
+        // The isolated suites run in the non-index lane only (CONV-504).
+        final Map<String, List<String>> suites = [
+                'hot-property': ['test'], 'remaining-index': ['test'], 'storage': ['test'],
+                'non-index': ['test', 'validTimeDisabledLookupCacheTest', 'dictionaryReadViewAllocationTest',
+                              'zeroAllocationBudgetTest', 'topTierAllocationBudgetTest',
+                              'storageEpochStoreIdentityTest']]
+        suites.each { final String lane, final List<String> names ->
+            for (final String suite : names) {
                 final File data = rootProject.layout.buildDirectory
                         .file("sonar-coverage/coverage-core-${lane}/jacoco/${suite}.exec").get().asFile
                 if (!data.isFile() || data.length() == 0) {

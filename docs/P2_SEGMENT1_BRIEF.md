@@ -100,13 +100,13 @@ offsets so revision N still reads. A post-pass conversion of an existing databas
 buys query shape. **Anyone proposing a conversion pass as a storage lever must answer that sentence first.**
 
 **But the retrofit was never the acceptance route.** `requireVirginTreeForInitialBuild`
-(`ProjectionIndexHOTStorage:205`, called from `ProjectionBulkLoad.begin:315`) forbids re-running the builder
+(`ProjectionIndexHOTStorage.java#requireVirginTreeForInitialBuild`, called from `ProjectionBulkLoad.begin`) forbids re-running the builder
 over a *populated* projection tree. A freshly loaded database is a virgin tree, and "Order of work" item 2
 above always meant loading a new 100M database from the corpus. That path is open.
 
 **The real blocker is the promotion gate, and 40 of its 52 bytes are the index we are deleting.**
 `projectedGlobalDictionaryBytes = rows × (avgValueBytes + PER_ENTRY_OVERHEAD_BYTES)` with
-`PER_ENTRY_OVERHEAD_BYTES = 52` (`ProjectionIndexBuilder:305`) against `min(heap/8, 2 GiB)`. Two defects:
+`PER_ENTRY_OVERHEAD_BYTES = 52` (`ProjectionIndexBuilder.java#PER_ENTRY_OVERHEAD_BYTES`) against `min(heap/8, 2 GiB)`. Two defects:
 it projects cardinality as **`rows`** rather than distinct (Title at 1M is 2.5× dedupped, and nobody has ever
 measured the true corpus cardinalities — the recorded ones come from a 20k-row head sample); and its 52 B/entry
 is, per its own javadoc, *offsets 8 + lengths 4 + two hashes 16 + 24 B of open-addressed table slots* — i.e.
@@ -500,7 +500,7 @@ leaves cold at 52 ms and the clause is hot AND cold.
 The mechanism: the switch arrived as `-Dsirix.projection.globalDict.rank=true` on the invoking command line —
 both `fresh.sh` and `load1m.sh` pass `"$@"` straight to the JVM, so it is invisible in the launcher's source,
 which is exactly where the state was (mis)read. Two independent confirmations: a code trace (`ENABLED` is a
-`static final` read of that one property; the only serialization arm is `NodeKind:1954`, and the only
+`static final` read of that one property; the only serialization arm is `NodeKind.java#VALUE_DICTIONARY_VALUE_BLOCK`, and the only
 `setProperty` in the tree is a test's setup/teardown), and a measured witness — `FreshBuildMain` with the
 switch unset runs `ENABLED=false, calls=0 won=0`, plain blocks, 605,475,801 B; with it set, `calls=1416
 won=1415`, 573,331,369 B; same driver, same corpus, switch the only difference. **No second door; the gate
@@ -508,7 +508,7 @@ covers the fresh path; the coupling contract holds.** The original mis-report wa
 operator had set and then inferred from source — the same failure as the codec-state error, one step earlier.
 
 A permanent fork-JVM gate test (property set before class load, both switch states, written form asserted) is
-authorized to touch `build.gradle`, following the existing contract style at `:155`; setup-time `setProperty`
+authorized to touch `build.gradle`, following the existing contract style there; setup-time `setProperty`
 is NOT an acceptable shape, since `ENABLED` is `static final` and that test would rot on class-load ordering.
 Commit `d8f3c99dc` was amended (unpushed) to `df9bdf6c4` to state the gating truthfully.
 
@@ -846,7 +846,7 @@ paired at the call site — key and pairing cannot diverge even in principle.
 a write trx's `getStorageEngineReader()` returns the writer itself), **but is ruled to change to the
 precedent's form verbatim — `writeCopy || storageEngineReader.hasTrxIntentLog()` on both consult and
 populate.** Two residual holes the type test leaves, stated with reachability rather than inflated:
-`writeCopy` is a PAGE property no reader test can see (and `NamesCache:526`'s own comment records that a
+`writeCopy` is a PAGE property no reader test can see (and `NamesCache.java#NamesCache`'s own comment records that a
 reader-state test alone was found insufficient once before), and a delegate reader carrying a live intent log
 is not a `StorageEngineWriter`. Neither is on the dictionary path today. The deciding argument is
 consistency: **two caches in one file guarding with different tests is how the third one gets written
@@ -1037,7 +1037,7 @@ mechanical verification of `9799bb10f` + the four runs in parallel and gates the
 
 ### 9799bb10f verified; the ratio misread's ROOT CAUSE closed (3cd2de6cb)
 
-H1 is character-for-character the `:526` test — the two caches in one file now answer the same question the
+H1 is character-for-character the `#NamesCache` test — the two caches in one file now answer the same question the
 same way. F3's invariant is enforceable, F4's aggregate ceiling bounds BYTES (the old cap bounded array
 length; a mistyped property could legally request 64 GiB of references).
 
@@ -1057,8 +1057,8 @@ that can say "no": it walks the warmed keys and counts only what survives in the
 gap made visible. The marker joins `clearDictionaryCachesForResource` (all three dictionary caches cleared by
 (databaseId, resourceId) on the deletion path). The V2 residual closed by the one-word clone on the miss path.
 
-**Drift note, ruled first post-launch item:** `SirixVectorizedExecutor:825` re-declares
-`GLOBAL_DICT_RECORD_CACHE_BYTES` (same property, same default) that `BufferManagerImpl:241` owns, and W1's
+**Drift note, ruled first post-launch item:** `SirixVectorizedExecutor.java#GLOBAL_DICT_RECORD_CACHE_BYTES` re-declares
+the constant (same property, same default) that `BufferManagerImpl.GLOBAL_DICTIONARY_RECORD_CACHE_BYTES` owns, and W1's
 budget computes from it — two places, one truth, the shape `9799bb10f` just unified in `NamePage`. Fix: ask
 the buffer manager for its bound. Degrades warming, not answers; the failure needs someone to edit one of
 two defaults alone.
@@ -1350,7 +1350,7 @@ interface's javadoc as a caller CONTRACT.
 
 **The read seam and its trap.** Re-injection needs id→bytes; the page layer has no reader at decode and
 would recurse into NamePage pages if it did. The precedent is FSST's symbol-table injection
-(`NodeStorageEngineReader:729`). impl-ingest's re-read of that template found the wrong-answer trap before
+(`NodeStorageEngineReader.java#propagateFsstSymbolTableToRecord`). impl-ingest's re-read of that template found the wrong-answer trap before
 any writer existed: **FSST resolution is a pure function of the PAGE (it names its symbol table); a
 global-dictionary resolver is a function of (resource, GENERATION), and a rebuild reassigns every id — so a
 COW-reachable leaf from generation G would resolve against G+1's dictionary and return plausible wrong
@@ -1483,10 +1483,10 @@ build.
 ### Seam enumeration verified pre-diff: two doors, two structural constraints
 
 The reviewer verified (not grepped) the resolution-path enumeration: exactly two doors
-(`injectValueElidedRecords` at `PageKind:1437`/`:1660`), with the doubtable case — per-slot
+(`injectValueElidedRecords` at `PageKind.java#injectNameKeyElidedRecords`/`#attachLazyChunks`), with the doubtable case — per-slot
 `ensureChunkFor` skipping injection — checked and closed (the injector is a range-scoped lambda). Two
 constraints issued BEFORE the diff:
-1. **`:1437` (eager injection inside `deserializePage`) sits where NO resolver can exist** — threading a
+1. **The first (eager injection inside `deserializePage`) sits where NO resolver can exist** — threading a
    parameter there just makes it null. Either the eager path DECLINES global tags, or a page carrying one
    never takes it. The same constraint that made FSST lazy, surfacing structurally.
 2. **The injector reads the resolver FROM THE PAGE at invocation, never captures it at construction** —
@@ -1708,7 +1708,7 @@ count from a per-column distinct-count sketch the projection build already sees 
 bound of the group cardinality is max of the key columns' NDVs — exact for q32's near-unique WatchID).
 
 **Trie lane: PARKED correct-and-inert at its root cause** (impl-p2s1, single-variable pair): the lane needs
-lazy chunks, and laziness is decided by `pointLookup` (`NodeStorageEngineReader:1738` / `:2465`), so every
+lazy chunks, and laziness is decided by `pointLookup` (`NodeStorageEngineReader.java#loadRecordPage` / `#getFromBufferManager`), so every
 SCAN read of a converted page hits the lane's own refusal; the `Type not known` symptom was a mixed
 population (lazily built cached pages beside eagerly expanded neighbours), never byte corruption. Revival
 prerequisites, both stated: (1) the +16.6 % framing decomposition, (2) lazy reads for every path that can
@@ -1949,7 +1949,7 @@ the group-by heavy hitters (q16/q17/q18/q32 ≈ 15.8) dominate; the suite SUM is
 **The JDK 25 AOT cache (JEP 514/515) is closed to us:** with `--add-modules jdk.incubator.vector` the create
 phase logs `archivedBootLayer not available, disabling full module graph`, AOT-linked classes = false and
 `MethodTrainingData = 0` — `ModuleBootstrap` never archives the boot layer when an incubator module is
-resolved (`java.base/jdk/internal/module/ModuleBootstrap.java:477`). Verified one flag at a time with a Hello
+resolved (`jdk.internal.module.ModuleBootstrap` in `java.base`). Verified one flag at a time with a Hello
 bisect (`$S/aotprobe`). The warm-up gap (q36–q42 hot tries run the composite kernel C1-compiled with
 `evaluateMask` interpreted; tier 4 lands around try 4) must be closed in-house.
 
@@ -2177,7 +2177,7 @@ previous 63,326,782,966 B — no storage regression, `-DversioningType=FULL` pin
 q21 0.48 → 0.29 hot — and **q22 try 1 = 571.4 s** (cpu 6062 s). Leg killed at q22 try 2; a single-try
 diag leg (`DIAG22B`, `failSoft` now prints the stack under `-Dsirix.projDiag`) gave the frame:
 `ArrayIndexOutOfBoundsException: Index 0 out of bounds for length 0` at
-`ProjectionColumnGroupScan.aggregateByGroupNumericFlat:165` — `groupPresence[w]` on a zero-length array.
+`ProjectionColumnGroupScan.aggregateByGroupNumericFlat` — `groupPresence[w]` on a zero-length array.
 
 Three dormant conditions met on one leaf: (1) lever E made the global SearchPhrase `!= ""` zone-prunable
 (`[prune] col=16 kind=5 op=NE zone: dropped=1265`); (2) q22's `not(contains($h.URL, ".google."))` makes the

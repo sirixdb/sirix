@@ -95,12 +95,16 @@ final class ReferenceBlockWriteAllocationBudgetTest {
     }
   }
 
-  /** A page in memory holds an entry for each older fragment, and the checksum in it takes no more room. */
+  /**
+   * A page in memory holds an entry for each older fragment, and the checksum in it takes no more
+   * room.
+   */
   @Test
   @Verifies("FMT-249")
   void theEntryOfAFragmentTakesNoMoreMemoryForItsChecksum() {
     ZeroAllocationBudget.checkLane(Lane.NO_TOP_TIER);
-    // Its header, a revision, a key and the identifiers of its resource took 40 bytes without a checksum.
+    // Its header, a revision, a key and the identifiers of its resource took 40 bytes without a
+    // checksum.
     assertEquals(40L * 2 * WRITES, bytesOfEntries(2 * WRITES) - bytesOfEntries(WRITES));
   }
 

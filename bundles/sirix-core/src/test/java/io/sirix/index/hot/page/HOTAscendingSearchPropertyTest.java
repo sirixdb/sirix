@@ -71,8 +71,7 @@ final class HOTAscendingSearchPropertyTest {
     return key;
   }
 
-  private static HOTLeafPage leaf(final NavigableMap<byte[], byte[]> entries, final boolean stored)
-      throws IOException {
+  private static HOTLeafPage leaf(final NavigableMap<byte[], byte[]> entries, final boolean stored) throws IOException {
     return leaf(IndexType.PATH, entries, stored);
   }
 
@@ -121,7 +120,9 @@ final class HOTAscendingSearchPropertyTest {
     }
   }
 
-  /** No reference or up to 64, all of them below {@code 1 << bits}: the values a posting index stores. */
+  /**
+   * No reference or up to 64, all of them below {@code 1 << bits}: the values a posting index stores.
+   */
   private static byte[] references(final Random random, final int bits) {
     // Few are long, so that the entries of all fragments fit one leaf.
     final int count = random.nextInt(random.nextInt(8) == 0
@@ -131,7 +132,10 @@ final class HOTAscendingSearchPropertyTest {
         random.ints(count, 0, 1 << bits).sorted().distinct().asLongStream().toArray()));
   }
 
-  /** A leaf that is rebuilt from fragments holds, for each key, the value of the newest one that has it. */
+  /**
+   * A leaf that is rebuilt from fragments holds, for each key, the value of the newest one that has
+   * it.
+   */
   @Property(tries = 200)
   void aRebuiltLeafHoldsTheNewestValueOfEachKey(@ForAll final long seed,
       @ForAll @IntRange(min = 2, max = 4) final int fragments, @ForAll @IntRange(max = 2) final int shape,
@@ -166,8 +170,9 @@ final class HOTAscendingSearchPropertyTest {
   }
 
   /**
-   * What is carried forward: each live entry of the oldest leaf whose key no newer leaf holds. A split
-   * may have given some of the keys to another leaf since; those are passed over, and no others.
+   * What is carried forward: each live entry of the oldest leaf whose key no newer leaf holds. A
+   * split may have given some of the keys to another leaf since; those are passed over, and no
+   * others.
    */
   @Property(tries = 200)
   void theEntriesOnlyTheOldestLeafHoldsAreCarriedForward(@ForAll final long seed,
@@ -215,8 +220,9 @@ final class HOTAscendingSearchPropertyTest {
   }
 
   /**
-   * Work budget. An entry is compared once in a newer leaf that does not hold its key, and once in the
-   * current leaf when it is carried forward: a word of eight bytes each time, not a search of the leaf.
+   * Work budget. An entry is compared once in a newer leaf that does not hold its key, and once in
+   * the current leaf when it is carried forward: a word of eight bytes each time, not a search of the
+   * leaf.
    */
   @Test
   void carryingForwardComparesEachEntryOnceForEachLeaf() throws IOException {
@@ -231,7 +237,8 @@ final class HOTAscendingSearchPropertyTest {
           newer.put(key(row), LIVE);
         }
       }
-      try (HOTLeafPage last = leaf(oldest, stored); HOTLeafPage first = leaf(newer, stored);
+      try (HOTLeafPage last = leaf(oldest, stored);
+          HOTLeafPage first = leaf(newer, stored);
           HOTLeafPage current = leaf(oldest, false)) {
         current.clearDirtyBitmap();
         final long before = HOTLeafPage.suffixProbeReads();
@@ -245,7 +252,10 @@ final class HOTAscendingSearchPropertyTest {
     }
   }
 
-  /** Work budget: an entry of an older fragment is compared with its two neighbours in the leaf that is rebuilt. */
+  /**
+   * Work budget: an entry of an older fragment is compared with its two neighbours in the leaf that
+   * is rebuilt.
+   */
   @Test
   void rebuildingALeafSearchesForNoKey() throws IOException {
     assumeTrue(VersioningType.hotMergeDiagEnabled(), "suffix probes are counted with sirix.hot.mergeDiag");
@@ -266,7 +276,8 @@ final class HOTAscendingSearchPropertyTest {
             final long probes = HOTLeafPage.suffixProbeReads() - before;
             assertEquals(rows, merged.getEntryCount());
             // The first key of the older fragment may be searched for.
-            assertTrue(probes > 0 && probes <= 2 * rows + 8, type + ": " + probes + " suffixes read for " + rows + " entries");
+            assertTrue(probes > 0 && probes <= 2 * rows + 8,
+                type + ": " + probes + " suffixes read for " + rows + " entries");
           }
         }
       }

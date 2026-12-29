@@ -21,15 +21,17 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 /**
- * FMT-202: a page checksum is the unseeded XXH3-64 of the stored bytes, whatever memory
- * holds them. The model is the hash library over an array.
+ * FMT-202: a page checksum is the unseeded XXH3-64 of the stored bytes, whatever memory holds them.
+ * The model is the hash library over an array.
  */
 @Verifies("FMT-202")
 final class SegmentXxh3PropertyTest {
 
   private static final LongHashFunction MODEL = LongHashFunction.xx3();
 
-  /** Three blocks of 1,024 bytes, so that every length of a last block and of a last stripe occurs. */
+  /**
+   * Three blocks of 1,024 bytes, so that every length of a last block and of a last stripe occurs.
+   */
   private static final int EVERY_LENGTH_UP_TO = 3 * 1024 + 65;
 
   @Test

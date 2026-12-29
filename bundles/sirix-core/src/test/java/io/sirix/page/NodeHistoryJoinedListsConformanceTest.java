@@ -321,9 +321,9 @@ final class NodeHistoryJoinedListsConformanceTest {
       final byte[] exact = new byte[at + length];
       assertEquals(length,
           NodeHistoryFrame.writeRecordImage(frame, shape, secondJoined, MemorySegment.ofArray(exact), at));
-      final RevisionReferencesNode said = assertInstanceOf(RevisionReferencesNode.class,
-          UNSALTED.recordPersister.deserialize(new MemorySegmentBytesIn(MemorySegment.ofArray(exact).asSlice(at)), 1,
-              null, UNSALTED));
+      final RevisionReferencesNode said =
+          assertInstanceOf(RevisionReferencesNode.class, UNSALTED.recordPersister.deserialize(
+              new MemorySegmentBytesIn(MemorySegment.ofArray(exact).asSlice(at)), 1, null, UNSALTED));
       assertArrayEquals(joined(OWNS.get(1), SHARED), said.getRevisions());
 
       final byte[] tooShort = new byte[at + length - 1];
@@ -335,7 +335,10 @@ final class NodeHistoryJoinedListsConformanceTest {
     }
   }
 
-  /** The decoder reads eight bytes behind a list; nearer to the end of a page the general way reads it. */
+  /**
+   * The decoder reads eight bytes behind a list; nearer to the end of a page the general way reads
+   * it.
+   */
   @Test
   void aLongListIsReadInItsSlotUpToEightBytesInFrontOfTheEndOfThePage() {
     final byte[] list = NodeHistoryImage.packed(PLAIN);

@@ -21,7 +21,10 @@ import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** What packing and reading a history costs: the memory of the thread, the periods looked at, the vectors. */
+/**
+ * What packing and reading a history costs: the memory of the thread, the periods looked at, the
+ * vectors.
+ */
 @Verifies("FMT-241")
 final class RevisionListCodecTest {
 
@@ -64,8 +67,9 @@ final class RevisionListCodecTest {
       }
       final byte[] target = new byte[RevisionListCodec.mostBytes(count)];
       final int end = RevisionListCodec.append(list, count, target, 0);
-      assertArrayEquals(list, RevisionListCodec.decode(
-          MemorySegment.ofArray(Arrays.copyOf(target, end + RevisionListCodec.SLACK)), 0, end), "revisions " + count);
+      assertArrayEquals(list,
+          RevisionListCodec.decode(MemorySegment.ofArray(Arrays.copyOf(target, end + RevisionListCodec.SLACK)), 0, end),
+          "revisions " + count);
     }
   }
 
@@ -83,7 +87,11 @@ final class RevisionListCodecTest {
 
     static Pair of(final int ownCount, final int commonCount) {
       // The own revisions lie behind the common ones, so that the joined list has them all.
-      final int[] own = IntStream.range(0, ownCount).map(i -> i == 0 ? 1 : 100_000 + i).toArray();
+      final int[] own = IntStream.range(0, ownCount)
+                                 .map(i -> i == 0
+                                     ? 1
+                                     : 100_000 + i)
+                                 .toArray();
       final int[] common = IntStream.range(0, commonCount).map(i -> 10 + i).toArray();
       final byte[] bytes = new byte[RevisionListCodec.mostBytes(ownCount) + RevisionListCodec.mostBytes(commonCount)
           + RevisionListCodec.SLACK];
@@ -178,7 +186,9 @@ final class RevisionListCodecTest {
     return codec.periodCandidates();
   }
 
-  /** Every period that holds is among the candidates, or a list would take more bytes than it needs. */
+  /**
+   * Every period that holds is among the candidates, or a list would take more bytes than it needs.
+   */
   @Test
   void aPeriodThatHoldsIsLookedAt() {
     for (int period = 1; period <= 31; period++) {
@@ -210,7 +220,9 @@ final class RevisionListCodecTest {
     assertTrue(isCandidate(candidatesOf(gaps), 1));
   }
 
-  /** The history of a node that changes in every ninth revision or more often and missed one change. */
+  /**
+   * The history of a node that changes in every ninth revision or more often and missed one change.
+   */
   @ParameterizedTest
   @ValueSource(ints = {0, 1, 2, 3, 4, 5, 6, 7, 8})
   void aMissedChangeOfARegularNodeContradictsItsPeriod(final int gap) {

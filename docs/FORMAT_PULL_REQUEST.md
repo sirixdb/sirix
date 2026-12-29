@@ -85,6 +85,7 @@ reference slot of its own in the revision root. Every reader and tool refuses a 
 | A value that a narrow form cannot hold exactly is stored otherwise | `ExactOrRefusedTest`, the property tests of each form | passes |
 | A damaged or unknown byte is an error, not a shorter answer | `FormatDamageFuzz`, the strict tests of each page kind | 1,700 damaged places, no wrong answer |
 | The stored bytes are the specified ones | `GoldenFormatTest`, the two fixture archives | see [validation](#validation) |
+| Every form of the format has a row in the corpus inventory (FMT-405) and a stored example that is read back as recorded (FMT-407) | `FrozenStoreCorpusConformanceTest` over 66 stores, four of them new; three rows of main are still open | passes |
 
 ## Vision check
 
@@ -137,8 +138,8 @@ Run on 2026-12-28 and 2026-12-29 on JDK 25, one Gradle task at a time, Error Pro
 | MCP, Kotlin API, CLI, benchmarks, changed-lines plugin | 134, 12, 90, 6 tests and the plugin's pass |
 | Script tests, format of the changelog fragments, documentation index, pinned vectors, private text | pass |
 | `spotlessCheck` | passes |
-| Traceability | two defects, both on main: FMT-307 and FMT-308 have the unknown status `implemented` |
-| Changed-source mutation | MUTATION |
+| Traceability | 389 requirements, no defect |
+| Changed-source mutation, 16 parts over 117 changed source files | 11,594 runs, no mutant open. The branch adds 126 entries: 122 equivalent, each with its proof, and 4 that an allocation test outside the lane kills, with their evidence |
 
 Tests of main whose **input** had to change, with their assertions as they were: `RestoreWindowConformanceTest` and
 `XmlTemporalFunctionsTest` wrote a settings file without its checksum (CONF-114), and the first also stored node histories

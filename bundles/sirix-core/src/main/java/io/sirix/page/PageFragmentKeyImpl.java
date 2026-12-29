@@ -11,8 +11,8 @@ import io.sirix.page.interfaces.PageFragmentKey;
  *
  * @author Johannes Lichtenberger
  */
-public record PageFragmentKeyImpl(int revision, long key, Owner owner, boolean hasHash, long hash)
-    implements PageFragmentKey {
+public record PageFragmentKeyImpl(int revision, long key, Owner owner, boolean hasHash,
+    long hash) implements PageFragmentKey {
 
   public PageFragmentKeyImpl(final int revision, final long key, final long databaseId, final long resourceId,
       final boolean hasHash, final long hash) {

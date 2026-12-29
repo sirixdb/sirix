@@ -286,7 +286,10 @@ final class NodeHistoryJoinWorkBudgetTest {
     return changes;
   }
 
-  /** Lists that end alike share a common list when it suits half of them, although the others are too far from it. */
+  /**
+   * Lists that end alike share a common list when it suits half of them, although the others are too
+   * far from it.
+   */
   @Test
   void aCommonListHasToSuitHalfOfTheListsThatEndAlike() {
     final int[] common = common(0);
@@ -316,9 +319,8 @@ final class NodeHistoryJoinWorkBudgetTest {
       for (int i = 0; i < 4; i++) {
         // Three more changes that the four have in common, and two or three that each has alone.
         final IntStream own = IntStream.concat(IntStream.of(3, 5, 7), IntStream.range(10 + 5 * i, 10 + 5 * i + alone));
-        changes.put(10 * i, IntStream.concat(Arrays.stream((int[]) entries[10 * i]), own.map(at -> common[at] + 1))
-                                     .sorted()
-                                     .toArray());
+        changes.put(10 * i,
+            IntStream.concat(Arrays.stream((int[]) entries[10 * i]), own.map(at -> common[at] + 1)).sorted().toArray());
       }
       final Written written = changed(entries, changes);
       // Of their own they had 6 and 7 revisions with the first one, and would have 3 and 4.
@@ -407,7 +409,9 @@ final class NodeHistoryJoinWorkBudgetTest {
     assertJoined(1, 0, entries, task.get());
   }
 
-  /** Half of a group is enough, and each of its lists counts once, whichever list the others are like. */
+  /**
+   * Half of a group is enough, and each of its lists counts once, whichever list the others are like.
+   */
   @Test
   void whatHalfOfAGroupHasIsCommon() {
     final int[] common = common(0);
@@ -528,7 +532,8 @@ final class NodeHistoryJoinWorkBudgetTest {
     for (int seed = 1; seed < 400 && !(atTheLimit && beyondIt); seed++) {
       for (int count = 10; count < 24; count++) {
         final int[] common = close(seed, count);
-        final Object[] entries = {member(common[0] - 3, common), unlike(3, 60), member(common[0] - 5, common), unlike(4, 60)};
+        final Object[] entries =
+            {member(common[0] - 3, common), unlike(3, 60), member(common[0] - 5, common), unlike(4, 60)};
         final int commonBytes = NodeHistoryImage.packed(common).length;
         final int gain = 2 * (NodeHistoryImage.packed((int[]) entries[0]).length - 3 - 1); // own parts of 3 bytes
         if (gain != commonBytes + 6 && gain != commonBytes + 7 && gain != commonBytes + 8) {
@@ -599,7 +604,8 @@ final class NodeHistoryJoinWorkBudgetTest {
         assertEquals(joined, firstsOfTheFirstCommonList(entries), more + " bytes in the last list");
       }
     }
-    assertTrue(toTheLastByte && oneByteTooMany, "fixture: lists on both sides of the limit, " + room + " bytes left for " + Arrays.stream(growth).sum());
+    assertTrue(toTheLastByte && oneByteTooMany,
+        "fixture: lists on both sides of the limit, " + room + " bytes left for " + Arrays.stream(growth).sum());
   }
 
   /** The first revisions, which differ, of the lists that joined the first common list. */
@@ -612,8 +618,7 @@ final class NodeHistoryJoinWorkBudgetTest {
       for (int joined = 0; joined < NodeHistoryFrame.joinedLists(frame); joined++) {
         if (NodeHistoryFrame.commonNumber(frame, joined) == 0) {
           final long own = NodeHistoryFrame.longListRange(frame, NodeHistoryFrame.longLists(frame) + joined);
-          firsts.add(requireNonNull(
-              RevisionListCodec.decode(frame, own & 0xFFFF_FFFFL, own >>> Integer.SIZE))[0]);
+          firsts.add(requireNonNull(RevisionListCodec.decode(frame, own & 0xFFFF_FFFFL, own >>> Integer.SIZE))[0]);
         }
       }
       return firsts;
@@ -622,7 +627,9 @@ final class NodeHistoryJoinWorkBudgetTest {
     }
   }
 
-  /** A joined list costs one byte more than its own part, so a part one byte shorter saves nothing. */
+  /**
+   * A joined list costs one byte more than its own part, so a part one byte shorter saves nothing.
+   */
   @Test
   void aListThatSavesNothingStaysAlone() {
     for (final int count : new int[] {32, 33}) {

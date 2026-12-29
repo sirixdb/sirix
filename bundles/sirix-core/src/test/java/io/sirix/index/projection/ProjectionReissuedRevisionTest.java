@@ -30,15 +30,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 /**
- * TXN-404: a truncate frees revision numbers and the next commit takes them again. A projection that was read
- * under such a number, and is still in memory, does not answer for the new revision.
+ * TXN-404: a truncate frees revision numbers and the next commit takes them again. A projection
+ * that was read under such a number, and is still in memory, does not answer for the new revision.
  */
 @Verifies("TXN-404")
 final class ProjectionReissuedRevisionTest {
 
-  private static final IndexDef DEFINITION =
-      IndexDefs.createProjectionIdxDef(Path.parse("/[]", PathParser.Type.JSON),
-          List.of(Path.parse("/[]/v", PathParser.Type.JSON)), List.of(Type.LON), 0, IndexDef.DbType.JSON);
+  private static final IndexDef DEFINITION = IndexDefs.createProjectionIdxDef(Path.parse("/[]", PathParser.Type.JSON),
+      List.of(Path.parse("/[]/v", PathParser.Type.JSON)), List.of(Type.LON), 0, IndexDef.DbType.JSON);
 
   @TempDir
   File directory;

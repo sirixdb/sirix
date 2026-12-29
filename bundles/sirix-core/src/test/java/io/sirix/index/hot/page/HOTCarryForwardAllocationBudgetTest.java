@@ -44,12 +44,15 @@ final class HOTCarryForwardAllocationBudgetTest {
     Allocators.getInstance().init(1L << 30);
   }
 
-  /** A leaf with every {@code step}-th of {@code rows} keys, as it comes from the file if {@code stored}. */
+  /**
+   * A leaf with every {@code step}-th of {@code rows} keys, as it comes from the file if
+   * {@code stored}.
+   */
   private static HOTLeafPage leaf(final int rows, final int step, final boolean stored) throws IOException {
     final HOTLeafPage leaf = new HOTLeafPage(7, 1, IndexType.PATH);
     for (int row = 0; row < rows; row += step) {
-      assertTrue(leaf.put(ByteBuffer.allocate(Long.BYTES).putLong(0x0102030405060000L + row).array(),
-          new byte[] {1, 2, 3}));
+      assertTrue(
+          leaf.put(ByteBuffer.allocate(Long.BYTES).putLong(0x0102030405060000L + row).array(), new byte[] {1, 2, 3}));
     }
     if (!stored) {
       return leaf;
@@ -63,7 +66,8 @@ final class HOTCarryForwardAllocationBudgetTest {
 
   /** Bytes of {@link #CALLS} calls, the least of some windows after a warm-up. */
   private static long allocated(final int rows, final boolean stored) throws IOException {
-    try (HOTLeafPage oldest = leaf(rows, 1, stored); HOTLeafPage newer = leaf(rows, 10, stored);
+    try (HOTLeafPage oldest = leaf(rows, 1, stored);
+        HOTLeafPage newer = leaf(rows, 10, stored);
         HOTLeafPage current = leaf(rows, 1, false)) {
       final List<HOTLeafPage> newestFirst = List.of(newer, oldest);
       final long thread = Thread.currentThread().threadId();
@@ -90,7 +94,10 @@ final class HOTCarryForwardAllocationBudgetTest {
     assertEquals(few, allocated(400, stored), "bytes of " + CALLS + " calls, " + few / CALLS + " each for 50 entries");
   }
 
-  /** Rebuilding a leaf allocates the leaf and one key, however many entries come from the older fragment. */
+  /**
+   * Rebuilding a leaf allocates the leaf and one key, however many entries come from the older
+   * fragment.
+   */
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
   void aRebuiltLeafAllocatesNothingPerEntry(final boolean stored) throws IOException {

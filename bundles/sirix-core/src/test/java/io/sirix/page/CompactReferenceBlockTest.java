@@ -95,7 +95,9 @@ final class CompactReferenceBlockTest {
     assertImage("0000", fullBody(new PageReference[Constants.INP_REFERENCE_COUNT]));
   }
 
-  /** Fragments of several resources in turn: neighbours of one resource may share what they say of it. */
+  /**
+   * Fragments of several resources in turn: neighbours of one resource may share what they say of it.
+   */
   @Test
   void anOlderFragmentNamesItsDatabaseAndItsResource() {
     final long[][] owners = {{5, 6}, {5, 7}, {8, 7}, {8, 7}, {0, 0}, {0, 7}, {5, 0}, {5, 6}};
