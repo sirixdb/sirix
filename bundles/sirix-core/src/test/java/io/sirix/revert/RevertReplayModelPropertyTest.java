@@ -297,22 +297,10 @@ final class RevertReplayModelPropertyTest {
       final boolean storesHistory) {
     return ResourceConfiguration.newBuilder(RESOURCE)
                                 .versioningApproach(versioning)
-                                .maxNumberOfRevisionsToRestore(window(versioning, window))
+                                .maxNumberOfRevisionsToRestore(WINDOWS[window])
                                 .storeNodeHistory(storesHistory)
                                 .buildPathSummary(true)
                                 .build();
-  }
-
-  /**
-   * The restore window. INCREMENTAL and SLIDING_SNAPSHOT cannot read their pages back with a window
-   * of one, with or without a revert: that is a fault of the page chains and not of the readers this
-   * property is about, so those two start at two.
-   */
-  private static int window(final VersioningType versioning, final int window) {
-    final boolean chained = versioning == VersioningType.INCREMENTAL || versioning == VersioningType.SLIDING_SNAPSHOT;
-    return chained
-        ? Math.max(2, WINDOWS[window])
-        : WINDOWS[window];
   }
 
   private static Database<JsonResourceSession> json(final Path path, final VersioningType versioning, final int window,
@@ -430,9 +418,6 @@ final class RevertReplayModelPropertyTest {
             }
             writer.close();
             session.close();
-            // A truncation leaves the names of the revisions it removes in their cache, whose keys the
-            // next commits use again: a fault of the truncation, which this property is not about.
-            Databases.clearGlobalCaches();
             session = opener.open();
             writer = session.beginNodeTrx();
             live = new TreeMap<>(model.revisions().get(model.head()));
