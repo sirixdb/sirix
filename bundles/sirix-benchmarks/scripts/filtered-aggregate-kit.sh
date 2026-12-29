@@ -78,7 +78,7 @@ count() {
         for query in ${COUNT_QUERIES:-sum0 sum1 sum50 sum100 avg50 min50 max50 count50 sumAll}; do
           log "counting $arm: $query over $records records, $values"
           # shellcheck disable=SC2086
-          "$JAVA" "${FLAGS[@]}" -Xms1g -Xmx1g ${COUNT_FLAGS:-} -cp "$OUT/$arm.jar" \
+          "$JAVA" "${FLAGS[@]}" -Xbatch -Xms1g -Xmx1g ${COUNT_FLAGS:-} -cp "$OUT/$arm.jar" \
             "$BENCHMARK" "$records" "$values" "$query" 2> "$OUT/count-$arm.log" \
             | grep -P '^\d+\t' >> "$OUT/count-$arm.tsv" || die "counting $arm (see $OUT/count-$arm.log)"
         done

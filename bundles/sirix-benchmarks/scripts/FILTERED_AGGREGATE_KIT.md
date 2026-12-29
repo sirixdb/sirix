@@ -39,7 +39,8 @@ it. Before anything is measured each query's answer is compared with a plain loo
 `count` prints, for every query, the bytes that all threads allocate and the read calls and bytes of
 the process, each as the median of nine runs after a warm-up, with one worker. Each query has a process
 of its own, because what the compiler saw of another query decides which objects it removes from this
-one. These are the bytes left after its escape analysis; two runs of one commit can differ by a tenth. They are not the allocation legs
+one. These are the bytes left after its escape analysis. `-Xbatch` keeps them repeatable: compiled in the
+background, the same commit gave 204 KB in one process and 211 KB in the next. They are not the allocation legs
 of [CONV-302](../../../spec/CONV-conventions.md#conv-302--timed-acceptance-verdict); the absolute
 budgets are the tests `FilteredNumberAggregateAllocationBudgetTest` and
 `NumberRegionFilteredAggregateAllocationTest`.
