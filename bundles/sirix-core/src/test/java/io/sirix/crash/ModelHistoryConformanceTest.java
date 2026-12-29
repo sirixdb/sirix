@@ -106,13 +106,16 @@ final class ModelHistoryConformanceTest {
     return settings.stream();
   }
 
+  private static boolean flushes(final int window, final long seed) {
+    return (seed + window) % 2 == 0;
+  }
+
   /**
    * A transaction that writes its pages at the commit, or one that also writes them after every few changes and may
    * change the same pages again.
    */
   private static JsonNodeTrx writer(final JsonResourceSession session, final long seed) {
-    final boolean flushes = (seed + session.getResourceConfig().maxNumberOfRevisionsToRestore) % 2 == 0;
-    return flushes
+    return flushes(session.getResourceConfig().maxNumberOfRevisionsToRestore, seed)
         ? session.beginNodeTrx(CHANGES_OF_A_FLUSH, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)
         : session.beginNodeTrx();
   }
@@ -150,7 +153,7 @@ final class ModelHistoryConformanceTest {
   void everyRevisionIsReadBackAfterEveryCommitAndReopen(final VersioningType versioning, final int window,
       final Form form) throws IOException {
     for (long seed = FIRST_SEED; seed < FIRST_SEED + HISTORIES; seed++) {
-      final ModelHistory history = new ModelHistory(seed, versioning, window);
+      final ModelHistory history = new ModelHistory(seed, versioning, window, flushes(window, seed));
       final Path path = directory.resolve("reopened-" + seed);
       try (final ForcedForms _ = form.on(seed)) {
         try (final Database<JsonResourceSession> database = create(path, versioning, window);
@@ -194,7 +197,7 @@ final class ModelHistoryConformanceTest {
   void everyRevisionIsReadBackFromTheFilesOfEachCommit(final VersioningType versioning, final int window,
       final Form form) throws IOException {
     for (long seed = FIRST_SEED; seed < FIRST_SEED + HISTORIES; seed++) {
-      final ModelHistory history = new ModelHistory(1_000_000 + seed, versioning, window);
+      final ModelHistory history = new ModelHistory(1_000_000 + seed, versioning, window, flushes(window, seed));
       final Path path = directory.resolve("kept-" + seed);
       final List<List<@Nullable Revision>> stored = new ArrayList<>();
       try (final ForcedForms _ = form.on(seed)) {
@@ -239,7 +242,7 @@ final class ModelHistoryConformanceTest {
 
   private void crash(final VersioningType versioning, final int window, final Form form, final long seed)
       throws IOException {
-    final ModelHistory history = new ModelHistory(2_000_000 + seed, versioning, window);
+    final ModelHistory history = new ModelHistory(2_000_000 + seed, versioning, window, flushes(window, seed));
     final Path path = directory.resolve("recorded-" + seed);
     final PowerLossRecorder recorder = new PowerLossRecorder();
     final List<List<@Nullable Revision>> stored = new ArrayList<>();

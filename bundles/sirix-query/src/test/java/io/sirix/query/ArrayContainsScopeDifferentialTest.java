@@ -9,6 +9,7 @@ import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.node.NodeKind;
 import io.sirix.page.KeyValueLeafPage;
+import io.sirix.page.SlottedPages;
 import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.query.scan.SirixVectorizedExecutor;
 import org.junit.jupiter.api.AfterEach;
@@ -80,6 +81,7 @@ final class ArrayContainsScopeDifferentialTest {
 
   @Test
   @DisplayName("a same-name array nested after the top-level one never leaks into its membership")
+  @SlottedPages("the column of array members and its seams between pages")
   void nestedSameNameArraysDoNotLeak() throws Exception {
     final String res = "corpus-a.jn";
     final int n = 3_000;
@@ -209,6 +211,7 @@ final class ArrayContainsScopeDifferentialTest {
 
   @Test
   @DisplayName("an anchor with an empty gap is settled by the records with the matcher, never by the next page's orphans")
+  @SlottedPages("the column of array members and its seams between pages")
   void emptyGapSeamIsNotSettledFromOrphans() throws Exception {
     final String res = "seam-u.jn";
     final int n = 1_400;
@@ -232,6 +235,7 @@ final class ArrayContainsScopeDifferentialTest {
 
   @Test
   @DisplayName("the seam record path applies the source matcher")
+  @SlottedPages("the column of array members and its seams between pages")
   void seamRecordPathAppliesTheMatcher() throws Exception {
     final String res = "seam-p.jn";
     final int n = 1_400;

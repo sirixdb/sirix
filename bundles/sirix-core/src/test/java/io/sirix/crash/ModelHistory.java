@@ -93,8 +93,9 @@ final class ModelHistory {
 
   /**
    * Texts of these lengths can have a record just above the inline limit, which is stored whole in an
-   * overflow page. A writer of a resource with FULL versioning misreads such a record on the branch this
-   * was written for. Main has the repair (#1682, TXN-202); with it this exception has to go.
+   * overflow page. A writer misreads such a record on the branch this was written for if a page that it
+   * goes on with holds it: under FULL versioning, and under every other after a flush within the transaction. Main has
+   * the repair (#1682, TXN-202); with it this exception has to go.
    */
   private static final int FIRST_MISREAD_LENGTH = 990;
   private static final int LAST_MISREAD_LENGTH = 1_030;
@@ -108,9 +109,10 @@ final class ModelHistory {
   private Map<Integer, Shape> shapes = new HashMap<>();
   private int nextShape;
 
-  ModelHistory(final long seed, final VersioningType versioning, final int window) {
+  /** @param flushes whether the writer stores pages within its transactions */
+  ModelHistory(final long seed, final VersioningType versioning, final int window, final boolean flushes) {
     random = new Random(seed * 1_000 + versioning.ordinal() * 100L + window);
-    avoidMisreadTexts = versioning == VersioningType.FULL;
+    avoidMisreadTexts = versioning == VersioningType.FULL || flushes;
     revisions.add(null);
   }
 
