@@ -426,6 +426,12 @@ in the `zeroAllocationBudgetTest` fork. It does not bound total commit allocatio
 The normative fixture and bounds are in `spec/CONV-conventions.md`; no elapsed-time assertions
 or changes to existing bounds are involved.
 
+`CursorMoveAllocationBudgetTest` bounds the moves of a read cursor to zero allocated bytes for JSON
+and XML and all four versioning types: to random records, to records of one page, and to siblings,
+first child and parent ([JAPI-114](../../../../../../../../spec/JAPI-java-api.md#japi-114--a-cursor-holds-the-page-of-its-record)).
+It runs in the `zeroAllocationBudgetTest` fork. Every page is in memory before a window starts; it
+does not bound a move that loads a page, nor the copies listed in `docs/CURSOR_PAGE_LOOKUP.md`.
+
 1. **Name the regression** in a sentence. If you cannot, there is nothing to budget.
 2. **Build a fixture at fixture scale** (seconds, not minutes) on a schema of your own; nothing here
    may special-case a benchmark. Scale the engine's threshold down rather than the data up when a

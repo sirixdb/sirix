@@ -62,6 +62,10 @@ Where a maintainer could decide differently:
 5. **The guard counter stays under its lock.** Folding it into the state word, as
    [RECORD_PATH_DEPINNING.md](RECORD_PATH_DEPINNING.md) proposes, would make the remaining pair
    cheaper for every reader and is a change of its own.
+6. **A record is bound by a switch over its kind, with a call of its own for the common kinds.** One
+   call through `FlyweightNode` is shorter, but every cursor of a process shares it, so it sees all
+   kinds and is not inlined; the moves within a page of an XML document became dearer than before. The
+   price is that a new common kind has to be added to the switch, or it takes the slower default.
 
 ## Measurements
 
