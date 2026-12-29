@@ -102,6 +102,7 @@ individual members below may be weaker. This is not a compiled API artifact.
 | `io.sirix.query.json.JsonDBCollection` | stable | [JsonDBCollection.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBCollection.java) | `2a9e90c550a2db649caa7dd7d2ab5e8c6381f5e93565872397d12a992d86cfbc` |
 | `io.sirix.query.node.XmlDBCollection` | stable | [XmlDBCollection.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBCollection.java) | `60353dfdea1ca914aa94abd487c6df49f1a52258abf59cba0f8e6e4401d36f1c` |
 | `io.sirix.service.json.BasicJsonDiff` | stable | [BasicJsonDiff.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/BasicJsonDiff.java) | `fd4b95eb523d61f4cf5ad8de1a0ea6eb45c395d07045a51f42ed2495dc9bfc98` |
+| `io.sirix.service.json.JsonNewVersion` | stable | [JsonNewVersion.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/JsonNewVersion.java) | `6452f7fcca08e475344933ad2761f973e33132a1ea2bbf3faa698e9d1f943976` |
 | `io.sirix.service.validtime.ValidTimeRange` | stable | [ValidTimeRange.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeRange.java) | `c3cfd9f2b8084d8521742d5585848c7b352632d9314b7647953dd2f1e97f9513` |
 | `io.sirix.service.validtime.ValidTimeSplitError` | stable | [ValidTimeSplitError.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeSplitError.java) | `febb7a1bcaf3aca247da2ba8300c357e17e9acb163cc6072f0f12acb969cd2b4` |
 | `io.sirix.service.validtime.ValidTimeSplitException` | stable | [ValidTimeSplitException.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeSplitException.java) | `138e5a605b06fca1de86750d4ac6f5bb19ff7e1cd1defbfecaa87a19fc644164` |
@@ -1750,6 +1751,15 @@ Source: [BasicJsonDiff.java](../bundles/sirix-core/src/main/java/io/sirix/servic
 [internal] public String generateDiffForReplay(final JsonResourceSession session, final int oldRevisionNumber, final int newRevisionNumber);
 [internal] @Override public void diffListener(final DiffFactory.DiffType diffType, final long newNodeKey, final long oldNodeKey, final DiffDepth depth);
 [internal] @Override public void diffDone();
+```
+
+### io.sirix.service.json.JsonNewVersion
+
+Source: [JsonNewVersion.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/JsonNewVersion.java).
+
+```text
+[stable] public final class JsonNewVersion
+[stable] public static String store(final JsonResourceSession session, final String document);
 ```
 
 ### io.sirix.diff.DiffFactory

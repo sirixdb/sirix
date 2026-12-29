@@ -1,9 +1,6 @@
 package io.sirix.query.function;
 
 import com.google.gson.JsonPrimitive;
-import com.google.gson.Strictness;
-import com.google.gson.stream.JsonReader;
-import com.google.gson.stream.JsonToken;
 import io.brackit.query.ErrorCode;
 import io.brackit.query.QueryException;
 import io.brackit.query.jdm.Sequence;
@@ -12,13 +9,12 @@ import io.brackit.query.jdm.Iter;
 import io.brackit.query.sequence.ItemSequence;
 import io.brackit.query.atomic.Str;
 import io.brackit.query.util.serialize.StringSerializer;
+import io.sirix.diff.service.JsonFMSEImport;
 import io.sirix.query.json.JsonDBItem;
 import io.sirix.service.xml.shredder.XmlShredder;
 import java.util.ArrayList;
 import java.util.List;
-import java.io.IOException;
 import java.io.PrintWriter;
-import java.io.StringReader;
 import java.io.StringWriter;
 import javax.xml.stream.XMLEventReader;
 import javax.xml.stream.XMLStreamConstants;
@@ -81,17 +77,7 @@ public final class ImportInput {
   }
 
   public static void validateJson(final String content) {
-    // skipValue validates without constructing a second object graph for a potentially large input.
-    try (final JsonReader reader = new JsonReader(new StringReader(content))) {
-      reader.setStrictness(Strictness.STRICT);
-      if (reader.peek() == JsonToken.END_DOCUMENT) {
-        throw invalidContent("JSON");
-      }
-      reader.skipValue();
-      if (reader.peek() != JsonToken.END_DOCUMENT) {
-        throw invalidContent("JSON");
-      }
-    } catch (final IOException | IllegalStateException _) {
+    if (!JsonFMSEImport.isOneJsonValue(content)) {
       throw invalidContent("JSON");
     }
   }

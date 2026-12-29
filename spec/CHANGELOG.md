@@ -2,6 +2,8 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [JAPI-118](JAPI-java-api.md#japi-118--a-new-version-in-one-call). One call stores a complete new
+  JSON document as the next revision and returns the difference.
 - Add [JAPI-114](JAPI-java-api.md#japi-114--one-jvm-option) to
   [JAPI-117](JAPI-java-api.md#japi-117--one-dependency-is-enough-to-compile). A program needs one JVM
   option, `--add-modules=jdk.incubator.vector`; the first call names it when it is missing; the

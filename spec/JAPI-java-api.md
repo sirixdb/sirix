@@ -323,6 +323,24 @@ A program that stores, reads and queries through `sirix-core` and `sirix-query`,
 
 The public API of `sirix-query` exposes types of `sirix-core`. Its published metadata MUST therefore declare `sirix-core` as a compile dependency, so that a program that names only `io.sirix:sirix-query` compiles in Maven and in Gradle.
 
+### JAPI-118 — A new version in one call
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [JsonNewVersion.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/JsonNewVersion.java); [JsonFMSEImport.java](../bundles/sirix-core/src/main/java/io/sirix/diff/service/JsonFMSEImport.java):`importNewVersion`; [Import.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/io/Import.java)
+- **Verified by:** [JsonNewVersionTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/JsonNewVersionTest.java)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** JSON only. XML has the same import in `xn:import`, but its difference exists as an XQuery script in `sirix-query` only; which form a Java caller should get is open for the maintainer ([decision](../docs/FIRST_HOUR.md#decisions-for-the-maintainer)). The call reads both documents completely and builds the new one in a temporary database beside the target.
+
+A program that holds the complete new text of a JSON document MUST be able to store it as the next revision and learn what changed with one call and without a query: `JsonNewVersion.store(session, document)`.
+
+1. **One revision.** A successful call MUST commit exactly one revision. That revision holds `document`: the same values, the same member names, the same order. Every earlier revision stays as it was. A document equal to the newest revision is committed as well; its difference is empty.
+2. **The answer.** The call MUST return what `BasicJsonDiff.generateDiff` returns for the revision the document was compared with and the revision it became, also when other writers commit before or after it. The answer names both revision numbers.
+3. **Refusal.** Text that is not exactly one JSON value under RFC 8259 MUST be refused with `SirixUsageException`. After any failure before the commit there MUST be no new revision, no open write transaction and no file left behind.
+4. **Ownership.** The call opens and closes its own write transaction. If the session already has one, the call MUST fail as `beginNodeTrx` does. It MUST NOT close the session.
+5. **One algorithm.** `jn:import` MUST store the same revision for the same text.
+
 ### JAPI-201 — Hook API guarantees
 
 - **Level:** MUST
@@ -449,6 +467,7 @@ JSON type changes; it is a Sirix node-key/diff contract, not a claim that XDM de
 | JAPI-115 | See [JAPI-115 verification](#japi-115--a-missing-jvm-option-is-named-by-the-first-call). | partial |
 | JAPI-116 | See [JAPI-116 verification](#japi-116--the-console-belongs-to-the-program). | partial |
 | JAPI-117 | See [JAPI-117 verification](#japi-117--one-dependency-is-enough-to-compile). | partial |
+| JAPI-118 | See [JAPI-118 verification](#japi-118--a-new-version-in-one-call). | partial |
 | JAPI-201 | See [requirement mapping](#japi-201--hook-api-guarantees). | partial |
 | JAPI-301 | [BasicJsonDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffTest.java); [JsonDiffSerializerStaleTupleRegressionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerStaleTupleRegressionTest.java); [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java):`autoCommitDoesNotSplitJsonReplaceObjectRecordValue` **Planned:** JsonReplaceIdentityConformance: every scalar same-kind pair and every different JSON-kind pair, object field and array item, fused/overflow, rollback/reopen, assert node keys, REPLACEDOLD/REPLACEDNEW and exact patch result. | partial |
 | JAPI-302 | [JsonIdentityCopyIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/shredder/JsonIdentityCopyIntegrationTest.java) **Planned:** JsonReplacementCopyConformance: replace with a source object/array, compare keys and values, mutate source independently and verify replacement snapshot. | partial |
