@@ -2062,7 +2062,7 @@ page. Pin the bytes of a reference with a hash in every body.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [RowPageEncoder.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageEncoder.java); [RowPageImage.java](../bundles/sirix-core/src/main/java/io/sirix/page/RowPageImage.java); [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`ROW_PAGE`
-- **Verified by:** No existing test mapped. **Planned:** RowPageConformanceTest.java, RowPagePropertyTest.java, RowPageStoreRoundTripTest.java.
+- **Verified by:** [RowPageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageConformanceTest.java); [RowPagePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPagePropertyTest.java); [RowPageStoreRoundTripTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageStoreRoundTripTest.java)
 - **Evidence class:** code+test
 - **Gap/note:** Written on 2026-12-28 for the row form of document pages, FMT-260 to FMT-273. The encoder, the decoder, the page checks and the reader (FMT-272) exist. No writer that a user can reach emits page kind 22. What is built, the choices a maintainer could take differently and their price are in [ROW_FORM_BUILD.md](../docs/ROW_FORM_BUILD.md).
 
@@ -2113,7 +2113,7 @@ index is expected, and that a store holds no page of this kind.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [RowPageEncoder.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageEncoder.java):`findRows`, `buildShape`; [ShapeEntry.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/ShapeEntry.java)
-- **Verified by:** No existing test mapped. **Planned:** RowPageConformanceTest.java, RowPagePropertyTest.java.
+- **Verified by:** [RowPageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageConformanceTest.java); [RowPagePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPagePropertyTest.java)
 - **Evidence class:** code+test
 - **Gap/note:** The prototype kept links of up to 30,000 keys and counts of up to 1,024 in the shape wherever they led. A list to which every commit appends then gave the table a new shape with every commit, and the table never shrinks. With the limit of 64 below such a list gives a handful of shapes. A limit of 0 was measured as well: the pages of an SH1 store of 100,000 contracts then take 28.3 MB and not 25.6 MB, with the same number of shapes. ROW_FORM_BUILD.md has the comparison.
 
@@ -2163,7 +2163,7 @@ require that the shape table gets no shape once the list has more than 64 record
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [RowPageLayout.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageLayout.java); [RowPageEncoder.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageEncoder.java); [RowPageDirectory.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageDirectory.java)
-- **Verified by:** [RowLaneWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/RowLaneWorkBudgetTest.java) **Planned:** RowPageConformanceTest.java, RowPagePropertyTest.java.
+- **Verified by:** [RowLaneWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/RowLaneWorkBudgetTest.java); [RowPageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageConformanceTest.java); [RowPagePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPagePropertyTest.java)
 - **Evidence class:** code+test
 - **Gap/note:** Offsets in this requirement count from the first byte of the body. The body is made to be read in place (FMT-272): every address follows from the header, the shapes and the descriptors by additions.
 
@@ -2258,7 +2258,7 @@ the shortest list of each kind, 1 and 1,024 rows, 1 and 1,024 shapes, and both s
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [ValueClass.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/ValueClass.java); [TimestampText.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/TimestampText.java); [MonthTable.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/MonthTable.java); [FormatReservations.java](../bundles/sirix-core/src/main/java/io/sirix/page/FormatReservations.java):`refusedValueClassMessage`
-- **Verified by:** [TimestampTextConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/TimestampTextConformanceTest.java); [TimestampTextPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/TimestampTextPropertyTest.java); [TimestampTextAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/TimestampTextAllocationTest.java) **Planned:** RowPageConformanceTest.java.
+- **Verified by:** [TimestampTextConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/TimestampTextConformanceTest.java); [TimestampTextPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/TimestampTextPropertyTest.java); [TimestampTextAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/TimestampTextAllocationTest.java); [RowPageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageConformanceTest.java)
 - **Evidence class:** code+test
 - **Gap/note:** The older [TemporalTextCodec.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/TemporalTextCodec.java) belongs to the string region of the slotted form and knows two of the five text forms. It goes when that region goes.
 
@@ -2313,7 +2313,7 @@ outside the range at both ends and require a refusal. Reading and writing a text
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [RowPageEncoder.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageEncoder.java):`writeGroups`; [RowPageDirectory.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageDirectory.java)
-- **Verified by:** No existing test mapped. **Planned:** RowPageConformanceTest.java, RowPagePropertyTest.java.
+- **Verified by:** [RowPageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageConformanceTest.java); [RowPagePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPagePropertyTest.java)
 - **Evidence class:** code+test
 - **Gap/note:** Values of a row share a word so that reading an object touches one cache line and not one per field. A reader derives every position from these rules, so they belong to the format.
 
@@ -2347,8 +2347,8 @@ and compare. The property test of FMT-262 covers arbitrary mixtures.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [RowPageEncoder.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageEncoder.java):`encode`; [ShapeCredits.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/ShapeCredits.java) **Planned:** RowFormChoice.java.
-- **Verified by:** [ShapeAppenderTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeAppenderTest.java) **Planned:** RowFormChoiceConformanceTest.java, RowPagePropertyTest.java.
+- **Code:** [RowPageEncoder.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageEncoder.java):`encode`; [RowFormChoice.java](../bundles/sirix-core/src/main/java/io/sirix/page/RowFormChoice.java); [ShapeCredits.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/ShapeCredits.java)
+- **Verified by:** [RowFormChoiceConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowFormChoiceConformanceTest.java); [RowPagePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPagePropertyTest.java); [ShapeAppenderTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeAppenderTest.java)
 - **Evidence class:** code+test
 - **Gap/note:** The rule and the refusals of the encoder exist; the writer that asks them does not yet. The accounts were added to the rule of the design: with that rule alone 18 of 20,725 ClickBench pages got the row form, with them 20,578 ([ROW_FORM_BUILD.md](../docs/ROW_FORM_BUILD.md)).
 
@@ -2517,7 +2517,7 @@ Count the pages read for the tables of many revisions that are asked for in turn
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [RowPageDirectory.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageDirectory.java); [RowPageDecoder.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageDecoder.java); [ShapeReader.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/ShapeReader.java) **Planned:** RowPageCheck.java.
+- **Code:** [RowPageDirectory.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageDirectory.java); [RowPageDecoder.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageDecoder.java); [RowPageCheck.java](../bundles/sirix-core/src/main/java/io/sirix/page/RowPageCheck.java); [ShapeReader.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/ShapeReader.java)
 - **Verified by:** [RowPageDamageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageDamageConformanceTest.java); [ShapeTablePageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeTablePageConformanceTest.java); [RowPageReaderConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageReaderConformanceTest.java); [NumberOfBytesTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/NumberOfBytesTest.java)
 - **Evidence class:** code+test
 - **Gap/note:** The page checksum (FMT-202, FMT-249) finds accidental damage first. These rules hold when it is off or matches. They cannot tell a changed letter of a text from the right one; the checksum can.
@@ -2638,7 +2638,7 @@ rest of the resource reads.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [ResourceShapes.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/ResourceShapes.java); [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java)
-- **Verified by:** [ShapeTableUnusedWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ShapeTableUnusedWorkBudgetTest.java); [ShapeTableAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeTableAllocationBudgetTest.java); [RowBytesTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/RowBytesTest.java) **Planned:** RowPageAllocationBudgetTest.java.
+- **Verified by:** [ShapeTableUnusedWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ShapeTableUnusedWorkBudgetTest.java); [ShapeTableAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeTableAllocationBudgetTest.java); [RowPageAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageAllocationBudgetTest.java); [RowBytesTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/RowBytesTest.java)
 - **Evidence class:** code+test
 - **Gap/note:** Counts, not times. The paired timing follows on a quiet machine.
 
@@ -2660,7 +2660,7 @@ shapes byte for byte with those of a build in which the feature cannot be reache
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [RowPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPage.java); [RowPageOpener.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageOpener.java); [RowRecord.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowRecord.java); [RowLeaf.java](../bundles/sirix-core/src/main/java/io/sirix/page/RowLeaf.java); [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java); [AbstractNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeReadOnlyTrx.java)
-- **Verified by:** [RowPageReaderConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageReaderConformanceTest.java); [RowPageReaderPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageReaderPropertyTest.java); [RowLeafConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowLeafConformanceTest.java); [RowFragmentMergePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowFragmentMergePropertyTest.java); [RowCursorConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/RowCursorConformanceTest.java); [RowReadAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowReadAllocationBudgetTest.java); [RowPageColumnsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/RowPageColumnsConformanceTest.java); [RowPageQueryConformanceTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/RowPageQueryConformanceTest.java); [RowReadWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/RowReadWorkBudgetTest.java); [RowAxisWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/RowAxisWorkBudgetTest.java); [RowPageMemoryConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageMemoryConformanceTest.java); [ScratchBytesTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ScratchBytesTest.java); [RowPageOwnershipConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/RowPageOwnershipConformanceTest.java)
+- **Verified by:** [RowPageReaderConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageReaderConformanceTest.java); [RowRecordWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowRecordWorkBudgetTest.java); [RowPageReaderPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageReaderPropertyTest.java); [RowLeafConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowLeafConformanceTest.java); [RowFragmentMergePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowFragmentMergePropertyTest.java); [RowCursorConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/RowCursorConformanceTest.java); [RowReadAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowReadAllocationBudgetTest.java); [RowPageColumnsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/RowPageColumnsConformanceTest.java); [RowPageQueryConformanceTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/RowPageQueryConformanceTest.java); [RowReadWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/RowReadWorkBudgetTest.java); [RowAxisWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/RowAxisWorkBudgetTest.java); [RowPageMemoryConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageMemoryConformanceTest.java); [ScratchBytesTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ScratchBytesTest.java); [RowPageOwnershipConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/RowPageOwnershipConformanceTest.java)
 - **Evidence class:** code+test
 - **Gap/note:** The reader exists, the writer does not: a store gets row pages through a switch of the tests only. The scans of the query module read a row page through its slotted form (rule 11) until they can read rows. The place where every other reader of loaded pages stands is listed in [ROW_FORM_BUILD.md](../docs/ROW_FORM_BUILD.md).
 
@@ -2738,7 +2738,7 @@ descriptor of its dictionary. A reader of row pages reads the pages that a reade
 and once for each opened resource the segments of the shape table. Reading a page of the slotted form takes no instruction, no byte and no
 page read more than in a build without row pages, but for one test of a field where a page is loaded.
 A cursor that holds a row page reads nothing from it for a move inside the row on which it stands, nor for a move to the
-next row when that has the same shape and the same slots. A row is looked up only for a move to any other row, and a link is read only
+next row when that has the same shape and the same length. A row is looked up only for a move to any other row, and a link is read only
 when somebody asks for it. A step of an axis asks for the pages that it asks for with slots.
 
 **Acceptance criteria.** Rules 1, 7, 8 and 9: for every record kind, value class and link form compare
@@ -2760,7 +2760,7 @@ transaction that has changed nothing, budgets for row lookups, longs from shapes
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** A proof obligation; its code is that of FMT-260 to FMT-272.
-- **Verified by:** [ModelHistoryConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/ModelHistoryConformanceTest.java); [ShapeTableCrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/ShapeTableCrashRecoveryTest.java) **Planned:** RowPagePropertyTest.java.
+- **Verified by:** [ModelHistoryConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/ModelHistoryConformanceTest.java); [ShapeTableCrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/ShapeTableCrashRecoveryTest.java); [RowPagePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPagePropertyTest.java)
 - **Evidence class:** test
 - **Gap/note:** The requirement is a proof obligation for each step that changes what is written or how it is read. For the first blocks this is the shape table in the store, and the round trip of every page of every history through encoder and decoder. The reader and the writer have to run the same histories against the row form.
 

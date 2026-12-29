@@ -83,7 +83,7 @@ final class RowAxisWorkBudgetTest {
       "preceding", new int[][] {{175, 4_700, 970}, {175, 13_800, 7_800}}, //
       "following-sibling", new int[][] {{42, 2_900, 510}, {42, 8_900, 5_300}}, //
       "preceding-sibling", new int[][] {{45, 4_000, 530}, {45, 14_700, 6_600}}, //
-      "ancestor", new int[][] {{940, 3_000, 6_900}, {940, 10_900, 22_400}}, //
+      "ancestor", new int[][] {{940, 3_000, 6_900}, {940, 10_900, 21_900}}, //
       "post-order", new int[][] {{100, 6_200, 690}, {100, 17_100, 9_800}}, //
       "level-order", new int[][] {{42, 3_100, 430}, {42, 5_700, 3_500}});
 

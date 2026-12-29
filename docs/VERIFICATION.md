@@ -1049,6 +1049,7 @@ adds one exploratory seed. The identity suite inherits the JVM hash default, so 
 ./gradlew :sirix-core:test --tests 'io.sirix.budget.*' \
                            --tests 'io.sirix.index.projection.*WorkBudgetTest' \
                            --tests 'io.sirix.page.row.RowLaneWorkBudgetTest' \
+                           --tests 'io.sirix.page.RowRecordWorkBudgetTest' \
                            --tests 'io.sirix.access.trx.page.RefusedOverflowLeafTableTest'
 # To run all exact-zero allocation forks directly, including the narrow-vector lane (CONV-306):
 # the standard core and query `test` tasks already depend on their respective forks.

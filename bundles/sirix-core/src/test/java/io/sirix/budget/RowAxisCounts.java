@@ -206,7 +206,7 @@ final class RowAxisCounts {
         System.gc();
         control("--instr=on");
         run(walk.getValue(), cursor, from, to);
-        control("--zero");
+        control("--dump=warm"); // zero would leave what the compiler thread has done so far in the count
         long nodes = 0;
         for (int batch = 0; batch < batches; batch++) {
           nodes += run(walk.getValue(), cursor, from, to);

@@ -354,10 +354,12 @@ public final class RowRecord {
 
   private long listed(final int what) {
     final RowPage current = pageWithPlaces();
-    final int place =
-        current.placeOfListed(lanes, body, (int) nodeKey & RowRecords.SLOTS - 1, what, behindListed);
+    return current.listed(lanes, body, (int) nodeKey & RowRecords.SLOTS - 1, what, behindListed, this);
+  }
+
+  /** Where {@link RowPage#listed} found the value that it gives. */
+  void listedFound(final int place) {
     behindListed = place + 1;
-    return current.listed(lanes, body, place);
   }
 
   private long farLink(final int stored, final int link) {

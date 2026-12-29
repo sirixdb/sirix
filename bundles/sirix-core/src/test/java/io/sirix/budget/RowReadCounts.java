@@ -234,7 +234,7 @@ public final class RowReadCounts {
       System.gc();
       control("--instr=on");
       sum += open(session, pages);
-      control("--zero");
+      control("--dump=warm"); // zero would leave what the compiler thread has done so far in the count
     }
     final long before = allocated();
     for (int batch = 0; batch < batches; batch++) {
@@ -301,7 +301,7 @@ public final class RowReadCounts {
           control("--instr=on");
           // The simulated caches start empty; what fills them belongs to no operation.
           sum += run(work.getValue(), cursor);
-          control("--zero");
+          control("--dump=warm"); // zero would leave what the compiler thread has done so far in the count
           for (int batch = 0; batch < batches; batch++) {
             sum += run(work.getValue(), cursor);
           }

@@ -442,22 +442,34 @@ public final class RowPage {
   }
 
   /**
-   * The place of a listed value of a record in the list of its body.
+   * A listed value of the record of a reader. The reader keeps its place in the list of the body: the values of a record
+   * stand side by side, and those of the next record follow, so the entry behind is the likely one for the next question.
    *
    * @param what a link or a count, as FMT-262 numbers them
-   * @param likely a place to look at first, not negative: the values of a record stand side by side
+   * @param likely a place to look at first, not negative
    */
-  int placeOfListed(final int lanes, final long body, final int slot, final int what, final int likely) {
-    RowFormDiagnostics.pageLongs(2);
+  long listed(final int lanes, final long body, final int slot, final int what, final int likely, final RowRecord reader) {
+    RowFormDiagnostics.pageLongs(3);
     final MemorySegment here = frame; // the checks of the segment are made once then
     final long list = here.get(LE.LONG, lanes + (long) LANES_LISTED);
     final long keys = body + (list & PLACE_MASK);
     final int count = (int) (list >>> LISTED_COUNT_SHIFT) & RowPageLayout.LISTED_COUNT_MASK;
     final int key = slot << RowPageLayout.LISTED_SLOT_SHIFT | what;
-    if (likely < count && here.get(LE.CHAR, keys + likely * (long) Short.BYTES) == key) {
-      return likely;
+    final int place = likely < count && here.get(LE.CHAR, keys + likely * (long) Short.BYTES) == key
+        ? likely
+        : placeOfListed(here, keys, count, key);
+    reader.listedFound(place);
+    final int bytes = 1 << ((int) (list >>> LISTED_SIZE_SHIFT) & 3);
+    final int free = Long.SIZE - bytes * Byte.SIZE;
+    return here.get(LE.LONG, keys + count * (long) Short.BYTES + place * (long) bytes) << free >> free;
+  }
+
+  private static int placeOfListed(final MemorySegment here, final long keys, final int count, final int key) {
+    RowFormDiagnostics.pageLongs(1);
+    if (here.get(LE.CHAR, keys) == key) { // who goes up the tree comes back to the root of the document each time
+      return 0;
     }
-    int low = 0;
+    int low = 1;
     int high = count - 1;
     while (low < high) {
       RowFormDiagnostics.pageLongs(1);
@@ -469,14 +481,6 @@ public final class RowPage {
       }
     }
     return low;
-  }
-
-  /** The listed value at a place of {@link #placeOfListed}. */
-  long listed(final int lanes, final long body, final int place) {
-    final long list = word(lanes + (long) LANES_LISTED);
-    final int count = (int) (list >>> LISTED_COUNT_SHIFT) & RowPageLayout.LISTED_COUNT_MASK;
-    final int bytes = 1 << ((int) (list >>> LISTED_SIZE_SHIFT) & 3);
-    return signed(body + (list & PLACE_MASK) + count * (long) Short.BYTES + place * (long) bytes, bytes);
   }
 
   SirixIOException damage(final String what) {

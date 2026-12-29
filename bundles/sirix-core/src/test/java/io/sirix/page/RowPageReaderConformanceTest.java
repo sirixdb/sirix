@@ -27,6 +27,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -207,6 +208,53 @@ final class RowPageReaderConformanceTest {
       } else {
         assertEquals(RowRecord.NO_ROW, reader.moveTo(page.rows(), slot));
       }
+    }
+    page.close();
+  }
+
+  /**
+   * FMT-272, rule 1: what a reader finds does not depend on where it came from. The page has more rows of one shape side
+   * by side than a run can say, then such rows whose values are elsewhere, a gap, removed records, and a row of
+   * another revision.
+   */
+  @Test
+  void aRecordIsTheSameWhereverTheReaderCameFrom() {
+    final int length = 4;
+    final RowRecordFixture[] bySlot = new RowRecordFixture[PageLayout.SLOT_COUNT];
+    for (final RowRecordFixture record : objects(20, length - 1)) {
+      final int row = record.slot() / length;
+      final boolean second = record.slot() % length == 2;
+      bySlot[record.slot()] = row == 14
+          ? null
+          : row == 15
+              ? RowRecordFixture.removed(record.slot())
+              : new RowRecordFixture(record.slot(), record.kind(), record.links(), record.children(),
+                  record.descendants(), record.name(), record.path(), record.previous(), row == 17
+                      ? 2
+                      : 1, second && (row == 11 || row == 12)
+                          ? new byte[] {0x7F}
+                          : record.value());
+    }
+    final List<RowRecordFixture> records = Arrays.stream(bySlot).filter(Objects::nonNull).toList();
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final KeyValueLeafPage page = RowPageReaderPropertyTest.open(image(0, records, shapes), shapes.table());
+    final RowPage rows = page.rows();
+    assertNotNull(rows);
+    final RowRecord reader = new RowRecord();
+    final int slots = 20 * length + 3;
+    for (int from = 0; from < slots; from++) {
+      for (int to = 0; to < slots; to++) {
+        reader.moveTo(rows, from);
+        final RowRecordFixture expected = bySlot[to];
+        if (expected == null) {
+          assertEquals(RowRecord.NO_ROW, reader.moveTo(rows, to));
+        } else {
+          RowPageReaderPropertyTest.requireRecord(rows, reader, expected, 0);
+        }
+      }
+      reader.moveTo(rows, from);
+      assertEquals(RowRecord.OTHER_PAGE, reader.moveToKey(rows, PageLayout.SLOT_COUNT));
+      assertEquals(RowRecord.OTHER_PAGE, reader.moveToKey(rows, -1));
     }
     page.close();
   }
