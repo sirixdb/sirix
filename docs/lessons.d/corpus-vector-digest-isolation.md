@@ -1,3 +1,6 @@
+---
+kind: note
+---
 # Settle reader identity before comparing answer modes
 
 Closing a store or clearing global caches does not release database identity claims. Reopening a

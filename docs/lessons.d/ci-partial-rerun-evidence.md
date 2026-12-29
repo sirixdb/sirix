@@ -1,3 +1,6 @@
+---
+kind: note
+---
 # Resolve rerun evidence per check
 
 Partial reruns retain jobs from previous attempts. Fetch all attempts of the same run and select

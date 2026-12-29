@@ -1,3 +1,6 @@
+---
+kind: note
+---
 # Declare executable documentation dependencies
 
 A document containing executable validation inputs must select the job that consumes those inputs.

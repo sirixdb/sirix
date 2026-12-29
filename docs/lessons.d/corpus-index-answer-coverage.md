@@ -1,3 +1,6 @@
+---
+kind: note
+---
 # Enumerate the expected answer domain independently
 
 A shared generator/reader can certify its own omissions. Compare the full expected group set before

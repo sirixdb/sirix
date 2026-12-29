@@ -1,3 +1,6 @@
+---
+kind: note
+---
 # Keep evidence at the granularity being judged
 
 Explicit vector definitions belong to the caller, so reopened readers need the same definitions.

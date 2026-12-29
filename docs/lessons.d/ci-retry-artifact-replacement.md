@@ -1,3 +1,6 @@
+---
+kind: note
+---
 # Couple stable artifact names with retry replacement
 
 A retried producer must replace its own evidence without deleting untouched siblings. Verify

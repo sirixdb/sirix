@@ -1,3 +1,6 @@
+---
+kind: note
+---
 # Distinguish discovery from execution
 
 A real Gradle dry-run can discover parameterized tests and still trip an execution-count guard.
