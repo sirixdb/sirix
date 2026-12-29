@@ -55,6 +55,7 @@
     "io.sirix.index.projection.RecordKeySetPredicateTest",
     "io.sirix.access.trx.page.RefusedOverflowLeafTableTest",
     "io.sirix.budget.ResourceReplacementRetirementWorkBudgetTest",
+    "io.sirix.budget.RuntimeRequirementsAllocationBudgetTest",
     "io.sirix.budget.ScratchBufferWorkBudgetTest",
     "io.sirix.budget.SparseRevisionIndexWorkBudgetTest",
     "io.sirix.budget.StreamingImportReReadBudgetTest",

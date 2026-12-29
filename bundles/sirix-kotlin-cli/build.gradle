@@ -18,8 +18,6 @@ application {
     // These flags are baked into the generated start scripts (installDist / distZip), so the
     // standalone sirix-cli launcher works without the caller having to pass JVM args.
     applicationDefaultJvmArgs = [
-        '--add-opens', 'java.base/sun.nio.ch=ALL-UNNAMED',
-        '--add-opens', 'java.base/java.nio=ALL-UNNAMED',
         '--add-modules', 'jdk.incubator.vector',
         '--enable-native-access=ALL-UNNAMED'
     ]
@@ -28,8 +26,6 @@ application {
 run {
     standardInput = System.in
     jvmArgs = [
-        '--add-opens', 'java.base/sun.nio.ch=ALL-UNNAMED',
-        '--add-opens', 'java.base/java.nio=ALL-UNNAMED',
         '--add-modules', 'jdk.incubator.vector',
         '--enable-native-access=ALL-UNNAMED'
     ]
@@ -37,7 +33,6 @@ run {
 
 tasks.withType(JavaCompile).configureEach {
     options.compilerArgs += [
-        "--enable-preview",
         "--add-modules=jdk.incubator.vector"
     ]
 }
@@ -61,8 +56,6 @@ jar {
 test {
     useJUnitPlatform()
     jvmArgs = [
-        '--add-opens', 'java.base/sun.nio.ch=ALL-UNNAMED',
-        '--add-opens', 'java.base/java.nio=ALL-UNNAMED',
         '--add-modules', 'jdk.incubator.vector',
         '--enable-native-access=ALL-UNNAMED'
     ]
@@ -95,9 +88,6 @@ tasks.register('nativeImageSmokeTest', Test) {
         includeTags 'native-image'
     }
     jvmArgs = [
-        '--enable-preview',
-        '--add-opens', 'java.base/sun.nio.ch=ALL-UNNAMED',
-        '--add-opens', 'java.base/java.nio=ALL-UNNAMED',
         '--add-modules', 'jdk.incubator.vector',
         '--enable-native-access=ALL-UNNAMED'
     ]
