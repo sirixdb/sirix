@@ -40,7 +40,7 @@ All twenty `quiet50-01` through `quiet50-20` legs start after the quiet cutoff. 
 | Hot suite seconds | 20 | 37.656150 | 0.316714 | 37.217000 | 38.403000 | 1.186000 | not rejected; not proof |
 | C6A hot sum-ln | 20 | 64.620426 | 0.885711 | 63.152371 | 66.175146 | 3.022775 | not rejected; not proof |
 
-![Suite scores and seconds](../bundles/sirix-query/bench/clickbench/rig/evidence/quiet50-20260908/suite-variance.svg)
+![Suite scores and seconds](https://github.com/sirixdb/sirix/blob/2016aa8d31fc97022c5341e56b0056f73f44958d/bundles/sirix-query/bench/clickbench/rig/evidence/quiet50-20260908/suite-variance.svg?raw=true)
 
 ## Per-leg evidence
 
@@ -117,9 +117,9 @@ The table gives every query, sorted by SD of its ln contribution. Hot-time modal
 | 18 | 3.922850 | 0.042457 | 3.854000 | 4.008000 | 1.524794 | 0.010767 | 0.039081 | not rejected; not proof |
 | 32 | 6.810200 | 0.041923 | 6.713000 | 6.873000 | 2.975424 | 0.006165 | 0.023520 | not rejected; not proof |
 
-![Every query contribution distribution](../bundles/sirix-query/bench/clickbench/rig/evidence/quiet50-20260908/per-query-variance.svg)
+![Every query contribution distribution](https://github.com/sirixdb/sirix/blob/2016aa8d31fc97022c5341e56b0056f73f44958d/bundles/sirix-query/bench/clickbench/rig/evidence/quiet50-20260908/per-query-variance.svg?raw=true)
 
-![Suspect-query traces](../bundles/sirix-query/bench/clickbench/rig/evidence/quiet50-20260908/suspect-query-traces.svg)
+![Suspect-query traces](https://github.com/sirixdb/sirix/blob/2016aa8d31fc97022c5341e56b0056f73f44958d/bundles/sirix-query/bench/clickbench/rig/evidence/quiet50-20260908/suspect-query-traces.svg?raw=true)
 
 ## Interpretation limits and next measurement
 

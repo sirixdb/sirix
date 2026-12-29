@@ -28,6 +28,10 @@ format:
 docs-index:
     python3 .github/scripts/docs_index.py check
 
+# Refuse line numbers, missing symbols and dead links in the documents.
+doc-references:
+    python3 .github/scripts/doc_references.py check
+
 # Run one JMH benchmark; `just bench JsonWritePathBenchmark compressionPipeline=NONE`.
 bench name params="":
     # `name` is a class-name pattern; `params` overrides JMH @Param values
