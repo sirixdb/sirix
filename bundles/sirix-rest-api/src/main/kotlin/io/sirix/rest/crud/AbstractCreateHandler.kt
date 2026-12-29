@@ -239,6 +239,8 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
             // inside requestedDescendantCounts, which the two settings constrain each other through.
             requestedDescendantCounts(ctx)
             requireSupportedNameIndexes(ctx)
+            // REST-223: an instant that no commit can record is refused here for the same reason.
+            requestedCommitTimestamp(ctx)
         }
 
         if (resource == null) {
