@@ -29,3 +29,9 @@ production class or persisted format was changed. No before/after corpus digests
 The corpus verification was stopped after confirming the engine API blocker. The complete corpus
 package and the Gradle inventory dry-run have not completed; the latter was interrupted during
 compilation. The outer validation phases must treat these as unverified, not passing evidence.
+
+## Subsequent resolution
+
+The caller-owned-definition decision supersedes the earlier catalogue blocker. The corpus now
+supplies the member's explicit definitions to reopened readers without changing the engine; see
+[the follow-up](corpus-vector-and-ci-evidence.md).

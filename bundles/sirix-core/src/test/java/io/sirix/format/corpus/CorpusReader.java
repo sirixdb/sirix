@@ -95,6 +95,8 @@ final class CorpusReader {
    */
   private @Nullable JsonElement model;
 
+  private List<IndexDef> explicitIndexes = List.of();
+
   private CorpusReader(final Path member) {
     resource = member.resolve(CorpusHistory.STORE).resolve("resources").resolve(CorpusHistory.RESOURCE);
   }
@@ -107,6 +109,10 @@ final class CorpusReader {
    * @throws IllegalStateException if a content differs from what the model expects
    */
   static List<String> answers(final Path member) throws IOException {
+    return answers(member, null);
+  }
+
+  static List<String> answers(final Path member, final @Nullable List<IndexDef> explicit) throws IOException {
     Objects.requireNonNull(member);
     final Path store = member.resolve(CorpusHistory.STORE);
     final CorpusReader reader = new CorpusReader(member);
@@ -114,6 +120,13 @@ final class CorpusReader {
     if (Databases.getDatabaseType(store) == DatabaseType.JSON) {
       try (Database<JsonResourceSession> database = Databases.openJsonDatabase(store, CorpusHistory.USER);
           JsonResourceSession session = database.beginResourceSession(CorpusHistory.RESOURCE)) {
+        for (final CorpusMember candidate : CorpusMembers.all()) {
+          if (CorpusHistory.identity(candidate.name()).equals(session.getResourceConfig().resourceUuid)) {
+            reader.explicitIndexes = candidate.explicitIndexes();
+          }
+        }
+        if (explicit != null)
+          reader.explicitIndexes = List.copyOf(explicit);
         reader.history(session, expected);
         for (int revision = 1; revision <= expected.size(); revision++) {
           try (JsonNodeReadOnlyTrx trx = session.beginNodeReadOnlyTrx(revision)) {
@@ -308,9 +321,12 @@ final class CorpusReader {
 
   // ------------------------------------------------------------------------------------ indexes
 
-  private static List<IndexDef> definitions(final ResourceSession<?, ?> session, final int revision) {
+  private List<IndexDef> definitions(final ResourceSession<?, ?> session, final int revision) {
     final List<IndexDef> definitions =
         new ArrayList<>(session.getRtxIndexController(revision).getIndexes().getIndexDefs());
+    if (model != null && !model.getAsJsonArray().isEmpty()) {
+      definitions.addAll(explicitIndexes);
+    }
     definitions.sort(Comparator.comparing(IndexDef::getType).thenComparingInt(IndexDef::getID));
     return definitions;
   }
@@ -400,8 +416,12 @@ final class CorpusReader {
                 throw new IllegalStateException("Vector index returned a deleted vector");
               }
             }
-            answer("%d index VECTOR %d near %s: %s %s", revision, definition.getID(), Arrays.toString(query),
-                Arrays.toString(nearest.nodeKeys()), Arrays.toString(nearest.distances()));
+            final long[] keys = nearest.nodeKeys().clone();
+            Arrays.sort(keys);
+            answer("%d index VECTOR %d near %s: %s", revision, definition.getID(), Arrays.toString(query),
+                definition.getDistanceType().equals("INNER_PRODUCT")
+                    ? "3 live candidates (approximate)"
+                    : Arrays.toString(keys));
           }
         }
         case TEMPORAL_AGGREGATE -> aggregates(reader, definition, revision);

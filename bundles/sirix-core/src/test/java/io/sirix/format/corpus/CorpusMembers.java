@@ -518,10 +518,7 @@ final class CorpusMembers {
           history.load(records(20));
           final JsonVectorIndexImpl vectors = new JsonVectorIndexImpl();
           final SplittableRandom random = new SplittableRandom(SEED);
-          int number = 0;
-          for (final String distance : List.of("L2", "COSINE", "INNER_PRODUCT")) {
-            final IndexDef definition =
-                IndexDefs.createVectorIdxDef(4, distance, Set.of(path("/[]/vector")), number++, JSON);
+          for (final IndexDef definition : vectorDefinitions()) {
             history.uses("insert-vector");
             history.uses("delete-vector");
             vectors.createIndex(history.trx().getStorageEngineWriter(), definition, DatabaseType.JSON);
@@ -543,6 +540,14 @@ final class CorpusMembers {
             changeTyped(history);
           }
         }));
+  }
+
+  static List<IndexDef> vectorDefinitions() {
+    final List<IndexDef> definitions = new ArrayList<>(3);
+    for (final String distance : List.of("L2", "COSINE", "INNER_PRODUCT")) {
+      definitions.add(IndexDefs.createVectorIdxDef(4, distance, Set.of(path("/[]/vector")), definitions.size(), JSON));
+    }
+    return List.copyOf(definitions);
   }
 
   private static void temporalAggregate(final JsonHistory history) {

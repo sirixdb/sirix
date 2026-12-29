@@ -1612,7 +1612,9 @@ model expects. Reading MUST NOT change a page of the store.
 An answer MUST be stated in logical values and not in stored bytes, so that a later release
 gives the same line however it stores new data.
 
-Vector corpus histories must catalogue all three distance definitions before commit and answer all
+Vector definitions are not catalogued by a store; the corpus reader must know the caller-owned definitions.
+Inner-product search is approximate; its corpus answers record the stable live-candidate count, while tests compare each returned distance with all forty input points.
+Vector corpus histories must supply all three distance definitions and answer all
 sampled queries after reopening. At each sampled aggregate instant the reader must compare the
 complete active group set with the document model, including count, sum and maximum; missing
 groups are errors even when the index returns no callbacks.

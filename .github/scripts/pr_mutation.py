@@ -1733,6 +1733,19 @@ def write_changed_lines(path, index):
     return path
 
 
+def analysis_scope(root, module, sources, associations, restrict):
+    module_root = root / 'bundles' / DIRECTORIES[module]
+    targets, missing = resolve_targets(module_root, sources)
+    if missing:
+        raise ValueError('No compiled classes for changed sources: ' + ', '.join(missing))
+    if not targets:
+        raise ValueError('Empty target selection; refusing whole-module mutation')
+    tests, unmapped, mapping = test_scope(module_root, sources, associations)
+    return dict(targets=targets, tests=tests, unmapped=unmapped, resolution=mapping,
+                  mutants_per_class=None, restricted=restrict, excluded_tags=list(EXCLUDED_TAGS),
+                  services=list(SERVICES.get(module, ())))
+
+
 def prepare_analysis(root, directory, module, sources, result, associations=None, index=None,
                      restrict=False):
     """The PIT command for one module.
@@ -1741,18 +1754,8 @@ def prepare_analysis(root, directory, module, sources, result, associations=None
     census of what was removed (CONV-205). It is never implied, so a caller that wants the
     restriction states it and supplies the map.
     """
-    module_root = root / 'bundles' / DIRECTORIES[module]
-    targets, missing = resolve_targets(module_root, sources)
-    if missing:
-        raise ValueError('No compiled classes for changed sources: ' + ', '.join(missing))
-    if not targets:
-        raise ValueError('Empty target selection; refusing whole-module mutation')
-    tests, unmapped, mapping = test_scope(module_root, sources, associations)
-    # No per-class sample (CONV-205): every mutant the lane generates on a changed line is
-    # analysed, so a changed-line count is a complete measurement rather than a sample.
-    result.update(targets=targets, tests=tests, unmapped=unmapped, resolution=mapping,
-                  mutants_per_class=None, restricted=restrict, excluded_tags=list(EXCLUDED_TAGS),
-                  services=list(SERVICES.get(module, ())))
+    result.update(analysis_scope(root, module, sources, associations, restrict))
+    targets, tests = result['targets'], result['tests']
     if not tests:
         raise Unmapped('No test maps to any changed source; PIT has no baseline to collect')
     target_file = directory / 'targets.txt'
@@ -2302,7 +2305,7 @@ ANALYSIS_FIELDS = ('state', 'error', 'executed', 'targets', 'tests', 'unmapped',
                    'mutants_per_class', 'restricted', 'excluded_tags', 'services')
 
 
-def read_part(root, directory, expected, part, selected):
+def read_part(root, directory, expected, part, selected, scopes):
     """The results of one part, read again from the reports and censuses it left (CONV-207).
 
     Raises when the directory does not hold the evidence of exactly this part.
@@ -2316,6 +2319,8 @@ def read_part(root, directory, expected, part, selected):
             raise ValueError('it does not report exactly its modules')
         results = []
         for module, record in zip(part, recorded):
+            if any(field not in record or record[field] != value for field, value in scopes[module].items()):
+                raise ValueError(f'{module}: effective analysis scope disagrees with the expected scope')
             result = {'module': module, 'sources': selected[module],
                       **{name: record[name] for name in ANALYSIS_FIELDS if name in record}}
             index = changed_line_index(root / 'bundles' / DIRECTORIES[module], part[module])
@@ -2353,6 +2358,9 @@ def judge(root, output, evidence, blocking, only=(), skip=()):
     selected, changed, base_text, not_built, comment_only = lane_selection(output, partition)
     parts, size = divide(selected, changed)
     associations, association_errors = load_associations(root)
+    associations = add_requirement_tests(associations, output)
+    scopes = {module: analysis_scope(root, module, sources, associations, True)
+              for module, sources in selected.items()}
     directories = {path.name: path for path in evidence.iterdir()} if evidence.is_dir() else {}
     results, unusable = [], CompletionEvidence({'unfinished': COMPLETION_FACTS['unfinished']})
     for number, part in enumerate(parts, start=1):
@@ -2361,7 +2369,7 @@ def judge(root, output, evidence, blocking, only=(), skip=()):
         try:
             if name not in directories:
                 raise ValueError('it left no evidence')
-            found = read_part(root, directories.pop(name), expected, part, selected)
+            found = read_part(root, directories.pop(name), expected, part, selected, scopes)
         except ValueError as error:
             found = [{'module': module, 'sources': selected[module], 'state': 'error',
                       'error': str(error), '_evidence': unusable} for module in part]

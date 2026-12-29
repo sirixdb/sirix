@@ -403,6 +403,21 @@ class JudgePartsTest(unittest.TestCase):
         work.analyse(changed, **dispositions)
         return whole, work.judge(changed, **dispositions)
 
+    def test_each_scope_field_must_match_the_judges_selection(self):
+        for field, wrong in {'targets': ['a.Wrong'], 'tests': ['a.WrongTest*'],
+                             'unmapped': ['Other.java'], 'resolution': {'bad': 'named'},
+                             'restricted': False, 'excluded_tags': [], 'services': ['wrong'],
+                             'mutants_per_class': 1}.items():
+            with self.subTest(field=field), checkout() as work:
+                work.analyse(CHANGED)
+                report = work.evidence / 'pr-mutation-part-2/results.json'
+                document = json.loads(report.read_text())
+                document['modules'][0][field] = wrong
+                report.write_text(json.dumps(document))
+                code, _, summary = work.judge(CHANGED)
+                self.assertEqual(code, 1)
+                self.assertIn('scope disagrees', summary)
+
     def test_the_divided_verdict_is_the_undivided_one(self):
         accepted = entry(indexes=[7])
         stale = entry(**{'class': 'a.Other'}, indexes=[99])

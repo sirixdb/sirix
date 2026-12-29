@@ -679,11 +679,9 @@ jobs:
         run: |
           python3 .github/scripts/pr_mutation.py select \
             --base "$BASE_SHA" --head "$HEAD_SHA" --output "$RUNNER_TEMP/$LANE"
-          # CONV-406, as in the undivided job: a lane without the file derives nothing.
-          { python3 -m pip install --disable-pip-version-check --only-binary :all: PyYAML==6.0.3 &&
-            python3 spec/tools/spec_trace.py select --base-sha "$BASE_SHA" \
-              --output "$RUNNER_TEMP/$LANE/requirement-tests.json"; } ||
-            echo '::warning::No requirement-derived tests for this part.'
+          python3 -m pip install --disable-pip-version-check --only-binary :all: PyYAML==6.0.3
+          python3 spec/tools/spec_trace.py select --base-sha "$BASE_SHA" \
+            --output "$RUNNER_TEMP/$LANE/requirement-tests.json"
       - *pit-jdk
       - *pit-gradle
       - *pit-build
@@ -1125,6 +1123,7 @@ jobs:
             TestRestApi, NativeImageTest, Deploy]
     permissions:
       contents: read
+      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -1134,11 +1133,14 @@ jobs:
           persist-credentials: false
       - name: Compare the plan with the result of every job
         env:
+          GH_TOKEN: ${{ github.token }}
+          MUTATION_PARTS: ${{ needs.Build.outputs.mutation-parts }}
           PLAN: ${{ needs.Build.outputs.plan }}
           NEEDS: ${{ toJSON(needs) }}
           MUTATION_BLOCKING: ${{ vars.MUTATION_BLOCKING }}
         run: |
-          options=(--output "$RUNNER_TEMP/ci-verdict.json")
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" > "$RUNNER_TEMP/jobs.json"
+          options=(--jobs "$RUNNER_TEMP/jobs.json" --output "$RUNNER_TEMP/ci-verdict.json")
           if [[ "$MUTATION_BLOCKING" != 'true' ]]; then
             options+=(--advisory MutationTesting --advisory MutationTestingRest --advisory MutationParts)
           fi

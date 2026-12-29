@@ -38,6 +38,12 @@ QUERY_TESTS = {'TestQuery', 'TestPlatformsQuery', 'NativeImageTest', 'TestRestAp
 EVERY = ALWAYS | MUTATION | CORE_TESTS | QUERY_TESTS | {'Sonar'}
 
 
+def judge_uniform_fixture(plan, results, advisory=()):
+    individual = {check: results.get(name, 'missing')
+                  for name, job in ci_scope.JOBS.items() for check in job.checks}
+    return ci_scope.judge(plan, results, advisory, individual)
+
+
 def module(directory, *dependencies, literals=()):
     return ci_scope.Module(directory, frozenset(dependencies), frozenset(literals))
 
@@ -302,6 +308,14 @@ class CommandLineTest(unittest.TestCase):
     def run_main(self, *arguments, **environment):
         with tempfile.TemporaryDirectory() as temp:
             files = {name: str(Path(temp) / name) for name in ('GITHUB_OUTPUT', 'GITHUB_STEP_SUMMARY')}
+            if arguments[0] == 'verdict':
+                evidence = Path(temp) / 'jobs.json'
+                needs = json.loads(environment['NEEDS'])
+                evidence.write_text(json.dumps([{'jobs': [
+                    {'name': check, 'conclusion': need['result']}
+                    for name, need in needs.items() if name in ci_scope.JOBS
+                    for check in ci_scope.JOBS[name].checks]}]))
+                arguments = (*arguments, '--jobs', evidence)
             out, err = io.StringIO(), io.StringIO()
             with patch.dict(os.environ, {**files, **environment}), contextlib.redirect_stdout(out), \
                     contextlib.redirect_stderr(err):
@@ -468,7 +482,7 @@ class CommandLineTest(unittest.TestCase):
 
     def test_a_reason_cannot_break_the_table(self):
         plan = {name: {'run': True, 'reason': 'x|y<z is changed'} for name in ci_scope.JOBS}
-        checks, failing = ci_scope.judge(plan, {name: 'success' for name in ci_scope.JOBS})
+        checks, failing = judge_uniform_fixture(plan, {name: 'success' for name in ci_scope.JOBS})
         for text in (ci_scope.format_plan(plan), ci_scope.format_verdict(checks, failing)):
             self.assertIn('| x&#124;y&lt;z is changed |', text)
 
@@ -501,7 +515,7 @@ class VerdictTest(unittest.TestCase):
            st.sets(st.sampled_from(sorted(ci_scope.JOBS))))
     def test_each_check_has_the_one_state_the_requirement_gives_it(self, jobs, advisory):
         plan = {name: {'run': run, 'reason': 'why'} for name, (run, _) in jobs.items()}
-        checks, failing = ci_scope.judge(plan, {name: result for name, (_, result) in jobs.items()},
+        checks, failing = judge_uniform_fixture(plan, {name: result for name, (_, result) in jobs.items()},
                                          advisory)
         self.assertEqual(sorted(checks), sorted(itertools.chain.from_iterable(
             job.checks for job in ci_scope.JOBS.values())))
@@ -516,9 +530,9 @@ class VerdictTest(unittest.TestCase):
     def test_a_skipped_job_whose_prerequisite_failed_is_not_left_out(self):
         plan = ci_scope.decide('push', [], {}, sonar=True)
         results = {name: 'success' if entry['run'] else 'skipped' for name, entry in plan.items()}
-        self.assertEqual(ci_scope.judge(plan, results)[1], [])
+        self.assertEqual(judge_uniform_fixture(plan, results)[1], [])
         results.update(Build='failure', TestCore='skipped')
-        checks, failing = ci_scope.judge(plan, results)
+        checks, failing = judge_uniform_fixture(plan, results)
         self.assertEqual(checks['Test sirix-core (non-index)']['state'], 'not judged')
         self.assertIn('Test sirix-core (non-index)', failing)
 
@@ -660,6 +674,33 @@ class RepositoryTest(unittest.TestCase):
                         self.assertEqual([argv[i + 1] for i, token in enumerate(argv) if token == f'--{key}'], list(modules))
                     self.assertEqual(argv[argv.index('--output') + 1], f'$RUNNER_TEMP/{artifact}')
 
+
+
+class IndividualOutcomeTest(unittest.TestCase):
+    def test_mixed_missing_and_cancelled_matrix_outcomes(self):
+        plan = {name: {'run': True, 'reason': 'fixture'} for name in ci_scope.JOBS}
+        aggregate = {name: 'success' for name in ci_scope.JOBS}
+        aggregate['TestCore'] = 'failure'
+        names = ci_scope.JOBS['TestCore'].checks
+        checks, _ = ci_scope.judge(plan, aggregate)
+        self.assertEqual([checks[name]['state'] for name in names], ['not judged'] * 3)
+        checks, _ = ci_scope.judge(plan, aggregate, individual={names[0]: 'failure', names[1]: 'success'})
+        self.assertEqual([checks[name]['state'] for name in names], ['failed', 'passed', 'not judged'])
+        checks, _ = ci_scope.judge(plan, aggregate, individual={names[0]: 'cancelled', names[1]: 'success'})
+        self.assertEqual([checks[name]['state'] for name in names], ['not judged', 'passed', 'not judged'])
+
+    def test_dynamic_parts_keep_their_own_advisory_outcomes(self):
+        plan = {name: {'run': True, 'reason': 'fixture'} for name in ci_scope.JOBS}
+        aggregate = {name: 'success' for name in ci_scope.JOBS}
+        individual = {check: 'success' for job in ci_scope.JOBS.values() for check in job.checks}
+        parts = [{'lane': 'pr-mutation', 'part': '1/2'}, {'lane': 'pr-mutation', 'part': '2/2'}]
+        one = 'PIT analysis of a divided change (pr-mutation 1/2)'
+        two = 'PIT analysis of a divided change (pr-mutation 2/2)'
+        individual.update({one: 'failure', two: 'success'})
+        checks, failing = ci_scope.judge(plan, aggregate, ['MutationParts'], individual, parts)
+        self.assertEqual((checks[one]['state'], checks[two]['state']), ('failed', 'passed'))
+        self.assertTrue(checks[one]['advisory'])
+        self.assertEqual(failing, [])
 
 
 def trigger_names(workflow):

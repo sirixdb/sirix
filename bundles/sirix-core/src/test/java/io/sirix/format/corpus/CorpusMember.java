@@ -1,6 +1,8 @@
 package io.sirix.format.corpus;
 
 import java.nio.file.Path;
+import java.util.List;
+import io.sirix.index.IndexDef;
 import java.util.Objects;
 import java.util.Set;
 
@@ -32,6 +34,12 @@ record CorpusMember(String name, CorpusProfile profile, Set<CorpusVariation> var
       throw new IllegalArgumentException("Not a portable member name: " + name);
     }
     variations = Set.copyOf(variations);
+  }
+
+  List<IndexDef> explicitIndexes() {
+    return name.equals("json-vector-index")
+        ? CorpusMembers.vectorDefinitions()
+        : List.of();
   }
 
   /** Whether two runs must write the same page bytes, on every platform. */

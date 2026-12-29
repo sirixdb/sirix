@@ -269,23 +269,28 @@ def format_plan(plan):
 PASSED, LEFT_OUT, FAILED, NOT_JUDGED = 'passed', 'left out', 'failed', 'not judged'
 
 
-def judge(plan, results, advisory=()):
+def judge(plan, results, advisory=(), individual=None, parts=()):
     """{check: {job, state, reason}} and the checks that fail the verdict (CONV-502)."""
     if set(plan) != set(results) or set(plan) != set(JOBS):
         raise ValueError('the plan, the results and the job table name different jobs: '
                          + ', '.join(sorted((set(plan) ^ set(results)) | (set(plan) ^ set(JOBS)))))
+    individual = individual or {}
     checks, failing = {}, []
     for name, entry in plan.items():
-        result = results[name]
-        if result == 'skipped' and not entry['run']:
-            state, reason = LEFT_OUT, entry['reason']
-        elif result == 'success':
-            state, reason = PASSED, entry['reason']
-        elif result == 'failure':
-            state, reason = FAILED, 'see the job'
-        else:
-            state, reason = NOT_JUDGED, f'planned to run, but GitHub reports {result}'
-        for check in JOBS[name].checks:
+        names = JOBS[name].checks
+        matrix = len(names) > 1 or name == 'MutationParts'
+        if name == 'MutationParts' and parts:
+            names = tuple(f"PIT analysis of a divided change ({part['lane']} {part['part']})" for part in parts)
+        for check in names:
+            result = (individual.get(check, 'missing') if matrix and entry['run'] else results[name])
+            if result == 'skipped' and not entry['run']:
+                state, reason = LEFT_OUT, entry['reason']
+            elif result == 'success':
+                state, reason = PASSED, entry['reason']
+            elif result == 'failure':
+                state, reason = FAILED, 'see the job'
+            else:
+                state, reason = NOT_JUDGED, f'planned to run, but GitHub reports {result}'
             checks[check] = {'job': name, 'state': state, 'reason': reason}
             if state in (FAILED, NOT_JUDGED):
                 checks[check]['advisory'] = name in advisory
@@ -344,7 +349,16 @@ def run_verdict(args):
     if plan is None:
         # Without a plan nothing was left out on purpose: every job counts as planned.
         plan = {name: {'run': True, 'reason': 'there is no plan'} for name in JOBS}
-    checks, failing = judge(plan, results, args.advisory)
+    individual = {}
+    if args.jobs:
+        individual = {}
+        for page in json.loads(args.jobs.read_text()):
+            for job in page['jobs']:
+                if job['name'] in individual:
+                    raise ValueError('duplicate job evidence: ' + job['name'])
+                individual[job['name']] = job.get('conclusion') or 'missing'
+    checks, failing = judge(plan, results, args.advisory, individual,
+                            json.loads(os.environ.get('MUTATION_PARTS') or '[]'))
     args.output.write_text(json.dumps({'passed': not failing, 'checks': checks}, indent=2) + '\n',
                            encoding='utf-8')
     text = format_verdict(checks, failing)
@@ -368,6 +382,7 @@ def main(arguments=None):
     verdict.add_argument('--output', type=Path, required=True)
     verdict.add_argument('--advisory', action='append', default=[], choices=sorted(JOBS),
                          help='a job whose failure is reported and does not fail the verdict')
+    verdict.add_argument('--jobs', type=Path)
     verdict.set_defaults(action=run_verdict)
     args = parser.parse_args(arguments)
     try:
