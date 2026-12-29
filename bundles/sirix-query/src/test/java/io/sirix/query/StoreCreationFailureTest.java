@@ -70,7 +70,7 @@ final class StoreCreationFailureTest {
   @ParameterizedTest
   @EnumSource
   @Verifies("TXN-617")
-  void aFilesystemFailureIsRaisedBeforeTheExistingDatabaseIsRemoved(final Model model) throws IOException {
+  void aFilesystemFailureIsRaisedAndTheExistingDatabaseStays(final Model model) throws IOException {
     model.create(directory, "old");
     final Path path = directory.resolve("bt").toRealPath();
     final IOException unreadable = new IOException("Input/output error");
