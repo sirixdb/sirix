@@ -5,6 +5,8 @@ import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageReference;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -202,6 +204,31 @@ final class TransactionIntentLogHeldPagesTest {
     assertEquals(0, log.heldEntryCount());
     assertEquals(0, log.liveEntryCount());
     verify(page).close();
+
+    log.noteRecordPageChanged(reference);
+    assertEquals(0, log.heldEntryCount(), "the log no longer has the page");
+    assertEquals(0, log.liveEntryCount());
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {0, 1, 7, 8, 9, 15, 16, 17, 64})
+  void everyNumberOfPagesIsWrittenOrHeld(final int count) {
+    final List<PageReference> references = new ArrayList<>();
+    final List<KeyValueLeafPage> pages = new ArrayList<>();
+    for (int i = 0; i < count; i++) {
+      final PageReference reference = new PageReference();
+      references.add(reference);
+      pages.add(put(reference));
+    }
+    final int held = Math.min(count, TransactionIntentLog.MAX_HELD_RECORD_PAGES);
+
+    assertEquals(pages.subList(held, count), flush(pages.toArray(KeyValueLeafPage[]::new)));
+
+    assertEquals(held, log.heldEntryCount());
+    for (int i = 0; i < held; i++) {
+      assertSame(pages.get(i), log.get(references.get(i)).getModified());
+    }
+    assertEquals(pages.subList(0, held), flush(), "nothing changed them since");
   }
 
   private KeyValueLeafPage put(final PageReference reference) {

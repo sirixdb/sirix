@@ -1537,7 +1537,8 @@ public final class TransactionIntentLog implements AutoCloseable {
   /** Whether the last flush held the page of {@code ref} back and nothing changed it since. */
   public boolean isHeldUnchanged(final PageReference ref) {
     final int logKey = ref.getLogKey();
-    return heldEntryCount != 0 && ref.getActiveTilGeneration() == currentGeneration && logKey >= 0 && logKey < size
+    // Entries are held from the start of a generation on, so a key of this one is inside the log.
+    return heldEntryCount != 0 && ref.getActiveTilGeneration() == currentGeneration && logKey >= 0
         && (entryStates()[logKey] & ENTRY_HELD) != 0;
   }
 
