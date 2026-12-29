@@ -356,11 +356,17 @@ because their texts are found by the second long alone. The same short cut is op
 
 | Text | One record after the other, main | now | Random order, main | now |
 |---|---|---|---|---|
-| 8 letters | 1,042 / 4.05 | 1,022 / 3.04 | 2,039 / 15.28 | 2,016 / 15.26 |
-| 24 letters | 1,056 / 4.57 | 1,026 / 3.35 | 2,053 / 16.19 | 2,021 / 15.73 |
-| 59 letters | 1,082 / 5.72 | 1,052 / 4.53 | 2,078 / 17.21 | 2,046 / 16.62 |
-| 128 letters | 1,076 / 7.83 | 1,033 / 6.56 | 2,072 / 19.79 | 2,027 / 18.88 |
-| a whole number | 1,060 / 4.50 | 1,052 / 3.30 | 2,056 / 15.90 | 2,045 / 15.93 |
+| 8 letters | 1,042 / 4.09 | 1,029 / 3.11 | 2,038 / 16.42 | 2,023 / 16.38 |
+| 24 letters | 1,056 / 4.60 | 1,028 / 3.35 | 2,052 / 16.81 | 2,022 / 16.88 |
+| 59 letters | 1,082 / 5.76 | 1,054 / 4.52 | 2,078 / 17.85 | 2,048 / 17.64 |
+| 128 letters | 1,076 / 7.89 | 1,035 / 6.61 | 2,072 / 20.39 | 2,029 / 19.77 |
+| a whole number | 1,060 / 4.53 | 1,054 / 3.33 | 2,056 / 16.84 | 2,047 / 16.72 |
+
+Each number is the mean of five runs, with a first cache of 32 kB and 64 ways, so that the addresses of a run count less. Instructions are lower for every packed form. Lines are 1.0 to 1.3
+lower one record after the other. **In random order lines are a tie**: single runs of either side scatter by up to 0.75, and the largest excess of the build is far below that. A quiet machine has to time that order.
+
+The merge of the writer's branch had first made random reads of 24 letters half a line dearer than main: new references had pushed fields that a move reads of `KeyValueLeafPage` onto another
+line. The three fields that only diagnosis reads stand at the end of the object now. The writer's branch has the same layout without this.
 
 The read as a string and the comparison with a text differ by the same amounts. Misses of the last cache are the same or one less. Nothing in this way uses vectors, so a machine without
 them has the same counts. `GapTextReads` makes these numbers.
