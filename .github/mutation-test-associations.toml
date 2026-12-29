@@ -1483,3 +1483,8 @@ tests = ["io.sirix.access.XmlValidTimePathTest"]
 [[association]]
 class = "io.sirix.page.OverflowReferences"
 tests = ["io.sirix.page.OverflowSlotSidecarWireTest"]
+
+# FMT-241: the first page of the node history is read without older fragments.
+[[association]]
+class = "io.sirix.page.PageUtils"
+tests = ["io.sirix.budget.NodeHistoryFirstPageWorkBudgetTest"]
