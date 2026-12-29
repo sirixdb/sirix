@@ -283,8 +283,8 @@ Without `--enable-native-access=ALL-UNNAMED` the same operations MUST return the
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [RuntimeRequirements.java](../bundles/sirix-core/src/main/java/io/sirix/access/RuntimeRequirements.java); [Databases.java](../bundles/sirix-core/src/main/java/io/sirix/access/Databases.java); [SirixVerticle.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/SirixVerticle.kt)
-- **Verified by:** [RuntimeRequirementsTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/RuntimeRequirementsTest.java); [MissingJvmOptionTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/MissingJvmOptionTest.java) (child JVMs); [RuntimeRequirementsAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/RuntimeRequirementsAllocationBudgetTest.java); [RestMissingJvmOptionTest.java](../bundles/sirix-rest-api/src/test/java/io/sirix/rest/RestMissingJvmOptionTest.java) (child JVM).
+- **Code:** [RuntimeRequirements.java](../bundles/sirix-core/src/main/java/io/sirix/access/RuntimeRequirements.java); [Databases.java](../bundles/sirix-core/src/main/java/io/sirix/access/Databases.java); [SirixVerticle.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/SirixVerticle.kt); [SirixMcpServer.java](../bundles/sirix-mcp/src/main/java/io/sirix/mcp/SirixMcpServer.java)
+- **Verified by:** [RuntimeRequirementsTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/RuntimeRequirementsTest.java); [MissingJvmOptionTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/MissingJvmOptionTest.java) (child JVMs); [RuntimeRequirementsAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/RuntimeRequirementsAllocationBudgetTest.java); [RestMissingJvmOptionTest.java](../bundles/sirix-rest-api/src/test/java/io/sirix/rest/RestMissingJvmOptionTest.java) and [McpMissingJvmOptionTest.java](../bundles/sirix-mcp/src/test/java/io/sirix/mcp/McpMissingJvmOptionTest.java) (child JVMs).
 - **Evidence class:** code+test (local execution)
 - **Gap/note:** A JDK older than 25 refuses the class files before any check of this library can run; the JVM's own message names both versions.
 
@@ -293,7 +293,7 @@ Creating a database, opening one, and asking for the global buffer manager MUST 
 1. names the one missing option exactly as it has to be typed, and no option that is not missing;
 2. says where to add it for the `java` command, for Maven and for Gradle.
 
-The REST server MUST make the same check before it listens, and end with that message.
+The REST server and the MCP server MUST make the same check before they accept a request, and end with that message on standard error.
 
 The refused call MUST NOT create a file or a directory. Every later call in the same JVM MUST fail in the same way, not with `NoClassDefFoundError`.
 

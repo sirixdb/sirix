@@ -28,7 +28,7 @@
   files, or compiled a program against the published metadata. The release smoke test passed all
   options and silenced Logback.
 - Regression test: `MissingJvmOptionTest`, `RuntimeRequirementsTest`, `FewestOptionsTest`,
-  `PublishedClassesTest`, `RestMissingJvmOptionTest` and `tests/examples/first-program.sh`. Before the
+  `PublishedClassesTest`, `RestMissingJvmOptionTest`, `McpMissingJvmOptionTest` and `tests/examples/first-program.sh`. Before the
   fix, `MissingJvmOptionTest` failed with `created=true` where a refusal was expected,
   `FewestOptionsTest` on the lines Logback had printed, `PublishedClassesTest` on two configuration
   files, and `RestMissingJvmOptionTest` because the server kept running. The build no longer passes

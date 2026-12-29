@@ -34,7 +34,7 @@ One option is required. A second one is recommended.
 
 | Option | Why | Without it |
 |---|---|---|
-| `--add-modules=jdk.incubator.vector` | Page scans use the Vector API. The JDK ships it in an incubator module, which is not loaded by default. No entry in a jar manifest can load it. | The first call that creates or opens a database throws `SirixUsageException` and names the option. The REST server does not start. |
+| `--add-modules=jdk.incubator.vector` | Page scans use the Vector API. The JDK ships it in an incubator module, which is not loaded by default. No entry in a jar manifest can load it. | The first call that creates or opens a database throws `SirixUsageException` and names the option. The REST server and the MCP server do not start. |
 | `--enable-native-access=ALL-UNNAMED` | Page memory comes from `mmap`, called through the Foreign Function & Memory API. | Everything works. JDK 25 prints a warning of four lines. In a JVM started with `--illegal-native-access=deny` the first call throws and names the option. |
 
 If SirixDB is on the module path, write the module name in place of `ALL-UNNAMED`; the message of
