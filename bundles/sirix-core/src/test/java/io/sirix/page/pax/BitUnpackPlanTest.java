@@ -34,8 +34,8 @@ final class BitUnpackPlanTest {
   }
 
   /**
-   * The last group whose two loads end inside the buffer: found here by trying every group. One more
-   * would read behind the page, one less would leave values to the slow tail.
+   * The last group whose two loads end inside the buffer: found here by trying every group. One
+   * more would read behind the page, one less would leave values to the slow tail.
    */
   @Test
   void theLastGroupIsTheLastOneWhoseLoadsStayInTheBuffer() {

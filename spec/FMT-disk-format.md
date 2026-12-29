@@ -2203,8 +2203,8 @@ every number from 2 to the largest one of the bitmap that is written require a r
 *A commit writes what it changes.* A commit that adds a symbol table or a value MUST write exactly one
 value page. A commit that adds neither MUST NOT write one; its revision root names the value page of the
 revision that it is made from. A table or a value MUST NOT make a commit write a name page, and a name or
-an entry of a NAME index MUST NOT make it write a value page. Looking for a table or a value, in a write
-transaction as well, is not a change.
+an entry of a NAME index MUST NOT make it write a value page. Looking for a table, a value or a name, in a
+write transaction as well, is not a change, and a commit MUST NOT write a page for it.
 
 *Old revisions.* A symbol table and a value are never changed in place. A revision MUST read each text
 with the table and each cell with the value that it was written with, whatever later revisions add. The
@@ -2225,9 +2225,9 @@ revisions, because their keys and their revision numbers are given out again.
 
 *First use.* A reader MUST NOT read the value page before it needs a symbol table, a value, or its first
 document page: a document page can name whole values instead of texts, and whether the revision has any
-decides how the page is read. The reader reads the value page
-once, and not again as long as the page is in its cache. A reader of a resource without a value page finds this
-out from the revision root and reads no page for it. A reader that needs a table or a value of the value
+decides how the page is read. The value page is read
+once for all revisions that name it, and not again as long as it is in the cache. A reader of a resource
+without a value page finds this out from the revision root and reads no page for it. A reader that needs a table or a value of the value
 page, or a document page, MUST NOT read the name page for it.
 
 **Acceptance criteria.** For arbitrary histories of commits, rollbacks, reverts, truncations and
@@ -2276,21 +2276,21 @@ it fails with an error of the reader, that it does so on the next try too, and t
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** **Planned:** ValuePage.java, `NodeStorageEngineReader.getValuePage`.
-- **Verified by:** **Planned:** ValuePageWorkBudgetTest, ValuePageAllocationBudgetTest.
-- **Evidence class:** none yet
+- **Code:** [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`getValuePage`; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`namePageForLookup`
+- **Verified by:** [ValuePageWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ValuePageWorkBudgetTest.java); [ValuePageAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ValuePageAllocationBudgetTest.java); [VALUE_PAGE.md](../docs/VALUE_PAGE.md) has the counts against the name page
+- **Evidence class:** code+test
 - **Gap/note:** Counts, not times. The paired timing follows on a quiet machine.
 
 A resource without a symbol table and without whole values of projections MUST store the bytes, read the
 pages and write the pages that it would without FMT-274, for its creation, for opening it, for every
 commit and for every read. The numbers of its NAME indexes are not bytes that it did not have before.
 
-A resource with a value page pays for it one reference in every revision root, about 18 bytes with a
-checksum, and one page read at the first document page, table or value after a start, when the name page would
-have been read for it before and is read later, for the first name. A commit that changes names and adds a table or a value writes two small pages
-where one would hold both; a commit that does only one of the two writes one, and the smaller for it. No other
-read and no other commit may cost more pages. A reader MUST NOT allocate
-for the lookup of a table or a value more than it would without the page.
+A resource with a value page pays for it one reference in every revision root, at most 18 bytes, and one
+page read for each stored value page, at the first document page, table or value that is read through it. The
+name page, which was read for these before, is read for the first name. A commit that changes names and adds a
+table or a value writes two small pages where one would hold both; a commit that does only one of the two
+writes one, and the smaller for it. No other read and no other commit may cost more pages. A look at the
+value page MUST NOT allocate.
 
 **Acceptance criteria.** Count bytes, page reads, page writes and allocations of commits and reads of
 resources of each sort. Require the counts as bounds in a work-budget test.

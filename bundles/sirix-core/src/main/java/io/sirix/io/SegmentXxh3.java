@@ -8,31 +8,29 @@ import java.lang.foreign.ValueLayout;
 import java.nio.ByteOrder;
 
 /**
- * The unseeded XXH3-64 of a memory segment longer than {@link #SHORT_INPUT} bytes, the length from
- * which XXH3 works on stripes of 64 bytes.
+ * The unseeded XXH3-64 of a memory segment longer than {@link #SHORT_INPUT} bytes, the length from which
+ * XXH3 works on stripes of 64 bytes.
  *
  * <p>
  * The value is that of the library ({@code HashAccessesEquivalenceTest} and
- * {@code SegmentXxh3PropertyTest} hold both together). The library reads its input through a
- * virtual call for each eight bytes, and its one loop serves arrays and segments, so those calls
- * are not inlined. That was tolerable while a page was hashed once; since every reference carries a
- * checksum (FMT-249), a small commit hashes each older fragment of a leaf that it reads. This loop
- * reads the segment directly and keeps the eight sums in locals. It is scalar on purpose: a loop
- * over vectors would need the vector interface started, and compiled, before the first page of a
- * process.
+ * {@code SegmentXxh3PropertyTest} hold both together). The library reads its input through a virtual
+ * call for each eight bytes, and its one loop serves arrays and segments, so those calls are not
+ * inlined. That was tolerable while a page was hashed once; since every reference carries a checksum
+ * (FMT-249), a small commit hashes each older fragment of a leaf that it reads. This loop reads the
+ * segment directly and keeps the eight sums in locals. It is scalar on purpose: a loop over vectors
+ * would need the vector interface started, and compiled, before the first page of a process.
  */
 final class SegmentXxh3 {
 
   /** Inputs of up to this many bytes take the short forms of XXH3, which the library keeps. */
   static final int SHORT_INPUT = 240;
 
-  private static final ValueLayout.OfLong LONG_LE = ValueLayout.JAVA_LONG_UNALIGNED.withOrder(ByteOrder.LITTLE_ENDIAN);
+  private static final ValueLayout.OfLong LONG_LE =
+      ValueLayout.JAVA_LONG_UNALIGNED.withOrder(ByteOrder.LITTLE_ENDIAN);
 
   private static final int STRIPE_SHIFT = 6;
   private static final int STRIPE_BYTES = 1 << STRIPE_SHIFT;
-  /**
-   * Stripes until every word of the secret was used; the sums are scrambled after each such block.
-   */
+  /** Stripes until every word of the secret was used; the sums are scrambled after each such block. */
   private static final int STRIPES_PER_BLOCK = 16;
 
   private static final long PRIME32_1 = 0x9E3779B1L;
@@ -47,26 +45,26 @@ final class SegmentXxh3 {
 
   private static final long LOW_HALF = 0xFFFFFFFFL;
 
-  /**
-   * The 192 bytes of the default secret as words from byte 0; a stripe starts one word after the
-   * last.
-   */
-  private static final long[] SECRET =
-      {0xBE4BA423396CFEB8L, 0x1CAD21F72C81017CL, 0xDB979083E96DD4DEL, 0x1F67B3B7A4A44072L, 0x78E5C0CC4EE679CBL,
-          0x2172FFCC7DD05A82L, 0x8E2443F7744608B8L, 0x4C263A81E69035E0L, 0xCB00C391BB52283CL, 0xA32E531B8B65D088L,
-          0x4EF90DA297486471L, 0xD8ACDEA946EF1938L, 0x3F349CE33F76FAA8L, 0x1D4F0BC7C7BBDCF9L, 0x3159B4CD4BE0518AL,
-          0x647378D9C97E9FC8L, 0xC3EBD33483ACC5EAL, 0xEB6313FAFFA081C5L, 0x49DAF0B751DD0D17L, 0x9E68D429265516D3L,
-          0xFCA1477D58BE162BL, 0xCE31D07AD1B8F88FL, 0x280416958F3ACB45L, 0x7E404BBBCAFBD7AFL};
+  /** The 192 bytes of the default secret as words from byte 0; a stripe starts one word after the last. */
+  private static final long[] SECRET = {
+      0xBE4BA423396CFEB8L, 0x1CAD21F72C81017CL, 0xDB979083E96DD4DEL, 0x1F67B3B7A4A44072L,
+      0x78E5C0CC4EE679CBL, 0x2172FFCC7DD05A82L, 0x8E2443F7744608B8L, 0x4C263A81E69035E0L,
+      0xCB00C391BB52283CL, 0xA32E531B8B65D088L, 0x4EF90DA297486471L, 0xD8ACDEA946EF1938L,
+      0x3F349CE33F76FAA8L, 0x1D4F0BC7C7BBDCF9L, 0x3159B4CD4BE0518AL, 0x647378D9C97E9FC8L,
+      0xC3EBD33483ACC5EAL, 0xEB6313FAFFA081C5L, 0x49DAF0B751DD0D17L, 0x9E68D429265516D3L,
+      0xFCA1477D58BE162BL, 0xCE31D07AD1B8F88FL, 0x280416958F3ACB45L, 0x7E404BBBCAFBD7AFL};
   /** First word of {@link #SECRET} that scrambles the sums. */
   private static final int SCRAMBLE = 16;
 
   /** The secret from byte 121, for the last stripe of an input. */
-  private static final long[] SECRET_OF_LAST_STRIPE = {0xEA647378D9C97E9FL, 0xC5C3EBD33483ACC5L, 0x17EB6313FAFFA081L,
-      0xD349DAF0B751DD0DL, 0x2B9E68D429265516L, 0x8FFCA1477D58BE16L, 0x45CE31D07AD1B8F8L, 0xAF280416958F3ACBL};
+  private static final long[] SECRET_OF_LAST_STRIPE = {
+      0xEA647378D9C97E9FL, 0xC5C3EBD33483ACC5L, 0x17EB6313FAFFA081L, 0xD349DAF0B751DD0DL,
+      0x2B9E68D429265516L, 0x8FFCA1477D58BE16L, 0x45CE31D07AD1B8F8L, 0xAF280416958F3ACBL};
 
   /** The secret from byte 11, for joining the eight sums. */
-  private static final long[] SECRET_OF_JOIN = {0x6DD4DE1CAD21F72CL, 0xA44072DB979083E9L, 0xE679CB1F67B3B7A4L,
-      0xD05A8278E5C0CC4EL, 0x4608B82172FFCC7DL, 0x9035E08E2443F774L, 0x52283C4C263A81E6L, 0x65D088CB00C391BBL};
+  private static final long[] SECRET_OF_JOIN = {
+      0x6DD4DE1CAD21F72CL, 0xA44072DB979083E9L, 0xE679CB1F67B3B7A4L, 0xD05A8278E5C0CC4EL,
+      0x4608B82172FFCC7DL, 0x9035E08E2443F774L, 0x52283C4C263A81E6L, 0x65D088CB00C391BBL};
 
   private SegmentXxh3() {
     throw new AssertionError("no instances");

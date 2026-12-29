@@ -156,6 +156,13 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    */
   private static final boolean DEBUG_PATH_SUMMARY = DiagnosticSettings.PATH_SUMMARY_DEBUG;
 
+  /**
+   * The revision in the cache key of a value page. A writer never changes a stored value page in
+   * place, and a missing sub-trie has no reference that somebody could fill in. The revisions that
+   * share the page therefore share the cached one, unlike the container pages of trees.
+   */
+  private static final int SAME_FOR_EVERY_REVISION = 0;
+
   private record RecordPage(int index, IndexType indexType, long recordPageKey, int revision,
       PageReference pageReference, KeyValueLeafPage page) {
   }
@@ -307,8 +314,11 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   private RecordPage pathSummaryRecordPage;
   private final RecordPage[] mostRecentNamePages = new RecordPage[4];
 
-  /** The record page read last in each sub-trie of the value page, in the order of their numbers. */
-  private final RecordPage[] mostRecentValuePages = new RecordPage[ValuePage.SUB_TRIES];
+  /**
+   * The record page read last in each sub-trie of the value page, in the order of their numbers, or
+   * {@code null} before the first of them is read. Most readers never read one.
+   */
+  private RecordPage @Nullable [] mostRecentValuePages;
   private RecordPage mostRecentDeweyIdPage;
 
   /**
@@ -1856,9 +1866,14 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   public @Nullable ValuePage getValuePage(final RevisionRootPage revisionRoot) {
     assertNotClosed();
     final PageReference reference = revisionRoot.getValuePageReference();
-    return reference == null
-        ? null
-        : (ValuePage) getIndexRootPage(revisionRoot, reference);
+    if (reference == null) {
+      return null;
+    }
+    final boolean stored =
+        reference.getLogKey() == Constants.NULL_ID_INT && reference.getKey() != Constants.NULL_ID_LONG;
+    return (ValuePage) (stored && databaseId != 0
+        ? getStoredPage(reference, SAME_FOR_EVERY_REVISION)
+        : getPage(reference));
   }
 
   @Override
@@ -1935,11 +1950,16 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     if (trxIntentLog != null || reference.getKey() == Constants.NULL_ID_LONG || databaseId == 0) {
       return getPage(reference);
     }
+    return getStoredPage(reference, revisionRoot.getRevision());
+  }
+
+  /** A stored container page, by a detached key with the revision that the cached page belongs to. */
+  private Page getStoredPage(final PageReference reference, final int cacheRevision) {
     final Page swizzled = reference.getPage();
     if (swizzled != null) {
       return swizzled;
     }
-    final PageReference cacheKey = reference.revisionCacheKey(revisionRoot.getRevision());
+    final PageReference cacheKey = reference.revisionCacheKey(cacheRevision);
     final Page page = resourceBufferManager.getPageCache().get(cacheKey, (_, _) -> {
       return pageReader.read(reference, resourceConfig);
     });
@@ -2674,7 +2694,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
           ? mostRecentNamePages[index]
           : null;
       case DEWEYID_TO_RECORDID -> mostRecentDeweyIdPage;
-      case VALUE -> mostRecentValuePages[index];
+      case VALUE -> mostRecentValuePages == null
+          ? null
+          : mostRecentValuePages[index];
       case VECTOR -> null;
       default -> null;
     };
@@ -2740,6 +2762,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         yield old;
       }
       case VALUE -> {
+        if (mostRecentValuePages == null) {
+          mostRecentValuePages = new RecordPage[ValuePage.SUB_TRIES];
+        }
         RecordPage old = mostRecentValuePages[index];
         mostRecentValuePages[index] = page;
         yield old;
@@ -3861,7 +3886,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       mostRecentRecordToRevisionsPage = null;
       mostRecentDeweyIdPage = null;
       Arrays.fill(mostRecentNamePages, null);
-      Arrays.fill(mostRecentValuePages, null);
+      mostRecentValuePages = null;
       // PATH_SUMMARY handled separately below (has special bypass logic)
 
       // Handle PATH_SUMMARY bypassed pages for write transactions (they're not in cache)
@@ -3895,7 +3920,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       mostRecentDeweyIdPage = null;
       pathSummaryRecordPage = null;
       Arrays.fill(mostRecentNamePages, null);
-      Arrays.fill(mostRecentValuePages, null);
+      mostRecentValuePages = null;
       Arrays.fill(namesByOffset, null);
       namePage = null;
 

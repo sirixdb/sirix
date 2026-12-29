@@ -307,6 +307,14 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   private @Nullable NamePage currentNamePage;
 
   /**
+   * This transaction's private name page while it has only looked names up. It is not in the intent
+   * log, so the commit does not write it. The first change of a name puts this very copy into the
+   * log, with the dictionaries that the lookups have built. Because the log never freezes it, it
+   * outlives a rotation, unlike {@link #currentNamePage}.
+   */
+  private @Nullable NamePage unchangedNamePage;
+
+  /**
    * This transaction's private value page, once it has added a symbol table or a value. It lives
    * exactly as long as {@link #currentNamePage}.
    */
@@ -1240,7 +1248,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     // impossible. The complete detached copy is constructed before the reference or TIL changes.
     final Page historicalPage = loadSecondaryIndexPage(indexType);
     requireSecondaryIndexPageType(indexType, historicalPage, "persisted page");
-    final Page privateCopy = copySecondaryIndexPage(indexType, historicalPage);
+    final Page privateCopy = indexType == IndexType.NAME && unchangedNamePage != null
+        ? unchangedNamePage
+        : copySecondaryIndexPage(indexType, historicalPage);
     if (privateCopy == historicalPage) {
       final IllegalStateException failure =
           new IllegalStateException("Secondary-index CoW returned the historical " + indexType + " page instance");
@@ -1270,6 +1280,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   private void rememberPrivatePage(final IndexType indexType, final Page page) {
     if (indexType == IndexType.NAME) {
       currentNamePage = (NamePage) page;
+      unchangedNamePage = null;
     } else if (indexType == IndexType.VALUE) {
       currentValuePage = (ValuePage) page;
     }
@@ -1993,10 +2004,29 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   @Override
   public String getName(final int nameKey, final NodeKind nodeKind) {
     storageEngineReader.assertNotClosed();
-    final NamePage currentNamePage = getNamePage(newRevisionRootPage);
-    return (currentNamePage == null || currentNamePage.getName(nameKey, nodeKind, storageEngineReader) == null)
+    final String name = namePageForLookup().getName(nameKey, nodeKind, storageEngineReader);
+    return name == null
         ? storageEngineReader.getName(nameKey, nodeKind)
-        : currentNamePage.getName(nameKey, nodeKind, storageEngineReader);
+        : name;
+  }
+
+  /**
+   * The names as this transaction sees them, for a caller that changes nothing. A lookup must not
+   * make the commit write the name page (FMT-275).
+   */
+  private NamePage namePageForLookup() {
+    if (currentNamePage != null) {
+      return currentNamePage;
+    }
+    if (unchangedNamePage != null) {
+      return unchangedNamePage;
+    }
+    assertTransactionWritable();
+    if (log.get(newRevisionRootPage.getNamePageReference()) != null) {
+      return currentNamePage();
+    }
+    unchangedNamePage = NamePage.copyForWrite(storageEngineReader.getNamePage(newRevisionRootPage));
+    return unchangedNamePage;
   }
 
   /**
@@ -2017,7 +2047,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   /** Package-private lifecycle observation for focused cache tests. */
   @Nullable
   NamePage cachedCurrentNamePageForTesting() {
-    return currentNamePage;
+    return currentNamePage == null
+        ? unchangedNamePage
+        : currentNamePage;
   }
 
   @Override
@@ -2118,14 +2150,10 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     // a name key created in this transaction resolved to null (or, after a freed slot was reused
     // by a hash-colliding name, to the PREVIOUS name's bytes) through the raw path.
     storageEngineReader.assertNotClosed();
-    final NamePage currentNamePage = getNamePage(newRevisionRootPage);
-    if (currentNamePage != null) {
-      final byte[] rawName = currentNamePage.getRawName(nameKey, nodeKind, storageEngineReader);
-      if (rawName != null) {
-        return rawName;
-      }
-    }
-    return storageEngineReader.getRawName(nameKey, nodeKind);
+    final byte[] rawName = namePageForLookup().getRawName(nameKey, nodeKind, storageEngineReader);
+    return rawName == null
+        ? storageEngineReader.getRawName(nameKey, nodeKind)
+        : rawName;
   }
 
   @Override
@@ -2146,8 +2174,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     final String string = name == null
         ? ""
         : name;
-    final NamePage namePage = getNamePage(newRevisionRootPage);
-    return namePage.keyForName(string, nodeKind, this);
+    return namePageForLookup().keyForName(string, nodeKind, this);
   }
 
   @Override
@@ -4658,6 +4685,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       // CRITICAL: Release current page guard BEFORE TIL.clear()
       // If guard is on a TIL page, the page won't close (guardCount > 0 check)
       currentNamePage = null;
+      unchangedNamePage = null;
       currentValuePage = null;
       try {
         storageEngineReader.closeCurrentPageGuard();
@@ -5650,6 +5678,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       teardownFailure = retainFirstFailure(teardownFailure, t);
     } finally {
       currentNamePage = null;
+      unchangedNamePage = null;
       currentValuePage = null;
       mostRecentPageContainer = null;
       secondMostRecentPageContainer = null;

@@ -38,8 +38,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * FMT-243: the slotted page that takes the entries of an encoded one is as small as they allow,
- * only an entry without room goes to an overflow page, and nothing of a replaced entry stays.
+ * FMT-243: the slotted page that takes the entries of an encoded one is as small as they allow, only
+ * an entry without room goes to an overflow page, and nothing of a replaced entry stays.
  */
 @Isolated("counts the memory frames of the process")
 @Verifies("FMT-243")
@@ -161,10 +161,7 @@ final class NodeHistoryIntoSlotsConformanceTest {
     }
   }
 
-  /**
-   * An entry that takes the place of one in an overflow page leaves nothing of it; its neighbours
-   * stay.
-   */
+  /** An entry that takes the place of one in an overflow page leaves nothing of it; its neighbours stay. */
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
   void anEntryReplacesOneInAnOverflowPage(final boolean deweyIds) {

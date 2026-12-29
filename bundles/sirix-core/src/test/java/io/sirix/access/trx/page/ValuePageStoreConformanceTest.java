@@ -4,6 +4,8 @@
 package io.sirix.access.trx.page;
 
 import io.brackit.query.atomic.QNm;
+import io.brackit.query.jdm.Type;
+import io.brackit.query.util.path.PathParser;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.DatabaseType;
 import io.sirix.access.Databases;
@@ -16,21 +18,27 @@ import io.sirix.api.ResourceSession;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.api.json.JsonResourceSession;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.backup.BackupManager;
+import io.sirix.durability.Phrases;
 import io.sirix.exception.SirixCorruptionException;
 import io.sirix.format.ParentPageStores;
 import io.sirix.format.ParentPageStores.StoredPage;
+import io.sirix.index.IndexDef;
+import io.sirix.index.IndexDefs;
 import io.sirix.io.StorageType;
 import io.sirix.io.bytepipe.ByteHandlerPipeline;
 import io.sirix.io.fault.PageReadCounts;
 import io.sirix.node.ValueDictionaryEntryNode;
 import io.sirix.page.PageKind;
 import io.sirix.page.ValuePage;
+import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -47,6 +55,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
@@ -56,6 +65,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * FMT-275 and FMT-276 on whole stores of both kinds: when a commit writes a value page, what every
@@ -391,6 +401,64 @@ final class ValuePageStoreConformanceTest {
     return pages.stream().filter(page -> page.revision() == revision && page.kind() == kind).count();
   }
 
+  /**
+   * The maintenance of a projection looks names up in every transaction. That is no change of a name,
+   * so a commit writes the name page exactly if a name was added, also if the lookup came first.
+   */
+  @Test
+  void aCommitOfAStoreWithAProjectionWritesANamePageExactlyIfItAddsAName() throws IOException {
+    create(DatabaseType.JSON, VersioningType.SLIDING_SNAPSHOT);
+    Phrases.withDictionaries(true, () -> {
+      try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(store());
+          final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+          final JsonNodeTrx writer = session.beginNodeTrx()) {
+        writer.insertSubtreeAsFirstChild(
+            JsonShredder.createStringReader("[{\"a\":1,\"b\":\"x\"},{\"a\":2,\"b\":\"y\"}]"), JsonNodeTrx.Commit.NO);
+        session.getWtxIndexController(writer.getRevisionNumber())
+               .createIndexes(
+                   Set.of(IndexDefs.createProjectionIdxDef(new PathParser("/[]", PathParser.Type.JSON).parse(),
+                       List.of(new PathParser("/[]/a", PathParser.Type.JSON).parse(),
+                           new PathParser("/[]/b", PathParser.Type.JSON).parse()),
+                       List.of(Type.LON, Type.STR), 0, IndexDef.DbType.JSON)),
+                   writer);
+        writer.commit();
+        moveToFirstField(writer);
+        writer.setNumberValue(7);
+        writer.commit();
+        moveToFirstField(writer);
+        writer.moveToRightSibling();
+        writer.setStringValue("another");
+        writer.commit();
+        moveToFirstField(writer);
+        assertEquals("a", writer.getName().getLocalName());
+        writer.moveToParent();
+        writer.insertObjectRecordAsFirstChild("c", new StringValue("z"));
+        assertEquals("c", writer.getName().getLocalName());
+        writer.commit();
+        assertEquals("c", writer.getName().getLocalName());
+      }
+    });
+    final int[][] expected = {{0, 0}, {0, 1}, {1, 0}};
+    final List<StoredPage> pages = ParentPageStores.pages(store());
+    for (int commit = 0; commit < expected.length; commit++) {
+      final int revision = commit + 2;
+      assertEquals(expected[commit][0], count(pages, revision, PageKind.NAMEPAGE),
+          "name pages of revision " + revision);
+      assertEquals(expected[commit][1], count(pages, revision, PageKind.VALUE_PAGE),
+          "value pages of revision " + revision);
+    }
+    assertEquals(List.of("[{\"a\":1,\"b\":\"x\"},{\"a\":2,\"b\":\"y\"}]",
+        "[{\"a\":7,\"b\":\"x\"},{\"a\":2,\"b\":\"y\"}]", "[{\"a\":7,\"b\":\"another\"},{\"a\":2,\"b\":\"y\"}]",
+        "[{\"c\":\"z\",\"a\":7,\"b\":\"another\"},{\"a\":2,\"b\":\"y\"}]"), ParentPageStores.contents(store()));
+  }
+
+  private static void moveToFirstField(final JsonNodeTrx writer) {
+    writer.moveToDocumentRoot();
+    writer.moveToFirstChild();
+    writer.moveToFirstChild();
+    writer.moveToFirstChild();
+  }
+
   /** The page stays where it is, in revisions made by a commit and by a revert. */
   @ParameterizedTest
   @EnumSource(DatabaseType.class)
@@ -458,6 +526,42 @@ final class ValuePageStoreConformanceTest {
         assertEquals("value", value(reader, 1));
         assertEquals(Map.of(), counts.take(), "another transaction");
       }
+    }
+  }
+
+  /**
+   * Commits that change neither tables nor values leave the page where it is: one read serves them
+   * all.
+   */
+  @ParameterizedTest
+  @EnumSource(DatabaseType.class)
+  void aValuePageOfManyRevisionsIsReadOnce(final DatabaseType type) {
+    create(type, VersioningType.INCREMENTAL);
+    commit(type, writer -> {
+      addTable(writer, "table");
+      addValue(writer, "value");
+    }, writer -> addName(writer, 1), writer -> addName(writer, 2), writer -> addTable(writer, "another"));
+    Databases.clearGlobalCaches();
+    try (final PageReadCounts counts = PageReadCounts.install();
+        final var database = open(type, store());
+        final var session = database.beginResourceSession(RESOURCE)) {
+      for (int revision = 1; revision <= 3; revision++) {
+        try (final StorageEngineReader reader = session.beginStorageEngineReader(revision)) {
+          assertEquals("table", table(reader, 1));
+          assertNull(table(reader, 2), "a table of a later revision");
+        }
+      }
+      assertEquals(1, counts.take().getOrDefault("ValuePage", 0), "three revisions, one page");
+      try (final StorageEngineReader reader = session.beginStorageEngineReader(4)) {
+        assertEquals("another", table(reader, 2));
+      }
+      assertEquals(1, counts.take().getOrDefault("ValuePage", 0), "the page of the last revision");
+    }
+    Databases.clearGlobalCaches();
+    try (final PageReadCounts counts = PageReadCounts.install()) {
+      commit(type, writer -> addName(writer, 3));
+      assertTrue(counts.take().getOrDefault("ValuePage", 0) <= 1,
+          "a commit and the reads of both revisions for its diff");
     }
   }
 

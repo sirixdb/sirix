@@ -251,7 +251,13 @@ public final class StoredXmlHistory implements ModelledHistory {
           writer.remove();
           root.children.remove(record);
         }
-        case 2, 3 -> move(writer, root, record);
+        case 2, 3 -> {
+          // A projection refuses some moves of a record whose value changed in the same transaction
+          // (docs/VALUE_PAGE.md, "Found on the way").
+          if (!projection) {
+            move(writer, root, record);
+          }
+        }
         case 4, 5 -> set(writer, record.attributes.getFirst(), Integer.toString(random.nextInt(-20, 20)));
         case 6 -> {
           writer.moveTo(record.attributes.getLast().key);

@@ -38,7 +38,7 @@ public final class Phrases {
   }
 
   /** Eight words of the vocabulary of an era, 50 to 80 characters. */
-  static String of(final SplittableRandom random, final int era) {
+  public static String of(final SplittableRandom random, final int era) {
     final StringBuilder text = new StringBuilder(80);
     for (int word = 0; word < 8; word++) {
       if (word > 0) {
