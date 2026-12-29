@@ -51,6 +51,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeSet;
 import java.util.stream.Stream;
 
@@ -161,8 +162,8 @@ final class FailedWriteConformanceTest {
           ? 4
           : 2;
       final boolean ordinary = failing.endsWith("CREATE .commit")
-          || failing.endsWith("WRITE sirix.revisions") && storage == StorageType.FILE_CHANNEL
-          || failing.endsWith("WRITE sirix.data") && dataWrites.indexOf(failing) < dataWrites.size() - hardening;
+          || (failing.endsWith("WRITE sirix.revisions") && storage == StorageType.FILE_CHANNEL)
+          || (failing.endsWith("WRITE sirix.data") && dataWrites.indexOf(failing) < dataWrites.size() - hardening);
       if (ordinary) {
         return new Step(commit, Outcome.ORDINARY, false);
       }
@@ -509,8 +510,8 @@ final class FailedWriteConformanceTest {
   /**
    * Every revision of a small store; of a grown one the first, one of the middle and the last ones.
    */
-  private static TreeSet<Integer> checked(final int last) {
-    final TreeSet<Integer> revisions = new TreeSet<>();
+  private static Set<Integer> checked(final int last) {
+    final Set<Integer> revisions = new TreeSet<>();
     for (int revision = last > 10
         ? last - 3
         : 1; revision <= last; revision++) {
@@ -669,7 +670,7 @@ final class FailedWriteConformanceTest {
             : reached > step.commit()
                 ? Outcome.RETURNS
                 : Outcome.ORDINARY;
-        if (outcome != step.outcome() || outcome != Outcome.RETURNS && reached != step.commit()) {
+        if (outcome != step.outcome() || (outcome != Outcome.RETURNS && reached != step.commit())) {
           problems.add(name + ": the outcome is " + outcome + " after " + reached + " commits, not " + step);
         }
       }

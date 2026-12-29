@@ -79,7 +79,10 @@ final class FailedRecoveryConformanceTest {
     }
 
     boolean isForce() {
-      return ordinal() < DATA_TRUNCATION.ordinal();
+      return switch (this) {
+        case FIRST_FORCE_KEPT, FIRST_FORCE_LOST, SECOND_FORCE_KEPT, SECOND_FORCE_LOST -> true;
+        case DATA_TRUNCATION, REVISIONS_TRUNCATION, NONE -> false;
+      };
     }
   }
 

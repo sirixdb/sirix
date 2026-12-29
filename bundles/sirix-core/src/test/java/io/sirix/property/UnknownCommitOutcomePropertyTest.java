@@ -176,15 +176,21 @@ final class UnknownCommitOutcomePropertyTest {
               assertThrows(CommitOutcomeUnknownException.class, wtx::rollback);
               assertStoreIsModel(session, model);
             }
-          } finally {
+          } catch (final RuntimeException | Error failure) {
             try {
               wtx.close();
             } catch (final RuntimeException closeFailure) {
-              // Only the force that a close issues after acknowledged commits may fail a close: it
-              // belongs to no commit, so no outcome is unknown and the model is unchanged.
-              if (!faults.fired() || unknown != null) {
-                throw closeFailure;
-              }
+              failure.addSuppressed(closeFailure);
+            }
+            throw failure;
+          }
+          try {
+            wtx.close();
+          } catch (final RuntimeException closeFailure) {
+            // Only the force that a close issues after acknowledged commits may fail a close: it
+            // belongs to no commit, so no outcome is unknown and the model is unchanged.
+            if (!faults.fired() || unknown != null) {
+              throw closeFailure;
             }
           }
           if (unknown != null) {

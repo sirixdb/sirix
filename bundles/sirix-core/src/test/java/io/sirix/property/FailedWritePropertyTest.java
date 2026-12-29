@@ -145,7 +145,7 @@ final class FailedWritePropertyTest {
   private static void takeUp(final FaultedShape shape, final ResourceSession<?, ?> session, final List<String> model,
       final boolean candidate) {
     final int newest = session.getMostRecentRevisionNumber();
-    if (model.isEmpty() || candidate && newest == model.size() + 1) {
+    if (model.isEmpty() || (candidate && newest == model.size() + 1)) {
       final String answers = shape.answers(session, newest, newest);
       assertTrue(answers.contains("v" + newest) || !answers.contains("\"v"), "the candidate is complete");
       model.add(answers);

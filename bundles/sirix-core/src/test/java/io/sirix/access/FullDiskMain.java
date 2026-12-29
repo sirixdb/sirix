@@ -103,8 +103,8 @@ public final class FullDiskMain {
       for (int revision = 1; revision <= newest; revision++) {
         final String answers = SHAPE.answers(session, revision, revision);
         // Record r is the last one of revision r; the program that defines an index appends none.
-        if (!answers.contains("\"n\":1,") || revision > 2
-            && !(answers.contains("\"n\":" + revision + ",") && !answers.contains("\"n\":" + (revision + 1) + ","))) {
+        if (!answers.contains("\"n\":1,") || (revision > 2
+            && !(answers.contains("\"n\":" + revision + ",") && !answers.contains("\"n\":" + (revision + 1) + ",")))) {
           System.out.println("wrong " + revision);
           return;
         }
