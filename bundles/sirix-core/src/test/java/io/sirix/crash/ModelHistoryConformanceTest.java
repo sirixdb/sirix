@@ -14,6 +14,7 @@ import io.sirix.io.StorageType;
 import io.sirix.page.RowPageStoreCheck;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
@@ -55,12 +56,22 @@ final class ModelHistoryConformanceTest {
   private static final long FIRST_SEED = Long.getLong("sirix.rowform.firstSeed", 1);
   private static final int STEPS = 10;
 
+  private static final Covered COVERED = new Covered();
+
   @TempDir
   Path directory;
 
   @AfterEach
   void clearGlobalCaches() {
     Databases.clearGlobalCaches();
+  }
+
+  /** What a run has covered: the numbers that FMT-273 asks to be reported. */
+  @AfterAll
+  static void report() {
+    System.out.println("MODEL_HISTORIES seeds=" + FIRST_SEED + ".." + (FIRST_SEED + HISTORIES - 1) + " histories="
+        + COVERED.histories + " revisions=" + COVERED.revisions + " crashes=" + COVERED.crashes + " revisionsRead="
+        + ModelHistory.REVISIONS_READ);
   }
 
   static Stream<Arguments> settings() {
@@ -83,6 +94,17 @@ final class ModelHistoryConformanceTest {
                                                  .maxNumberOfRevisionsToRestore(window)
                                                  .build());
     return database;
+  }
+
+  private static final class Covered {
+    int histories;
+    int revisions;
+    int crashes;
+
+    void add(final ModelHistory history) {
+      histories++;
+      revisions += history.newest();
+    }
   }
 
   /** The first difference ends the run with all that is needed to repeat it. */
@@ -129,6 +151,7 @@ final class ModelHistoryConformanceTest {
         throw failure(versioning + ", window " + window + ", seed " + seed + ", reopened", history, e);
       }
       Databases.removeDatabase(path);
+      COVERED.add(history);
     }
   }
 
@@ -164,6 +187,7 @@ final class ModelHistoryConformanceTest {
         throw failure(versioning + ", window " + window + ", seed " + seed + ", one writer", history, e);
       }
       Databases.removeDatabase(path);
+      COVERED.add(history);
     }
   }
 
@@ -226,10 +250,12 @@ final class ModelHistoryConformanceTest {
         }
       }
       assertTrue(state > 10, "only " + state + " crashes");
+      COVERED.crashes += state;
     } catch (final AssertionError | RuntimeException e) {
       throw failure(versioning + ", window " + window + ", seed " + seed + ", " + where, history, e);
     }
     Databases.removeDatabase(path);
+    COVERED.add(history);
   }
 
   private static void materialize(final Path recorded, final Path crashed, final List<PowerLossRecorder.Op> ops,

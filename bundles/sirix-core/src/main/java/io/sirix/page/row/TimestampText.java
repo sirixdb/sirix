@@ -96,7 +96,8 @@ public final class TimestampText {
     final int month = twoDigits(source, offset + 5);
     final int day = twoDigits(source, offset + 8);
     final int year = 100 * century + yearOfCentury;
-    if ((century | yearOfCentury) < 0 || year == 0 || month < 1 || month > 12 || day < 1
+    // The first condition is true for a century or year that is no number, -1, and for the year 0.
+    if ((century | yearOfCentury) <= 0 || month < 1 || month > 12 || day < 1
         || day > MonthTable.daysOfMonth(year, month) || SegmentAccess.getByte(source, offset + 4) != '-'
         || SegmentAccess.getByte(source, offset + 7) != '-') {
       return NOT_A_TIME;

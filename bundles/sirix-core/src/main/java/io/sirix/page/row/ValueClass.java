@@ -45,7 +45,6 @@ public final class ValueClass {
 
   private static final int TEXT_COLUMNS = 1 << TEXT | 1 << NUMBER_BYTES;
   private static final int OVERFLOWS = 1 << OVERFLOW_TEXT | 1 << OVERFLOW_NUMBER;
-  private static final int TIMES = 1 << DATE | 1 << TIME_T | 1 << TIME_SPACE | 1 << TIME_Z | 1 << TIME_MILLIS;
 
   private ValueClass() {}
 
@@ -57,11 +56,6 @@ public final class ValueClass {
   /** Whether the value is in an overflow page, so that the row page has no column for it. */
   public static boolean isOverflow(final int valueClass) {
     return (OVERFLOWS >>> valueClass & 1) != 0;
-  }
-
-  /** Whether the value is a text that is stored as a number. */
-  public static boolean isTime(final int valueClass) {
-    return (TIMES >>> valueClass & 1) != 0;
   }
 
   /**

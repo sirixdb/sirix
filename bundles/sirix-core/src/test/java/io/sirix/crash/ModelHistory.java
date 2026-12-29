@@ -46,6 +46,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.atomic.LongAdder;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -55,6 +56,9 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
  * and in the model; the model never reads content from the store.
  */
 final class ModelHistory {
+
+  /** How often a revision was read completely, for the line that a run ends with. */
+  static final LongAdder REVISIONS_READ = new LongAdder();
 
   /** A committed revision: the document, its shapes and what the first complete read said beside that. */
   static final class Revision {
@@ -477,6 +481,7 @@ final class ModelHistory {
   }
 
   static void requireRevision(final JsonResourceSession session, final int number, final Revision revision) {
+    REVISIONS_READ.increment();
     try (final JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(number)) {
       final List<String> notes = revision.document.requireSame(reader);
       if (revision.notes == null) {

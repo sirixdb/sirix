@@ -13,12 +13,15 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
+import java.io.ByteArrayOutputStream;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -95,8 +98,9 @@ final class ShapeTablePageConformanceTest {
       01 1e 01                         | a record of kind 30 with value class 1
       01 1c 03                         | a record of kind 28 with value class 3
       01 1c 00                         | value class 0
-      01 1c 0e                         | value class 14
-      01 1c ff                         | value class 255
+      01 1c 0e                         | value class 14 is reserved for times with microseconds
+      01 1c 0f                         | value class 15 is reserved for times with a zone offset
+      01 1c ff                         | Unknown value class 255
       01 1c                            | the last shape is cut
       02 1d 18 00 00 00 00 00 01 01    | a record of kind 24 that does not start its row
       02 1d 1f 00 00 01 01             | a record of kind 31 that does not start its row
@@ -113,6 +117,7 @@ final class ShapeTablePageConformanceTest {
       01 18 00 01 01 01                | a child count in the shape of a record whose last child is listed
       01 18 00 00 8208 01              | child count is stored as 1026
       01 18 00 00 01 43                | descendant count is stored as 67
+      01 18 00 01 00 02                | a descendant count in the shape of a record whose last child is listed
       01 18 00 01 00 03                | a descendant count in the shape of a record whose last child is listed
       01 19 00 00 8080808020 01 01     | path node key is stored as 8589934592
       01 33 8080808010 00              | name key is stored as 4294967296
@@ -139,6 +144,77 @@ final class ShapeTablePageConformanceTest {
     final String message = String.valueOf(assertThrows(IllegalStateException.class, () -> ShapeTable.read(ShapeTable.EMPTY,
         reference(1, 2), at -> segment(OBJECT_BYTES + "0105" + OBJECT_BYTES, 3))).getMessage());
     assertTrue(message.contains("shape 2 is an earlier one once more"), message);
+  }
+
+  /** A page is checked by itself too: a tool reads it without the table. */
+  @Test
+  void aByteBehindTheLastShapeIsRefusedWithThePage() {
+    final String message = String.valueOf(assertThrows(IllegalStateException.class,
+        () -> ShapeFixture.page(HexFormat.of().parseHex("170000" + "00" + "01" + "0105" + "0105"))).getMessage());
+    assertTrue(message.contains("Trailing bytes behind the last of 1 shapes"), message);
+  }
+
+  @Test
+  void anOlderSegmentWithoutAPlaceIsRefused() {
+    final ShapeTablePage page = new ShapeTablePage(List.of(reference(0, 2)), new int[] {1}, new int[] {2}, 1,
+        new byte[] {1, 5});
+    final String message = String.valueOf(
+        assertThrows(IllegalStateException.class, () -> ShapeFixture.page(ShapeFixture.image(page))).getMessage());
+    assertTrue(message.contains("the reference of segment 0 has no key"), message);
+  }
+
+  /** A count of descendants may be as large as the rest of the row, or 64 in a short one. */
+  @Test
+  void aDescendantCountIsWithinItsRowOr64() {
+    for (final int records : new int[] {3, 65, 66, 67, 200}) {
+      final int rest = Math.max(64, records - 2);
+      for (int descendants = rest - 1; descendants <= rest + 1; descendants++) {
+        final List<Entry> entries = new ArrayList<>();
+        entries.add(new Entry(24, 0, ShapeFixture.LANE, ShapeFixture.LANE, ShapeFixture.LANE, 1, 1, 0, 0, 1, 64));
+        entries.add(new Entry(52, 0, -1, ShapeFixture.NONE, ShapeFixture.NONE, 1, 1, 0, 0, 1, descendants));
+        for (int record = 2; record < records; record++) {
+          entries.add(Entry.leaf(51, 0, -1, ShapeFixture.NONE, ShapeFixture.NONE, 0, 0));
+        }
+        final Shape shape = new Shape(entries);
+        final ShapeTablePage page = new ShapeTablePage(List.of(), new int[0], new int[0], 1, shape.bytes());
+        if (descendants <= rest) {
+          assertEquals(List.of(shape),
+              ShapeFixture.shapes(ShapeTable.read(ShapeTable.EMPTY, reference(1, 2), at -> page)));
+        } else {
+          final String message = String.valueOf(assertThrows(IllegalStateException.class,
+              () -> ShapeTable.read(ShapeTable.EMPTY, reference(1, 2), at -> page)).getMessage());
+          assertTrue(message.contains("descendant count is stored as"), message);
+        }
+      }
+    }
+  }
+
+  /** 1,024 shapes of 1,024 records fill the table; one record more is refused, as is the number of a page. */
+  @Test
+  void aTableHasAtMostAMillionRecords() {
+    final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    for (int name = 0; name < 1_024; name++) {
+      ShapeFixture.varint(bytes, 1_024);
+      bytes.write(51);
+      ShapeFixture.varint(bytes, 2L * name);
+      bytes.write(0);
+      for (int record = 1; record < 1_024; record++) {
+        bytes.writeBytes(new byte[] {51, 0, 0, 0, 0, 0});
+      }
+    }
+    final ShapeTablePage full =
+        new ShapeTablePage(List.of(), new int[0], new int[0], 1_024, bytes.toByteArray());
+    final ShapeTable table = ShapeTable.read(ShapeTable.EMPTY, reference(1, 2), at -> full);
+    assertEquals(1_024, table.size());
+    final ShapeAppender appender = new ShapeAppender(table);
+    assertEquals(-1, ShapeFixture.add(appender, ShapeFixture.named(1)));
+    assertFalse(appender.hasNewShapes());
+    bytes.writeBytes(new byte[] {1, 5});
+    final ShapeTablePage tooLong =
+        new ShapeTablePage(List.of(), new int[0], new int[0], 1_025, bytes.toByteArray());
+    final String message = String.valueOf(assertThrows(IllegalStateException.class,
+        () -> ShapeTable.read(ShapeTable.EMPTY, reference(1, 2), at -> tooLong)).getMessage());
+    assertTrue(message.contains("one more than the table can have"), message);
   }
 
   @Test
@@ -175,7 +251,7 @@ final class ShapeTablePageConformanceTest {
   @ParameterizedTest(name = "{0}")
   @CsvSource(delimiter = '|', textBlock = """
       8108                | older segments
-      05 00               | older segments
+      05 00               | its references end behind the page
       00                  | bytes behind a field
       00 00 0105          | shapes of a segment
       00 818004 0105      | shapes of a segment
@@ -183,6 +259,8 @@ final class ShapeTablePageConformanceTest {
       00 01 05            | shape bytes of a segment
       00 8100 0105        | varint of minimal length
       00 ffffffffff 0105  | varint of minimal length
+      00 8080808080 0105  | varint of minimal length
+      00 8180808010 0105  | 4294967297 as the number of shapes of a segment
       """)
   void aBrokenNumberOfAPageIsRefused(final String bytes, final String reason) {
     final byte[] image = HexFormat.of().parseHex("170000" + bytes.replace(" ", ""));
@@ -206,6 +284,10 @@ final class ShapeTablePageConformanceTest {
         () -> new ShapeTablePage(two, new int[] {1, 1}, new int[] {(1 << 26) + 1, 2}, 1, new byte[2]));
     assertThrows(IllegalStateException.class,
         () -> new ShapeTablePage(two, new int[] {1, 0}, new int[] {2, 2}, 1, new byte[2]));
+    assertThrows(IllegalStateException.class,
+        () -> new ShapeTablePage(two, new int[] {1, 1}, new int[] {2, 2}, 0, new byte[0]));
+    assertThrows(IllegalStateException.class,
+        () -> new ShapeTablePage(two, new int[] {1, 1}, new int[] {2, 2}, 1, new byte[1]));
     final PageReference[] many = new PageReference[1_025];
     Arrays.fill(many, reference(1, 1));
     final int[] ones = new int[1_025];

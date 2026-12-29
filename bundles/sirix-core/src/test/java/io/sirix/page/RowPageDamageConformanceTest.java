@@ -5,6 +5,8 @@ package io.sirix.page;
 
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.UnsupportedFormatVersionException;
+import io.sirix.node.Bytes;
+import io.sirix.node.BytesIn;
 import io.sirix.page.row.RowPageDecoder;
 import io.sirix.page.row.RowRecordFixture;
 import io.sirix.page.row.ShapeAppender;
@@ -21,6 +23,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Random;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -265,6 +268,41 @@ final class RowPageDamageConformanceTest {
     final String message = String.valueOf(
         assertThrows(SirixIOException.class, () -> RowPageCheck.check(image, shapes.table())).getMessage());
     assertTrue(message.contains("its rows have other shapes than the writer gives them"), message);
+  }
+
+  /** A reader takes a width up to the limit, although the writer never gives one that is too large. */
+  @Test
+  void aTextColumnHasAWidthOfUpTo31() {
+    final RowRecordFixture record = new RowRecordFixture(0, 50, new long[] {5_000, -1, -1, -1, -1}, 0, 0, 1, 1, 0, 1,
+        RowRecordFixture.text("ab"));
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final String image = HexFormat.of().formatHex(image(0, List.of(record), shapes));
+    // Own texts of width 2; a start of 2 bits and a length of 2 bits; the text.
+    final String end = "0402" + "08" + "6162";
+    assertTrue(image.endsWith(end), image);
+    final String start = image.substring(0, image.length() - end.length());
+    final RowPageDecoder decoder = open(start + "041f" + "0800000000" + "6162", shapes.table());
+    final byte[] back = new byte[decoder.maxBytes(0)];
+    assertArrayEquals(record.image(0), Arrays.copyOf(back, decoder.writeRecord(0, back)));
+    final String message = String.valueOf(assertThrows(SirixIOException.class,
+        () -> open(start + "0420" + "0800000000" + "6162", shapes.table())).getMessage());
+    assertTrue(message.contains("a text column has an impossible width"), message);
+  }
+
+  private static RowPageDecoder open(final String image, final ShapeTable table) {
+    final BytesIn<?> source = Bytes.wrapForRead(HexFormat.of().parseHex(image));
+    source.readByte();
+    return RowPageImage.read(source).decode(table);
+  }
+
+  @Test
+  void aNumberInFrontOfTheBodyHasAtMostNineBytes() {
+    final String nine = "8080808080808080 80".replace(" ", "");
+    for (final String image : new String[] {"160000" + nine + "01", "160000" + nine + "00", "16000000" + nine + "01"}) {
+      final String message = String.valueOf(assertThrows(SirixIOException.class,
+          () -> open(image + "00".repeat(40), ShapeTable.EMPTY)).getMessage());
+      assertTrue(message.contains("is not a varint of minimal length"), message);
+    }
   }
 
   @Test

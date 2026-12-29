@@ -17,6 +17,9 @@ public final class ShapeReader {
 
   private final byte[] bytes;
   private int position;
+  /** Five groups of seven bits hold every number of a shape. */
+  private static final int MAX_VARINT_BITS = 35;
+
   private final long[] entries = new long[ShapeEntry.MAX_COUNT * ShapeEntry.LONGS];
 
   ShapeReader(final byte[] bytes) {
@@ -201,7 +204,7 @@ public final class ShapeReader {
       octet = octet();
       value |= (octet & 0x7FL) << shift;
       shift += 7;
-    } while (octet >= 0x80 && shift <= Integer.SIZE);
+    } while (octet >= 0x80 && shift < MAX_VARINT_BITS);
     if (octet >= 0x80 || octet == 0 && shift > 7) {
       throw damage("its " + field + " is not a varint of minimal length");
     }

@@ -117,11 +117,10 @@ final class RowSplitter {
     int values = 0;
     for (int record = first; record < end; record++, entry += ShapeEntry.LONGS) {
       final int kind = records.kind[record];
-      final int fields = RowRecordKinds.fields(kind);
       int parent = ShapeEntry.NONE;
       int right = ShapeEntry.NONE;
       int left = ShapeEntry.NONE;
-      if ((fields & SIBLINGS) != 0) {
+      if (RowRecordKinds.has(kind, SIBLINGS)) {
         if (record == first) {
           parent = ShapeEntry.IN_LANE;
           right = ShapeEntry.IN_LANE;
@@ -136,7 +135,7 @@ final class RowSplitter {
       int lastChild = ShapeEntry.NONE;
       int children = 0;
       int descendants = 0;
-      if ((fields & CONTAINER) != 0) {
+      if (RowRecordKinds.has(kind, CONTAINER)) {
         firstChild = link(records, FIRST, record, first, end);
         lastChild = link(records, LAST, record, first, end);
         children = children(records, record, lastChild);

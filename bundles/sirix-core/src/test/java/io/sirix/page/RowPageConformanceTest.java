@@ -5,6 +5,7 @@ package io.sirix.page;
 
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesOut;
+import io.sirix.page.row.RowPageEncoder;
 import io.sirix.page.row.RowPageModel;
 import io.sirix.page.row.RowRecordFixture;
 import io.sirix.page.row.ShapeAppender;
@@ -23,6 +24,7 @@ import java.util.Random;
 import java.util.TreeSet;
 import java.util.stream.Stream;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -154,6 +156,90 @@ final class RowPageConformanceTest {
         """), HexFormat.of().formatHex(image));
     final RowPageModel model = RowPagePropertyTest.requireAsSpecified(image, shapes.table(), 1, everySection());
     assertEquals(14, model.rows.size());
+  }
+
+  @Test
+  void theSizeOfAnImageIsKnownBeforeItIsWritten() {
+    final RowRecordFixture overflow = record(4, 50, ALONE, 1, 1, new byte[] {2, 0});
+    for (final List<RowRecordFixture> records : List.of(List.of(RowRecordFixture.removed(3)), List.of(overflow))) {
+      for (final long salt : new long[] {0, 1, -1}) {
+        for (final boolean checksum : new boolean[] {false, true}) {
+          final KeyValueLeafPage page = RowPageFixture.page(300, 5, records);
+          if (checksum) {
+            page.getReferencesMap().values().forEach(reference -> reference.setHash(7));
+          }
+          final RowPageEncoder encoder = RowPageEncoder.current();
+          assertNull(encoder.encode(page.getSlottedPage(), 300));
+          assertTrue(encoder.addShapes(new ShapeAppender(ShapeTable.EMPTY)));
+          final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer();
+          RowPageImage.write(sink, 300, 5, salt, page.getReferencesMap(), encoder);
+          assertEquals(sink.writePosition(),
+              RowPageImage.bytes(300, 5, salt, page.getReferencesMap(), encoder.bodyBytes()));
+          page.close();
+        }
+      }
+    }
+  }
+
+  @Test
+  void slotsThatAFragmentOnlyKeepsAreNoRecords() {
+    final KeyValueLeafPage page = RowPageFixture.page(0, 1, List.of(record(5, 24, ALONE, 0, 0, null)));
+    final byte[] before = RowPageRoundTrip.encode(RowPageFixture.CONFIG, page, new ShapeAppender(ShapeTable.EMPTY));
+    PageLayout.markSlotPreserved(page.getSlottedPage(), 0);
+    PageLayout.markSlotPreserved(page.getSlottedPage(), 700);
+    assertArrayEquals(before,
+        RowPageRoundTrip.encode(RowPageFixture.CONFIG, page, new ShapeAppender(ShapeTable.EMPTY)));
+    page.close();
+  }
+
+  /** The links and counts of a row that does not start at slot 0 and has more than 64 records. */
+  @Test
+  void whatLeavesARowIsInItsShapeAsFarAsTheRulesSay() {
+    // An object at slot 100 with an object at 110 as its last field, whose fields end at 199 or 1,023.
+    for (final int last : new int[] {199, 1_023}) {
+      for (final long right : new long[] {-1, last + 1L, last + 2L, 110 + 64, 110 + 65, 1_200}) {
+        assertEquals(1, nested(last, right, last - 110L), "sibling " + right);
+      }
+      for (final long descendants : new long[] {last - 110L, last - 109L, last - 108L, last - 100L, 5_000}) {
+        assertEquals(1, nested(last, -1, descendants), "descendants " + descendants);
+      }
+    }
+    // Links that are listed do not make another shape, and those in the shape do.
+    final ShapeAppender listed = new ShapeAppender(ShapeTable.EMPTY);
+    encode(0, 0, 0, nestedRow(199, 260, 89), listed);
+    encode(0, 0, 0, nestedRow(199, 299, 89), listed);
+    assertEquals(1, listed.table().size());
+    encode(0, 0, 0, nestedRow(199, 260, 90), listed);
+    assertEquals(2, listed.table().size());
+    encode(0, 0, 0, nestedRow(199, 260, 200), listed);
+    encode(0, 0, 0, nestedRow(199, 200, 89), listed);
+    encode(0, 0, 0, nestedRow(199, 201, 89), listed);
+    assertEquals(3, listed.table().size());
+  }
+
+  private static int nested(final int last, final long right, final long descendants) {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final List<RowRecordFixture> records = nestedRow(last, right, descendants);
+    RowPagePropertyTest.requireAsSpecified(encode(0, 0, 0, records, shapes), shapes.table(), 0, records);
+    return shapes.table().size();
+  }
+
+  private static List<RowRecordFixture> nestedRow(final int last, final long right, final long descendants) {
+    final List<RowRecordFixture> records = new ArrayList<>();
+    records.add(new RowRecordFixture(100, 24, new long[] {9_000, -1, -1, 101, 110}, 10, last - 100L, 0, 0, 0, 1, null));
+    for (int slot = 101; slot < 110; slot++) {
+      records.add(record(slot, 50, new long[] {100, slot + 1L, slot - 1L, -1, -1}, 0, 0, RowRecordFixture.text("a")));
+    }
+    records.add(new RowRecordFixture(110, 52, new long[] {100, right, 109, 111, last}, last - 110L, descendants, 0, 0, 0,
+        1, null));
+    for (int slot = 111; slot <= last; slot++) {
+      records.add(record(slot, 50, new long[] {110, slot == last
+          ? -1
+          : slot + 1L, slot == 111
+              ? -1
+              : slot - 1L, -1, -1}, 0, 0, RowRecordFixture.text("a")));
+    }
+    return records;
   }
 
   /** Two rows of an object with number fields; the first has 0 everywhere, the second all bits set. */

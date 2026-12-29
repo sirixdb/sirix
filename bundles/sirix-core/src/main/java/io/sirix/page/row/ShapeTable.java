@@ -145,7 +145,7 @@ public final class ShapeTable {
         if (appender == null) {
           appender = new ShapeAppender(known, number);
         }
-        if (appender.append(reader.entries(), records) != number) {
+        if (!appender.append(reader.entries(), records)) {
           throw new IllegalStateException("Damaged shape table: shape " + number
               + " is an earlier one once more, or one more than the table can have");
         }

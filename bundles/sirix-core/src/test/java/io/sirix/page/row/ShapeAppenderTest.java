@@ -1,0 +1,199 @@
+/*
+ * Copyright (c) 2026, SirixDB. All rights reserved.
+ */
+package io.sirix.page.row;
+
+import io.sirix.page.PageReference;
+import io.sirix.page.ShapeTablePage;
+import io.sirix.page.row.ShapeFixture.Entry;
+import io.sirix.page.row.ShapeFixture.Shape;
+import io.sirix.spec.Verifies;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** FMT-265 to FMT-267: the accounts of new shapes, two threads that add the same one, and the segments. */
+@Verifies("FMT-265")
+@Verifies("FMT-266")
+@Verifies("FMT-267")
+final class ShapeAppenderTest {
+
+  private final RowBytes scratch = new RowBytes(64);
+
+  private static ShapeBatch batch(final Shape... shapes) {
+    final ShapeBatch batch = new ShapeBatch();
+    refill(batch, shapes);
+    return batch;
+  }
+
+  private static void refill(final ShapeBatch batch, final Shape... shapes) {
+    batch.clear();
+    for (final Shape shape : shapes) {
+      ShapeFixture.batch(batch, shape);
+    }
+  }
+
+  /** What is left to pay for a shape. A page that saves nothing asks without paying. */
+  private int missing(final ShapeAppender appender, final Shape shape) {
+    final ShapeBatch batch = batch(shape);
+    assertFalse(appender.isWorth(batch, -1, scratch));
+    return batch.missing[0];
+  }
+
+  @Test
+  void whatAPageSavesIsForItsOwnShapesOnly() {
+    final Shape first = ShapeFixture.named(1);
+    final Shape second = ShapeFixture.named(100_000);
+    final int bytes = first.bytes().length + second.bytes().length;
+    final ShapeAppender appender = new ShapeAppender(ShapeTable.EMPTY);
+    // One batch for all pages, as an encoder has it: what an earlier page left in it does not count.
+    final ShapeBatch pages = batch(first, second);
+    assertFalse(appender.isWorth(pages, 3, scratch));
+    final int left = second.bytes().length - Math.ceilDiv(3 * second.bytes().length, bytes);
+    assertEquals(left, missing(appender, second));
+    refill(pages, first);
+    final int leftOfFirst = missing(appender, first);
+    assertFalse(appender.isWorth(pages, 2, scratch));
+    assertEquals(leftOfFirst - 2, missing(appender, first));
+    assertEquals(left, missing(appender, second));
+    assertTrue(appender.isWorth(pages, leftOfFirst - 2L, scratch));
+  }
+
+  @Test
+  void pagesThatSaveNothingPushNoAccountOut() {
+    final Shape shape = ShapeFixture.named(1);
+    final ShapeAppender appender = new ShapeAppender(ShapeTable.EMPTY);
+    assertFalse(appender.isWorth(batch(shape), 1, scratch));
+    final int left = missing(appender, shape);
+    assertEquals(shape.bytes().length - 1, left);
+    final ShapeBatch other = new ShapeBatch();
+    for (int name = 2; name < 50_000; name++) {
+      refill(other, ShapeFixture.named(name));
+      assertFalse(appender.isWorth(other, 0, scratch));
+    }
+    assertEquals(left, missing(appender, shape));
+  }
+
+  /** The accounts hold some thousand shapes; more of them push out those with the least on them. */
+  @Test
+  void manyShapesPushOutThoseWithTheLeast() {
+    final Shape shape = ShapeFixture.named(1);
+    final ShapeAppender appender = new ShapeAppender(ShapeTable.EMPTY);
+    assertFalse(appender.isWorth(batch(shape), 5, scratch));
+    final int left = missing(appender, shape);
+    final ShapeBatch other = new ShapeBatch();
+    int kept = 0;
+    for (int name = 2; name < 40_002; name++) {
+      refill(other, ShapeFixture.named(name));
+      assertFalse(appender.isWorth(other, 1, scratch));
+    }
+    assertEquals(left, missing(appender, shape));
+    for (int name = 2; name < 40_002; name++) {
+      final Shape one = ShapeFixture.named(name);
+      if (missing(appender, one) < one.bytes().length) {
+        kept++;
+      }
+    }
+    assertTrue(kept > 4_000 && kept <= 8_192, kept + " accounts");
+  }
+
+  /** Two threads look up the same new shape, and one of them adds it first. */
+  @Test
+  void aShapeThatAnotherThreadAddedInBetweenHasItsNumber() {
+    final Shape known = ShapeFixture.named(1);
+    final Shape shape = ShapeFixture.named(2);
+    final ShapeAppender appender = new ShapeAppender(ShapeTable.EMPTY);
+    assertEquals(0, ShapeFixture.add(appender, known));
+    final ShapeBatch slow = batch(shape);
+    appender.find(slow);
+    assertEquals(ShapeBatch.NEW, slow.numbers[0]);
+    assertEquals(1, ShapeFixture.add(appender, shape));
+    assertTrue(appender.addNew(slow));
+    assertEquals(1, slow.numbers[0]);
+    assertEquals(List.of(known, shape), ShapeFixture.shapes(appender.table()));
+  }
+
+  /** A shape that takes so many bytes: leaves of 6, and up to 4 more in each of the last two with a long name key. */
+  private static Shape shapeOf(final int bytes, final int name) {
+    final List<Entry> entries = new ArrayList<>();
+    entries.add(Entry.leaf(51, 0, ShapeFixture.LANE, ShapeFixture.LANE, ShapeFixture.LANE, name, 0));
+    final int leaves = (bytes - 5) / 6;
+    for (int leaf = 0; leaf < leaves; leaf++) {
+      entries.add(Entry.leaf(51, 0, ShapeFixture.NONE, ShapeFixture.NONE, ShapeFixture.NONE, 0, 0));
+    }
+    int longer = bytes - new Shape(entries).bytes().length;
+    for (int leaf = entries.size() - 1; longer > 0; leaf--) {
+      final int more = Math.min(4, longer);
+      entries.set(leaf, Entry.leaf(51, 0, ShapeFixture.NONE, ShapeFixture.NONE, ShapeFixture.NONE, 1 << 7 * more - 1, 0));
+      longer -= more;
+    }
+    final Shape shape = new Shape(entries);
+    assertEquals(bytes, shape.bytes().length);
+    return shape;
+  }
+
+  /** The sizes of the older segments of the last page, after a commit for each list of sizes. */
+  private static int[] olderBytes(final int[]... commits) {
+    ShapeTable table = ShapeTable.EMPTY;
+    int[] older = new int[0];
+    int key = 1;
+    int name = 0;
+    for (final int[] sizes : commits) {
+      final ShapeAppender appender = new ShapeAppender(table);
+      for (final int bytes : sizes) {
+        ShapeFixture.add(appender, shapeOf(bytes, name++ % 64));
+      }
+      final ShapeTablePage page = appender.page();
+      older = new int[page.olderSegments()];
+      for (int segment = 0; segment < older.length; segment++) {
+        older[segment] = page.olderBytes(segment);
+      }
+      final PageReference head = new PageReference().setKey(key++);
+      head.setHash(key);
+      table = appender.storedTable(page, head);
+    }
+    return older;
+  }
+
+  @Test
+  void aSegmentTakesOverOlderOnesThatAreNotLarger() {
+    assertArrayEquals(new int[0], olderBytes(new int[] {40}, new int[] {40}));
+    assertArrayEquals(new int[] {41}, olderBytes(new int[] {41}, new int[] {40}));
+    // 20 takes the 20 in front, and both together the 40.
+    assertArrayEquals(new int[] {41}, olderBytes(new int[] {41}, new int[] {20}, new int[] {20}));
+    assertArrayEquals(new int[0], olderBytes(new int[] {40}, new int[] {20}, new int[] {20}));
+    assertArrayEquals(new int[] {100}, olderBytes(new int[] {100}, new int[] {40}, new int[] {20}, new int[] {20}));
+  }
+
+  @Test
+  void aSegmentOf65536BytesIsNeverTakenOver() {
+    final int[] large = new int[17];
+    for (int i = 0; i < 16; i++) {
+      large[i] = 4_000;
+    }
+    for (final int last : new int[] {1_535, 1_536}) {
+      large[16] = last;
+      assertArrayEquals(last == 1_536
+          ? new int[] {1 << 16}
+          : new int[0], olderBytes(large, new int[] {4_000, 4_000, 4_000, 4_000, 4_000, 4_000, 4_000, 4_000, 4_000,
+              4_000, 4_000, 4_000, 4_000, 4_000, 4_000, 4_000, 1_600}));
+    }
+  }
+
+  @Test
+  void aStoreIsCopiedWhenItIsFullAndToTheNextPowerOfTwo() {
+    final ShapeStore store = ShapeStore.empty().copy(0, 1_024, 4_096);
+    assertEquals(1_024, store.directory.length);
+    assertEquals(4_096 * ShapeEntry.LONGS, store.entries.length);
+    assertTrue(store.hasRoomFor(1_024, 4_096));
+    assertFalse(store.hasRoomFor(1_025, 4_096));
+    assertFalse(store.hasRoomFor(1_024, 4_097));
+    assertEquals(2_048, ShapeStore.empty().copy(0, 1_025, 1).directory.length);
+  }
+}

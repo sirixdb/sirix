@@ -57,7 +57,7 @@ final class MonthTable {
           ? 29
           : 28;
     }
-    return 30 + (month + (month >> 3) & 1);
+    return 30 + ((month ^ (month >> 3)) & 1); // odd months up to July are long, even ones from August on
   }
 
   /**

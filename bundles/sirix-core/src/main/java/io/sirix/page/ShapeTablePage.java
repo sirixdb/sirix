@@ -24,6 +24,8 @@ public final class ShapeTablePage implements Page {
   /** The most bytes of the shapes of one page. */
   static final int MAX_SHAPE_BYTES = 1 << 26;
   /** A shape has at least its length and the kind of one record. */
+  /** Five groups of seven bits hold every number in front of the shapes. */
+  private static final int MAX_VARINT_BITS = 35;
   private static final int MIN_SHAPE_BYTES = 2;
 
   private final List<PageReference> older;
@@ -112,8 +114,6 @@ public final class ShapeTablePage implements Page {
   /** Read what follows the envelope. */
   static ShapeTablePage read(final BytesIn<?> source) {
     final int older = readCount(source, "older segments", MAX_OLDER_SEGMENTS);
-    // Each older segment has at least one byte in the reference block and two sizes.
-    requireAtMost("older segments", older, 0, source.remaining() / 3);
     final List<PageReference> references = new ArrayList<>(older);
     try {
       SerializationType.readReferenceBlock(source, older, references);
@@ -124,7 +124,7 @@ public final class ShapeTablePage implements Page {
     final int[] bytes = new int[older];
     for (int segment = 0; segment < older; segment++) {
       final PageReference reference = references.get(segment);
-      if (reference.getKey() < 0 || !reference.hasHash() || !reference.getPageFragments().isEmpty()) {
+      if (reference.getKey() <= 0 || !reference.hasHash() || !reference.getPageFragments().isEmpty()) {
         throw new IllegalStateException("Damaged shape-table page: the reference of segment " + segment
             + " has no key, no checksum, or fragments");
       }
@@ -166,7 +166,7 @@ public final class ShapeTablePage implements Page {
       octet = source.readByte() & 0xFF;
       value |= (octet & 0x7FL) << shift;
       shift += 7;
-    } while (octet >= 0x80 && shift <= Integer.SIZE);
+    } while (octet >= 0x80 && shift < MAX_VARINT_BITS);
     if (octet >= 0x80 || octet == 0 && shift > 7) {
       throw new IllegalStateException(
           "Damaged shape-table page: the number of " + what + " is not a varint of minimal length");

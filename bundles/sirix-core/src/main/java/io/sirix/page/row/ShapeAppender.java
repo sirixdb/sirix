@@ -107,7 +107,7 @@ public final class ShapeAppender {
     }
     if (saved > 0) {
       for (int shape = 0; shape < batch.size; shape++) {
-        if (batch.numbers[shape] == ShapeBatch.NEW && batch.missing[shape] > 0) {
+        if (batch.numbers[shape] == ShapeBatch.NEW) {
           credits.add(batch.hashes[shape], (int) Math.ceilDiv(saved * batch.missing[shape], missing));
         }
       }
@@ -157,24 +157,23 @@ public final class ShapeAppender {
   /**
    * Add one shape.
    *
-   * @return its number, that of an equal one if there is one, or -1 if the table has no room for it
+   * @return {@code false} if the table has an equal one, or no room for it; it is unchanged then
    */
-  synchronized int append(final long[] entries, final int records) {
+  synchronized boolean append(final long[] entries, final int records) {
     final long hash = ShapeCodec.hash(entries, 0, records);
-    final int found = store.find(entries, 0, records, hash, visible);
-    if (found >= 0) {
-      return found;
-    }
     final ShapeStore current = store;
+    if (current.find(entries, 0, records, hash, visible) >= 0) {
+      return false;
+    }
     synchronized (current) {
       final ShapeStore target = withRoom(current, 1, records);
       if (target == null) {
-        return -1;
+        return false;
       }
       target.append(entries, 0, records, hash);
       publish(target);
     }
-    return visible - 1;
+    return true;
   }
 
   private void publish(final ShapeStore target) {

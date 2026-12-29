@@ -197,7 +197,7 @@ final class RowPageImage {
     for (int i = 0; i < count; i++) {
       inOrder[i] = new PageReference().setKey(source.readLong());
     }
-    final Map<Long, PageReference> references = new ConcurrentHashMap<>(2 * count);
+    final Map<Long, PageReference> references = new ConcurrentHashMap<>(count);
     for (int i = 0; i < count; i++) {
       OverflowReferences.readHash(source, form, inOrder[i]);
       references.put((pageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slots[i], inOrder[i]);

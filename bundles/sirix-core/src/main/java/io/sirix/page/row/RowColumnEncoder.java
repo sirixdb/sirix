@@ -182,7 +182,7 @@ final class RowColumnEncoder {
     long divisor = 1;
     if (range > 0 && columns.classOfColumn[column] != ValueClass.TIME_MILLIS) {
       final long common = commonDivisor(first, end, least);
-      if (common > 1 && common <= RowPageLayout.MAX_DIVISOR) {
+      if (common <= RowPageLayout.MAX_DIVISOR) {
         final int narrow = numberBits(range / common);
         // A divisor costs four bytes on the page and a multiplication with every read.
         if ((long) (width - narrow) * (end - first) > 40) {

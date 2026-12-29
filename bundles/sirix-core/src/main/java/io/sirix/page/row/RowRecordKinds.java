@@ -91,16 +91,14 @@ final class RowRecordKinds {
     return FIELD_COUNTS[kind];
   }
 
-  /** Whether a record of the kind can have a value of the class. */
+  /** Whether a record of the kind, which has a value, can have one of the class, which is a known one. */
   static boolean allows(final int kind, final int valueClass) {
     final int fields = FIELDS[kind];
     final int classes = (fields & BOOLEAN) != 0
         ? BOOLEAN_CLASSES
         : (fields & NUMBER) != 0
             ? NUMBER_CLASSES
-            : (fields & TEXT) != 0
-                ? TEXT_CLASSES
-                : 0;
-    return valueClass <= ValueClass.LAST && (classes >>> valueClass & 1) != 0;
+            : TEXT_CLASSES;
+    return (classes >>> valueClass & 1) != 0;
   }
 }
