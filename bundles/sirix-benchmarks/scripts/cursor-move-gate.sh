@@ -102,11 +102,13 @@ count_shape() { # <arm> <format> <versioning> <transaction> <keys>
   rm -rf "$dir"
   mkdir -p "$dir"
   # Compiled in the foreground and by both compilers, so that what is counted is finished code.
-  # The JVM tests its signal handler at the start and needs the exact registers for that.
+  # The JVM tests its signal handler at the start and needs the exact registers for that. The young
+  # generation holds what one operation allocates, so that no collection is counted; only what is used
+  # of it takes memory.
   valgrind --tool=callgrind --instr-atstart=no --cache-sim=yes --smc-check=all-non-file \
     --px-default=allregs-at-mem-access \
     --callgrind-out-file="$dir/callgrind.out" "$java" "${flags[@]}" -Xbatch -XX:UseAVX=2 -XX:+UseSerialGC \
-    -XX:-UsePerfData -cp "$out/$1.jar" io.sirix.benchmark.CursorMoveCounts callgrind "$2" "$3" "$4" "$5" \
+    -Xmx4g -Xmn3g -XX:-UsePerfData -cp "$out/$1.jar" io.sirix.benchmark.CursorMoveCounts callgrind "$2" "$3" "$4" "$5" \
     "$records" "${WARMUP:-100}" "${BATCHES:-80}" > "$dir/log.txt" 2>&1 \
     || { tail -n 20 "$dir/log.txt" >&2; return 1; }
 }

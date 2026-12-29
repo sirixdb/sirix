@@ -4,6 +4,7 @@ import com.sun.management.ThreadMXBean;
 import io.sirix.settings.VersioningType;
 
 import java.io.IOException;
+import java.lang.management.GarbageCollectorMXBean;
 import java.lang.management.ManagementFactory;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -18,7 +19,7 @@ import java.util.concurrent.TimeUnit;
  * <p>
  * {@code callgrind} has to run under {@code valgrind --tool=callgrind --instr-atstart=no}. Every
  * operation is warmed up without counting and then counted into a dump of its own, whose trigger is
- * the operation's name. {@code allocation} prints the bytes this thread allocated for every
+ * the operation's name. A count that a garbage collection ran into is refused. {@code allocation} prints the bytes this thread allocated for every
  * operation, exactly.
  * </p>
  */
@@ -68,6 +69,9 @@ public final class CursorMoveCounts {
       }
       for (final String operation : OPERATIONS) {
         if (callgrind) {
+          // A collection falls into one operation or another by chance and costs more than arms differ.
+          System.gc();
+          final long collections = collections();
           control("--instr=on");
           // The simulated caches start empty; what fills them belongs to no operation.
           sum += benchmark.runByName(operation);
@@ -77,6 +81,10 @@ public final class CursorMoveCounts {
           }
           control("--dump=" + operation);
           control("--instr=off");
+          if (collections() != collections) {
+            throw new IllegalStateException("the garbage collector ran while " + operation
+                + " was counted: count fewer BATCHES or give the young generation more room");
+          }
         } else {
           System.out.println("allocation " + String.join(" ", args[1], args[2], args[3], args[4]) + " " + operation
               + " " + allocatedBytesPerOperation(benchmark, operation, batches));
@@ -86,6 +94,14 @@ public final class CursorMoveCounts {
       benchmark.tearDown();
     }
     System.out.println("sum " + sum);
+  }
+
+  private static long collections() {
+    long collections = 0;
+    for (final GarbageCollectorMXBean collector : ManagementFactory.getGarbageCollectorMXBeans()) {
+      collections += collector.getCollectionCount();
+    }
+    return collections;
   }
 
   private static double allocatedBytesPerOperation(final CursorMoveBenchmark benchmark, final String operation,

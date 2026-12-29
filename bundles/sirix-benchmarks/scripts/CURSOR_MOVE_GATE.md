@@ -39,6 +39,9 @@ $kit all /tmp/moves-tiny
   executes over 1 % more instructions. Two runs of one jar differ because the JVM's other threads are
   counted as well and the compiler does not always inline the same; repeat a marked shape before
   believing it. The caches are simulated ones, and no time follows from them.
+  A garbage collection inside a count would add tens of instructions per operation to one arm by
+  chance, so the heap is cleared before each count, the young generation is large, and a count that a
+  collection ran into is refused.
 - `allocation` marks any growth. The counter is exact, so there is no tolerance.
 - `time` follows the [benchmark protocol](../../../docs/DEVELOPMENT.md#the-benchmark-protocol): it
   stops by the protocol's rule unless `PAIRS` fixes the number. With `SIRIX_BENCH_LEDGER` the run also
