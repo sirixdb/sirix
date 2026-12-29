@@ -1332,3 +1332,28 @@ tests = ["io.sirix.query.function.xml.temporal.XmlTemporalFunctionsTest", "io.si
 [[association]]
 class = "io.sirix.access.ValidTimeConfig"
 tests = ["io.sirix.access.XmlValidTimePathTest"]
+
+# TXN-921: a text or number without an exact form is refused on every route into the store.
+[[association]]
+class = "io.sirix.access.User"
+tests = ["io.sirix.access.node.json.HalfSurrogatePairTest"]
+
+[[association]]
+class = "io.sirix.access.trx.node.json.ReaderUtf8InputStream"
+tests = ["io.sirix.access.node.json.HalfSurrogatePairTest"]
+
+[[association]]
+class = "io.sirix.access.trx.node.json.objectvalue.ByteStringValue"
+tests = ["io.sirix.access.node.json.HalfSurrogatePairTest"]
+
+[[association]]
+class = "io.sirix.access.trx.node.json.objectvalue.NumberValue"
+tests = ["io.sirix.access.trx.node.json.UnstorableNumberTest"]
+
+[[association]]
+class = "io.sirix.exception.UnstorableTextException"
+tests = ["io.sirix.access.node.json.HalfSurrogatePairTest"]
+
+[[association]]
+class = "io.sirix.exception.UnstorableValueException"
+tests = ["io.sirix.access.trx.node.json.UnstorableNumberTest"]
