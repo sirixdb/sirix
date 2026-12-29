@@ -126,6 +126,7 @@ final class AsyncFlushColdReopenVersioningTest {
         updatedNodeKey = wtx.insertStringValueAsFirstChild("before-update").getNodeKey();
         assertTrue(wtx.moveTo(arrayNodeKey));
         deletedNodeKey = wtx.insertStringValueAsFirstChild("delete-me").getNodeKey();
+        addTwoPages(wtx);
         wtx.commit();
       }
 
@@ -238,6 +239,7 @@ final class AsyncFlushColdReopenVersioningTest {
           final JsonNodeTrx wtx = session.beginNodeTrx()) {
         wtx.insertArrayAsFirstChild();
         valueNodeKey = wtx.insertStringValueAsFirstChild("base").getNodeKey();
+        addTwoPages(wtx);
         wtx.commit();
       }
 
@@ -355,6 +357,13 @@ final class AsyncFlushColdReopenVersioningTest {
                                                  .maxNumberOfRevisionsToRestore(3)
                                                  .storageType(StorageType.FILE_CHANNEL)
                                                  .build());
+  }
+
+  /** A flush writes the page of the values only if it is not one of the last two (TXN-314). */
+  private static void addTwoPages(final JsonNodeTrx wtx) {
+    for (int i = 0; i < 2 * Constants.NDP_NODE_COUNT; i++) {
+      wtx.insertStringValueAsRightSibling("other");
+    }
   }
 
   private static void rotatePastFlushedDocumentPage(final StorageEngineWriter writer) {

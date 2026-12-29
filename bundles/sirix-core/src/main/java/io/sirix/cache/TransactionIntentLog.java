@@ -31,6 +31,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /**
  * Transaction intent log (TIL) for caching all changes made by a read/write transaction.
@@ -446,6 +447,30 @@ public final class TransactionIntentLog implements AutoCloseable {
    */
   private static final boolean PINNING_ENABLED = !Boolean.getBoolean("sirix.til.disablePinning");
 
+  /**
+   * The most record pages a flush keeps in the log because the transaction goes on changing them
+   * (TXN-314): as many as one epoch of an import has pages.
+   */
+  public static final int MAX_HELD_RECORD_PAGES = 16;
+
+  /** The transaction changed the entry's page since the last flush. */
+  private static final byte ENTRY_CHANGED = 1;
+
+  /** The transaction wrote the entry's page before and then came back to change it. */
+  private static final byte ENTRY_WRITTEN_BEFORE = 2;
+
+  /** The last flush held the entry back, so it does not count towards the next one. */
+  private static final byte ENTRY_HELD = 4;
+
+  /** The next snapshot holds the entry back. */
+  private static final byte ENTRY_TO_HOLD = 8;
+
+  /** What the log knows of the entry with the same index, a set of the {@code ENTRY_} bits. */
+  private byte[] entryStates;
+
+  /** Entries of the current generation with {@link #ENTRY_HELD}. */
+  private int heldEntryCount;
+
   /** Containers that no background flush can write, indexed by their pinned log key. */
   private PageContainer[] pinnedEntries = new PageContainer[64];
 
@@ -659,6 +684,7 @@ public final class TransactionIntentLog implements AutoCloseable {
     final int initialCapacity = Math.max(maxInMemoryCapacity, 64);
     entries = new PageContainer[initialCapacity];
     entryRefs = new PageReference[initialCapacity];
+    entryStates = new byte[initialCapacity];
     size = 0;
     currentGeneration = 0;
     Arrays.fill(livePinnedSlots, -1);
@@ -917,6 +943,7 @@ public final class TransactionIntentLog implements AutoCloseable {
       // the same logKey will resolve to the latest container.
       entries[existingKey] = value;
       entryRefs[existingKey] = ref;
+      entryStates[existingKey] |= ENTRY_CHANGED;
       value.setTransactionLogIdentity(currentGeneration, existingKey);
       ref.setActiveTilGeneration(currentGeneration);
     } else {
@@ -941,6 +968,10 @@ public final class TransactionIntentLog implements AutoCloseable {
       }
       entries[size] = value;
       entryRefs[size] = ref;
+      // The frozen image of the page is on its way into the file, so this is its second one.
+      entryStates[size] = supersedesPriorEntry
+          ? ENTRY_CHANGED | ENTRY_WRITTEN_BEFORE
+          : ENTRY_CHANGED;
       value.setTransactionLogIdentity(currentGeneration, size);
       final int newEntryIndex = size++;
 
@@ -1060,6 +1091,7 @@ public final class TransactionIntentLog implements AutoCloseable {
       final int newCap = entries.length << 1;
       entries = Arrays.copyOf(entries, newCap);
       entryRefs = Arrays.copyOf(entryRefs, newCap);
+      entryStates = Arrays.copyOf(entryStates, newCap);
     }
   }
 
@@ -1482,7 +1514,60 @@ public final class TransactionIntentLog implements AutoCloseable {
   }
 
   /**
+   * Note that the transaction is about to change the page of {@code ref}. Called once for a page and
+   * epoch, where the writer resolves the page; a reference this generation does not own is ignored.
+   */
+  public void noteRecordPageChanged(final PageReference ref) {
+    noteRecordPage(ref, ENTRY_CHANGED);
+  }
+
+  /** Note that the page of {@code ref} was read back from an image this transaction wrote. */
+  public void noteRecordPageWrittenBefore(final PageReference ref) {
+    noteRecordPage(ref, ENTRY_WRITTEN_BEFORE);
+  }
+
+  private void noteRecordPage(final PageReference ref, final byte state) {
+    final int logKey = ref.getLogKey();
+    if (ref.getActiveTilGeneration() == currentGeneration && logKey >= 0 && logKey < size) {
+      entryStates[logKey] |= state;
+    }
+  }
+
+  /**
+   * Choose the record pages the next {@link #snapshot()} holds back (TXN-314): those the transaction
+   * changed since the last flush and will change again, as far as {@link #MAX_HELD_RECORD_PAGES}
+   * allows. The choice is lost with the next snapshot.
+   *
+   * @param insertsContinue whether the next inserts change a page
+   */
+  public void holdChangingRecordPages(final Predicate<KeyValueLeafPage> insertsContinue) {
+    int held = 0;
+    for (int i = 0; i < size; i++) {
+      final int state = entryStates[i];
+      entryStates[i] = (byte) (state & ~ENTRY_TO_HOLD);
+      if (held == MAX_HELD_RECORD_PAGES || (state & ENTRY_CHANGED) == 0 || !isActiveEntry(i)
+          || !(entries[i].getModified() instanceof final KeyValueLeafPage page) || page.isClosed() || page.isOrphaned()
+          || page.isAdoptedImmutableForFlush()) {
+        continue;
+      }
+      if ((state & ENTRY_WRITTEN_BEFORE) != 0 || insertsContinue.test(page)) {
+        entryStates[i] |= ENTRY_TO_HOLD;
+        held++;
+      }
+    }
+  }
+
+  /** Whether the slot holds a container that its reference still identifies. */
+  private boolean isActiveEntry(final int index) {
+    final PageReference reference = entryRefs[index];
+    return entries[index] != null && reference != null && reference.getLogKey() == index
+        && reference.getActiveTilGeneration() == currentGeneration
+        && !PageReference.isSupersededTransactionLogReference(reference.transactionLogReference());
+  }
+
+  /**
    * Freeze current entries for background flush. O(1) — array reference swap + generation increment.
+   * Entries chosen by {@link #holdChangingRecordPages(Predicate)} move into the new generation.
    * <p>
    * After this call, the insert thread continues with fresh empty arrays. The frozen arrays are
    * available to the background thread via {@link #getSnapshotEntry(int)} etc.
@@ -1525,8 +1610,31 @@ public final class TransactionIntentLog implements AutoCloseable {
     entries = new PageContainer[snapshotEntries.length];
     entryRefs = new PageReference[snapshotRefs.length];
     size = 0;
+    moveHeldEntries();
 
     return snapshotSize;
+  }
+
+  /**
+   * Take the entries to hold out of the frozen arrays and put them into the new generation. The put
+   * forwards the former identity, so every copy of the reference finds the page. The states are read
+   * from the array the puts write to: an entry never moves behind its former slot.
+   */
+  private void moveHeldEntries() {
+    heldEntryCount = 0;
+    for (int i = 0; i < snapshotSize; i++) {
+      final byte state = entryStates[i];
+      if ((state & ENTRY_TO_HOLD) == 0) {
+        continue;
+      }
+      final PageContainer container = snapshotEntries[i];
+      final PageReference reference = snapshotRefs[i];
+      snapshotEntries[i] = null;
+      snapshotRefs[i] = null;
+      put(reference, container);
+      entryStates[size - 1] = (byte) (ENTRY_HELD | state & ENTRY_WRITTEN_BEFORE);
+      heldEntryCount++;
+    }
   }
 
   /**
@@ -1876,7 +1984,8 @@ public final class TransactionIntentLog implements AutoCloseable {
   }
 
   /**
-   * Number of entries in the generation-scoped region alone — the ones a snapshot freezes.
+   * Number of entries in the generation-scoped region alone — the ones a snapshot freezes. Pages the
+   * last flush held back are left out: they stay however often the log is flushed.
    *
    * <p>
    * Distinct from {@link #size()}, which counts the whole log. This is what must stay bounded as a
@@ -1884,7 +1993,19 @@ public final class TransactionIntentLog implements AutoCloseable {
    * </p>
    */
   public int liveEntryCount() {
-    return size;
+    return size - heldEntryCount;
+  }
+
+  /** Record pages the last flush held back (TXN-314), at most {@link #MAX_HELD_RECORD_PAGES}. */
+  public int heldEntryCount() {
+    return heldEntryCount;
+  }
+
+  /**
+   * Like {@link #forEachActiveRecordPage(Consumer)}, without the pages the next snapshot holds back.
+   */
+  public void forEachRecordPageToWrite(final Consumer<KeyValueLeafPage> visitor) {
+    visitActiveRecordPages(visitor, ENTRY_TO_HOLD);
   }
 
   /**
@@ -1894,18 +2015,18 @@ public final class TransactionIntentLog implements AutoCloseable {
    * during that publication are left for the next visit.
    */
   public void forEachActiveRecordPage(final Consumer<KeyValueLeafPage> visitor) {
+    visitActiveRecordPages(visitor, (byte) 0);
+  }
+
+  private void visitActiveRecordPages(final Consumer<KeyValueLeafPage> visitor, final byte excludedStates) {
     Objects.requireNonNull(visitor, "visitor");
     final int limit = size;
     final int generation = currentGeneration;
     for (int index = 0; index < limit; index++) {
-      final PageContainer container = entries[index];
-      final PageReference reference = entryRefs[index];
-      if (container == null || reference == null || reference.getLogKey() != index
-          || reference.getActiveTilGeneration() != generation
-          || PageReference.isSupersededTransactionLogReference(reference.transactionLogReference())) {
+      if ((entryStates[index] & excludedStates) != 0 || !isActiveEntry(index)) {
         continue;
       }
-      if (container.getModified() instanceof KeyValueLeafPage page && !page.isClosed() && !page.isOrphaned()) {
+      if (entries[index].getModified() instanceof KeyValueLeafPage page && !page.isClosed() && !page.isOrphaned()) {
         visitor.accept(page);
         if (currentGeneration != generation) {
           throw new IllegalStateException("An active-record-page visitor must not rotate the storage epoch");
@@ -2090,6 +2211,8 @@ public final class TransactionIntentLog implements AutoCloseable {
             // forwarding link exactly as a pre-pinning promotion did.
             if (refStillIdentifiesSlot && ref.getActiveTilGeneration() != currentGeneration) {
               put(ref, container);
+              // Not written yet: the coming flush writes it, unless the transaction changes it.
+              entryStates[size - 1] = ENTRY_CHANGED;
               KVL_PAGES_RETRIED_NEXT_EPOCH.increment();
             } else {
               closePageContainer(container);
@@ -2286,6 +2409,7 @@ public final class TransactionIntentLog implements AutoCloseable {
       }
     }
     size = 0;
+    heldEntryCount = 0;
     try {
       clearPinnedEntries();
     } catch (final RuntimeException | Error failure) {

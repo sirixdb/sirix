@@ -249,7 +249,8 @@ final class StorageEpochFsstInlineDecisionTest {
         writer.commit(null, Instant.parse("2019-01-01T00:00:00Z"));
       }
       try (final JsonNodeTrx writer = session.beginNodeTrx(Integer.MAX_VALUE, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)) {
-        for (int i = 600; i < 640; i += 7) {
+        // Records of the first page: a flush holds the last two pages of the document back (TXN-314).
+        for (int i = 100; i < 140; i += 7) {
           assertTrue(writer.moveTo(keys.get(i)) && writer.moveToFirstChild());
           writer.setStringValue(oversizedCompressible(i, 1));
         }
@@ -260,7 +261,7 @@ final class StorageEpochFsstInlineDecisionTest {
     }
     final Decisions decisions = decisions(path);
     assertEquals(new TreeSet<Long>(), decisions.carriers(), "values that fit once encoded stay inline");
-    for (int i = 600; i < 640; i += 7) {
+    for (int i = 100; i < 140; i += 7) {
       assertEquals(oversizedCompressible(i, 1), decisions.values().get(i));
     }
     // Asserted last so that, against an engine without the fix, the failure names the decision.

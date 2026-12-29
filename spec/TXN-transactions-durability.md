@@ -313,33 +313,33 @@ With `w = 1` every changed leaf stores all its live entries. A leaf that did not
 ### TXN-314 — What a flush writes before the commit
 
 - **Level:** MUST
-- **Status:** designed
+- **Status:** partial
 - **Since:** 1.0
-- **Code:** [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`asyncFlush`
-- **Verified by:** No existing test mapped. **Planned:** the pages an import leaves in the file, JSON and XML, every versioning type; records written again and again against a model, and which of them go to an overflow page.
-- **Evidence class:** doc
-- **Gap/note:** The writer does not conform yet. HOT pages are outside this requirement. The writer puts them into the file ahead of the commit to bound the memory the log pins, and a page of a large index that random keys return to is then stored more than once. TXN-313 covers what the commit stores of them.
+- **Code:** [TransactionIntentLog.java](../bundles/sirix-core/src/main/java/io/sirix/cache/TransactionIntentLog.java):`holdChangingRecordPages`; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`asyncFlush`; [KeyValueLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/KeyValueLeafPage.java):`reclaimHeap`
+- **Verified by:** [FlushWrittenPagesTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/FlushWrittenPagesTest.java) (the pages an import leaves in the file, JSON and XML, every versioning type); [RecordPageHeapReuseTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RecordPageHeapReuseTest.java) (records written again and again against a model; which of them go to an overflow page); [TransactionIntentLogHeldPagesTest.java](../bundles/sirix-core/src/test/java/io/sirix/cache/TransactionIntentLogHeldPagesTest.java) (which pages a flush takes and which it leaves, the bound); [HeldRecordPagesAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/HeldRecordPagesAllocationBudgetTest.java) (the choice allocates nothing); [FlushHistoryPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/FlushHistoryPropertyTest.java) (random histories with flushes at random places against a model outside the store; every revision and its path summary after a reopen); [FlushPowerLossSimulationTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/FlushPowerLossSimulationTest.java) (such histories with a power loss at every write and every sync; opt-in like the test of TXN-302)
+- **Evidence class:** code+test
+- **Gap/note:** HOT pages are outside this requirement. The writer puts them into the file ahead of the commit to bound the memory the log pins, and a page of a large index that random keys return to is then stored more than once. TXN-313 covers what the commit stores of them.
 
 A flush (TXN-701) writes pages of the transaction into the data file before the commit. No revision reaches them until the commit names them. A page that the transaction changes after it was written has to be written again, and the former image stays in the file without a reader. This requirement bounds what a transaction leaves behind that way. It changes neither what a revision holds nor the form of any stored page.
 
 **A page that goes on changing is held.** At a flush every record page the transaction changed since the last flush is either written or held in memory. The flush MUST hold
 
 - a page this transaction has written before and has changed again since;
-- the last page of the document and the last page of the record revisions, because the next inserts change them.
+- the last two pages of the document and the last page of the record revisions, because the next inserts change them: a flush often starts with a new page, and the nodes the insert has open are on the one before.
 
-A held page and its overflow pages are not written. A held page that no change reached between two flushes MUST be written by the second one, unless it is a last page that did change. The commit writes the pages that are still held, once.
+A held page and its overflow pages are not written. A held page that no change reached between two flushes MUST be written by the second one, unless it is a page at the end that did change. The commit writes the pages that are still held, once.
 
-It follows that a page which changes between every two flushes of an import stands in the file at most twice: as its first image and as the image of the revision. A last page stands there once for the time it is the last one. A page that rests for a whole epoch and is changed later is written once more for each such return.
+It follows that a page which changes between every two flushes of an import stands in the file at most twice: as its first image and as the image of the revision. A page at the end stands there once for the time it is held. A page that rests for a whole epoch and is changed later is written once more for each such return.
 
 **The bound.** At most 16 record pages are held at a time. If more qualify, those the transaction touched first in this epoch are held and the others are written as before. A held page does not count for the number of log entries that starts a flush, so it cannot make flushes more frequent.
 
-**A record page reuses its heap.** Bytes of a record that was replaced or resized on a page are garbage. Garbage MUST NOT push a record out of line: a record of at most 1,023 bytes stays on its page when the live records and it fit into the largest frame, except that up to one eighth of the frame may be lost to garbage. The page removes its garbage by moving the live records to a new frame. That is the same event as a page that grows, and the guarantees of TXN-912 for a write that goes on after it hold here as well.
+**A record page reuses its heap.** Bytes of a record that was replaced or resized on a page are garbage. Garbage MUST NOT push a record out of line: a record of at most 1,023 bytes stays on its page when the live records and it fit into the largest frame, except that up to one eighth of the frame may be lost to garbage. Where a flush or the commit places the records of a page and finds no room for one, the page first removes its garbage by moving the live records to a new frame. The guarantees of TXN-912 for a page that grows hold for this move as well. An operation of the transaction MUST NOT cause the move, because it can hold a node that is bound to its place on the page. An update that finds no room leaves its record in memory for the flush or the commit.
 
 **An overflow page is written once per state of its record.** While the record does not change, the page of the record keeps naming the overflow page it has, whether a flush or the commit wrote it.
 
 **Nothing of it is visible.** A page written before the commit MUST NOT be reachable from an older revision, and a rollback, a failed flush or a crash leaves the state TXN-303 and TXN-702 describe.
 
-**Cost.** The decision is a constant number of field reads for a record page of the epoch. It MUST NOT cost anything per record and MUST NOT allocate. Removing garbage copies at most the largest frame and happens only after at least one eighth of the largest frame, or half of a smaller one, was written since.
+**Cost.** The decision is a constant number of field reads for a record page of the epoch. It MUST NOT cost anything per record and MUST NOT allocate. Removing garbage copies at most the largest frame and happens only in the largest frame, after at least one eighth of it was written since; a smaller frame grows.
 
 **Choices.** Each can be decided differently without a change to the stored form.
 

@@ -40,7 +40,7 @@ final class KeyValueLeafPageFsstMaterializationOrderTest {
   private static final long PAGE_KEY = 7L;
   private static final int INLINE_SLOT = 9;
   private static final int PENDING_SLOT = 5;
-  private static final int PADDING_SLOT = 1;
+  private static final int FIRST_PADDING_SLOT = 10;
   private static final byte[] TABLE = {1, 8, 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'};
 
   @TempDir
@@ -119,6 +119,8 @@ final class KeyValueLeafPageFsstMaterializationOrderTest {
     page.setFsstSymbolTable(TABLE);
     page.setFsstSymbolTableId(3L);
     final MemorySegment scratch = MemorySegment.ofArray(new byte[1024]);
+    // Live records: a page removes garbage to make room (TXN-314).
+    int paddingSlot = FIRST_PADDING_SLOT;
     while (page.getSlottedPage().byteSize() < KeyValueLeafPage.MAX_SLOTTED_PAGE_CAPACITY || remaining(page) > budget) {
       final int desired = page.getSlottedPage().byteSize() < KeyValueLeafPage.MAX_SLOTTED_PAGE_CAPACITY
           ? 512
@@ -126,13 +128,14 @@ final class KeyValueLeafPageFsstMaterializationOrderTest {
       int length = Math.max(0, desired - 55);
       int bytes;
       do {
-        bytes = string(config, false, PADDING_SLOT, new byte[length++]).serializeToHeap(scratch, 0L);
+        bytes = string(config, false, paddingSlot, new byte[length++]).serializeToHeap(scratch, 0L);
       } while (bytes < desired);
       assertEquals(desired, bytes, "padding must leave the specified append budget");
       final long offset = page.prepareHeapForDirectWriteOrOverflow(bytes, 0);
       assertNotEquals(KeyValueLeafPage.DIRECT_WRITE_OVERFLOW, offset);
       MemorySegment.copy(scratch, 0L, page.getSlottedPage(), offset, bytes);
-      page.completeDirectWrite(NodeKind.STRING_VALUE.getId(), nodeKey(PADDING_SLOT), PADDING_SLOT, bytes, null);
+      page.completeDirectWrite(NodeKind.STRING_VALUE.getId(), nodeKey(paddingSlot), paddingSlot, bytes, null);
+      paddingSlot++;
     }
     assertEquals(budget, remaining(page));
     page.setRecord(string(config, fused, PENDING_SLOT, pending));

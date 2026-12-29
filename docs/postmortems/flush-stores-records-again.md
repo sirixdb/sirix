@@ -20,8 +20,24 @@
      the last page of the record revisions.
 - Why tests missed it: the tests of the flush compare what a revision holds. No test counted what the
   file holds beside it, and the budget of the import bounds visits of the log, not bytes.
-- Regression test: planned with the repair, see TXN-314.
-- Lesson: bytes a page no longer needs must not count when it decides what fits.
+- Regression test: `FlushWrittenPagesTest` (the pages an import leaves in the file, JSON and XML,
+  every versioning type) and `RecordPageHeapReuseTest` (records written again and again against a
+  model). All 13 tests of the two classes fail on main at `b04b516` and pass with the repair:
+  `./gradlew :sirix-core:test --tests '*FlushWrittenPagesTest' --tests '*RecordPageHeapReuseTest'`.
+- Lesson: count what a file holds that no revision reaches, and do not count bytes a page no longer
+  needs when it decides what fits; see [LESSONS.md](../LESSONS.md).
+
+## A fault of the repair, found before it was published
+
+A first form of the repair also removed garbage where a record is copied into the page for a change.
+`setStringValue` prepares its record, then the ancestors whose hashes change, and goes on with the
+node it holds. When the copy of an ancestor moved the records, that node read other bytes: its
+parent key came back as -1, and an index could have taken the wrong value. 3,000 random histories and
+17,725 crash states had passed, because the move needs the largest frame to be full at that very
+call. It was found by a build in which every such call moves the records, under the existing tests of
+the transactions. `aNodeTheWriterHoldsKeepsItsValuesWhileOthersAreCopiedIntoAFullPage` in
+`RecordPageHeapReuseTest` fails on that form. Garbage is now removed only while a flush or the commit
+places the records of a page.
 
 ## Counts on main
 
@@ -59,8 +75,28 @@ The REST service opens its transactions plain or with auto-commit; it was not ru
 | ClickBench, 100,000 rows | 377,768 / 14.5 MB | 0.1 / 1.0 / 0.5 / 17.0 MB | 33.1 / 81.2 MB (40.8 %) |
 | JSONBench, 500,000 posts | 158,280 / 7.9 MB | 0.2 / 2.3 / 0.3 / 48.7 MB | 59.5 / 183.8 MB (32.4 %) |
 
-Other pages, 20,000 rows of 20 fields with two CAS indexes, a path, a name and a projection index
+With the repair, counted the same way:
+
+| Import, 131,072 nodes to a flush | dead overflow pages | dead leaves (path, name, revisions, document) | dead / all |
+|---|---|---|---|
+| GitHub events, 60,000 | 0 | 0.20 / 0.004 / 0 / 0.11 MB | 0.31 / 94.5 MB (0.3 %) |
+| ClickBench, 100,000 rows | 0 | 0.003 / 0.002 / 0 / 0.10 MB | 0.10 / 48.1 MB (0.2 %) |
+| JSONBench, 500,000 posts | 0 | 0.002 / 0.001 / 0 / 1.12 MB | 1.12 / 125.4 MB (0.9 %) |
+| 4,000 rows of 100 fields, JSON | 0 | | 0.4 % |
+| 4,000 rows of 100 fields, XML | 0 | | 0.2 % |
+
+No path record of these revisions lies out of line any more.
+
+Other pages on main, 20,000 rows of 20 fields with two CAS indexes, a path, a name and a projection index
 that the import maintains: 41 CAS leaves (449 KB), 17 name index leaves (575 KB), 2 projection leaves
 (8 KB) and one node of a HOT trie are dead; no indirect page of the record trie is. HOT pages are
-written ahead of the commit to bound the memory the log pins, by a rule of their own; see the choices
-in TXN-314.
+written ahead of the commit to bound the memory the log pins, by a rule of their own; see the note
+of TXN-314. The dead share of that import falls from 35 % to 20.5 %, and what is left are HOT pages.
+
+## Loss proof
+
+| Check | Histories | Result |
+|---|---|---|
+| random histories against a model outside the store (`FlushHistory`: JSON and XML, all four versioning types, flushes at random places, paths that appear and disappear, renames, more paths than a page holds, abort, reopen); every revision and its path summary, computed from the document, after a reopen | 2,000, and 100 in every test run | pass |
+| the same with a power loss at every write and every sync: of the writes no sync covers none, all, half, or all with the last one torn (`FlushPowerLossSimulationTest`) | 128 with 17,824 crash states | pass |
+| a build in which every record a flush or commit places moves the records of its page, over the tests of the node transactions, shredders, path summary and flushes | 1,710 tests, 4.7 million moves | pass |
