@@ -104,6 +104,9 @@ are the values read from the store. No object is made for a node or a pair.
   change of values in JSON.
 - *A unique equal subtree beats its place, a small one does not.* The bar is 12 (nodes and letters). A
   lower bar lets "yes" move through the document; a higher one loses short headings.
+- *The first 4,096 words* of an element or object decide what it is similar to. Without a limit, a long
+  text in nested parts is read, kept and sorted once for each level. The price: two long parts that
+  begin alike count as similar, whatever follows.
 - *The thresholds* are 0.5 of the words anywhere and 0.3 among the children of one parent; a
   word with a letter counts as much as four numbers. They were set on the cases above, not derived.
 - *In JSON a name comes before the content (rule 6).* If an object is kept, its member `price` stays the
@@ -120,6 +123,14 @@ are the values read from the store. No object is made for a node or a pair.
   comparison of single nodes and the repair is that single nodes are not compared any more.
 - *Histories written before stay as they are.* No import can tell afterwards which key a paragraph
   should have had. The first import after the update continues from the keys of the head revision.
+
+## Mutation testing
+
+On the lines changed for the faults 2 and 3, `pr_mutation.py run` generated 735 mutants at commit
+1a07c2c: 731 detected, 4 not. Two of the four showed that the limit of 4,096 words had neither a rule
+nor a test; both exist now, and each test fails with its mutant put in by hand. The other two are
+equivalent and have an entry in `.github/mutation-dispositions.toml`. The three mutants of the first
+fault are killed.
 
 ## Merge with the branch `claude/stranger-first-hour-t9w11z`
 

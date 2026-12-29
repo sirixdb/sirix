@@ -150,6 +150,98 @@ final class SimilarPairsPropertyTest {
     }
   }
 
+  /** The first 4,096 words are the same, twice as many behind them are not. */
+  @Example
+  void theFirstWordsOfALongTextDecide() throws IOException {
+    final String first = words(0, 4096);
+
+    assertEquals(List.of(new Pair(0, 0)),
+        find(List.of(first + " " + words(5000, 8192)), List.of(first + " " + words(20_000, 8192)), Set.of(), 50));
+  }
+
+  /** The paragraph and its first text are read, and what follows only if words are missing. */
+  @Example
+  void nothingIsReadBehindTheWordsThatDecide() throws IOException {
+    assertEquals(List.of(2, 3), nodesReadForTheirWords("<l><p>" + words(0, 4096) + "<b>more</b></p></l>"));
+    assertEquals(List.of(2, 3, 4, 5), nodesReadForTheirWords("<l><p>" + words(0, 4095) + "<b>more</b></p></l>"));
+  }
+
+  private static String words(final int from, final int count) {
+    return IntStream.range(from, from + count)
+                    .mapToObj(SimilarPairsPropertyTest::word)
+                    .collect(Collectors.joining(" "));
+  }
+
+  /** The nodes, in the order of the document, that are read when its first paragraph is compared. */
+  private static List<Integer> nodesReadForTheirWords(final String document) throws IOException {
+    final Path directory = Files.createTempDirectory("similar-pairs").resolve("database");
+    Databases.createXmlDatabase(new DatabaseConfiguration(directory));
+    try (final var database = Databases.openXmlDatabase(directory)) {
+      database.createResource(ResourceConfiguration.newBuilder("stored").build());
+      try (final XmlResourceSession session = database.beginResourceSession("stored");
+          final XmlNodeTrx writer = session.beginNodeTrx()) {
+        new XmlShredder.Builder(writer, XmlShredder.createStringReader(document),
+            InsertPosition.AS_FIRST_CHILD).commitAfterwards().build().call();
+        writer.moveToDocumentRoot();
+        final RecordingContent content = new RecordingContent(new XmlNodeContent(writer, null));
+        final TreeSnapshot recorded = TreeSnapshot.of(writer, content);
+        final TreeSnapshot other = TreeSnapshot.of(writer, new XmlNodeContent(writer, null));
+        new SimilarPairs(recorded, other, (oldNode, newNode) -> true, (oldNode, newNode) -> {
+        }).find(IntArrayList.of(2), IntArrayList.of(2), 0.5);
+        return IntStream.range(0, recorded.size())
+                        .filter(node -> content.read.contains(recorded.key(node)))
+                        .boxed()
+                        .toList();
+      }
+    } finally {
+      Databases.removeDatabase(directory);
+      Files.deleteIfExists(directory.getParent());
+    }
+  }
+
+  /** Notes the nodes whose words are asked for. */
+  private static final class RecordingContent implements NodeContent {
+
+    private final NodeContent content;
+
+    private final Set<Long> read = new HashSet<>();
+
+    private RecordingContent(final NodeContent content) {
+      this.content = content;
+    }
+
+    @Override
+    public void read() {
+      content.read();
+    }
+
+    @Override
+    public long label() {
+      return content.label();
+    }
+
+    @Override
+    public long content() {
+      return content.content();
+    }
+
+    @Override
+    public int letters() {
+      return content.letters();
+    }
+
+    @Override
+    public long id() {
+      return content.id();
+    }
+
+    @Override
+    public void words(final long key, final IntArrayList words) {
+      read.add(key);
+      content.words(key, words);
+    }
+  }
+
   /** Of many texts with a word in common the most similar one is taken, wherever it stands. */
   @Example
   void theMostSimilarOfManyCandidatesWins() throws IOException {

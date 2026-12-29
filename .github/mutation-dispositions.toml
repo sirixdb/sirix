@@ -1897,3 +1897,30 @@ checked_at = "4d7c8b6b5d29a8922dc5592c40fdd333ef80ee0c"
 justification = """The source line is `return false`. It stands in a try block with resources, so the compiler
 keeps the constant in a local while it closes them, and PIT sees a variable. The mutant returns the same false
 after the same calls."""
+
+[[mutant]]
+class = "io.sirix.diff.algorithm.fmse.EditScript"
+method = "placeChildren"
+descriptor = "(IIJ)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [67]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "1a07c2c7e94d2b8d58dc0e659f7490ed96a74de7"
+justification = """Compares the partners of two children of one new node, which are positions of stored nodes. The
+constructor refuses a matching in which a stored node is the partner of two new nodes, so the two positions
+are never equal, and that is the one case in which `<` and `<=` differ."""
+
+[[mutant]]
+class = "io.sirix.diff.algorithm.fmse.EditScript"
+method = "findIncreasingSubsequence"
+descriptor = "()I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [77]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "1a07c2c7e94d2b8d58dc0e659f7490ed96a74de7"
+justification = """Compares two entries of `staying`, one of them earlier in the list than the other. The list holds the
+partners of the children of one new node, and the constructor refuses a matching in which a stored node is
+the partner of two new nodes. No value is in the list twice, so the two are never equal, and that is the one
+case in which `<` and `<=` differ."""
