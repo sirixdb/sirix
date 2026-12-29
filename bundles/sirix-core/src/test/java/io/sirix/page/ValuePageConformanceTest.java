@@ -201,8 +201,10 @@ final class ValuePageConformanceTest {
     subTries.put(0, new SubTrie(reference(4096, HASH_A), 1, 0));
     subTries.put(1, new SubTrie(new PageReference(), 1, 0));
     assertRefused("sub-trie 1 has no stored root", image(subTries));
-    subTries.put(1, new SubTrie(reference(-8, HASH_B), 1, 0));
-    assertRefused("sub-trie 1 has no stored root", image(subTries));
+    for (final long nowhere : new long[] {-8, 0}) {
+      subTries.put(1, new SubTrie(reference(nowhere, HASH_B), 1, 0));
+      assertRefused("sub-trie 1 has no stored root", image(subTries));
+    }
   }
 
   @Test

@@ -23,14 +23,17 @@ import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.backup.BackupManager;
 import io.sirix.durability.Phrases;
 import io.sirix.exception.SirixCorruptionException;
+import io.sirix.exception.SirixIOException;
 import io.sirix.format.ParentPageStores;
 import io.sirix.format.ParentPageStores.StoredPage;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexDefs;
+import io.sirix.index.IndexType;
 import io.sirix.io.StorageType;
 import io.sirix.io.bytepipe.ByteHandlerPipeline;
 import io.sirix.io.fault.PageReadCounts;
 import io.sirix.node.ValueDictionaryEntryNode;
+import io.sirix.node.interfaces.DataRecord;
 import io.sirix.page.PageKind;
 import io.sirix.page.ValuePage;
 import io.sirix.service.json.shredder.JsonShredder;
@@ -64,6 +67,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -321,6 +325,115 @@ final class ValuePageStoreConformanceTest {
           writer.getStorageEngineWriter());
       below.values.put(1L, "header of " + text);
     }
+  }
+
+  /**
+   * Keys are given out before their records are written, so a commit can fall in between (FMT-274).
+   */
+  @ParameterizedTest
+  @EnumSource(value = DatabaseType.class, names = {"JSON", "XML"})
+  void keysWithoutARecordAreStoredAndTheirRecordsCanFollow(final DatabaseType type) {
+    create(type, VersioningType.SLIDING_SNAPSHOT);
+    commit(type, writer -> {
+      addName(writer, 0);
+      assertEquals(1, ValuePage.reserveProjectionValueKeys(5, writer.getStorageEngineWriter()));
+    });
+    Databases.clearGlobalCaches();
+    commit(type, writer -> {
+      assertNull(value(writer.getStorageEngineWriter(), 3));
+      ValuePage.putProjectionValue(new ValueDictionaryEntryNode(3, bytes("the third")),
+          writer.getStorageEngineWriter());
+      assertEquals(6, addValue(writer, "the sixth"));
+    });
+    Databases.clearGlobalCaches();
+    try (final var database = open(type, store()); final var session = database.beginResourceSession(RESOURCE)) {
+      for (int revision = 1; revision <= 2; revision++) {
+        try (final StorageEngineReader reader = session.beginStorageEngineReader(revision)) {
+          final ValuePage page = reader.getValuePage(reader.getActualRevisionRootPage());
+          assertNotNull(page);
+          assertEquals(revision == 1
+              ? 5
+              : 6, page.getLargestKey(ValuePage.PROJECTION_VALUES));
+          for (long key = 1; key <= 6; key++) {
+            final String expected = revision == 1
+                ? null
+                : key == 3
+                    ? "the third"
+                    : key == 6
+                        ? "the sixth"
+                        : null;
+            assertEquals(expected, value(reader, key), "value " + key + " of revision " + revision);
+          }
+        }
+      }
+    }
+  }
+
+  /** A sub-trie begins like every keyed trie of its resource (FMT-274). */
+  @ParameterizedTest
+  @EnumSource(value = DatabaseType.class, names = {"JSON", "XML"})
+  void keyZeroIsTheDocumentRootOfTheResource(final DatabaseType type) {
+    create(type, VersioningType.FULL);
+    commit(type, writer -> {
+      addTable(writer, "a table");
+      addValue(writer, "a value");
+    });
+    try (final var database = open(type, store());
+        final var session = database.beginResourceSession(RESOURCE);
+        final StorageEngineReader reader = session.beginStorageEngineReader(1)) {
+      final DataRecord root = reader.getRecord(0, IndexType.DOCUMENT, -1);
+      for (final int subTrie : new int[] {ValuePage.SYMBOL_TABLES, ValuePage.PROJECTION_VALUES}) {
+        final DataRecord first = reader.getRecord(0, IndexType.VALUE, subTrie);
+        assertNotNull(first);
+        assertEquals(root.getKind(), first.getKind(), "sub-trie " + subTrie);
+      }
+      assertThrows(IllegalArgumentException.class, () -> table(reader, 0));
+      assertThrows(IllegalArgumentException.class, () -> value(reader, 0));
+    }
+  }
+
+  /** TXN-308: after a failed operation only a rollback lets the transaction work again. */
+  @ParameterizedTest
+  @EnumSource(value = DatabaseType.class, names = {"JSON", "XML"})
+  void aTransactionThatCanOnlyBeRolledBackAddsNothing(final DatabaseType type) {
+    create(type, VersioningType.SLIDING_SNAPSHOT);
+    commit(type, writer -> addName(writer, 0));
+    try (final var database = open(type, store());
+        final var session = database.beginResourceSession(RESOURCE);
+        final NodeTrx writer = session.beginNodeTrx()) {
+      addTable(writer, "a table");
+      addValue(writer, "a value");
+      final StorageEngineWriter failed = writer.getStorageEngineWriter();
+      failed.markTransactionRollbackOnly(new IllegalStateException("a failed operation"));
+      assertThrows(SirixIOException.class, () -> ValuePage.addSymbolTable(bytes("later"), failed));
+      assertThrows(SirixIOException.class, () -> ValuePage.reserveProjectionValueKeys(1, failed));
+      assertThrows(SirixIOException.class,
+          () -> ValuePage.putProjectionValue(new ValueDictionaryEntryNode(1, bytes("later")), failed));
+      writer.rollback();
+      assertEquals(1, addTable(writer, "after the rollback"));
+      writer.commit();
+      try (final StorageEngineReader reader = session.beginStorageEngineReader()) {
+        assertEquals("after the rollback", table(reader, 1));
+        assertNull(value(reader, 1));
+      }
+    }
+  }
+
+  /** A load reads the nodes of its dictionaries again and again; each is decoded once (FMT-307). */
+  @Test
+  void aWriterKeepsTheValuesThatItRead() {
+    create(DatabaseType.JSON, VersioningType.SLIDING_SNAPSHOT);
+    commit(DatabaseType.JSON, writer -> addValue(writer, "a value"));
+    commit(DatabaseType.JSON, writer -> {
+      final StorageEngineWriter reader = writer.getStorageEngineWriter();
+      assertNull(reader.cachedProjectionDictionaryRecord(1));
+      final DataRecord read = ValuePage.projectionValue(1, reader);
+      assertNotNull(read);
+      assertSame(read, reader.cachedProjectionDictionaryRecord(1));
+      ValuePage.putProjectionValue(new ValueDictionaryEntryNode(1, bytes("another value")), reader);
+      assertNull(reader.cachedProjectionDictionaryRecord(1));
+      assertEquals("another value", value(reader, 1));
+    });
   }
 
   /**

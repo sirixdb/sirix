@@ -2170,7 +2170,8 @@ The page is page kind `24`:
 | for each of them: largest key | varint | the largest key that was given out, 1 to 2^63 - 1 |
 | height | 1 | the levels of indirect pages above the record pages, 0 to the number that the page of the largest key needs, which is at most 6 |
 
-Key 0 of a sub-trie is not a record of the dictionary. Keys are given out in ascending order and never
+Key 0 of a sub-trie is the record of the document root with which every keyed trie of the resource begins,
+not a record of the dictionary. Keys are given out in ascending order and never
 twice within the history that a revision reaches. A key can be given out before its record is written, so
 the height can be less than the largest key needs.
 
