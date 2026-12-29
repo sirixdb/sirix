@@ -69,6 +69,7 @@ failure table and tells the reader where the work went.
 
 | Test | Path | Fails when |
 |---|---|---|
+| `ShapeTableUnusedWorkBudgetTest` | commits of a resource without the row form ([FMT-271](../../../../../../../../spec/FMT-disk-format.md#fmt-271--cost-of-the-row-form-where-it-is-not-used)), each versioning type | a commit that adds no shape writes a shape-table page or names one in its revision root; a commit with a shape is the positive control |
 | `ResourceReplacementRetirementWorkBudgetTest` | JSON/XML publication and abandonment on file-channel and mapped storage | retired content retains cached roots, unique staging paths retain revision-index metadata, a failed-commit recovery owner survives retirement, or unrelated warm roots are evicted; positive controls warm actual pages and register recovery ownership |
 | `sirix-mcp` `BoundedQueryResultWorkBudgetTest` | oversized stored arrays, singly and within sequences | output bounding materializes all array members or reads beyond a bounded prefix; item offsets must skip arrays without traversing them |
 | `sirix-mcp` `BoundedDiffWorkBudgetTest` | initial and continuation diff pages over array updates | revision readers or path summaries are reopened per operation, readers leak, or array positions repeatedly walk the same prefix |
@@ -380,6 +381,16 @@ owns. Their allocation must be equal, and neither may take a guard on a leaf of 
 runs in the same `dictionaryReadViewAllocationTest` fork: in the shared core JVM the first kind read
 24 bytes per put higher (2026-11-18), because it asks the transaction log two more questions and a
 sibling suite's inline mock of `TransactionIntentLog` had instrumented that class.
+
+FMT-271 has three allocation tests in the `zeroAllocationBudgetTest` fork. Each holds an operation to 0
+bytes after the first use of a thread:
+
+- `TimestampTextAllocationTest`: a time read from its text and written back, in each of the five forms.
+- `ShapeTableAllocationBudgetTest`: a read of a loaded shape table, and the lookup of the known shapes of a page.
+- `RowPageAllocationBudgetTest`: writing a full page of 1,024 records in the row form, and giving back all of them.
+
+They do not bound the first use of a thread, which takes its working memory (0.9 MB to encode, 0.4 MB to
+decode), nor the reading of a shape table from storage.
 
 ## Adding a budget test
 

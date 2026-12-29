@@ -20,7 +20,7 @@ import java.util.Map;
  */
 final class RowFormChoice {
 
-  /** The row form and what it adds to the shape table take at most so many tenths of the slotted form. */
+  /** The row form and what the page pays for its shapes take at most so many tenths of the slotted form. */
   private static final int MOST_TENTHS = 9;
 
   private RowFormChoice() {}
@@ -57,7 +57,7 @@ final class RowFormChoice {
     }
     final Map<Long, PageReference> references = page.getReferencesMap();
     final long bytes = RowPageImage.bytes(pageKey, page.getRevision(), salt, references, encoder.bodyBytes());
-    if (!isSmaller(bytes + encoder.newShapeBytes(shapes), slottedBytes)) {
+    if (!encoder.paysForShapes(shapes, saved(bytes, slottedBytes))) {
       return "the row form does not save a tenth";
     }
     if (!encoder.addShapes(shapes)) {
@@ -67,8 +67,9 @@ final class RowFormChoice {
     return null;
   }
 
-  static boolean isSmaller(final long rowBytes, final long slottedBytes) {
-    return rowBytes * 10 <= slottedBytes * MOST_TENTHS;
+  /** How many bytes a row page may still spend on shapes, below 0 if it is too large itself. */
+  static long saved(final long rowBytes, final long slottedBytes) {
+    return slottedBytes * MOST_TENTHS / 10 - rowBytes;
   }
 
   private static @Nullable String compareReferences(final KeyValueLeafPage page, final RowPageEncoder encoder) {

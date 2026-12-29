@@ -6094,7 +6094,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     if (appender == null) {
       storageEngineReader.assertNotClosed();
       // The new root and not the reader's: a revert reads an old revision and adds to the newest table.
-      appender = new ShapeAppender(storageEngineReader.shapes(newRevisionRootPage));
+      appender = storageEngineReader.shapeAppender(newRevisionRootPage);
       shapeAppender = appender;
     }
     return appender;

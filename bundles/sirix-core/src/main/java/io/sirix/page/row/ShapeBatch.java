@@ -27,6 +27,8 @@ final class ShapeBatch {
   final long[] hashes = new long[MAX_SHAPES];
   /** The number of each shape in the shape table, or {@link #NEW}. */
   final int[] numbers = new int[MAX_SHAPES];
+  /** For each new shape what is left to pay for it. */
+  final int[] missing = new int[MAX_SHAPES];
   int size;
 
   private final int[] slots = new int[SLOTS];

@@ -394,7 +394,7 @@ final class RowPageConformanceTest {
     for (int slot = 0; slot < 100; slot++) {
       records.add(new RowRecordFixture(slot, 24, ALONE, 0, 0, 0, 0, slot == 0
           ? -1
-          : Integer.MAX_VALUE - slot, Integer.MAX_VALUE, null));
+          : Integer.MAX_VALUE - slot + 1, Integer.MAX_VALUE, null));
     }
     model(0, records);
   }

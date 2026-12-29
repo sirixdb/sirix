@@ -9,6 +9,8 @@ import io.sirix.io.Reader;
 import io.sirix.page.PageReference;
 import io.sirix.page.ShapeTablePage;
 import io.sirix.page.interfaces.Page;
+import io.sirix.page.row.ShapeAppender;
+import io.sirix.page.row.ShapeCredits;
 import io.sirix.page.row.ShapeTable;
 import org.jspecify.annotations.Nullable;
 
@@ -30,6 +32,7 @@ public final class ResourceShapes {
 
   private volatile @Nullable ShapeTable newest;
   private volatile @Nullable AtomicReferenceArray<ShapeTable> others;
+  private @Nullable ShapeCredits credits;
 
   /**
    * The table of a revision.
@@ -108,6 +111,16 @@ public final class ResourceShapes {
     tables.set(place(head), table);
   }
 
+  /** Adds the shapes of a transaction to a table of this resource. */
+  synchronized ShapeAppender appender(final ShapeTable base) {
+    ShapeCredits accounts = credits;
+    if (accounts == null) {
+      accounts = new ShapeCredits();
+      credits = accounts;
+    }
+    return new ShapeAppender(base, accounts);
+  }
+
   /** Take the table that a commit has written. */
   synchronized void publish(final PageReference head, final ShapeTable table) {
     keep(head, table);
@@ -118,5 +131,6 @@ public final class ResourceShapes {
   public synchronized void forget() {
     newest = null;
     others = null;
+    credits = null;
   }
 }

@@ -14,9 +14,13 @@ import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.backup.BackupManager;
 import io.sirix.exception.SirixIOException;
+import io.sirix.index.IndexType;
 import io.sirix.io.StorageType;
+import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageReference;
 import io.sirix.page.RevisionRootPage;
+import io.sirix.page.row.RowPageEncoder;
+import io.sirix.page.row.RowRecordFixture;
 import io.sirix.page.row.ShapeAppender;
 import io.sirix.page.row.ShapeFixture;
 import io.sirix.page.row.ShapeFixture.Shape;
@@ -32,12 +36,14 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.lang.foreign.MemorySegment;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -194,6 +200,42 @@ final class ShapeTableStoreConformanceTest {
         assertEquals(stored.getKey(), same.getKey());
         assertEquals(stored.getHashAsLong(), same.getHashAsLong());
       }
+    }
+  }
+
+  /** FMT-265: a store that is loaded with a page per commit learns its shapes too. */
+  @Test
+  void theAccountsOfTheShapesOutliveATransactionAndNotAReopening() {
+    final KeyValueLeafPage page = new KeyValueLeafPage(0, IndexType.DOCUMENT,
+        ResourceConfiguration.newBuilder(RESOURCE).build(), 1, null, null);
+    page.setSlotWithNodeKind(MemorySegment.ofArray(RowRecordFixture.removed(3).image(0)), 3, 0);
+    // The shape of one removed marker takes 2 bytes, and each page saves 1.
+    try (final Database<JsonResourceSession> database = create(VersioningType.FULL, StorageType.FILE_CHANNEL);
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE)) {
+      assertFalse(asks(session, page, false));
+      assertTrue(asks(session, page, true), "the second page pays the rest");
+      assertTrue(asks(session, page, false), "nobody stored the shape, and it stays paid");
+    }
+    try (final Database<JsonResourceSession> database = reopen();
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE)) {
+      assertFalse(asks(session, page, true));
+    }
+    page.close();
+  }
+
+  private static boolean asks(final JsonResourceSession session, final KeyValueLeafPage page,
+      final boolean rollback) {
+    final RowPageEncoder encoder = RowPageEncoder.current();
+    try (final JsonNodeTrx writer = session.beginNodeTrx()) {
+      change(writer, 1);
+      assertNull(encoder.encode(page.getSlottedPage(), 0));
+      final boolean pays = encoder.paysForShapes(writer.getStorageEngineWriter().shapeAppender(), 1);
+      if (rollback) {
+        writer.rollback();
+      } else {
+        writer.commit();
+      }
+      return pays;
     }
   }
 

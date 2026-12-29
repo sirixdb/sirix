@@ -78,12 +78,12 @@ final class RowRecords {
   final long[] lastRevision = new long[SLOTS];
   /** The value of a number class. */
   final long[] number = new long[SLOTS];
-  /** Where the bytes of a value of a text class are in {@link #texts} or in {@link #textArray}. */
+  /** Where the bytes of a value of a text class are: in {@link #texts}, or in {@link #textArray} if decoded. */
   final long[] textAt = new long[SLOTS];
   final int[] textLength = new int[SLOTS];
   MemorySegment texts = MemorySegment.NULL;
   /** Has the texts of a decoded page in place of {@link #texts}, which would be an object per page. */
-  byte @Nullable [] textArray;
+  byte[] textArray = new byte[0];
 
   // The record image being read. After an image that is not in the expected form nothing is read.
   private MemorySegment source = MemorySegment.NULL;
@@ -103,7 +103,6 @@ final class RowRecords {
    */
   @Nullable String parse(final MemorySegment page, final long pageKey) {
     texts = page;
-    textArray = null;
     source = page;
     firstKey = pageKey << PageLayout.SLOT_COUNT_EXPONENT;
     int record = 0;
@@ -138,7 +137,6 @@ final class RowRecords {
    */
   boolean parse(final RowRecords others, final MemorySegment images, final int[] starts) {
     texts = images;
-    textArray = null;
     source = images;
     firstKey = others.firstKey;
     count = others.count;
@@ -388,7 +386,7 @@ final class RowRecords {
   }
 
   /**
-   * Write the image of a record as the slotted form has it.
+   * Write the image of a record of a decoded page as the slotted form has it.
    *
    * @param target has at least {@link #maxBytes} bytes
    * @return the length of the image, which starts at 0
@@ -485,14 +483,14 @@ final class RowRecords {
         }
       }
       case ValueClass.NUMBER_BYTES -> {
-        copyText(record, target, to);
+        System.arraycopy(textArray, (int) textAt[record], target, to, textLength[record]);
         to += length;
       }
       case ValueClass.OVERFLOW_NUMBER -> target[to++] = NUMBER_OVERFLOW;
       case ValueClass.TEXT -> {
         target[to++] = TEXT_RAW;
         to = VarInt.writeSigned(target, to, length);
-        copyText(record, target, to);
+        System.arraycopy(textArray, (int) textAt[record], target, to, textLength[record]);
         to += length;
       }
       case ValueClass.OVERFLOW_TEXT -> {
@@ -506,14 +504,5 @@ final class RowRecords {
       }
     }
     return to;
-  }
-
-  private void copyText(final int record, final byte[] target, final int offset) {
-    final byte[] array = textArray;
-    if (array == null) {
-      MemorySegment.copy(texts, ValueLayout.JAVA_BYTE, textAt[record], target, offset, textLength[record]);
-    } else {
-      System.arraycopy(array, (int) textAt[record], target, offset, textLength[record]);
-    }
   }
 }

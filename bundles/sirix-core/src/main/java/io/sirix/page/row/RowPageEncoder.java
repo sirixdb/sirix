@@ -101,9 +101,13 @@ public final class RowPageEncoder {
     return encoder.out.size;
   }
 
-  /** The bytes that the shapes of the page would add to the shape table. */
-  public long newShapeBytes(final ShapeAppender shapes) {
-    return shapes.newBytes(encoder.rows.shapes, scratch);
+  /**
+   * Whether the page pays for the shapes that the table does not have (FMT-265).
+   *
+   * @param saved the bytes that the page may spend on them
+   */
+  public boolean paysForShapes(final ShapeAppender shapes, final long saved) {
+    return shapes.isWorth(encoder.rows.shapes, saved, scratch);
   }
 
   /**

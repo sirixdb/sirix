@@ -9,6 +9,7 @@ import io.sirix.index.IndexType;
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesIn;
 import io.sirix.node.BytesOut;
+import io.sirix.page.row.RowPageEncoder;
 import io.sirix.page.row.RowRecordFixture;
 import io.sirix.page.row.ShapeAppender;
 import io.sirix.page.row.ShapeFixture;
@@ -35,6 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Verifies("FMT-265")
 final class RowFormChoiceConformanceTest {
 
+  private static final String TOO_LARGE = "the row form does not save a tenth";
   private static final String NOT_EXACT = "a record is not in the form that the row form gives back";
   private static final String NO_ROW_FORM = "the resource or the index has no row form";
 
@@ -186,6 +188,9 @@ final class RowFormChoiceConformanceTest {
       }
       assertTrue(image.length == 1 || (exact > 0 && exact < 255 * (image.length - 1)), record + ": " + exact);
       final int withoutLastField = image.length - Math.max(1, (70 - Long.numberOfLeadingZeros(record.descendants())) / 7);
+      for (int length = 0; length < image.length; length++) {
+        assertNoByteBehindTheRecordIsRead(Arrays.copyOf(image, length), record.kind());
+      }
       for (int length = 1; length < image.length; length++) {
         // Without its last field a container is one of a resource without descendant counts, and comes back so.
         assertEquals(length == withoutLastField && (record.kind() == 24 || record.kind() == 25)
@@ -198,26 +203,141 @@ final class RowFormChoiceConformanceTest {
     }
   }
 
+  /** The page ends in its record, so that a read behind it is an access outside the page. */
+  private static void assertNoByteBehindTheRecordIsRead(final byte[] image, final int kind) {
+    final KeyValueLeafPage page = raw(new byte[] {(byte) kind}, 5, kind);
+    final MemorySegment slotted = page.getSlottedPage();
+    final long start = PageLayout.heapAbsoluteOffset(PageLayout.dirEntryHeapOffset(PageLayout.getDirEntry(slotted, 5)));
+    final byte[] ending = new byte[(int) start + image.length];
+    MemorySegment.copy(slotted, 0, MemorySegment.ofArray(ending), 0, start);
+    System.arraycopy(image, 0, ending, (int) start, image.length);
+    page.close();
+    PageLayout.setDirEntry(MemorySegment.ofArray(ending), 5, 0, image.length, kind);
+    final String reason = RowPageEncoder.current().encode(MemorySegment.ofArray(ending), 0);
+    assertTrue(reason == null || reason.equals(NOT_EXACT), reason);
+  }
+
   @Test
   void theRowFormHasToSaveATenth() {
-    assertTrue(RowFormChoice.isSmaller(90, 100));
-    assertFalse(RowFormChoice.isSmaller(91, 100));
-    assertTrue(RowFormChoice.isSmaller(89, 99));
-    assertFalse(RowFormChoice.isSmaller(90, 99));
+    assertEquals(0, RowFormChoice.saved(90, 100));
+    assertEquals(-1, RowFormChoice.saved(91, 100));
+    assertEquals(0, RowFormChoice.saved(89, 99));
+    assertEquals(-1, RowFormChoice.saved(90, 99));
     final KeyValueLeafPage page = RowPageFixture.page(0, 1, List.of(text(RowRecordFixture.text("a"))));
     final ShapeAppender known = new ShapeAppender(ShapeTable.EMPTY);
     final long image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, page, known).length;
     final long shape = known.page().shapeBytes().length;
-    final String declined = "the row form does not save a tenth";
     // The limit without new bytes in the shape table, and with those of the one shape.
     final long enough = (image * 10 + 8) / 9;
     assertEquals("row form", choose(RowPageFixture.CONFIG, page, known, enough));
-    assertEquals(declined, choose(RowPageFixture.CONFIG, page, known, enough - 1));
+    assertEquals(TOO_LARGE, choose(RowPageFixture.CONFIG, page, known, enough - 1));
     final long enoughForBoth = ((image + shape) * 10 + 8) / 9;
     assertTrue(enoughForBoth > enough);
-    assertEquals(declined, choose(RowPageFixture.CONFIG, page, new ShapeAppender(ShapeTable.EMPTY), enoughForBoth - 1));
+    assertEquals(TOO_LARGE, choose(RowPageFixture.CONFIG, page, new ShapeAppender(ShapeTable.EMPTY), enoughForBoth - 1));
     assertEquals("row form", choose(RowPageFixture.CONFIG, page, new ShapeAppender(ShapeTable.EMPTY), enoughForBoth));
     page.close();
+  }
+
+  /** Declined pages put what they would have saved on the accounts of their shapes (FMT-265). */
+  @Test
+  void aShapeIsStoredWithTheFirstPageThatEndsPayingForIt() {
+    final KeyValueLeafPage page = RowPageFixture.page(0, 1, List.of(text(RowRecordFixture.text("a"))));
+    final ShapeAppender one = new ShapeAppender(ShapeTable.EMPTY);
+    final long image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, page, one).length;
+    final int shape = one.page().shapeBytes().length;
+    for (int saved = 1; saved <= shape; saved++) {
+      final long slotted = Math.ceilDiv((image + saved) * 10, 9L);
+      assertEquals(saved, RowFormChoice.saved(image, slotted));
+      final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+      // A page that is too large without its shapes pays nothing, however often it comes.
+      for (int time = 0; time < 100; time++) {
+        assertEquals(TOO_LARGE, choose(RowPageFixture.CONFIG, page, shapes, Math.ceilDiv(image * 10, 9L) - time % 2));
+      }
+      for (int time = 1; time < Math.ceilDiv(shape, saved); time++) {
+        assertEquals(TOO_LARGE, choose(RowPageFixture.CONFIG, page, shapes, slotted), saved + ", time " + time);
+      }
+      assertEquals("row form", choose(RowPageFixture.CONFIG, page, shapes, slotted), "saves " + saved);
+    }
+    page.close();
+  }
+
+  /** Two shapes of one page share what it saves, and each keeps its part for other pages. */
+  @Test
+  void whatAPageSavesIsDividedAmongItsShapes() {
+    final RowRecordFixture first = text(RowRecordFixture.text("a"));
+    final RowRecordFixture second = field(9, 8, 49, RowRecordFixture.number(2, 300));
+    final List<List<RowRecordFixture>> records = List.of(List.of(first, second), List.of(first), List.of(second));
+    final long[] image = new long[3];
+    final int[] shape = new int[3];
+    final List<KeyValueLeafPage> pages = new ArrayList<>();
+    for (int page = 0; page < 3; page++) {
+      pages.add(RowPageFixture.page(0, 1, records.get(page)));
+      final ShapeAppender own = new ShapeAppender(ShapeTable.EMPTY);
+      image[page] = RowPageRoundTrip.encode(RowPageFixture.CONFIG, pages.get(page), own).length;
+      shape[page] = own.page().shapeBytes().length;
+    }
+    assertEquals(shape[0], shape[1] + shape[2]);
+    final int saved = shape[0] / 2;
+    for (int page = 1; page < 3; page++) {
+      final int left = shape[page] - Math.ceilDiv(saved * shape[page], shape[0]);
+      for (int spent = left - 1; spent <= left; spent++) {
+        final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+        assertEquals(TOO_LARGE, choose(RowPageFixture.CONFIG, pages.get(0), shapes,
+            Math.ceilDiv((image[0] + saved) * 10, 9L)));
+        assertEquals(spent < left
+            ? TOO_LARGE
+            : "row form", choose(RowPageFixture.CONFIG, pages.get(page), shapes,
+                Math.ceilDiv((image[page] + spent) * 10, 9L)), "shape " + page + ", " + spent + " of " + left);
+      }
+    }
+    pages.forEach(KeyValueLeafPage::close);
+  }
+
+  /** Ten rows with 105 fields on a page: no page pays for its shapes alone, and all together do. */
+  @Test
+  void pagesOfLongRowsGetTheRowForm() {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    int slotted = 0;
+    for (int number = 0; number < 1_000; number++) {
+      final KeyValueLeafPage page = longRows(number, 106, 0);
+      if (!choose(RowPageFixture.CONFIG, page, shapes, 4_300).equals("row form")) {
+        slotted++;
+      }
+      page.close();
+    }
+    assertTrue(slotted > 0 && slotted < 150, slotted + " of 1,000 pages keep the slotted form");
+  }
+
+  @Test
+  void aStoreWithoutARepeatedShapeGetsNone() {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    for (int number = 0; number < 500; number++) {
+      final KeyValueLeafPage page = longRows(number, 106, 1_024);
+      assertEquals(TOO_LARGE, choose(RowPageFixture.CONFIG, page, shapes, 5_000), "page " + number);
+      page.close();
+    }
+    assertFalse(shapes.hasNewShapes());
+  }
+
+  /** A full page out of a list of objects with numbers, which starts and ends inside an object. */
+  private static KeyValueLeafPage longRows(final int number, final int records, final int newPathsPerPage) {
+    final List<RowRecordFixture> page = new ArrayList<>();
+    final long first = (long) number << 10;
+    for (int slot = 0; slot < 1_024; slot++) {
+      final long key = first + slot;
+      final int field = (int) (key % records);
+      final long object = key - field;
+      final int path = field + number * newPathsPerPage;
+      page.add(field == 0
+          ? new RowRecordFixture(slot, 25, new long[] {1_000_000_000, key + records, Math.max(-1, key - records), key + 1,
+              key + records - 1}, records - 1, records - 1, 0, 1_000_000, 0, 1, null)
+          : new RowRecordFixture(slot, 49, new long[] {object, field == records - 1
+              ? -1
+              : key + 1, field == 1
+                  ? -1
+                  : key - 1, -1, -1}, 0, 0, path, path, 0, 1, RowRecordFixture.number(2, field)));
+    }
+    return RowPageFixture.page(number, 1, page);
   }
 
   @Test

@@ -2064,7 +2064,7 @@ page. Pin the bytes of a reference with a hash in every body.
 - **Code:** [RowPageEncoder.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageEncoder.java); [FormatReservations.java](../bundles/sirix-core/src/main/java/io/sirix/page/FormatReservations.java):`RESERVED_PAGE_KIND_ID_ROW_PAGE` **Planned:** RowPageImage.java.
 - **Verified by:** No existing test mapped. **Planned:** RowPageConformanceTest.java, RowPagePropertyTest.java, RowPageStoreRoundTripTest.java.
 - **Evidence class:** code+test
-- **Gap/note:** Written on 2026-12-28 for the row form of document pages, FMT-260 to FMT-273. The encoder, the decoder and the page checks exist and are called by tests only: no writer emits page kind 22 and the page reader refuses it by name until the reader of FMT-272 lands. What is built, the choices a maintainer could take differently and their price are in ROW_FORM_BUILD.md.
+- **Gap/note:** Written on 2026-12-28 for the row form of document pages, FMT-260 to FMT-273. The encoder, the decoder and the page checks exist and are called by tests only: no writer emits page kind 22 and the page reader refuses it by name until the reader of FMT-272 lands. What is built, the choices a maintainer could take differently and their price are in [ROW_FORM_BUILD.md](../docs/ROW_FORM_BUILD.md).
 
 A leaf page of the document index (index type 0) of a JSON resource has one of two forms: the
 *slotted form*, which is the record page of kind 1, or the *row form*, a *row page* of kind `22`.
@@ -2354,7 +2354,7 @@ and compare. The property test of FMT-262 covers arbitrary mixtures.
 
 A page that a transaction is changing has the slotted form in memory. The form on storage is chosen
 each time the page is written. A writer MUST take the row form when none of the following holds and the
-image of the row page, together with the bytes that its new shapes add to the shape table, takes at
+image of the row page, together with the bytes that its new shapes count for, takes at
 most 90 % of the bytes of the slotted form, both before the codec of the page frame (FMT-220). It MUST take the slotted form otherwise. The choice of one
 page never fails a commit.
 
@@ -2380,9 +2380,28 @@ reference, the writer MUST refuse the commit.
 
 A shape that only a page in the slotted form would have used MUST NOT be added to the table.
 
+*Shapes that several pages want.* A page of long rows has few of them, so what it saves is less than its
+shapes take, although all pages together save much more. Were each page declined on its own, no shape
+would ever get into the table. The writer therefore MUST keep an account for the shapes that declined
+pages asked for:
+
+- *Saved* is 90 % of the bytes of the slotted form, rounded down, less the image of the row page.
+- A new shape counts with its bytes less what its account holds, and not at all when the account holds them.
+- A page whose new shapes count for more than it saves is declined. If it saves something, this amount is
+  put on the accounts of its new shapes, in proportion to what each still counts for, rounded up.
+
+A shape of b bytes on pages that each save d therefore enters the table with the ceil(b / d)-th of these
+pages, and one that no other page has never does. The bytes that a page does not pay for itself were lost
+before by declined pages, so a store is, but for the rounding, never larger by more than declined pages would have saved.
+The accounts are in memory only. They outlive a transaction, a process MAY forget them at any time, and
+it does so with its shapes. They hold a limited number of shapes; one that is pushed out begins again.
+
 **Acceptance criteria.** For each row of the table build the page on both sides of the limit. Require
 the choice for sizes of exactly 90 % and one byte more, and for a page that is smaller only without its
-shapes. Fill the table and require that known shapes still encode, that a new one is declined, and that
+shapes. Repeat a page that saves d, whose shape takes b bytes, and require the row form with the ceil(b / d)-th,
+also over several commits. Require that a page that saves nothing without its shapes puts nothing on an
+account, and that a store without a repeated shape gets no shape. In a store of objects with 105 fields
+require the row form for all but the first pages. Fill the table and require that known shapes still encode, that a new one is declined, and that
 the table is the same afterwards.
 
 ### FMT-266 — Shape table
@@ -2633,7 +2652,7 @@ shapes byte for byte with those of a build in which the feature cannot be reache
 - **Code:** Not written yet.
 - **Verified by:** No existing test mapped. **Planned:** the reader's session derives them from the acceptance criteria.
 - **Evidence class:** doc-only
-- **Gap/note:** For the session that builds the reader. Nothing here is implemented. The prototype met these rules; its counts are in ROW_FORM_BUILD.md.
+- **Gap/note:** For the session that builds the reader. Nothing here is implemented. The prototype met these rules; its counts are in [ROW_FORM_BUILD.md](../docs/ROW_FORM_BUILD.md).
 
 A row page in memory MUST keep its body as it is stored. Opening it adds a small table and expands
 nothing: a directory from slot to row that is read in one cache line and without a search, the bases,

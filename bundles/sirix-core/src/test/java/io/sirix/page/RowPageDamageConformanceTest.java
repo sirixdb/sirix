@@ -268,6 +268,23 @@ final class RowPageDamageConformanceTest {
   }
 
   @Test
+  void rowsThatTheWriterMakesOneAreFound() {
+    final List<RowRecordFixture> removed = new ArrayList<>();
+    for (final int slot : new int[] {1, 3, 4, 6}) {
+      removed.add(RowRecordFixture.removed(slot));
+    }
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final String apart = HexFormat.of().formatHex(image(0, removed, shapes));
+    final String gaps = "010c6000";
+    assertTrue(apart.contains("01000204") && apart.contains(gaps), apart);
+    // Without the gaps the markers 1, 2 and 3, and 4 stand in three rows, and the writer has one of four.
+    final byte[] together = HexFormat.of().parseHex(apart.replace("01000204", "00000204").replace(gaps, ""));
+    final String message = String.valueOf(
+        assertThrows(SirixIOException.class, () -> RowPageCheck.check(together, shapes.table())).getMessage());
+    assertTrue(message.contains("its rows are divided in another way than the writer does"), message);
+  }
+
+  @Test
   void anErrorInFrontOfThePageKeySaysSo() {
     for (final String image : new String[] {"16", "1600", "160000", "16000080"}) {
       final String message = String.valueOf(assertThrows(RuntimeException.class,

@@ -29,14 +29,26 @@ public final class ShapeAppender {
   private volatile ShapeStore store;
   private volatile int visible;
 
+  private final ShapeCredits credits;
+
   /** Add to {@code base}. */
   public ShapeAppender(final ShapeTable base) {
-    this(base, base.size());
+    this(base, new ShapeCredits());
+  }
+
+  /** Add to {@code base}, with the accounts that earlier transactions of the resource left. */
+  public ShapeAppender(final ShapeTable base, final ShapeCredits credits) {
+    this(base, base.size(), credits);
   }
 
   /** Add behind the first shapes of {@code base}. */
   ShapeAppender(final ShapeTable base, final int shapes) {
+    this(base, shapes, new ShapeCredits());
+  }
+
+  private ShapeAppender(final ShapeTable base, final int shapes, final ShapeCredits credits) {
     this.base = base;
+    this.credits = credits;
     this.store = base.store();
     this.visible = shapes;
   }
@@ -71,19 +83,36 @@ public final class ShapeAppender {
         batch.hashes[shape], known);
   }
 
-  /** Look up the shapes of a page and count the bytes that the others take in the table. */
-  long newBytes(final ShapeBatch batch, final RowBytes scratch) {
+  /**
+   * Whether a page pays for its new shapes, together with the pages that were declined because of them
+   * before. If not, what it would have saved is put on the accounts of these shapes.
+   *
+   * @param saved the bytes that the page may spend on shapes; below 0 it is not even small enough without
+   */
+  boolean isWorth(final ShapeBatch batch, final long saved, final RowBytes scratch) {
     find(batch);
-    long bytes = 0;
+    long missing = 0;
     for (int shape = 0; shape < batch.size; shape++) {
       if (batch.numbers[shape] == ShapeBatch.NEW) {
         scratch.size = 0;
         scratch.reserve(ShapeCodec.maxBytes(batch.records(shape)));
-        bytes += ShapeCodec.write(batch.entries, batch.firstRecord[shape] * ShapeEntry.LONGS, batch.records(shape),
-            scratch.bytes, 0);
+        final int bytes = ShapeCodec.write(batch.entries, batch.firstRecord[shape] * ShapeEntry.LONGS,
+            batch.records(shape), scratch.bytes, 0);
+        batch.missing[shape] = credits.missing(batch.hashes[shape], bytes);
+        missing += batch.missing[shape];
       }
     }
-    return bytes;
+    if (missing <= saved) {
+      return true;
+    }
+    if (saved > 0) {
+      for (int shape = 0; shape < batch.size; shape++) {
+        if (batch.numbers[shape] == ShapeBatch.NEW && batch.missing[shape] > 0) {
+          credits.add(batch.hashes[shape], (int) Math.ceilDiv(saved * batch.missing[shape], missing));
+        }
+      }
+    }
+    return false;
   }
 
   /**

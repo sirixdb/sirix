@@ -334,7 +334,8 @@ final class RowPageDirectory {
       return;
     }
     final int count = readUnsigned(1, "revision lanes");
-    require(count > 0 && count <= RowPageLayout.MAX_REVISIONS_IN_DICTIONARY && width == bits(count - 1L),
+    // A count of 0 would need 64 bits, which no revision lane has.
+    require(count <= RowPageLayout.MAX_REVISIONS_IN_DICTIONARY && width == bits(count - 1L),
         "a dictionary of revisions has an impossible size");
     revisions[lane] = count;
     revisionSize[lane] = 1 << sizeCode;

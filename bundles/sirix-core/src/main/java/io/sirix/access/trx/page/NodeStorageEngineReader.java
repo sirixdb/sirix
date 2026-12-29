@@ -104,6 +104,7 @@ import io.sirix.page.PathPage;
 import io.sirix.page.PathSummaryPage;
 import io.sirix.page.RegionsOnlyPage;
 import io.sirix.page.RevisionRootPage;
+import io.sirix.page.row.ShapeAppender;
 import io.sirix.page.row.ShapeTable;
 import io.sirix.page.pax.GlobalStringDictionaries;
 import io.sirix.page.pax.RegionTable;
@@ -1778,10 +1779,23 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
 
   /** The shape table that a revision root names. */
   ShapeTable shapes(final RevisionRootPage root) {
-    final ResourceShapes tables = resourceSession == null
+    return shapes(resourceShapes(), root);
+  }
+
+  private ShapeTable shapes(final ResourceShapes tables, final RevisionRootPage root) {
+    return tables.table(root.getShapeTableReference(), pageReader, resourceConfig);
+  }
+
+  private ResourceShapes resourceShapes() {
+    return resourceSession == null
         ? new ResourceShapes()
         : resourceSession.getShapes();
-    return tables.table(root.getShapeTableReference(), pageReader, resourceConfig);
+  }
+
+  /** Adds shapes to the table that a revision root names. */
+  ShapeAppender shapeAppender(final RevisionRootPage root) {
+    final ResourceShapes tables = resourceShapes();
+    return tables.appender(shapes(tables, root));
   }
 
   /**
