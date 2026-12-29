@@ -731,8 +731,8 @@ For every entry $(\pi, p) \in C$ with an ordinary key that was inserted via the 
 $$\pi.\mathit{page} = p$$
 
 **Pf:** the loader at {@code NodeStorageEngineReader.getPage} (file
-NodeStorageEngineReader.java:807-810) and `setPage` callsites in the trie
-writers (e.g. {@code KeyedTrieWriter.java:136}) explicitly assign
+`NodeStorageEngineReader.java#lookupSlotWithGuard`) and `setPage` callsites in the trie
+writers (e.g. `KeyedTrieWriter.java#prepareLeafOfTree`) explicitly assign
 {@code reference.setPage(page)} after a successful load, *before* the page
 is published into the cache. ∎
 
@@ -770,7 +770,7 @@ of that revision, were:
 |---|---|---|---|
 | 1 | `enforceBudget` (line 540) | yes | yes |
 | 2 | `evictUnderPressure` (line 612) | yes | yes |
-| 3 | `ClockSweeper.sweep` (cache/ClockSweeper.java:179) | yes | yes |
+| 3 | `ClockSweeper.sweep` (`cache/ClockSweeper.java#sweep`) | yes | yes |
 | 4 | `clear()` (line 396) | **no** | yes (this PR) |
 | 5 | `remove(K)` (line 408) | **no** | yes (this PR) |
 | 6 | `getAndGuard` `compute` returning null because existing was closed (line 219) | **no** | yes (this PR) |
@@ -799,7 +799,7 @@ through the TIL's own lookup, not through `π.getPage()`. ∎
 
 ### Concurrency
 
-`PageReference.page` is `volatile` (PageReference.java:44). The visibility
+`PageReference.page` is `volatile` (`PageReference.java#page`). The visibility
 of `setPage(null)` is therefore guaranteed under JMM happens-before to any
 later `getPage()` on the same reference. Eviction paths 1-3 already perform
 `page.close()` and `page.incrementVersion()` *before* `setPage(null)`, so
