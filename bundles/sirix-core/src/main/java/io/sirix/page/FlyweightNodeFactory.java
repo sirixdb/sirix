@@ -21,6 +21,7 @@ import io.sirix.node.xml.NamespaceNode;
 import io.sirix.node.xml.PINode;
 import io.sirix.node.xml.TextNode;
 import io.sirix.node.xml.XmlDocumentRootNode;
+import io.sirix.page.row.RowRecord;
 import net.openhft.hashing.LongHashFunction;
 
 import java.lang.foreign.MemorySegment;
@@ -74,6 +75,19 @@ public final class FlyweightNodeFactory {
 
     final FlyweightNode node = createShell(nodeKindId, nodeKey, hashFunction);
     node.bind(page, recordBase, nodeKey, slotIndex);
+    return node;
+  }
+
+  /**
+   * Create a node with the fields of a record of a row page. It stays a view of the page until
+   * {@link FlyweightNode#detachRow()}.
+   *
+   * @param record neither a removed marker nor one with its value in an overflow page
+   * @param hashFunction the hash function from resource config
+   */
+  public static FlyweightNode createFromRow(final RowRecord record, final LongHashFunction hashFunction) {
+    final FlyweightNode node = createShell(record.kind(), record.nodeKey(), hashFunction);
+    node.bindRow(record);
     return node;
   }
 

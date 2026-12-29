@@ -29,6 +29,7 @@ import io.sirix.index.IndexType;
 import io.sirix.index.SearchMode;
 import io.sirix.index.path.json.JsonPCRCollector;
 import io.sirix.index.redblacktree.keyvalue.NodeReferences;
+import io.sirix.page.RowPagesInStores;
 import io.sirix.page.row.ShapeFixture;
 import io.sirix.page.row.ShapeFixture.Shape;
 import io.sirix.service.json.shredder.JsonShredder;
@@ -40,6 +41,7 @@ import org.jspecify.annotations.Nullable;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -49,6 +51,7 @@ import java.util.Set;
 import java.util.concurrent.atomic.LongAdder;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 /**
@@ -63,12 +66,14 @@ final class ModelHistory {
   /** A committed revision: the document, its shapes and what the first complete read said beside that. */
   static final class Revision {
     final ModelDocument document;
-    final List<Shape> shapes;
+    /** The shapes of the history by their numbers; pages stored as rows add theirs between them. */
+    final Map<Integer, Shape> shapes;
     private @Nullable List<String> notes;
+    private @Nullable List<Shape> table;
 
-    Revision(final ModelDocument document, final List<Shape> shapes) {
+    Revision(final ModelDocument document, final Map<Integer, Shape> shapes) {
       this.document = document;
-      this.shapes = List.copyOf(shapes);
+      this.shapes = Map.copyOf(shapes);
     }
   }
 
@@ -100,7 +105,7 @@ final class ModelHistory {
   final List<@Nullable Revision> revisions = new ArrayList<>();
   final List<String> log = new ArrayList<>();
   private ModelDocument document = new ModelDocument(new Node(Kind.ARRAY, null, null));
-  private List<Shape> shapes = new ArrayList<>();
+  private Map<Integer, Shape> shapes = new HashMap<>();
   private int nextShape;
 
   ModelHistory(final long seed, final VersioningType versioning, final int window) {
@@ -185,7 +190,7 @@ final class ModelHistory {
       case 2 -> {
         log.add("rollback");
         final ModelDocument before = document.copy();
-        final List<Shape> shapesBefore = new ArrayList<>(shapes);
+        final Map<Integer, Shape> shapesBefore = new HashMap<>(shapes);
         for (int i = random.nextInt(8); i > 0; i--) {
           change(writer);
         }
@@ -216,7 +221,7 @@ final class ModelHistory {
     revisions.subList(target + 1, revisions.size()).clear();
     final Revision revision = Objects.requireNonNull(revisions.get(target));
     document = revision.document.copy();
-    shapes = new ArrayList<>(revision.shapes);
+    shapes = new HashMap<>(revision.shapes);
   }
 
   private void commit(final JsonNodeTrx writer) {
@@ -228,8 +233,8 @@ final class ModelHistory {
   private void addShapes(final JsonNodeTrx writer) {
     for (int i = random.nextInt(3); i > 0; i--) {
       final Shape shape = ShapeFixture.named(nextShape++);
-      assertEquals(shapes.size(), ShapeFixture.add(writer.getStorageEngineWriter().shapeAppender(), shape));
-      shapes.add(shape);
+      final int number = ShapeFixture.add(writer.getStorageEngineWriter().shapeAppender(), shape);
+      assertNull(shapes.put(number, shape), () -> "number " + number + " was given twice");
     }
   }
 
@@ -483,10 +488,24 @@ final class ModelHistory {
       } else {
         assertEquals(revision.notes, notes, "revision numbers or paths of the nodes changed later");
       }
-      assertEquals(revision.shapes, ShapeFixture.shapes(reader.getStorageEngineReader().shapes()), "shapes");
+      requireShapes(revision, ShapeFixture.shapes(reader.getStorageEngineReader().shapes()));
       requireIndexes(session, reader, revision.document);
     } catch (final AssertionError | RuntimeException e) {
       throw new AssertionError("revision " + number + ": " + e.getMessage(), e);
+    }
+  }
+
+  private static void requireShapes(final Revision revision, final List<Shape> table) {
+    revision.shapes.forEach((number, shape) -> assertEquals(shape, number < table.size()
+        ? table.get(number)
+        : null, () -> "shape " + number));
+    if (RowPagesInStores.rowPages() == 0) {
+      assertEquals(revision.shapes.size(), table.size(), "shapes that nobody added");
+    }
+    if (revision.table == null) {
+      revision.table = table;
+    } else {
+      assertEquals(revision.table, table, "the shapes of the revision changed later");
     }
   }
 

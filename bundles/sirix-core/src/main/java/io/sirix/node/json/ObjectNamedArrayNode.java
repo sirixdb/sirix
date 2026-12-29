@@ -49,6 +49,7 @@ import io.sirix.node.interfaces.immutable.ImmutableJsonNode;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.NodeFieldLayout;
 import io.sirix.page.PageLayout;
+import io.sirix.page.row.RowRecord;
 import io.sirix.settings.Fixed;
 import net.openhft.hashing.LongHashFunction;
 import org.jspecify.annotations.Nullable;
@@ -227,6 +228,27 @@ public final class ObjectNamedArrayNode extends AbstractTrailingCountFlyweightNo
   public void clearBinding() {
     this.page = null;
     this.ownerPage = null;
+  }
+
+  @Override
+  public void bindRow(final RowRecord record) {
+    page = null;
+    ownerPage = null;
+    nodeKey = record.nodeKey();
+    parentKey = record.parentKey();
+    rightSiblingKey = record.rightSiblingKey();
+    leftSiblingKey = record.leftSiblingKey();
+    firstChildKey = record.firstChildKey();
+    lastChildKey = record.lastChildKey();
+    nameKey = record.nameKey();
+    pathNodeKey = record.pathNodeKey();
+    previousRevision = record.previousRevision();
+    lastModifiedRevision = record.lastModifiedRevision();
+    childCount = record.childCount();
+    descendantCount = record.descendantCount();
+    hash = 0;
+    lazyFieldsParsed = true;
+    lazySource = null;
   }
 
   public boolean isBound() {

@@ -49,7 +49,9 @@ public final class RowPageEncoder {
       return "the page has no record";
     }
     encoder.encode(records);
-    return null;
+    return bodyBytes() > RowPageOpener.MAX_BODY_BYTES
+        ? "the row form is larger than a page may be"
+        : null;
   }
 
   /**

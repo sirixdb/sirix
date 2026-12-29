@@ -49,6 +49,8 @@ import io.sirix.node.interfaces.ValueNode;
 import io.sirix.node.interfaces.immutable.ImmutableJsonNode;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.NodeFieldLayout;
+import io.sirix.page.row.RowPage;
+import io.sirix.page.row.RowRecord;
 import io.sirix.settings.Constants;
 import io.sirix.settings.Fixed;
 import io.sirix.utils.FSSTCompressor;
@@ -257,6 +259,39 @@ public final class ObjectNamedStringNode extends AbstractFlyweightNode
     this.ownerPage = null;
   }
 
+  @Override
+  public void bindRow(final RowRecord record) {
+    page = null;
+    ownerPage = null;
+    nodeKey = record.nodeKey();
+    parentKey = record.parentKey();
+    rightSiblingKey = record.rightSiblingKey();
+    leftSiblingKey = record.leftSiblingKey();
+    nameKey = record.nameKey();
+    pathNodeKey = record.pathNodeKey();
+    previousRevision = record.previousRevision();
+    lastModifiedRevision = record.lastModifiedRevision();
+    metadataParsed = true;
+    valueParsed = false;
+    lazySource = record.page();
+    valueOffset = record.valueReference();
+    isCompressed = false;
+    fsstSymbolTable = null;
+    decodedValue = null;
+  }
+
+  @Override
+  public void detachRow() {
+    parseValueField();
+    lazySource = null;
+  }
+
+  /** The value of a view of a row page, which the lazy source is then. */
+  private void readRowValue() {
+    value = ((RowPage) lazySource).text(valueOffset);
+    valueParsed = true;
+  }
+
   public boolean isBound() {
     return page != null;
   }
@@ -321,10 +356,22 @@ public final class ObjectNamedStringNode extends AbstractFlyweightNode
     if (page != null) {
       return readBoundSemanticUtf8(valueOut);
     }
-    if (!valueParsed || value == null) {
+    if (!valueParsed) {
+      return lazySource instanceof RowPage rows
+          ? copyRowText(rows, valueOut)
+          : FusedStringCursor.UNAVAILABLE;
+    }
+    if (value == null) {
       return FusedStringCursor.UNAVAILABLE;
     }
     return copySemanticUtf8(value, 0, value.length, isCompressed, valueOut);
+  }
+
+  private int copyRowText(final RowPage rows, final byte[] valueOut) {
+    final int length = rows.copyText(valueOffset, valueOut);
+    return length < 0
+        ? FusedStringCursor.insufficientCapacity(-1 - length)
+        : length;
   }
 
   private int readBoundSemanticUtf8(final byte[] valueOut) {
@@ -1194,6 +1241,10 @@ public final class ObjectNamedStringNode extends AbstractFlyweightNode
       return;
     }
     BytesIn<?> bytesIn = createBytesIn(valueOffset);
+    if (bytesIn == null) {
+      readRowValue();
+      return;
+    }
     final byte flag = bytesIn.readByte();
     if (flag == PAYLOAD_FLAG_OVERFLOW) {
       throw new IllegalStateException(
@@ -1209,7 +1260,8 @@ public final class ObjectNamedStringNode extends AbstractFlyweightNode
     this.valueParsed = true;
   }
 
-  private BytesIn<?> createBytesIn(final long offset) {
+  /** A cursor on the stored bytes, or {@code null} when the value is in a row page. */
+  private @Nullable BytesIn<?> createBytesIn(final long offset) {
     if (lazySource instanceof MemorySegment segment) {
       var bytesIn = new MemorySegmentBytesIn(segment);
       bytesIn.position(offset);
@@ -1218,6 +1270,8 @@ public final class ObjectNamedStringNode extends AbstractFlyweightNode
       var bytesIn = new ByteArrayBytesIn(bytes);
       bytesIn.position(offset);
       return bytesIn;
+    } else if (lazySource instanceof RowPage) {
+      return null;
     } else {
       throw new IllegalStateException("Unknown lazy source type: " + lazySource.getClass());
     }

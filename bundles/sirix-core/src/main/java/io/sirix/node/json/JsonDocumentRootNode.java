@@ -23,6 +23,7 @@ package io.sirix.node.json;
 
 import io.sirix.node.AbstractDocumentRootNode;
 import io.sirix.node.DescendantCountCodec;
+import io.sirix.page.row.RowRecord;
 import io.sirix.utils.ToStringHelper;
 import java.util.Objects;
 import io.sirix.access.ResourceConfiguration;
@@ -197,6 +198,18 @@ public final class JsonDocumentRootNode extends AbstractDocumentRootNode
   public void clearBinding() {
     this.page = null;
     this.ownerPage = null;
+  }
+
+  @Override
+  public void bindRow(final RowRecord record) {
+    page = null;
+    ownerPage = null;
+    nodeKey = record.nodeKey();
+    firstChildKey = record.firstChildKey();
+    lastChildKey = record.lastChildKey();
+    childCount = record.childCount();
+    descendantCount = record.descendantCount();
+    hash = 0;
   }
 
   /** Check if this node is bound to a page MemorySegment. */

@@ -71,6 +71,8 @@ import it.unimi.dsi.fastutil.longs.LongSet;
 import io.sirix.io.Reader;
 import io.sirix.node.ByteArrayBytesIn;
 import io.sirix.node.DeletedNode;
+import io.sirix.node.SirixDeweyID;
+import io.sirix.node.delegates.NodeDelegate;
 import io.sirix.node.MemorySegmentBytesIn;
 import io.sirix.index.name.Names;
 import io.sirix.node.NodeKind;
@@ -104,6 +106,8 @@ import io.sirix.page.PathPage;
 import io.sirix.page.PathSummaryPage;
 import io.sirix.page.RegionsOnlyPage;
 import io.sirix.page.RevisionRootPage;
+import io.sirix.page.row.RowPage;
+import io.sirix.page.row.RowRecord;
 import io.sirix.page.row.ShapeAppender;
 import io.sirix.page.row.ShapeTable;
 import io.sirix.page.pax.GlobalStringDictionaries;
@@ -137,6 +141,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.atomic.LongAdder;
+import java.util.function.Supplier;
 
 import static io.sirix.utils.Preconditions.checkArgument;
 import static java.util.Objects.requireNonNull;
@@ -279,6 +284,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
 
   /** The shape table of the revision once somebody asked for it. */
   private @Nullable ShapeTable shapes;
+  /** Where the shapes of the pages come from that this reader opens, {@code null} for {@link #shapes()}. */
+  private volatile @Nullable Supplier<ShapeTable> shapesOfPages;
 
   /**
    * {@link NamePage} of this revision, resolved LAZILY through {@link #namePage()}.
@@ -720,7 +727,14 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    */
   @SuppressWarnings({"unchecked", "rawtypes"})
   private DataRecord getRecordFromSlottedPage(final KeyValueLeafPage kvlPage, final long nodeKey, final int offset) {
-    final MemorySegment slottedPage = kvlPage.getSlottedPage();
+    MemorySegment slottedPage = kvlPage.slottedPageIfPresent();
+    if (slottedPage == null) {
+      final RowPage rows = kvlPage.rows();
+      if (rows != null) {
+        return getRecordFromRows(kvlPage, rows, nodeKey, offset);
+      }
+      slottedPage = kvlPage.getSlottedPage();
+    }
     if (!PageLayout.isSlotPopulated(slottedPage, offset)) {
       return null;
     }
@@ -757,6 +771,31 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       }
       return null;
     }
+  }
+
+  /**
+   * A record of a page of rows, which does not need the page any more (FMT-272, rules 2 and 8).
+   *
+   * @return {@code null} if the page itself does not have the record, and then its overflow page may
+   */
+  private @Nullable DataRecord getRecordFromRows(final KeyValueLeafPage page, final RowPage rows, final long nodeKey,
+      final int offset) {
+    final RowRecord record = new RowRecord();
+    if (!record.moveTo(rows, offset)) {
+      final KeyValueLeafPage rest = page.slottedRest();
+      return rest == null
+          ? null
+          : getRecordFromSlottedPage(rest, nodeKey, offset);
+    }
+    if (record.isRemoved()) {
+      return new DeletedNode(new NodeDelegate(nodeKey, 0, resourceConfig.nodeHashFunction, 0, 0, (SirixDeweyID) null));
+    }
+    if (record.hasOverflowValue()) {
+      return null;
+    }
+    final FlyweightNode node = FlyweightNodeFactory.createFromRow(record, resourceConfig.nodeHashFunction);
+    node.detachRow();
+    return (DataRecord) node;
   }
 
   /**
@@ -1468,10 +1507,12 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    *
    * @param page the KeyValueLeafPage containing the slot
    * @param offset the slot offset within the page (for DeweyID lookup)
-   * @param data the MemorySegment containing the serialized node data
+   * @param data the MemorySegment containing the serialized node data; {@code null} for a page of rows
+   *        (FMT-272), whose records only {@link KeyValueLeafPage#rows()} and its companions have, and
+   *        which may turn out not to have this one
    * @param guard the PageGuard protecting the page from eviction
    */
-  public record SlotLocation(KeyValueLeafPage page, int offset, MemorySegment data, PageGuard guard) {
+  public record SlotLocation(KeyValueLeafPage page, int offset, @Nullable MemorySegment data, PageGuard guard) {
   }
 
   /**
@@ -1484,6 +1525,15 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
 
     public boolean hasSlotLocation() {
       return slotLocation != null;
+    }
+  }
+
+  /** The record as an object, because a page of rows has no bytes of it; releases the guard. */
+  private SlotOrCachedResult lookupRecordOfRows(final KeyValueLeafPage page, final long recordKey) {
+    try {
+      return new SlotOrCachedResult(checkItemIfDeleted(getSlottedValue(page, recordKey)), null);
+    } finally {
+      page.releaseGuard();
     }
   }
 
@@ -1546,6 +1596,10 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
             page.isOrphaned(), page.getGuardCount());
       }
       return new SlotOrCachedResult(null, null);
+    }
+
+    if (page.slottedPageIfPresent() == null && page.holdsRows()) {
+      return lookupRecordOfRows(page, recordKey);
     }
 
     // Get slot data
@@ -1646,6 +1700,10 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
             page.isOrphaned(), page.getGuardCount(), System.identityHashCode(page), page.getCloseSite());
       }
       return null;
+    }
+
+    if (page.slottedPageIfPresent() == null && page.holdsRows()) {
+      return new SlotLocation(page, offset, null, PageGuard.wrapAlreadyGuarded(page));
     }
 
     // Get slot data
@@ -1775,6 +1833,37 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       shapes = table;
     }
     return table;
+  }
+
+  /**
+   * Read the shapes of the pages from here on instead of from the revision that this reader is bound
+   * to: a writer reads back pages that name shapes which it has just added.
+   */
+  void readShapesFrom(final Supplier<ShapeTable> source) {
+    shapesOfPages = source;
+  }
+
+  /**
+   * A record page as a reader needs it. One that is stored as rows is checked and opened with the shapes
+   * of this revision (FMT-272, rule 3) before a cache or another thread sees it; if it is damaged it is
+   * closed, and the error leaves this method.
+   */
+  private @Nullable KeyValueLeafPage opened(final @Nullable Page page) {
+    final KeyValueLeafPage recordPage = (KeyValueLeafPage) page;
+    if (recordPage != null && recordPage.needsShapes()) {
+      final Supplier<ShapeTable> source = shapesOfPages;
+      final ShapeTable table;
+      try {
+        table = source == null
+            ? shapes()
+            : source.get();
+      } catch (final RuntimeException | Error failure) {
+        recordPage.close();
+        throw failure;
+      }
+      recordPage.openRows(table);
+    }
+    return recordPage;
   }
 
   /** The shape table that a revision root names. */
@@ -2111,7 +2200,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       // isClosed races with close() under severe-pressure eviction.
       closeCurrentPageGuard();
       final boolean acquired = page.tryAcquireGuard();
-      if (acquired && page.getSlottedPage() != null) {
+      if (acquired && page.isReadable()) {
         currentPageGuard = PageGuard.wrapAlreadyGuarded(page);
         return new PageReferenceToPage(pathSummaryRecordPage.pageReference, page);
       }
@@ -2139,13 +2228,13 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       // attributed 13.3% of all allocations to PageGuard, split between this site and
       // lookupSlotWithGuard.
       final PageGuard held = currentPageGuard;
-      if (held != null && !held.isClosed() && held.page() == page && page.getSlottedPage() != null) {
+      if (held != null && !held.isClosed() && held.page() == page && page.isReadable()) {
         return new PageReferenceToPage(cachedPage.pageReference, page);
       }
 
       closeCurrentPageGuard();
       final boolean acquired = page.tryAcquireGuard();
-      if (acquired && page.getSlottedPage() != null) {
+      if (acquired && page.isReadable()) {
         currentPageGuard = PageGuard.wrapAlreadyGuarded(page);
         return new PageReferenceToPage(cachedPage.pageReference, page);
       }
@@ -2822,8 +2911,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       KeyValueLeafPage page =
           resourceBufferManager.getRecordPageCache()
                                .getOrLoadAndGuard(pageReferenceToRecordPage, pointLookup
-                                   ? ref -> (KeyValueLeafPage) pageReader.readRecordPageLazily(ref, config)
-                                   : ref -> (KeyValueLeafPage) pageReader.read(ref, config));
+                                   ? ref -> opened(pageReader.readRecordPageLazily(ref, config))
+                                   : ref -> opened(pageReader.read(ref, config)));
 
       if (page != null) {
         requireRequestedPage(indexLogKey, page);
@@ -3015,9 +3104,24 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    */
   private Page combineRecordPages(final VersioningType versioningApproach, final List<KeyValuePage<DataRecord>> pages,
       final int maxRevisionsToRestore) {
-    return pages.getFirst() instanceof final KeyValueLeafPage newest && newest.holdsNodeHistoryRuns()
-        ? KeyValueLeafPage.mergeNodeHistory(pages, revisionNumber)
-        : versioningApproach.combineRecordPages(pages, maxRevisionsToRestore, this);
+    if (pages.getFirst() instanceof final KeyValueLeafPage newest) {
+      if (newest.holdsNodeHistoryRuns()) {
+        return KeyValueLeafPage.mergeNodeHistory(pages, revisionNumber);
+      }
+      if (haveRows(pages)) {
+        return KeyValueLeafPage.mergeRows(pages, revisionNumber);
+      }
+    }
+    return versioningApproach.combineRecordPages(pages, maxRevisionsToRestore, this);
+  }
+
+  private static boolean haveRows(final List<KeyValuePage<DataRecord>> pages) {
+    for (int i = 0; i < pages.size(); i++) {
+      if (((KeyValueLeafPage) pages.get(i)).holdsRows()) {
+        return true;
+      }
+    }
+    return false;
   }
 
   KeyValueLeafPage readRecordPageFromExactReference(final PageReference pageReference) {
@@ -3174,7 +3278,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       }
       throw new SirixIOException("Durable key " + sourceReference.getKey() + " does not reference a record page");
     }
-    return recordPage;
+    return opened(recordPage);
   }
 
   @Nullable
@@ -3184,7 +3288,10 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     }
     final int offset = StorageEngineReader.recordPageOffset(recordKey);
     DataRecord record = null;
-    final MemorySegment slottedPage = page.getSlottedPage();
+    final MemorySegment slottedPage = page.slottedPageIfPresent();
+    if (slottedPage == null && page.holdsRows()) {
+      return checkItemIfDeleted(getSlottedValue(page, recordKey));
+    }
     if (slottedPage != null && PageLayout.isSlotPopulated(slottedPage, offset)
         && !page.isFusedOverflowDescriptor(offset)) {
       page.ensureChunkFor(offset);
@@ -3245,7 +3352,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         // races under severe-pressure eviction and produces FrameReusedException.
         closeCurrentPageGuard();
         final boolean acquired = kvLeafPage.tryAcquireGuard();
-        if (acquired && kvLeafPage.getSlottedPage() != null) {
+        if (acquired && kvLeafPage.isReadable()) {
           currentPageGuard = PageGuard.wrapAlreadyGuarded(kvLeafPage);
         } else {
           if (acquired) {
@@ -3314,7 +3421,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
 
       KeyValueLeafPage page = resourceBufferManager.getRecordPageCache()
                                                    .getOrLoadAndGuard(pageReferenceWithKey,
-                                                       key -> (KeyValueLeafPage) pageReader.read(key, config));
+                                                       key -> opened(pageReader.read(key, config)));
 
       if (page != null && !page.isClosed()) {
         try {
@@ -3356,7 +3463,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     // Load first fragment atomically with guard
     KeyValueLeafPage page = resourceBufferManager.getRecordPageFragmentCache()
                                                  .getOrLoadAndGuard(pageReferenceWithKey,
-                                                     key -> (KeyValueLeafPage) pageReader.read(key, resourceConfig));
+                                                     key -> opened(pageReader.read(key, resourceConfig)));
 
     assert page != null && !page.isClosed();
     pages.add(page);
@@ -3578,6 +3685,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         retireUnadoptedPages(scalar, 0, failure);
         throw failure;
       }
+      openRows(scalar);
       return scalar;
     }
     if (loaded.length != references.length) {
@@ -3586,7 +3694,22 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       retireUnadoptedPages(loaded, 0, misaligned);
       throw misaligned;
     }
+    openRows(loaded);
     return loaded;
+  }
+
+  /** Open the pages of rows among pages that nobody else knows yet. If one is damaged, all are retired. */
+  private void openRows(final Page[] loaded) {
+    try {
+      for (final Page page : loaded) {
+        if (page instanceof KeyValueLeafPage recordPage) {
+          opened(recordPage);
+        }
+      }
+    } catch (final RuntimeException | Error failure) {
+      retireUnadoptedPages(loaded, 0, failure);
+      throw failure;
+    }
   }
 
   /**

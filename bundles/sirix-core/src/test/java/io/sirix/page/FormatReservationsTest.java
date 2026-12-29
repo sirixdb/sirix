@@ -176,8 +176,6 @@ final class FormatReservationsTest {
       case 7, 14 -> "page kind ID " + id + " is permanently unassigned in this format and is never written";
       case 20 -> "page kind ID 20 is reserved for redirect pages and is not supported in this version;"
           + " the page was written by a newer version";
-      case 22 -> "page kind ID 22 is reserved for the row form of document pages and is not supported in this version;"
-          + " the page was written by a newer version";
       default -> "";
     };
   }

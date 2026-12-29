@@ -149,6 +149,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.BiFunction;
 import java.util.function.LongConsumer;
 import java.util.function.LongFunction;
 import java.util.concurrent.ForkJoinPool;
@@ -249,6 +250,14 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
    * Page writer to serialize.
    */
   private final Writer storagePageReaderWriter;
+
+  /**
+   * The development switch of the row form: a test puts something between a new writer and its storage
+   * that stores document pages in the row form. No property and no public method reaches it, and it goes
+   * before the format is frozen (docs/ROW_FORM_BUILD.md).
+   */
+  static final AtomicReference<@Nullable BiFunction<Writer, NodeStorageEngineWriter, Writer>> STORAGE_OF_TESTS =
+      new AtomicReference<>();
 
   /**
    * First cleanup failure that happened after the last commit crossed its commit point, or
@@ -1146,10 +1155,14 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       final NodeStorageEngineReader storageEngineReader, final IndexController<?, ?> indexController,
       final int representRevision, final boolean isBoundToNodeTrx) {
     this.keyedTrieWriter = new KeyedTrieWriter();
-    storagePageReaderWriter = requireNonNull(writer);
+    final BiFunction<Writer, NodeStorageEngineWriter, Writer> between = STORAGE_OF_TESTS.get();
+    storagePageReaderWriter = between == null
+        ? requireNonNull(writer)
+        : between.apply(writer, this);
     this.log = requireNonNull(log);
     newRevisionRootPage = requireNonNull(revisionRootPage);
     this.storageEngineReader = requireNonNull(storageEngineReader);
+    storageEngineReader.readShapesFrom(this::shapes);
     this.indexController = requireNonNull(indexController);
     checkArgument(representRevision >= 0, "The represented revision must be >= 0.");
     this.representRevision = representRevision;

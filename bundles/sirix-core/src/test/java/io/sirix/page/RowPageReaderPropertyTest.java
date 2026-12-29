@@ -1,0 +1,189 @@
+/*
+ * Copyright (c) 2026, SirixDB. All rights reserved.
+ */
+package io.sirix.page;
+
+import io.sirix.node.Bytes;
+import io.sirix.node.BytesIn;
+import io.sirix.node.NodeKind;
+import io.sirix.page.row.RowPage;
+import io.sirix.page.row.RowRecord;
+import io.sirix.page.row.RowRecordFixture;
+import io.sirix.page.row.ShapeAppender;
+import io.sirix.page.row.ShapeTable;
+import io.sirix.spec.Verifies;
+import net.jqwik.api.ForAll;
+import net.jqwik.api.Property;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** FMT-272, rules 1 to 5 and 11, for arbitrary pages: a reader sees the records that were stored. */
+@Verifies("FMT-272")
+final class RowPageReaderPropertyTest {
+
+  private static final long[] PAGE_KEYS = {0, 1, 7, 300_000, RowPageImage.MAX_PAGE_KEY};
+
+  @Property(tries = 1_500)
+  void aReaderSeesTheRecordsThatWereStored(@ForAll final long seed) {
+    final Random random = new Random(seed);
+    final long pageKey = PAGE_KEYS[random.nextInt(PAGE_KEYS.length)];
+    final List<RowRecordFixture> records = RowPageFixture.random(random, pageKey);
+    final KeyValueLeafPage slotted = RowPageFixture.page(pageKey, random.nextInt() >>> 1, records);
+    try {
+      final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+      final byte[] image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, slotted, shapes);
+      final KeyValueLeafPage page = open(image, shapes.table());
+      try {
+        assertEquals(slotted.size(), page.size());
+        requireRecords(page, records, random);
+        assertNotNull(page.rows(), "reading made slots of the rows");
+        requireSlots(slotted, page);
+        assertNull(page.rows());
+      } finally {
+        page.close();
+      }
+    } finally {
+      slotted.close();
+    }
+  }
+
+  static KeyValueLeafPage open(final byte[] image, final ShapeTable table) {
+    final KeyValueLeafPage page = read(image);
+    page.openRows(table);
+    return page;
+  }
+
+  static KeyValueLeafPage read(final byte[] image) {
+    final BytesIn<?> source = Bytes.wrapForRead(image);
+    assertEquals(PageKind.ROW_PAGE, PageKind.getKind(source.readByte()));
+    return (KeyValueLeafPage) PageKind.ROW_PAGE.deserializePage(RowPageFixture.CONFIG, source, SerializationType.DATA);
+  }
+
+  /** Ask for every slot in any order, with one reader. */
+  private static void requireRecords(final KeyValueLeafPage page, final List<RowRecordFixture> records,
+      final Random random) {
+    final Map<Integer, RowRecordFixture> bySlot = new HashMap<>();
+    records.forEach(record -> bySlot.put(record.slot(), record));
+    final List<Integer> slots = new ArrayList<>();
+    for (int slot = 0; slot < PageLayout.SLOT_COUNT; slot++) {
+      slots.add(slot);
+    }
+    if (random.nextBoolean()) {
+      Collections.shuffle(slots, random);
+    }
+    final RowPage rows = page.rows();
+    final RowRecord reader = new RowRecord();
+    assertEquals(records.size(), rows.coveredSlots());
+    for (final int slot : slots) {
+      final RowRecordFixture expected = bySlot.get(slot);
+      assertEquals(expected != null, rows.covers(slot));
+      assertEquals(expected != null, reader.moveTo(rows, slot));
+      if (expected != null) {
+        requireRecord(rows, reader, expected, page.getPageKey() << 10);
+      }
+    }
+  }
+
+  static void requireRecord(final RowPage rows, final RowRecord reader, final RowRecordFixture expected,
+      final long firstKey) {
+    assertEquals(expected.kind(), rows.kind(expected.slot()));
+    assertEquals(expected.kind(), reader.kind());
+    assertEquals(firstKey + expected.slot(), reader.nodeKey());
+    assertEquals(expected.kind() == 5, reader.isRemoved());
+    assertEquals(RowPageFixture.isOverflow(expected), rows.hasOverflowValue(expected.slot()));
+    if (expected.kind() == 5) {
+      return;
+    }
+    assertEquals(expected.previous(), reader.previousRevision());
+    assertEquals(expected.last(), reader.lastModifiedRevision());
+    if (expected.kind() != 31) {
+      assertEquals(expected.links()[0], reader.parentKey());
+      assertEquals(expected.links()[1], reader.rightSiblingKey());
+      assertEquals(expected.links()[2], reader.leftSiblingKey());
+    }
+    if (expected.kind() == 24 || expected.kind() == 25 || expected.kind() == 31 || expected.kind() >= 52) {
+      assertEquals(expected.links()[3], reader.firstChildKey());
+      assertEquals(expected.links()[4], reader.lastChildKey());
+      assertEquals(expected.children(), reader.childCount());
+      assertEquals(expected.descendants(), reader.descendantCount());
+    }
+    if (expected.kind() >= 48) {
+      assertEquals(expected.name(), reader.nameKey());
+    }
+    if (expected.kind() >= 48 || expected.kind() == 25) {
+      assertEquals(expected.path(), reader.pathNodeKey());
+    }
+    if (expected.value() != null && !RowPageFixture.isOverflow(expected)) {
+      requireValue(rows, reader, expected);
+    }
+  }
+
+  private static void requireValue(final RowPage rows, final RowRecord reader, final RowRecordFixture expected) {
+    final byte[] stored = expected.value();
+    final long reference = reader.valueReference();
+    switch (expected.kind()) {
+      case 27, 48 -> assertEquals(stored[0] != 0, reader.booleanValue());
+      case 30, 50 -> {
+        final byte[] text = RowRecordFixture.textOf(stored);
+        assertArrayEquals(text, rows.text(reference));
+        final byte[] target = new byte[text.length + 1];
+        target[text.length] = 77;
+        assertEquals(text.length, rows.copyText(reference, target));
+        assertEquals(77, target[text.length]);
+        if (text.length > 0) {
+          assertEquals(-1 - text.length, rows.copyText(reference, new byte[text.length - 1]));
+          final byte[] other = text.clone();
+          other[text.length - 1]++;
+          assertFalse(rows.isText(reference, other));
+        }
+        assertTrue(rows.isText(reference, text));
+        assertFalse(rows.isText(reference, target));
+      }
+      default -> requireNumber(rows, reference, stored);
+    }
+  }
+
+  private static void requireNumber(final RowPage rows, final long reference, final byte[] stored) {
+    if (stored[0] == 1 || stored[0] == 4 || stored[0] == 5) {
+      return; // random bytes behind these tags are no number; the slots compare them
+    }
+    final Number expected = NodeKind.deserializeNumber(Bytes.wrapForRead(stored));
+    final Number number = rows.numberValue(reference);
+    assertEquals(expected.getClass(), number.getClass());
+    assertEquals(expected, number);
+    final long[] primitive = {77, 77};
+    final byte type = rows.readPrimitive(reference, primitive, 1);
+    assertEquals(77, primitive[0]);
+    if (stored[0] == 0) {
+      assertEquals(0, type);
+      assertEquals(77, primitive[1]);
+    } else {
+      assertTrue(type != 0);
+      assertEquals(expected.longValue(), primitive[1]);
+    }
+  }
+
+  /** Who needs slots gets the slots that were stored, byte for byte. */
+  static void requireSlots(final KeyValueLeafPage slotted, final KeyValueLeafPage page) {
+    assertArrayEquals(slotted.populatedSlots(), page.populatedSlots());
+    assertEquals(slotted.populatedSlotCount(), page.populatedSlotCount());
+    assertEquals(slotted.size(), page.size());
+    for (final int slot : slotted.populatedSlots()) {
+      assertArrayEquals(slotted.getSlotAsByteArray(slot), page.getSlotAsByteArray(slot));
+      assertEquals(slotted.getSlotNodeKindId(slot), page.getSlotNodeKindId(slot));
+    }
+    assertEquals(slotted.getReferencesMap().keySet(), page.getReferencesMap().keySet());
+  }
+}

@@ -192,12 +192,6 @@ public final class FormatReservations {
   private static final String RETIRED = "permanently unassigned";
 
   /**
-   * Page kind of the row page, the row form of a document page (FMT-260). It is reserved until the
-   * page reader knows the form; no writer emits it.
-   */
-  public static final byte RESERVED_PAGE_KIND_ID_ROW_PAGE = 22;
-
-  /**
    * The bits of the header word of a row page that are reserved for the number of a trained
    * dictionary (FMT-269). They are zero in 1.0.
    */
@@ -385,7 +379,6 @@ public final class FormatReservations {
     return switch (id) {
       case RETIRED_PAGE_KIND_ID_7, RETIRED_PAGE_KIND_ID_14 -> RETIRED;
       case RESERVED_PAGE_KIND_ID_REDIRECT -> "reserved for redirect pages";
-      case RESERVED_PAGE_KIND_ID_ROW_PAGE -> "reserved for the row form of document pages";
       default -> "";
     };
   }

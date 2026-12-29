@@ -31,6 +31,7 @@ package io.sirix.node.json;
 import io.sirix.node.AbstractTrailingCountFlyweightNode;
 import io.sirix.node.DescendantCountCodec;
 import io.sirix.page.PageLayout;
+import io.sirix.page.row.RowRecord;
 import io.sirix.utils.ToStringHelper;
 import java.util.Objects;
 import io.sirix.access.ResourceConfiguration;
@@ -258,6 +259,25 @@ public final class ObjectNode extends AbstractTrailingCountFlyweightNode
   public void clearBinding() {
     this.page = null;
     this.ownerPage = null;
+  }
+
+  @Override
+  public void bindRow(final RowRecord record) {
+    page = null;
+    ownerPage = null;
+    nodeKey = record.nodeKey();
+    parentKey = record.parentKey();
+    rightSiblingKey = record.rightSiblingKey();
+    leftSiblingKey = record.leftSiblingKey();
+    firstChildKey = record.firstChildKey();
+    lastChildKey = record.lastChildKey();
+    previousRevision = record.previousRevision();
+    lastModifiedRevision = record.lastModifiedRevision();
+    childCount = record.childCount();
+    descendantCount = record.descendantCount();
+    hash = 0;
+    lazyFieldsParsed = true;
+    lazySource = null;
   }
 
   /** Check if this node is bound to a page MemorySegment. */

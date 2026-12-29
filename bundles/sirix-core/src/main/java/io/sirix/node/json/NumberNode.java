@@ -30,6 +30,8 @@ package io.sirix.node.json;
 
 import io.sirix.node.AbstractFlyweightNode;
 import io.sirix.node.LE;
+import io.sirix.page.row.RowPage;
+import io.sirix.page.row.RowRecord;
 import io.sirix.utils.ToStringHelper;
 import java.util.Objects;
 import io.sirix.access.ResourceConfiguration;
@@ -214,6 +216,34 @@ public final class NumberNode extends AbstractFlyweightNode
   public void clearBinding() {
     this.page = null;
     this.ownerPage = null;
+  }
+
+  @Override
+  public void bindRow(final RowRecord record) {
+    page = null;
+    ownerPage = null;
+    nodeKey = record.nodeKey();
+    parentKey = record.parentKey();
+    rightSiblingKey = record.rightSiblingKey();
+    leftSiblingKey = record.leftSiblingKey();
+    previousRevision = record.previousRevision();
+    lastModifiedRevision = record.lastModifiedRevision();
+    metadataParsed = true;
+    valueParsed = false;
+    lazySource = record.page();
+    valueOffset = record.valueReference();
+  }
+
+  @Override
+  public void detachRow() {
+    parseValueField();
+    lazySource = null;
+  }
+
+  /** The value of a view of a row page, which the lazy source is then. */
+  private void readRowValue() {
+    value = ((RowPage) lazySource).numberValue(valueOffset);
+    valueParsed = true;
   }
 
   public boolean isBound() {
@@ -835,6 +865,9 @@ public final class NumberNode extends AbstractFlyweightNode
         return PrimitiveNumberValue.NONE;
       }
       final BytesIn<?> bytes = createBytesIn(valueOffset);
+      if (bytes == null) {
+        return ((RowPage) lazySource).readPrimitive(valueOffset, valueOut, index);
+      }
       final byte tag = bytes.readByte();
       if (tag == NumberTypeTag.INTEGER) {
         valueOut[index] = DeltaVarIntCodec.decodeSigned(bytes);
@@ -1024,11 +1057,16 @@ public final class NumberNode extends AbstractFlyweightNode
     }
 
     BytesIn<?> bytesIn = createBytesIn(valueOffset);
+    if (bytesIn == null) {
+      readRowValue();
+      return;
+    }
     this.value = NodeKind.deserializeNumber(bytesIn);
     this.valueParsed = true;
   }
 
-  private BytesIn<?> createBytesIn(long offset) {
+  /** A cursor on the stored bytes, or {@code null} when the value is in a row page. */
+  private @Nullable BytesIn<?> createBytesIn(long offset) {
     if (lazySource instanceof MemorySegment segment) {
       var bytesIn = new MemorySegmentBytesIn(segment);
       bytesIn.position(offset);
@@ -1037,6 +1075,8 @@ public final class NumberNode extends AbstractFlyweightNode
       var bytesIn = new ByteArrayBytesIn(bytes);
       bytesIn.position(offset);
       return bytesIn;
+    } else if (lazySource instanceof RowPage) {
+      return null;
     } else {
       throw new IllegalStateException("Unknown lazy source type: " + lazySource.getClass());
     }

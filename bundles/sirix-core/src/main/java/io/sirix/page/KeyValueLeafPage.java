@@ -43,6 +43,8 @@ import io.sirix.page.pax.StringDictSketch;
 import io.sirix.page.pax.GlobalStringDictionaries;
 import io.sirix.page.pax.ResolvedGlobalStrings;
 import io.sirix.page.pax.StringRegion;
+import io.sirix.page.row.RowPage;
+import io.sirix.page.row.ShapeTable;
 import io.sirix.settings.Constants;
 import io.sirix.settings.DiagnosticSettings;
 import io.sirix.settings.Fixed;
@@ -573,6 +575,12 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    */
   private LazyChunkedBody lazyChunkedBody;
 
+  /**
+   * What a page has that was stored as rows (FMT-272), {@code null} for every other one. Such a page has
+   * no slotted frame until somebody needs one, see {@link #slottedForm()}.
+   */
+  private @Nullable RowLeaf rowLeaf;
+
   // ==================== CACHED PAGE HEADER VALUES ====================
   // Mirror of header fields from slottedPage MemorySegment.
   // All hot-path reads use these Java fields (zero MemorySegment overhead).
@@ -824,7 +832,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
         recordPersister, refsCopy, null, null, lastSlotIndex);
 
     // Deep-copy slotted page MemorySegment (primary data store)
-    if (slottedPage != null) {
+    if (slottedForm() != null) {
       // A whole-segment copy carries whatever the heap holds, poison included, so the source must
       // hold records rather than chunks first.
       refuseUnresolvedGlobalTags("copy-on-write deepCopy()");
@@ -1400,7 +1408,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    */
   public void completeDirectWrite(final int nodeKindId, final long nodeKey, final int slotOffset, final int recordBytes,
       final byte[] deweyIdBytes) {
-    if (slottedPage == null) {
+    if (slottedForm() == null) {
       throw new IllegalStateException("Direct write was not prepared on a slotted page");
     }
     checkSideSlotNumber(slotOffset);
@@ -1525,7 +1533,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * </p>
    */
   private void clearInlineSlotForOverflow(final int offset) {
-    if (slottedPage == null || !PageLayout.isSlotPopulated(slottedPage, offset)) {
+    if (slottedForm() == null || !PageLayout.isSlotPopulated(slottedPage, offset)) {
       return;
     }
     maybeInvalidateRegionsForExistingSlot(offset);
@@ -1980,7 +1988,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    *         deliberately return false so write/read singleton binders resolve their companion page
    */
   public boolean hasSlottedPageSlot(final long recordKey) {
-    if (slottedPage == null) {
+    if (slottedForm() == null) {
       return false;
     }
     final int offset =
@@ -1993,6 +2001,10 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    */
   public void ensureSlottedPage() {
     if (slottedPage != null) {
+      return;
+    }
+    if (rowLeaf != null) {
+      expandRows();
       return;
     }
     final MemorySegment allocated = segmentAllocator.allocate(PageLayout.INITIAL_PAGE_SIZE);
@@ -2090,7 +2102,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     assert !nodeHistoryRuns && !src.nodeHistoryRuns : "encoded pages are merged by mergeNodeHistory";
     src.refuseUnresolvedGlobalTags("the versioning combine's slotted-page copy");
     src.ensureAllChunks();
-    final MemorySegment srcSp = src.slottedPage;
+    final MemorySegment srcSp = src.slottedForm();
     if (srcSp == null) {
       return;
     }
@@ -2208,6 +2220,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   }
 
   public int getCachedPopulatedCount() {
+    if (slottedPage == null) {
+      slottedForm(); // which counts the slots of a page of rows
+    }
     return cachedPopulatedCount;
   }
 
@@ -2562,7 +2577,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
   /** A newly published carrier shadows the deferred copy of this slot from an older complete page. */
   private void clearSlotPreservation(final int slotNumber) {
-    final MemorySegment page = slottedPage;
+    final MemorySegment page = slottedForm();
     if (page == null) {
       return;
     }
@@ -2583,7 +2598,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    */
   private boolean hasLogicalCarrierShadowingPreservation(final int slotNumber, final KeyValueLeafPage completePage) {
     if (records != null && records[slotNumber] != null
-        || slottedPage != null && PageLayout.isSlotPopulated(slottedPage, slotNumber) || hasSideSlot(slotNumber)) {
+        || slottedForm() != null && PageLayout.isSlotPopulated(slottedPage, slotNumber) || hasSideSlot(slotNumber)) {
       return true;
     }
     final long nodeKey = (recordPageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slotNumber;
@@ -2597,7 +2612,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     }
     final MemorySegment completeSlottedPage = completePage == null
         ? null
-        : completePage.slottedPage;
+        : completePage.slottedForm();
     return completeSlottedPage == null || !PageLayout.isSlotPopulated(completeSlottedPage, slotNumber)
         || !completePage.isFusedOverflowDescriptor(slotNumber);
   }
@@ -2609,7 +2624,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * @return true if the slot needs preservation
    */
   public boolean isSlotMarkedForPreservation(int slotNumber) {
-    return slottedPage != null && PageLayout.isSlotPreserved(slottedPage, slotNumber);
+    return slottedForm() != null && PageLayout.isSlotPreserved(slottedPage, slotNumber);
   }
 
   /**
@@ -2619,7 +2634,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * @return a fresh long[16] copy, or null if slotted page is not initialized
    */
   public long[] getPreservationBitmap() {
-    if (slottedPage == null) {
+    if (slottedForm() == null) {
       return null;
     }
     final long[] copy = new long[BITMAP_WORDS];
@@ -2635,7 +2650,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * @return true if any slot in the preservation bitmap is set
    */
   public boolean hasPreservationSlots() {
-    return slottedPage != null && PageLayout.hasPreservedSlots(slottedPage);
+    return slottedForm() != null && PageLayout.hasPreservedSlots(slottedPage);
   }
 
 
@@ -2919,7 +2934,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
   private void validateDecompressedStringSlot(final KeyValueLeafPage source, final int slotNumber, final int nodeKindId,
       final byte[] rewritten) {
-    final MemorySegment sourcePage = source.slottedPage;
+    final MemorySegment sourcePage = source.slottedForm();
     if (sourcePage == null || !PageLayout.isSlotPopulated(sourcePage, slotNumber)) {
       throw new IllegalArgumentException("Source slot is not populated: " + slotNumber);
     }
@@ -3047,7 +3062,10 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     return true;
   }
 
-  /** Metadata descriptors are not complete inline values and must never be flyweight-bound. */
+  /**
+   * Metadata descriptors are not complete inline values and must never be flyweight-bound. This is a
+   * question about slots, so a page of rows makes them; {@link RowPage#hasOverflowValue} does not.
+   */
   public boolean isFusedOverflowDescriptor(final int slotNumber) {
     final int kindId = getSlotNodeKindId(slotNumber);
     return kindId == FUSED_OBJECT_NAMED_STRING_KIND_ID && isFusedObjectNamedStringOverflowDescriptor(slotNumber)
@@ -3282,7 +3300,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   /** Physical directory kind, intentionally ignoring the logical overflow sidecar. */
   public int getInlineSlotNodeKindId(final int slotNumber) {
     assert !nodeHistoryRuns : "an encoded page has no slots";
-    if (slottedPage == null || !PageLayout.isSlotPopulated(slottedPage, slotNumber)) {
+    if (slottedForm() == null || !PageLayout.isSlotPopulated(slottedPage, slotNumber)) {
       return 0;
     }
     return PageLayout.getDirNodeKindId(slottedPage, slotNumber);
@@ -3290,7 +3308,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
   /** Resolve scan bytes without ever binding a flyweight to sidecar-owned memory. */
   private MemorySegment scanRecordSegment(final int slotNumber) {
-    final MemorySegment page = slottedPage;
+    final MemorySegment page = slottedForm();
     if (page != null && PageLayout.isSlotPopulated(page, slotNumber)) {
       return page;
     }
@@ -3321,7 +3339,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    */
   public int getSlotNodeKindId(final int slotNumber) {
     assert !nodeHistoryRuns : "an encoded page has no slots";
-    final MemorySegment page = slottedPage;
+    final MemorySegment page = slottedForm();
     if (page != null && PageLayout.isSlotPopulated(page, slotNumber)) {
       return PageLayout.getDirNodeKindId(page, slotNumber);
     }
@@ -3957,7 +3975,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     // simple (and allocating) because the fast path covers every page
     // produced by the current writer; this branch only executes on
     // legacy-format pages read from older stores.
-    final MemorySegment sp = slottedPage;
+    final MemorySegment sp = slottedForm();
     final OverflowSlotSidecar sidecar = overflowSlotSidecar;
     if (sp == null && sidecar == null)
       return EMPTY_INT_ARRAY;
@@ -4346,7 +4364,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       }
       return;
     }
-    final MemorySegment sp = slottedPage;
+    final MemorySegment sp = slottedForm();
     if (sp == null || count == 0) {
       for (int i = 0; i < count; i++) {
         outPathNodeKeys[i] = -1L;
@@ -4416,7 +4434,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       }
       return;
     }
-    final MemorySegment sp = slottedPage;
+    final MemorySegment sp = slottedForm();
     if (sp == null || count == 0) {
       for (int i = 0; i < count; i++) {
         outParentKeys[i] = -1L;
@@ -4519,7 +4537,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   }
 
   private int[] buildObjectKeySlotsForNameKey(final Int2ObjectOpenHashMap<int[]> cache, final int fieldKey) {
-    final MemorySegment sp = slottedPage;
+    final MemorySegment sp = slottedForm();
     final OverflowSlotSidecar sidecar = overflowSlotSidecar;
     if (sp == null && sidecar == null)
       return EMPTY_INT_ARRAY;
@@ -4659,7 +4677,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     // One read of the field: a concurrent close() nulls it between a check and a second read,
     // and copying through the local at worst reads the recycled frame — which callers on shared
     // pages detect by validating isClosed() AFTER the copy (close sets its flag first).
-    final MemorySegment sp = slottedPage;
+    final MemorySegment sp = slottedForm();
     if (sp != null) {
       PageLayout.copyBitmapTo(sp, copy);
     }
@@ -4678,7 +4696,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     if (wordIndex < 0 || wordIndex >= BITMAP_WORDS) {
       throw new IndexOutOfBoundsException("wordIndex=" + wordIndex);
     }
-    final MemorySegment page = slottedPage;
+    final MemorySegment page = slottedForm();
     long word = page == null
         ? 0L
         : PageLayout.getBitmapWord(page, wordIndex);
@@ -4727,7 +4745,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * @return true if the slot is populated
    */
   public boolean hasSlot(int slotNumber) {
-    return slottedPage != null && PageLayout.isSlotPopulated(slottedPage, slotNumber);
+    return slottedForm() != null && PageLayout.isSlotPopulated(slottedPage, slotNumber);
   }
 
   /**
@@ -4748,6 +4766,132 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   public @Nullable DataRecord readNodeHistory(final long nodeKey) {
     assert nodeHistoryRuns : "a slotted page has no runs";
     return NodeHistoryFrame.lookup(slottedPage, nodeKey, StorageEngineReader.recordPageOffset(nodeKey), resourceConfig);
+  }
+
+  /** Make a page of rows, which owns {@code rowLeaf} and what it holds from here on. */
+  static KeyValueLeafPage ofRows(final long recordPageKey, final int revision,
+      final ResourceConfiguration resourceConfig, final Map<Long, PageReference> references, final RowLeaf rowLeaf) {
+    final KeyValueLeafPage page = new KeyValueLeafPage(recordPageKey, revision, IndexType.DOCUMENT, resourceConfig,
+        resourceConfig.areDeweyIDsStored, resourceConfig.recordPersister, references, null, null, -1);
+    page.rowLeaf = rowLeaf;
+    return page;
+  }
+
+  /** Merge the fragments of a page of which at least one has rows, newest first (FMT-272, rule 6). */
+  public static KeyValueLeafPage mergeRows(final List<? extends KeyValuePage<?>> fragments, final int revision) {
+    return RowLeaf.merge(fragments, revision);
+  }
+
+  @Nullable ResourceConfiguration resourceConfig() {
+    return resourceConfig;
+  }
+
+  /** Whether the page was stored as rows, or merged from a fragment that was (FMT-272). */
+  public boolean holdsRows() {
+    return rowLeaf != null;
+  }
+
+  /** Whether the page has rows that nobody can read before {@link #openRows}. */
+  public boolean needsShapes() {
+    final RowLeaf leaf = rowLeaf;
+    return leaf != null && !leaf.isOpen();
+  }
+
+  /**
+   * Check a page of rows and make it readable. The page must not be shared yet.
+   *
+   * @param shapes the shape table of the revision under which the page is read
+   * @throws SirixIOException if the page is damaged. It is closed then
+   */
+  public void openRows(final ShapeTable shapes) {
+    final RowLeaf leaf = rowLeaf;
+    if (leaf == null) {
+      throw new IllegalStateException("Page " + recordPageKey + " has no rows");
+    }
+    try {
+      leaf.open(recordPageKey, shapes, references);
+    } catch (final RuntimeException | Error failure) {
+      close();
+      throw failure;
+    }
+  }
+
+  /**
+   * The rows of the page, for a reader that asks for one slot. It is {@code null} when the page has slots:
+   * always for a page that was stored with them, and from the moment on in which somebody needed the
+   * slotted form of this one. A slot that no row covers can still be in {@link #slottedRest()} or have an
+   * overflow page.
+   */
+  public @Nullable RowPage rows() {
+    final RowLeaf leaf = rowLeaf;
+    return slottedPage != null || leaf == null
+        ? null
+        : leaf.rows(recordPageKey);
+  }
+
+  /** The slots that a page of rows has from fragments in the slotted form, {@code null} without one. */
+  public @Nullable KeyValueLeafPage slottedRest() {
+    final RowLeaf leaf = rowLeaf;
+    return leaf == null
+        ? null
+        : leaf.rest();
+  }
+
+  /** Whether the page has its records in some form, which a closed one has not. */
+  public boolean isReadable() {
+    return slottedPage != null || rowLeaf != null;
+  }
+
+  /** The slotted frame if the page has one now; {@link #getSlottedPage()} makes one of a page of rows. */
+  public @Nullable MemorySegment slottedPageIfPresent() {
+    return slottedPage;
+  }
+
+  /**
+   * The slotted frame, made of the rows if there is none. Whoever wants slots of any kind asks here and
+   * not the field, or a page of rows would look like an empty one. For a page that has slots this is
+   * the null check that its callers make anyway.
+   */
+  private @Nullable MemorySegment slottedForm() {
+    final MemorySegment page = slottedPage;
+    return page != null || rowLeaf == null
+        ? page
+        : expandRows();
+  }
+
+  private synchronized @Nullable MemorySegment expandRows() {
+    final RowLeaf leaf = rowLeaf;
+    if (slottedPage != null || leaf == null) {
+      return slottedPage;
+    }
+    final MemorySegment frame = leaf.expand(recordPageKey, revision, areDeweyIDsStored, segmentAllocator);
+    // The frame last: whoever sees it has to see its bytes and the numbers that belong to it.
+    slottedPageCapacity = (int) frame.byteSize();
+    cachedHeapEnd = PageLayout.getHeapEnd(frame);
+    cachedHeapUsed = PageLayout.getHeapUsed(frame);
+    cachedPopulatedCount = PageLayout.getPopulatedCount(frame);
+    publishSlottedPage(frame.reinterpret(slottedPageCapacity));
+    return slottedPage;
+  }
+
+  /** The slotted side images, for {@link RowLeaf}. */
+  @Nullable OverflowSlotSidecar overflowSlotSidecar() {
+    return overflowSlotSidecar;
+  }
+
+  /** Move a page that takes no more slots into the smallest frame that holds it. */
+  void shrinkFrame() {
+    final int used = PageLayout.HEAP_START + cachedHeapEnd;
+    if (slottedPage == null || used > slottedPageCapacity >>> 1) {
+      return;
+    }
+    final MemorySegment smaller = segmentAllocator.allocate(used);
+    if (smaller.byteSize() >= slottedPageCapacity) {
+      segmentAllocator.release(smaller);
+      return;
+    }
+    MemorySegment.copy(slottedPage, 0, smaller, 0, used);
+    setSlottedPage(smaller);
   }
 
   /** Wrap a filled node-history frame, which the page owns from here on. */
@@ -5053,7 +5197,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
     // Second pass: collect slot indices using Brian Kernighan's algorithm
     for (int wordIndex = 0; wordIndex < BITMAP_WORDS; wordIndex++) {
-      if (slottedPage == null)
+      if (slottedForm() == null)
         break;
       final long word = PageLayout.getBitmapWord(slottedPage, wordIndex);
       long remaining = word;
@@ -5107,7 +5251,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       throw new NullPointerException("consumer");
     }
     int processed = 0;
-    final MemorySegment page = slottedPage;
+    final MemorySegment page = slottedForm();
     for (int wordIndex = 0; wordIndex < BITMAP_WORDS; wordIndex++) {
       if (page == null)
         break;
@@ -5193,7 +5337,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * @return number of populated slots
    */
   public int populatedSlotCount() {
-    return slottedPage != null
+    return slottedForm() != null
         ? PageLayout.countPopulatedSlots(slottedPage)
         : 0;
   }
@@ -5204,7 +5348,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * @return true if all 1024 slots are populated
    */
   public boolean isFullyPopulated() {
-    return slottedPage != null && PageLayout.countPopulatedSlots(slottedPage) == PageLayout.SLOT_COUNT;
+    return slottedForm() != null && PageLayout.countPopulatedSlots(slottedPage) == PageLayout.SLOT_COUNT;
   }
 
   /**
@@ -5271,7 +5415,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * @return the slotted page segment, or null if not yet initialized
    */
   public MemorySegment getSlottedPage() {
-    final MemorySegment sp = slottedPage;
+    final MemorySegment sp = slottedForm();
     if (DEBUG_MEMORY_LEAKS && sp == null && isClosed()) {
       LOGGER.error("Use-after-close: null slottedPage observed on page {} ({}, rev={}, guards={}) by thread {}",
           recordPageKey, indexType, revision, guardCount.get(), Thread.currentThread().getName(), closeSite);
@@ -5316,7 +5460,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
   @Override
   public int getUsedSlotsSize() {
-    final int inlineBytes = slottedPage != null
+    final int inlineBytes = slottedForm() != null
         ? cachedHeapUsed
         : 0;
     final OverflowSlotSidecar sidecar = overflowSlotSidecar;
@@ -5326,7 +5470,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   }
 
   public int getSlotMemoryByteSize() {
-    final int inlineBytes = slottedPage != null
+    final int inlineBytes = slottedForm() != null
         ? (nodeHistoryRuns
             ? NodeHistoryFrame.LANES
             : PageLayout.HEAP_START) + cachedHeapEnd
@@ -5352,13 +5496,13 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   }
 
   public boolean isSlotSet(int slotNumber) {
-    return slottedPage != null && PageLayout.isSlotPopulated(slottedPage, slotNumber);
+    return slottedForm() != null && PageLayout.isSlotPopulated(slottedPage, slotNumber);
   }
 
   @Override
   public MemorySegment getSlot(int slotNumber) {
     assert !nodeHistoryRuns : "an encoded page has no slots";
-    if (slottedPage == null || !PageLayout.isSlotPopulated(slottedPage, slotNumber)) {
+    if (slottedForm() == null || !PageLayout.isSlotPopulated(slottedPage, slotNumber)) {
       return null;
     }
     final int heapOffset = heapOffsetOf(slottedPage, slotNumber);
@@ -5509,7 +5653,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
     final OverflowSlotSidecar sidecar = overflowSlotSidecar;
     if (sidecar != null && sidecar.has(slotNumber)
-        && (slottedPage == null || !PageLayout.isSlotPopulated(slottedPage, slotNumber))) {
+        && (slottedForm() == null || !PageLayout.isSlotPopulated(slottedPage, slotNumber))) {
       final int oldTotalLength = sidecar.imageLength(slotNumber);
       if (oldTotalLength < PageLayout.DEWEY_ID_TRAILER_SIZE) {
         throw new IllegalStateException("Truncated side-slot Dewey trailer for slot " + slotNumber);
@@ -5694,7 +5838,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
   @Override
   public MemorySegment getDeweyId(int offset) {
-    final MemorySegment page = slottedPage;
+    final MemorySegment page = slottedForm();
     if (page != null && PageLayout.isSlotPopulated(page, offset)) {
       return PageLayout.getDeweyId(page, offset);
     }
@@ -5771,6 +5915,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
   @Override
   public int size() {
+    if (slottedPage == null && rowLeaf != null) {
+      return rowLeaf.size(recordPageKey, references);
+    }
     int count = getNumberOfNonNullEntries();
     if (references.isEmpty()) {
       return count;
@@ -6189,6 +6336,10 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       publishSlottedPage(null);
       slottedPageCapacity = 0;
     }
+    if (rowLeaf != null) {
+      rowLeaf.close();
+      rowLeaf = null;
+    }
 
     clearFsstBinding();
 
@@ -6225,6 +6376,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     if (frame != null && FrameSlotAllocator.indexForSize(frame.byteSize()) == classIdx) {
       return true;
     }
+    if (rowLeaf != null && rowLeaf.holdsFrameOfClass(classIdx)) {
+      return true;
+    }
     final OverflowSlotSidecar sidecar = overflowSlotSidecar;
     if (sidecar != null && sidecar.releasesFrameOfClass(classIdx)) {
       return true;
@@ -6248,6 +6402,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     long pageBytes = slottedPage != null
         ? slottedPageCapacity + pendingChunkBytes()
         : 0L;
+    if (rowLeaf != null) {
+      pageBytes += rowLeaf.retainedBytes();
+    }
     final OverflowSlotSidecar sidecar = overflowSlotSidecar;
     if (sidecar != null) {
       pageBytes = Math.addExact(pageBytes, sidecar.retainedBytes());
@@ -6668,7 +6825,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     if (regionTable == null && cachedNumberHeader == null && cachedStringHeader == null && regionDeriveAttempted == 0) {
       return;
     }
-    final MemorySegment sp = slottedPage;
+    final MemorySegment sp = slottedForm();
     if (sp == null || !PageLayout.isSlotPopulated(sp, slotOffset)) {
       return;
     }
@@ -6800,7 +6957,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       return null; // mid-close — nothing to derive from
     }
     try {
-      if (slottedPage == null) {
+      if (slottedForm() == null) {
         return null; // deliberately unmemoized: there was nothing to walk
       }
       encoded = collectAndEncodeNumberRegion();
@@ -6873,7 +7030,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * @return the encoded payload, or {@code null} when the page holds no long-typed values
    */
   private byte[] collectAndEncodeNumberRegion() {
-    final MemorySegment sp = slottedPage;
+    final MemorySegment sp = slottedForm();
     if (sp == null) {
       return null;
     }
@@ -6973,7 +7130,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       ThreadLocal.withInitial(() -> new Int2IntOpenHashMap(16));
 
   private byte @Nullable [] tryBuildDoubleRegionFromSlottedPage() {
-    final MemorySegment sp = slottedPage;
+    final MemorySegment sp = slottedForm();
     if (sp == null) {
       return null;
     }
@@ -7227,7 +7384,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       return null; // mid-close — nothing to derive from
     }
     try {
-      if (slottedPage == null) {
+      if (slottedForm() == null) {
         return null; // deliberately unmemoized: there was nothing to walk
       }
       encoded = collectAndEncodeStringRegion();
@@ -7303,7 +7460,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   }
 
   private byte[] collectAndEncodeStringRegion() {
-    final MemorySegment sp = slottedPage;
+    final MemorySegment sp = slottedForm();
     if (sp == null) {
       return STRING_BUILD_RETRY;
     }
@@ -7581,7 +7738,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       return; // mid-close — nothing to derive from
     }
     try {
-      if (slottedPage == null) {
+      if (slottedForm() == null) {
         return; // deliberately unmemoized: there was nothing to walk
       }
       built = collectAndEncodeNameKeyRegion();
@@ -7625,7 +7782,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    *         whenever {@link RecordOrdinalRegion#encode} refuses the linkage
    */
   private byte[][] collectAndEncodeNameKeyRegion() {
-    final MemorySegment sp = slottedPage;
+    final MemorySegment sp = slottedForm();
     if (sp == null) {
       return new byte[2][];
     }
@@ -7775,7 +7932,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * state, decided from two volatile reads and a few payload probes with no lock.
    */
   private int pendingDerivations(final int kindMask) {
-    if (slottedPage == null || overflowSlotSidecar != null) {
+    if (slottedForm() == null || overflowSlotSidecar != null) {
       return 0;
     }
     final int attempted = regionDeriveAttempted;
@@ -7885,7 +8042,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       return null; // mid-close — nothing to derive from
     }
     try {
-      if (slottedPage == null) {
+      if (slottedForm() == null) {
         return null; // deliberately unmemoized: there was nothing to walk
       }
       encoded = collectAndEncodeBooleanRegion();
@@ -7924,7 +8081,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    *         dictionary overflows what the region encodes
    */
   private byte[] collectAndEncodeBooleanRegion() {
-    final MemorySegment sp = slottedPage;
+    final MemorySegment sp = slottedForm();
     if (sp == null) {
       return null;
     }
@@ -8058,7 +8215,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
   @Override
   public MemorySegment slots() {
-    return slottedPage;
+    return slottedForm();
   }
 
   @Override

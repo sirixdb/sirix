@@ -29,6 +29,8 @@
 package io.sirix.node.json;
 
 import io.sirix.node.AbstractFlyweightNode;
+import io.sirix.page.row.RowPage;
+import io.sirix.page.row.RowRecord;
 import io.sirix.utils.ToStringHelper;
 import java.util.Arrays;
 import java.util.Objects;
@@ -248,6 +250,37 @@ public final class StringNode extends AbstractFlyweightNode
     this.ownerPage = null;
   }
 
+  @Override
+  public void bindRow(final RowRecord record) {
+    page = null;
+    ownerPage = null;
+    nodeKey = record.nodeKey();
+    parentKey = record.parentKey();
+    rightSiblingKey = record.rightSiblingKey();
+    leftSiblingKey = record.leftSiblingKey();
+    previousRevision = record.previousRevision();
+    lastModifiedRevision = record.lastModifiedRevision();
+    metadataParsed = true;
+    valueParsed = false;
+    lazySource = record.page();
+    valueOffset = record.valueReference();
+    isCompressed = false;
+    fsstSymbolTable = null;
+    decodedValue = null;
+  }
+
+  @Override
+  public void detachRow() {
+    parseValueField();
+    lazySource = null;
+  }
+
+  /** The value of a view of a row page, which the lazy source is then. */
+  private void readRowValue() {
+    value = ((RowPage) lazySource).text(valueOffset);
+    valueParsed = true;
+  }
+
   public boolean isBound() {
     return page != null;
   }
@@ -336,7 +369,11 @@ public final class StringNode extends AbstractFlyweightNode
     if (expected == null) {
       return false;
     }
-    if (page != null && !valueParsed) {
+    if (page == null) {
+      if (!valueParsed && lazySource instanceof RowPage rows) {
+        return rows.isText(valueOffset, expected);
+      }
+    } else if (!valueParsed) {
       final int payloadFieldOff =
           page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.STRVAL_PAYLOAD) & 0xFF;
       final long payloadStart = dataRegionStart + payloadFieldOff;
@@ -1009,6 +1046,10 @@ public final class StringNode extends AbstractFlyweightNode
     }
 
     BytesIn<?> bytesIn = createBytesIn(valueOffset);
+    if (bytesIn == null) {
+      readRowValue();
+      return;
+    }
 
     // Read compression flag (1 byte: 0 = none, 1 = FSST)
     this.isCompressed = bytesIn.readByte() == 1;
@@ -1022,7 +1063,7 @@ public final class StringNode extends AbstractFlyweightNode
   /**
    * Create a BytesIn for reading from the lazy source at the given offset.
    */
-  private BytesIn<?> createBytesIn(long offset) {
+  private @Nullable BytesIn<?> createBytesIn(long offset) {
     if (lazySource instanceof MemorySegment segment) {
       var bytesIn = new MemorySegmentBytesIn(segment);
       bytesIn.position(offset);
@@ -1031,6 +1072,8 @@ public final class StringNode extends AbstractFlyweightNode
       var bytesIn = new ByteArrayBytesIn(bytes);
       bytesIn.position(offset);
       return bytesIn;
+    } else if (lazySource instanceof RowPage) {
+      return null;
     } else {
       throw new IllegalStateException("Unknown lazy source type: " + lazySource.getClass());
     }

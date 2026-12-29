@@ -131,7 +131,7 @@ public final class GoldenFormatTest {
           // IDs 7 and 14 are retired (FMT-224) and ID 20 is reserved (FMT-225).
           + "VECTORPAGE=15,PROJECTIONPAGE=16,VALIDTIMEPAGE=17,TEMPORAL_AGGREGATEPAGE=18,CHANGE_LOGPAGE=19,"
           // ID 22 is reserved for the row page (FMT-269).
-          + "NODE_HISTORY_PAGE=21,SHAPE_TABLE_PAGE=23";
+          + "NODE_HISTORY_PAGE=21,ROW_PAGE=22,SHAPE_TABLE_PAGE=23";
 
   // ID 2 is retired (FMT-224) and ID 14 is reserved (FMT-225).
   private static final String GOLDEN_INDEX_TYPE_IDS =
@@ -321,7 +321,7 @@ public final class GoldenFormatTest {
   }
 
   /** The retired and reserved IDs of each registry, written out from FMT-224 and FMT-225. */
-  private static final int[] RESERVED_PAGE_KIND_IDS = {7, 14, 20, 22};
+  private static final int[] RESERVED_PAGE_KIND_IDS = {7, 14, 20};
   private static final int[] RESERVED_NODE_KIND_IDS = {17, 18, 19, 26, 46, 47, 55};
   private static final int[] RESERVED_INDEX_TYPE_IDS = {2, 14};
 
@@ -380,15 +380,13 @@ public final class GoldenFormatTest {
   @Test
   @Verifies("FMT-269")
   public void rowFormReservationsArePinned() {
-    assertEquals(22, FormatReservations.RESERVED_PAGE_KIND_ID_ROW_PAGE);
     assertEquals(0xFFFF_0000_0000_0000L, FormatReservations.RESERVED_ROW_PAGE_DICTIONARY_BITS);
     assertEquals(1, FormatReservations.RESERVED_ROW_PAGE_TEXT_CODED_BIT);
     assertEquals(14, FormatReservations.RESERVED_VALUE_CLASS_TIME_MICROSECONDS);
     assertEquals(15, FormatReservations.RESERVED_VALUE_CLASS_TIME_WITH_OFFSET);
 
     final String notYet = " and is not supported in this version; the page was written by a newer version";
-    assertEquals("the row form of document pages",
-        purpose(assertThrows(IllegalStateException.class, () -> PageKind.getKind((byte) 22)).getMessage(), notYet));
+    assertEquals(PageKind.ROW_PAGE, PageKind.getKind((byte) 22));
     assertEquals("trained dictionaries",
         purpose(FormatReservations.refusedRowPageDictionaryMessage(7), notYet));
     assertTrue(FormatReservations.refusedRowPageDictionaryMessage(7).contains("7"));

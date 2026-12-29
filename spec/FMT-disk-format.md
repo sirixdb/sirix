@@ -2061,10 +2061,10 @@ page. Pin the bytes of a reference with a hash in every body.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [RowPageEncoder.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageEncoder.java); [FormatReservations.java](../bundles/sirix-core/src/main/java/io/sirix/page/FormatReservations.java):`RESERVED_PAGE_KIND_ID_ROW_PAGE` **Planned:** RowPageImage.java.
+- **Code:** [RowPageEncoder.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageEncoder.java); [RowPageImage.java](../bundles/sirix-core/src/main/java/io/sirix/page/RowPageImage.java); [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`ROW_PAGE`
 - **Verified by:** No existing test mapped. **Planned:** RowPageConformanceTest.java, RowPagePropertyTest.java, RowPageStoreRoundTripTest.java.
 - **Evidence class:** code+test
-- **Gap/note:** Written on 2026-12-28 for the row form of document pages, FMT-260 to FMT-273. The encoder, the decoder and the page checks exist and are called by tests only: no writer emits page kind 22 and the page reader refuses it by name until the reader of FMT-272 lands. What is built, the choices a maintainer could take differently and their price are in [ROW_FORM_BUILD.md](../docs/ROW_FORM_BUILD.md).
+- **Gap/note:** Written on 2026-12-28 for the row form of document pages, FMT-260 to FMT-273. The encoder, the decoder, the page checks and the reader (FMT-272) exist. No writer that a user can reach emits page kind 22. What is built, the choices a maintainer could take differently and their price are in [ROW_FORM_BUILD.md](../docs/ROW_FORM_BUILD.md).
 
 A leaf page of the document index (index type 0) of a JSON resource has one of two forms: the
 *slotted form*, which is the record page of kind 1, or the *row form*, a *row page* of kind `22`.
@@ -2090,7 +2090,7 @@ The image consists of these fields in this order and ends after the last one:
 | page revision | varint | 0 to 2^31 - 1 |
 | salt | 8 | only with flag `0x01`: the salt of FMT-206, not zero |
 | overflow count, hash form, slots, keys, hashes | varint, byte, 2 each, 8 each, 8 each | only with flag `0x02`: 1 to 1,024 references, in the form of FMT-241 and FMT-249 |
-| body | rest | FMT-262. It has at least one row |
+| body | rest | FMT-262. It has at least one row and at most 262,080 bytes |
 
 The page has no index type: a row page is a page of the document index, and a page read for another
 index MUST be refused.
@@ -2104,8 +2104,8 @@ classes without a reference, and a referenced slot with another class, MUST be r
 page with a salt and overflow references. For arbitrary records, and for every document page of a store
 of the bitemporal generator and of a JSON store with texts, times of day, deep nesting and large values,
 require that the decoded page has the record images of the page that was encoded, byte for byte, the same
-removed markers and the same references. Require that the page reader refuses kind 22 by name while the
-reader does not exist, and that a store holds no page of this kind.
+removed markers and the same references. Require that a page of kind 22 is refused where a page of another
+index is expected, and that a store holds no page of this kind.
 
 ### FMT-261 — Rows and shapes
 
@@ -2353,7 +2353,8 @@ and compare. The property test of FMT-262 covers arbitrary mixtures.
 - **Gap/note:** The rule and the refusals of the encoder exist; the writer that asks them does not yet. The accounts were added to the rule of the design: with that rule alone 18 of 20,725 ClickBench pages got the row form, with them 20,578 ([ROW_FORM_BUILD.md](../docs/ROW_FORM_BUILD.md)).
 
 A page that a transaction is changing has the slotted form in memory. The form on storage is chosen
-each time the page is written. A writer MUST take the row form when none of the following holds and the
+each time the page is written. It decides about bytes only: whichever form a page gets, every read gives the
+same answer (FMT-272). A writer MUST take the row form when none of the following holds and the
 image of the row page, together with the bytes that its new shapes count for, takes at
 most 90 % of the bytes of the slotted form, both before the codec of the page frame (FMT-220). It MUST take the slotted form otherwise. The choice of one
 page never fails a commit.
@@ -2367,6 +2368,7 @@ page never fails a commit.
 | 1,024 records in a shape, 1,024 rows, 1,024 shapes on a page | cannot be passed: a page has 1,024 slots |
 | a name key or path node key outside the range of a signed 32-bit integer | slotted form |
 | a link to a node key below 0, or a page key above 2^53 - 1 | slotted form |
+| a body of more than 262,080 bytes, which with its table would not fit the largest frame of page memory | slotted form |
 | a record in the overflow-slot sidecar of FMT-201's record page | slotted form |
 | a text compressed with FSST (string payload flag 1) | slotted form; a writer that wants the row form encodes the page before texts are compressed |
 | a value above the inline limit of 1,023 bytes | overflow page, as in the slotted form |
@@ -2394,7 +2396,9 @@ A shape of b bytes on pages that each save d therefore enters the table with the
 pages, and one that no other page has never does. The bytes that a page does not pay for itself were lost
 before by declined pages, so a store is, but for the rounding, never larger by more than declined pages would have saved.
 The accounts are in memory only. They outlive a transaction, a process MAY forget them at any time, and
-it does so with its shapes. They hold a limited number of shapes. A new one takes the place of the smallest account of four that its
+it does so with its shapes. After a restart every account is empty: shapes that are in the table stay in it, and pages
+of known shapes get the row form at once; a shape that was not yet paid for begins again, so some more pages get the
+slotted form. Two processes that write the same history can therefore store different forms, and never different answers. They hold a limited number of shapes. A new one takes the place of the smallest account of four that its
 hash allows, of the first of equal ones, and a shape that is pushed out begins again.
 
 **Acceptance criteria.** For each row of the table build the page on both sides of the limit. Require
@@ -2576,7 +2580,6 @@ says what it is reserved for:
 
 | Value | Where | Reserved for |
 |---|---|---|
-| page kind `22` | page kinds (FMT-201) | the row page itself, until its reader exists; then it is assigned |
 | bits 48–63 of the header, not zero | body of a row page | the number of a trained dictionary that the second layer of the page was compressed with |
 | bit 0 of a text descriptor | columns of a row page | texts coded with a symbol table |
 | value class `14` | shapes | a time with microseconds, as two fields: day and microsecond of the day |
@@ -2599,7 +2602,7 @@ for a free neighbour one that does not.
 - **Code:** [ResourceShapes.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/ResourceShapes.java); [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`shapes`
 - **Verified by:** [ShapeTableStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/ShapeTableStoreConformanceTest.java); [ShapeTableCrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/ShapeTableCrashRecoveryTest.java)
 - **Evidence class:** code+test
-- **Gap/note:** Row pages themselves appear in no store yet, so the last paragraph has nothing to act on.
+- **Gap/note:** No writer that a user can reach stores a row page yet; the tests of the reader do.
 
 A row page does not describe itself. Whoever reads one MUST find its shapes through the revision root:
 the revision under which the page is read, slot 14 of its root, the shape-table page, its older
@@ -2651,39 +2654,89 @@ shapes byte for byte with those of a build in which the feature cannot be reache
 ### FMT-272 — Row pages are read in place
 
 - **Level:** MUST
-- **Status:** open
+- **Status:** partial
 - **Since:** 1.0
-- **Code:** Not written yet.
-- **Verified by:** No existing test mapped. **Planned:** the reader's session derives them from the acceptance criteria.
-- **Evidence class:** doc-only
-- **Gap/note:** For the session that builds the reader. Nothing here is implemented. The prototype met these rules; its counts are in [ROW_FORM_BUILD.md](../docs/ROW_FORM_BUILD.md).
+- **Code:** [RowPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPage.java); [RowPageOpener.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageOpener.java); [RowRecord.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowRecord.java); [RowLeaf.java](../bundles/sirix-core/src/main/java/io/sirix/page/RowLeaf.java); [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java); [AbstractNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeReadOnlyTrx.java)
+- **Verified by:** [RowPageReaderConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageReaderConformanceTest.java); [RowPageReaderPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageReaderPropertyTest.java); [RowLeafConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowLeafConformanceTest.java); [RowFragmentMergePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowFragmentMergePropertyTest.java); [RowCursorConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/RowCursorConformanceTest.java) **Planned:** RowReadAllocationBudgetTest.java.
+- **Evidence class:** code+test
+- **Gap/note:** The reader exists, the writer does not: a store gets row pages through a switch of the tests only. The scans of the query module read a row page through its slotted form (rule 11) until they can read rows. The place where every other reader of loaded pages stands is listed in [ROW_FORM_BUILD.md](../docs/ROW_FORM_BUILD.md).
 
-A row page in memory MUST keep its body as it is stored. Opening it adds a small table and expands
-nothing: a directory from slot to row that is read in one cache line and without a search, the bases,
-widths and places of the five lanes, and for each shape and value its place, base and width. Eight bytes
-that may be read and are ignored stand behind the body.
+1. *Same answer.* For each of the 1,024 node keys of a page a reader MUST give from a row page the
+   answer that it gives from the slotted form of the same records: the kind, every link, both counts, the
+   name, the path, both revisions, and the value with its type and its exact bytes.
 
-*Lookup.* The record of a slot is the record at the same distance in the shape of its row. The table in
-memory of the shapes holds each record in 32 bytes, so that a move inside a row is an addition.
+2. *States of a slot.*
 
-*Fragments* of a page, of both forms, are merged without expanding row pages. The newest fragment that
-says something of a slot wins, a removed marker included. What is left of an older row stays a row with
-fewer slots.
+   | On the page | Answer |
+   |---|---|
+   | a row covers the slot, with any class but the two overflow classes | the record of the row |
+   | a row covers it with class *overflow text* or *overflow number* | the record in the overflow page of the slot |
+   | a row of removed markers covers it | no record, whatever an older fragment has |
+   | no row covers it, the page has an overflow reference for it | the record in the overflow page |
+   | neither | this fragment says nothing; without another fragment there is no record |
 
-*Changing a page.* The first change of a page in a transaction gives it the slotted form, record by
-record, exactly as it was before it was encoded (FMT-260).
+3. *Opening.* The body stays as it is stored. A reader MUST make every check of FMT-268 for opening
+   once, before anything is read from the page, and not once more for each read. It adds a small table
+   and MUST NOT build anything for a record: the table grows with the rows, with the different shapes
+   and with the values of these shapes, and a page with the same rows, shapes and values has a table of the same size
+   however many records a shape has. Body and table are page memory: they are in one block, are counted in the memory of the page and are released with it.
+   Opening leaves nothing on the heap that grows with the page.
 
-*Checks.* A read of a value checks its bounds, as today. The rules of FMT-268 for opening hold when the
-page is opened, not once more per read.
+4. *Unknown shape.* A page that names a number that the table of its revision does not have MUST be
+   refused when it is opened, with the page key, the number and the size of the table. It is not kept in a
+   cache, and every other page stays readable.
 
-*Work.* A scan of one numeric path has a budget in cache lines per value. Reading a text that repeats on
-the page finds it without going through the dictionary: a page dictionary is resolved once when the page
-is opened, and its bytes stay as they are.
+5. *Lookup.* The row of a slot MUST be found in one block of 64 bytes of the table and without a search
+   when no more than five rows start in the 32 or 64 slots of the block, and with one more read
+   otherwise. The record is the one at the same distance in the shape of the row. A record of a shape
+   takes 32 bytes in memory, so a move inside a row is an addition.
 
-**Acceptance criteria.** Read every record of every revision through the cursor and through typed views
-in stores of both forms and compare with a model, under every versioning type and with fragments of
-mixed forms. Budgets for cache lines per value of a scan, page reads and allocated bytes of a point
-read, a walk of an object and a merge.
+6. *Fragments.* What a page says is merged from its fragments, newest first, and each slot is decided by the newest
+   fragment that says something about it (rule 2): a row, a removed marker or an overflow reference of a
+   newer fragment hides every older one. This holds for fragments of both forms in any order and under
+   each versioning type. A row page MUST NOT be expanded for a merge: the bodies are kept as they are,
+   and what is left of an older row is one row for each run of slots left. A fragment
+   from which nothing is left is not kept. A fragment with another page key MUST be refused.
+
+7. *Links* are node keys, whether they stay in the row, leave the row or leave the page. An object
+   whose fields reach over several pages reads as in the slotted form.
+
+8. *Typed views.* A node of any kind of FMT-261 that a reader hands out MUST answer every accessor of
+   its type as the node from the slotted form does. A view of the cursor may read its value later, from
+   the page that the cursor holds. A copy that outlives the position of the cursor MUST NOT refer to the
+   page.
+
+9. *Values.* A number has the type of its tag and the same bits. A text has the bytes it was written with;
+   a text that is stored as a time is written from the table of months (FMT-263), and as a number it is what any
+   text is, no number. That table is part of a native image.
+
+10. *Changing a page.* The first change of a page in a transaction gives it the slotted form, record by
+    record, exactly as it was before it was encoded (FMT-260). The page in the cache that readers use does not change for them.
+
+11. *Everything else that reads a loaded page* MUST get the slotted form of the page, or MUST refuse the page
+    with an error that names it. It MUST NOT take a row page for an empty page, nor for one without
+    the slot it asks for. The slotted form is made at most once for a page in memory, on the first
+    need, and is counted in its memory.
+
+12. *Regions.* A row page has no region table. A reader that asks for regions only MUST get the answer that the page has
+    none, which sends it to the page itself.
+
+*Work.* A move of the cursor, reading a number, a link, a name or a revision allocates nothing. Reading a
+text allocates the text and nothing else. A text that repeats on the page is found without reading the
+descriptor of its dictionary. Reading a page of the slotted form takes no instruction, no byte and no
+page read more than in a build without row pages, but for one test of a field where a page is loaded.
+
+**Acceptance criteria.** Rules 1, 7, 8 and 9: for every record kind, value class and link form compare
+every accessor with the view of the slotted form, for pages written by hand and for arbitrary pages, through a page and
+through a cursor over a store. Rule 2: a page with a slot in each state. Rule 3: the memory
+of a page before and after opening and closing, tables of two pages that differ only in the records of a shape, and each damaged
+page of FMT-268. Rule 4: a page with the number behind the last one. Rule 5: moves to every slot in random
+order, with 1, 5, 6, 96, 97 and 1,024 rows. Rule 6: arbitrary chains of 1 to 8 fragments of both forms against a model that
+applies them slot by slot, under all four versioning types. Rule 10: change one record and compare
+all others with their images. Rule 11: compare every public method of a page that reads slots with the page in the slotted
+form, and require that a store with row pages gives the answers of the same store without. Rule 12: a reader of
+regions on a store with row pages. Work: budgets for allocated bytes and page reads of a
+point read, a walk of an object, a scan of one path and a merge.
 
 ### FMT-273 — No record is lost by the row form
 
@@ -3619,7 +3672,7 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-269 | See [FMT-269 evidence and remaining gaps](#fmt-269--room-left-in-the-row-form). | partial |
 | FMT-270 | See [FMT-270 evidence and remaining gaps](#fmt-270--recovery-export-and-page-tools-with-shapes). | partial |
 | FMT-271 | See [FMT-271 evidence and remaining gaps](#fmt-271--cost-of-the-row-form-where-it-is-not-used). | partial |
-| FMT-272 | See [FMT-272 evidence and remaining gaps](#fmt-272--row-pages-are-read-in-place). | open |
+| FMT-272 | See [FMT-272 evidence and remaining gaps](#fmt-272--row-pages-are-read-in-place). | partial |
 | FMT-273 | See [FMT-273 evidence and remaining gaps](#fmt-273--no-record-is-lost-by-the-row-form). | partial |
 | FMT-301 | [HOTInvariantValidator.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidator.java); [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java) **Planned:** HOTFanoutConformance: inject one-child nodes at every production constructor/decoder/publish boundary; delete down to one child, cold reopen, then scan and point lookup. | designed |
 | FMT-302 | [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java); [HOTStructuralPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralPropertyTest.java) **Planned:** HOTHeightBoundConformance: independent encoded-key discriminative-position oracle; empty/leaf-only/one-indirect conventions; ascending, descending, shuffled, long common-prefix and variable-length/prefix keys; valid boundaries and malformed repeated/decreasing/undefined/out-of-range leading positions; assert h <= D and D <= 8*L after mutation and cold reopen, across node types; compare lookup/scan with an ordered-map oracle. | designed |

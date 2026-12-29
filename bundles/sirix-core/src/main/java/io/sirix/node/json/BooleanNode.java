@@ -29,6 +29,7 @@
 package io.sirix.node.json;
 
 import io.sirix.node.AbstractFlyweightNode;
+import io.sirix.page.row.RowRecord;
 import io.sirix.utils.ToStringHelper;
 import java.util.Objects;
 import io.sirix.access.ResourceConfiguration;
@@ -219,6 +220,21 @@ public final class BooleanNode extends AbstractFlyweightNode
   public void clearBinding() {
     this.page = null;
     this.ownerPage = null;
+  }
+
+  @Override
+  public void bindRow(final RowRecord record) {
+    page = null;
+    ownerPage = null;
+    nodeKey = record.nodeKey();
+    parentKey = record.parentKey();
+    rightSiblingKey = record.rightSiblingKey();
+    leftSiblingKey = record.leftSiblingKey();
+    previousRevision = record.previousRevision();
+    lastModifiedRevision = record.lastModifiedRevision();
+    value = record.booleanValue();
+    lazyFieldsParsed = true;
+    lazySource = null;
   }
 
   /** Check if this node is bound to a page MemorySegment. */

@@ -4,9 +4,11 @@
 package io.sirix.page.row;
 
 import io.sirix.exception.SirixIOException;
+import io.sirix.node.LE;
 import io.sirix.page.FormatReservations;
 import io.sirix.page.pax.HeapBits;
 
+import java.lang.foreign.MemorySegment;
 import java.util.Arrays;
 
 import static io.sirix.page.row.RowPageLayout.GAP_LANE_BITS;
@@ -297,6 +299,8 @@ final class RowPageDirectory {
         ? 0
         : NO_CODE;
     outlierCode[lane] = NO_CODE;
+    relative[lane] = false;
+    laneBase[lane] = 0;
     if (descriptor == RowPageLayout.LINK_NULL) {
       return;
     }
@@ -337,6 +341,7 @@ final class RowPageDirectory {
     // A count of 0 would need 64 bits, which no revision lane has.
     require(count <= RowPageLayout.MAX_REVISIONS_IN_DICTIONARY && width == bits(count - 1L),
         "a dictionary of revisions has an impossible size");
+    laneBase[lane] = 0;
     revisions[lane] = count;
     revisionSize[lane] = 1 << sizeCode;
     revisionsAt[lane] = take((long) count << sizeCode, "revision lanes");
@@ -592,6 +597,87 @@ final class RowPageDirectory {
 
   private int outlierRow(final int lane, final int index) {
     return (int) unsigned(outliersAt[lane] + index * Short.BYTES, Short.BYTES);
+  }
+
+  /** The base of a lane as a {@link RowPage} has it. */
+  long baseOfLane(final int lane) {
+    return laneBase[lane];
+  }
+
+  /** The other long of a lane in a {@link RowPage}. */
+  long placeOfLane(final int lane) {
+    long place = laneBit[lane] | (long) laneStride[lane] << RowPage.LANE_STRIDE_SHIFT
+        | (long) laneWidth[lane] << RowPage.LANE_WIDTH_SHIFT;
+    if (lane >= LINK_LANES) {
+      return revisionsAt[lane] == 0
+          ? place
+          : place | RowPage.LANE_DICTIONARY | list(revisionsAt[lane], revisionSize[lane]);
+    }
+    if (nullCode[lane] != NO_CODE) {
+      place |= RowPage.LANE_NULL | 1L << RowPage.LANE_MARKS_SHIFT;
+    }
+    if (outlierCode[lane] != NO_CODE) {
+      // In front of the list is its length.
+      place = place + (1L << RowPage.LANE_MARKS_SHIFT) | RowPage.LANE_OUTLIERS
+          | list(outliersAt[lane] - Short.BYTES, outlierSize[lane]);
+    }
+    return relative[lane]
+        ? place | RowPage.LANE_RELATIVE
+        : place;
+  }
+
+  private static long list(final int listAt, final int size) {
+    return (long) listAt << RowPage.LANE_LIST_SHIFT | (long) Integer.numberOfTrailingZeros(size) << RowPage.LANE_SIZE_SHIFT;
+  }
+
+  /** Where the listed values are, as a {@link RowPage} has it. */
+  long placeOfListed() {
+    return listed == 0
+        ? 0
+        : listedAt | (long) listed << RowPage.LISTED_COUNT_SHIFT
+            | (long) Integer.numberOfTrailingZeros(listedSize) << RowPage.LISTED_SIZE_SHIFT;
+  }
+
+  /** How many records of a shape have their value in an overflow page. */
+  int overflowValues(final int shape) {
+    int values = 0;
+    for (int place = columns.firstPlace[shape]; place < columns.firstPlace[shape + 1]; place++) {
+      if (columns.columnOfPlace[place] == RowColumns.NO_COLUMN) {
+        values++;
+      }
+    }
+    return values;
+  }
+
+  /** Write the two longs that a {@link RowPage} has for a value. */
+  void writeValue(final int place, final MemorySegment target, final long offset) {
+    final int column = columns.columnOfPlace[place];
+    long base = 0;
+    long where = 0;
+    if (column != RowColumns.NO_COLUMN) {
+      where = placeBit[place] | (long) placeStride[place] << RowPage.VALUE_STRIDE_SHIFT
+          | (long) widthOfColumn[column] << RowPage.VALUE_WIDTH_SHIFT;
+      if (!ValueClass.isBytes(columns.classOfColumn[column])) {
+        base = baseOfColumn[column];
+        if (divisorOfColumn[column] != 1) {
+          where |= divisorOfColumn[column] << RowPage.VALUE_DIVISOR_SHIFT;
+        }
+      } else if (ownTexts[column]) {
+        base = ownAt | (long) ownBytes << RowPage.OWN_BYTES_SHIFT
+            | placeBit[place] - startBit[place] << RowPage.OWN_START_BACK_SHIFT;
+        where |= (long) startWidth << RowPage.OWN_START_WIDTH_SHIFT;
+        final int front = ownInFront[place];
+        if (front != NO_PLACE) {
+          where |= placeBit[place] - placeBit[front] << RowPage.OWN_FRONT_BACK_SHIFT
+              | (long) widthOfColumn[columns.columnOfPlace[front]] << RowPage.OWN_FRONT_WIDTH_SHIFT;
+        }
+      } else {
+        base = RowPage.TEXT_DICTIONARY | offsetsAt[column] | (long) offsetWidth[column] << RowPage.OFFSET_WIDTH_SHIFT
+            | (long) different[column] << RowPage.DIFFERENT_SHIFT | (long) textsAt[column] << RowPage.TEXTS_SHIFT;
+      }
+    }
+    target.set(LE.LONG, offset, base);
+    target.set(LE.LONG, offset + Long.BYTES, where);
   }
 
   /** The node key of a link of the root of a row, or {@link RowRecords#NO_LINK}. */

@@ -1,5 +1,6 @@
 package io.sirix.node.interfaces;
 
+import io.sirix.page.row.RowRecord;
 import java.lang.foreign.MemorySegment;
 
 import io.sirix.page.KeyValueLeafPage;
@@ -97,6 +98,23 @@ public interface FlyweightNode extends DataRecord {
    * MemorySegment back to Java primitives only to have them overwritten a moment later.
    */
   void clearBinding();
+
+  /**
+   * Take everything from a record of a row page (FMT-272). Links, counts, names, path and revisions
+   * are in the fields of the node afterwards and {@link #isBound()} is {@code false}. A text or a number
+   * is read from the page when somebody asks for it, so the page has to stay open until then or until
+   * {@link #detachRow()}.
+   *
+   * @param record a record of the kind of this node, whose value is not in an overflow page
+   */
+  default void bindRow(final RowRecord record) {
+    throw new UnsupportedOperationException("A row page has no record of kind " + getKind());
+  }
+
+  /** Read what a view of a row page has left there, so that the page is not needed any more. */
+  default void detachRow() {
+    // Only texts and numbers are left there.
+  }
 
   /**
    * Check if this node is currently bound to a page MemorySegment.

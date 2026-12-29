@@ -6293,6 +6293,21 @@ public enum PageKind {
     }
   },
 
+  /** The row form of a page of the document index (FMT-260), a {@link KeyValueLeafPage} in memory. */
+  ROW_PAGE((byte) 22) {
+    @Override
+    public Page deserializePage(final ResourceConfiguration resourceConfig, final BytesIn<?> source,
+        final SerializationType type, final ByteHandler.DecompressionResult decompressionResult) {
+      return RowPageImage.readPage(resourceConfig, source);
+    }
+
+    @Override
+    public void serializePage(final ResourceConfiguration resourceConfig, final BytesOut<?> sink, final Page page,
+        final SerializationType type) {
+      KEYVALUELEAFPAGE.serializePage(resourceConfig, sink, page, type);
+    }
+  },
+
   /** A page of the shape table of a resource (FMT-266). */
   SHAPE_TABLE_PAGE((byte) 23) {
     @Override

@@ -6,12 +6,14 @@ package io.sirix.crash;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.page.RowPagesSwitch;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.crash.ModelHistory.Revision;
 import io.sirix.io.StorageType;
 import io.sirix.page.RowPageStoreCheck;
+import io.sirix.page.RowPagesInStores;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterAll;
@@ -20,7 +22,6 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
-import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.jspecify.annotations.Nullable;
 
@@ -58,6 +59,20 @@ final class ModelHistoryConformanceTest {
 
   private static final Covered COVERED = new Covered();
 
+  /** In which form the pages of a document are stored: as the writer does, all as rows, or either. */
+  enum Form {
+    SLOTTED, ROWS, MIXED;
+
+    RowPagesSwitch on(final long seed) {
+      return switch (this) {
+        case SLOTTED -> RowPagesSwitch.on((_, _) -> false);
+        case ROWS -> RowPagesSwitch.on();
+        case MIXED -> RowPagesSwitch.on((pageKey, revision) -> new Random(
+            31 * (31 * seed + pageKey) + revision).nextBoolean());
+      };
+    }
+  }
+
   @TempDir
   Path directory;
 
@@ -71,14 +86,18 @@ final class ModelHistoryConformanceTest {
   static void report() {
     System.out.println("MODEL_HISTORIES seeds=" + FIRST_SEED + ".." + (FIRST_SEED + HISTORIES - 1) + " histories="
         + COVERED.histories + " revisions=" + COVERED.revisions + " crashes=" + COVERED.crashes + " revisionsRead="
-        + ModelHistory.REVISIONS_READ);
+        + ModelHistory.REVISIONS_READ + " rowPages=" + RowPagesInStores.rowPages() + " slottedPages="
+        + RowPagesInStores.slottedPages() + " declined=" + RowPagesInStores.declined());
   }
 
   static Stream<Arguments> settings() {
     final List<Arguments> settings = new ArrayList<>();
     for (final VersioningType versioning : VersioningType.values()) {
       for (final int window : new int[] {1, 2, 3, 8}) {
-        settings.add(Arguments.of(versioning, window));
+        settings.add(Arguments.of(versioning, window, Form.SLOTTED));
+        settings.add(Arguments.of(versioning, window, window % 2 == 0
+            ? Form.MIXED
+            : Form.ROWS));
       }
     }
     return settings.stream();
@@ -114,12 +133,12 @@ final class ModelHistoryConformanceTest {
 
   @ParameterizedTest
   @MethodSource("settings")
-  void everyRevisionIsReadBackAfterEveryCommitAndReopen(final VersioningType versioning, final int window)
-      throws IOException {
+  void everyRevisionIsReadBackAfterEveryCommitAndReopen(final VersioningType versioning, final int window,
+      final Form form) throws IOException {
     for (long seed = FIRST_SEED; seed < FIRST_SEED + HISTORIES; seed++) {
       final ModelHistory history = new ModelHistory(seed, versioning, window);
       final Path path = directory.resolve("reopened-" + seed);
-      try {
+      try (final RowPagesSwitch _ = form.on(seed)) {
         try (final Database<JsonResourceSession> database = create(path, versioning, window);
             final JsonResourceSession session = database.beginResourceSession(RESOURCE);
             final JsonNodeTrx writer = session.beginNodeTrx()) {
@@ -148,7 +167,7 @@ final class ModelHistoryConformanceTest {
         }
         RowPageStoreCheck.requireEveryPage(resource(path));
       } catch (final AssertionError | RuntimeException e) {
-        throw failure(versioning + ", window " + window + ", seed " + seed + ", reopened", history, e);
+        throw failure(versioning + ", window " + window + ", " + form + ", seed " + seed + ", reopened", history, e);
       }
       Databases.removeDatabase(path);
       COVERED.add(history);
@@ -158,13 +177,13 @@ final class ModelHistoryConformanceTest {
   /** One writer makes the whole history; each commit is read from a copy of the files as they were then. */
   @ParameterizedTest
   @MethodSource("settings")
-  void everyRevisionIsReadBackFromTheFilesOfEachCommit(final VersioningType versioning, final int window)
-      throws IOException {
+  void everyRevisionIsReadBackFromTheFilesOfEachCommit(final VersioningType versioning, final int window,
+      final Form form) throws IOException {
     for (long seed = FIRST_SEED; seed < FIRST_SEED + HISTORIES; seed++) {
       final ModelHistory history = new ModelHistory(1_000_000 + seed, versioning, window);
       final Path path = directory.resolve("kept-" + seed);
       final List<List<@Nullable Revision>> stored = new ArrayList<>();
-      try {
+      try (final RowPagesSwitch _ = form.on(seed)) {
         try (final Database<JsonResourceSession> database = create(path, versioning, window);
             final JsonResourceSession session = database.beginResourceSession(RESOURCE);
             final JsonNodeTrx writer = session.beginNodeTrx()) {
@@ -184,7 +203,7 @@ final class ModelHistoryConformanceTest {
         }
         RowPageStoreCheck.requireEveryPage(resource(path));
       } catch (final AssertionError | RuntimeException e) {
-        throw failure(versioning + ", window " + window + ", seed " + seed + ", one writer", history, e);
+        throw failure(versioning + ", window " + window + ", " + form + ", seed " + seed + ", one writer", history, e);
       }
       Databases.removeDatabase(path);
       COVERED.add(history);
@@ -192,14 +211,20 @@ final class ModelHistoryConformanceTest {
   }
 
   @ParameterizedTest
-  @EnumSource(VersioningType.class)
-  void aPowerLossLosesNoCommittedRevision(final VersioningType versioning) throws IOException {
+  @MethodSource("crashSettings")
+  void aPowerLossLosesNoCommittedRevision(final VersioningType versioning, final Form form) throws IOException {
     for (long seed = FIRST_SEED; seed < FIRST_SEED + HISTORIES; seed++) {
-      crash(versioning, 1 + (int) (seed + versioning.ordinal()) % 4, seed);
+      crash(versioning, 1 + (int) (seed + versioning.ordinal()) % 4, form, seed);
     }
   }
 
-  private void crash(final VersioningType versioning, final int window, final long seed) throws IOException {
+  static Stream<Arguments> crashSettings() {
+    return Stream.of(VersioningType.values())
+                 .flatMap(versioning -> Stream.of(Form.values()).map(form -> Arguments.of(versioning, form)));
+  }
+
+  private void crash(final VersioningType versioning, final int window, final Form form, final long seed)
+      throws IOException {
     final ModelHistory history = new ModelHistory(2_000_000 + seed, versioning, window);
     final Path path = directory.resolve("recorded-" + seed);
     final PowerLossRecorder recorder = new PowerLossRecorder();
@@ -209,7 +234,7 @@ final class ModelHistoryConformanceTest {
         : 0;
     String where = "while recording";
     PowerLossRecordingStorage.install(path, recorder);
-    try {
+    try (final RowPagesSwitch _ = form.on(seed)) {
       try (final Database<JsonResourceSession> database = create(path, versioning, window);
           final JsonResourceSession session = database.beginResourceSession(RESOURCE);
           final JsonNodeTrx writer = session.beginNodeTrx()) {
@@ -252,7 +277,7 @@ final class ModelHistoryConformanceTest {
       assertTrue(state > 10, "only " + state + " crashes");
       COVERED.crashes += state;
     } catch (final AssertionError | RuntimeException e) {
-      throw failure(versioning + ", window " + window + ", seed " + seed + ", " + where, history, e);
+      throw failure(versioning + ", window " + window + ", " + form + ", seed " + seed + ", " + where, history, e);
     }
     Databases.removeDatabase(path);
     COVERED.add(history);

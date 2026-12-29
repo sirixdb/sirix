@@ -7,6 +7,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Set;
 
 /**
@@ -45,6 +46,15 @@ public record RowRecordFixture(int slot, int kind, long[] links, long children, 
 
   public static byte[] text(final String text) {
     return text(text.getBytes(StandardCharsets.UTF_8));
+  }
+
+  /** The text of {@link #text(byte[])}. */
+  public static byte[] textOf(final byte[] stored) {
+    int at = 1;
+    while (stored[at++] < 0) {
+      // The varint of the length goes on.
+    }
+    return Arrays.copyOfRange(stored, at, stored.length);
   }
 
   /** A stored number of tag Integer (2) or Long (3). */

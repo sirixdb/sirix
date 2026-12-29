@@ -3,6 +3,9 @@
  */
 package io.sirix.page;
 
+import io.sirix.access.ResourceConfiguration;
+import io.sirix.cache.Allocators;
+import io.sirix.cache.MemorySegmentAllocator;
 import io.sirix.exception.SirixIOException;
 import io.sirix.node.BytesIn;
 import io.sirix.node.BytesOut;
@@ -10,9 +13,11 @@ import io.sirix.node.Utils;
 import io.sirix.page.pax.VarInt;
 import io.sirix.page.row.RowPageDecoder;
 import io.sirix.page.row.RowPageEncoder;
+import io.sirix.page.row.RowPageOpener;
 import io.sirix.page.row.ShapeTable;
 import io.sirix.settings.Constants;
 
+import java.lang.foreign.MemorySegment;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -31,6 +36,7 @@ final class RowPageImage {
   static final int SLACK_BYTES = Long.BYTES;
 
   private static final int ENVELOPE_BYTES = 3;
+  private static final byte[] NO_BODY = new byte[SLACK_BYTES];
 
   private final long pageKey;
   private final int revision;
@@ -105,7 +111,7 @@ final class RowPageImage {
     if (!references.isEmpty()) {
       flags |= FLAG_OVERFLOW;
     }
-    sink.writeByte(FormatReservations.RESERVED_PAGE_KIND_ID_ROW_PAGE);
+    sink.writeByte(PageKind.ROW_PAGE.getID());
     PageKind.writeVersionAndFlags(sink, (byte) flags);
     Utils.putVarLong(sink, pageKey);
     Utils.putVarLong(sink, revision);
@@ -150,6 +156,44 @@ final class RowPageImage {
    *         {@link #decode}
    */
   static RowPageImage read(final BytesIn<?> source) {
+    final RowPageImage front = readFront(source);
+    final int bodyBytes = bodyBytes(source, front.pageKey);
+    final byte[] body = new byte[bodyBytes + SLACK_BYTES];
+    source.read(body, 0, bodyBytes);
+    return new RowPageImage(front.pageKey, front.revision, front.salt, front.references, body);
+  }
+
+  /**
+   * Read a page from behind its page kind, with its body in page memory. Nobody can use it before
+   * {@link KeyValueLeafPage#openRows}.
+   *
+   * @throws SirixIOException if a field in front of the body is damaged
+   */
+  static KeyValueLeafPage readPage(final ResourceConfiguration config, final BytesIn<?> source) {
+    final RowPageImage front = readFront(source);
+    final int bodyBytes = bodyBytes(source, front.pageKey);
+    final MemorySegmentAllocator allocator = Allocators.getInstance();
+    final MemorySegment frame = allocator.allocate(RowPageOpener.frameBytes(bodyBytes));
+    try {
+      source.read(frame, 0, bodyBytes);
+      return KeyValueLeafPage.ofRows(front.pageKey, front.revision, config, front.references.isEmpty()
+          ? new ConcurrentHashMap<>()
+          : front.references, new RowLeaf(frame, bodyBytes));
+    } catch (final RuntimeException | Error failure) {
+      allocator.release(frame);
+      throw failure;
+    }
+  }
+
+  private static int bodyBytes(final BytesIn<?> source, final long pageKey) {
+    final long bytes = source.remaining();
+    if (bytes > RowPageOpener.MAX_BODY_BYTES) {
+      throw damage(pageKey, "its body has " + bytes + " bytes, the limit is " + RowPageOpener.MAX_BODY_BYTES);
+    }
+    return (int) bytes;
+  }
+
+  private static RowPageImage readFront(final BytesIn<?> source) {
     requireRemaining(source, -1, ENVELOPE_BYTES - 1);
     final byte flags = PageKind.readVersionAndFlagsAllowing(source, ALLOWED_FLAGS);
     final long pageKey = readVarint(source, -1, "page key", MAX_PAGE_KEY);
@@ -165,10 +209,7 @@ final class RowPageImage {
     final Map<Long, PageReference> references = (flags & FLAG_OVERFLOW) == 0
         ? Map.of()
         : readReferences(source, pageKey);
-    final int bodyBytes = (int) source.remaining();
-    final byte[] body = new byte[bodyBytes + SLACK_BYTES];
-    source.read(body, 0, bodyBytes);
-    return new RowPageImage(pageKey, revision, salt, references, body);
+    return new RowPageImage(pageKey, revision, salt, references, NO_BODY);
   }
 
   private static Map<Long, PageReference> readReferences(final BytesIn<?> source, final long pageKey) {
@@ -219,7 +260,7 @@ final class RowPageImage {
     for (int record = 0; record < decoder.records(); record++) {
       final int slot = decoder.slot(record);
       if (OverflowReferences.has(slots, slot) != decoder.hasOverflowValue(record)) {
-        throw damage(pageKey, "slot " + slot + " and its overflow pages do not agree");
+        throw disagree(pageKey, slot);
       }
     }
     return decoder;
@@ -248,6 +289,10 @@ final class RowPageImage {
     if (source.remaining() < bytes) {
       throw damage(pageKey, "it needs " + bytes + " more bytes, " + source.remaining() + " remain");
     }
+  }
+
+  static SirixIOException disagree(final long pageKey, final int slot) {
+    return damage(pageKey, "slot " + slot + " and its overflow pages do not agree");
   }
 
   static SirixIOException damage(final long pageKey, final String what) {

@@ -1101,6 +1101,27 @@ public enum VersioningType {
   }
 
   /**
+   * Copy the slots of a fragment that no newer fragment has said something of, for a merge that also has
+   * fragments with rows (FMT-272).
+   *
+   * @param taken the slots of the newer fragments, 16 words
+   * @param says gets the slots that this fragment has, 16 words
+   */
+  public static void copySlotsNotTaken(final KeyValueLeafPage src, final KeyValueLeafPage dst, final long[] taken,
+      final long[] says) {
+    final FsstAwareSlotCopier copier = new FsstAwareSlotCopier(src.getFsstSymbolTable());
+    for (int slot = 0; slot < Constants.NDP_NODE_COUNT; slot++) {
+      if (!src.hasSlot(slot)) {
+        continue;
+      }
+      says[slot >>> 6] |= 1L << slot;
+      if ((taken[slot >>> 6] >>> slot & 1) == 0) {
+        copySlotPreservingMetadata(src, dst, slot, copier);
+      }
+    }
+  }
+
+  /**
    * The calling thread's bitmap for {@link #slotsToTakeAsRuns}: a combine allocates none per
    * fragment.
    */

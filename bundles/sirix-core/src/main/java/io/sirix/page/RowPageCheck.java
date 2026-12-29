@@ -26,7 +26,7 @@ final class RowPageCheck {
    */
   static RowPageImage check(final byte[] image, final ShapeTable table) {
     final BytesIn<?> source = Bytes.wrapForRead(image);
-    if (image.length == 0 || source.readByte() != FormatReservations.RESERVED_PAGE_KIND_ID_ROW_PAGE) {
+    if (image.length == 0 || source.readByte() != PageKind.ROW_PAGE.getID()) {
       throw RowPageImage.damage(-1, "it has another page kind");
     }
     final RowPageImage page = RowPageImage.read(source);

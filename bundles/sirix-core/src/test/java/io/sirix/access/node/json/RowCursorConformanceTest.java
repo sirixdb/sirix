@@ -1,0 +1,400 @@
+/*
+ * Copyright (c) 2026, SirixDB. All rights reserved.
+ */
+package io.sirix.access.node.json;
+
+import io.sirix.access.DatabaseConfiguration;
+import io.sirix.access.Databases;
+import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.json.objectvalue.ArrayValue;
+import io.sirix.access.trx.node.json.objectvalue.BooleanValue;
+import io.sirix.access.trx.node.json.objectvalue.NullValue;
+import io.sirix.access.trx.node.json.objectvalue.NumberValue;
+import io.sirix.access.trx.node.json.objectvalue.ObjectRecordValue;
+import io.sirix.access.trx.node.json.objectvalue.ObjectValue;
+import io.sirix.access.trx.node.json.objectvalue.StringValue;
+import io.sirix.access.trx.page.RowPagesSwitch;
+import io.sirix.api.Database;
+import io.sirix.api.json.JsonNodeReadOnlyTrx;
+import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.api.json.JsonResourceSession;
+import io.sirix.exception.SirixIOException;
+import io.sirix.index.IndexType;
+import io.sirix.node.NodeKind;
+import io.sirix.node.interfaces.DataRecord;
+import io.sirix.page.RowPagesInStores;
+import io.sirix.page.row.ShapeAppender;
+import io.sirix.page.row.ShapeFixture;
+import io.sirix.page.row.ShapeTable;
+import io.sirix.spec.Verifies;
+import io.sirix.settings.VersioningType;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Random;
+import java.util.Set;
+import java.util.stream.Stream;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * FMT-272, rules 1, 4 and 6 to 9 over a store: the same operations make two stores, one with row pages and
+ * one without, and a cursor gives the same answers on both, at every node of every revision.
+ */
+@Verifies("FMT-272")
+@Isolated
+final class RowCursorConformanceTest {
+
+  private static final String RESOURCE = "resource";
+
+  private static final String[] TEXTS = {"", "x", "same", "same", "2024-02-29", "2024-02-29T23:59:59Z",
+      "2024-02-29T23:59:59.123Z", "2023-02-29", "0001-01-01", "9999-12-31T23:59:59.999Z", "4711", "-0", "1e5",
+      "\u4f60\u597d", "\uD83D\uDE00", "a\"b\\c\n", "long ".repeat(40), "stored apart ".repeat(400)};
+
+  private static final Number[] NUMBERS = {0, -1, 7, Integer.MIN_VALUE, Integer.MAX_VALUE, 1L, Long.MIN_VALUE,
+      Long.MAX_VALUE, 0.1, -0.0, Double.MIN_VALUE, 1.5f, new BigDecimal("1.50"), new BigDecimal("-1E-400"),
+      BigInteger.TWO.pow(200).negate(), BigInteger.TEN.pow(5_000)};
+
+  /** All kinds of FMT-261 but the document root, which every store has. */
+  private static final Set<NodeKind> KINDS = EnumSet.of(NodeKind.JSON_DOCUMENT, NodeKind.OBJECT, NodeKind.ARRAY,
+      NodeKind.STRING_VALUE, NodeKind.NUMBER_VALUE, NodeKind.BOOLEAN_VALUE, NodeKind.NULL_VALUE,
+      NodeKind.OBJECT_NAMED_OBJECT, NodeKind.OBJECT_NAMED_ARRAY, NodeKind.OBJECT_NAMED_STRING,
+      NodeKind.OBJECT_NAMED_NUMBER, NodeKind.OBJECT_NAMED_BOOLEAN, NodeKind.OBJECT_NAMED_NULL);
+
+  private static final Set<String> NOT_ABOUT_THE_NODE = Set.of("getId", "getClass", "getResourceSession",
+      "getStorageEngineReader", "getNode", "getCommitCredentials", "getRevisionTimestamp", "getUser",
+      "getUpdateOperations", "getNodeReadOnlyTrx", "hashCode");
+
+  private static final List<Method> ACCESSORS = accessorsOf(JsonNodeReadOnlyTrx.class);
+  private static final List<Method> MOVES = Stream.of(JsonNodeReadOnlyTrx.class.getMethods())
+                                                  .filter(m -> m.getName().startsWith("moveTo")
+                                                      && m.getParameterCount() == 0 && !m.isBridge())
+                                                  .sorted(Comparator.comparing(Method::getName))
+                                                  .toList();
+
+  @TempDir
+  Path directory;
+
+  @AfterEach
+  void clearGlobalCaches() {
+    Databases.clearGlobalCaches();
+  }
+
+  private static List<Method> accessorsOf(final Class<?> type) {
+    return Stream.of(type.getMethods())
+                 .filter(method -> method.getParameterCount() == 0 && !method.isBridge()
+                     && !Modifier.isStatic(method.getModifiers()) && method.getReturnType() != void.class
+                     && !NOT_ABOUT_THE_NODE.contains(method.getName())
+                     && (method.getName().startsWith("get") || method.getName().startsWith("has")
+                         || method.getName().startsWith("is")))
+                 .sorted(Comparator.comparing(Method::getName))
+                 .toList();
+  }
+
+  // ------------------------------------------------------------------------------------- the document
+
+  private static Database<JsonResourceSession> create(final Path path, final VersioningType versioning) {
+    Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    final Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
+    database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
+                                                 .versioningApproach(versioning)
+                                                 .maxNumberOfRevisionsToRestore(3)
+                                                 .build());
+    return database;
+  }
+
+  private static ObjectRecordValue<?> value(final Random random) {
+    return switch (random.nextInt(8)) {
+      case 0 -> new ObjectValue();
+      case 1 -> new ArrayValue();
+      case 2 -> new BooleanValue(random.nextBoolean());
+      case 3 -> new NullValue();
+      case 4, 5 -> new NumberValue(NUMBERS[random.nextInt(NUMBERS.length)]);
+      default -> new StringValue(TEXTS[random.nextInt(TEXTS.length)]);
+    };
+  }
+
+  /** A record like its neighbours, with one field that is another in each fourth of them. */
+  private static void insertRecord(final JsonNodeTrx writer, final int number) {
+    writer.insertObjectAsFirstChild();
+    final long object = writer.getNodeKey();
+    writer.insertObjectRecordAsFirstChild("id", new NumberValue(1_000_000 - 7 * number)).moveTo(object);
+    writer.insertObjectRecordAsLastChild("at", new StringValue(
+        "2024-03-%02dT%02d:00:0%dZ".formatted(1 + number % 28, number % 24, number % 10))).moveTo(object);
+    writer.insertObjectRecordAsLastChild("name", new StringValue("name " + number % 5)).moveTo(object);
+    writer.insertObjectRecordAsLastChild("odd", number % 4 == 0
+        ? new StringValue(TEXTS[number / 4 % TEXTS.length])
+        : new NumberValue(NUMBERS[number % NUMBERS.length])).moveTo(object);
+    writer.insertObjectRecordAsLastChild("on", new BooleanValue(number % 3 == 0)).moveTo(object);
+    writer.insertObjectRecordAsLastChild("none", new NullValue()).moveTo(object);
+    writer.insertObjectRecordAsLastChild("list", new ArrayValue());
+    writer.insertNumberValueAsFirstChild(number).moveToParent();
+    writer.insertStringValueAsLastChild("tag").moveToParent();
+    writer.insertBooleanValueAsLastChild(true).moveToParent();
+    writer.insertNullValueAsLastChild().moveToParent();
+    writer.moveTo(object);
+    writer.insertObjectRecordAsLastChild("in", new ObjectValue());
+    writer.insertObjectRecordAsFirstChild("deep", new NumberValue(number / 2.0));
+  }
+
+  private static final int REVISIONS = 5;
+
+  /** Revisions of a document over several pages, by operations that a seed decides. */
+  private static void write(final Path path, final VersioningType versioning, final long seed,
+      final int revisions) {
+    final Random random = new Random(seed);
+    try (final Database<JsonResourceSession> database = create(path, versioning);
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        final JsonNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertArrayAsFirstChild();
+      final long root = writer.getNodeKey();
+      for (int i = 0; i < 100; i++) {
+        writer.moveTo(root);
+        insertRecord(writer, i);
+      }
+      // An object with more fields than two pages have slots.
+      writer.moveTo(root);
+      writer.insertObjectAsFirstChild();
+      final long wide = writer.getNodeKey();
+      for (int i = 0; i < 2_200; i++) {
+        writer.moveTo(wide);
+        writer.insertObjectRecordAsFirstChild("f" + i % 50 + "_" + i, value(random));
+      }
+      writer.commit();
+      for (int revision = 2; revision <= revisions; revision++) {
+        for (int i = 0; i < 25; i++) {
+          change(writer, random, root);
+        }
+        writer.commit();
+      }
+    }
+    Databases.clearGlobalCaches();
+  }
+
+  private static void change(final JsonNodeTrx writer, final Random random, final long root) {
+    final long key = 2 + random.nextLong(writer.getMaxNodeKey() - 1);
+    if (!writer.moveTo(key)) {
+      return;
+    }
+    switch (random.nextInt(4)) {
+      case 0 -> {
+        if (writer.getDescendantCount() < 40) {
+          writer.remove();
+        }
+      }
+      case 1 -> {
+        writer.moveTo(root);
+        insertRecord(writer, random.nextInt(1_000));
+      }
+      default -> {
+        if (writer.isStringValue()) {
+          writer.setStringValue(TEXTS[random.nextInt(TEXTS.length)]);
+        } else if (writer.isNumberValue()) {
+          writer.setNumberValue(NUMBERS[random.nextInt(NUMBERS.length)]);
+        } else if (writer.isBooleanValue()) {
+          writer.setBooleanValue(random.nextBoolean());
+        }
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------------------------- comparison
+
+  private static Object call(final Method method, final Object receiver) {
+    try {
+      final Object result = method.invoke(receiver);
+      return switch (result) {
+        case null -> "null";
+        case byte[] bytes -> Arrays.toString(bytes);
+        case Collection<?> values -> values.toString();
+        case Number number -> number.getClass().getSimpleName() + ' ' + number;
+        default -> result;
+      };
+    } catch (final InvocationTargetException e) {
+      return e.getCause().getClass();
+    } catch (final IllegalAccessException e) {
+      throw new AssertionError(e);
+    }
+  }
+
+  private static String answers(final JsonNodeReadOnlyTrx cursor) {
+    final StringBuilder answers = new StringBuilder();
+    for (final Method accessor : ACCESSORS) {
+      answers.append(accessor.getName()).append('=').append(call(accessor, cursor)).append('\n');
+    }
+    return answers.toString();
+  }
+
+  /** What the record itself says, by all accessors of its type whose answers are values. */
+  private static String answers(final DataRecord record) {
+    final StringBuilder answers = new StringBuilder(record.getClass().getSimpleName()).append('\n');
+    for (final Method accessor : accessorsOf(record.getClass())) {
+      final Class<?> type = accessor.getReturnType();
+      if (type.isPrimitive() || type == String.class || type == byte[].class || type == Number.class
+          || type.isEnum()) {
+        if (!Set.of("isBound", "isWriteSingleton", "getSlotIndex", "getOwnerPage").contains(accessor.getName())) {
+          answers.append(accessor.getName()).append('=').append(call(accessor, record)).append('\n');
+        }
+      }
+    }
+    return answers.toString();
+  }
+
+  static Stream<Arguments> settings() {
+    return Stream.of(VersioningType.values())
+                 .flatMap(versioning -> Stream.of(Arguments.of(versioning, true), Arguments.of(versioning, false)));
+  }
+
+  private static RowPagesSwitch rows(final boolean all) {
+    return all
+        ? RowPagesSwitch.on()
+        : RowPagesSwitch.on((pageKey, revision) -> (pageKey + revision) % 2 == 0);
+  }
+
+  @ParameterizedTest
+  @MethodSource("settings")
+  void aCursorGivesTheAnswersOfAStoreWithoutRowPages(final VersioningType versioning, final boolean all) {
+    final Path slotted = directory.resolve("slotted");
+    final Path rows = directory.resolve("rows");
+    write(slotted, versioning, 7, REVISIONS);
+    final long rowPages = RowPagesInStores.rowPages();
+    try (final RowPagesSwitch _ = rows(all)) {
+      write(rows, versioning, 7, REVISIONS);
+    }
+    assertTrue(RowPagesInStores.rowPages() > rowPages + 8, "too few row pages: " + RowPagesInStores.declined());
+    final long expanded = RowPagesInStores.expandedPages();
+    final Set<NodeKind> seen = EnumSet.noneOf(NodeKind.class);
+    final Random random = new Random(11);
+    try (final Database<JsonResourceSession> expectedDatabase = Databases.openJsonDatabase(slotted);
+        final Database<JsonResourceSession> database = Databases.openJsonDatabase(rows);
+        final JsonResourceSession expectedSession = expectedDatabase.beginResourceSession(RESOURCE);
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE)) {
+      for (int revision = 1; revision <= session.getMostRecentRevisionNumber(); revision++) {
+        final List<DataRecord> kept = new ArrayList<>();
+        final List<String> keptAnswers = new ArrayList<>();
+        try (final JsonNodeReadOnlyTrx expected = expectedSession.beginNodeReadOnlyTrx(revision);
+            final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx(revision)) {
+          final long last = expected.getMaxNodeKey();
+          assertEquals(last, cursor.getMaxNodeKey());
+          final long[] keys = random.longs(last / 4, 0, last + 70).toArray();
+          for (int i = 0; i < last + 70 + keys.length; i++) {
+            // First in the order of the keys, then in any order, where most moves go to another page.
+            final long key = i < last + 70
+                ? i
+                : keys[i - (int) last - 70];
+            final String where = "revision " + revision + ", node " + key;
+            assertEquals(expected.moveTo(key), cursor.moveTo(key), where);
+            assertEquals(answers(expected), answers(cursor), where);
+            final DataRecord expectedNode = (DataRecord) expected.getNode();
+            final DataRecord node = (DataRecord) cursor.getNode();
+            assertEquals(answers(expectedNode), answers(node), where);
+            seen.add(cursor.getKind());
+            if (random.nextInt(20) == 0) {
+              kept.add(node);
+              keptAnswers.add(answers(expectedNode));
+            }
+            requireSameValue(expected, cursor, where);
+            requireSameRecord(expected, cursor, key, where);
+            final Method move = MOVES.get(random.nextInt(MOVES.size()));
+            assertEquals(call(move, expected), call(move, cursor), where + ": " + move.getName());
+            assertEquals(answers(expected), answers(cursor), where + ": " + move.getName());
+          }
+        }
+        for (int i = 0; i < kept.size(); i++) {
+          assertEquals(keptAnswers.get(i), answers(kept.get(i)), "a node that was kept");
+        }
+      }
+    }
+    assertEquals(KINDS, seen);
+    assertEquals(expanded, RowPagesInStores.expandedPages(), "row pages that the cursor had to expand");
+  }
+
+  private static void requireSameValue(final JsonNodeReadOnlyTrx expected, final JsonNodeReadOnlyTrx cursor,
+      final String where) {
+    if (expected.isStringValue()) {
+      final byte[] value = expected.getValue().getBytes(StandardCharsets.UTF_8);
+      assertTrue(cursor.valueEquals(value), where);
+      assertFalse(cursor.valueEquals(Arrays.copyOf(value, value.length + 1)), where);
+      if (value.length > 0) {
+        value[value.length - 1] ^= 1;
+        assertFalse(cursor.valueEquals(value), where);
+      }
+    }
+  }
+
+  private static void requireSameRecord(final JsonNodeReadOnlyTrx expected, final JsonNodeReadOnlyTrx cursor,
+      final long key, final String where) {
+    final DataRecord expectedRecord = expected.getStorageEngineReader().getRecord(key, IndexType.DOCUMENT, -1);
+    final DataRecord record = cursor.getStorageEngineReader().getRecord(key, IndexType.DOCUMENT, -1);
+    assertEquals(expectedRecord == null, record == null, where);
+    if (expectedRecord != null) {
+      assertEquals(answers(expectedRecord), answers(record), where);
+    }
+  }
+
+  // ------------------------------------------------------------------------------------- damage
+
+  /** Rule 4: only the page with the number is refused, each time, and the cursor stays where it was. */
+  @Test
+  void aPageWithAnUnknownShapeIsRefusedAndTheOthersAreRead() {
+    final Path path = directory.resolve("unknown");
+    try (final RowPagesSwitch _ = RowPagesSwitch.on(new RowPagesInStores.Choice() {
+      @Override
+      public boolean takesRows(final long pageKey, final int revision) {
+        return true;
+      }
+
+      @Override
+      public ShapeAppender shapes(final long pageKey, final ShapeAppender ofTheStore) {
+        if (pageKey != 1) {
+          return ofTheStore;
+        }
+        final ShapeAppender others = new ShapeAppender(ShapeTable.EMPTY);
+        for (int i = 0; i < 1_000; i++) {
+          ShapeFixture.add(others, ShapeFixture.named(i));
+        }
+        return others;
+      }
+    })) {
+      write(path, VersioningType.FULL, 3, 1);
+    }
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx(1)) {
+      assertTrue(cursor.moveTo(5));
+      final String before = answers(cursor);
+      for (int i = 0; i < 2; i++) {
+        final SirixIOException refused = assertThrows(SirixIOException.class, () -> cursor.moveTo(1_100));
+        assertTrue(refused.getMessage().startsWith("Damaged row page 1: "), refused.getMessage());
+        assertTrue(refused.getMessage().contains("names shape 1000, the shape table has "), refused.getMessage());
+        assertEquals(before, answers(cursor));
+        assertThrows(SirixIOException.class,
+            () -> cursor.getStorageEngineReader().getRecord(1_100, IndexType.DOCUMENT, -1));
+      }
+      assertTrue(cursor.moveTo(2_100));
+      assertTrue(cursor.moveTo(6));
+    }
+  }
+}

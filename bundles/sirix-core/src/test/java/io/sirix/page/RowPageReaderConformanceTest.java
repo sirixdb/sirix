@@ -1,0 +1,371 @@
+/*
+ * Copyright (c) 2026, SirixDB. All rights reserved.
+ */
+package io.sirix.page;
+
+import io.sirix.exception.SirixIOException;
+import io.sirix.index.IndexType;
+import io.sirix.node.Bytes;
+import io.sirix.page.row.RowPage;
+import io.sirix.page.row.RowPageDecoder;
+import io.sirix.page.row.RowPageEncoder;
+import io.sirix.page.row.RowRecord;
+import io.sirix.page.row.RowRecordFixture;
+import io.sirix.page.row.ShapeAppender;
+import io.sirix.page.row.ShapeTable;
+import io.sirix.spec.Verifies;
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Random;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** FMT-272, rules 2 to 5: the states of a slot, opening, shapes that are not known, and the lookup. */
+@Verifies("FMT-272")
+final class RowPageReaderConformanceTest {
+
+  private static byte[] image(final long pageKey, final List<RowRecordFixture> records, final ShapeAppender shapes) {
+    final KeyValueLeafPage page = RowPageFixture.page(pageKey, 9, records);
+    try {
+      return RowPageRoundTrip.encode(RowPageFixture.CONFIG, page, shapes);
+    } finally {
+      page.close();
+    }
+  }
+
+  /** Rows of an object and {@code fields} numbers, from slot 0 on. */
+  private static List<RowRecordFixture> objects(final int rows, final int fields) {
+    final List<RowRecordFixture> records = new ArrayList<>();
+    for (int row = 0; row < rows; row++) {
+      final int root = row * (fields + 1);
+      records.add(new RowRecordFixture(root, 24, new long[] {5_000_000, root + fields + 1, root - 1, fields == 0
+          ? -1
+          : root + 1, fields == 0
+              ? -1
+              : root + fields}, fields, fields, -1, -1, -1, 1, null));
+      for (int field = 1; field <= fields; field++) {
+        records.add(new RowRecordFixture(root + field, 49, new long[] {root, field == fields
+            ? -1
+            : root + field + 1, field == 1
+                ? -1
+                : root + field - 1, -1, -1}, 0, 0, field, field, -1, 1, RowRecordFixture.number(2, row * field)));
+      }
+    }
+    return records;
+  }
+
+  private static String refusal(final KeyValueLeafPage page, final ShapeTable table) {
+    return String.valueOf(assertThrows(SirixIOException.class, () -> page.openRows(table)).getMessage());
+  }
+
+  @Test
+  void aSlotIsARowAMarkerAnOverflowPageOrNothing() {
+    final long[] links = {4, -1, -1, -1, -1};
+    final List<RowRecordFixture> records = List.of(RowRecordFixture.removed(1),
+        new RowRecordFixture(4, 24, new long[] {90, -1, -1, 5, 6}, 2, 2, -1, -1, -1, 1, null),
+        new RowRecordFixture(5, 50, links, 0, 0, 1, 1, -1, 1, new byte[] {2, 0}),
+        new RowRecordFixture(6, 49, links, 0, 0, 1, 1, -1, 1, new byte[] {0x7F}));
+    final KeyValueLeafPage slotted = RowPageFixture.page(0, 9, records);
+    slotted.setPageReference(9, new PageReference().setKey(8_192)); // a whole record
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, slotted, shapes);
+    final KeyValueLeafPage page = RowPageReaderPropertyTest.open(image, shapes.table());
+    final RowPage rows = page.rows();
+    final RowRecord reader = new RowRecord();
+    assertTrue(reader.moveTo(rows, 1));
+    assertTrue(reader.isRemoved());
+    assertTrue(reader.moveTo(rows, 4));
+    assertFalse(reader.isRemoved());
+    for (final int slot : new int[] {5, 6}) {
+      assertTrue(reader.moveTo(rows, slot));
+      assertTrue(rows.hasOverflowValue(slot));
+      assertEquals(8L * slot + 512, page.getPageReference(slot).getKey());
+    }
+    // Slot 9 is in no row, and neither is 2, but one has an overflow page. The reader stays.
+    for (final int slot : new int[] {0, 2, 3, 7, 9, 1_023}) {
+      assertFalse(rows.covers(slot));
+      assertFalse(reader.moveTo(rows, slot));
+      assertEquals(6, reader.nodeKey());
+      assertEquals(0, rows.kind(slot));
+      assertFalse(rows.hasOverflowValue(slot));
+    }
+    assertEquals(8_192, page.getPageReference(9).getKey());
+    assertNull(page.getPageReference(2));
+    assertEquals(5, page.size());
+    assertEquals(slotted.size(), page.size());
+    page.close();
+    slotted.close();
+  }
+
+  @Test
+  void nobodyReadsAPageThatIsNotOpen() {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final KeyValueLeafPage page = RowPageReaderPropertyTest.read(image(3, objects(2, 2), shapes));
+    assertTrue(page.holdsRows() && page.needsShapes());
+    for (final Runnable use : List.<Runnable>of(page::rows, page::getSlottedPage, page::size, page::populatedSlots,
+        () -> page.getSlot(1), () -> page.hasSlot(1), page::ensureSlottedPage)) {
+      assertEquals("Row page 3 was read without the shape table of its revision and cannot be used",
+          assertThrows(IllegalStateException.class, use::run).getMessage());
+    }
+    page.openRows(shapes.table());
+    assertFalse(page.needsShapes());
+    assertEquals(6, page.size());
+    page.close();
+  }
+
+  @Test
+  void aShapeThatTheTableDoesNotHaveIsNamed() {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] first = image(3, objects(2, 2), shapes);
+    final ShapeTable old = shapes.table();
+    final byte[] second = image(4, objects(2, 3), shapes);
+    final KeyValueLeafPage page = RowPageReaderPropertyTest.read(second);
+    final String message = refusal(page, old);
+    assertTrue(message.startsWith("Damaged row page 4: it names shape 2, the shape table has 2"), message);
+    assertTrue(page.isClosed());
+    RowPageReaderPropertyTest.open(first, old).close();
+    RowPageReaderPropertyTest.open(second, shapes.table()).close();
+  }
+
+  /** The table is for rows, shapes and values, and all of it is page memory. */
+  @Test
+  void theTableDoesNotGrowWithTheRecords() {
+    final int[] tables = new int[2];
+    for (final int constant : new int[] {0, 1}) {
+      final List<RowRecordFixture> records = new ArrayList<>();
+      for (int row = 0; row < 4; row++) {
+        // Three values, and 0 or 200 records without one.
+        final List<RowRecordFixture> object = objects(1, 3);
+        for (final RowRecordFixture record : object) {
+          records.add(moved(record, row * 250));
+        }
+        for (int i = 4; i < 4 + constant * 200; i++) {
+          records.add(new RowRecordFixture(row * 250 + i, 51, new long[] {row * 250L, -1, -1, -1, -1}, 0, 0, i, i, -1, 1,
+              null));
+        }
+      }
+      final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+      final byte[] image = image(0, records, shapes);
+      final KeyValueLeafPage page = RowPageReaderPropertyTest.read(image);
+      final long before = page.getActualMemorySize();
+      assertTrue(before >= image.length - 20, "the body is not counted");
+      page.openRows(shapes.table());
+      tables[constant] = page.rows().tableBytes();
+      assertTrue(page.rows().usedBytes() <= page.rows().frameBytes());
+      assertTrue(page.getActualMemorySize() >= page.rows().frameBytes());
+      page.close();
+      assertTrue(page.getActualMemorySize() < image.length, "memory of a closed page");
+    }
+    assertEquals(tables[0], tables[1]);
+  }
+
+  private static RowRecordFixture moved(final RowRecordFixture record, final int slots) {
+    final long[] links = record.links().clone();
+    for (int i = 0; i < links.length; i++) {
+      links[i] = links[i] < 0 || links[i] == 5_000_000
+          ? links[i]
+          : links[i] + slots;
+    }
+    return new RowRecordFixture(record.slot() + slots, record.kind(), links, record.children(), record.descendants(),
+        record.name(), record.path(), record.previous(), record.last(), record.value());
+  }
+
+  /** Both sizes of a block, blocks with five rows and with six, and a row for each slot. */
+  @ParameterizedTest
+  @ValueSource(ints = {1, 5, 6, 64, 65, 80, 96, 97, 170, 171, 512, 1_024})
+  void everySlotIsFoundWithAnyNumberOfRows(final int rows) {
+    final int fields = Math.min(20, PageLayout.SLOT_COUNT / rows - 1);
+    final List<RowRecordFixture> records = objects(rows, fields);
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final KeyValueLeafPage page = RowPageReaderPropertyTest.open(image(0, records, shapes), shapes.table());
+    final RowRecord reader = new RowRecord();
+    final Random random = new Random(rows);
+    for (int i = 0; i < 5_000; i++) {
+      final int slot = random.nextInt(PageLayout.SLOT_COUNT);
+      if (slot < records.size()) {
+        assertTrue(reader.moveTo(page.rows(), slot));
+        RowPageReaderPropertyTest.requireRecord(page.rows(), reader, records.get(slot), 0);
+      } else {
+        assertFalse(reader.moveTo(page.rows(), slot));
+      }
+    }
+    page.close();
+  }
+
+  /** The reader leaves a page before another one with other rows in the same slots. */
+  @Test
+  void aReaderGoesFromPageToPage() {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final List<RowRecordFixture> wide = objects(3, 9);
+    final List<RowRecordFixture> narrow = objects(9, 2);
+    final byte[] first = image(0, wide, shapes);
+    final byte[] second = image(0, narrow, shapes);
+    final KeyValueLeafPage one = RowPageReaderPropertyTest.open(first, shapes.table());
+    final KeyValueLeafPage two = RowPageReaderPropertyTest.open(second, shapes.table());
+    final RowRecord reader = new RowRecord();
+    for (int slot = 0; slot < 27; slot++) {
+      assertTrue(reader.moveTo(one.rows(), slot));
+      RowPageReaderPropertyTest.requireRecord(one.rows(), reader, wide.get(slot), 0);
+      assertTrue(reader.moveTo(two.rows(), slot));
+      RowPageReaderPropertyTest.requireRecord(two.rows(), reader, narrow.get(slot), 0);
+    }
+    reader.leave();
+    assertThrows(IllegalStateException.class, reader::page);
+    one.close();
+    two.close();
+  }
+
+  /**
+   * A page with one changed bit is refused when it is opened, or when somebody reads the value that is
+   * wrong, and never read in another way than the decoder reads it. No other error is possible.
+   */
+  @ParameterizedTest
+  @ValueSource(longs = {1, 2, 3, 4, 5, 6, 7, 8})
+  void aDamagedPageIsRefusedOrReadAsItStands(final long seed) {
+    final Random random = new Random(seed);
+    final List<RowRecordFixture> records = RowPageFixture.random(random, 1);
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] image = image(1, records, shapes);
+    int refused = 0;
+    for (int i = 0; i < 3_000; i++) {
+      final byte[] damaged = image.clone();
+      damaged[3 + random.nextInt(Math.min(image.length - 3, random.nextBoolean()
+          ? 60
+          : image.length))] ^= (byte) (1 << random.nextInt(8));
+      final String expected = decoderRefusal(damaged, shapes.table());
+      final KeyValueLeafPage page;
+      try {
+        page = RowPageReaderPropertyTest.open(damaged, shapes.table());
+      } catch (final SirixIOException e) {
+        assertEquals(withoutSlot(expected), withoutSlot(e.getMessage()));
+        refused++;
+        continue;
+      }
+      final String reading = readingRefusal(page);
+      if (expected == null) {
+        assertNull(reading);
+        requireSlotsOfDecoder(page, damaged, shapes.table());
+      } else {
+        assertEquals(expected, assertThrows(SirixIOException.class, page::getSlottedPage).getMessage());
+      }
+      page.close();
+    }
+    assertTrue(refused > 100, "only " + refused + " refused");
+  }
+
+  /** If several slots disagree with the references, a reader may find another one first. */
+  private static String withoutSlot(final String message) {
+    return String.valueOf(message).replaceAll("slot \\d+ and", "slot and");
+  }
+
+  /** Ask for everything that the page has. */
+  private static @Nullable String readingRefusal(final KeyValueLeafPage page) {
+    String refusal = null;
+    final RowPage rows = page.rows();
+    final RowRecord reader = new RowRecord();
+    for (int slot = 0; slot < PageLayout.SLOT_COUNT; slot++) {
+      try {
+        if (!reader.moveTo(rows, slot) || reader.isRemoved()) {
+          continue;
+        }
+        reader.parentKey();
+        reader.rightSiblingKey();
+        reader.leftSiblingKey();
+        reader.firstChildKey();
+        reader.lastChildKey();
+        reader.childCount();
+        reader.descendantCount();
+        final long reference = reader.valueReference();
+        switch (reader.kind()) {
+          case 27, 48 -> reader.booleanValue();
+          case 28, 49 -> {
+            if (!rows.hasOverflowValue(slot)) {
+              rows.readPrimitive(reference, new long[1], 0);
+            }
+          }
+          case 30, 50 -> {
+            if (!rows.hasOverflowValue(slot)) {
+              rows.text(reference);
+            }
+          }
+          default -> {
+          }
+        }
+      } catch (final SirixIOException e) {
+        assertTrue(String.valueOf(e.getMessage()).startsWith("Damaged row page " + page.getPageKey() + ": "), e.getMessage());
+        refusal = e.getMessage();
+      }
+    }
+    return refusal;
+  }
+
+  private static RowPageDecoder decode(final byte[] image, final ShapeTable table) {
+    return RowPageImage.read(Bytes.wrapForRead(Arrays.copyOfRange(image, 1, image.length))).decode(table);
+  }
+
+  private static @Nullable String decoderRefusal(final byte[] image, final ShapeTable table) {
+    try {
+      decode(image, table);
+      return null;
+    } catch (final SirixIOException e) {
+      return e.getMessage();
+    }
+  }
+
+  private static void requireSlotsOfDecoder(final KeyValueLeafPage page, final byte[] image, final ShapeTable table) {
+    final int[] slots = page.populatedSlots();
+    final List<byte[]> stored = new ArrayList<>();
+    for (final int slot : slots) {
+      stored.add(page.getSlotAsByteArray(slot));
+    }
+    final RowPageDecoder decoder = decode(image, table);
+    assertEquals(slots.length, decoder.records());
+    for (int record = 0; record < slots.length; record++) {
+      final byte[] back = new byte[decoder.maxBytes(record)];
+      final int length = decoder.writeRecord(record, back);
+      assertEquals(slots[record], decoder.slot(record));
+      assertArrayEquals(Arrays.copyOf(back, length), stored.get(record));
+    }
+  }
+
+  @Test
+  void aBodyLargerThanTheLimitIsRefusedAndNotWritten() {
+    final Random random = new Random(1);
+    final MemorySegment frame = MemorySegment.ofArray(new long[80_000]);
+    PageLayout.initializePage(frame, 0, 1, IndexType.DOCUMENT.getID(), false);
+    int heapEnd = 0;
+    // More than a page can have today: 1,024 texts of 255 bytes.
+    for (int slot = 0; slot < 1_024; slot++) {
+      final byte[] text = new byte[255];
+      random.nextBytes(text);
+      final byte[] record = new RowRecordFixture(slot, 30, new long[] {9_000, -1, -1, -1, -1}, 0, 0, 0, 0, -1, 1,
+          RowRecordFixture.text(text)).image(0);
+      MemorySegment.copy(record, 0, frame, ValueLayout.JAVA_BYTE, PageLayout.HEAP_START + heapEnd, record.length);
+      PageLayout.setDirEntry(frame, slot, heapEnd, record.length, 30);
+      PageLayout.markSlotPopulated(frame, slot);
+      heapEnd += record.length;
+    }
+    PageLayout.setPopulatedCount(frame, 1_024);
+    PageLayout.setHeapEnd(frame, heapEnd);
+    assertEquals("the row form is larger than a page may be", RowPageEncoder.current().encode(frame, 0));
+    final byte[] image = new byte[5 + 262_081];
+    image[0] = 22;
+    final String message = String.valueOf(
+        assertThrows(SirixIOException.class, () -> RowPageReaderPropertyTest.read(image)).getMessage());
+    assertEquals("Damaged row page 0: its body has 262081 bytes, the limit is 262080", message);
+    RowPageReaderPropertyTest.read(Arrays.copyOf(image, image.length - 1)).close();
+  }
+}

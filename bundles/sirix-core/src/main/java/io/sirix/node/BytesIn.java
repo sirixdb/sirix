@@ -1,5 +1,7 @@
 package io.sirix.node;
 
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
 import java.math.BigInteger;
 import java.util.Objects;
 
@@ -96,6 +98,19 @@ public interface BytesIn<T> {
    * @param length the number of bytes to read
    */
   void read(byte[] bytes, int offset, int length);
+
+  /**
+   * Read bytes into a memory segment.
+   *
+   * @param target the segment to write to
+   * @param offset the offset in the segment
+   * @param length the number of bytes to read
+   */
+  default void read(MemorySegment target, long offset, int length) {
+    final byte[] bytes = new byte[length];
+    read(bytes, 0, length);
+    MemorySegment.copy(bytes, 0, target, ValueLayout.JAVA_BYTE, offset, length);
+  }
 
   /**
    * Bulk-read {@code len} little-endian {@code int}s into {@code dst[off..off+len)}. Default scalar

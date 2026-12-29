@@ -1,0 +1,142 @@
+/*
+ * Copyright (c) 2026, SirixDB. All rights reserved.
+ */
+package io.sirix.page;
+
+import io.sirix.access.ResourceConfiguration;
+import io.sirix.index.IndexType;
+import io.sirix.io.Writer;
+import io.sirix.node.Bytes;
+import io.sirix.node.BytesOut;
+import io.sirix.node.MemorySegmentBytesIn;
+import io.sirix.page.interfaces.Page;
+import io.sirix.page.row.ShapeAppender;
+
+import org.jspecify.annotations.Nullable;
+
+import java.io.IOException;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
+
+/**
+ * Stores document pages in the row form while a page is flushed, for tests of the reader: until there is
+ * a writer of row pages, a stored page is decoded once more, encoded, and written in place of the slotted
+ * image. {@link io.sirix.access.trx.page.RowPagesSwitch} puts it behind the writers of a process.
+ */
+public final class RowPagesInStores {
+
+  /** Which pages get the row form if they have one. */
+  @FunctionalInterface
+  public interface Choice {
+    boolean takesRows(long pageKey, int revision);
+
+    /** The shapes a page is encoded with; others than those of the store make a damaged page. */
+    default ShapeAppender shapes(final long pageKey, final ShapeAppender ofTheStore) {
+      return ofTheStore;
+    }
+  }
+
+  private static final AtomicLong ROW_PAGES = new AtomicLong();
+  private static final AtomicLong SLOTTED_PAGES = new AtomicLong();
+  private static final Map<String, Integer> DECLINED = new TreeMap<>();
+
+  private RowPagesInStores() {}
+
+  public static long rowPages() {
+    return ROW_PAGES.get();
+  }
+
+  public static long slottedPages() {
+    return SLOTTED_PAGES.get();
+  }
+
+  public static long expandedPages() {
+    return RowLeaf.expandedPages();
+  }
+
+  public static synchronized Map<String, Integer> declined() {
+    return new TreeMap<>(DECLINED);
+  }
+
+  /** A writer that passes everything on to {@code storage} but the pages that get the row form. */
+  public static Writer between(final Writer storage, final Supplier<ShapeAppender> shapes, final Choice choice) {
+    return (Writer) Proxy.newProxyInstance(Writer.class.getClassLoader(), new Class<?>[] {Writer.class},
+        (proxy, method, arguments) -> {
+          KeyValueLeafPage substitute = null;
+          if ((method.getName().equals("write") || method.getName().equals("writeSpilled"))
+              && arguments[2] instanceof KeyValueLeafPage page && page.getIndexType() == IndexType.DOCUMENT) {
+            substitute = rowPage((ResourceConfiguration) arguments[0], page, shapes, choice);
+            if (substitute != null) {
+              arguments[2] = substitute;
+            }
+          }
+          try {
+            final Object result = method.invoke(storage, arguments);
+            return result == storage
+                ? proxy
+                : result;
+          } catch (final InvocationTargetException e) {
+            throw e.getCause();
+          } finally {
+            if (substitute != null) {
+              substitute.close();
+            }
+          }
+        });
+  }
+
+  /** The page with its image in the row form as what is to be written, or {@code null}. */
+  private static @Nullable KeyValueLeafPage rowPage(final ResourceConfiguration config, final KeyValueLeafPage page,
+      final Supplier<ShapeAppender> shapes, final Choice choice) throws IOException {
+    if (!choice.takesRows(page.getPageKey(), page.getRevision())) {
+      SLOTTED_PAGES.incrementAndGet();
+      return null;
+    }
+    final PagePersister persister = new PagePersister();
+    if (page.getCompressedSegment() == null && page.getBytes() == null) {
+      persister.serializePage(config, Bytes.elasticOffHeapByteBuffer(), page, SerializationType.DATA);
+    }
+    final MemorySegment cached = page.getCompressedSegment();
+    final byte[] stored = cached != null
+        ? cached.toArray(ValueLayout.JAVA_BYTE)
+        : page.getBytes().toByteArray();
+    if (!config.byteHandlePipeline.isEmpty()) {
+      throw new IllegalStateException("These tests use resources whose pages are not compressed once more");
+    }
+    final KeyValueLeafPage slotted = (KeyValueLeafPage) persister.deserializePage(config,
+        new MemorySegmentBytesIn(MemorySegment.ofArray(stored)), SerializationType.DATA);
+    try {
+      final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer();
+      final ShapeAppender appender = choice.shapes(page.getPageKey(), shapes.get());
+      final String reason;
+      synchronized (appender) {
+        reason = RowFormChoice.write(sink, config, slotted, 0, appender, RowPageRoundTrip.ALWAYS);
+      }
+      if (reason != null) {
+        SLOTTED_PAGES.incrementAndGet();
+        synchronized (RowPagesInStores.class) {
+          DECLINED.merge(reason, 1, Integer::sum);
+        }
+        return null;
+      }
+      ROW_PAGES.incrementAndGet();
+      final KeyValueLeafPage substitute =
+          new KeyValueLeafPage(page.getPageKey(), IndexType.DOCUMENT, config, page.getRevision(), null, null);
+      substitute.setCompressedSegment(MemorySegment.ofArray(sink.toByteArray()));
+      return substitute;
+    } finally {
+      slotted.close();
+    }
+  }
+
+  /** Whether a stored image is a row page, for tests that look into a file. */
+  public static boolean isRowPage(final Page page) {
+    return page instanceof KeyValueLeafPage leaf && leaf.holdsRows();
+  }
+}

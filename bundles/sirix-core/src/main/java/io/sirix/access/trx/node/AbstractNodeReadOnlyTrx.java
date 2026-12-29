@@ -48,6 +48,8 @@ import io.sirix.node.xml.TextNode;
 import io.sirix.node.xml.XmlDocumentRootNode;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageLayout;
+import io.sirix.page.row.RowPage;
+import io.sirix.page.row.RowRecord;
 import io.sirix.service.xml.xpath.AtomicValue;
 import io.sirix.settings.Constants;
 import io.sirix.settings.Fixed;
@@ -723,6 +725,9 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
    */
   private ImmutableNode currentSingleton;
 
+  /** Where the cursor stands in a page of rows; it keeps the row from move to move. */
+  private final RowRecord rowRecord = new RowRecord();
+
   /**
    * Array-based singleton lookup indexed by NodeKind.getId(). Replaces the 19-case switch in
    * getSingletonForKind with O(1) array access. Lazily populated on first access per kind. Max
@@ -790,6 +795,17 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
       return moveToSingletonSlowPath(nodeKey, reader);
     }
 
+    // Asked first and once: a page of rows has no slots, and the questions about slots below would
+    // make them. A page that has slots pays nothing, each of those questions starts with this test.
+    final MemorySegment slottedPage = page.slottedPageIfPresent();
+    if (slottedPage == null) {
+      return switch (bindRow(nodeKey, page, slotOffset, null)) {
+        case ROW_BOUND -> true;
+        case ROW_REMOVED -> false;
+        default -> moveToSingletonSlowPath(nodeKey, reader);
+      };
+    }
+
     if (page.isFusedOverflowDescriptor(slotOffset)) {
       return moveToSingletonSlowPath(nodeKey, reader);
     }
@@ -799,8 +815,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     // for a view the flyweight path never even looks at: it reads one kind byte and then binds
     // the singleton straight to the page. The write-side move (moveToSingletonWrite) already
     // reads the slot in place; this is the same treatment on the read side.
-    final MemorySegment slottedPage = page.getSlottedPage();
-    if (slottedPage == null || !PageLayout.isSlotPopulated(slottedPage, slotOffset)) {
+    if (!PageLayout.isSlotPopulated(slottedPage, slotOffset)) {
       // Slot not found on current page - try overflow or fail
       return moveToSingletonSlowPath(nodeKey, reader);
     }
@@ -931,6 +946,11 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
       return true;
     }
 
+    final MemorySegment slottedPage = page.slottedPageIfPresent();
+    if (slottedPage == null) {
+      return moveToRowFromPage(nodeKey, page, slotOff, newGuard);
+    }
+
     if (page.isFusedOverflowDescriptor(slotOff)) {
       if (newGuard != null) {
         newGuard.close();
@@ -941,8 +961,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     // Locate the slot in place rather than through KeyValueLeafPage.getSlot, which materializes a
     // MemorySegment view per call; see the same inlining in moveToSingleton. An unpopulated slot
     // is what getSlot reported as null, and is handled identically below.
-    final MemorySegment slottedPage = page.getSlottedPage();
-    if (slottedPage == null || !PageLayout.isSlotPopulated(slottedPage, slotOff)) {
+    if (!PageLayout.isSlotPopulated(slottedPage, slotOff)) {
       if (newGuard != null) {
         newGuard.close();
       }
@@ -1040,6 +1059,133 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     this.singletonMode = true;
 
     return true;
+  }
+
+  /** {@link #bindRow} has put the cursor on the record. */
+  private static final int ROW_BOUND = 0;
+  /** The newest thing that the page says of the slot is that its record was removed. */
+  private static final int ROW_REMOVED = 1;
+  /** The page itself does not have the record; an overflow page may. */
+  private static final int ROW_ELSEWHERE = 2;
+
+  /**
+   * Put the cursor on a record of a page of rows (FMT-272, rules 2 and 8). The view that the cursor hands
+   * out has the links and counts in its fields; a text or a number is read from the page when somebody asks.
+   *
+   * @param newGuard the guard of {@code page} if the cursor comes from another page; it takes the place of
+   *        the old one only when the record is bound. {@code null} for a move on the page
+   * @return one of {@link #ROW_BOUND}, {@link #ROW_REMOVED} and {@link #ROW_ELSEWHERE}
+   */
+  private int bindRow(final long nodeKey, final KeyValueLeafPage page, final int slotOffset,
+      final @Nullable PageGuard newGuard) {
+    final RowPage rows = page.rows();
+    if (rows == null) {
+      return ROW_ELSEWHERE;
+    }
+    final RowRecord record = rowRecord;
+    if (!record.moveTo(rows, slotOffset)) {
+      return bindSlotBesideRows(nodeKey, page, slotOffset, newGuard);
+    }
+    if (record.isRemoved()) {
+      return ROW_REMOVED;
+    }
+    if (record.hasOverflowValue()) {
+      return ROW_ELSEWHERE;
+    }
+    final NodeKind kind = NodeKind.getKind((byte) record.kind());
+    final ImmutableNode singleton = getSingletonForKind(kind);
+    try {
+      ((FlyweightNode) singleton).bindRow(record);
+    } catch (final RuntimeException | Error failure) {
+      stayAfterDamage(singleton, failure);
+      throw failure;
+    }
+    enterRow(nodeKey, singleton, kind, newGuard);
+    return ROW_BOUND;
+  }
+
+  /** A slot that a page of rows has from a fragment in the slotted form. The guard is that of the page. */
+  private int bindSlotBesideRows(final long nodeKey, final KeyValueLeafPage page, final int slotOffset,
+      final @Nullable PageGuard newGuard) {
+    final KeyValueLeafPage rest = page.slottedRest();
+    if (rest == null || !rest.hasSlot(slotOffset) || rest.isFusedOverflowDescriptor(slotOffset)) {
+      return ROW_ELSEWHERE;
+    }
+    final int kindId = rest.getSlotNodeKindId(slotOffset);
+    if (kindId == 0) {
+      // Stored without a directory kind, as a removed marker is: the object path parses it.
+      return ROW_ELSEWHERE;
+    }
+    final NodeKind kind = NodeKind.getKind((byte) kindId);
+    final ImmutableNode singleton = getSingletonForKind(kind);
+    final MemorySegment slots = rest.getSlottedPage();
+    ((FlyweightNode) singleton).bind(slots,
+        PageLayout.heapAbsoluteOffset(PageLayout.getDirHeapOffset(slots, slotOffset)), nodeKey, slotOffset);
+    // The merge has decompressed the texts, so there is no symbol table to hand on.
+    enterRow(nodeKey, singleton, kind, newGuard);
+    return ROW_BOUND;
+  }
+
+  private void enterRow(final long nodeKey, final ImmutableNode singleton, final NodeKind kind,
+      final @Nullable PageGuard newGuard) {
+    if (newGuard != null) {
+      releaseCurrentPageGuard();
+      currentPageGuard = newGuard;
+      currentPage = newGuard.page();
+      currentPageKey = nodeKey >> Constants.NDP_NODE_COUNT_EXPONENT;
+    }
+    currentSingleton = singleton;
+    currentNodeKind = kind;
+    currentNodeKey = nodeKey;
+    currentNode = null;
+    singletonMode = true;
+  }
+
+  /**
+   * A damaged link was found while the view was filled. If the cursor stands on that view, it gets an
+   * object of its old record, so that it still stands where it stood when the error reaches the caller.
+   */
+  private void stayAfterDamage(final ImmutableNode singleton, final Throwable failure) {
+    if (!singletonMode || currentSingleton != singleton) {
+      return;
+    }
+    final long nodeKey = currentNodeKey;
+    try {
+      if (currentNode != null) {
+        setCurrentNode(currentNode);
+        return;
+      }
+      if (moveToLegacy(nodeKey)) {
+        return;
+      }
+    } catch (final RuntimeException | Error again) {
+      if (again != failure) {
+        failure.addSuppressed(again);
+      }
+    }
+    currentSingleton = null;
+    singletonMode = false;
+  }
+
+  /** {@link #moveToSingletonFromPage} for a page of rows. */
+  private boolean moveToRowFromPage(final long nodeKey, final KeyValueLeafPage page, final int slotOffset,
+      final @Nullable PageGuard newGuard) {
+    final int bound;
+    try {
+      bound = bindRow(nodeKey, page, slotOffset, newGuard);
+    } catch (final RuntimeException | Error failure) {
+      if (newGuard != null) {
+        newGuard.close();
+      }
+      throw failure;
+    }
+    if (bound == ROW_BOUND) {
+      return true;
+    }
+    if (newGuard != null) {
+      newGuard.close();
+    }
+    return bound == ROW_ELSEWHERE && moveToLegacy(nodeKey);
   }
 
   /**
