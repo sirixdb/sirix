@@ -47,7 +47,7 @@ final class RowPageDirectory {
   final int[] firstLongOfShape = new int[MAX_SHAPES];
   final int[] recordsOfShape = new int[MAX_SHAPES];
   private final int[] rowsOfShape = new int[MAX_SHAPES];
-  private final int[] listedOfShape = new int[MAX_SHAPES];
+  private final boolean[] listedOfShape = new boolean[MAX_SHAPES];
   private final int[] sorted = new int[MAX_SHAPES];
 
   int rows;
@@ -257,7 +257,8 @@ final class RowPageDirectory {
       from = takeLane(rows, GAP_LANE_BITS, "gaps");
     } else if (asList) {
       left = readUnsigned(Short.BYTES, "gaps");
-      require(left > 0 && left < rows, "its list of gaps has an impossible length");
+      // A list that is too long has a row that does not ascend, which the end of the loop below finds.
+      require(left > 0, "its list of gaps has an impossible length");
       from = takeLane(left, GAP_LIST_BITS, "gaps");
     }
     int next = firstSlot;
@@ -308,7 +309,8 @@ final class RowPageDirectory {
         ? 1
         : 0;
     final int count = readUnsigned(Short.BYTES, "outliers");
-    require(count > 0 && count <= rows, "a link lane has an impossible number of outliers");
+    // The base is the target of a row, so one row at least is no outlier.
+    require(count > 0 && count < rows, "a link lane has an impossible number of outliers");
     outliers[lane] = count;
     outlierSize[lane] = size;
     outliersAt[lane] = take((long) count * (Short.BYTES + size), "outliers");
@@ -346,19 +348,19 @@ final class RowPageDirectory {
       final int head = readUnsigned(Short.BYTES, "listed values");
       listed = head & RowPageLayout.LISTED_COUNT_MASK;
       listedSize = 1 << (head >>> RowPageLayout.LISTED_SIZE_SHIFT);
-      require(listed > 0 && listed <= RowPageLayout.MAX_LISTED, "its list of values has an impossible length");
+      require(listed > 0, "its list of values has an impossible length");
       listedAt = take((long) listed * (Short.BYTES + listedSize), "listed values");
     }
     for (int shape = 0; shape < shapes; shape++) {
-      listedOfShape[shape] = 0;
+      listedOfShape[shape] = false;
       for (int record = 0; record < recordsOfShape[shape]; record++) {
-        listedOfShape[shape] += Integer.bitCount(listedOf(firstLongOfShape[shape] + record * ShapeEntry.LONGS));
+        listedOfShape[shape] |= listedOf(firstLongOfShape[shape] + record * ShapeEntry.LONGS) != 0;
       }
     }
     int next = 0;
     for (int row = 0; row < rows; row++) {
       final int shape = shapeOfRow[row];
-      if (listedOfShape[shape] == 0) {
+      if (!listedOfShape[shape]) {
         continue;
       }
       for (int record = 0; record < recordsOfShape[shape]; record++) {
@@ -406,7 +408,6 @@ final class RowPageDirectory {
     for (int shape = 0; shape < shapes; shape++) {
       columns.addShape(entries, firstLongOfShape[shape], recordsOfShape[shape], rowsOfShape[shape]);
     }
-    columns.finish();
     startWidth = 0;
     if (has(RowPageLayout.FLAG_OWN_TEXTS)) {
       startWidth = readUnsigned(1, "width of its text starts");

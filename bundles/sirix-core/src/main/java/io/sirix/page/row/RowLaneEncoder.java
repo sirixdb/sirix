@@ -37,7 +37,6 @@ final class RowLaneEncoder {
   void encodeLink(final int lane, final RowRecords records, final RowSplitter rows, final RowBytes out) {
     final long[] links = records.link[lane];
     final int targets = collect(links, records, rows, true);
-    out.reserve(2 + Long.BYTES);
     if (targets == 0) {
       widths[lane] = 0;
       Arrays.fill(codes[lane], 0, rows.rows, 0);
@@ -165,7 +164,6 @@ final class RowLaneEncoder {
         | baseSize << RowPageLayout.LINK_BASE_SHIFT | size << RowPageLayout.LINK_OUTLIER_SHIFT, 2);
     out.append(bestBase, 1 << baseSize);
     if (bestOutliers) {
-      out.reserve(2 + outside * (2L + Long.BYTES));
       out.append(outside, 2);
       for (int i = 0; i < outside; i++) {
         out.append(outlierRows[i], 2);
@@ -208,7 +206,6 @@ final class RowLaneEncoder {
         code[row] = place;
       }
     }
-    out.reserve(3 + (RowPageLayout.MAX_REVISIONS_IN_DICTIONARY + 1L) * Long.BYTES);
     if (different == 0) {
       widths[lane] = 0;
       out.append(0, 3);

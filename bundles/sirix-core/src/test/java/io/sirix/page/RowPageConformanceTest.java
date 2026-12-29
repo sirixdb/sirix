@@ -362,6 +362,43 @@ final class RowPageConformanceTest {
     }
   }
 
+  /** A column for every value, with path node keys that follow no order. */
+  private static List<RowRecordFixture> columns() {
+    final Random random = new Random(5);
+    final List<RowRecordFixture> records = new ArrayList<>();
+    for (int slot = 0; slot < 1_024; slot++) {
+      records.add(record(slot, 49, ALONE, 0, random.nextInt(1 << 30), RowRecordFixture.number(3, slot)));
+    }
+    return records;
+  }
+
+  @Test
+  void aLaneHasUpTo56Bits() {
+    for (final int bits : new int[] {55, 56, 57}) {
+      final Random random = new Random(bits);
+      final List<RowRecordFixture> records = new ArrayList<>();
+      for (int slot = 0; slot < 40; slot++) {
+        records.add(record(slot, 24, new long[] {slot == 0
+            ? 0
+            : slot == 1
+                ? (1L << bits) - 1
+                : random.nextLong() >>> (64 - bits), -1, -1, -1, -1}, 0, 0, null));
+      }
+      assertEquals(bits > 56, model(0, records).sections.contains("outliers"), bits + " bits");
+    }
+  }
+
+  @Test
+  void aRevisionLaneHoldsEveryRevision() {
+    final List<RowRecordFixture> records = new ArrayList<>();
+    for (int slot = 0; slot < 100; slot++) {
+      records.add(new RowRecordFixture(slot, 24, ALONE, 0, 0, 0, 0, slot == 0
+          ? -1
+          : Integer.MAX_VALUE - slot, Integer.MAX_VALUE, null));
+    }
+    model(0, records);
+  }
+
   @Test
   void aRevisionLaneHasADictionaryOfUpTo64() {
     for (final int different : new int[] {63, 64, 65, 66}) {
@@ -427,16 +464,21 @@ final class RowPageConformanceTest {
   void linksAndCountsAreInTheShapeUpToTheirLimits() {
     // Child counts up to 1,024.
     assertFalse(sameShape(shapeOf(3, 3, 1_023, 3, 2), shapeOf(3, 3, 1_024, 3, 2)));
+    assertFalse(sameShape(shapeOf(3, 3, 1_024, 3, 2), shapeOf(3, 3, 1_025, 3, 2)));
     assertTrue(sameShape(shapeOf(3, 3, 1_025, 3, 2), shapeOf(3, 3, 1_026, 3, 2)));
     // Descendant counts up to 64, or up to the number of records behind.
     assertFalse(sameShape(shapeOf(3, 3, 3, 63, 2), shapeOf(3, 3, 3, 64, 2)));
+    assertFalse(sameShape(shapeOf(3, 3, 3, 64, 2), shapeOf(3, 3, 3, 65, 2)));
     assertTrue(sameShape(shapeOf(3, 3, 3, 65, 2), shapeOf(3, 3, 3, 66, 2)));
     assertFalse(sameShape(shapeOf(80, 80, 80, 79, 2), shapeOf(80, 80, 80, 80, 2)));
+    assertFalse(sameShape(shapeOf(80, 80, 80, 80, 2), shapeOf(80, 80, 80, 81, 2)));
     assertTrue(sameShape(shapeOf(80, 80, 80, 81, 2), shapeOf(80, 80, 80, 82, 2)));
     // Links to the row and the slot behind it, however far, and else up to 64.
     assertFalse(sameShape(shapeOf(80, 80, 80, 80, 80), shapeOf(80, 80, 80, 80, 81)));
+    assertFalse(sameShape(shapeOf(80, 80, 80, 80, 81), shapeOf(80, 80, 80, 80, 82)));
     assertTrue(sameShape(shapeOf(80, 80, 80, 80, 82), shapeOf(80, 80, 80, 80, 83)));
     assertFalse(sameShape(shapeOf(3, 3, 3, 3, 64), shapeOf(3, 3, 3, 3, 65)));
+    assertFalse(sameShape(shapeOf(3, 3, 3, 3, 65), shapeOf(3, 3, 3, 3, 66)));
     assertTrue(sameShape(shapeOf(3, 3, 3, 3, 66), shapeOf(3, 3, 3, 3, 67)));
     // Counts are listed when the last child is.
     assertFalse(sameShape(shapeOf(3, 64, 3, 3, 2), shapeOf(3, 64, 4, 3, 2)));
@@ -457,13 +499,27 @@ final class RowPageConformanceTest {
       numbers.add(record(slot, 49, new long[] {(long) slot << 33, 5_000L * slot, -1, -1, -1}, slot, slot,
           RowRecordFixture.number(3, (long) slot << 50)));
     }
-    pages.addAll(List.of(texts, listed, numbers));
+    // More bytes of texts than of everything else, kept by the rows and in a dictionary.
+    final List<RowRecordFixture> longTexts = new ArrayList<>();
+    final List<RowRecordFixture> longDictionary = new ArrayList<>();
+    for (int slot = 0; slot < 240; slot++) {
+      longTexts.add(record(slot, 50, ALONE, 0, 0, RowRecordFixture.text("t".repeat(980) + slot)));
+      longDictionary.add(record(slot, 50, ALONE, 0, 0, RowRecordFixture.text("t".repeat(980) + slot % 191)));
+    }
+    pages.addAll(List.of(texts, listed, numbers, longTexts, longDictionary, columns()));
     for (final List<RowRecordFixture> records : pages) {
       final Throwable[] failure = new Throwable[1];
       final long pageKey = records.size() == 1_024
           ? 0
           : 1;
       final Thread thread = new Thread(() -> model(pageKey, records));
+      final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+      encode(0, 0, 0, List.of(record(5, 49, ALONE, 7, 7, RowRecordFixture.number(3, 1))), shapes);
+      final byte[] image = encode(pageKey, 0, 0, records, shapes);
+      final Thread checker = new Thread(() -> RowPageCheck.check(image, shapes.table()));
+      checker.setUncaughtExceptionHandler((_, thrown) -> failure[0] = thrown);
+      checker.start();
+      checker.join();
       thread.setUncaughtExceptionHandler((_, thrown) -> failure[0] = thrown);
       thread.start();
       thread.join();

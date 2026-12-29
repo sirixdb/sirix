@@ -5,6 +5,7 @@ package io.sirix.page;
 
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.UnsupportedFormatVersionException;
+import io.sirix.page.row.RowPageDecoder;
 import io.sirix.page.row.RowRecordFixture;
 import io.sirix.page.row.ShapeAppender;
 import io.sirix.page.row.ShapeTable;
@@ -13,6 +14,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
+import java.lang.foreign.MemorySegment;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
@@ -123,6 +126,133 @@ final class RowPageDamageConformanceTest {
     final String message = String.valueOf(assertThrows(SirixIOException.class,
         () -> RowPageCheck.check(damaged, shapes(1, RowPageConformanceTest.everySection()))).getMessage());
     assertTrue(message.startsWith("Damaged row page ") && message.contains(reason), message);
+  }
+
+  private static final long[] ALONE = {-1, -1, -1, -1, -1};
+
+  /** Pages with what {@link #EVERY_SECTION} cannot have beside its own forms. */
+  private static List<RowRecordFixture> records(final String page) {
+    final List<RowRecordFixture> records = new ArrayList<>();
+    switch (page) {
+      case "dictionaries" -> {
+        // A removed marker, and objects with one text: three parents' keys, revisions and texts.
+        records.add(RowRecordFixture.removed(0));
+        for (int i = 0; i < 12; i++) {
+          final int slot = 1 + 2 * i;
+          final int revision = new int[] {7, 1 << 29, 1 << 30}[i % 3];
+          records.add(new RowRecordFixture(slot, 24, new long[] {i == 5
+              ? 9_000_000_000L
+              : 4_000, -1, -1, slot + 1, slot + 1}, 1, 1, -1, -1, -1, revision, null));
+          records.add(new RowRecordFixture(slot + 1, 50, new long[] {slot, -1, -1, -1, -1}, 0, 0, 8, i % 3 % 2, -1,
+              revision, RowRecordFixture.text(new String[] {"north", "south", "west"}[i / 3 % 3])));
+        }
+      }
+      case "gaps" -> {
+        for (int slot = 0; slot < 6; slot += 2) {
+          records.add(new RowRecordFixture(slot, 24, new long[] {slot == 2
+              ? 1L << 60
+              : 0, -1, -1, -1, -1}, 0, 0, -1, -1, -1, 1, null));
+        }
+      }
+      case "divisor" -> {
+        final long divisor = (1 << 20) + 1;
+        for (final long times : new long[] {0, 1, (1L << 42) + 1}) {
+          records.add(new RowRecordFixture(records.size(), 49, ALONE, 0, 0, 1, 1, -1, 1, RowRecordFixture.number(3,
+              divisor * times)));
+        }
+      }
+      case "float" -> records.add(new RowRecordFixture(0, 49, ALONE, 0, 0, 1, 1, -1, 1, new byte[] {1, 0, 0, -128, 63}));
+      default -> throw new IllegalArgumentException(page);
+    }
+    return records;
+  }
+
+  private static String refusal(final byte[] body, final ShapeTable shapes) {
+    return String.valueOf(assertThrows(SirixIOException.class,
+        () -> RowPageDecoder.current().decode(body, body.length, 0, shapes)).getMessage());
+  }
+
+  /** A reader does not encode a page again, so opening it has to find these by itself. */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', textBlock = """
+      dictionaries | 000000010000020000>000000010000000000 | it names a shape twice
+      dictionaries | 64599601>645b9601         | its shapes are not in the order of their first use
+      dictionaries | 20a66229>22a66229         | a row has a link that its root cannot have
+      dictionaries | 20a66229>21a66229         | a row has a link that its root cannot have
+      dictionaries | 20a66229>24a66229         | a removed marker has a revision
+      dictionaries | 20a66229>e0a66229         | a row names a revision that its lane does not have
+      dictionaries | 20a66229>10a66229         | its list of outliers does not fit its rows
+      dictionaries | 20a66229>20a6622a         | its list of outliers does not fit its rows
+      dictionaries | 20a66229>20a66219         | its list of outliers does not fit its rows
+      dictionaries | a00f0100>a00f0d00         | an impossible number of outliers
+      dictionaries | 0a500a24>0a530a24         | a value names text 3 of 3
+      dictionaries | 04030020a6>04040020a6     | a dictionary of texts has an impossible size
+      dictionaries | 000204030020a6>004004000020a6 | a dictionary of texts has an impossible size
+      dictionaries | 00000c08>08000c08,00400002>0040010002 | its flags and its columns differ on own texts
+      dictionaries | 00000c08>04000c08,00400002>0040010008000100 02 | its list of values does not fit its shapes
+      gaps         | 0100020000>0100020010     | its rows overlap
+      gaps         | 00084000>00004000         | its rows overlap
+      gaps         | 0100020000>0200020000,00084000>0100000c00 | it lists a gap that is none
+      gaps         | 0100020000>0200020000,00084000>0100010400 | it lists a gap that is none
+      divisor      | 010000000004>ffffffffff07 | a number is larger than a number can be
+      float        | 2801>2802                 | the bytes of a number do not start with a tag that has bytes
+      float        | 2801>0001                 | the bytes of a number do not start with a tag that has bytes
+      """)
+  void openingAPageFindsWhatNoReaderMayFollow(final String page, final String changes, final String reason) {
+    final List<RowRecordFixture> records = records(page);
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    // Behind the envelope, the page key and the revision, a byte each.
+    final byte[] whole = image(0, records, shapes);
+    final byte[] body = Arrays.copyOfRange(whole, 5, whole.length);
+    RowPageDecoder.current().decode(body, body.length, 0, shapes.table());
+    String damaged = HexFormat.of().formatHex(body);
+    for (final String change : changes.replace(" ", "").split(",", -1)) {
+      final String[] parts = change.split(">", -1);
+      final int at = damaged.indexOf(parts[0]);
+      assertTrue(at >= 0 && at % 2 == 0 && damaged.indexOf(parts[0], at + 1) < 0, () -> parts[0] + " in "
+          + HexFormat.of().formatHex(body));
+      damaged = damaged.replace(parts[0], parts[1]);
+    }
+    final String message = refusal(HexFormat.of().parseHex(damaged), shapes.table());
+    assertTrue(message.startsWith("Damaged row page 0: ") && message.contains(reason), message);
+  }
+
+  @Test
+  void aBodyThatIsCutOrLongerSaysWhere() {
+    for (final String page : new String[] {"dictionaries", "gaps", "divisor", "float"}) {
+      final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+      final byte[] whole = image(0, records(page), shapes);
+      final byte[] body = Arrays.copyOfRange(whole, 5, whole.length);
+      for (int length = 0; length < body.length; length++) {
+        final String message = refusal(Arrays.copyOf(body, length), shapes.table());
+        assertTrue(length < 8
+            ? message.endsWith(": its body ends in the header")
+            : length > 10 || message.endsWith(": it ends in its shapes"), message);
+      }
+      if (!page.equals("float")) {
+        assertEquals("Damaged row page 0: 2 bytes follow its last field",
+            refusal(Arrays.copyOf(body, body.length + 2), shapes.table()));
+      }
+    }
+  }
+
+  @Test
+  void aPageThatEndsInItsReferencesSaysSo() {
+    final KeyValueLeafPage page = RowPageFixture.page(0, 1, List.of());
+    page.setSlotWithNodeKind(MemorySegment.ofArray(new RowRecordFixture(1, 50, ALONE, 0, 0, 1, 1, -1, 1,
+        new byte[] {2, 0}).image(0)), 1, 50);
+    final PageReference reference = new PageReference().setKey(4_096);
+    reference.setHash(77);
+    page.setPageReference(1, reference);
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, page, shapes);
+    page.close();
+    for (int length = 7; length < 25; length++) {
+      final byte[] cut = Arrays.copyOf(image, length);
+      final String message = String.valueOf(assertThrows(SirixIOException.class,
+          () -> RowPageCheck.check(cut, shapes.table())).getMessage());
+      assertTrue(message.startsWith("Damaged row page 0: "), message);
+    }
   }
 
   @Test

@@ -74,9 +74,14 @@ final class RowColumns {
     firstPlace[++shapes] = places;
   }
 
+  /** Where the search for a column starts. */
+  static int place(final int path, final int valueClass) {
+    return (path * 31 + valueClass) * HASH_FACTOR >>> (Integer.SIZE - TABLE_BITS);
+  }
+
   private int column(final int path, final int valueClass) {
-    int slot = (path * 31 + valueClass) * HASH_FACTOR >>> Integer.SIZE - TABLE_BITS;
-    for (int stored; (stored = table[slot]) != 0; slot = slot + 1 & TABLE_SIZE - 1) {
+    int slot = place(path, valueClass);
+    for (int stored; (stored = table[slot]) != 0; slot = (slot + 1) & (TABLE_SIZE - 1)) {
       if (pathOfColumn[stored - 1] == path && classOfColumn[stored - 1] == valueClass) {
         return stored - 1;
       }
@@ -88,7 +93,10 @@ final class RowColumns {
     return columns++;
   }
 
-  /** Number the values over all columns, behind the last shape. */
+  /**
+   * Number the values over all columns, behind the last shape. Only the encoder needs these numbers: a
+   * reader finds a value by its row.
+   */
   void finish() {
     int next = 0;
     for (int column = 0; column < columns; column++) {

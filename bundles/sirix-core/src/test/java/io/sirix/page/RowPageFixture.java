@@ -46,7 +46,7 @@ final class RowPageFixture {
 
   static boolean isOverflow(final RowRecordFixture record) {
     final byte[] value = record.value();
-    return value != null && (record.kind() == 50 && value[0] == 2 || record.kind() == 49 && value[0] == 0x7F);
+    return value != null && ((record.kind() == 50 && value[0] == 2) || (record.kind() == 49 && value[0] == 0x7F));
   }
 
   /** The division into rows by the rules of FMT-261, applied record by record: first slot and length. */
@@ -222,7 +222,7 @@ final class RowPageFixture {
     return switch (random.nextInt(12)) {
       case 0 -> 63 + random.nextInt(4);
       case 1 -> 1_020 + random.nextInt(9);
-      case 2 -> random.nextLong() >>> 1 + random.nextInt(60);
+      case 2 -> random.nextLong() >>> (1 + random.nextInt(60));
       default -> random.nextInt(9);
     };
   }
@@ -251,7 +251,7 @@ final class RowPageFixture {
     return switch (random.nextInt(6)) {
       case 0 -> -1;
       case 1 -> wildness == 3
-          ? random.nextLong() >>> 1 + random.nextInt(62)
+          ? random.nextLong() >>> (1 + random.nextInt(62))
           : Math.max(-1, key + 100_000 * (long) wildness);
       case 2 -> Math.max(-1, key + 60 + random.nextInt(9));
       case 3 -> Math.max(-1, key - 60 - random.nextInt(9));

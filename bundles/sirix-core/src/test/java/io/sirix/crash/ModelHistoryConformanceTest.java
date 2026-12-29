@@ -95,7 +95,7 @@ final class ModelHistoryConformanceTest {
   void everyRevisionIsReadBackAfterEveryCommitAndReopen(final VersioningType versioning, final int window)
       throws IOException {
     for (long seed = FIRST_SEED; seed < FIRST_SEED + HISTORIES; seed++) {
-      final ModelHistory history = new ModelHistory(seed, versioning);
+      final ModelHistory history = new ModelHistory(seed, versioning, window);
       final Path path = directory.resolve("reopened-" + seed);
       try {
         try (final Database<JsonResourceSession> database = create(path, versioning, window);
@@ -109,13 +109,18 @@ final class ModelHistoryConformanceTest {
           final boolean truncate = random.nextInt(8) == 0;
           Databases.clearGlobalCaches();
           try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
-              final JsonResourceSession session = database.beginResourceSession(RESOURCE);
-              final JsonNodeTrx writer = session.beginNodeTrx()) {
+              final JsonResourceSession session = database.beginResourceSession(RESOURCE)) {
             if (truncate) {
-              history.truncate(writer);
-            } else {
+              // What the session keeps of the dropped revisions must not reach the ones that follow.
+              history.requireEveryRevision(session);
+              try (final JsonNodeTrx writer = session.beginNodeTrx()) {
+                history.truncate(writer);
+              }
+            }
+            try (final JsonNodeTrx writer = session.beginNodeTrx()) {
               history.step(writer);
             }
+            history.requireEveryRevision(session);
           }
           requireStore(path, history);
         }
@@ -133,7 +138,7 @@ final class ModelHistoryConformanceTest {
   void everyRevisionIsReadBackFromTheFilesOfEachCommit(final VersioningType versioning, final int window)
       throws IOException {
     for (long seed = FIRST_SEED; seed < FIRST_SEED + HISTORIES; seed++) {
-      final ModelHistory history = new ModelHistory(1_000_000 + seed, versioning);
+      final ModelHistory history = new ModelHistory(1_000_000 + seed, versioning, window);
       final Path path = directory.resolve("kept-" + seed);
       final List<List<@Nullable Revision>> stored = new ArrayList<>();
       try {
@@ -171,7 +176,7 @@ final class ModelHistoryConformanceTest {
   }
 
   private void crash(final VersioningType versioning, final int window, final long seed) throws IOException {
-    final ModelHistory history = new ModelHistory(2_000_000 + seed, versioning);
+    final ModelHistory history = new ModelHistory(2_000_000 + seed, versioning, window);
     final Path path = directory.resolve("recorded-" + seed);
     final PowerLossRecorder recorder = new PowerLossRecorder();
     final List<List<@Nullable Revision>> stored = new ArrayList<>();

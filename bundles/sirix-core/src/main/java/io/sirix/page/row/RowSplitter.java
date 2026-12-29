@@ -164,7 +164,8 @@ final class RowSplitter {
         || distance >= -ShapeEntry.NEAR && distance <= ShapeEntry.NEAR)) {
       return (int) distance;
     }
-    if (which == PARENT && target == records.link[PARENT][first]) {
+    if (which == PARENT) {
+      // Its parent is not in the row, so it is that of the root: any other one starts a row.
       return ShapeEntry.AS_ROOT;
     }
     list(records, record, which, distance);

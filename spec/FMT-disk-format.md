@@ -2200,7 +2200,7 @@ the outliers, 0 without outliers. Bits 7 and 15 are zero. The base follows in 2^
 has the link, the descriptor is null with width 0 and has no base. The code of a row is 0 for no link
 when *null* is set; then comes the code for an outlier, when *outliers* is set; the codes after them are
 the target minus the base, where the target counts from the node key of the root when *relative* is set
-and is a node key otherwise. With *outliers* there follow a u16 with their number, 1 to R, their rows
+and is a node key otherwise. With *outliers* there follow a u16 with their number, 1 to R - 1, their rows
 as u16 in ascending order, and their targets, always relative to the root, in 2^lg bytes each. The root
 of a row of removed markers, and a document root, has no link.
 The writer MUST take the form with the fewest bytes, counting the lane as ceil(R·w / 8). Among equals
@@ -2686,8 +2686,10 @@ between the forms MUST be proved against a model that is kept outside the store:
 The first difference MUST fail the run and print the seed, the revision and the smallest difference.
 
 **Acceptance criteria.** A short run in the default suite with fixed seeds, a long one behind the
-property `sirix.rowform.histories`. A defect planted in the encoder, in the decoder, in the carrying on
-of the table at a revert and in the dropping of the table at a truncation is found by the short run.
+property `sirix.rowform.histories`. A defect planted in the encoder, in the decoder and in the carrying
+on of the table at a revert is found by the short run. For a truncation there is no such defect to
+plant: a table is found by its place and its checksum, and a commit puts its own in the place of an older
+one, so a table that is kept too long costs memory and is never the answer.
 
 ### FMT-301 — HOT fanout legality
 

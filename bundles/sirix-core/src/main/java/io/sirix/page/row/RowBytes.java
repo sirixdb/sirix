@@ -16,11 +16,14 @@ import java.util.Arrays;
 /** Bytes that grow, written from front to back. The array is kept for the next page. */
 final class RowBytes {
 
-  private static final int FIRST_BYTES = 16 * 1024;
   private static final VarHandle LONG_LE = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
 
-  byte[] bytes = new byte[FIRST_BYTES];
+  byte[] bytes;
   int size;
+
+  RowBytes(final int bytes) {
+    this.bytes = new byte[bytes];
+  }
 
   /** Make room for {@code more} bytes, and 8 more so that a whole word may be stored. */
   void reserve(final long more) {
@@ -44,8 +47,8 @@ final class RowBytes {
     }
   }
 
+  /** Append a lane. The caller has made room. */
   void appendLane(final long[] values, final int from, final int count, final int width) {
-    reserve(RowPageLayout.laneBytes(count, width));
     size = HeapBits.pack(bytes, size, values, from, count, 0, width);
   }
 

@@ -41,6 +41,8 @@ final class RowColumnEncoder {
   /** The own texts of the page and how many bits a start takes; no bits without own texts. */
   int startBits;
   private long ownBytes;
+  /** The bytes of all texts of the page; the body has at most these. */
+  long bytesOfTexts;
 
   /** Find the columns and put every value into its own. */
   void collect(final RowRecords records, final RowSplitter rows) {
@@ -51,6 +53,7 @@ final class RowColumnEncoder {
           rows.rowsOfShape[shape]);
     }
     columns.finish();
+    bytesOfTexts = 0;
     for (int row = 0; row < rows.rows; row++) {
       int place = columns.firstPlace[rows.shapeOfRow[row]];
       for (int record = rows.firstRecord[row]; record < rows.firstRecord[row + 1]; record++) {
@@ -63,6 +66,7 @@ final class RowColumnEncoder {
           if (ValueClass.isBytes(valueClass)) {
             numbers[value] = records.textAt[record];
             lengths[value] = records.textLength[record];
+            bytesOfTexts += records.textLength[record];
           } else {
             numbers[value] = records.number[record];
           }
@@ -102,7 +106,6 @@ final class RowColumnEncoder {
       }
     }
     startBits = Math.max(1, bits(ownBytes));
-    out.reserve(1);
     out.append(startBits, 1);
   }
 
@@ -148,7 +151,6 @@ final class RowColumnEncoder {
 
   /** Write the descriptor of every column and turn numbers into codes. */
   void describe(final RowBytes out) {
-    out.reserve(columns.columns * (2L + Long.BYTES + Integer.BYTES));
     for (int column = 0; column < columns.columns; column++) {
       if (!ValueClass.isBytes(columns.classOfColumn[column])) {
         describeNumbers(column, out);
@@ -230,7 +232,6 @@ final class RowColumnEncoder {
     if (startBits == 0) {
       return;
     }
-    out.reserve(ownBytes);
     for (int row = 0; row < rows.rows; row++) {
       final int shape = rows.shapeOfRow[row];
       for (int place = columns.firstPlace[shape]; place < columns.firstPlace[shape + 1]; place++) {
@@ -251,7 +252,6 @@ final class RowColumnEncoder {
       offsets[text + 1] = offsets[text] + lengths[different[first + text]];
     }
     out.appendLane(offsets, 0, found + 1, offsetBits(column));
-    out.reserve(bytesOfDictionary[column]);
     for (int text = 0; text < found; text++) {
       final int value = different[first + text];
       out.appendText(texts, numbers[value], lengths[value]);

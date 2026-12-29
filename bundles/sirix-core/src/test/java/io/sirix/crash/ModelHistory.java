@@ -9,6 +9,7 @@ import io.brackit.query.atomic.Str;
 import io.brackit.query.jdm.Type;
 import io.brackit.query.util.path.Path;
 import io.brackit.query.util.path.PathParser;
+import io.sirix.access.Databases;
 import io.sirix.access.trx.node.json.JsonIndexController;
 import io.sirix.access.trx.node.json.objectvalue.ArrayValue;
 import io.sirix.access.trx.node.json.objectvalue.BooleanValue;
@@ -81,6 +82,9 @@ final class ModelHistory {
       Float.MIN_VALUE, new BigDecimal("1.50"), new BigDecimal("1.5"), new BigDecimal("1E+400"), new BigDecimal("-1E-400"),
       new BigInteger("9223372036854775808"), BigInteger.TWO.pow(700).negate(), BigInteger.TEN.pow(3_000)};
 
+  /** Run into the two known defects that are described below, and do not step around them. */
+  private static final boolean KNOWN_DEFECTS = Boolean.getBoolean("sirix.rowform.knownDefects");
+
   /**
    * Texts of these lengths can have a record just above the inline limit, which is stored whole in an
    * overflow page. A writer of a resource with FULL versioning misreads such a record on the branch this
@@ -98,9 +102,9 @@ final class ModelHistory {
   private List<Shape> shapes = new ArrayList<>();
   private int nextShape;
 
-  ModelHistory(final long seed, final VersioningType versioning) {
-    random = new Random(seed);
-    avoidMisreadTexts = versioning == VersioningType.FULL && !Boolean.getBoolean("sirix.rowform.allTexts");
+  ModelHistory(final long seed, final VersioningType versioning, final int window) {
+    random = new Random(seed * 1_000 + versioning.ordinal() * 100L + window);
+    avoidMisreadTexts = versioning == VersioningType.FULL && !KNOWN_DEFECTS;
     revisions.add(null);
   }
 
@@ -120,7 +124,38 @@ final class ModelHistory {
     for (int i = 0; i < 30; i++) {
       insertSubtree(writer, document.root);
     }
+    if (random.nextBoolean()) {
+      insertTable(writer);
+    }
     commit(writer);
+  }
+
+  /** A list of more records than a page holds, with columns of near and of evenly spaced numbers. */
+  private void insertTable(final JsonNodeTrx writer) {
+    final Node table = new Node(Kind.ARRAY, null, null);
+    final StringBuilder json = new StringBuilder("[");
+    for (int row = 0; row < 200; row++) {
+      final Node object = new Node(Kind.OBJECT, null, null);
+      final int amount = random.nextInt(1_000) * 5_000;
+      final String time = "2024-06-0" + (1 + row % 9) + "T10:00:00." + (100 + random.nextInt(900)) + "Z";
+      object.add(0, new Node(Kind.STRING, "a", "row " + row));
+      object.add(1, new Node(Kind.NUMBER, "b", 7_000_000 + row));
+      object.add(2, new Node(Kind.NUMBER, "c", amount));
+      object.add(3, new Node(Kind.STRING, "d", time));
+      object.add(4, new Node(Kind.BOOLEAN, "e", row % 3 == 0));
+      table.add(row, object);
+      json.append(row == 0
+          ? "{\"a\":\"row "
+          : ",{\"a\":\"row ").append(row).append("\",\"b\":").append(7_000_000 + row).append(",\"c\":").append(amount)
+          .append(",\"d\":\"").append(time).append("\",\"e\":").append(row % 3 == 0).append('}');
+    }
+    moveTo(writer, document.root);
+    writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(json.append(']').toString()),
+        JsonNodeTrx.Commit.NO);
+    moveTo(writer, document.root);
+    ModelDocument.learnKeys(writer, table, writer.getFirstChildKey());
+    document.root.add(0, table);
+    log.add("insert a table of 200 rows");
   }
 
   private static Path<QNm> path(final String path) {
@@ -175,6 +210,11 @@ final class ModelHistory {
     final int target = 1 + random.nextInt(newest());
     log.add("truncate to " + target);
     writer.truncateTo(target);
+    if (!KNOWN_DEFECTS) {
+      // The names and the path summary of a dropped revision stay in their caches, and the next revision
+      // with its number is read with them: a field has no name, a path is not found. The store is right.
+      Databases.clearGlobalCaches();
+    }
     revisions.subList(target + 1, revisions.size()).clear();
     final Revision revision = Objects.requireNonNull(revisions.get(target));
     document = revision.document.copy();

@@ -20,7 +20,7 @@ public final class RowPageEncoder {
 
   final RowRecords records = new RowRecords();
   final RowBodyEncoder encoder = new RowBodyEncoder();
-  private final RowBytes scratch = new RowBytes();
+  private final RowBytes scratch = new RowBytes(4 * RowRecords.MAX_FIXED_BYTES);
   private final int[] starts = new int[RowRecords.SLOTS + 1];
   private byte[] image = new byte[4 * RowRecords.MAX_FIXED_BYTES];
   /** Whether the body names every shape by its number. */

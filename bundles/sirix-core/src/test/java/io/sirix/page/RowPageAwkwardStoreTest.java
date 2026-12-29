@@ -159,4 +159,31 @@ final class RowPageAwkwardStoreTest {
     assertEquals(pages.pages, pages.rowPages);
     requireAtMost(1_942, pages);
   }
+
+  /** The table never shrinks, so a list that grows with every commit must not give it a shape each time. */
+  @Test
+  void aListThatEveryCommitAppendsToGivesNoNewShapesOnceItIsLong() throws IOException {
+    final int[] shapesAfter = new int[2];
+    for (int i = 0; i < 2; i++) {
+      final int commits = 100 + 100 * i;
+      final RowPageRoundTrip pages = store(writer -> {
+        insert(writer, "{\"list\":[]}");
+        writer.commit();
+        for (int commit = 0; commit < commits; commit++) {
+          writer.moveTo(2);
+          if (writer.hasLastChild()) {
+            writer.moveToLastChild();
+            writer.insertSubtreeAsRightSibling(JsonShredder.createStringReader("{\"id\":" + commit + "}"));
+          } else {
+            writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"id\":" + commit + "}"));
+          }
+          writer.commit();
+        }
+      });
+      shapesAfter[i] = pages.shapes().size();
+      Databases.removeDatabase(directory.resolve("db"));
+    }
+    // 100 commits more, and no shape more. (Each record of the list has two node keys.)
+    assertEquals(shapesAfter[0], shapesAfter[1]);
+  }
 }

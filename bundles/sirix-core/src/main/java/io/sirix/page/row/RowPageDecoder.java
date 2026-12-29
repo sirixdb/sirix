@@ -89,9 +89,8 @@ public final class RowPageDecoder {
     final long name = directory.entries[entry + ShapeEntry.NAME];
     final long links = directory.entries[entry + ShapeEntry.LINKS];
     final long counts = directory.entries[entry + ShapeEntry.COUNTS];
-    final int fields = RowRecordKinds.fields(records.kind[record]);
     // In the order of the list.
-    if (record == first && (fields & SIBLINGS) != 0) {
+    if (record == first) {
       for (int lane = PARENT; lane <= LEFT; lane++) {
         records.link[lane][record] = directory.link(lane, row);
       }
@@ -104,11 +103,6 @@ public final class RowPageDecoder {
     }
     records.link[FIRST][record] = link(record, ShapeEntry.firstChild(links));
     records.link[LAST][record] = link(record, ShapeEntry.lastChild(links));
-    if ((fields & CONTAINER) == 0) {
-      records.children[record] = 0;
-      records.descendants[record] = 0;
-      return;
-    }
     records.children[record] = count(ShapeEntry.childCount(counts));
     records.descendants[record] = ShapeEntry.descendantCount(counts) == ShapeEntry.COUNT_ABSENT
         ? RowRecords.COUNT_ABSENT

@@ -19,8 +19,27 @@ import static io.sirix.page.row.RowPageLayout.laneBytes;
  */
 final class RowBodyEncoder {
 
+  /**
+   * No body has more bytes beside its texts, whatever its records are. There are at most 1,024 rows,
+   * shapes, columns and values, and a lane ends with a part of a byte.
+   */
+  private static final int MOST_BESIDE_TEXTS = RowPageLayout.HEADER_BYTES
+      + RowPageLayout.MAX_ROWS * RowPageLayout.SHAPE_NUMBER_BYTES
+      // Shape codes and gaps: at most 10 bits a row, or 20 bits for at most half of them.
+      + 2 * (2 + RowPageLayout.MAX_ROWS * 2)
+      // Three link lanes: a descriptor, a base, and for each row an outlier.
+      + 3 * (2 + Long.BYTES + 2 + RowPageLayout.MAX_ROWS * (2 + Long.BYTES))
+      + 2 * (3 + RowPageLayout.MAX_REVISIONS_IN_DICTIONARY * Long.BYTES)
+      + 2 + RowPageLayout.MAX_LISTED * (2 + Long.BYTES)
+      // The width of a text start and the columns: a descriptor, a base and a divisor.
+      + 1 + RowRecords.SLOTS * (2 + Long.BYTES + Integer.BYTES)
+      // Row words, and value words of at least one value each.
+      + LANES * (RowPageLayout.MAX_ROWS * Long.BYTES + 1) + RowRecords.SLOTS * (Long.BYTES + 1)
+      // Dictionaries: an offset of at most four bytes for each text and one more for each column.
+      + RowRecords.SLOTS * 2 * Integer.BYTES + RowRecords.SLOTS;
+
   final RowSplitter rows = new RowSplitter();
-  final RowBytes out = new RowBytes();
+  final RowBytes out = new RowBytes(MOST_BESIDE_TEXTS + Long.BYTES);
   private final RowLaneEncoder lanes = new RowLaneEncoder();
   private final RowColumnEncoder values = new RowColumnEncoder();
 
@@ -32,8 +51,8 @@ final class RowBodyEncoder {
     rows.split(records);
     values.collect(records, rows);
     out.size = 0;
+    out.reserve(MOST_BESIDE_TEXTS + values.bytesOfTexts);
     final int shapes = rows.shapes.size;
-    out.reserve(RowPageLayout.HEADER_BYTES + (long) shapes * RowPageLayout.SHAPE_NUMBER_BYTES);
     out.size = RowPageLayout.HEADER_BYTES + shapes * RowPageLayout.SHAPE_NUMBER_BYTES;
     for (int row = 0; row < rows.rows; row++) {
       perRow[row] = rows.shapeOfRow[row];
@@ -86,7 +105,6 @@ final class RowBodyEncoder {
       return 0;
     }
     if (2 + laneBytes(gaps, GAP_LIST_BITS) < laneBytes(rows.rows, GAP_LANE_BITS)) {
-      out.reserve(2);
       out.append(gaps, 2);
       out.appendLane(perRow, 0, gaps, GAP_LIST_BITS);
       return RowPageLayout.FLAG_GAP_LIST;
@@ -103,7 +121,6 @@ final class RowBodyEncoder {
     for (int i = 0; i < rows.listed; i++) {
       size = Math.max(size, RowPageLayout.sizeCode(rows.listedValues[i]));
     }
-    out.reserve(2 + rows.listed * (2L + (1L << size)));
     out.append(rows.listed | size << RowPageLayout.LISTED_SIZE_SHIFT, 2);
     for (int i = 0; i < rows.listed; i++) {
       out.append(rows.listedKeys[i], 2);

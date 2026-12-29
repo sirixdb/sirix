@@ -12,6 +12,7 @@ import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.backup.BackupManager;
 import io.sirix.exception.SirixIOException;
 import io.sirix.io.StorageType;
 import io.sirix.page.PageReference;
@@ -218,6 +219,37 @@ final class ShapeTableStoreConformanceTest {
     }
   }
 
+  /** The place of a table says nothing about it: after a truncation another one can be stored there. */
+  @Test
+  void aTableInThePlaceOfADroppedOneIsNotTakenForIt() {
+    try (final Database<JsonResourceSession> database = create(VersioningType.FULL, StorageType.FILE_CHANNEL);
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE)) {
+      try (final JsonNodeTrx writer = session.beginNodeTrx()) {
+        change(writer, 1);
+        writer.commit();
+      }
+      final long[] places = new long[2];
+      for (int round = 0; round < 2; round++) {
+        final List<Shape> shapes = new ArrayList<>();
+        try (final JsonNodeTrx writer = session.beginNodeTrx()) {
+          change(writer, 2);
+          add(writer, shapes, 1 + round);
+          writer.commit();
+        }
+        assertEquals(shapes, shapes(session, 2));
+        final PageReference head = head(session, 2);
+        assertNotNull(head);
+        places[round] = head.getKey();
+        if (round == 0) {
+          try (final JsonNodeTrx writer = session.beginNodeTrx()) {
+            writer.truncateTo(1);
+          }
+        }
+      }
+      assertEquals(places[0], places[1], "the second table has another place, so this shows nothing");
+    }
+  }
+
   /** One table serves both readers while a third transaction adds to it. */
   @Test
   void readersOfTwoRevisionsAndAWriterDoNotDisturbEachOther() {
@@ -288,6 +320,82 @@ final class ShapeTableStoreConformanceTest {
       // The failure is not kept: once the byte is right again, so is the answer.
       flip(data, damagedAt + 6);
       assertEquals(shapes, shapes(session, 2));
+    }
+  }
+
+  /** Three revisions: without a shape, with ten, and with one more behind the segment of the ten. */
+  private List<List<Shape>> twoSegments() {
+    final List<List<Shape>> shapes = new ArrayList<>(List.of(List.of()));
+    try (final Database<JsonResourceSession> database = create(VersioningType.SLIDING_SNAPSHOT,
+        StorageType.FILE_CHANNEL);
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        final JsonNodeTrx writer = session.beginNodeTrx()) {
+      final List<Shape> all = new ArrayList<>();
+      for (int revision = 1; revision <= 3; revision++) {
+        change(writer, revision);
+        for (int shape = 0; shape < (revision == 2
+            ? 10
+            : (revision - 1) >> 1); shape++) {
+          add(writer, all, all.size() + 1);
+        }
+        writer.commit();
+        shapes.add(List.copyOf(all));
+      }
+    }
+    assertEquals(List.of(0, 0, 10, 11), shapes.stream().map(List::size).toList());
+    return shapes;
+  }
+
+  @Test
+  void aDamagedOlderSegmentIsAnErrorForEveryRevisionThatNamesIt() throws IOException {
+    final List<List<Shape>> shapes = twoSegments();
+    final long damagedAt;
+    try (final Database<JsonResourceSession> database = reopen();
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE)) {
+      final PageReference head = head(session, 2);
+      assertNotNull(head);
+      damagedAt = head.getKey();
+    }
+    final Path data = directory.resolve("db").resolve("resources").resolve(RESOURCE).resolve("data")
+                               .resolve("sirix.data");
+    flip(data, damagedAt + 6);
+    try (final Database<JsonResourceSession> database = reopen();
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE)) {
+      for (int attempt = 0; attempt < 2; attempt++) {
+        for (final int revision : new int[] {3, 2}) {
+          final String message = String.valueOf(
+              assertThrows(SirixIOException.class, () -> shapes(session, revision)).getMessage());
+          assertTrue(message.startsWith("The shape table at ") && message.contains(" at key " + damagedAt + " "), message);
+        }
+      }
+      assertEquals(List.of(), shapes(session, 1));
+      try (final JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(3)) {
+        assertTrue(reader.moveToFirstChild());
+        assertEquals(3, reader.getChildCount());
+      }
+      flip(data, damagedAt + 6);
+      assertEquals(shapes.get(3), shapes(session, 3));
+      assertEquals(shapes.get(2), shapes(session, 2));
+    }
+  }
+
+  @Test
+  @Verifies("FMT-270")
+  void aBackupAndWhatIsRestoredFromItHaveTheShapesOfEveryRevision() {
+    final List<List<Shape>> shapes = twoSegments();
+    Databases.clearGlobalCaches();
+    BackupManager.backupDatabase(directory.resolve("db"), directory.resolve("backup"));
+    BackupManager.restoreDatabase(directory.resolve("backup"), directory.resolve("restored"));
+    // What is read below does not come from the first store.
+    Databases.removeDatabase(directory.resolve("db"));
+    for (final String copy : new String[] {"backup", "restored"}) {
+      Databases.clearGlobalCaches();
+      try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(directory.resolve(copy));
+          final JsonResourceSession session = database.beginResourceSession(RESOURCE)) {
+        for (int revision = 1; revision <= 3; revision++) {
+          assertEquals(shapes.get(revision), shapes(session, revision), copy);
+        }
+      }
     }
   }
 

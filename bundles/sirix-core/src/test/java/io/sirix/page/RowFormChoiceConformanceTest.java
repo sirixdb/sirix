@@ -21,6 +21,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 import java.lang.foreign.MemorySegment;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Stream;
 
@@ -120,6 +121,8 @@ final class RowFormChoiceConformanceTest {
         Arguments.of("a text compressed with FSST", raw(changed(plain, 1, 0), 5, 50), NOT_EXACT),
         Arguments.of("a record in the general form", raw(new byte[] {30, 2, 3, 0, 2, 4, 0, 4, 'z', 'z'}, 5, 0),
             NOT_EXACT),
+        Arguments.of("an overflow text with a length",
+            raw(text(new byte[] {2, 6}).image(0), 5, 50), NOT_EXACT),
         Arguments.of("an unknown kind", raw(new byte[] {54}, 5, 54), NOT_EXACT),
         Arguments.of("a kind of an XML node", raw(new byte[] {1}, 5, 1), NOT_EXACT),
         Arguments.of("the directory has another kind", raw(plain.image(0), 5, 48), NOT_EXACT));
@@ -152,7 +155,11 @@ final class RowFormChoiceConformanceTest {
   void everyChangeOfARecordImageIsExactOrKeepsTheSlottedForm() {
     for (final RowRecordFixture record : List.of(text(RowRecordFixture.text("2024-01-01")),
         field(5, 4, 49, RowRecordFixture.number(2, 300)), field(5, 4, 48, new byte[] {1}),
-        new RowRecordFixture(5, 25, new long[] {4, 9, -1, 6, 8}, 2, 3, 0, 1, -1, 1, null))) {
+        new RowRecordFixture(5, 25, new long[] {4, 9, -1, 6, 8}, 2, 3, 0, 1, -1, 1, null),
+        new RowRecordFixture(5, 31, new long[] {-1, -1, -1, 6, 8}, 2, 3, 0, 0, -1, 1, null),
+        new RowRecordFixture(5, 24, new long[] {Long.MAX_VALUE, Long.MAX_VALUE - 9, -1, 6, 8}, Long.MAX_VALUE, 1L << 62, 0,
+            0, Integer.MIN_VALUE, Integer.MAX_VALUE, null),
+        field(5, 4, 49, RowRecordFixture.number(3, Long.MIN_VALUE)), RowRecordFixture.removed(5))) {
       final byte[] image = record.image(0);
       int exact = 0;
       for (int at = 1; at < image.length; at++) {
@@ -177,7 +184,17 @@ final class RowFormChoiceConformanceTest {
           }
         }
       }
-      assertTrue(exact > 0 && exact < 255 * (image.length - 1), record + ": " + exact);
+      assertTrue(image.length == 1 || (exact > 0 && exact < 255 * (image.length - 1)), record + ": " + exact);
+      final int withoutLastField = image.length - Math.max(1, (70 - Long.numberOfLeadingZeros(record.descendants())) / 7);
+      for (int length = 1; length < image.length; length++) {
+        // Without its last field a container is one of a resource without descendant counts, and comes back so.
+        assertEquals(length == withoutLastField && (record.kind() == 24 || record.kind() == 25)
+            ? "row form"
+            : NOT_EXACT, choose(raw(Arrays.copyOf(image, length), 5, record.kind())), record + " cut to " + length);
+      }
+      assertEquals(NOT_EXACT, choose(raw(Arrays.copyOf(image, image.length + 1), 5, record.kind() == 5
+          ? 0
+          : record.kind())), record + " with a byte more");
     }
   }
 
