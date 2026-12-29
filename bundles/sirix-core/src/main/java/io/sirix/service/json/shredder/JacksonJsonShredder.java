@@ -1027,6 +1027,19 @@ public final class JacksonJsonShredder implements Callable<Long> {
     }
   }
 
+  private static void shredFile(final Path file, final Database<JsonResourceSession> db) {
+    db.createResource(ResourceConfiguration.newBuilder("shredded").build());
+    try (final var resMgr = db.beginResourceSession("shredded");
+        final var wtx = resMgr.beginNodeTrx();
+        final var jsonParser = createFileParser(file)) {
+      final var shredder =
+          new JacksonJsonShredder.Builder(wtx, jsonParser, InsertPosition.AS_FIRST_CHILD).commitAfterwards().build();
+      shredder.call();
+    } catch (IOException e) {
+      throw new SirixIOException(e);
+    }
+  }
+
   // ==================== Main Method ====================
 
   /**
@@ -1048,18 +1061,5 @@ public final class JacksonJsonShredder implements Callable<Long> {
         database -> shredFile(Paths.get(args[0]), database));
 
     LOGWRAPPER.info(" done [" + (System.nanoTime() - time) / 1_000_000 + " ms].");
-  }
-
-  private static void shredFile(final Path file, final Database<JsonResourceSession> db) {
-    db.createResource(ResourceConfiguration.newBuilder("shredded").build());
-    try (final var resMgr = db.beginResourceSession("shredded");
-        final var wtx = resMgr.beginNodeTrx();
-        final var jsonParser = createFileParser(file)) {
-      final var shredder =
-          new JacksonJsonShredder.Builder(wtx, jsonParser, InsertPosition.AS_FIRST_CHILD).commitAfterwards().build();
-      shredder.call();
-    } catch (IOException e) {
-      throw new SirixIOException(e);
-    }
   }
 }

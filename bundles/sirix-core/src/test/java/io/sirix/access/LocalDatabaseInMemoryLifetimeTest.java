@@ -347,6 +347,31 @@ final class LocalDatabaseInMemoryLifetimeTest {
   }
 
   /** AC11, clause 6: cleanup never touches a resource it cannot prove to be IN_MEMORY. */
+  /**
+   * Clause 6: a process that dies leaves the directory of the resource; the next opening removes it.
+   */
+  @ParameterizedTest
+  @EnumSource(Model.class)
+  void anOpeningRemovesWhatADeadProcessLeft(final Model model) throws IOException {
+    createDatabase(model, databasePath());
+    final Path died = databasePath().resolveSibling("died");
+    try (Database<? extends ResourceSession<?, ?>> database = open(model, databasePath())) {
+      createResource(database, VOLATILE, StorageType.IN_MEMORY);
+      try (Stream<Path> paths = Files.walk(databasePath())) {
+        for (final Path path : paths.toList()) {
+          Files.copy(path, died.resolve(databasePath().relativize(path).toString()));
+        }
+      }
+    }
+    Databases.removeDatabase(databasePath());
+    Files.move(died, databasePath());
+    assertTrue(Files.exists(resourceDirectory(VOLATILE)), "the premise: the directory is left");
+
+    try (Database<? extends ResourceSession<?, ?>> database = open(model, databasePath())) {
+      assertFalse(Files.exists(resourceDirectory(VOLATILE)), "the opening left it on disk");
+    }
+  }
+
   @ParameterizedTest
   @EnumSource(Model.class)
   void leftoverCleanupNeverRemovesUnprovenResources(final Model model) throws IOException {

@@ -169,11 +169,7 @@ public final class WikipediaImport implements Import<StartElement> {
 
   // spec: JAPI-311 -- a taken target is refused before the input is opened
   private static Database<XmlResourceSession> createTarget(final Path target) {
-    final Database<XmlResourceSession> created = Databases.createAndOpenXmlDatabase(new DatabaseConfiguration(target));
-    if (created == null) {
-      throw ShredderTarget.refusal(target);
-    }
-    return created;
+    return ShredderTarget.requireCreated(target, Databases.createAndOpenXmlDatabase(new DatabaseConfiguration(target)));
   }
 
   @SuppressWarnings("java:S1181")

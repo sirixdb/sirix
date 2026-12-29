@@ -32,6 +32,22 @@ public final class ShredderTarget {
   }
 
   /**
+   * The database a caller has just created.
+   *
+   * @param target the path of the new database
+   * @param created the new, open database; {@code null} says that the path was taken
+   * @return {@code created}
+   * @throws SirixUsageException if the path was taken
+   */
+  public static <S extends ResourceSession<?, ?>> Database<S> requireCreated(final Path target,
+      final @Nullable Database<S> created) {
+    if (created == null) {
+      throw refusal(target);
+    }
+    return created;
+  }
+
+  /**
    * Fill the database the caller has just created and close it, or remove it if that fails.
    *
    * @param target the path of the new database
@@ -44,16 +60,14 @@ public final class ShredderTarget {
   @SuppressWarnings("java:S1181")
   public static <S extends ResourceSession<?, ?>, E extends Exception> void fill(final Path target,
       final @Nullable Database<S> created, final Load<S, E> load) throws E {
-    if (created == null) {
-      throw refusal(target);
-    }
+    final Database<S> database = requireCreated(target, created);
     try {
-      load.into(created);
+      load.into(database);
     } catch (final Throwable failure) {
-      discard(target, created, failure);
+      discard(target, database, failure);
       throw failure;
     }
-    created.close();
+    database.close();
   }
 
   /** Remove a failed creation while owned, close its handle, and attach cleanup failures. */

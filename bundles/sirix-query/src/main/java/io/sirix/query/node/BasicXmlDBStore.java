@@ -10,7 +10,6 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.query.ImplicitRevisionResolver;
 import io.sirix.query.MutationAuthorization;
 import io.sirix.query.NewDatabase;
-import io.sirix.query.TakenDatabasePath;
 import io.sirix.access.Databases;
 import io.sirix.access.MutationGate;
 import io.sirix.access.trx.node.DescendantCountSupport;
@@ -382,16 +381,12 @@ public final class BasicXmlDBStore implements XmlDBStore {
   @Override
   public XmlDBCollection create(final String name) {
     final DatabaseConfiguration dbConf = new DatabaseConfiguration(resolveForCreate(location.resolve(name)));
-    try (var gate = MutationGate.acquireDatabase(dbConf.getDatabaseFile())) {
-      final var database = Databases.createAndOpenXmlDatabase(dbConf);
-      if (database == null) {
-        throw TakenDatabasePath.refusal(name, dbConf.getDatabaseFile());
-      }
-      databases.add(database);
-
-      final XmlDBCollection collection = new XmlDBCollectionImpl(name, database, resourceOptions, implicitRevisions);
-      collections.put(database, collection);
-      return collection;
+    try (var gate = MutationGate.acquireDatabase(dbConf.getDatabaseFile());
+        final var created = createNew(name, dbConf)) {
+      final XmlDBCollection collection =
+          new XmlDBCollectionImpl(name, created.database(), resourceOptions, implicitRevisions);
+      collections.put(created.database(), collection);
+      return created.keep(collection);
     } catch (final SirixRuntimeException e) {
       throw new DocumentException(e, "Could not create document with name %s", name);
     }

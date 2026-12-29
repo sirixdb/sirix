@@ -30,6 +30,7 @@ import org.mockito.MockedStatic;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mockStatic;
@@ -109,7 +110,7 @@ final class StoreCreationFailureTest {
       })) {
         failure = assertThrows(DocumentException.class, () -> load.malformed(directory));
       }
-      assertTrue(failure.getCause() != null, "the original reason must remain the cause");
+      assertNotNull(failure.getCause(), "the original reason must remain the cause");
       assertEquals(new DocumentException(failure.getCause()).getMessage(), failure.getMessage());
       Throwable reason = failure.getCause();
       while (reason.getCause() != null) {

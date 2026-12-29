@@ -149,11 +149,13 @@ class BasicJsonDBStoreTest {
     this.store = store;
 
     final JsonDBCollection empty = store.create("empty");
+    final JsonDBCollection emptyResource = store.create("emptyResource", "resource", (String) null);
     final JsonDBCollection strings =
         store.createFromJsonStrings("strings", new ArrayStream<>(new Str[] {new Str("[1]"), new Str("[2]")}));
 
     assertSame(store.lookup("empty"), empty);
     assertEquals("empty", empty.getName());
+    assertSame(store.lookup("emptyResource"), emptyResource);
     assertSame(store.lookup("strings"), strings);
     assertEquals(List.of("[1]", "[2]"), List.of(serialize(strings, "resource1"), serialize(strings, "resource2")));
   }

@@ -17,7 +17,6 @@ import io.sirix.access.ReplacementNames;
 import io.sirix.query.ImplicitRevisionResolver;
 import io.sirix.query.MutationAuthorization;
 import io.sirix.query.NewDatabase;
-import io.sirix.query.TakenDatabasePath;
 import io.sirix.access.Databases;
 import io.sirix.access.MutationGate;
 import io.sirix.access.trx.node.AfterCommitState;
@@ -595,16 +594,11 @@ public final class BasicJsonDBStore implements JsonDBStore {
   @Override
   public JsonDBCollection create(final String name) {
     final DatabaseConfiguration dbConf = new DatabaseConfiguration(resolveForCreate(location.resolve(name)));
-    try {
-      final var database = Databases.createAndOpenJsonDatabase(dbConf);
-      if (database == null) {
-        throw TakenDatabasePath.refusal(name, dbConf.getDatabaseFile());
-      }
-      databases.add(database);
-
-      final JsonDBCollection collection = new JsonDBCollectionImpl(name, database, this);
-      addDatabase(collection, database);
-      return collection;
+    try (var gate = MutationGate.acquireDatabase(dbConf.getDatabaseFile());
+        final var created = createNew(name, dbConf)) {
+      final JsonDBCollection collection = new JsonDBCollectionImpl(name, created.database(), this);
+      addDatabase(collection, created.database());
+      return created.keep(collection);
     } catch (final SirixRuntimeException e) {
       throw new DocumentException(e, "Could not create document with name %s", name);
     }

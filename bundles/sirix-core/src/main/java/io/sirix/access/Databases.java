@@ -368,18 +368,20 @@ public final class Databases {
    */
   private static boolean isTaken(final Path path) {
     synchronized (Databases.class) {
-      if (Files.exists(path)) {
-        try {
-          if (hasDatabaseContents(path)) {
-            return true;
-          }
-        } catch (final IOException e) {
-          throw creationFailure(path, e);
-        }
-        checkNotRemoving(canonicalDatabasePath(path));
-      }
-      return false;
+      return Files.exists(path) && isExistingPathTaken(path);
     }
+  }
+
+  private static boolean isExistingPathTaken(final Path path) {
+    try {
+      if (hasDatabaseContents(path)) {
+        return true;
+      }
+    } catch (final IOException e) {
+      throw creationFailure(path, e);
+    }
+    checkNotRemoving(canonicalDatabasePath(path));
+    return false;
   }
 
   private static <T> @Nullable T createTheDatabaseUnderGate(final DatabaseConfiguration dbConfig,
