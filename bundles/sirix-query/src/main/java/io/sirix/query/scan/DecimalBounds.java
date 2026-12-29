@@ -34,8 +34,11 @@ final class DecimalBounds {
 
   private final @Nullable End low;
   private final @Nullable End high;
-  /** Smallest and largest admitted unscaled value per scale, filled on first use. */
-  private final AtomicReferenceArray<long[]> unscaled = new AtomicReferenceArray<>(SCALES);
+  /**
+   * Smallest and largest admitted unscaled value per scale, filled on first use. The first decimal
+   * column creates it: most filters meet none, and each literal of a filter has bounds of its own.
+   */
+  private volatile @Nullable AtomicReferenceArray<long[]> unscaled;
 
   private DecimalBounds(final @Nullable End low, final @Nullable End high) {
     this.low = low;
@@ -158,12 +161,17 @@ final class DecimalBounds {
     return unscaled(scale)[1];
   }
 
-  /** Two workers may both convert a scale; they get equal bounds. */
+  /** Two workers may both convert a scale, or both create the array; they get equal bounds. */
   private long[] unscaled(final int scale) {
-    long[] bounds = unscaled.get(scale);
+    AtomicReferenceArray<long[]> perScale = unscaled;
+    if (perScale == null) {
+      perScale = new AtomicReferenceArray<>(SCALES);
+      unscaled = perScale;
+    }
+    long[] bounds = perScale.get(scale);
     if (bounds == null) {
       bounds = convert(scale);
-      unscaled.set(scale, bounds);
+      perScale.set(scale, bounds);
     }
     return bounds;
   }
