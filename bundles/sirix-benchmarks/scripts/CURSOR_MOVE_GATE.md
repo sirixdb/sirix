@@ -35,7 +35,7 @@ $kit all /tmp/moves-tiny
 
 ## Reading the output
 
-- `counts` subtracts a loop that does nothing and marks a row `MORE`, and exits 1, when the candidate
+- `counts` subtracts a loop that does nothing, the same figure from both arms, and marks a row `MORE`, and exits 1, when the candidate
   executes over 1 % more instructions. Two runs of one jar differ because the JVM's other threads are
   counted as well and the compiler does not always inline the same; repeat a marked shape before
   believing it. The caches are simulated ones, and no time follows from them.

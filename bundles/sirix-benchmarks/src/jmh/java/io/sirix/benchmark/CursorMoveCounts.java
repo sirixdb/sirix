@@ -19,8 +19,8 @@ import java.util.concurrent.TimeUnit;
  * <p>
  * {@code callgrind} has to run under {@code valgrind --tool=callgrind --instr-atstart=no}. Every
  * operation is warmed up without counting and then counted into a dump of its own, whose trigger is
- * the operation's name. A count that a garbage collection ran into is refused. {@code allocation} prints the bytes this thread allocated for every
- * operation, exactly.
+ * the operation's name. A count that a garbage collection ran into is refused. {@code allocation}
+ * prints the bytes this thread allocated for every operation, exactly.
  * </p>
  */
 public final class CursorMoveCounts {

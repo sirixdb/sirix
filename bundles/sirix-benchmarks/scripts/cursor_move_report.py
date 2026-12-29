@@ -57,8 +57,8 @@ def callgrind_dumps(directory: Path) -> Figures:
     return dumps
 
 
-def per_operation(dumps: Figures, operations: int) -> Figures:
-    """Instructions, first-level and last-level misses per operation, without the empty loop."""
+def per_operation(dumps: Figures, operations: int, empty_loop: dict[str, float]) -> Figures:
+    """Instructions, first-level and last-level misses per operation, without the empty loop given."""
     if operations < 1:
         raise ReportError("the number of operations must be positive")
 
@@ -69,7 +69,7 @@ def per_operation(dumps: Figures, operations: int) -> Figures:
             "last-level misses": events["ILmr"] + events["DLmr"] + events["DLmw"],
         }
 
-    empty = figures(dumps[EMPTY])
+    empty = figures(empty_loop)
     return {
         operation: {name: (value - empty[name]) / operations for name, value in figures(events).items()}
         for operation, events in dumps.items()
@@ -90,10 +90,19 @@ def paired(by_arm: dict[str, dict[Shape, Figures]]) -> Iterable[tuple[Shape, str
 
 
 def counts(directory: Path, operations: int) -> tuple[str, bool]:
-    by_arm: dict[str, dict[Shape, Figures]] = {}
+    dumps_by_arm: dict[str, dict[Shape, Figures]] = {}
+    empty_loops: dict[Shape, dict[str, float]] = {}
     for path in sorted(entry for entry in directory.iterdir() if entry.is_dir()):
-        arm, *shape = path.name.split("-")
-        by_arm.setdefault(arm, {})[tuple(shape)] = per_operation(callgrind_dumps(path), operations)
+        arm, *parts = path.name.split("-")
+        shape = tuple(parts)
+        dumps = dumps_by_arm.setdefault(arm, {})[shape] = callgrind_dumps(path)
+        # One loop for both arms: it is the same source, and what the compiler makes of it differs from
+        # run to run by more than many operations differ between the arms.
+        empty_loops[shape] = min(empty_loops.get(shape, dumps[EMPTY]), dumps[EMPTY], key=lambda loop: loop["Ir"])
+    by_arm = {
+        arm: {shape: per_operation(dumps, operations, empty_loops[shape]) for shape, dumps in shapes.items()}
+        for arm, shapes in dumps_by_arm.items()
+    }
     lines = [
         "| shape | operation | instructions | change | first-level misses | last-level misses |",
         "| --- | --- | ---: | ---: | ---: | ---: |",
