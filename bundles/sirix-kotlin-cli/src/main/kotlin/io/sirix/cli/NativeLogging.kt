@@ -7,8 +7,8 @@ private const val STATUS_LISTENER = "logback.statusListenerClass"
 /**
  * Keeps the native executable's standard output free of logback's notes on its own set-up.
  *
- * The executable embeds the `logback.xml` of two jars. Logback warns about the second one and prints
- * the warning, with every other set-up note, on standard output, where the CLI writes its results.
+ * As soon as one set-up note is a warning, for example because two jars bring a `logback.xml`,
+ * Logback prints all of them on standard output, where the CLI writes its results.
  * A configuration or status listener that the user names is left alone, so its problems stay visible.
  *
  * Call it before anything creates a logger. It changes nothing on the JVM.

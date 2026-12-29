@@ -9,7 +9,6 @@ import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.StoreTextFiles;
-import io.sirix.access.trx.page.NodeStorageEngineReader.SlotOrCachedResult;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
@@ -18,10 +17,7 @@ import io.sirix.cache.Allocators;
 import io.sirix.cache.BufferManager;
 import io.sirix.cache.FrameSlotAllocator;
 import io.sirix.exception.SirixIOException;
-import io.sirix.index.IndexType;
 import io.sirix.node.NodeKind;
-import io.sirix.node.interfaces.DataRecord;
-import io.sirix.node.interfaces.FlyweightNode;
 import io.sirix.page.ForcedForms;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.row.ShapeTable;
@@ -30,7 +26,6 @@ import io.sirix.settings.Constants;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -43,10 +38,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -198,41 +190,6 @@ final class RowPageOwnershipConformanceTest {
       assertTrue(cursor.moveTo(PAGE + 1));
     }
     requireNothingLeft(before);
-  }
-
-  /** A row has no bytes of a record, so a lookup of a slot gives the record itself and holds nothing. */
-  @Test
-  void aLookupOfASlotGivesTheRecordAndHoldsNothing() {
-    final Path file = store(VersioningType.SLIDING_SNAPSHOT);
-    final int[] frames = liveFrames();
-    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(file);
-        final JsonResourceSession session = database.beginResourceSession("r");
-        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx(2)) {
-      final NodeStorageEngineReader reader = assertInstanceOf(NodeStorageEngineReader.class,
-          cursor.getStorageEngineReader());
-      final int[] found = new int[2];
-      for (long key = PAGE; key < 2 * PAGE; key++) {
-        final boolean there = cursor.moveTo(key);
-        final int before = guards();
-        final SlotOrCachedResult result = reader.lookupSlotOrCached(key, IndexType.DOCUMENT, -1);
-        assertEquals(before, guards(), "node " + key);
-        assertNull(result.slotLocation());
-        final DataRecord record = result.cachedRecord();
-        assertEquals(there, record != null, "node " + key);
-        if (there) {
-          assertNotNull(record);
-          assertEquals(key, record.getNodeKey());
-          assertEquals(cursor.getKind(), record.getKind());
-          // Nobody holds the page for it, so it must not need the page.
-          assertFalse(record instanceof FlyweightNode copy && copy.isBound(), "node " + key);
-        }
-        found[there
-            ? 1
-            : 0]++;
-      }
-      assertArrayEquals(new int[] {2, PAGE - 2}, found);
-    }
-    requireNothingLeft(frames);
   }
 
   /** VER-307: a chain with more fragments than the window admits may lack records, in rows as in slots. */

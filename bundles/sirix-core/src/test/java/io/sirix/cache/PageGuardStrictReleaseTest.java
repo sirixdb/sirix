@@ -72,6 +72,18 @@ public final class PageGuardStrictReleaseTest {
   }
 
   @Test
+  void aFrameReusedUnderAGuardIsReportedAfterTheRelease() {
+    final KeyValueLeafPage page = newPage();
+    final PageGuard guard = new PageGuard(page);
+    page.incrementVersion();
+
+    assertThrows(FrameReusedException.class, guard::close, "the holder read another page's bytes");
+    assertEquals(0, page.getGuardCount(), "the guard is given back all the same");
+
+    page.close();
+  }
+
+  @Test
   void wrappingAnUnguardedPageIsReportedOnRelease() {
     final KeyValueLeafPage page = newPage();
 
@@ -132,6 +144,24 @@ public final class PageGuardStrictReleaseTest {
     assertThrows(IllegalStateException.class, () -> new PageGuard(page),
         "an orphaned page with no holders must not be guardable");
     assertEquals(0, page.getGuardCount(), "a failed acquire must not have incremented");
+
+    page.close();
+  }
+
+  /** A holder learns that the frame under it was reused; a guard that held nothing has nothing to tell. */
+  @Test
+  void onlyAHolderIsToldThatItsFrameWasReused() {
+    final KeyValueLeafPage page = newPage();
+    final PageGuard held = new PageGuard(page);
+    page.incrementVersion();
+    assertThrows(FrameReusedException.class, held::close);
+    assertEquals(0, page.getGuardCount(), "the guard is given back all the same");
+
+    final PageGuard unbacked = PageGuard.wrapAlreadyGuarded(page);
+    page.incrementVersion();
+    final long before = PageGuard.getUnguardedReleaseCount();
+    unbacked.close();
+    assertEquals(before + 1, PageGuard.getUnguardedReleaseCount());
 
     page.close();
   }

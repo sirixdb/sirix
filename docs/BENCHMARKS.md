@@ -208,24 +208,22 @@ batched) index update would remove the quadratic term.
 
 ```bash
 # Core benchmark (no gradle; uses prebuilt classes + the captured test classpath)
-javac --enable-preview --release 25 --add-modules jdk.incubator.vector \
+javac --release 25 --add-modules jdk.incubator.vector \
   -cp "$(cat /tmp/sirix-test-cp.txt)" -d /tmp/wave4-d/classes \
   bundles/sirix-core/src/test/java/io/sirix/bench/*.java
-java --enable-preview --add-modules jdk.incubator.vector --enable-native-access=ALL-UNNAMED \
-  --add-opens java.base/sun.nio.ch=ALL-UNNAMED --add-opens java.base/java.nio=ALL-UNNAMED \
+java --add-modules jdk.incubator.vector --enable-native-access=ALL-UNNAMED \
   -Xms1g -Xmx4g -cp "/tmp/wave4-d/classes:$(cat /tmp/sirix-test-cp.txt)" \
   io.sirix.bench.LargeHistoryBenchMain 10000
 
 # REST benchmark
 (cd bundles/sirix-rest-api/src/test/resources && docker compose up -d keycloak)  # wait for realm + users
-java -Xms1g -Xmx4g -Duser.home=/tmp/wave4-d/server-home --enable-preview \
+java -Xms1g -Xmx4g -Duser.home=/tmp/wave4-d/server-home \
   --enable-native-access=ALL-UNNAMED --add-modules=jdk.incubator.vector \
-  --add-exports=java.base/sun.nio.ch=ALL-UNNAMED ... (CI flag set, see .github/workflows/gradle.yml) \
   -jar bundles/sirix-rest-api/build/libs/sirix-rest-api-1.0.0-alpha22-fat.jar \
   -conf bundles/sirix-rest-api/src/main/resources/sirix-conf.json &
-java --enable-preview -cp /tmp/wave4-d/classes io.sirix.bench.RestConcurrencyBenchMain seed  http://localhost:9443 bench-db big 20000 5
-java --enable-preview -cp /tmp/wave4-d/classes io.sirix.bench.RestConcurrencyBenchMain read  http://localhost:9443 bench-db big 16 5 30
-java --enable-preview -cp /tmp/wave4-d/classes io.sirix.bench.RestConcurrencyBenchMain mixed http://localhost:9443 bench-db big 16 5 30
+java -cp /tmp/wave4-d/classes io.sirix.bench.RestConcurrencyBenchMain seed  http://localhost:9443 bench-db big 20000 5
+java -cp /tmp/wave4-d/classes io.sirix.bench.RestConcurrencyBenchMain read  http://localhost:9443 bench-db big 16 5 30
+java -cp /tmp/wave4-d/classes io.sirix.bench.RestConcurrencyBenchMain mixed http://localhost:9443 bench-db big 16 5 30
 (cd bundles/sirix-rest-api/src/test/resources && docker compose down)
 ```
 

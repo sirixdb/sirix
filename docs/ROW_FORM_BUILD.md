@@ -89,7 +89,7 @@ the class of the page is the only way to its memory, and `RowLeafConformanceTest
 |---|---|---|
 | **Reader and cursor** (`sirix-core`) | | |
 | `NodeStorageEngineReader`: record by key | 678, 699, 782, 832, 3394 | in place; a value in an overflow page is read from there |
-| the same: slot for a cursor on another page | 1704, 1808 | in place; `SlotLocation.data()` is `null` for rows and the cursor binds the row |
+| the same: page for a cursor on another page | `acquireDocumentPage` | in place; the cursor asks the page for its rows and binds the row |
 | the same: open a page, all fragments of a chain | 1963, 3222, 3799 | opens the rows with the shape table of the revision, merges them in place |
 | the same: is the cached page alive | 2310, 2338, 2344, 3457 | asks for a form of any kind |
 | the same: columns without the page | 2541, 2708 | refused: `null` when a page or a fragment is of rows, so the caller reads the page (FMT-272, rule 12) |
@@ -762,27 +762,24 @@ Whoever goes on with the reader takes this branch first. It differs from the rea
   comes from the slotted fragment beside the rows. The writer's `withoutPage` is left for the slotted form only.
 - **FMT-272, rule 8** has the reader's text and one sentence more, about a page that is given back before the record is used.
 
-### Where the lean page lookup meets this
+### The lean page lookup on pages of rows
 
-The branch `claude/lean-page-lookup-cursors-4qmunu` (its document is `docs/CURSOR_PAGE_LOOKUP.md`; read at `1b088b90`, not merged) replaces the page
-lookup of a cursor. Both fit together. These places will conflict, all in the cursor and the reader:
+The lean page lookup of a cursor ([CURSOR_PAGE_LOOKUP.md](CURSOR_PAGE_LOOKUP.md), merged at `4e662aa80`) and the cursor on rows are one now:
 
-- **`AbstractNodeReadOnlyTrx.bindRecord`** takes the place of `moveToSingleton`, `moveToSingletonFromPage` and
-  `bindWritePageSlot`. It begins with `page.getSlottedPage()`. On a row page that call answers correctly but
-  **expands the page**. It has to become `slottedPageIfPresent()`, and its branch for `null` has to call
-  `moveOnRows` first. The outcomes are the same three: `ROW_BOUND`, `ROW_REMOVED` and `ROW_ELSEWHERE` are its
-  `RECORD_BOUND`, `RECORD_ABSENT` and `RECORD_NOT_INLINE`. A write cursor keeps `getSlottedPage()`.
-- **A held page of rows has no page key.** `currentPageKey` is `ROWS` then, so a move on slots never asks for rows, and the
-  question for `ROWS` stands where the slotted form goes to another page. The branch compares the page key as well; the same question fits
-  behind its comparison, and `moveFromRows` follows.
-- **`NodeStorageEngineReader.acquireDocumentPage`** gives the page and not a slot. The row branch in
-  `lookupSlotWithGuard`, where `SlotLocation.data()` is `null`, is then not needed.
-- **`moveToOtherPage`** holds the new page before it gives the old one back. `moveOnRows` takes a guard as an
-  argument for the same reason.
-- **A cursor on a row has no view.** `currentSingleton` is `null` there until somebody asks for a node (`bindViewOfRow`), and
-  the getters of the cursor ask the row. Code of the branch that takes `currentSingleton` for granted has to ask first.
-- **A failed move** leaves the cursor and its row as they are: `RowRecord` changes only when a record is found.
-- `RowCursorConformanceTest` counts expanded pages. It fails if the first point is forgotten.
+- **One place changes pages: `AbstractNodeReadOnlyTrx.moveToOtherPage`.** It gets the page with a guard from `acquireDocumentPage` and asks it for
+  its rows. With rows `moveOnRows` binds the record, else `bindRecord`. Their three outcomes are the same, `RECORD_BOUND`, `RECORD_ABSENT` and
+  `RECORD_NOT_INLINE`. The old page is given back last, so a move that fails leaves the cursor and its row as they are.
+- **A move inside a page asks for one form only.** A held page of rows has `ROWS` for its key, so the comparison of the page key that every move
+  makes sends it to `moveFromRows`. A move on slots does not ask for rows.
+- **A write cursor makes slots.** `bindRecord` takes `getSlottedPage()`, which expands a page of rows. `RowCursorConformanceTest` counts expanded pages and
+  fails if a read-only cursor comes there with rows.
+- **The guards have no object.** `NodeStorageEngineReader.guardedRows` belongs to `guardedPage`; whoever gives the page up forgets the rows.
+- **The first record.** A new cursor stands on the row of the document root and holds its page, as it does with slots. Before the merge it kept a late copy
+  of the root, whose page nobody held.
+- **A record in an overflow page of the page that is held** is read as an object at once. The reader looked for the page again before.
+- **`acquireDocumentPage` takes the short way of the reader to a page in memory** (`documentPageReferenceInMemory`) before the long one. The other choice is the long
+  way each time, which was measured against `main` as it is; it asks for each indirect page through the page cache.
+- `lookupSlotWithGuard` and `lookupSlotOrCached` are gone, and with them two tests of the reader that asked only `lookupSlotOrCached`. No code of the product called it.
 
 ## Proof that nothing is lost
 
@@ -923,12 +920,16 @@ and the changed methods of `KeyValueLeafPage` and `StringRegion`. The survivors 
 - The class of a number behind a payload of any length, and texts of four letters at the end of their store.
 - A row page with an optional extension keeps its salt and its references.
 
-754 mutants were made on the final code, those of `RowRecords`, `copyRows` and the methods next to it included, and 741 are found.
-11 of the others change nothing that can be observed: nine have a new entry in the dispositions, and two had one. One belongs to the reader:
-`RowPageImage.readPage` releases its frame when the source fails, and no test lets a source fail there.
+754 mutants were made on the final code, those of `RowRecords`, `copyRows` and the methods next to it included, and 743 are found.
+The other 11 change nothing that can be observed: nine have a new entry in the dispositions, and two had one.
 
-One is open, for the same reason as the four above: `KeyValueLeafPage.forgetSlots` leaves early if a page has no record outside its frame and no
-reference. A program that does not leave asks each slot for both, up to 1,024 times, and gives the same page. No test counts that.
+Two were open until 2026-12-29. Both are found by a test of the behaviour now, which failed on the changed program:
+
+- `RowPageImage.readPage` gives its frame back when the bytes of the page cannot be read
+  (`RowPageMemoryConformanceTest.aPageWhoseBytesCannotBeReadGivesItsFrameBack`).
+- `KeyValueLeafPage.forgetSlots` leaves early only if a page has no record beside its frame **and** no reference. This document said that the changed
+  condition only costs more. That was wrong: a page with a record beside its frame and no reference would have kept it in place of
+  the row (`RowCopyConformanceTest.aRowTakesThePlaceOfARecordBesideTheFrame`).
 
 ## What the next session must know
 

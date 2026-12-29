@@ -301,7 +301,7 @@ final class SharedCallbackLifetimeTest {
         assertTrue(page.get().isClosed());
         if (node.get() != null) {
           assertTrue(node.get().isClosed());
-          assertNull(field(AbstractNodeReadOnlyTrx.class, "currentPageGuard").get(node.get()));
+          assertNull(field(AbstractNodeReadOnlyTrx.class, "guardedPage").get(node.get()));
         }
         assertTrue(owner.nodeTrxMap.isEmpty());
         assertTrue(owner.storageEngineReaderMap.isEmpty());
