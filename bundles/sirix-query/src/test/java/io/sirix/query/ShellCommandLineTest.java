@@ -1,0 +1,164 @@
+package io.sirix.query;
+
+import io.sirix.access.DatabaseConfiguration;
+import io.sirix.access.Databases;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.io.PrintStream;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import org.jline.utils.NonCloseableOutputStream;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Points 6 to 9 and 11 of {@code docs/shell-presentation.md}: what the command prints and says when
+ * it cannot go on.
+ */
+final class ShellCommandLineTest {
+  private static final String NL = System.lineSeparator();
+
+  @TempDir
+  Path directory;
+
+  private record Printed(int status, String output, String errors) {
+  }
+
+  /**
+   * The whole process with the logging set-up of the class path, which names several configurations.
+   */
+  @Test
+  void standardOutputHoldsTheResultAlone() throws Exception {
+    final Path output = directory.resolve("out.txt");
+    final Path errors = directory.resolve("err.txt");
+    final Process process =
+        new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(), "--enable-preview",
+            "--add-modules=jdk.incubator.vector", "--enable-native-access=ALL-UNNAMED", "-Xmx128m", "-Duser.home="
+                + directory,
+            "-cp", System.getProperty("java.class.path"), Main.class.getName(), "-q", "1+1").redirectOutput(
+                output.toFile()).redirectError(errors.toFile()).start();
+    try {
+      assertTrue(process.waitFor(60, TimeUnit.SECONDS), Files.readString(errors));
+      assertEquals(0, process.exitValue(), Files.readString(errors));
+      assertEquals(NL + "Query result" + NL + "2" + NL + NL, Files.readString(output));
+    } finally {
+      process.destroyForcibly().waitFor();
+    }
+  }
+
+  /**
+   * JLine's stream for the system terminal; one write for each byte costs one system call for each.
+   */
+  @Test
+  void aBlockForTheTerminalIsWrittenAtOnce() throws IOException {
+    final int[] writes = {0};
+    final ByteArrayOutputStream terminal = new ByteArrayOutputStream();
+    final OutputStream counting = new OutputStream() {
+      @Override
+      public void write(final int value) {
+        writes[0]++;
+        terminal.write(value);
+      }
+
+      @Override
+      public void write(final byte[] bytes, final int offset, final int length) {
+        writes[0]++;
+        terminal.write(bytes, offset, length);
+      }
+    };
+    final String text = "result ".repeat(100);
+    new NonCloseableOutputStream(counting).write(text.getBytes(StandardCharsets.UTF_8));
+    assertEquals(text, terminal.toString(StandardCharsets.UTF_8));
+    assertEquals(1, writes[0]);
+  }
+
+  @ParameterizedTest
+  @CsvSource({"jn, '''{}'''", "xn, <a/>"})
+  void aDatabaseAnotherProcessOwnsIsReportedAsSuch(final String prefix, final String content) throws Exception {
+    final String name = "owned-" + UUID.randomUUID();
+    final Path database = Path.of(System.getProperty("user.home"), "sirix-data", name);
+    try {
+      assertEquals(0, run("-q", prefix + ":store('" + name + "','r'," + content + ")").status());
+      try (
+          final FileChannel lockFile = FileChannel.open(
+              database.resolve(DatabaseConfiguration.DatabasePaths.LOCK.getFile()), StandardOpenOption.WRITE);
+          final FileLock owned = lockFile.lock(0, 1, false)) {
+        assertTrue(owned.isValid());
+        final Printed refused = run("-q", prefix + ":doc('" + name + "','r')");
+        assertEquals(-1, refused.status());
+        assertTrue(refused.errors().contains("Database is already owned by another process: "), refused.errors());
+        assertTrue(refused.errors().contains(name), refused.errors());
+        assertEquals(1, refused.errors().lines().count());
+      }
+    } finally {
+      Databases.removeDatabase(database);
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"-q", "-qf", "-iqf", "-f", "-fType"})
+  void aParameterWithoutItsValueIsNamed(final String parameter) {
+    final Printed printed = run("--no-color", parameter);
+    assertEquals(-1, printed.status());
+    assertEquals("Error: Missing value of parameter: " + parameter + NL, printed.errors());
+  }
+
+  /** A session is one query context, but the clock stands still for one query only. */
+  @Test
+  void eachQueryOfASessionReadsTheClockAnew() throws Exception {
+    final String name = "clock-" + UUID.randomUUID();
+    final Path script = directory.resolve("script.xq");
+    Files.writeString(script,
+        String.join("\n\n", "jn:store('$db','r','{\"a\":1}')", "current-dateTime()",
+            "replace json value of jn:doc('$db','r').a with 2", "jn:open('$db','r',current-dateTime()).a",
+            "for $i in 1 to 3 where current-dateTime() eq current-dateTime() return 7").replace("$db", name));
+    try {
+      final Printed printed = run("-iqf", script.toString());
+      assertEquals("", printed.errors());
+      final List<String> results = printed.output().lines().filter(line -> !line.isEmpty()).toList();
+      assertEquals(List.of("2", "Query result", "7 7 7"), results.subList(results.size() - 3, results.size()));
+    } finally {
+      Databases.removeDatabase(Path.of(System.getProperty("user.home"), "sirix-data", name));
+    }
+  }
+
+  @Test
+  void anUnknownParameterIsNamedAfterTheUsage() {
+    final Printed printed = run("-unknown");
+    assertEquals(-1, printed.status());
+    assertEquals("Error: Invalid parameter: -unknown" + NL, printed.errors());
+    final List<String> usage = printed.output().lines().toList();
+    assertTrue(usage.getFirst().startsWith("Usage: "), printed.output());
+    assertTrue(usage.stream().anyMatch(line -> line.startsWith(" -iqf <param>")), printed.output());
+  }
+
+  private static Printed run(final String... arguments) {
+    final PrintStream standardOutput = System.out;
+    final PrintStream standardError = System.err;
+    final ByteArrayOutputStream output = new ByteArrayOutputStream();
+    final ByteArrayOutputStream errors = new ByteArrayOutputStream();
+    try {
+      System.setOut(new PrintStream(output, true, StandardCharsets.UTF_8));
+      System.setErr(new PrintStream(errors, true, StandardCharsets.UTF_8));
+      final int status = Main.run(arguments, null);
+      return new Printed(status, output.toString(StandardCharsets.UTF_8), errors.toString(StandardCharsets.UTF_8));
+    } finally {
+      System.setOut(standardOutput);
+      System.setErr(standardError);
+    }
+  }
+}
