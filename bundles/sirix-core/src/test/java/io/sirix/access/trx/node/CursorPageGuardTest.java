@@ -1,10 +1,12 @@
 package io.sirix.access.trx.node;
 
 import io.sirix.access.trx.node.CursorStore.Format;
-import io.sirix.api.NodeCursor;
-import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.api.NodeCursor;
+import io.sirix.api.NodeTrx;
+import io.sirix.api.StorageEngineReader;
+import io.sirix.api.StorageEngineWriter;
 import io.sirix.cache.PageGuard;
 import io.sirix.index.IndexType;
 import io.sirix.node.NodeKind;
@@ -13,6 +15,7 @@ import io.sirix.page.ChunkedBodyConfig;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageLayout;
 import io.sirix.page.PendingChunks;
+import io.sirix.settings.Constants;
 import io.sirix.settings.Fixed;
 import io.sirix.settings.StringCompressionType;
 import io.sirix.settings.VersioningType;
@@ -644,6 +647,49 @@ final class CursorPageGuardTest {
           }
         }
       }
+    }
+  }
+
+  /** The same for a writer between pages it has changed, whose record is read field by field. */
+  @Verifies("JAPI-105")
+  @Verifies("JAPI-114")
+  @ParameterizedTest
+  @MethodSource("stores")
+  void aWriterThatMeetsADamagedRecordStandsWhereItStood(final Format format, final VersioningType versioning)
+      throws Exception {
+    try (CursorStore store = store(format, versioning); NodeCursor writer = store.writer()) {
+      final StorageEngineWriter engine = ((NodeTrx) writer).getStorageEngineWriter();
+      // Texts the writer inserts, on two pages; a changed one would be read from an object instead.
+      assertTrue(writer.moveTo(ON_B));
+      while (writer.getParentKey() != 1) {
+        assertTrue(writer.moveToParent());
+      }
+      final long child = writer.getNodeKey();
+      final long[] texts = new long[2];
+      for (int i = 0; i <= CursorStore.PAGE_SPAN; i++) {
+        store.insertTextAfter(writer, child, "inserted " + i);
+        texts[i == 0
+            ? 0
+            : 1] = writer.getNodeKey();
+      }
+      for (int i = 0; i < 4; i++) {
+        final long from = texts[i % 2];
+        final long target = texts[(i + 1) % 2];
+        assertTrue(writer.moveTo(from));
+        final List<Object> before = store.recordAt(writer);
+        final KeyValueLeafPage damaged =
+            engine.getModifiedPageForRead(target >> Constants.NDP_NODE_COUNT_EXPONENT, IndexType.DOCUMENT, -1);
+        final long entry = damage(damaged, target, Damage.RECORD_ENDS_EARLY);
+        try {
+          assertThrows(RuntimeException.class, () -> writer.moveTo(target));
+          assertEquals(before, store.recordAt(writer), "the writer stands where it stood");
+        } finally {
+          setEntry(damaged, target, entry);
+        }
+        assertTrue(writer.moveTo(target), "the writer still works");
+        assertEquals(target, writer.getNodeKey());
+      }
+      CursorStore.commit(writer);
     }
   }
 
