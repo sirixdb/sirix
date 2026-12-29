@@ -889,10 +889,11 @@ public final class NumberRegionSimd {
       final boolean extremes, final long[] out) {
     final long span = hi - lo;
     storeAggregate(out, 0L, 0L, 0L, Long.MAX_VALUE, Long.MIN_VALUE);
-    int k = 0;
+    final int end = start + n;
+    int i = start;
     final int offered = liveBits == null
         ? n
-        : valuesWorthGrouping(liveCount(liveBits, n), n);
+        : valuesWorthGrouping(liveCount(liveBits, n), n, bitWidth);
     if (LANES > 2 && (bitWidth == Long.SIZE || BitUnpackSimd.supports(bitWidth))
         && BitUnpackSimd.vectorProfitable(offered)) {
       final BitUnpackSimd.Plan plan = bitWidth == Long.SIZE
@@ -900,12 +901,20 @@ public final class NumberRegionSimd {
           : BitUnpackSimd.planFor(bitWidth);
       // Unpacking a group loads up to two words more than the group holds; verbatim longs load no more.
       final int lastGroup = plan == null
-          ? n - LANES
-          : Math.min(n - LANES,
-              BitUnpackSimd.lastVectorGroupStart(payload.byteSize(), valueBytesOffset, bitWidth) - start);
-      k = extremes
+          ? end - LANES
+          : Math.min(end - LANES, BitUnpackSimd.lastVectorGroupStart(payload.byteSize(), valueBytesOffset, bitWidth));
+      i = extremes
           ? extremesOfGroups(payload, valueBytesOffset, plan, base, start, lastGroup, lo, span, liveBits, out)
-          : sumOfGroups(payload, valueBytesOffset, plan, lo - base, start, lastGroup, span, liveBits, out);
+          : Math.unsignedMultiplyHigh(span, n) == 0L
+              ? sumOfGroups(payload, valueBytesOffset, plan, lo - base, start, lastGroup, span, liveBits, out)
+              : wideSumOfGroups(payload, valueBytesOffset, plan, lo - base, start, lastGroup, span, liveBits, out);
+    }
+    final int oneWordEnd = oneWordEnd(payload.byteSize() - valueBytesOffset, bitWidth);
+    if (liveBits == null) {
+      final int wordsEnd = Math.min(end, oneWordEnd);
+      i = extremes
+          ? extremesOfWords(payload, valueBytesOffset, bitWidth, base, i, wordsEnd, lo, span, out)
+          : sumOfWords(payload, valueBytesOffset, bitWidth, lo - base, i, wordsEnd, span, out);
     }
     long count = out[AGG_COUNT];
     long sumHi = out[AGG_SUM_HI];
@@ -913,9 +922,7 @@ public final class NumberRegionSimd {
     long min = out[AGG_MIN];
     long max = out[AGG_MAX];
     final long mask = BitUnpackSimd.maskFor(bitWidth);
-    final int oneWordEnd = oneWordEnd(payload.byteSize() - valueBytesOffset, bitWidth);
-    for (k = nextLive(liveBits, k, n); k < n; k = nextLive(liveBits, k + 1, n)) {
-      final int i = start + k;
+    for (i = nextLive(liveBits, i, start, end); i < end; i = nextLive(liveBits, i + 1, start, end)) {
       final long bit = (long) i * bitWidth;
       final long stored = i < oneWordEnd
           ? payload.get(LE.LONG, valueBytesOffset + (bit >>> 3)) >>> (bit & 7L) & mask
@@ -948,14 +955,8 @@ public final class NumberRegionSimd {
   }
 
   /**
-   * Count and 128-bit sum of the matching offsets of the groups up to {@code lastGroup}, into
-   * {@code out}.
-   *
-   * <p>
-   * One sum adds the offsets and wraps, the other adds their high halves and cannot: the low halves
-   * of a page's values sum to far less than 64 bits, so what the first sum holds beyond the second
-   * one is their exact sum. There is no branch around a vector in the loop, because HotSpot boxes a
-   * vector that only one side of a branch assigns.
+   * Adds count and sum of the matching offsets of the groups up to {@code lastGroup} to {@code out}.
+   * The caller has checked that all offsets of the column add up within 64 bits.
    *
    * @return the first value no group covers
    */
@@ -965,30 +966,123 @@ public final class NumberRegionSimd {
     final LongVector packedLoV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, packedLo);
     final LongVector spanV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, span);
     LongVector sumV = LongVector.zero(ColumnLoad.LONG_SPECIES);
-    LongVector highV = LongVector.zero(ColumnLoad.LONG_SPECIES);
     long count = 0L;
-    int k = 0;
-    for (; k <= lastGroup; k += LANES) {
+    int i = start;
+    // Over the absolute index: with start added inside the loop, HotSpot keeps every bounds check.
+    for (; i <= lastGroup; i += LANES) {
       final LongVector offsets = (plan == null
-          ? ColumnLoad.loadWords(payload, valueBytesOffset + (long) (start + k) * Long.BYTES)
-          : plan.unpack(payload, valueBytesOffset, start + k)).sub(packedLoV);
+          ? ColumnLoad.loadWords(payload, valueBytesOffset + (long) i * Long.BYTES)
+          : plan.unpack(payload, valueBytesOffset, i)).sub(packedLoV);
       VectorMask<Long> m = offsets.compare(VectorOperators.ULE, spanV);
       if (liveBits != null) {
-        m = m.and(laneMask(liveBits, k));
+        m = m.and(laneMask(liveBits, i - start));
+      }
+      count += m.trueCount();
+      sumV = sumV.add(offsets, m);
+    }
+    addSum(out, count, sumV.reduceLanes(VectorOperators.ADD), 0L);
+    return i;
+  }
+
+  /**
+   * As {@link #sumOfGroups} for an interval whose offsets can leave 64 bits: a second sum adds their
+   * high halves. A loop of its own, because HotSpot boxes a vector that only one side of a branch
+   * assigns.
+   */
+  private static int wideSumOfGroups(final MemorySegment payload, final int valueBytesOffset,
+      final BitUnpackSimd.Plan plan, final long packedLo, final int start, final int lastGroup, final long span,
+      final long[] liveBits, final long[] out) {
+    final LongVector packedLoV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, packedLo);
+    final LongVector spanV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, span);
+    LongVector sumV = LongVector.zero(ColumnLoad.LONG_SPECIES);
+    LongVector highV = LongVector.zero(ColumnLoad.LONG_SPECIES);
+    long count = 0L;
+    int i = start;
+    // Over the absolute index: with start added inside the loop, HotSpot keeps every bounds check.
+    for (; i <= lastGroup; i += LANES) {
+      final LongVector offsets = (plan == null
+          ? ColumnLoad.loadWords(payload, valueBytesOffset + (long) i * Long.BYTES)
+          : plan.unpack(payload, valueBytesOffset, i)).sub(packedLoV);
+      VectorMask<Long> m = offsets.compare(VectorOperators.ULE, spanV);
+      if (liveBits != null) {
+        m = m.and(laneMask(liveBits, i - start));
       }
       count += m.trueCount();
       sumV = sumV.add(offsets, m);
       highV = highV.add(offsets.lanewise(VectorOperators.LSHR, Integer.SIZE), m);
     }
-    final long wrapped = sumV.reduceLanes(VectorOperators.ADD);
-    final long high = highV.reduceLanes(VectorOperators.ADD);
-    final long lowHalves = wrapped - (high << Integer.SIZE);
+    addSum(out, count, sumV.reduceLanes(VectorOperators.ADD), highV.reduceLanes(VectorOperators.ADD));
+    return i;
+  }
+
+  /**
+   * As {@link #wideSumOfGroups}, value by value and up to {@code wordsEnd}: every value is current
+   * and one load decodes it.
+   */
+  private static int sumOfWords(final MemorySegment payload, final int valueBytesOffset, final int bitWidth,
+      final long packedLo, final int from, final int wordsEnd, final long span, final long[] out) {
+    final long mask = BitUnpackSimd.maskFor(bitWidth);
+    long count = 0L;
+    long sum = 0L;
+    long high = 0L;
+    int i = from;
+    for (; i < wordsEnd; i++) {
+      final long bit = (long) i * bitWidth;
+      final long offset = (payload.get(LE.LONG, valueBytesOffset + (bit >>> 3)) >>> (bit & 7L) & mask) - packedLo;
+      final long matches = Long.compareUnsigned(offset, span) <= 0
+          ? -1L
+          : 0L;
+      count -= matches;
+      sum += offset & matches;
+      high += offset >>> Integer.SIZE & matches;
+    }
+    addSum(out, count, sum, high);
+    return i;
+  }
+
+  /**
+   * As {@link #extremesOfGroups}, value by value and up to {@code wordsEnd}, like
+   * {@link #sumOfWords}.
+   */
+  private static int extremesOfWords(final MemorySegment payload, final int valueBytesOffset, final int bitWidth,
+      final long base, final int from, final int wordsEnd, final long lo, final long span, final long[] out) {
+    final long mask = BitUnpackSimd.maskFor(bitWidth);
+    long count = out[AGG_COUNT];
+    long min = out[AGG_MIN];
+    long max = out[AGG_MAX];
+    int i = from;
+    for (; i < wordsEnd; i++) {
+      final long bit = (long) i * bitWidth;
+      final long value = (payload.get(LE.LONG, valueBytesOffset + (bit >>> 3)) >>> (bit & 7L) & mask) + base;
+      if (Long.compareUnsigned(value - lo, span) <= 0) {
+        count++;
+        min = Math.min(min, value);
+        max = Math.max(max, value);
+      }
+    }
     out[AGG_COUNT] = count;
-    out[AGG_SUM_HI] = (high >>> Integer.SIZE) + (Long.compareUnsigned(wrapped, lowHalves) < 0
+    out[AGG_MIN] = min;
+    out[AGG_MAX] = max;
+    return i;
+  }
+
+  /**
+   * Adds {@code count} offsets to the 128-bit sum in {@code out}. {@code wrapped} is their sum in 64
+   * bits and {@code high} the sum of their high halves, or 0 when {@code wrapped} did not wrap. The
+   * low halves of a page's values stay far below 64 bits, so what {@code wrapped} holds beyond
+   * {@code high} is their exact sum.
+   */
+  private static void addSum(final long[] out, final long count, final long wrapped, final long high) {
+    final long lowHalves = wrapped - (high << Integer.SIZE);
+    final long wrappedHi = (high >>> Integer.SIZE) + (Long.compareUnsigned(wrapped, lowHalves) < 0
         ? 1L
         : 0L);
-    out[AGG_SUM_LO] = wrapped;
-    return k;
+    final long sumLo = out[AGG_SUM_LO] + wrapped;
+    out[AGG_COUNT] += count;
+    out[AGG_SUM_HI] += wrappedHi + (Long.compareUnsigned(sumLo, wrapped) < 0
+        ? 1L
+        : 0L);
+    out[AGG_SUM_LO] = sumLo;
   }
 
   /**
@@ -1006,14 +1100,14 @@ public final class NumberRegionSimd {
     LongVector minV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, Long.MAX_VALUE);
     LongVector maxV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, Long.MIN_VALUE);
     long count = 0L;
-    int k = 0;
-    for (; k <= lastGroup; k += LANES) {
+    int i = start;
+    for (; i <= lastGroup; i += LANES) {
       final LongVector stored = plan == null
-          ? ColumnLoad.loadWords(payload, valueBytesOffset + (long) (start + k) * Long.BYTES)
-          : plan.unpack(payload, valueBytesOffset, start + k);
+          ? ColumnLoad.loadWords(payload, valueBytesOffset + (long) i * Long.BYTES)
+          : plan.unpack(payload, valueBytesOffset, i);
       VectorMask<Long> m = stored.sub(packedLoV).compare(VectorOperators.ULE, spanV);
       if (liveBits != null) {
-        m = m.and(laneMask(liveBits, k));
+        m = m.and(laneMask(liveBits, i - start));
       }
       count += m.trueCount();
       minV = minV.lanewise(VectorOperators.MIN, stored, m);
@@ -1024,17 +1118,20 @@ public final class NumberRegionSimd {
       out[AGG_MIN] = LaneExtremes.min(minV, LANES) + base;
       out[AGG_MAX] = LaneExtremes.max(maxV, LANES) + base;
     }
-    return k;
+    return i;
   }
 
   /**
    * The values to offer the vector loop when {@code live} of {@code n} are current: all, or none
-   * where at most a quarter are, because the scalar loop then visits so few that it does less work.
+   * where so few are that visiting them alone executes fewer instructions than all groups do. That is
+   * an eighth of packed values, and a sixteenth of verbatim longs, whose groups need no unpacking.
    */
-  static int valuesWorthGrouping(final long live, final int n) {
-    return 4L * live <= n
-        ? 0
-        : n;
+  static int valuesWorthGrouping(final long live, final int n, final int bitWidth) {
+    return live * (bitWidth == Long.SIZE
+        ? 16L
+        : 8L) <= n
+            ? 0
+            : n;
   }
 
   /**
@@ -1048,23 +1145,26 @@ public final class NumberRegionSimd {
     return (int) Math.min(Integer.MAX_VALUE, (((bytes - Long.BYTES) << 3) + 7L) / bitWidth + 1L);
   }
 
-  /** The first current value at or after {@code k}, or at least {@code n} when there is none. */
-  static int nextLive(final long[] liveBits, final int k, final int n) {
-    if (liveBits == null || k >= n) {
-      return k;
+  /**
+   * The first current value at or after {@code i}, or {@code end} when there is none.
+   *
+   * @param liveBits bit {@code k} set when value {@code start + k} is current, or {@code null} when
+   *        all are
+   */
+  static int nextLive(final long[] liveBits, final int i, final int start, final int end) {
+    if (liveBits == null || i >= end) {
+      return i;
     }
+    final int k = i - start;
     int word = k >>> 6;
-    long bits = liveBits[word] >>> k;
-    if (bits != 0L) {
-      return k + Long.numberOfTrailingZeros(bits);
-    }
-    for (word++; word << 6 < n; word++) {
-      bits = liveBits[word];
-      if (bits != 0L) {
-        return (word << 6) + Long.numberOfTrailingZeros(bits);
+    long bits = liveBits[word] >>> k << k;
+    while (bits == 0L) {
+      if (++word << 6 >= end - start) {
+        return end;
       }
+      bits = liveBits[word];
     }
-    return n;
+    return Math.min(end, start + (word << 6) + Long.numberOfTrailingZeros(bits));
   }
 
   private static void storeAggregate(final long[] out, final long count, final long sumHi, final long sumLo,

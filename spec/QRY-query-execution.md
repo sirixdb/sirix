@@ -882,8 +882,9 @@ lies between two neighbouring doubles.
   may it before the vector kernels are warm: vector operations create an object each until they are
   compiled, so until then, and always with vectors of fewer than four longs, it reads value by value.
 - The kernel MUST read a column at most once, and its loop does only what the query needs: it computes
-  the extremes for `min` and `max` alone and the sum for no `min` or `max`, and where at most a quarter
-  of a column's values are current it visits those values and no others.
+  the extremes for `min` and `max` alone and the sum for no `min` or `max`, and where at most an eighth
+  of a column's packed values, or a sixteenth of its verbatim longs, are current it visits those values
+  and no others.
 - The span of the interval MUST NOT decide between the vector loop and the scalar one. The
   vector loop's sum is exact in 128 bits like every other (QRY-903).
 - The switch of the filtered count, `sirix.scan.regionsOnly`, also switches this route. It is on by

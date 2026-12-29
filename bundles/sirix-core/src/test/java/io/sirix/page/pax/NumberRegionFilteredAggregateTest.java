@@ -343,14 +343,41 @@ final class NumberRegionFilteredAggregateTest {
     });
   }
 
-  /** QRY-905: at most a quarter current means value by value; one more than that means groups. */
+  /** QRY-905: how many current values mean value by value, and that one more means groups. */
   @Test
   @Verifies("QRY-905")
-  void aQuarterOfTheValuesDecidesTheLoop() {
-    assertEquals(0, NumberRegionSimd.valuesWorthGrouping(0, 1000));
-    assertEquals(0, NumberRegionSimd.valuesWorthGrouping(250, 1000));
-    assertEquals(1000, NumberRegionSimd.valuesWorthGrouping(251, 1000));
-    assertEquals(1000, NumberRegionSimd.valuesWorthGrouping(1000, 1000));
+  void theShareOfCurrentValuesDecidesTheLoop() {
+    for (final int width : new int[] {1, 40, 56}) {
+      assertEquals(0, NumberRegionSimd.valuesWorthGrouping(0, 1000, width));
+      assertEquals(0, NumberRegionSimd.valuesWorthGrouping(125, 1000, width));
+      assertEquals(1000, NumberRegionSimd.valuesWorthGrouping(126, 1000, width));
+      assertEquals(1000, NumberRegionSimd.valuesWorthGrouping(1000, 1000, width));
+    }
+    assertEquals(0, NumberRegionSimd.valuesWorthGrouping(64, 1024, 64));
+    assertEquals(1024, NumberRegionSimd.valuesWorthGrouping(65, 1024, 64));
+  }
+
+  /** The next current value: from any position, over words that hold none, and never past the end. */
+  @Test
+  void theNextCurrentValueIsTheFirstSetBitInsideTheColumn() {
+    final int start = 5;
+    final int n = 200;
+    final Random random = new Random(41L);
+    for (int round = 0; round < 50; round++) {
+      final long[] live = new long[ColumnLoad.bitmapWords(n)];
+      for (int bit = 0; bit < round % 7; bit++) {
+        final int k = random.nextInt(live.length * Long.SIZE); // bits behind the last value may be set
+        live[k >>> 6] |= 1L << (k & 63);
+      }
+      for (int k = 0; k <= n; k++) {
+        int expected = k;
+        while (expected < n && (live[expected >>> 6] >>> (expected & 63) & 1L) == 0L) {
+          expected++;
+        }
+        assertEquals(start + expected, NumberRegionSimd.nextLive(live, start + k, start, start + n));
+        assertEquals(start + k, NumberRegionSimd.nextLive(null, start + k, start, start + n));
+      }
+    }
   }
 
   /** The prefix that one 8-byte load decodes is as long as the bytes allow, and never longer. */
