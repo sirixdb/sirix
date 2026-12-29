@@ -764,14 +764,15 @@ and back. In half of the histories three of the fields repeat three texts each, 
 
 | Seeds | Histories | Revisions | Crashes | Complete reads of a revision | Row pages, slotted pages |
 |---|---:|---:|---:|---:|---:|
-| 1 to 17 | 2,582 | 22,971 | 70,124 | 558,295 | 278,700 · 143,771 |
+| 1 to 17 | 2,584 | 22,991 | 74,034 | 575,273 | 277,692 · 145,615 |
 
-Packed columns that were written: 145,912 with letters, 68,416 with letters in a dictionary, 79,672 with numbers, 69,264 with numbers in a dictionary, 150,454 with decimals.
+Packed columns that were written: 145,878 with letters, 68,407 with letters in a dictionary, 79,673 with numbers, 69,252 with numbers in a dictionary, 150,454 with decimals.
 
-These histories found no difference. Two more, seed 17 under `INCREMENTAL` with a window of 8, once with slotted pages only, stopped at a move: a link or a count of a record was lost before it. They hold no
-packed column, and `85e3f918`, the head of the writer's branch without packed columns, fails in the same way: 7 of 8 runs over both. Main has repaired it with #1727, which keeps
-writes from being lost in full or just released pages: with it on that head, the seed passes in 4 of 4. Which of its repairs does it was not looked at; the one for moves after an automatic flush fits. It is not taken over here, because it comes with the next merge of main.
+These histories ran on the state with the writer's head and main merged, and found no difference. Before that merge two of them, seed 17 under `INCREMENTAL` with a window of 8, once with slotted pages only, had lost a link or
+a count of a record. The writer's branch did the same without packed columns, and main's repair (#1727) ended it.
 
+They log an error now and then that JSON of a diff file is not strict. That is the cache of update diffs, not a stored record: a whole number of more than 1,024 digits is written to it, and Gson does not
+read one back, so the diff is made again. It is older than row pages and nothing was done about it here.
 
 These histories found an error that is older than the row form: after a flush the writer could lose the name of a path, and the next insert at the
 path of a removed field failed ([post-mortem](postmortems/path-name-lost-after-flush.md)). Main had repaired it too (#1727), and its repair is the one in the code since the merge.
