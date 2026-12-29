@@ -3,6 +3,7 @@
  */
 package io.sirix.page;
 
+import io.sirix.page.row.RowRecord;
 import io.sirix.page.row.RowRecordFixture;
 import io.sirix.page.row.ShapeAppender;
 import io.sirix.page.row.ShapeTable;
@@ -16,6 +17,7 @@ import org.jspecify.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
 import java.util.stream.Stream;
@@ -89,11 +91,20 @@ final class PackedColumnConformanceTest {
     form(page.records);
   }
 
-  /** The form of the only value column, after the page has been compared with the model. */
+  /** The form of the only value column, after the page as stored and as held has been compared with the model. */
   private static String form(final List<RowRecordFixture> records) {
     final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
     final byte[] image = image(records, shapes);
     final Set<String> sections = RowPagePropertyTest.requireAsSpecified(image, shapes.table(), 0, records).sections;
+    final KeyValueLeafPage page = RowPageReaderPropertyTest.open(image, shapes.table());
+    try {
+      final RowRecord reader = new RowRecord();
+      for (final RowRecordFixture record : records) {
+        RowPageReaderPropertyTest.requireRecord(Objects.requireNonNull(page.rows()), reader, record, 0);
+      }
+    } finally {
+      page.close();
+    }
     return sections.stream().filter(FORMS::contains).findFirst().orElseThrow();
   }
 
@@ -161,6 +172,10 @@ final class PackedColumnConformanceTest {
         Arguments.of("numbers of one length are not letters", column(40, i -> i % 2 == 0
             ? "1000000000000000000"
             : "1111111111111111111"), "numbers in a dictionary"),
+        // The largest number has the largest code that the divisor leaves in the range of a number.
+        Arguments.of("the largest number of a divisor", column(8, i -> i == 0
+            ? "0"
+            : Long.toString((1L << 53) - i << 10)), "numbers"),
         Arguments.of("one number", column(1, _ -> "123456"), "numbers"),
         Arguments.of("one number again and again", column(300, _ -> "123456"), "numbers"));
   }

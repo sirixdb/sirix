@@ -853,10 +853,8 @@ final class RowPageDirectory {
         ? -1
         : (1L << width) - 1;
     final long divisor = divisorOfColumn[column];
-    // The largest number, unless it or the way to it is outside the range of a number.
-    final boolean isNumber = Long.compareUnsigned(most, Long.divideUnsigned(Long.MAX_VALUE, divisor)) <= 0
-        && base + most * divisor >= base;
-    return isNumber
+    // A sum above the range of a number wraps around. Then the base or the sum has 19 digits, and no number above 0 has more.
+    return Long.compareUnsigned(most, Long.divideUnsigned(Long.MAX_VALUE, divisor)) <= 0
         ? Math.max(WholeNumberText.length(base), WholeNumberText.length(base + most * divisor))
         : WholeNumberText.MOST_LENGTH;
   }

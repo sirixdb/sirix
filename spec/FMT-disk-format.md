@@ -2947,7 +2947,8 @@ that ends behind the body or has a bit set behind its last value.
 
 *Reading.* To make a text out of the bits of its letters, or out of a number, takes several times the instructions of copying it, so
 the texts of class 3 are not packed in a page that is held: when a page is opened, a reader writes each different text of a packed column
-once behind the body, all of a column at one distance, and frees them with the page. Reading a text of a held page MUST NOT cost more
+once behind the body, all of a column at one distance, and frees them with the page. The distance is the length of the
+texts; for numbers it is that of the longest one that the width of their codes allows and one more byte, which says the length. Reading a text of a held page MUST NOT cost more
 than a text of a plain column of the same page, in instructions, cache lines and allocated bytes, on a machine without vector
 instructions too, and allocates the text and nothing else. The numbers of a column of class 9 stay packed: a number is made of its code in place.
 The body stays as it was read, so that a scan takes the numbers of a column of texts from their codes, and a fragment
