@@ -131,6 +131,7 @@ what a part adds on top was carried over by hand.
 | A restore window of one listed an older fragment nobody reads | no longer | main's version (1682) |
 | Vectors added by a later commit were lost | no longer | main's version (1704) |
 | A projection kept in memory outlived a truncate | yes | `3d66dd2cc` (`NodeStorageEngineWriter.truncateTo`); main gets a repair of all caches from another branch |
+| The cursor of an XML resource never returned a value node (`getValueNode()`; no stored value was wrong) | yes | [write-up](postmortems/xml-value-node-of-the-cursor.md); no part touches it, the mutation lane found it |
 | Node history was wrong after some reverts | yes | part 5; in main pull request 1673 |
 | An allocation test failed beside tests with mocks | no, the test is new | `5ca22dc1d`, [write-up](postmortems/allocation-test-beside-mocks.md) |
 

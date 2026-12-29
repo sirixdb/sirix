@@ -1325,6 +1325,10 @@ class = "io.sirix.page.pax.PreparedLongReader"
 tests = ["io.sirix.revert.NodeHistoryAcrossRevertsConformanceTest"]
 
 [[association]]
+class = "io.sirix.access.trx.node.xml.XmlNodeReadOnlyTrxImpl"
+tests = ["io.sirix.access.trx.node.xml.XmlNameAndValueNodeTest"]
+
+[[association]]
 class = "io.sirix.access.trx.node.xml.XmlResourceSessionImpl"
 tests = ["io.sirix.revert.NodeHistoryAcrossRevertsConformanceTest"]
 
