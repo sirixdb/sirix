@@ -4,6 +4,7 @@
 package io.sirix.node;
 
 import io.sirix.page.pax.BitUnpackSimd;
+import io.sirix.utils.NativeVectors;
 import jdk.incubator.vector.IntVector;
 import jdk.incubator.vector.LongVector;
 import jdk.incubator.vector.VectorMask;
@@ -19,6 +20,9 @@ import java.lang.foreign.MemorySegment;
  * {@link BitUnpackSimd#vectorProfitable} says so.
  */
 final class RevisionGapVectors {
+
+  /** Whether the processor has the vectors that this class is written for (CONV-310). */
+  static final boolean NATIVE = NativeVectors.WIDTH_256;
 
   /** The widest gaps of which a word holds eight. */
   static final int WIDEST_OF_EIGHT = Byte.SIZE;

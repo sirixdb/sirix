@@ -5,7 +5,6 @@ package io.sirix.node;
 
 import io.sirix.page.pax.BitUnpackSimd;
 import io.sirix.page.pax.HeapBits;
-import io.sirix.utils.NativeVectors;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.foreign.MemorySegment;
@@ -405,7 +404,7 @@ public final class RevisionListCodec {
     at += varintBytes(first);
     revisions[0] = (int) first;
     final boolean vectors =
-        count >= LEAST_FOR_VECTORS && BitUnpackSimd.vectorProfitable(count) && NativeVectors.WIDTH_256;
+        count >= LEAST_FOR_VECTORS && BitUnpackSimd.vectorProfitable(count) && RevisionGapVectors.NATIVE;
     long revision = first;
     for (int block = 1; block < count;) {
       final int rest = count - block;
