@@ -3,11 +3,14 @@
  */
 package io.sirix.budget;
 
+import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
+import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.page.RowPagesSwitch;
 import io.sirix.api.Database;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
+import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.format.ParentPageStores;
 import io.sirix.format.ParentPageStores.StoredPage;
@@ -15,6 +18,7 @@ import io.sirix.index.IndexType;
 import io.sirix.node.interfaces.DataRecord;
 import io.sirix.page.PageKind;
 import io.sirix.page.RowPagesInStores;
+import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.Constants;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
@@ -27,6 +31,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -240,6 +245,54 @@ final class RowReadWorkBudgetTest {
       assertEquals(number, third.result());
       third.work().assertZero(EngineWorkCounters.ROW_PAGE_LONGS, "the view keeps the value")
            .assertZero(EngineWorkCounters.ROW_SHAPE_LONGS, "the view keeps the value");
+    }
+  }
+
+  /** Whoever compares a text gets the answer from the row, without a view and its links. */
+  @Test
+  void aTextIsComparedWithoutAView() throws Exception {
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(rows(VersioningType.FULL));
+        final JsonResourceSession session = database.beginResourceSession("resource");
+        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx()) {
+      long key = KEY;
+      while (!cursor.moveTo(key) || !cursor.isStringValue()) {
+        key++;
+      }
+      final byte[] text = cursor.getValue().getBytes(StandardCharsets.UTF_8);
+      assertTrue(cursor.moveToParent());
+      assertTrue(cursor.moveTo(key));
+      final WorkCapture.Captured<Boolean> compared =
+          WorkCapture.of(EngineWorkCounters.ROW_READS).call(() -> cursor.valueEquals(text));
+      assertTrue(compared.result());
+      compared.work().assertZero(EngineWorkCounters.ROW_SHAPE_LONGS, "no link is read for a comparison");
+    }
+  }
+
+  /** The control for the budgets of zero above: a text in an overflow page is looked for on the long way. */
+  @Test
+  void aRecordOfAnOverflowPageTakesTheLongWay() throws Exception {
+    final Path store = directory.resolve("overflow");
+    Databases.createJsonDatabase(new DatabaseConfiguration(store));
+    try (final RowPagesSwitch _ = RowPagesSwitch.on();
+        final Database<JsonResourceSession> database = Databases.openJsonDatabase(store)) {
+      database.createResource(ResourceConfiguration.newBuilder("resource").build());
+      try (final JsonResourceSession session = database.beginResourceSession("resource");
+          final JsonNodeTrx writer = session.beginNodeTrx()) {
+        writer.insertSubtreeAsFirstChild(
+            JsonShredder.createStringReader("[\"short\",\"" + "long ".repeat(4_000) + "\"]"));
+      }
+    }
+    Databases.clearGlobalCaches();
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(store);
+        final JsonResourceSession session = database.beginResourceSession("resource");
+        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx()) {
+      final StorageEngineReader reader = cursor.getStorageEngineReader();
+      WorkCapture.of(EngineWorkCounters.ROW_READS).call(() -> reader.getRecord(2, IndexType.DOCUMENT, -1)).work()
+                 .assertZero(EngineWorkCounters.ROW_LONG_WAYS, "a row has the short text");
+      final WorkCapture.Captured<DataRecord> far =
+          WorkCapture.of(EngineWorkCounters.ROW_READS).call(() -> reader.getRecord(3, IndexType.DOCUMENT, -1));
+      assertEquals(3, far.result().getNodeKey());
+      far.work().assertExactly(EngineWorkCounters.ROW_LONG_WAYS, 1, "no row has the long text");
     }
   }
 }

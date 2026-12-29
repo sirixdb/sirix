@@ -553,7 +553,8 @@ The same with row pages in the store, which the reader reads. Each setting runs 
 every page as rows that can be (1 and 3 revisions to restore) or with a random choice for each page and revision (2 and 8).
 In the first three runs that choice was not random: it took the first value of `java.util.Random`, which is the same for seeds that follow each
 other, so nearly every page had one form in all its revisions
-([write-up](postmortems/histories-that-never-mixed.md)). The last run mixes both forms in one chain.
+([write-up](postmortems/histories-that-never-mixed.md)). The last two mix both forms in one chain. The commit after `8daac558` adds one
+counter to the reader, which is off unless a property asks for it.
 
 | Run | Seeds | Histories | Revisions | Crashes | Complete reads of a revision | Row pages, slotted pages | Time |
 |---|---|---:|---:|---:|---:|---:|---:|
@@ -561,6 +562,7 @@ other, so nearly every page had one form in all its revisions
 | long runs | 2 to 51 | 3,800 | 33,875 | 87,626 | 746,993 | 18,826, 32,605 | 41 min |
 | again, after the last change of the first reader | 201 to 212 | 912 | 7,890 | 21,024 | 178,506 | 5,081, 6,512 | 6.7 min |
 | both forms in one chain, at `9ac0fa35` | 401 to 440 | 3,040 | 27,116 | 69,648 | 594,544 | 16,204, 25,216 | 41 min, two processes |
+| the same again, at `8daac558` | 401 to 440 | 3,040 | 27,116 | 69,648 | 594,544 | 16,204, 25,216 | 18 min, two processes |
 
 No difference was found. The log of a long run has errors of `JsonDiffSidecar`: a power loss can leave half of a file of update
 diffs, and a truncation says so and goes on. Such a file is a cache next to the store, and its reader refuses it. In addition, the tests of `sirix-core` and `sirix-query` ran once with a storage that writes every page as rows
