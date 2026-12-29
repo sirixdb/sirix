@@ -3,6 +3,12 @@
  */
 package io.sirix.page.row;
 
+import jdk.incubator.vector.ByteVector;
+import jdk.incubator.vector.LongVector;
+import jdk.incubator.vector.ShortVector;
+import jdk.incubator.vector.VectorOperators;
+import jdk.incubator.vector.VectorSpecies;
+
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandles;
@@ -21,6 +27,10 @@ final class GapReads {
   private static final VarHandle LONG = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
   private static final long BYTES = 0x0101_0101_0101_0101L;
   private static final long HIGH = 0x8080_8080_8080_8080L;
+  // 128 bits on every machine, so the same instructions run everywhere.
+  private static final VectorSpecies<Byte> BYTE_16 = ByteVector.SPECIES_128;
+  private static final VectorSpecies<Short> SHORT_8 = ShortVector.SPECIES_128;
+
   private GapReads() {}
 
   /** Up to 56 bits. */
@@ -41,9 +51,14 @@ final class GapReads {
     final int runs;
     final long[] start = new long[7];
     final long[] step = new long[7];
+    // For sixteen letters at a time: the two bytes that hold a code, and the factor that brings it to their upper end.
+    private final byte[] even = new byte[16];
+    private final byte[] odd = new byte[16];
+    private final short[] evenUp = new short[8];
+    private final short[] oddUp = new short[8];
 
     Letters(final byte[] letters) {
-      width = GapColumn.width(letters.length - 1L);
+      width = Math.max(1, GapColumn.width(letters.length - 1L));
       halves = (1L << 4 * width) - 1;
       quarters = 0x0000_0001_0000_0001L * ((1L << 2 * width) - 1);
       eighths = 0x0001_0001_0001_0001L * ((1L << width) - 1);
@@ -60,6 +75,16 @@ final class GapReads {
         }
       }
       runs = count;
+      for (int i = 0; i < 8; i++) {
+        lane(2 * i * width, i, even, evenUp);
+        lane((2 * i + 1) * width, i, odd, oddUp);
+      }
+    }
+
+    private void lane(final int bit, final int lane, final byte[] bytes, final short[] up) {
+      bytes[2 * lane] = (byte) (bit >>> 3);
+      bytes[2 * lane + 1] = (byte) ((bit >>> 3) + 1);
+      up[lane] = (short) (1 << 16 - width - (bit & 7));
     }
 
     /** Eight letters for eight codes. */
@@ -77,59 +102,152 @@ final class GapReads {
     }
   }
 
-  /** The letters from {@code bit} on into {@code target[from, to)}. */
-  static void letters(final MemorySegment page, final long bit, final Letters letters, final byte[] target,
-      final int from, final int to) {
-    final int perEight = letters.width << 3;
-    long at = bit;
-    int out = from;
-    if (letters.runs <= 1) {
-      // Digits, hexadecimal numbers and base32: all fields in registers.
-      final int half = perEight >>> 1;
-      final int quarter = half >>> 1;
-      final int width = quarter >>> 1;
-      final long halves = letters.halves;
-      final long quarters = letters.quarters;
-      final long eighths = letters.eighths;
-      final long start = letters.start[0];
-      final long step = letters.step[0];
-      final long first = letters.first;
-      for (; out <= to - Long.BYTES; out += Long.BYTES, at += perEight) {
-        final long packed = page.get(WORD, at >>> 3) >>> (at & 7);
-        long codes = packed & halves | (packed >>> half & halves) << 32;
-        codes = codes & quarters | (codes >>> quarter & quarters) << 16;
-        codes = codes & eighths | (codes >>> width & eighths) << 8;
-        LONG.set(target, out, codes + first + ((codes + start & HIGH) >>> 7) * step);
-      }
-    }
-    for (; out + Long.BYTES <= to; out += Long.BYTES, at += perEight) {
-      LONG.set(target, out, letters.of(page.get(WORD, at >>> 3) >>> (at & 7)));
-    }
-    if (out < to) {
-      long rest = letters.of(bits(page, at, letters.width * (to - out)));
-      for (; out < to; rest >>>= Byte.SIZE) {
-        target[out++] = (byte) rest;
-      }
-    }
+  /** The bytes that so many letters take; each text starts at a whole byte, and so do every eight of its letters. */
+  static int packedBytes(final int letters, final int width) {
+    return letters * width + 7 >>> 3;
   }
 
-  /** A text of a column whose texts have one length, a common start and letters behind it. */
-  static byte[] ofOneLength(final MemorySegment page, final long lane, final int rank, final Letters letters,
+  /**
+   * The same text as {@link #ofOneLength}, sixteen letters at a time and straight from the page into the result.
+   *
+   * <p>
+   * The memory of the page is readable for sixteen bytes behind the lane, and the text has eight bytes or more.
+   */
+  static byte[] ofOneLengthWide(final MemorySegment page, final long lane, final int rank, final Letters letters,
       final byte[] common, final int length) {
     final byte[] text = new byte[length];
-    System.arraycopy(common, 0, text, 0, common.length);
-    final int packed = length - common.length;
-    letters(page, lane + (long) rank * packed * letters.width, letters, text, common.length, length);
+    final int width = letters.width;
+    final int from = common.length;
+    long in = lane + (long) rank * packedBytes(length - from, width);
+    final ByteVector even = ByteVector.fromArray(BYTE_16, letters.even, 0);
+    final ByteVector odd = ByteVector.fromArray(BYTE_16, letters.odd, 0);
+    final ShortVector evenUp = ShortVector.fromArray(SHORT_8, letters.evenUp, 0);
+    final ShortVector oddUp = ShortVector.fromArray(SHORT_8, letters.oddUp, 0);
+    final int down = 16 - width;
+    final byte first = (byte) letters.first;
+    final byte start = letters.runs == 0 ? 127 : (byte) (0x80 - (letters.start[0] & 0xFF));
+    final byte step = (byte) letters.step[0];
+    int out = from;
+    while (out < length) {
+      final ByteVector packed = ByteVector.fromMemorySegment(BYTE_16, page, in, ByteOrder.LITTLE_ENDIAN);
+      final ShortVector evens =
+          even.selectFrom(packed).reinterpretAsShorts().mul(evenUp).lanewise(VectorOperators.LSHR, down);
+      final ShortVector odds = odd.selectFrom(packed)
+                                  .reinterpretAsShorts()
+                                  .mul(oddUp)
+                                  .lanewise(VectorOperators.LSHR, down)
+                                  .lanewise(VectorOperators.LSHL, 8);
+      final ByteVector codes = evens.lanewise(VectorOperators.OR, odds).reinterpretAsBytes();
+      ByteVector sixteen = codes.add(first);
+      sixteen = sixteen.add(step, codes.compare(VectorOperators.GE, start));
+      for (int run = 1; run < letters.runs; run++) {
+        sixteen = sixteen.add((byte) letters.step[run],
+            codes.compare(VectorOperators.GE, (byte) (0x80 - (letters.start[run] & 0xFF))));
+      }
+      final int left = length - out;
+      if (left >= 16) {
+        sixteen.intoArray(text, out);
+      } else {
+        final LongVector two = sixteen.reinterpretAsLongs();
+        final long low = two.lane(0);
+        if (left > Long.BYTES) {
+          LONG.set(text, out, low);
+          final int kept = left - Long.BYTES << 3;
+          LONG.set(text, length - Long.BYTES, low >>> kept | two.lane(1) << 64 - kept);
+        } else {
+          final int free = Long.BYTES - left << 3;
+          LONG.set(text, length - Long.BYTES, (long) LONG.get(text, length - Long.BYTES) | low << free);
+        }
+      }
+      out += 16;
+      in += 2 * width;
+    }
+    for (int i = 0; i < from; i++) {
+      text[i] = common[i];
+    }
     return text;
   }
 
-  /** Whether that text is the one whose coded letters are {@code expected}; nothing is decoded. */
+  /**
+   * A text of a column whose texts have one length, a common start and letters behind it.
+   *
+   * <p>
+   * The packed letters are copied into the end of the result and unpacked from its front on. Eight letters take at
+   * most six bytes, so what is written never reaches what is still to be read, and the memory of the page is read once.
+   *
+   * @param lane the first byte of the letters of the column
+   */
+  static byte[] ofOneLength(final MemorySegment page, final long lane, final int rank, final Letters letters,
+      final byte[] common, final int length) {
+    final byte[] text = new byte[length];
+    final int width = letters.width;
+    final int from = common.length;
+    final int bytes = packedBytes(length - from, width);
+    int in = length - bytes;
+    MemorySegment.copy(page, ValueLayout.JAVA_BYTE, lane + (long) rank * bytes, text, in, bytes);
+    int out = from;
+    if (length < Long.BYTES) {
+      long packed = 0;
+      for (int i = length - 1; i >= in; i--) {
+        packed = packed << Byte.SIZE | text[i] & 0xFF;
+      }
+      put(letters.of(packed), text, out, length);
+    } else {
+      final int last = length - Long.BYTES;
+      if (letters.runs <= 1) {
+        // Digits, hexadecimal numbers and base32: all fields in registers.
+        final int half = width << 2;
+        final int quarter = width << 1;
+        final long halves = letters.halves;
+        final long quarters = letters.quarters;
+        final long eighths = letters.eighths;
+        final long start = letters.start[0];
+        final long step = letters.step[0];
+        final long first = letters.first;
+        for (; in <= last; in += width, out += Long.BYTES) {
+          final long packed = (long) LONG.get(text, in);
+          long codes = packed & halves | (packed >>> half & halves) << 32;
+          codes = codes & quarters | (codes >>> quarter & quarters) << 16;
+          codes = codes & eighths | (codes >>> width & eighths) << 8;
+          LONG.set(text, out, codes + first + ((codes + start & HIGH) >>> 7) * step);
+        }
+      } else {
+        for (; in <= last; in += width, out += Long.BYTES) {
+          LONG.set(text, out, letters.of((long) LONG.get(text, in)));
+        }
+      }
+      if (in < length) {
+        // The last bytes, before anything is written over them.
+        long rest = (long) LONG.get(text, last) >>> (in - last << 3);
+        for (; out <= last; out += Long.BYTES, rest >>>= width << 3) {
+          LONG.set(text, out, letters.of(rest));
+        }
+        put(letters.of(rest), text, out, length);
+      }
+    }
+    for (int i = 0; i < from; i++) {
+      text[i] = common[i];
+    }
+    return text;
+  }
+
+  private static void put(final long letters, final byte[] text, final int from, final int to) {
+    long left = letters;
+    for (int i = from; i < to; i++, left >>>= Byte.SIZE) {
+      text[i] = (byte) left;
+    }
+  }
+
+  /** Whether that text is the one whose packed letters are {@code expected}; nothing is decoded. */
   static boolean isCoded(final MemorySegment page, final long lane, final int rank, final long[] expected,
-      final int bits) {
-    long at = lane + (long) rank * bits;
-    int left = bits;
-    for (int i = 0; left > 0; i++, at += 56, left -= 56) {
-      if (bits(page, at, Math.min(56, left)) != expected[i]) {
+      final int bytes) {
+    long at = lane + (long) rank * bytes;
+    int left = bytes;
+    for (int i = 0; left > 0; i++, at += Long.BYTES, left -= Long.BYTES) {
+      final long mask = left >= Long.BYTES
+          ? -1L
+          : (1L << (left << 3)) - 1;
+      if (((page.get(WORD, at) ^ expected[i]) & mask) != 0) {
         return false;
       }
     }

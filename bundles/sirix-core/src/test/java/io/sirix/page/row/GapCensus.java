@@ -76,6 +76,12 @@ public final class GapCensus {
     if (census.imageDirectory != null) {
       Files.createDirectories(census.imageDirectory);
     }
+    if (args[1].indexOf('$') >= 0) {
+      // The resources of derived indexes cannot be opened; they have no rows, whose shapes a session would give.
+      census.files(database.resolve("resources").resolve(args[1]));
+      census.close();
+      return;
+    }
     switch (Databases.getDatabaseType(database)) {
       case JSON -> {
         try (var opened = Databases.openJsonDatabase(database)) {
@@ -88,7 +94,11 @@ public final class GapCensus {
         }
       }
     }
-    for (final DataOutputStream file : census.images.values()) {
+    census.close();
+  }
+
+  private void close() throws IOException {
+    for (final DataOutputStream file : images.values()) {
       file.close();
     }
     System.exit(0);
@@ -102,25 +112,28 @@ public final class GapCensus {
       summary = config.withPathSummary
           ? session.openPathSummary()
           : null;
-      long size = 0;
-      final Path directory = config.getResource();
-      final List<Path> files;
-      try (Stream<Path> found = Files.walk(directory)) {
-        files = found.filter(Files::isRegularFile).sorted().toList();
-      }
-      for (final Path file : files) {
-        size += Files.size(file);
-        if (file.getFileName().toString().equals("sirix.data")) {
-          data(file);
-        } else {
-          add("other files", directory.relativize(file).toString(), "", Files.size(file), 1);
-        }
-      }
+      files(config.getResource());
       if (summary != null) {
         summary.close();
       }
-      report(size);
     }
+  }
+
+  private void files(final Path directory) throws IOException {
+    long size = 0;
+    final List<Path> files;
+    try (Stream<Path> found = Files.walk(directory)) {
+      files = found.filter(Files::isRegularFile).sorted().toList();
+    }
+    for (final Path file : files) {
+      size += Files.size(file);
+      if (file.getFileName().toString().equals("sirix.data")) {
+        data(file);
+      } else {
+        add("other files", directory.relativize(file).toString(), "", Files.size(file), 1);
+      }
+    }
+    report(size);
   }
 
   private void add(final String kind, final String structure, final String field, final long bits, final long times,
@@ -205,7 +218,13 @@ public final class GapCensus {
       file.write(image, 0, length);
     }
     switch (kind) {
-      case ROWS -> rows(name, image, length);
+      case ROWS -> {
+        if (shapes == ShapeTable.EMPTY) {
+          add(name, "page", "", length, 1);
+        } else {
+          rows(name, image, length);
+        }
+      }
       case RECORDS -> slotted(name, image, length);
       default -> add(name, "page", "", length, 1);
     }

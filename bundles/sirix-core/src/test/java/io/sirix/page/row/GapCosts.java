@@ -32,7 +32,7 @@ import java.util.concurrent.TimeUnit;
  * way to the place of a value is the same.
  *
  * <pre>
- * GapCosts callgrind|allocation &lt;database&gt; &lt;resource&gt; &lt;name of the field&gt; digits|letters|decimal|text RANDOM|PAGE [warmup]
+ * GapCosts callgrind|allocation &lt;database&gt; &lt;resource&gt; &lt;name of the field, or number of the page&gt; digits|letters|decimal|text|write RANDOM|PAGE [warmup]
  * </pre>
  *
  * {@code callgrind} has to run under {@code valgrind --tool=callgrind --instr-atstart=no}.
@@ -63,6 +63,13 @@ public final class GapCosts {
         JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx();
         // Checked as little as the memory of the pages, which any thread may read.
         Arena arena = Arena.ofShared()) {
+      if (args[4].equals("write")) {
+        final Map<String, Operation> operations = new LinkedHashMap<>();
+        operations.put("nothing", _ -> Boolean.FALSE);
+        writes(operations, session, cursor.getStorageEngineReader().shapes(), Integer.parseInt(args[3]));
+        count(operations, args[0].equals("callgrind"), new int[16], warmup, args);
+        return;
+      }
       final LongArrayList keys = new LongArrayList();
       final List<byte[]> texts = new ArrayList<>();
       final List<Number> numbers = new ArrayList<>();
@@ -116,6 +123,90 @@ public final class GapCosts {
         ? GapColumn.wholeNumber(text) != null
         : text.length > 0;
   }
+
+  /** One page of a column of texts that has the packed form. */
+  private record Column(byte[] texts, int[] starts, int count) {
+  }
+
+  /**
+   * A page of a store as a commit encodes it. An operation is the page.
+   *
+   * @param number which of the row pages; the decoder of a thread holds one page at a time
+   */
+  private static void writes(final Map<String, Operation> operations, final JsonResourceSession session,
+      final ShapeTable shapes, final int number) throws IOException {
+    final List<GapPage> pages = new ArrayList<>();
+    final List<List<Column>> packed = new ArrayList<>();
+    final List<boolean[]> dropped = new ArrayList<>();
+    final GapWrites writes = new GapWrites();
+    long values = 0;
+    long bytes = 0;
+    long columns = 0;
+    int row = 0;
+    try (GapFrames frames = new GapFrames(session.getResourceConfig().getResource().resolve("data").resolve("sirix.data"))) {
+      for (int frame = 0; frame < frames.size() && pages.size() < PAGES; frame++) {
+        if (frames.kind(frame) != ROWS || row++ < number) {
+          continue;
+        }
+        final byte[] image = frames.image(frame);
+        final int body = GapCensus.bodyOf(image);
+        final GapPage page = new GapPage();
+        page.open(Arrays.copyOfRange(image, body, image.length), frames.length(frame) - body, GapCensus.pageKeyOf(image), shapes);
+        final List<Column> ofPage = new ArrayList<>();
+        final boolean[] without = new boolean[page.columns.columns];
+        for (int column = 0; column < page.columns.columns; column++) {
+          final int count = page.columns.valuesOfColumn[column];
+          if (page.columns.classOfColumn[column] != ValueClass.TEXT || !page.directory.ownTexts[column] || count < 8) {
+            continue;
+          }
+          int length = 0;
+          final int[] starts = new int[count + 1];
+          for (int i = 0; i < count; i++) {
+            length += page.decoder.records.textLength[page.recordOfValue[page.firstValue[column] + i]];
+            starts[i + 1] = length;
+          }
+          final byte[] texts = new byte[length + 8];
+          for (int i = 0; i < count; i++) {
+            System.arraycopy(page.decoder.records.textArray,
+                (int) page.decoder.records.textAt[page.recordOfValue[page.firstValue[column] + i]], texts, starts[i],
+                starts[i + 1] - starts[i]);
+          }
+          ofPage.add(new Column(texts, starts, count));
+          if (writes.fits(texts, starts, count)) {
+            without[column] = true;
+            columns++;
+            values += count;
+            bytes += length;
+          }
+        }
+        pages.add(page);
+        packed.add(ofPage);
+        dropped.add(without);
+      }
+    }
+    System.out.println("pages " + pages.size() + ", packed columns " + columns + ", their values " + values + ", bytes " + bytes);
+    final byte[] target = new byte[1 << 20];
+    operations.put("page today", value -> {
+      final GapPage page = pages.get(value);
+      return page.encodeWith(page.decoder.records.textArray, page.decoder.records.textAt, page.decoder.records.textLength, null);
+    });
+    operations.put("page without packed columns", value -> {
+      final GapPage page = pages.get(value);
+      return page.encodeWith(page.decoder.records.textArray, page.decoder.records.textAt, page.decoder.records.textLength,
+          dropped.get(value));
+    });
+    operations.put("look at and pack the columns", value -> {
+      for (final Column column : packed.get(value)) {
+        if (writes.fits(column.texts, column.starts, column.count)) {
+          writes.pack(column.texts, column.starts, column.count, target);
+        }
+      }
+      return Boolean.TRUE;
+    });
+  }
+
+  private static final int PAGES = 1;
+  private static final int ROWS = 22;
 
   private static int[] order(final LongArrayList keys, final String order) {
     final SplittableRandom random = new SplittableRandom(20_261_229);
@@ -180,8 +271,6 @@ public final class GapCosts {
       final JsonNodeReadOnlyTrx cursor, final LongArrayList keys) {
     final int length = texts.getFirst().length;
     int common = length;
-    long low = 0;
-    long high = 0;
     for (final byte[] text : texts) {
       if (text.length != length) {
         throw new IllegalArgumentException("texts of several lengths");
@@ -189,12 +278,18 @@ public final class GapCosts {
       final int equal = Arrays.mismatch(text, texts.getFirst());
       common = equal < 0 ? common : Math.min(common, equal);
     }
-    for (final byte[] text : texts) {
-      for (int i = common; i < length; i++) {
-        low |= text[i] < 64 ? 1L << text[i] : 0;
-        high |= text[i] < 64 ? 0 : 1L << text[i];
-      }
+    final byte[] all = new byte[length * texts.size() + 8];
+    final int[] starts = new int[texts.size() + 1];
+    for (int i = 0; i < texts.size(); i++) {
+      starts[i + 1] = starts[i] + length;
+      System.arraycopy(texts.get(i), 0, all, starts[i], length);
     }
+    final GapWrites writes = new GapWrites();
+    if (!writes.fits(all, starts, texts.size())) {
+      throw new IllegalArgumentException("texts of too many letters");
+    }
+    final long low = writes.low;
+    final long high = writes.high;
     final byte[] alphabet = new byte[Long.bitCount(low) + Long.bitCount(high)];
     int at = 0;
     for (int letter = 0; letter < 128; letter++) {
@@ -203,15 +298,13 @@ public final class GapCosts {
       }
     }
     final GapReads.Letters letters = new GapReads.Letters(alphabet);
-    final int bits = letters.width * (length - common);
-    final GapColumn.Bits out = new GapColumn.Bits(new byte[(int) ((long) bits * texts.size() + 7 >>> 3) + 8]);
-    for (final byte[] text : texts) {
-      for (int i = common; i < length; i++) {
-        out.put(Arrays.binarySearch(alphabet, text[i]), letters.width);
-      }
+    final int bytes = GapReads.packedBytes(length - common, letters.width);
+    final byte[] packed = new byte[bytes * texts.size() + 16];
+    if (writes.pack(all, starts, texts.size(), packed) != bytes * texts.size()) {
+      throw new IllegalStateException("the writer packs other letters");
     }
-    final MemorySegment page = arena.allocate(out.bytes.length + 8L);
-    MemorySegment.copy(MemorySegment.ofArray(out.bytes), 0, page, 0, out.bytes.length);
+    final MemorySegment page = arena.allocate(packed.length);
+    MemorySegment.copy(MemorySegment.ofArray(packed), 0, page, 0, packed.length);
     final byte[] start = Arrays.copyOf(texts.getFirst(), common);
     final Operation read = value -> GapReads.ofOneLength(page, 0, value, letters, start, length);
     for (int i = 0; i < texts.size(); i++) {
@@ -220,16 +313,23 @@ public final class GapCosts {
     System.out.println("letters " + alphabet.length + " of " + letters.width + " bits in " + (letters.runs + 1) + " runs behind "
         + common + " common ones");
     operations.put("text of letters", read);
+    if (length >= Long.BYTES) {
+      final Operation wide = value -> GapReads.ofOneLengthWide(page, 0, value, letters, start, length);
+      for (int i = 0; i < texts.size(); i++) {
+        check(wide.run(i), texts.get(i));
+      }
+      operations.put("text of letters, sixteen", wide);
+    }
     final byte[] sought = texts.get(texts.size() / 2);
-    final long[] coded = new long[bits / 56 + 1];
-    for (int i = 0; i * 56 < bits; i++) {
-      coded[i] = GapReads.bits(page, (long) (texts.size() / 2) * bits + i * 56L, Math.min(56, bits - i * 56));
+    final long[] coded = new long[bytes / 8 + 1];
+    for (int i = 0; i * 8 < bytes; i++) {
+      coded[i] = page.get(GapReads.WORD, (long) (texts.size() / 2) * bytes + i * 8L);
     }
     operations.put("today: equal", value -> {
       cursor.moveTo(keys.getLong(value));
       return cursor.valueEquals(sought) ? Boolean.TRUE : Boolean.FALSE;
     });
-    operations.put("equal", value -> GapReads.isCoded(page, 0, value, coded, bits) ? Boolean.TRUE : Boolean.FALSE);
+    operations.put("equal", value -> GapReads.isCoded(page, 0, value, coded, bytes) ? Boolean.TRUE : Boolean.FALSE);
   }
 
   private static void decimals(final Map<String, Operation> operations, final Arena arena, final List<Number> numbers) {
@@ -358,7 +458,7 @@ public final class GapCosts {
         }
         final long bytes = thread.getCurrentThreadAllocatedBytes() - before;
         System.out.println("allocation " + args[3] + ' ' + args[5] + ' ' + operation.getKey() + ": "
-            + (double) bytes / (BATCHES * OPERATIONS));
+            + (double) bytes / (BATCHES * values.length));
       }
     }
   }
