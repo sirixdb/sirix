@@ -199,12 +199,11 @@ final class ImportWorkBudgetTest {
 
   /**
    * Twice the entries, twice the values read. In each of the two documents a value is read once for
-   * its hash and once for the update. A changed one is also read for its words: once among the other
-   * entries, and an XML text once more among all texts, because the first time it stood for its
-   * paragraph.
+   * its hash and once for the update. A changed one is also read once for its words, among the other
+   * entries. An XML text is the only one in its paragraph and needs no other look.
    */
   @ParameterizedTest
-  @CsvSource({"true, false, 4", "false, false, 4", "true, true, 8", "false, true, 6"})
+  @CsvSource({"true, false, 4", "false, false, 4", "true, true, 6", "false, true, 6"})
   void theNumberOfValuesReadGrowsWithTheDocument(final boolean xml, final boolean allChanged, final int reads) {
     for (final int entries : new int[] {ENTRIES, 2 * ENTRIES}) {
       final List<String> stored = texts(entries);

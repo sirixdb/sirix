@@ -60,7 +60,7 @@ Times are of a shared machine and only tell the order of magnitude. n = 400 entr
   | JSON, a moved subtree | 231 of 600 | 600 of 600 | 774 | 1 | 340.7 ms | 8.6 ms | 223.2 MB | 1.5 MB |
   | JSON, one changed word | 399 of 399 | 399 of 399 | 1 | 1 | 6.1 ms | 2.9 ms | 4.5 MB | 0.8 MB |
   | Law, Title 16 | none, it failed | 7,039 of 7,039 texts, 682 of 682 sections | none | 12 | 53.9 s | 0.8 s | 49,190 MB | 101 MB |
-  | Law, a bill and its act | 57 of 3,808 texts, 18 of 481 sections | 3,803 of 3,808 texts, 481 of 481 sections | 258 | 3,086 | 579 s | 1.6 s | 471,694 MB | 110 MB |
+  | Law, a bill and its act | 57 of 3,808 texts, 18 of 481 sections | 3,803 of 3,808 texts, 481 of 481 sections | 258 | 3,016 | 579 s | 1.1 s | 471,694 MB | 107 MB |
 
 The script of the bill was shorter before because one operation inserted nearly the whole act anew. The
 two times of the old import on law texts were taken while other work ran. A list of 1,000 entries is
@@ -104,6 +104,9 @@ are the values read from the store. No object is made for a node or a pair.
   change of values in JSON.
 - *A unique equal subtree beats its place, a small one does not.* The bar is 12 (nodes and letters). A
   lower bar lets "yes" move through the document; a higher one loses short headings.
+- *Beside a kept neighbour before the ends of the list.* Equal entries are told apart by what stands
+  beside them, and only then by the beginning and the end of the list. The price: a repeated entry at
+  the front follows its neighbour when that one moves.
 - *The first 4,096 words* of an element or object decide what it is similar to. Without a limit, a long
   text in nested parts is read, kept and sorted once for each level. The price: two long parts that
   begin alike count as similar, whatever follows.
@@ -135,19 +138,24 @@ fault are killed.
 ## Merge with the branch `claude/stranger-first-hour-t9w11z`
 
 That branch changes the same matching for JSON and is meant to reach main first. A trial merge at its
-commit `79817ce` was made and not pushed. Its tests `JsonNewVersionPropertyTest` and
-`JsonNewVersionTest` hold with the matching here, and so do the tests of this file.
+commit `182b1f8` was made and not pushed. It found a fault here: rule 4 of the requirement of that
+branch says that one changed member of an object in an array is one update, and between equal objects
+the matching here moved an object instead. Rule 4 of JAPI-309 had left equal entries out. It holds for
+them now, in XML and JSON, and `ImportSingleEditPropertyTest` tests it. All tests of that branch for
+new versions hold with the matching here, `JsonNewVersionOraclePropertyTest` and
+`JsonNewVersionFailureTest` included.
 
   | Conflict | Which side wins, and why |
   | --- | --- |
   | `JsonFMSE.java` | this one. `matchFieldsByName` and `removeMatched` go; `TreeMatcher.matchMembers` does what they do, for every kept object |
   | `JsonFMSEVisitor.java`, changed there and deleted here | deleted. The corrected `countDescendants` served the old comparison of inner nodes, and nothing counts descendants now |
   | `spec/JAPI-java-api.md` | both. The requirement "A new version keeps the identity of its fields" keeps the number that branch gave it, with `TreeMatcher.matchMembers` in its field *Code*; this one adds JAPI-309 and JAPI-310. Rule 6 of JAPI-309 says the same as rule 2 of that requirement and can then be a link to it |
+  | `FaultInjectingStorage.java` | both faults stay, `PLANNED` of that branch and `FAULT_OF_NEXT_WRITER` of this one, which also makes a second operation of the same writer fail. The field is the one of that branch, the name of the resource; the comparison here becomes `fault.resourceName.equals(resourceName)` |
   | `sirix-core/build.gradle`, `budget/README.md` | both: each adds one allocation test to the same lists |
-  | `JsonFMSEImport.java`, `jn:import` | no conflict; that branch's version. The repair of a writer that a failed commit leaves open is that branch's for JSON, and was not in the commit that was merged |
+  | `JsonFMSEImport.java`, `jn:import` | no conflict; that branch's version, with its repair of a writer that a failed commit leaves open |
 
-- Regression test: `ImportIdentityConformanceTest`, `ImportIdentityPropertyTest`, `ImportWorkBudgetTest`,
-  `ImportAllocationBudgetTest`.
+- Regression test: `ImportIdentityConformanceTest`, `ImportIdentityPropertyTest`,
+  `ImportSingleEditPropertyTest`, `ImportWorkBudgetTest`, `ImportAllocationBudgetTest`.
 
   ```sh
   ./gradlew :sirix-core:test --tests '*ImportIdentity*' --tests '*ImportWorkBudgetTest'

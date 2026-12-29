@@ -349,6 +349,23 @@ final class ImportIdentityConformanceTest {
     assertSame(before, "yes#2", "yes");
   }
 
+  /** The change is in the only part that is not as it was, whatever stands before that part. */
+  @Test
+  void theFirstOfTwoEqualTextsIsTheChangedOneInANestedPart() {
+    final String text = "duty of a clerk";
+    final String other = "no person may enter these grounds after dark without a permit";
+    final Identity xml =
+        load(Format.XML, VersioningType.SLIDING_SNAPSHOT, "<l><e/><s><p>" + text + "</p><p>" + text + "</p></s></l>",
+            "<l><e/><s><p>" + other + "</p><p>" + text + "</p></s></l>");
+    assertSame(xml, text, other);
+    assertSame(xml, text + "#2", text);
+
+    final Identity json = load(Format.JSON, VersioningType.SLIDING_SNAPSHOT, "[{},[\"" + text + "\",\"" + text + "\"]]",
+        "[{},[\"" + other + "\",\"" + text + "\"]]");
+    assertSame(json, text, other);
+    assertSame(json, text + "#2", text);
+  }
+
   /** Of equal sections the one that was in the same chapter is the same one. */
   @ParameterizedTest
   @CsvSource({"XML, false", "XML, true", "JSON, false", "JSON, true"})

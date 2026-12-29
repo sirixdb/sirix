@@ -471,10 +471,14 @@ public final class TreeMatcher {
       return;
     }
     collectChildren(oldTree, oldParent, oldChildren);
-    matchEqualNeighbours(oldParent);
+    matchEqualNeighbours(oldParent, false);
+    matchEqualNeighbours(oldParent, true);
     collectOpen();
-    // A pair that is left alone is decided by the name, without a look at the words.
-    if (oldOpen.size() + newOpen.size() != 2) {
+    if (oldOpen.size() + newOpen.size() == 2) {
+      // A pair that is left alone is decided by the name, without a look at the words, and before equal
+      // subtrees in other places are looked for: what changed is in here.
+      matchOnlyOnes();
+    } else {
       similarPairs.find(oldOpen, newOpen, weakEvidence
           ? SIMILAR_SIBLING
           : SIMILAR);
@@ -510,13 +514,15 @@ public final class TreeMatcher {
 
   /**
    * Matches equal children beside a matched pair, so that repeated ones stay beside the same text.
+   *
+   * @param fromTheEnds whether the two beginnings count as such a pair, and the two ends
    */
-  private void matchEqualNeighbours(final int oldParent) {
-    for (int i = 1; i < newChildren.size(); i++) {
-      matchBeside(oldParent, i, -1);
+  private void matchEqualNeighbours(final int oldParent, final boolean fromTheEnds) {
+    for (int i = 0; i < newChildren.size(); i++) {
+      matchBeside(oldParent, i, -1, fromTheEnds);
     }
-    for (int i = newChildren.size() - 2; i >= 0; i--) {
-      matchBeside(oldParent, i, 1);
+    for (int i = newChildren.size() - 1; i >= 0; i--) {
+      matchBeside(oldParent, i, 1, fromTheEnds);
     }
   }
 
@@ -524,16 +530,31 @@ public final class TreeMatcher {
    * Matches a child whose neighbour, on the left or on the right, is matched with a neighbour of its
    * equal.
    */
-  private void matchBeside(final int oldParent, final int child, final int direction) {
+  private void matchBeside(final int oldParent, final int child, final int direction, final boolean fromTheEnds) {
     final int node = newChildren.getInt(child);
-    final int neighbour = oldOfNew[newChildren.getInt(child + direction)];
-    if (oldOfNew[node] == UNMATCHED && neighbour != UNMATCHED && oldTree.parent(neighbour) == oldParent) {
-      final int position = indexOf(oldChildren, neighbour) - direction;
-      if (position >= 0 && position < oldChildren.size()) {
-        final int oldNode = oldChildren.getInt(position);
-        if (oldTree.subtree(oldNode) == newTree.subtree(node) && mayMatch(oldNode, node)) {
-          matchSubtrees(oldNode, node);
-        }
+    if (oldOfNew[node] != UNMATCHED) {
+      return;
+    }
+    final int beside = child + direction;
+    final int position;
+    if (beside < 0 || beside == newChildren.size()) {
+      if (!fromTheEnds) {
+        return;
+      }
+      position = beside < 0
+          ? 0
+          : oldChildren.size() - 1;
+    } else {
+      final int neighbour = oldOfNew[newChildren.getInt(beside)];
+      if (neighbour == UNMATCHED || oldTree.parent(neighbour) != oldParent) {
+        return;
+      }
+      position = indexOf(oldChildren, neighbour) - direction;
+    }
+    if (position >= 0 && position < oldChildren.size()) {
+      final int oldNode = oldChildren.getInt(position);
+      if (oldTree.subtree(oldNode) == newTree.subtree(node) && mayMatch(oldNode, node)) {
+        matchSubtrees(oldNode, node);
       }
     }
   }
