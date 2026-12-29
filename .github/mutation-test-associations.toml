@@ -319,7 +319,7 @@ tests = ["io.sirix.backup.BackupDerivedResourceTest", "io.sirix.access.Directory
 
 [[association]]
 class = "io.sirix.access.trx.page.NodeStorageEngineReader"
-tests = ["io.sirix.index.projection.SegmentDictionaryLaneEndToEndTest", "io.sirix.backup.BackupDerivedResourceTest", "io.sirix.access.trx.page.HOTLeafCacheAdmissionTest", "io.sirix.access.trx.page.LazyFragmentMaterializationTest", "io.sirix.access.trx.page.StorageEngineReaderContractTest", "io.sirix.access.node.json.ResourceSessionTest", "io.sirix.format.PageChecksumConformanceTest", "io.sirix.page.RecordPageHeadConformanceTest", "io.sirix.index.hot.reader.HOTProjectionEntryReadTest", "io.sirix.access.trx.page.OwnedRecordPageChecksumConformanceTest", "io.sirix.access.trx.page.ForeignColumnPageReleaseTest", "io.sirix.index.hot.HOTIndirectPageReuseTest", "io.sirix.index.hot.HOTPackedPostingDeltaTest"]
+tests = ["io.sirix.access.trx.page.NodeHistoryRunsStoreConformanceTest", "io.sirix.index.projection.SegmentDictionaryLaneEndToEndTest", "io.sirix.backup.BackupDerivedResourceTest", "io.sirix.access.trx.page.HOTLeafCacheAdmissionTest", "io.sirix.access.trx.page.LazyFragmentMaterializationTest", "io.sirix.access.trx.page.StorageEngineReaderContractTest", "io.sirix.access.node.json.ResourceSessionTest", "io.sirix.format.PageChecksumConformanceTest", "io.sirix.page.RecordPageHeadConformanceTest", "io.sirix.index.hot.reader.HOTProjectionEntryReadTest", "io.sirix.access.trx.page.OwnedRecordPageChecksumConformanceTest", "io.sirix.access.trx.page.ForeignColumnPageReleaseTest", "io.sirix.index.hot.HOTIndirectPageReuseTest", "io.sirix.index.hot.HOTPackedPostingDeltaTest"]
 
 [[association]]
 class = "io.sirix.index.aggregate.DerivedIndexMaintainer"

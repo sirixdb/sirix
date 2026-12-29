@@ -656,9 +656,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
 
   /** The record of an overflow page; the joined form of a history is one of memory only (FMT-244). */
   private static MemorySegment requireStoredForm(final MemorySegment record, final long nodeKey) {
-    if (record.byteSize() > 1 && record.get(ValueLayout.JAVA_BYTE, 0) == NodeKind.REVISION_REFERENCES_NODE.getId()
-        && record.get(ValueLayout.JAVA_BYTE, 1) == RevisionReferencesNode.JOINED_FORM) {
-      throw new IllegalStateException("The overflow page of node " + nodeKey + " holds a joined history");
+    if (record.get(ValueLayout.JAVA_BYTE, 0) == NodeKind.REVISION_REFERENCES_NODE.getId() && (record.byteSize() == 1
+        || record.get(ValueLayout.JAVA_BYTE, 1) == RevisionReferencesNode.JOINED_FORM)) {
+      throw new IllegalStateException("The overflow page of node " + nodeKey + " holds a history in no stored form");
     }
     return record;
   }

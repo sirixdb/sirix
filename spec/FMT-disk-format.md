@@ -1753,7 +1753,9 @@ keeps that entry in an overflow page as well. Every entry costs fewer bytes here
 slotted form, so whatever that form holds fits a node-history page and its largest page frame. A
 writer MUST refuse to write, before any byte of the page is emitted, an entry that is neither a
 removed marker nor a revision list, and a list that is empty, not strictly ascending or holds a
-negative revision.
+negative revision. A reader MUST refuse the record of a history in an overflow page, with the key of
+its node, if it ends behind its kind, if its compression flag is neither 0 nor 1, or if its number is
+not positive or counts more than the bytes behind it hold, before it allocates anything for the list.
 
 *Room left.* Flag bits `0x10` to `0x40` are unassigned, and a 1.0 reader refuses them. A lane of
 values beside the lists, or an encoding of the whole page, would take one of them under FMT-403.
