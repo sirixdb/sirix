@@ -83,15 +83,15 @@ the class of the page is the only way to its memory, and `RowLeafConformanceTest
 | Code | Lines | With a row page |
 |---|---|---|
 | **Reader and cursor** (`sirix-core`) | | |
-| `NodeStorageEngineReader`: record by key | 682, 732, 3299 | in place; a value in an overflow page is read from there |
+| `NodeStorageEngineReader`: record by key | 682, 732, 3298 | in place; a value in an overflow page is read from there |
 | the same: slot for a cursor on another page | 1608, 1712 | in place; `SlotLocation.data()` is `null` for rows and the cursor binds the row |
-| the same: open a page, all fragments of a chain | 1860, 3118, 3704 | opens the rows with the shape table of the revision, merges them in place |
-| the same: is the cached page alive | 2210, 2238, 2244, 3362 | asks for a form of any kind |
-| the same: columns without the page | 2441, 2608 | refused: `null` when a page or a fragment is of rows, so the caller reads the page (FMT-272, rule 12) |
-| the same: columns of a page in memory | 2480, 2509 | slotted: made from all records of the page |
-| the same: symbol tables, texts that are numbers in a dictionary | 1124, 1238, 2153, 3267 | a row page has neither, and says so |
+| the same: open a page, all fragments of a chain | 1867, 3126, 3703 | opens the rows with the shape table of the revision, merges them in place |
+| the same: is the cached page alive | 2214, 2242, 2248, 3361 | asks for a form of any kind |
+| the same: columns without the page | 2445, 2612 | refused: `null` when a page or a fragment is of rows, so the caller reads the page (FMT-272, rule 12) |
+| the same: columns of a page in memory | 2484, 2513 | slotted: made from all records of the page |
+| the same: symbol tables, texts that are numbers in a dictionary | 1124, 1238, 2157, 3266 | a row page has neither, and says so |
 | `AbstractNodeReadOnlyTrx`: move | 800, 949, 1081 | in place |
-| the same: move of a writer | 1354 | slotted, for its pages are changed |
+| the same: move of a writer | 1338 | slotted, for its pages are changed |
 | node views of `node/json` | `bindRow` | in place |
 | `XmlNodeFactoryImpl`, XML node views | all | an XML store has no row page |
 | **Writer** (`sirix-core`) | | |
@@ -227,10 +227,14 @@ object field 241 · 239 · **415**; string field 412 · 413 · **437**; number f
 values of arrays 249 to 282 · 247 to 280 · **414 to 421**.
 
 - **Rows against today.** A random read is cheaper, because fewer cache lines are touched. Reading on a page that the cursor
-  already holds costs 5 to 50 % more instructions, because the shape stands between the slot and the record. An object has
-  five links, all read by the move. Opening costs a fourteenth. Read once from the store, a page of 1,024
+  already holds costs more instructions, because the shape stands between the slot and the record: 5 to 50 % for most
+  operations, 60 to 80 % for a copy of a record, and 3.4 times as many for a move to an object, which reads its
+  five links. That is a slowdown in instructions; whether it can be measured in time is not known. Opening costs a
+  fourteenth. Read once from the store, a page of 1,024
   records takes 0.59 million instructions with a move to each, and 4.33 million in the slotted form.
-- **Today's pages before and after.** All operations lie between −1.0 and +1.0 %. Two runs of the same build
+- **Today's pages before and after.** All operations lie between −1.0 and +1.0 % (`FULL`: a move −5 %). With the compiler
+  stopped at its first level, which leaves less to chance, a random key takes 0.1 to 0.7 % fewer instructions than
+  before for every operation, and opening a page 0.09 % more (21,606,194 and 21,626,382). Two runs of the same build
   differ by as much: a number at a random key took 1,661 and 1,721 instructions before the change, depending on how long the
   compiler had warmed up. A number of one run alone means nothing below that.
 - **Page reads** are the same in both forms (`RowReadWorkBudgetTest`). A reader of rows also reads the segments of the

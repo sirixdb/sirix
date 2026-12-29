@@ -139,7 +139,7 @@ final class RowReadAllocationBudgetTest {
             + cursor.getLeftSiblingKey() + cursor.getKind().getId();
       } while (cursor.moveToRightSibling());
       cursor.moveToParent();
-    } while (cursor.moveToRightSibling() && cursor.getNodeKey() < 900);
+    } while (cursor.moveToRightSibling() && cursor.getNodeKey() < from + 850);
     return sum;
   }
 
@@ -166,7 +166,12 @@ final class RowReadAllocationBudgetTest {
       cursor.moveToDocumentRoot();
       cursor.moveToFirstChild();
       cursor.moveToFirstChild();
+      // Not the first page of the store: its key is 0, and much that is wrong is right for 0.
+      while (cursor.getNodeKey() < PageLayout.SLOT_COUNT) {
+        assertTrue(cursor.moveToRightSibling());
+      }
       final long first = cursor.getNodeKey();
+      assertTrue(first + 850 + 5 < 2 * PageLayout.SLOT_COUNT, "the walk leaves the page");
       final long expanded = RowLeaf.expandedPages();
       final long once = walk(cursor, first);
       final Windows windows = ZeroAllocationBudget.assertAllocatesNothing(Lane.NO_TOP_TIER, "a cursor on a row page",

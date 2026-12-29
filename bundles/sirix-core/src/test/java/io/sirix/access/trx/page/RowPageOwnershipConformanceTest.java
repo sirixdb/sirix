@@ -61,7 +61,10 @@ final class RowPageOwnershipConformanceTest {
     Databases.clearGlobalCaches();
   }
 
-  /** Four pages, and a second revision in which each of them has a number that is another and an object less. */
+  /**
+   * Four pages; a second revision in which each of them has a number that is another and an object less, and a
+   * third with one more number that is another.
+   */
   private Path store(final VersioningType versioning) {
     final Path file = directory.resolve(versioning.name());
     Databases.createJsonDatabase(new DatabaseConfiguration(file));
@@ -82,6 +85,11 @@ final class RowPageOwnershipConformanceTest {
           writer.setNumberValue(-7);
           moveToNext(writer, page * PAGE + 40, NodeKind.OBJECT);
           writer.remove();
+        }
+        writer.commit();
+        for (long page = 0; page < 4; page++) {
+          moveToNext(writer, page * PAGE + 60, NodeKind.OBJECT_NAMED_NUMBER);
+          writer.setNumberValue(-8);
         }
         writer.commit();
       }
@@ -116,21 +124,28 @@ final class RowPageOwnershipConformanceTest {
     return guards;
   }
 
-  /** The older of two fragments does not open, after the newer one was read. */
+  /**
+   * The second fragment does not open, after the newest was read. INCREMENTAL and SLIDING_SNAPSHOT have read a
+   * third one by then, which nobody opens any more.
+   */
   @ParameterizedTest
   @EnumSource(value = VersioningType.class, names = {"DIFFERENTIAL", "INCREMENTAL", "SLIDING_SNAPSHOT"})
   void aFragmentThatIsRefusedLeavesNothingBehind(final VersioningType versioning) {
     final Path file = store(versioning);
+    // DIFFERENTIAL writes the third revision of a page whole.
+    final int revision = versioning == VersioningType.DIFFERENTIAL
+        ? 2
+        : 3;
     final int[] before = liveFrames();
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(file);
         final JsonResourceSession session = database.beginResourceSession("r");
-        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx(2)) {
+        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx(revision)) {
       assertTrue(cursor.moveTo(PAGE - 1));
       final NodeStorageEngineReader reader = assertInstanceOf(NodeStorageEngineReader.class,
           cursor.getStorageEngineReader());
       final ShapeTable shapes = reader.shapes();
       final AtomicInteger opened = new AtomicInteger();
-      // The newest fragment is opened first; for the other one the table has no shape.
+      // The newest fragment is opened first; for the others the table has no shape.
       reader.readShapesFrom(() -> opened.getAndIncrement() == 0
           ? shapes
           : ShapeTable.EMPTY);
