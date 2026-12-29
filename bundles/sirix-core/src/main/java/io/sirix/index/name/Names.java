@@ -9,6 +9,7 @@ import io.sirix.node.HashCountEntryNode;
 import io.sirix.node.HashEntryNode;
 import io.sirix.node.NodeKind;
 import io.sirix.settings.Constants;
+import io.sirix.utils.Utf8;
 import it.unimi.dsi.fastutil.ints.Int2IntMap;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2LongMap;
@@ -299,6 +300,11 @@ public final class Names {
     final NameEntry previousEntry = nameMap.get(key);
 
     if (previousEntry == null) {
+      // Encoding is paid exactly once per distinct dictionary entry. ClickBench repeats the same
+      // 105 keys for every row; encoding before lookup allocated a byte[] for every field of every
+      // row even though only the first occurrence needs stored bytes. It comes first because it
+      // refuses a name that has no exact form (TXN-921), and nothing may have changed by then.
+      final byte[] encoded = Utf8.encode(name);
       maxNodeKey++;
 
       final HashEntryNode hashEntryNode = new HashEntryNode(maxNodeKey, key, name);
@@ -310,10 +316,7 @@ public final class Names {
       countNodeMap.put(key, maxNodeKey);
       storageEngineWriter.createRecord(hashCountEntryNode, IndexType.NAME, indexNumber);
 
-      // Encoding is paid exactly once per distinct dictionary entry. ClickBench repeats the same
-      // 105 keys for every row; encoding before lookup allocated a byte[] for every field of every
-      // row even though only the first occurrence needs stored bytes.
-      nameMap.put(key, new NameEntry(name, getBytes(name)));
+      nameMap.put(key, new NameEntry(name, encoded));
       countNameMapping.put(key, 1);
 
       return key;
@@ -365,13 +368,14 @@ public final class Names {
       addCount(key, 1, writer);
       return;
     }
+    final byte[] encoded = Utf8.encode(name);
     final long entryKey = Math.addExact(maxNodeKey, 1);
     final long countKey = Math.addExact(entryKey, 1);
     writer.createRecord(new HashEntryNode(entryKey, key, name), IndexType.NAME, indexNumber);
     writer.createRecord(new HashCountEntryNode(countKey, 1), IndexType.NAME, indexNumber);
     maxNodeKey = countKey;
     countNodeMap.put(key, countKey);
-    nameMap.put(key, new NameEntry(name, getBytes(name)));
+    nameMap.put(key, new NameEntry(name, encoded));
     countNameMapping.put(key, 1);
   }
 

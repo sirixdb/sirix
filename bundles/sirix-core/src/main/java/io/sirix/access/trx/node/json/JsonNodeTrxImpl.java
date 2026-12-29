@@ -23,6 +23,7 @@ package io.sirix.access.trx.node.json;
 
 import io.sirix.access.trx.node.NodeRevisions;
 import io.sirix.utils.ReplayWorkDiagnostics;
+import io.sirix.utils.Utf8;
 import com.fasterxml.jackson.core.JsonParser;
 import com.google.gson.stream.JsonReader;
 import com.google.gson.stream.JsonToken;
@@ -1153,8 +1154,14 @@ final class JsonNodeTrxImpl extends
       if (lastChildKey == Fixed.NULL_NODE_KEY.getStandardProperty()) {
         return insertObjectRecordStructuralAsFirstChild(key, valueKind);
       }
+      final long objectKey = obj.getNodeKey();
       moveTo(lastChildKey);
-      return insertObjectRecordStructuralAsRightSibling(key, valueKind);
+      try {
+        return insertObjectRecordStructuralAsRightSibling(key, valueKind);
+      } catch (final SirixUsageException refusal) {
+        moveTo(objectKey);
+        throw refusal;
+      }
     } finally {
       if (lock != null) {
         lock.unlock();
@@ -1166,13 +1173,15 @@ final class JsonNodeTrxImpl extends
     if (!resourceSession.getResourceConfig().storeDiffs()) {
       return;
     }
-    final DiffTuple pending = updateOperationsUnordered.get(newNodeKey);
+    // HFT: one lookup per insertion. Only a replacement has registered the key before, and its tuple
+    // stays.
+    final DiffTuple pending = updateOperationsUnordered.put(newNodeKey,
+        new DiffTuple(DiffFactory.DiffType.INSERTED, newNodeKey, 0, id == null
+            ? null
+            : new DiffDepth(id.getLevel(), 0)));
     if (pending != null && pending.getDiff() == DiffFactory.DiffType.REPLACEDNEW) {
-      return;
+      updateOperationsUnordered.put(newNodeKey, pending);
     }
-    updateOperationsUnordered.put(newNodeKey, new DiffTuple(DiffFactory.DiffType.INSERTED, newNodeKey, 0, id == null
-        ? null
-        : new DiffDepth(id.getLevel(), 0)));
   }
 
   private void adaptUpdateOperationsForReplace(final SirixDeweyID id, final long oldNodeKey, final long newNodeKey) {
@@ -1231,9 +1240,12 @@ final class JsonNodeTrxImpl extends
   private long getPathNodeKey(final long restoreNodeKey, final QNm name, final NodeKind kind) {
     if (buildPathSummary) {
       moveToParentObjectKeyArrayOrDocumentRoot();
-      final long pathNodeKey = pathSummaryWriter.getPathNodeKey(name, kind);
-      nodeReadOnlyTrx.moveTo(restoreNodeKey);
-      return pathNodeKey;
+      try {
+        return pathSummaryWriter.getPathNodeKey(name, kind);
+      } finally {
+        // Also when the name is refused: a call that fails leaves the cursor where it was.
+        nodeReadOnlyTrx.moveTo(restoreNodeKey);
+      }
     }
     return 0;
   }
@@ -1732,6 +1744,7 @@ final class JsonNodeTrxImpl extends
         throw new SirixUsageException("Insert is not allowed if current node is not an object node!");
       }
 
+      final byte[] text = textOf(value);
       checkAccessAndCommitForInsert();
 
       final StructNode structNode = nodeReadOnlyTrx.getStructuralNodeView();
@@ -1744,7 +1757,8 @@ final class JsonNodeTrxImpl extends
 
       final SirixDeweyID id = deweyIDManager.newFirstChildID();
 
-      final long nodeKey = createFusedObjectNamedNode(key, value, parentKey, leftSibKey, rightSibKey, pathNodeKey, id);
+      final long nodeKey =
+          createFusedObjectNamedNode(key, value, text, parentKey, leftSibKey, rightSibKey, pathNodeKey, id);
 
       adaptNodesAndHashesForInsertAsChild(nodeKey, parentKey, leftSibKey, rightSibKey);
 
@@ -1755,7 +1769,7 @@ final class JsonNodeTrxImpl extends
 
       // Fused records carry the inline primitive on the same slot; path-statistics must observe
       // the value exactly like the non-fused insertPrimitiveAsChild path does.
-      recordFusedPrimitiveStat(pathNodeKey, value, nodeKey);
+      recordFusedPrimitiveStat(pathNodeKey, value, text, nodeKey);
 
       if (!nodeHashing.isBulkInsert()) {
         adaptUpdateOperationsForInsert(id, nodeKey);
@@ -1792,6 +1806,7 @@ final class JsonNodeTrxImpl extends
             "Insert is not allowed if current node is not an object-key or named object-primitive node!");
       }
 
+      final byte[] text = textOf(value);
       checkAccessAndCommitForInsert();
 
       final StructNode currentNode = nodeReadOnlyTrx.getStructuralNodeView();
@@ -1806,13 +1821,14 @@ final class JsonNodeTrxImpl extends
 
       final SirixDeweyID id = deweyIDManager.newRightSiblingID();
 
-      final long nodeKey = createFusedObjectNamedNode(key, value, parentKey, leftSibKey, rightSibKey, pathNodeKey, id);
+      final long nodeKey =
+          createFusedObjectNamedNode(key, value, text, parentKey, leftSibKey, rightSibKey, pathNodeKey, id);
 
       insertAsSibling(nodeKey, parentKey, leftSibKey, rightSibKey, pathNodeKey);
 
       // Fused records carry the inline primitive on the same slot; path-statistics must observe
       // the value exactly like the non-fused insertPrimitiveAsSibling path does.
-      recordFusedPrimitiveStat(pathNodeKey, value, nodeKey);
+      recordFusedPrimitiveStat(pathNodeKey, value, text, nodeKey);
 
       if (!nodeHashing.isBulkInsert()) {
         adaptUpdateOperationsForInsert(id, nodeKey);
@@ -1841,7 +1857,7 @@ final class JsonNodeTrxImpl extends
    * </p>
    */
   private void recordFusedPrimitiveStat(final long pathNodeKey, final ObjectRecordValue<?> value,
-      final long valueNodeKey) {
+      final byte @Nullable [] text, final long valueNodeKey) {
     if (pathSummaryWriter == null || !pathSummaryWriter.isPathStatisticsEnabled() || pathNodeKey <= 0) {
       return;
     }
@@ -1849,7 +1865,9 @@ final class JsonNodeTrxImpl extends
     switch (valueKind) {
       case STRING_VALUE -> {
         final byte[] rawValue;
-        if (value instanceof ByteStringValue bsv) {
+        if (text != null) {
+          rawValue = text;
+        } else if (value instanceof ByteStringValue bsv) {
           // Slice exactly the [off, off+len) window of the (possibly reusable) buffer
           // so that path-stats observes the actual UTF-8 payload, never a stale tail.
           final int off = bsv.getOffset();
@@ -1861,14 +1879,10 @@ final class JsonNodeTrxImpl extends
             System.arraycopy(bsv.getValue(), off, rawValue, 0, len);
           }
         } else {
-          final Object raw = value.getValue();
-          if (raw instanceof byte[] utf8) {
-            rawValue = utf8;
-          } else if (raw instanceof String s) {
-            rawValue = s.getBytes(Constants.DEFAULT_ENCODING);
-          } else {
+          if (!(value.getValue() instanceof byte[] utf8)) {
             return;
           }
+          rawValue = utf8;
         }
         pathSummaryWriter.recordValue(pathNodeKey, rawValue, valueNodeKey);
       }
@@ -1931,8 +1945,14 @@ final class JsonNodeTrxImpl extends
       if (lastChildKey == Fixed.NULL_NODE_KEY.getStandardProperty()) {
         return insertObjectRecordWithPrimitiveAsFirstChild(key, value);
       }
+      final long objectKey = obj.getNodeKey();
       moveTo(lastChildKey);
-      return insertObjectRecordWithPrimitiveAsRightSibling(key, value);
+      try {
+        return insertObjectRecordWithPrimitiveAsRightSibling(key, value);
+      } catch (final SirixUsageException refusal) {
+        moveTo(objectKey);
+        throw refusal;
+      }
     } finally {
       if (lock != null) {
         lock.unlock();
@@ -1957,6 +1977,7 @@ final class JsonNodeTrxImpl extends
             "Insert is not allowed if current node is not an object-key or named object-primitive node!");
       }
 
+      final byte[] text = textOf(value);
       checkAccessAndCommitForInsert();
 
       final StructNode currentNode = nodeReadOnlyTrx.getStructuralNodeView();
@@ -1969,11 +1990,12 @@ final class JsonNodeTrxImpl extends
           getPathNodeKeyForNamedSibling(rightSibKey, key, kind, siblingPathNodeKey, NodeKind.OBJECT_NAMED_OBJECT);
 
       final SirixDeweyID id = deweyIDManager.newLeftSiblingID();
-      final long nodeKey = createFusedObjectNamedNode(key, value, parentKey, leftSibKey, rightSibKey, pathNodeKey, id);
+      final long nodeKey =
+          createFusedObjectNamedNode(key, value, text, parentKey, leftSibKey, rightSibKey, pathNodeKey, id);
 
       insertAsSibling(nodeKey, parentKey, leftSibKey, rightSibKey, pathNodeKey);
 
-      recordFusedPrimitiveStat(pathNodeKey, value, nodeKey);
+      recordFusedPrimitiveStat(pathNodeKey, value, text, nodeKey);
 
       if (!nodeHashing.isBulkInsert()) {
         adaptUpdateOperationsForInsert(id, nodeKey);
@@ -1994,11 +2016,13 @@ final class JsonNodeTrxImpl extends
   /**
    * Create a fused OBJECT_NAMED_* node based on the primitive value kind.
    *
+   * @param text the bytes of a value given as a {@code String}, from {@link #textOf}
    * @return the new node's key
    * @throws IllegalArgumentException if the value wraps a non-primitive (object / array)
    */
-  private long createFusedObjectNamedNode(final String key, final ObjectRecordValue<?> value, final long parentKey,
-      final long leftSibKey, final long rightSibKey, final long pathNodeKey, final SirixDeweyID id) {
+  private long createFusedObjectNamedNode(final String key, final ObjectRecordValue<?> value,
+      final byte @Nullable [] text, final long parentKey, final long leftSibKey, final long rightSibKey,
+      final long pathNodeKey, final SirixDeweyID id) {
     final NodeKind valueKind = value.getKind();
     return switch (valueKind) {
       case BOOLEAN_VALUE -> nodeFactory
@@ -2040,10 +2064,10 @@ final class JsonNodeTrxImpl extends
         }
         final byte[] rawValue;
         final Object raw = value.getValue();
-        if (raw instanceof byte[] utf8) {
+        if (text != null) {
+          rawValue = text;
+        } else if (raw instanceof byte[] utf8) {
           rawValue = utf8;
-        } else if (raw instanceof String s) {
-          rawValue = s.getBytes(Constants.DEFAULT_ENCODING);
         } else {
           throw new IllegalStateException("STRING_VALUE payload must be String or byte[], got: " + (raw == null
               ? "null"
@@ -2306,6 +2330,11 @@ final class JsonNodeTrxImpl extends
         return this;
       }
 
+      // The new text can be refused, so it is encoded while the old field is still there (TXN-921).
+      final byte[] text = textOf(value);
+      final ObjectRecordValue<?> newValue = text == null
+          ? value
+          : new ByteStringValue(text);
       final String keyName = getName().getLocalName();
       final DiffTuple pending = updateOperationsUnordered.get(nodeKey);
       final long oldValueNodeKey = pending != null && pending.getDiff() == DiffFactory.DiffType.REPLACEDNEW
@@ -2328,9 +2357,9 @@ final class JsonNodeTrxImpl extends
         remove();
         moveTo(anchorKey);
         if (insertPos == InsertPosition.AS_FIRST_CHILD) {
-          insertObjectRecordAsFirstChild(keyName, value);
+          insertObjectRecordAsFirstChild(keyName, newValue);
         } else {
-          insertObjectRecordAsRightSibling(keyName, value);
+          insertObjectRecordAsRightSibling(keyName, newValue);
         }
         adaptUpdateOperationsForReplace(getDeweyID(), oldValueNodeKey, getNodeKey());
       } finally {
@@ -2934,9 +2963,20 @@ final class JsonNodeTrxImpl extends
    *
    * @param value the value
    * @return byte-array representation of {@code pValue}
+   * @throws SirixUsageException if the value holds half a surrogate pair
    */
   private static byte[] getBytes(final String value) {
-    return value.getBytes(Constants.DEFAULT_ENCODING);
+    return Utf8.encode(value);
+  }
+
+  /**
+   * The bytes of a value given as a {@code String}, taken before the insertion changes anything
+   * because the text can be refused (TXN-921); {@code null} for every other value.
+   */
+  private static byte @Nullable [] textOf(final ObjectRecordValue<?> value) {
+    return value.getKind() == NodeKind.STRING_VALUE && value.getValue() instanceof String text
+        ? Utf8.encode(text)
+        : null;
   }
 
   @Override
@@ -3949,12 +3989,13 @@ final class JsonNodeTrxImpl extends
       }
       checkAccessAndCommit();
 
-      final QNm renamed = new QNm(key);
+      final QNm renamed = nameToQNm.qNmFor(key);
       if (renamed.equals(nodeReadOnlyTrx.getName())) {
         // No-op rename: nothing changes, so no listener may observe a structural episode —
         // notifying here would (correctly) reject the call during an append-only bulk load.
         return this;
       }
+      Utf8.check(key);
       final JsonHashingMutation hashes = ((JsonNodeHashing) nodeHashing).mutation();
       final boolean updateHashes = (!nodeHashing.isBulkInsert() || nodeHashing.isAutoCommit()) && hashes.begin();
       final ImmutableJsonNode node = (ImmutableJsonNode) nodeReadOnlyTrx.getStructuralNode();
@@ -4125,6 +4166,7 @@ final class JsonNodeTrxImpl extends
         return setStringValueFused(value);
       }
 
+      final byte[] byteVal = getBytes(value);
       checkAccessAndCommit();
 
       final long nodeKey = getNodeKey();
@@ -4141,7 +4183,6 @@ final class JsonNodeTrxImpl extends
       // Remove old value from indexes before mutating the node.
       notifyPrimitiveIndexChange(IndexController.ChangeType.DELETE, (ImmutableNode) node, pathNodeKey);
       final long oldHash = node.computeHash(bytes);
-      final byte[] byteVal = getBytes(value);
       node.setRawValue(byteVal);
 
       nodeReadOnlyTrx.setCurrentNode(node);
@@ -4302,6 +4343,7 @@ final class JsonNodeTrxImpl extends
   // both a delete and an insert of the full record.
 
   private JsonNodeTrx setStringValueFused(final String value) {
+    final byte[] byteVal = getBytes(value);
     checkAccessAndCommit();
 
     final long nodeKey = getNodeKey();
@@ -4315,7 +4357,6 @@ final class JsonNodeTrxImpl extends
 
     notifyPrimitiveIndexChange(IndexController.ChangeType.DELETE, node, pathNodeKey);
     final long oldHash = node.computeHash(bytes);
-    final byte[] byteVal = getBytes(value);
     node.setRawValue(byteVal);
 
     // Persist before re-acquiring. If the encoded record crossed the inline ceiling,

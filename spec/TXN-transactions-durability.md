@@ -1651,6 +1651,35 @@ record in a page, outside it. The page is an implementation detail, so:
 A rename with hashing disabled performs no own-hash computation: it has no hash state to
 maintain. This cost is checked by `XmlHashRefreshWorkBudgetTest.aRenameWithoutHashesComputesNoHash`.
 
+### TXN-921 — A value is stored exactly, or the call fails
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [Utf8.java](../bundles/sirix-core/src/main/java/io/sirix/utils/Utf8.java):`encode`, `check`; [Names.java](../bundles/sirix-core/src/main/java/io/sirix/index/name/Names.java):`setName`; [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`textOf`, `setObjectKeyName`; [NodeKind.java](../bundles/sirix-core/src/main/java/io/sirix/node/NodeKind.java):`TEXT`, `COMMENT`, `PROCESSING_INSTRUCTION`; [XmlDeweyIDManager.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlDeweyIDManager.java):`computeNewDeweyIDs`
+- **Verified by:** [HalfSurrogatePairTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/HalfSurrogatePairTest.java); [IndexDefinitionTextTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/IndexDefinitionTextTest.java); [Utf8PropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/utils/Utf8PropertyTest.java); [HalfSurrogatePairQueryTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/HalfSurrogatePairQueryTest.java); [CollidingFieldNamesQueryTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/CollidingFieldNamesQueryTest.java); [CompressedTextRoundTripTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/CompressedTextRoundTripTest.java); [XmlMovedSubtreeDeweyIDsTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlMovedSubtreeDeweyIDsTest.java); [CollidingXmlNamesTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/CollidingXmlNamesTest.java); [JsonFidelityPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/fidelity/JsonFidelityPropertyTest.java); [XmlFidelityPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/fidelity/XmlFidelityPropertyTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** The maintainer decided on 2026-12-29 that JSON refuses half a surrogate pair, as XML does. That a load ends rollback-only, instead of being checked before its first record, is a choice of the implementation: a check in advance would read the input twice. `jn:store` and `jn:load` leave the resource they created, empty, when their load is refused, as they do for malformed JSON; REST removes it. A read of a member by a name with half a surrogate pair (`$o."a\uD800"`) still answers with the member `a?`; updates by such a name find nothing.
+
+1. After a commit that returned normally, every reader of the revision, in the same process or after a
+   reopen, MUST read each value and each name exactly as it was given to the call that stored it: the
+   same chars, the same number of the same numeric value, the same kind. This MUST hold for the empty
+   name, for U+0000 and other control characters, for every size, and for every setting of the resource.
+2. A text or name that has no exact stored form MUST be refused. UTF-8 has none for half a surrogate
+   pair. Input bytes that are not UTF-8 stand for no text and MUST be refused by a load. The refusal MUST be an `UnstorableTextException`, which is a `SirixUsageException`, that names the code unit and its index in the
+   text. It covers string values, member names, commit messages, the name of a revision's author and
+   the names in an index definition, on every route that stores them.
+3. A refused call for one node MUST have changed nothing: no record, path, name or index entry, and not
+   the cursor. The transaction stays usable. A load reads its input as a stream, so a refusal inside it
+   leaves the transaction rollback-only, as malformed input does; nothing of it MUST be committed by
+   that transaction, and it is usable again after `rollback()`.
+4. Two different names MUST stay two names, whatever their hash values are, in documents, the path
+   summary, indexes and queries, over revisions, reverts and a reopen (FMT-503). A reader MUST compare
+   the names or their keys in the dictionary. It MUST NOT compare a hash value with a key.
+5. Where a resource stores DeweyIDs, every insert and move MUST leave each node with an ID of its own that
+   is below its parent's and in document order, also after a commit, a rollback or a revert with the same
+   transaction.
+
 ## Conditional write preconditions (TXN-311)
 
 `R` is the token revision, `head` the head revision the writer is based on, and
@@ -1840,3 +1869,4 @@ Both models remain planned. The durability workflow covers the existing crash sc
 | TXN-910 | See [TXN-910 verification](#txn-910--hash-maintenance-of-moves-and-renames). | partial |
 | TXN-911 | See [TXN-911 verification](#txn-911--path-summary-consistency-after-every-write). | partial |
 | TXN-912 | See [TXN-912 verification](#txn-912--a-write-takes-effect-or-is-refused). | partial |
+| TXN-921 | See [TXN-921 verification](#txn-921--a-value-is-stored-exactly-or-the-call-fails). | partial |

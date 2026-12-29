@@ -1,10 +1,10 @@
 package io.sirix.query.compiler.vectorized;
 
 import io.sirix.utils.FSSTCompressor;
+import io.sirix.utils.Utf8;
 
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
-import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
@@ -12,20 +12,26 @@ import java.util.Objects;
 /**
  * SIMD-optimized string equality filter for {@link ColumnBatch} DEFERRED_BYTES columns.
  *
- * <p>Key optimization: the search constant is pre-encoded with each page's FSST symbol table
- * so comparison operates on compressed bytes directly — no decompression needed for
- * non-matching rows. This is correct because FSST encoding is deterministic per symbol table:
- * same input always produces the same compressed output when encoded with the same table.</p>
+ * <p>
+ * Key optimization: the search constant is pre-encoded with each page's FSST symbol table so
+ * comparison operates on compressed bytes directly — no decompression needed for non-matching rows.
+ * This is correct because FSST encoding is deterministic per symbol table: same input always
+ * produces the same compressed output when encoded with the same table.
+ * </p>
  *
- * <p>For rows where:
+ * <p>
+ * For rows where:
  * <ul>
- *   <li>The page has no FSST table (uncompressed): raw UTF-8 byte comparison</li>
- *   <li>The row itself is uncompressed: raw UTF-8 byte comparison</li>
- *   <li>FSST table differs or encoding fails: fall back to decompress-then-compare</li>
- * </ul></p>
+ * <li>The page has no FSST table (uncompressed): raw UTF-8 byte comparison</li>
+ * <li>The row itself is uncompressed: raw UTF-8 byte comparison</li>
+ * <li>FSST table differs or encoding fails: fall back to decompress-then-compare</li>
+ * </ul>
+ * </p>
  *
- * <p>Updates the batch's selection vector in-place. Chain with other filters
- * for conjunctive predicates.</p>
+ * <p>
+ * Updates the batch's selection vector in-place. Chain with other filters for conjunctive
+ * predicates.
+ * </p>
  */
 public final class ColumnarStringFilter {
 
@@ -34,37 +40,35 @@ public final class ColumnarStringFilter {
   /**
    * Filter a DEFERRED_BYTES column for string equality.
    *
-   * @param batch    the batch to filter (selection vector modified in-place)
-   * @param col      the column index (must be DEFERRED_BYTES type)
+   * @param batch the batch to filter (selection vector modified in-place)
+   * @param col the column index (must be DEFERRED_BYTES type)
    * @param constant the string constant to compare against
    */
-  public static void filterStringEqual(final ColumnBatch batch, final int col,
-      final String constant) {
+  public static void filterStringEqual(final ColumnBatch batch, final int col, final String constant) {
     filterString(batch, col, constant, true);
   }
 
   /**
    * Filter a DEFERRED_BYTES column for string inequality (not equal).
    *
-   * @param batch    the batch to filter
-   * @param col      the column index (must be DEFERRED_BYTES type)
+   * @param batch the batch to filter
+   * @param col the column index (must be DEFERRED_BYTES type)
    * @param constant the string constant to compare against
    */
-  public static void filterStringNotEqual(final ColumnBatch batch, final int col,
-      final String constant) {
+  public static void filterStringNotEqual(final ColumnBatch batch, final int col, final String constant) {
     filterString(batch, col, constant, false);
   }
 
   /**
    * Core string filter implementation shared by equality and inequality.
    *
-   * @param batch      the batch to filter
-   * @param col        column index (DEFERRED_BYTES)
-   * @param constant   string constant to compare against
+   * @param batch the batch to filter
+   * @param col column index (DEFERRED_BYTES)
+   * @param constant string constant to compare against
    * @param keepIfEqual if true, keep rows that match; if false, keep rows that don't match
    */
-  private static void filterString(final ColumnBatch batch, final int col,
-      final String constant, final boolean keepIfEqual) {
+  private static void filterString(final ColumnBatch batch, final int col, final String constant,
+      final boolean keepIfEqual) {
     Objects.requireNonNull(batch, "batch");
     Objects.requireNonNull(constant, "constant");
 
@@ -78,7 +82,7 @@ public final class ColumnarStringFilter {
     final List<MemorySegment> pagesList = batch.backingPages(col);
     final List<byte[][]> symbolsByPageList = batch.parsedFsstSymbolsByPage(col);
 
-    final byte[] constantUtf8 = constant.getBytes(StandardCharsets.UTF_8);
+    final byte[] constantUtf8 = Utf8.encodeAny(constant);
     // Hoist MemorySegment wrapper for the raw constant — avoid per-row allocation
     final MemorySegment constantSeg = MemorySegment.ofArray(constantUtf8);
 
@@ -131,17 +135,14 @@ public final class ColumnarStringFilter {
       if (isCompressed[row]) {
         final byte[] encoded = encodedByPage[pgIdx];
         if (encoded != null) {
-          isEqual = (length == encoded.length)
-              && segmentBytesEqual(page, offset, encodedSegByPage[pgIdx], length);
+          isEqual = (length == encoded.length) && segmentBytesEqual(page, offset, encodedSegByPage[pgIdx], length);
         } else {
           // No FSST table for this page — fall back to decompress-then-compare
-          isEqual = decompressAndCompare(page, offset, length,
-              symbolsByPage[pgIdx], constantUtf8, constantSeg);
+          isEqual = decompressAndCompare(page, offset, length, symbolsByPage[pgIdx], constantUtf8, constantSeg);
         }
       } else {
         // Uncompressed row: direct UTF-8 byte comparison
-        isEqual = (length == constantUtf8.length)
-            && segmentBytesEqual(page, offset, constantSeg, length);
+        isEqual = (length == constantUtf8.length) && segmentBytesEqual(page, offset, constantSeg, length);
       }
 
       if (isEqual == keepIfEqual) {
@@ -153,22 +154,21 @@ public final class ColumnarStringFilter {
   }
 
   /**
-   * Compare bytes in a MemorySegment against a pre-wrapped MemorySegment constant.
-   * Uses {@link MemorySegment#mismatch} for SIMD-accelerated comparison.
+   * Compare bytes in a MemorySegment against a pre-wrapped MemorySegment constant. Uses
+   * {@link MemorySegment#mismatch} for SIMD-accelerated comparison.
    */
-  private static boolean segmentBytesEqual(final MemorySegment page,
-      final int offset, final MemorySegment expected, final int length) {
+  private static boolean segmentBytesEqual(final MemorySegment page, final int offset, final MemorySegment expected,
+      final int length) {
     final MemorySegment slice = page.asSlice(offset, length);
     return slice.mismatch(expected) == -1;
   }
 
   /**
-   * Decompress FSST bytes and compare against the constant.
-   * When no symbol table exists, compares directly via MemorySegment (no allocation).
+   * Decompress FSST bytes and compare against the constant. When no symbol table exists, compares
+   * directly via MemorySegment (no allocation).
    */
-  private static boolean decompressAndCompare(final MemorySegment page,
-      final int offset, final int length, final byte[][] symbols,
-      final byte[] constantUtf8, final MemorySegment constantSeg) {
+  private static boolean decompressAndCompare(final MemorySegment page, final int offset, final int length,
+      final byte[][] symbols, final byte[] constantUtf8, final MemorySegment constantSeg) {
     if (symbols == null || symbols.length == 0) {
       // No compression — compare directly from the page segment
       if (length != constantUtf8.length) {

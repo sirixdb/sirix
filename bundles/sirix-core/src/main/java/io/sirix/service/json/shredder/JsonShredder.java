@@ -21,13 +21,14 @@ import io.sirix.service.ShredderCommit;
 import io.sirix.service.json.JsonNumber;
 import io.sirix.settings.Fixed;
 import io.sirix.utils.LogWrapper;
+import io.sirix.utils.Utf8;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongStack;
 import org.slf4j.LoggerFactory;
 
 import javax.xml.stream.XMLStreamReader;
+import java.io.FileInputStream;
 import java.io.FileNotFoundException;
-import java.io.FileReader;
 import java.io.IOException;
 import java.io.StringReader;
 import java.io.UncheckedIOException;
@@ -740,7 +741,7 @@ public final class JsonShredder implements Callable<Long> {
     requireNonNull(path);
 
     try {
-      final var fileReader = new FileReader(path.toFile());
+      final var fileReader = Utf8.reader(new FileInputStream(path.toFile()));
       final var jsonReader = new JsonReader(fileReader);
       jsonReader.setLenient(true);
       return jsonReader;

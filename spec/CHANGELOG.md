@@ -2,6 +2,11 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [TXN-921](TXN-transactions-durability.md#txn-921--a-value-is-stored-exactly-or-the-call-fails). What a
+  commit stored reads back exactly as it was given, or the call that gave it was refused and changed nothing.
+  JSON refuses half a surrogate pair, which was stored as `?`.
+- [FMT-305](FMT-disk-format.md#fmt-305--hot-routable-key-bound): every member name has a key in a NAME index,
+  the empty one (`0xFE`) and names with U+0000 (`0xFD`) among them. No other key changes its form.
 - Add [FMT-503](FMT-disk-format.md#fmt-503--the-entry-of-a-removed-name). The dictionary entry of a removed name
   stays with a count of 0 while the next key is in use, so that a name behind it keeps its only key.
 - Add [TXN-912](TXN-transactions-durability.md#txn-912--a-write-takes-effect-or-is-refused). A call that
