@@ -158,6 +158,27 @@ final class RowPageConformanceTest {
     assertEquals(14, model.rows.size());
   }
 
+  /** An optional extension that nobody knows is skipped (FMT-203), and the page has its salt and its references still. */
+  @Test
+  void anExtensionInFrontOfTheOtherFieldsIsSkipped() {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] image = encode(1, 9, 0x0102030405060708L, everySection(), shapes);
+    // Behind the kind, the version and the flags: two bytes of entries, tag 1 without a value.
+    final byte[] extended = new byte[image.length + 3];
+    System.arraycopy(image, 0, extended, 0, 3);
+    extended[2] |= (byte) PageExtensions.FLAG_EXTENSION_BLOCK;
+    extended[3] = 2;
+    extended[4] = 1;
+    System.arraycopy(image, 3, extended, 6, image.length - 3);
+    try (final KeyValueLeafPage page = RowPageFixture.page(1, 9, everySection());
+        final KeyValueLeafPage read = RowPageReaderPropertyTest.open(extended, shapes.table())) {
+      assertEquals(1, read.getPageKey());
+      assertEquals(9, read.getRevision());
+      assertEquals(page.getReferencesMap().keySet(), read.getReferencesMap().keySet());
+      RowPageReaderPropertyTest.requireSlots(page, read);
+    }
+  }
+
   @Test
   void theSizeOfAnImageIsKnownBeforeItIsWritten() {
     final RowRecordFixture overflow = record(4, 50, ALONE, 1, 1, new byte[] {2, 0});
