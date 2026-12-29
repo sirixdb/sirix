@@ -3577,3 +3577,32 @@ BUILD FAILED in 4s
 [[mutant.evidence.sources]]
 path = "bundles/sirix-core/src/main/java/io/sirix/node/RevisionListCodec.java"
 sha256 = "8c2b62754b82eb8d2f858d2ced7911c809397e9785d00ede69138fb5ed1653cd"
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIndexChangeListener"
+method = "collectIdentitySubtree"
+descriptor = "(JLit/unimi/dsi/fastutil/longs/LongOpenHashSet;Lit/unimi/dsi/fastutil/longs/LongOpenHashSet;)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [52]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "8a47ea1ae946c7d700c3cd345c3c1329392ecaf2"
+justification = "Changing >= 0 to > 0 differs only for key 0. That key is the document root, which has no positive path class and no parent. resolveRecordKey cannot return it for the root or any child. Projection records are XML elements, JSON records or members below an array, all with positive keys. collectIdentityRecord otherwise returns a negative sentinel or throws. The same branch runs in both versions for every admissible input, so subtree visits, writes, results, errors and allocation are identical."
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionOrderLabelPatch"
+method = "stage"
+descriptor = "(Lio/sirix/index/projection/ProjectionPersistedRecordLookup$Keys;[JLio/sirix/index/projection/ProjectionStructuralOrderDirectory$Accessor;Ljava/util/function/LongFunction;)Lio/sirix/index/projection/ProjectionOrderLabelPatch$Replacement;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [103]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "2145a59695d0704d02f5100025fec62e56b61cc6"
+justification = """FMT-310.6 and .7. Changing length < 0 to length <= 0 differs only for a zero return.
+For an unchanged row the flat decoder requires strictly increasing offsets and the synthesized
+decoder requires positive anchor lengths. Every derived row has its anchor's length. For a changed
+row assemble visits at least the record and readLocal requires at least one division after the
+leading 1 or throws. Encoding that division uses at least one byte. Both writers return that
+positive byte count or its negative if short, bounded well below integer overflow. Invalid input
+fails before the comparison. The retry therefore runs for precisely the same rows, with identical
+results, errors, persisted bytes, work, allocation and latency."""
