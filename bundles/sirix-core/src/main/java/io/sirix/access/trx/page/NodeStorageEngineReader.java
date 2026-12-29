@@ -107,6 +107,7 @@ import io.sirix.page.PathSummaryPage;
 import io.sirix.page.RegionsOnlyPage;
 import io.sirix.page.RevisionRootPage;
 import io.sirix.page.row.RowPage;
+import io.sirix.page.row.RowFormDiagnostics;
 import io.sirix.page.row.RowRecord;
 import io.sirix.page.row.ShapeAppender;
 import io.sirix.page.row.ShapeTable;
@@ -276,6 +277,10 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * MemorySegments), so old pages can be evicted after the cursor moves away.
    */
   private @Nullable PageGuard currentPageGuard;
+
+  /** The rows of the page of a guard, while {@link #currentPageGuard} is that guard. */
+  private @Nullable PageGuard guardOfRows;
+  private @Nullable RowPage guardedRows;
 
   /**
    * Cached name page of this revision.
@@ -602,10 +607,20 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     requireNonNull(indexType);
     assertNotClosed();
     if (indexType == IndexType.DOCUMENT && recordKey >= 0) {
+      final PageGuard guard = currentPageGuard;
+      if (guard != null && guard == guardOfRows && !guard.isClosed()) {
+        // The page of the last record, whose rows nobody can take away: the rest was looked at when they were kept.
+        final RowRecord record = requireNonNull(rowRecord);
+        if (record.moveToKey(requireNonNull(guardedRows), recordKey) > 0) {
+          return (V) FlyweightNodeFactory.createFromRow(record, resourceConfig.nodeHashFunction);
+        }
+      }
       final KeyValueLeafPage held = heldDocumentPage(recordKey >> Constants.NDP_NODE_COUNT_EXPONENT);
       if (held != null) {
+        keepRows(held);
         return (V) checkItemIfDeleted(getSlottedValue(held, recordKey));
       }
+      RowFormDiagnostics.pageLookup();
     }
     validateKeyedTrieRoute(this, indexType, index);
 
@@ -645,10 +660,17 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       return null;
     }
 
-    final var dataRecord = getSlottedValue(((KeyValueLeafPage) pageReferenceToPage.page), recordKey);
+    final KeyValueLeafPage page = (KeyValueLeafPage) pageReferenceToPage.page;
+    if (page.holdsRows()) {
+      // Only a page of documents has rows, and this one was asked for with the revision of this reader.
+      final PageGuard guard = currentPageGuard;
+      if (guard != null && guard.page() == page && !guard.isClosed()) {
+        keepRows(page);
+      }
+    }
 
     // noinspection unchecked
-    return (V) checkItemIfDeleted(dataRecord);
+    return (V) checkItemIfDeleted(getSlottedValue(page, recordKey));
   }
 
   /**
@@ -666,6 +688,18 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     return guard.page() == page && !guard.isClosed() && page.isReadable() && !page.needsGlobalStringResolution()
         ? page
         : null;
+  }
+
+  /** Keep the rows of the page whose guard this reader holds, for the next record of it. */
+  private void keepRows(final KeyValueLeafPage held) {
+    final RowPage rows = held.rows();
+    if (rows != null) {
+      if (rowRecord == null) {
+        rowRecord = new RowRecord();
+      }
+      guardOfRows = currentPageGuard;
+      guardedRows = rows;
+    }
   }
 
   @Override
@@ -3953,6 +3987,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     // so callers were handed a page nothing was holding, which is indistinguishable from a page
     // that is guarded right up until the sweeper frees it.
     currentPageGuard = null;
+    guardOfRows = null;
+    guardedRows = null;
   }
 
   /**

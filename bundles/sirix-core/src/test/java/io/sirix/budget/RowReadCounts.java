@@ -13,6 +13,7 @@ import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.index.IndexType;
 import io.sirix.node.NodeKind;
+import io.sirix.node.interfaces.FlyweightNode;
 import io.sirix.node.interfaces.immutable.ImmutableNode;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.Constants;
@@ -188,6 +189,14 @@ public final class RowReadCounts {
     }, keys(byKind.get(NodeKind.OBJECT), order)));
     works.put("record", new Work((on, key) -> {
       final ImmutableNode node = on.getStorageEngineReader().getRecord(key, IndexType.DOCUMENT, -1);
+      return node.getParentKey();
+    }, keys(all, order)));
+    // A copy of a slot reads the page for each question; whoever keeps it has to unbind it, as the writer does.
+    works.put("record-kept", new Work((on, key) -> {
+      final ImmutableNode node = on.getStorageEngineReader().getRecord(key, IndexType.DOCUMENT, -1);
+      if (node instanceof FlyweightNode copy && copy.isBound()) {
+        copy.unbind();
+      }
       return node.getParentKey();
     }, keys(all, order)));
     return works;

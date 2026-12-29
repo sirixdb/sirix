@@ -49,6 +49,7 @@ import io.sirix.node.xml.XmlDocumentRootNode;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageLayout;
 import io.sirix.page.row.RowPage;
+import io.sirix.page.row.RowFormDiagnostics;
 import io.sirix.page.row.RowRecord;
 import io.sirix.service.xml.xpath.AtomicValue;
 import io.sirix.settings.Constants;
@@ -683,17 +684,9 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     // so skipping only the physical rebind never skips observable cursor state changes.
     prepareForMove();
 
-    // The step inside a row comes first, for it is the one that has to be cheap. Such a page is held in a read-only
-    // transaction only.
-    // One test for both: a move on slots, whose key and page key are not negative, passes it.
-    if ((nodeKey | currentPageKey) < 0) {
-      if (currentPageKey == ROWS) {
-        return moveFromRows(nodeKey);
-      }
-      // Handle negative keys (item list) - fall back to object mode
-      if (nodeKey < 0) {
-        return moveToItemList(nodeKey);
-      }
+    // Handle negative keys (item list) - fall back to object mode
+    if (nodeKey < 0) {
+      return moveToItemList(nodeKey);
     }
 
     // Self-move: the cursor already sits on this node, so re-resolving it would repeat the whole
@@ -821,6 +814,10 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
         return true;
       }
     } else {
+      // A page of rows is held under no key of a page, so a move on slots does not ask for it.
+      if (currentPageKey == ROWS) {
+        return moveFromRows(nodeKey);
+      }
       // Different page - use the slow path with guard management
       return moveToSingletonSlowPath(nodeKey, reader);
     }
@@ -924,6 +921,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
    * the reader's lookupSlotWithGuard with guard management.
    */
   private boolean moveToSingletonSlowPath(final long nodeKey, final NodeStorageEngineReader reader) {
+    RowFormDiagnostics.pageLookup();
     var slotLocation = reader.lookupSlotWithGuard(nodeKey, IndexType.DOCUMENT, -1);
     if (slotLocation == null) {
       return false;
@@ -1127,9 +1125,6 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
 
   /** Move to another page, or to a record in an overflow page of this one. */
   private boolean leaveRows(final long nodeKey) {
-    if (nodeKey < 0) {
-      return moveToItemList(nodeKey);
-    }
     final RowRecord record = rowRecord;
     final RowPage left = currentRows;
     final boolean moved = moveToSingletonSlowPath(nodeKey, cachedNodeReader);

@@ -76,6 +76,7 @@ final class RowLaneEncoder {
     final long largest = sorted[targets - 1] - sorted[0] + marks;
     final int fullWidth = bits(largest);
     for (int width = 0; width <= RowPageLayout.MAX_SHARED_BITS && laneBytes(rows, width) < bestBytes; width++) {
+      RowFormDiagnostics.laneWidth();
       final boolean withOutliers = width < fullWidth;
       // The largest distance from the base that a code is left for.
       final long span = (1L << width) - 1 - marks - (withOutliers

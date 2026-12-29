@@ -51,7 +51,7 @@ final class RowAxisCounts {
   private static final int PAGE = 1_024;
 
   /** An axis, and the nodes to start it at. */
-  private record Walk(LongFunction<AbstractAxis> axis, long[] starts) {
+  record Walk(LongFunction<AbstractAxis> axis, long[] starts) {
   }
 
   private RowAxisCounts() {}
@@ -92,7 +92,7 @@ final class RowAxisCounts {
     return keys.stream().mapToLong(Long::longValue).toArray();
   }
 
-  private static Map<String, Walk> walks(final JsonNodeReadOnlyTrx cursor, final long from, final long to) {
+  static Map<String, Walk> walks(final JsonNodeReadOnlyTrx cursor, final long from, final long to) {
     final List<Long> all = new ArrayList<>();
     final List<Long> parents = new ArrayList<>();
     final List<Long> first = new ArrayList<>();
@@ -137,7 +137,7 @@ final class RowAxisCounts {
   }
 
   /** Go along an axis from each start until it ends or leaves the keys that count, and return how many nodes it gave. */
-  private static long run(final Walk walk, final JsonNodeReadOnlyTrx cursor, final long from, final long to) {
+  static long run(final Walk walk, final JsonNodeReadOnlyTrx cursor, final long from, final long to) {
     long nodes = 0;
     for (final long start : walk.starts) {
       if (!cursor.moveTo(start)) {
@@ -199,7 +199,10 @@ final class RowAxisCounts {
       control("--dump=settle");
       control("--instr=off");
       for (final Map.Entry<String, Walk> walk : walks.entrySet()) {
-        run(walk.getValue(), cursor, from, to);
+        // Alone, too: the compiler looks at a walk again when no other one comes between, and that must not be counted.
+        for (int round = 0; round <= warmup; round++) {
+          run(walk.getValue(), cursor, from, to);
+        }
         System.gc();
         control("--instr=on");
         run(walk.getValue(), cursor, from, to);
