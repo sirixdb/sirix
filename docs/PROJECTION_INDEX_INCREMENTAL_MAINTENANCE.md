@@ -564,36 +564,13 @@ because its key is numerically large.
 
 ## 10. Locating an insertion position in document order
 
-The target position is derived from document structure, never from key order.
-For a new projected record, the writer identifies the closest preceding live
-record in the same projection record set. The allocation-free raw-node helpers
-`nearestPreviousRecord` and `previousDocumentNode` do this as follows:
+The writer sorts insertions by projection-owned document-order label, never by
+record key. `ProjectionIndexChangeListener.orderInsertions` uses the label bytes
+directly; `persistedPredecessor` searches the fences and persisted `KEYS` labels,
+skipping rows being removed, to find each insertion's anchor.
 
-1. Read the new record's structural node by stable key.
-2. Follow its left sibling to that subtree's rightmost descendant, or follow
-   its parent when it has no left sibling.
-3. Resolve each candidate through the projection record-root definition.
-4. Stop at the first live root in the same projected record set that is not
-   part of the structurally moved interval.
-5. Use that predecessor's stable record key as the positional anchor.
-
-The predecessor record is then found in the projection through its locator or
-normal fence plus exact `KEYS` search. The new row is spliced immediately after
-that physical row.
-
-For a first record there is no predecessor, so the insertion is anchored at
-the document head. For several records inserted in one transaction, apply-time
-planning recomputes every predecessor/successor edge from the current document
-structure and builds a primitive `nextInsertion` chain for that maintenance
-pass. The listener retains keys and structural provenance; it does not retain a
-detached insertion-chain object. The planner cannot sort new keys, because
-allocation order and final document order may differ within a compound
-operation.
-
-The fallback walk is CPU-proportional to intervening unprojected nodes, but it
-does not allocate. It fails closed after 1,048,576 traversed nodes rather than
-becoming unbounded. A future order label may optimize this traversal; it is not
-required for correctness.
+The label ordering, shortening boundaries and cost contract are owned by
+[FMT-310](../spec/FMT-disk-format.md#fmt-310--order-labels-of-projection-rows).
 
 ## 11. Local row-group splits
 
