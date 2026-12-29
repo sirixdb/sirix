@@ -4778,8 +4778,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   }
 
   /** Merge the fragments of a page of which at least one has rows, newest first (FMT-272, rule 6). */
-  public static KeyValueLeafPage mergeRows(final List<? extends KeyValuePage<?>> fragments, final int revision) {
-    return RowLeaf.merge(fragments, revision);
+  public static KeyValueLeafPage mergeRows(final List<? extends KeyValuePage<?>> fragments, final int revision,
+      final ShapeTable shapes) {
+    return RowLeaf.merge(fragments, revision, shapes);
   }
 
   @Nullable ResourceConfiguration resourceConfig() {

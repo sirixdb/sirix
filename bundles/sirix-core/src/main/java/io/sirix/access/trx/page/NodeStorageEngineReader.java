@@ -1850,6 +1850,13 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     shapesOfPages = source;
   }
 
+  private ShapeTable shapesOfPages() {
+    final Supplier<ShapeTable> source = shapesOfPages;
+    return source == null
+        ? shapes()
+        : source.get();
+  }
+
   /**
    * A record page as a reader needs it. One that is stored as rows is checked and opened with the shapes
    * of this revision (FMT-272, rule 3) before a cache or another thread sees it; if it is damaged it is
@@ -1858,12 +1865,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   private @Nullable KeyValueLeafPage opened(final @Nullable Page page) {
     final KeyValueLeafPage recordPage = (KeyValueLeafPage) page;
     if (recordPage != null && recordPage.needsShapes()) {
-      final Supplier<ShapeTable> source = shapesOfPages;
       final ShapeTable table;
       try {
-        table = source == null
-            ? shapes()
-            : source.get();
+        table = shapesOfPages();
       } catch (final RuntimeException | Error failure) {
         recordPage.close();
         throw failure;
@@ -3116,7 +3120,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         return KeyValueLeafPage.mergeNodeHistory(pages, revisionNumber);
       }
       if (haveRows(pages)) {
-        return KeyValueLeafPage.mergeRows(pages, revisionNumber);
+        return KeyValueLeafPage.mergeRows(pages, revisionNumber, shapesOfPages());
       }
     }
     return versioningApproach.combineRecordPages(pages, maxRevisionsToRestore, this);

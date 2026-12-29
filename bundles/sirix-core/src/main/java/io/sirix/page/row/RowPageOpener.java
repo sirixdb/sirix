@@ -133,16 +133,18 @@ public final class RowPageOpener {
    * Put what is left of the pages of several fragments into one. The bodies are copied as they are.
    *
    * @param fragments opened pages of one page key, newest first. They stay open
+   * @param table the shape table of the revision that is read, whatever table a fragment was opened with. A
+   *        fragment from a cache may know shapes of revisions that were cut off since, or miss new ones
    * @param live for each fragment the slots that count, 16 words each. A slot may be live in one
    *        fragment only; one that no row of the fragment covers is ignored
    * @return the page, or {@code null} when no row is left
    * @throws IllegalArgumentException if the fragments are not of one page, or their bodies are larger
    *         than a page can be
+   * @throws io.sirix.exception.SirixIOException if a row that is live has a shape that the table does not have
    */
-  public @Nullable RowPage merge(final List<RowPage> fragments, final long[] live) {
+  public @Nullable RowPage merge(final List<RowPage> fragments, final ShapeTable table, final long[] live) {
     clear();
     final long pageKey = fragments.getFirst().pageKey();
-    ShapeTable table = fragments.getFirst().shapes();
     int values = 0;
     int kept = 0;
     long bytes = 0;
@@ -152,11 +154,8 @@ public final class RowPageOpener {
         throw new IllegalArgumentException("Row page " + fragment.pageKey() + " with " + fragment.fragments()
             + " fragments is no fragment of page " + pageKey);
       }
-      if (fragment.shapes().size() > table.size()) {
-        table = fragment.shapes();
-      }
       final int before = runs;
-      values += addLiveRuns(fragment, i, live);
+      values += addLiveRuns(fragment, i, table.longs(), live);
       if (runs != before) {
         kept++;
         bytes += aligned(fragment.bodyBytes(0));
@@ -203,7 +202,7 @@ public final class RowPageOpener {
   }
 
   /** Add what is live of the rows of a fragment, and return how many values the shapes have that are new. */
-  private int addLiveRuns(final RowPage fragment, final int number, final long[] live) {
+  private int addLiveRuns(final RowPage fragment, final int number, final int longsOfTable, final long[] live) {
     Arrays.fill(mergedShape, 0, fragment.usedShapes(), NOT_USED);
     int values = 0;
     int slot = nextLive(live, number, 0);
@@ -215,6 +214,9 @@ public final class RowPageOpener {
       }
       final int shape = RowPage.shape(run);
       if (mergedShape[shape] == NOT_USED) {
+        if ((int) fragment.word(fragment.shapeAt(shape)) >= longsOfTable) {
+          throw fragment.damage("it has a shape that the shape table does not have");
+        }
         fragmentOfShape[shapes] = number;
         shapeInFragment[shapes] = shape;
         mergedShape[shape] = shapes++;

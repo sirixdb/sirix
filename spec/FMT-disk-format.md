@@ -2697,7 +2697,10 @@ shapes byte for byte with those of a build in which the feature cannot be reache
    newer fragment hides every older one. This holds for fragments of both forms in any order and under
    each versioning type. A row page MUST NOT be expanded for a merge: the bodies are kept as they are,
    and what is left of an older row is one row for each run of slots left. A fragment
-   from which nothing is left is not kept. A fragment with another page key MUST be refused.
+   from which nothing is left is not kept. A fragment with another page key MUST be refused. The merged page
+   MUST be read with the shape table of the revision that is read, whatever table a fragment was opened with: a
+   fragment from a cache can know shapes of revisions that were cut off since. A live row with a shape
+   that this table does not have MUST be refused.
 
 7. *Links* are node keys, whether they stay in the row, leave the row or leave the page. An object
    whose fields reach over several pages reads as in the slotted form.

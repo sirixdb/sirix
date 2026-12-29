@@ -97,7 +97,7 @@ final class RowFragmentMergePropertyTest {
     if (expanded) {
       pages.get(random.nextInt(count)).getSlottedPage(); // somebody needed the slots of a cached fragment
     }
-    final KeyValueLeafPage merged = RowLeaf.merge(pages, 77);
+    final KeyValueLeafPage merged = RowLeaf.merge(pages, 77, shapes.table());
     for (final KeyValueLeafPage page : pages) {
       if (!expanded && page.holdsRows()) {
         assertNotNull(page.rows(), "the merge made slots of a fragment");
@@ -175,17 +175,17 @@ final class RowFragmentMergePropertyTest {
     final KeyValueLeafPage old = page(shapes, true, object(3, 2));
     final KeyValueLeafPage newer = page(shapes, true, object(3, 4), object(5, 4));
     final KeyValueLeafPage slots = page(shapes, false, object(3, 6), RowRecordFixture.removed(5));
-    final KeyValueLeafPage two = RowLeaf.merge(List.of(newer, old), 2);
+    final KeyValueLeafPage two = RowLeaf.merge(List.of(newer, old), 2, shapes.table());
     assertEquals(1, two.rows().fragments());
     assertNull(two.slottedRest());
-    final KeyValueLeafPage three = RowLeaf.merge(List.of(slots, newer, old), 3);
+    final KeyValueLeafPage three = RowLeaf.merge(List.of(slots, newer, old), 3, shapes.table());
     assertFalse(three.holdsRows());
     assertArrayEquals(object(3, 6).image(0), three.getSlotAsByteArray(3));
     assertArrayEquals(new byte[] {5}, three.getSlotAsByteArray(5));
     final KeyValueLeafPage only = RowPageFixture.page(0, 1, List.of());
     only.setPageReference(3, new PageReference().setKey(64));
     only.setPageReference(5, new PageReference().setKey(72));
-    final KeyValueLeafPage references = RowLeaf.merge(List.of(only, newer), 3);
+    final KeyValueLeafPage references = RowLeaf.merge(List.of(only, newer), 3, shapes.table());
     assertEquals(2, references.size());
     assertNull(references.getSlotAsByteArray(3));
     assertEquals(64, references.getPageReference(3).getKey());
@@ -200,7 +200,7 @@ final class RowFragmentMergePropertyTest {
     final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
     final KeyValueLeafPage old = page(shapes, true, object(3, 2), object(5, 2));
     final KeyValueLeafPage newer = page(shapes, false, object(5, 4));
-    final KeyValueLeafPage merged = RowLeaf.merge(List.of(newer, old), 2);
+    final KeyValueLeafPage merged = RowLeaf.merge(List.of(newer, old), 2, shapes.table());
     final long rest = merged.slottedRest().getActualMemorySize();
     assertTrue(rest < PageLayout.INITIAL_PAGE_SIZE, "the slots take " + rest + " bytes");
     final long asRows = merged.getActualMemorySize();
@@ -218,7 +218,7 @@ final class RowFragmentMergePropertyTest {
     final KeyValueLeafPage one = page(shapes, true, object(3, 2));
     final KeyValueLeafPage other = RowPageFixture.page(7, 1, List.of(object(3, 2)));
     assertEquals("Fragment 1 of page 0 is one of page 7",
-        assertThrows(IllegalArgumentException.class, () -> RowLeaf.merge(List.of(one, other), 2)).getMessage());
+        assertThrows(IllegalArgumentException.class, () -> RowLeaf.merge(List.of(one, other), 2, shapes.table())).getMessage());
     one.close();
     other.close();
   }

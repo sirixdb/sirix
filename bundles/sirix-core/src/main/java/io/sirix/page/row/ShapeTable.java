@@ -60,6 +60,13 @@ public final class ShapeTable {
     return ShapeStore.firstLongOf(directoryEntry(shape));
   }
 
+  /** How many longs of {@link #entries()} belong to this table. */
+  int longs() {
+    return size == 0
+        ? 0
+        : firstLong(size - 1) + records(size - 1) * ShapeEntry.LONGS;
+  }
+
   /** The records of a shape. */
   public int records(final int shape) {
     return ShapeStore.recordsOf(directoryEntry(shape));

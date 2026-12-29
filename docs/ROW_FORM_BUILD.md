@@ -214,9 +214,13 @@ belong to a transaction and not to a page.
 |---|---:|---:|---:|
 | Open a page of the store: instructions | 4,070,656 | 4,096,213 | **303,436** |
 | the same: lines missed in the first level cache | 14,745 | 14,704 | **3,833** |
-| the same: lines missed in the last level cache | 959 | 922 | **190** |
+| the same: lines that are in no cache | 959 | 922 | **190** |
 | Random move: lines missed in the first level cache | 9.0 | 9.2 | **5.6** |
-| Random move: lines missed in the last level cache | 2.80 | 2.78 | **1.87** |
+| Random move: lines that are in no cache | 2.80 | 2.78 | **1.87** |
+
+The simulation takes the caches of the machine, and its last one has 512 MB. The whole store fits in there, so the lines
+that are in no cache are mostly new memory (180 bytes for a move are 2.8 lines). On a machine with a smaller cache
+they would be more.
 
 Move by kind of record, 64 keys on a page (before, now, rows): object 195 · 191 · **668**; array field 250 · 247 · **439**;
 object field 241 · 239 · **415**; string field 412 · 413 · **437**; number field 372 · 375 · **453**; boolean, null and
@@ -232,7 +236,9 @@ values of arrays 249 to 282 · 247 to 280 · **414 to 421**.
 - **Page reads** are the same in both forms (`RowReadWorkBudgetTest`). A reader of rows also reads the segments of the
   shape table, once for each opened resource: two or three pages in the test.
 
-FULL_NOTE
+`FULL`, random key (before, now, rows): move 1,476 · 1,397 · **1,412**; name 1,813 · 1,815 · **1,720**; text 2,000 · 2,003 ·
+**1,941**; time 2,017 · 2,022 · **1,934**; number 1,659 · 1,665 · **1,564**; links 2,227 · 2,229 · **2,255**; fields 5,159 · 5,148 ·
+**5,006**; copy 1,039 · 1,038 · **1,560**.
 
 ### Memory of an open page
 
@@ -312,6 +318,7 @@ These were open or came up on the way:
 | One `RowRecord` for each cursor, which the views share; a view that is asked after the cursor went on finds its record again, or fails if the page was left | One for each view: no such case, but the place of the row would be read again for each kind |
 | `getRecord` gives a copy that is free of the page | A view would save the copy and would have to hold the page |
 | A merge keeps the bodies of older fragments and only cuts their rows | Building one body: one copy of all rows for each merged page, and new shapes for cut rows |
+| A merged page takes the shape table of its reader | The largest table of its fragments, as first built: no argument, but after a truncation a cached fragment can bring a table of the old history, and the newest rows would be read with wrong shapes |
 | Whoever needs slots gets them of the whole page, once | Single records on demand: less work for one record, but a second state for each slot, and each method on slots would have to know it |
 | Columns of a row page are refused where the page need not be read, and made from the slotted form where it is in memory | Making them always: a scan would then expand pages that it never asked for |
 | Structure is checked when a page is opened, values when they are read | All values at opening: each opened page would cost what reading it costs |
@@ -363,7 +370,7 @@ them; each stored page of every history also goes through the encoder and back.
 
 | Run | Seeds | Histories | Revisions | Crashes | Complete reads of a revision | Time |
 |---|---|---:|---:|---:|---:|---:|
-| default suite | 1 | 36 | 305 | 128 | 4,170 | 15 s |
+| default suite then | 1 | 36 | 305 | 128 | 4,170 | 15 s |
 | long run, two processes side by side | 2 to 76 and 102 to 176 | 5,400 | 48,265 | 87,510 | 888,317 | 23 min |
 
 No difference was found. An earlier long run had stopped at pages that hold no record and only name an overflow
@@ -374,6 +381,18 @@ The histories clear the caches after a truncation: what a process keeps in memor
 touched has a task of its own. They also leave out one length of text. `FULL` versioning misreads a text of 1,009 to 1,014 bytes on this base; main has the
 repair (#1682). Example: store `["x",["y",<text of 1,009 bytes>]]`, commit, reopen, remove the inner array:
 `NegativeArraySizeException`.
+
+The same with row pages in the store, which the reader reads. Each setting runs twice: once in the slotted form, and once with
+every page as rows that can be (1 and 3 revisions to restore) or with a random choice for each page (2 and 8).
+
+| Run | Seeds | Histories | Revisions | Crashes | Complete reads of a revision | Row pages, slotted pages | Time |
+|---|---|---:|---:|---:|---:|---:|---:|
+| default suite | 1 | 76 | 653 | 384 | 9,548 | 487, 500 | 75 s |
+| long runs | 2 to 51 | 3,800 | 33,875 | 87,626 | 746,993 | 18,826, 32,605 | 41 min |
+
+No difference was found. In addition, the tests of `sirix-core` and `sirix-query` ran once with a storage that writes every page as rows
+that can be one: about 20,000 tests, of which about 100 failed and none with a wrong answer. Those that failed ask for bytes of the slotted form, or
+that a scan is served from columns, or need options of the build. The 89 classes of `io.sirix.index.hot` did not run in this way.
 
 ### The switch of the tests
 

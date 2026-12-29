@@ -171,8 +171,10 @@ final class RowLeaf {
    *
    * @param fragments opened fragments of one page, newest first. They stay as they are
    * @param revision the revision the merged page is read for
+   * @param shapes the shape table of that revision
    */
-  static KeyValueLeafPage merge(final List<? extends KeyValuePage<?>> fragments, final int revision) {
+  static KeyValueLeafPage merge(final List<? extends KeyValuePage<?>> fragments, final int revision,
+      final ShapeTable shapes) {
     final KeyValueLeafPage newest = (KeyValueLeafPage) fragments.getFirst();
     final long pageKey = newest.getPageKey();
     final Map<Long, PageReference> references = new ConcurrentHashMap<>();
@@ -222,7 +224,7 @@ final class RowLeaf {
       }
       final RowPage rows = pages.isEmpty()
           ? null
-          : RowPageOpener.current().merge(pages, live);
+          : RowPageOpener.current().merge(pages, shapes, live);
       if (rows == null) {
         return slotted(newest, revision, references, rest);
       }

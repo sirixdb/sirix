@@ -5,6 +5,7 @@ package io.sirix.page;
 
 import io.sirix.cache.Allocators;
 import io.sirix.cache.FrameSlotAllocator;
+import io.sirix.exception.SirixIOException;
 import io.sirix.page.row.RowPage;
 import io.sirix.page.row.RowPageOpener;
 import io.sirix.page.row.RowRecord;
@@ -148,7 +149,7 @@ final class RowPageMemoryConformanceTest {
     final KeyValueLeafPage slots = RowPageFixture.page(0, 3, List.of(RowRecordFixture.removed(1_000)));
     final KeyValueLeafPage rows = RowPageReaderPropertyTest.open(
         RowPageReaderConformanceTest.image(0, RowPageReaderConformanceTest.objects(40, 9), shapes), shapes.table());
-    final KeyValueLeafPage page = RowLeaf.merge(List.of(slots, rows), 3);
+    final KeyValueLeafPage page = RowLeaf.merge(List.of(slots, rows), 3, shapes.table());
     slots.close();
     rows.close();
     assertNotNull(page.rows());
@@ -191,7 +192,7 @@ final class RowPageMemoryConformanceTest {
         RowPageReaderConformanceTest.image(4, RowPageReaderConformanceTest.objects(1, 2), shapes), shapes.table());
     final int[] before = liveFrames();
     final String message = String.valueOf(assertThrows(IllegalArgumentException.class,
-        () -> RowLeaf.merge(List.of(slots, foreign), 3)).getMessage());
+        () -> RowLeaf.merge(List.of(slots, foreign), 3, shapes.table())).getMessage());
     assertEquals("Fragment 1 of page 0 is one of page 4", message);
     assertArrayEquals(before, liveFrames());
     slots.close();
@@ -207,7 +208,7 @@ final class RowPageMemoryConformanceTest {
         RowPageReaderConformanceTest.image(0, records, shapes), shapes.table());
     final KeyValueLeafPage newer = RowPageReaderPropertyTest.open(
         RowPageReaderConformanceTest.image(0, records.subList(0, 10), shapes), shapes.table());
-    final KeyValueLeafPage page = RowLeaf.merge(List.of(newer, old), 2);
+    final KeyValueLeafPage page = RowLeaf.merge(List.of(newer, old), 2, shapes.table());
     final RowPage opened = page.rows();
     // One shape, but each of the two bodies has its own values for it.
     assertEquals(1, shapes.table().size());
@@ -219,7 +220,7 @@ final class RowPageMemoryConformanceTest {
     newer.close();
   }
 
-  /** Each fragment comes with the table of its revision; the merged page needs that of the newest. */
+  /** Each fragment comes with the table of some revision; the merged page takes that of the reader. */
   @Test
   void aMergedPageKnowsTheShapesOfEveryFragment() {
     final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
@@ -234,7 +235,7 @@ final class RowPageMemoryConformanceTest {
     final KeyValueLeafPage two = RowPageReaderPropertyTest.open(late, longer);
     assertTrue(shorter.size() < longer.size());
     for (final List<KeyValueLeafPage> order : List.of(List.of(one, two), List.of(two, one))) {
-      final KeyValueLeafPage page = RowLeaf.merge(order, 2);
+      final KeyValueLeafPage page = RowLeaf.merge(order, 2, longer);
       assertSame(longer, page.rows().shapes());
       final RowRecord reader = new RowRecord();
       RowPageReaderPropertyTest.requireRecord(page.rows(), reader, first.get(2), 0);
@@ -243,6 +244,63 @@ final class RowPageMemoryConformanceTest {
     }
     one.close();
     two.close();
+  }
+
+  /**
+   * A cached fragment was opened by a reader of a history that a truncation has cut off since. Its table has as
+   * many shapes as that of today or more, and only the first one is the same.
+   */
+  @ParameterizedTest
+  @ValueSource(ints = {1, 3})
+  void aFragmentFromTheCacheMayKnowShapesOfAnotherHistory(final int othersCutOff) {
+    final ShapeAppender cutOff = new ShapeAppender(ShapeTable.EMPTY);
+    final List<RowRecordFixture> first = RowPageReaderConformanceTest.objects(1, 3);
+    final byte[] early = RowPageReaderConformanceTest.image(0, first, cutOff);
+    for (int name = 0; name < othersCutOff; name++) {
+      RowPageReaderConformanceTest.image(1_024L * name, List.of(field(100 + name, 100 + name)), cutOff);
+    }
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    RowPageReaderConformanceTest.image(0, first, shapes);
+    final RowRecordFixture later = field(900, 7);
+    final byte[] late = RowPageReaderConformanceTest.image(0, List.of(later), shapes);
+    assertEquals(othersCutOff + 1, cutOff.table().size());
+    final KeyValueLeafPage cached = RowPageReaderPropertyTest.open(early, cutOff.table());
+    final KeyValueLeafPage newest = RowPageReaderPropertyTest.open(late, shapes.table());
+    for (final List<KeyValueLeafPage> order : List.of(List.of(newest, cached), List.of(cached, newest))) {
+      final KeyValueLeafPage page = RowLeaf.merge(order, 2, shapes.table());
+      final RowRecord reader = new RowRecord();
+      for (final RowRecordFixture record : first) {
+        RowPageReaderPropertyTest.requireRecord(page.rows(), reader, record, 0);
+      }
+      RowPageReaderPropertyTest.requireRecord(page.rows(), reader, later, 0);
+      page.close();
+    }
+    cached.close();
+    newest.close();
+  }
+
+  private static RowRecordFixture field(final int slot, final int name) {
+    return new RowRecordFixture(slot, 51, new long[] {9_000, -1, -1, -1, -1}, 0, 0, name, name, -1, 1, null);
+  }
+
+  @Test
+  void aFragmentWithAShapeThatTheReaderDoesNotKnowIsRefused() {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] one = RowPageReaderConformanceTest.image(0, List.of(field(1, 1)), shapes);
+    final ShapeTable shorter = shapes.table();
+    final byte[] two = RowPageReaderConformanceTest.image(0, List.of(field(2, 2)), shapes);
+    final KeyValueLeafPage known = RowPageReaderPropertyTest.open(one, shapes.table());
+    final KeyValueLeafPage unknown = RowPageReaderPropertyTest.open(two, shapes.table());
+    final int[] before = liveFrames();
+    for (final ShapeTable table : List.of(shorter, ShapeTable.EMPTY)) {
+      final String message = String.valueOf(assertThrows(SirixIOException.class,
+          () -> RowLeaf.merge(List.of(known, unknown), 2, table)).getMessage());
+      assertTrue(message.contains("page 0") && message.contains("it has a shape that the shape table does not have"),
+          message);
+    }
+    assertArrayEquals(before, liveFrames());
+    known.close();
+    unknown.close();
   }
 
   /** The caller may name slots as live that no row covers. */
@@ -255,14 +313,14 @@ final class RowPageMemoryConformanceTest {
         RowPageReaderConformanceTest.image(0, records, shapes), shapes.table());
     final long[] live = new long[16];
     Arrays.fill(live, -1);
-    final RowPage merged = RowPageOpener.current().merge(List.of(page.rows()), live);
+    final RowPage merged = RowPageOpener.current().merge(List.of(page.rows()), shapes.table(), live);
     assertNotNull(merged);
     assertEquals(3, merged.coveredSlots());
     for (int slot = 0; slot < 1_024; slot++) {
       assertEquals(slot == 1 || slot == 70 || slot == 1_022, merged.covers(slot));
     }
     merged.close();
-    assertNull(RowPageOpener.current().merge(List.of(page.rows()), new long[16]));
+    assertNull(RowPageOpener.current().merge(List.of(page.rows()), shapes.table(), new long[16]));
     page.close();
   }
 
@@ -306,7 +364,7 @@ final class RowPageMemoryConformanceTest {
     for (int i = 0; i < pages; i++) {
       live[i * 16] = 1L << 5;
     }
-    final RowPage largest = RowPageOpener.current().merge(fragments, live);
+    final RowPage largest = RowPageOpener.current().merge(fragments, shapes.table(), live);
     assertNotNull(largest);
     assertEquals(pages, largest.fragments());
     largest.close();
@@ -314,7 +372,7 @@ final class RowPageMemoryConformanceTest {
     fragments.add(more.rows());
     live[pages * 16] = 1L << 5;
     final int[] before = liveFrames();
-    assertThrows(IllegalArgumentException.class, () -> RowPageOpener.current().merge(fragments, live));
+    assertThrows(IllegalArgumentException.class, () -> RowPageOpener.current().merge(fragments, shapes.table(), live));
     assertArrayEquals(before, liveFrames());
     more.close();
     page.close();
@@ -333,7 +391,7 @@ final class RowPageMemoryConformanceTest {
     for (final KeyValueLeafPage oldest : List.of(last, more)) {
       final List<KeyValueLeafPage> fragments = new ArrayList<>(Collections.nCopies(639, many));
       fragments.add(oldest);
-      final KeyValueLeafPage page = RowLeaf.merge(fragments, 9);
+      final KeyValueLeafPage page = RowLeaf.merge(fragments, 9, shapes.table());
       assertEquals(oldest == last, page.holdsRows());
       assertArrayEquals(many.getSlotAsByteArray(5), page.getSlotAsByteArray(5));
       page.close();
@@ -403,7 +461,7 @@ final class RowPageMemoryConformanceTest {
         RowPageReaderConformanceTest.image(0, List.of(text(7, text)), shapes), shapes.table());
     fragments.add(first);
     fragments.addAll(Collections.nCopies(400, many));
-    final KeyValueLeafPage page = RowLeaf.merge(fragments, 9);
+    final KeyValueLeafPage page = RowLeaf.merge(fragments, 9, shapes.table());
     assertFalse(page.holdsRows());
     assertEquals(101, page.size());
     assertArrayEquals(text(7, text).image(0), page.getSlotAsByteArray(7));
@@ -469,7 +527,7 @@ final class RowPageMemoryConformanceTest {
     }
     all.addAll(small);
     fragments.add(RowPageFixture.page(0, 1, small));
-    final KeyValueLeafPage page = RowLeaf.merge(fragments, 9);
+    final KeyValueLeafPage page = RowLeaf.merge(fragments, 9, shapes.table());
     assertEquals(854, page.size());
     for (final RowRecordFixture record : small) {
       if (record.kind() == 50) {
