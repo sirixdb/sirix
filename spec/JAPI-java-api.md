@@ -378,7 +378,9 @@ failure, attach cleanup failures (including errors), and restore an interrupt af
 When a creation fails after it has begun, for example because its input is not well-formed or the disk
 is full, the call MUST remove what it made and nothing else, and the name MUST be free again. A
 resource that another caller put into the database meanwhile MUST stay, and with it the database. When
-that resource has a name the call is about to use, the creation MUST fail and MUST NOT write into it. The
+that resource has a name the call is about to use, the creation MUST fail and MUST NOT write into it; a
+caller who may not write that resource gets the refusal that
+[REST-210](REST-api.md#rest-210--resource-creation-and-query-import-boundaries) asks for. The
 failure of the creation MUST be raised, with a failure of the removal attached to it. Store exception
 translation MUST retain attached cleanup failures as well as the original reason, including when a
 wrapper has no cause.

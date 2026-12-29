@@ -25,12 +25,14 @@ import org.jspecify.annotations.Nullable;
  * @param <S> the resource session type of the database
  */
 public final class NewDatabase<S extends ResourceSession<?, ?>> implements AutoCloseable {
+  private final String name;
   private final Database<S> database;
   private final Runnable removal;
   private final Set<String> ownResources = new HashSet<>();
   private boolean kept;
 
-  private NewDatabase(final Database<S> database, final Runnable removal) {
+  private NewDatabase(final String name, final Database<S> database, final Runnable removal) {
+    this.name = requireNonNull(name);
     this.database = requireNonNull(database);
     this.removal = requireNonNull(removal);
   }
@@ -58,7 +60,7 @@ public final class NewDatabase<S extends ResourceSession<?, ?>> implements AutoC
     if (database == null) {
       throw TakenDatabasePath.refusal(name, configuration.getDatabaseFile());
     }
-    return new NewDatabase<>(database, removal);
+    return new NewDatabase<>(name, database, removal);
   }
 
   public static DocumentException translateFailure(final Throwable failure) {
@@ -79,12 +81,14 @@ public final class NewDatabase<S extends ResourceSession<?, ?>> implements AutoC
   /**
    * Create a resource that belongs to this call.
    *
-   * @throws DocumentException if somebody else has put a resource of that name into the database
+   * @throws DocumentException if somebody else has put a resource of that name into the database; a
+   *         caller who may not write that resource gets the refusal of its authorizer (REST-210)
    */
   public void createResource(final ResourceConfiguration configuration) {
     if (!database.createResource(configuration)) {
+      MutationAuthorization.requireStore(name, configuration.getName(), true);
       throw new DocumentException(
-          "Could not create document with name %s: it already holds a resource %s of another user", database.getName(),
+          "Could not create document with name %s: it already holds a resource %s of another user", name,
           configuration.getName());
     }
     ownResources.add(ResourceConfiguration.canonicalResourceName(configuration.getName()));

@@ -63,8 +63,11 @@ import org.mockito.MockedStatic;
 import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 
 /**
@@ -589,6 +592,30 @@ final class TakenDatabaseNameTest {
     try (OpenDocument foreign = model.open(database, "resource1")) {
       assertEquals(model.text("kept"), foreign.read(foreign.revisions()));
     }
+  }
+
+  /**
+   * The rule for writing a resource that exists holds for one that appears during the creation, too.
+   */
+  @ParameterizedTest
+  @EnumSource
+  @Verifies("JAPI-311")
+  void aCallerWithoutTheRightToWriteTheOtherResourceIsRefusedForThat(final Model model) throws IOException {
+    final Path database = directory.resolve(NAME);
+    final Input input =
+        beforeEachItem(Text.at(directory, model.text("new")), () -> model.addForeign(database, "resource1", "kept"));
+    final SecurityException refusal = new SecurityException("MODIFY refused");
+    final MutationAuthorizer createOnly = mock(MutationAuthorizer.class);
+    doThrow(refusal).when(createOnly).authorizeWrite(NAME, "resource1");
+
+    final SecurityException raised =
+        assertThrows(SecurityException.class, () -> MutationAuthorization.where(createOnly).call(() -> {
+          streaming(model).run(directory, input);
+          return null;
+        }));
+
+    assertSame(refusal, raised);
+    assertEquals(Set.of("resource1"), resources(database));
   }
 
   private static Creation streaming(final Model model) {
