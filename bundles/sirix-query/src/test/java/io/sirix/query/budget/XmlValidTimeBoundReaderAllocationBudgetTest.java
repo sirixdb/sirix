@@ -45,6 +45,8 @@ import org.junit.jupiter.api.io.TempDir;
 final class XmlValidTimeBoundReaderAllocationBudgetTest {
   private static final int RECORDS = 2_000;
   private static final int RUNS = 5;
+  /** Bytes. Whatever reading a record allocates, it costs at least this much for each of them. */
+  private static final long SMALLEST_OBJECT = 16;
   private static final String FROM = "2027-01-01T00:00:00Z";
   private static final String TO = "2028-01-01T00:00:00Z";
   /** Long enough that parsing it once per row would show, and still one NCName. */
@@ -77,10 +79,7 @@ final class XmlValidTimeBoundReaderAllocationBudgetTest {
         final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store);
         final SirixCompileChain chain = SirixCompileChain.createWithNodeStore(store)) {
       for (final String bound : new String[] {"valid-from", "valid-to"}) {
-        final long none = bytesPerRecord(chain, context, "plain", bound, 0);
-        final long earlier = bytesPerRecord(chain, context, "earlier", bound, 0);
-        assertTrue(earlier <= none, "sdb:" + bound + " on a path of an earlier version: " + earlier
-            + " bytes per record, without a configuration " + none);
+        assertNothingAddedPerRecord(chain, context, bound, "plain", "earlier", 0);
       }
     }
   }
@@ -91,10 +90,7 @@ final class XmlValidTimeBoundReaderAllocationBudgetTest {
         final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store);
         final SirixCompileChain chain = SirixCompileChain.createWithNodeStore(store)) {
       for (final String bound : new String[] {"valid-from", "valid-to"}) {
-        final long shortPath = bytesPerRecord(chain, context, "short", bound, RECORDS);
-        final long longPath = bytesPerRecord(chain, context, "long", bound, RECORDS);
-        assertTrue(longPath <= shortPath,
-            "sdb:" + bound + " with a long path: " + longPath + " bytes per record, with a short one " + shortPath);
+        assertNothingAddedPerRecord(chain, context, bound, "short", "long", RECORDS);
       }
     }
   }
@@ -115,20 +111,35 @@ final class XmlValidTimeBoundReaderAllocationBudgetTest {
     Files.writeString(settings, earlier);
   }
 
-  /** The least of a few runs: the first ones also pay for class loading and page reads. */
-  private static long bytesPerRecord(final SirixCompileChain chain, final SirixQueryContext context,
+  /**
+   * Reading {@code resource} may not allocate one object per record more than reading
+   * {@code reference}. The bytes of whole runs are compared, because an average per record would be
+   * rounded, and a run also allocates what does not depend on the records. The runs alternate, so
+   * that what the JVM compiles meanwhile changes both. The least of a few runs counts: the first ones
+   * also pay for class loading and page reads.
+   */
+  private static void assertNothingAddedPerRecord(final SirixCompileChain chain, final SirixQueryContext context,
+      final String bound, final String reference, final String resource, final long answers) {
+    long expected = Long.MAX_VALUE;
+    long actual = Long.MAX_VALUE;
+    for (int run = 0; run < RUNS; run++) {
+      expected = Math.min(expected, allocatedBytes(chain, context, reference, bound, answers));
+      actual = Math.min(actual, allocatedBytes(chain, context, resource, bound, answers));
+    }
+    assertTrue(actual - expected < SMALLEST_OBJECT * RECORDS, "sdb:" + bound + " of " + RECORDS + " records in '"
+        + resource + "': " + actual + " bytes, in '" + reference + "': " + expected);
+  }
+
+  private static long allocatedBytes(final SirixCompileChain chain, final SirixQueryContext context,
       final String resource, final String bound, final long answers) {
     final String query = "count(for $r in xn:doc('db','" + resource + "')/r/p return sdb:" + bound + "($r))";
     final ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
-    long least = Long.MAX_VALUE;
-    for (int run = 0; run < RUNS; run++) {
-      final Query compiled = new Query(chain, query);
-      final long before = threads.getCurrentThreadAllocatedBytes();
-      final long bounds = ((IntNumeric) compiled.evaluate(context)).longValue();
-      least = Math.min(least, threads.getCurrentThreadAllocatedBytes() - before);
-      assertEquals(answers, bounds, query);
-    }
-    return least / RECORDS;
+    final Query compiled = new Query(chain, query);
+    final long before = threads.getCurrentThreadAllocatedBytes();
+    final long bounds = ((IntNumeric) compiled.evaluate(context)).longValue();
+    final long allocated = threads.getCurrentThreadAllocatedBytes() - before;
+    assertEquals(answers, bounds, query);
+    return allocated;
   }
 
   private static String document(final String from, final String to) {
