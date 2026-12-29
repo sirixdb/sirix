@@ -13,6 +13,7 @@ the text says otherwise.
 - [5. Store sizes with the forms combined](#5-store-sizes-with-the-forms-combined)
 - [6. The list](#6-the-list)
 - [7. Proposed layouts](#7-proposed-layouts)
+- [8. What the build showed](#8-what-the-build-showed)
 - [Choices](#choices)
 - [Not measured](#not-measured)
 - [How to get the numbers again](#how-to-get-the-numbers-again)
@@ -28,8 +29,8 @@ costs more than today:
    reserved by FMT-269) and texts that are whole numbers. 17 % of the GSOD store, 4.6 % of ClickBench (5.9 % when the
    dead records of section 1 are gone). The value part of a read falls to between a fifteenth and three quarters of today's.
 2. **Identifiers packed in the bits of their letters**: 27 % of the JSONBench store, together with the choice of the
-   row form that it makes possible; nothing on the other sets. A comparison costs an eighteenth; reading the text costs about what it costs
-   today, and that is the open point of this form (section 4).
+   row form that it makes possible; nothing on the other sets. A comparison costs an eighteenth. Reading the text costs a little less than
+   today, because the page writes the texts out when it is opened ([what the build showed](#8-what-the-build-showed)).
 3. **The checksum of an older fragment kept in the page behind it**, not again and again in the parent. 16 %, 9 % and
    5.5 % of the three stores with 400 small commits, 0.1 % to 2 % of stores that were loaded.
 
@@ -38,7 +39,7 @@ costs more than today:
    today's main the whole cold opening costs a third to a twenty-sixth of the instructions and fewer bytes, for loaded pages, small ones and merges
    of three fragments, and with that lower bound fewer lines too ([the count](#a-cold-opening-against-todays-main)). Held pages do not change.
 
-The first three are decided and being built. Everything else is smaller than 5 %, makes a read dearer, or both. The largest of these has a place already:
+The first three are decided. The first two are built, as FMT-278 of the branch `claude/row-form-packed-columns-7iynk3`; another session builds the third. Everything else is smaller than 5 %, makes a read dearer, or both. The largest of these has a place already:
 
 - A parent page that stores only the references that changed (FMT-231, flag `0x01`): **59 %** of the ClickBench store
   with 400 small commits, for one more page in a cold read.
@@ -275,7 +276,8 @@ instructions more, which the table does not have.
 | `Title`, 229 B, FSST | 405 | 2,574 | 3.0 / 3.0 | equal |
 | `text` of a post, 102 B, FSST | 498 | 1,831 | 1.8 / 1.8 | equal |
 
-With the 60 to 100 instructions a CID costs about 490 to 530 against 496. **That is a tie, not a gain**, and a build has to show it.
+With the 60 to 100 instructions a CID costs about 490 to 530 against 496. **That is a tie, not a gain**, and a build has to show it. The build showed that it does
+not hold: see [section 8](#8-what-the-build-showed), which replaces these estimates for held pages.
 
 ### Equality with a given text
 
@@ -411,7 +413,7 @@ have a second layer.
 | Order | Encoding | Saves of a whole store | Reads and commits | Format bytes | If it waits | Work and risk |
 |---|---|---|---|---|---|---|
 | 1 | Decimals and whole numbers written as texts | GSOD 17 %, ClickBench 4.6 % (5.9 % without the dead records), others 0 | every counted read cheaper, no more lines | bit 1 of a text descriptor and what follows it | possible: bit 1 is reserved. Pages written until then keep the old form, and a store needs an `incompat` bit | small; encoder, reader, damaged pages |
-| 2 | Letters in bits | JSONBench 27 %, others 0 | equality 1/18; text equal within the error of the estimate; encoding -8 % | one more bit of a text descriptor, now free | possible, but no bit is named for it; the slotted pages of such a store stay | medium; needs the vector kernel to reach a tie |
+| 2 | Letters in bits | JSONBench 27 %, others 0 | a whole read costs 1 % to 4 % fewer instructions than main and no more lines, without vectors; encoding -8 % | one more bit of a text descriptor, now free | possible, but no bit is named for it; the slotted pages of such a store stay | built; the texts are written out when a page is opened |
 | 3 | Checksum of an older fragment in the page behind it | with 400 small commits 16 %, 9 % and 5.5 %; after a load 0.1 % to 2 % | no page more; fewer bytes in each commit | reference block (FMT-228) and envelope of every page kind that has fragments | possible under flag `0x01` of a parent; pages written until then have no checksum to offer, so parents carry both forms | medium; touches record pages, HOT leaves and all four versioning types |
 | 4 | Zstandard over a row page, level 1, where a body has 1 kB and a page saves 20 %; with a trained dictionary per resource or without | 7 % to 47 % with 1 and 2 | every cold opening that was counted costs less than main, by a factor of 3 to 26 in instructions; commits too, at level 1; held pages untouched | flag `0x04` and codec 5 of FMT-260 and FMT-269; the number of the dictionary is in the envelope | possible under the flag; pages written until then stay plain, and GitHub's stay slotted | medium to large: a native library for every platform or a decoder of our own, the place of the dictionaries, their training, and erasure |
 
@@ -460,7 +462,7 @@ of them (FMT-403).
 
 ## 7. Proposed layouts
 
-Proposals for the specification. Nothing of it is decided or built.
+Proposals for the specification. 7.1 and 7.2 are built, with the changes that [section 8](#8-what-the-build-showed) names; where they differ, FMT-278 counts. 7.3 is another session's.
 
 ### 7.1 Numbers in a text column (bit 1)
 
@@ -524,6 +526,46 @@ For FMT-228 and FMT-249.
 - A reader compares the newest fragment with the parent, then each older fragment with the newest, and decodes no byte of a page before its checksum was compared. A missing or a surplus checksum is damage.
 - The checksum of the newest page covers those of the older ones, so what is detected stays the same.
 
+## 8. What the build showed
+
+7.1 and 7.2 are product code on the branch `claude/row-form-packed-columns-7iynk3`: requirement FMT-278 there, and *Packed text columns* in its `docs/ROW_FORM_BUILD.md`.
+Three things came out differently from the proposal:
+
+- **No kernel for letters ties with main without vectors.** The best one takes about 37 instructions for eight letters, and main copies eight bytes with one or two. So a page
+  writes the texts of its packed columns out behind the body when it is opened, each different text once, and a held read copies as main does. Decimals (class 9) stay packed, because
+  reading them is cheaper than main as they are. The price is paid by the opening and by the memory of the page, not by a held read; both stay far below main.
+- **A constant in the middle of the texts is part of 7.2.** It costs nothing at reading, because the texts are written out. That is the `subject/uri` of a like.
+- **A constant is compared as bytes in a column of letters**, at a fixed distance from row to row; in a column of numbers and in a dictionary it is coded once and then compared as a number.
+
+*Whole reads on a held page*, instructions / lines missed in the first cache, main and then the build. Compiled once, without vectors in the kernel, the harness of about 400 instructions on both sides.
+
+| Text | One record after the other, main | build | Random order, main | build |
+|---|---|---|---|---|
+| 8 letters | 1,042 / 4.05 | 1,022 / 3.04 | 2,039 / 15.28 | 2,016 / 15.26 |
+| 24 letters | 1,056 / 4.57 | 1,026 / 3.35 | 2,053 / 16.19 | 2,021 / 15.73 |
+| 59 letters | 1,082 / 5.72 | 1,052 / 4.53 | 2,078 / 17.21 | 2,046 / 16.62 |
+| 128 letters | 1,076 / 7.83 | 1,033 / 6.56 | 2,072 / 19.79 | 2,027 / 18.88 |
+| a whole number | 1,060 / 4.50 | 1,052 / 3.30 | 2,056 / 15.90 | 2,045 / 15.93 |
+
+A read allocates 40 bytes less than on main. Equality and the read as a string show the same differences. Texts that are **not** packed are not covered by this: a
+plain text in a row costs 1,206 / 3.40 where main has 1,151 / 5.07, one record after the other, and 2,184 / 15.39 against 2,200 / 14.98 in random order. The row form had that before; its shortcut for packed columns is open for them too.
+
+*Opening and commit of the same pages with packed columns*, by the real writers, are in `docs/ROW_FORM_BUILD.md` of that branch: of main's instructions the opening takes 9 % and 12 % for a loaded page, 14 % and 18 % for a merge and 45 % and 18 % for a page of a small commit (JSONBench and ClickBench), and a commit 41 % to 51 %; always with fewer lines.
+
+*Whole stores by the real writers*, bytes used of the data file, without indexes (GSOD has a value index and a column).
+
+| Store | Main | Rows without packed columns | Rows with them | Against main |
+|---|---:|---:|---:|---:|
+| GSOD, 90,000 rows | 27,782,043 | 13,848,531 | **9,425,947** | -66 % |
+| ClickBench, 100,000 rows | 91,868,387 | 63,048,698 | **59,089,386** | -36 % |
+| JSONBench, 500,000 posts | 203,770,147 | 195,033,674 | **116,431,682** | -43 % |
+| GitHub, 60,000 events | 167,886,083 | 162,912,603 | **162,906,963** | -3 % |
+| ClickBench, 400 small commits | 35,711,907 | 26,707,107 | **26,168,379** | -27 % |
+| JSONBench, 400 small commits | 22,737,443 | 18,852,026 | **13,209,336** | -42 % |
+| GitHub, 400 small commits | 56,403,163 | 52,133,308 | **52,086,844** | -8 % |
+
+These stores have other settings than those of section 1, so compare within a line. SH1, the law and the XML data were not written again: by section 5 the forms save 0.1 % of SH1 and nothing of the other two.
+
 ## Choices
 
 | Choice | Recommendation | Price of the other one |
@@ -533,6 +575,7 @@ For FMT-228 and FMT-249.
 | Level of Zstandard | 1 | level 3 saves 1 % to 5 % more and makes the commit of a loaded page miss more lines than main |
 | Which of the first class to build | the repair of the import defect first, then 1 and 2 before the freeze, in this order; 3 only if FMT-231 is not planned for the release after 1.0, because it saves most of the same bytes | without 3 the stores with many small commits stay 5 % to 16 % larger until FMT-231 |
 | Checksums of 4 bytes | no | 21 %, 7 % and 6 % of the stores with small commits, 1 % to 4 % of the others. A damaged page is missed once in 4 * 10^9 and not once in 2 * 10^19 |
+| Texts of packed columns on a held page | written out when the page is opened | decoding them at each read saves the memory and the work of the opening, and makes every read of such a text dearer than on main |
 | Letters in bits as a form of its own | yes | waiting for FSST or Zstandard gives similar sizes for JSONBench (114 and 86 against 108 MB of documents), but a read pays for them |
 | Zstandard: with a dictionary or without | with one per resource, trained from the first load, versioned and appended, never overwritten | without: 26 against 15 MB of documents for ClickBench, and twice the instructions to unpack |
 | Place of trained dictionaries, symbol tables per path, whole texts | further sub-tries of the planned ValuePage below the revision root | a slot of the revision root for each |
@@ -549,8 +592,8 @@ inside of the page: an alphabet holds letters and no pieces. The common start of
 - FSST with sorted dictionaries and common starts cut away (FSST+), and FSST with an optimal parse.
 - Prefix filters, `LIKE` and length over a column. By its form, the length is known without decoding for decimals, whole numbers and letters; for FSST only if it is stored; and `LIKE` over FSST has to
   decode each text.
-- The read of the wider packed form: several lengths, or an alphabet for each place.
-- Forms 7.1 and 7.2 inside of the real encoder (their sizes come from every column of every page, written in the exact layout and read back), with damaged bytes, mutation tests and an allocation budget; form 7.3 at all.
+- The read of the wider packed form: several lengths, or an alphabet for each place. A constant part in the middle is built.
+- Form 7.3 at all.
 - XML rows with stored hashes and DeweyIDs, or without inner nodes that can be worked out.
 - Vector decoding of FSST. The kernel here works on 64-bit words.
 - Time. All costs are counts.
