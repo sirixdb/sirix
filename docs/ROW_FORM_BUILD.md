@@ -771,8 +771,9 @@ and back. In half of the histories three of the fields repeat three texts each, 
 | Seeds | Histories | Revisions | Crashes | Complete reads of a revision | Row pages, slotted pages |
 |---|---:|---:|---:|---:|---:|
 | 1 to 17 | 2,584 | 22,991 | 74,034 | 575,273 | 277,692 · 145,615 |
+| 18 to 20, after the last change of the encoder | 456 | 4,093 | 13,894 | 105,891 | 40,658 · 41,414 |
 
-Packed columns that were written: 145,878 with letters, 68,407 with letters in a dictionary, 79,673 with numbers, 69,252 with numbers in a dictionary, 150,454 with decimals.
+Packed columns that were written: 161,925 with letters, 79,208 with letters in a dictionary, 85,284 with numbers, 80,200 with numbers in a dictionary, 167,041 with decimals.
 
 These histories ran on the state with the writer's head and main merged, and found no difference. Before that merge two of them, seed 17 under `INCREMENTAL` with a window of 8, once with slotted pages only, had lost a link or
 a count of a record. The writer's branch did the same without packed columns, and main's repair (#1727) ended it.
