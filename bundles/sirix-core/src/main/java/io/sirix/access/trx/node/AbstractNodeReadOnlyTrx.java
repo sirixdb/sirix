@@ -1213,17 +1213,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   }
 
   /**
-   * The record of a row on which the cursor stands, for a subclass that reads its value. It is {@code null} when the
-   * cursor has a view or a node, which then has the answer.
-   */
-  protected final @Nullable RowRecord rowWithoutView() {
-    return isOnRow()
-        ? rowRecord
-        : null;
-  }
-
-  /**
-   * What answers a question about the current record, or {@code null} if {@link #rowRecord} does. One question tells
+   * What answers a question about the current record, or {@code null} if {@link #currentRow} does. One question tells
    * both: to ask for the row first and for the view after it costs each read of a slot a second look.
    */
   protected final @Nullable ImmutableNode viewUnlessOnRow() {
@@ -1236,14 +1226,16 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     throw new IllegalStateException("An open cursor must have a current node");
   }
 
+  /** The record of the row on which the cursor stands. Only right where {@link #viewUnlessOnRow} is {@code null}. */
+  protected final RowRecord currentRow() {
+    return rowRecord;
+  }
+
   /**
-   * {@link #rowWithoutView} for somebody who takes the value out of the page. Whoever asks for the value a second time
-   * gets the view, which keeps it, so that a value is read twice at most.
+   * {@link #currentRow} for somebody who takes the value out of the page. Whoever asks for the value a second time gets
+   * {@code null} and has to take the view, which keeps the value, so that it is read twice at most.
    */
   protected final @Nullable RowRecord rowForValue() {
-    if (!isOnRow()) {
-      return null;
-    }
     if ((structKeysCached & VALUE_READ) != 0) {
       bindViewOfRow();
       return null;
@@ -1860,7 +1852,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     return structural(getCurrentNodeView());
   }
 
-  private StructNode structural(final ImmutableNode view) {
+  protected final StructNode structural(final ImmutableNode view) {
     return view instanceof StructNode structNode
         ? structNode
         : getStructuralNode();
