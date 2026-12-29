@@ -1,0 +1,397 @@
+/*
+ * Copyright (c) 2026, SirixDB. All rights reserved.
+ */
+package io.sirix.access.node.json;
+
+import io.sirix.access.Databases;
+import io.sirix.access.trx.page.NodeStorageEngineReader;
+import io.sirix.access.trx.page.RowPagesSwitch;
+import io.sirix.api.Database;
+import io.sirix.api.StorageEngineReader;
+import io.sirix.api.json.JsonNodeReadOnlyTrx;
+import io.sirix.api.json.JsonResourceSession;
+import io.sirix.cache.Allocators;
+import io.sirix.cache.MemorySegmentAllocator;
+import io.sirix.index.IndexType;
+import io.sirix.node.NodeKind;
+import io.sirix.node.interfaces.DataRecord;
+import io.sirix.node.interfaces.FlyweightNode;
+import io.sirix.node.interfaces.NameNode;
+import io.sirix.node.interfaces.Node;
+import io.sirix.node.interfaces.NumericValueNode;
+import io.sirix.node.interfaces.StructNode;
+import io.sirix.node.interfaces.ValueNode;
+import io.sirix.node.json.ArrayNode;
+import io.sirix.node.json.BooleanNode;
+import io.sirix.node.json.NumberNode;
+import io.sirix.node.json.ObjectNamedArrayNode;
+import io.sirix.node.json.ObjectNamedBooleanNode;
+import io.sirix.node.json.ObjectNamedNumberNode;
+import io.sirix.node.json.ObjectNamedObjectNode;
+import io.sirix.node.json.ObjectNamedStringNode;
+import io.sirix.node.json.ObjectNode;
+import io.sirix.node.json.StringNode;
+import io.sirix.page.KeyValueLeafPage;
+import io.sirix.settings.VersioningType;
+import io.sirix.spec.Verifies;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Isolated;
+
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
+import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.EnumSet;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.function.Consumer;
+import java.util.function.Function;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * FMT-272, rule 8, for copies: what {@link StorageEngineReader#getRecord} gives for a key of a row page is the node
+ * that it gives for the same key of a slotted page, wherever the reader has gone since. It fails for what it has
+ * not read when its page was given back, and has everything once it was unbound.
+ */
+@Verifies("FMT-272")
+@Isolated
+final class RowCopyConformanceTest {
+
+  /** Two pages, with nodes of every kind, and a third to which the reader goes. */
+  private static final long KEYS = 2_048;
+  private static final int OF_A_KIND = 6;
+  private static final int CLOSED_WITH = 0xA5;
+
+  @TempDir
+  Path directory;
+
+  private Database<JsonResourceSession> slottedDatabase;
+  private Database<JsonResourceSession> rowDatabase;
+  private JsonResourceSession slottedSession;
+  private JsonResourceSession rowSession;
+  private JsonNodeReadOnlyTrx slotted;
+  private JsonNodeReadOnlyTrx rows;
+
+  @BeforeEach
+  void open() {
+    final Path slottedPath = directory.resolve("slotted");
+    final Path rowPath = directory.resolve("rows");
+    RowCursorConformanceTest.write(slottedPath, VersioningType.FULL, 7, 3);
+    try (final RowPagesSwitch _ = RowPagesSwitch.on()) {
+      RowCursorConformanceTest.write(rowPath, VersioningType.FULL, 7, 3);
+    }
+    Databases.clearGlobalCaches();
+    slottedDatabase = Databases.openJsonDatabase(slottedPath);
+    rowDatabase = Databases.openJsonDatabase(rowPath);
+    slottedSession = slottedDatabase.beginResourceSession(RowCursorConformanceTest.RESOURCE);
+    rowSession = rowDatabase.beginResourceSession(RowCursorConformanceTest.RESOURCE);
+    slotted = slottedSession.beginNodeReadOnlyTrx();
+    rows = rowSession.beginNodeReadOnlyTrx();
+  }
+
+  @AfterEach
+  void close() {
+    slotted.close();
+    rows.close();
+    slottedSession.close();
+    rowSession.close();
+    slottedDatabase.close();
+    rowDatabase.close();
+    Databases.clearGlobalCaches();
+  }
+
+  private static DataRecord record(final JsonNodeReadOnlyTrx cursor, final long key) {
+    return cursor.getStorageEngineReader().getRecord(key, IndexType.DOCUMENT, -1);
+  }
+
+  /** The node from the slotted form, which refers to no page. */
+  private DataRecord expected(final long key) {
+    final DataRecord node = record(slotted, key);
+    if (node instanceof FlyweightNode copy) {
+      copy.unbind();
+    }
+    return node;
+  }
+
+  /** A few nodes of each kind that a row has. */
+  private List<Long> keys() {
+    final int[] ofKind = new int[256];
+    final List<Long> keys = new ArrayList<>();
+    final Set<NodeKind> seen = EnumSet.noneOf(NodeKind.class);
+    for (long key = 0; key < KEYS; key++) {
+      if (record(rows, key) instanceof FlyweightNode copy && copy.isBound()
+          && ofKind[((NodeKind) copy.getKind()).getId() & 0xFF]++ < OF_A_KIND) {
+        keys.add(key);
+        seen.add((NodeKind) copy.getKind());
+      }
+    }
+    final Set<NodeKind> missing = EnumSet.copyOf(RowCursorConformanceTest.KINDS);
+    missing.removeAll(seen);
+    // The document root is no record of a row that changes: it has nothing that would be read later.
+    assertEquals(EnumSet.of(NodeKind.JSON_DOCUMENT), missing);
+    return keys;
+  }
+
+  /** The reader goes to another page, the page of the copies is given back, and its memory gets other bytes. */
+  private void giveBackThePages() {
+    final NodeStorageEngineReader reader = (NodeStorageEngineReader) rows.getStorageEngineReader();
+    final Set<KeyValueLeafPage> pages = new HashSet<>();
+    for (long key = 0; key < KEYS; key += 1_024) {
+      record(rows, key + 1);
+      pages.add(reader.getCurrentPage());
+    }
+    record(rows, KEYS + 5);
+    Databases.clearGlobalCaches();
+    pages.forEach(page -> assertTrue(page.isClosed(), "page " + page.getPageKey() + " is still there"));
+    final MemorySegmentAllocator allocator = Allocators.getInstance();
+    final List<MemorySegment> frames = new ArrayList<>();
+    for (int bytes = 1 << 12; bytes <= 1 << 18; bytes <<= 1) {
+      for (int i = 0; i < 8; i++) {
+        final MemorySegment frame = allocator.allocate(bytes);
+        frame.fill((byte) CLOSED_WITH);
+        frames.add(frame);
+      }
+    }
+    frames.forEach(allocator::release);
+  }
+
+  private static List<Method> accessors(final DataRecord node) {
+    return RowCursorConformanceTest.accessorsOf(node.getClass()).stream().filter(RowCursorConformanceTest::isValue).toList();
+  }
+
+  @Test
+  void eachAccessorIsRightWhenItIsAskedFirstAndTheReaderHasGone() {
+    for (final long key : keys()) {
+      final DataRecord expected = expected(key);
+      for (final long next : new long[] {key ^ 1, key + 1_024, KEYS + 5}) {
+        for (final Method accessor : accessors(expected)) {
+          final DataRecord copy = record(rows, key);
+          assertTrue(((FlyweightNode) copy).isBound());
+          assertNotSame(copy, record(rows, next));
+          assertEquals(RowCursorConformanceTest.call(accessor, expected), RowCursorConformanceTest.call(accessor, copy),
+              expected.getKind() + " " + key + ": " + accessor.getName() + " after " + next);
+          assertEquals(RowCursorConformanceTest.call(accessor, expected), RowCursorConformanceTest.call(accessor, copy),
+              expected.getKind() + " " + key + ": " + accessor.getName() + " once more");
+        }
+      }
+    }
+  }
+
+  @Test
+  void textsAndNumbersAreReadIntoTheMemoryOfTheCaller() {
+    for (final long key : keys()) {
+      final DataRecord expected = expected(key);
+      final String node = expected.getKind() + " " + key;
+      if (expected instanceof ValueNode text) {
+        final byte[] value = text.getRawValue();
+        if (expected instanceof StringNode) {
+          assertTrue(((StringNode) record(rows, key)).rawValueEquals(value), node);
+          final byte[] other = Arrays.copyOf(value, value.length + 1);
+          assertFalse(((StringNode) record(rows, key)).rawValueEquals(other), node);
+        } else {
+          for (final int room : new int[] {0, Math.max(0, value.length - 1), value.length, value.length + 3}) {
+            final byte[] bytes = new byte[room];
+            final byte[] found = new byte[room];
+            assertEquals(((ObjectNamedStringNode) expected).readFusedStringUtf8(bytes),
+                ((ObjectNamedStringNode) record(rows, key)).readFusedStringUtf8(found), node + " into " + room);
+            assertArrayEquals(bytes, found, node + " into " + room);
+          }
+        }
+      }
+      if (expected instanceof NumericValueNode) {
+        final long[] number = {7, 7, 7};
+        final long[] found = number.clone();
+        assertEquals(primitive(expected, number), primitive(record(rows, key), found), node);
+        assertArrayEquals(number, found, node);
+      }
+    }
+  }
+
+  private static byte primitive(final DataRecord node, final long[] target) {
+    return node instanceof NumberNode number
+        ? number.readPrimitiveNumber(target, 1)
+        : ((ObjectNamedNumberNode) node).readPrimitiveNumber(target, 1);
+  }
+
+  /** The ways to make a copy free of its page, each of which gives the node to ask afterwards. */
+  private static List<Function<FlyweightNode, DataRecord>> waysToFree() {
+    return List.of(copy -> {
+      copy.unbind();
+      return copy;
+    }, FlyweightNode::toSnapshot, copy -> {
+      image(copy);
+      return copy;
+    }, copy -> {
+      ((Node) copy).setPreviousRevision(((Node) copy).getPreviousRevisionNumber());
+      return copy;
+    }, copy -> {
+      ((Node) copy).setLastModifiedRevision(((Node) copy).getLastModifiedRevisionNumber());
+      return copy;
+    });
+  }
+
+  private static byte[] image(final FlyweightNode node) {
+    final MemorySegment image = MemorySegment.ofArray(new byte[64_000]);
+    return image.asSlice(0, node.serializeToHeap(image, 0, true)).toArray(ValueLayout.JAVA_BYTE);
+  }
+
+  @Test
+  void aCopyThatWasMadeFreeAnswersWhenItsPageIsGone() {
+    final List<Long> keys = keys();
+    final List<Function<FlyweightNode, DataRecord>> ways = waysToFree();
+    final List<DataRecord> free = new ArrayList<>();
+    for (final long key : keys) {
+      for (final Function<FlyweightNode, DataRecord> way : ways) {
+        final DataRecord node = way.apply((FlyweightNode) record(rows, key));
+        assertFalse(((FlyweightNode) node).isBound(), node.getKind() + " " + key);
+        free.add(node);
+      }
+    }
+    giveBackThePages();
+    for (int i = 0; i < free.size(); i++) {
+      final long key = keys.get(i / ways.size());
+      final String node = "node " + key + " made free by way " + i % ways.size();
+      assertEquals(RowCursorConformanceTest.answers(expected(key)), RowCursorConformanceTest.answers(free.get(i)), node);
+      assertArrayEquals(image((FlyweightNode) expected(key)), image((FlyweightNode) free.get(i)), node);
+    }
+  }
+
+  @Test
+  void aCopySaysThatItsPageWasGivenBackAndGivesNoOtherAnswer() {
+    final List<Long> keys = keys();
+    final List<DataRecord> copies = new ArrayList<>();
+    keys.forEach(key -> copies.add(record(rows, key)));
+    final List<Consumer<DataRecord>> late = List.of(copy -> ((Node) copy).getPreviousRevisionNumber(),
+        copy -> ((Node) copy).getLastModifiedRevisionNumber(), copy -> ((FlyweightNode) copy).unbind(),
+        copy -> ((FlyweightNode) copy).toSnapshot(), copy -> image((FlyweightNode) copy),
+        copy -> ((Node) copy).setPreviousRevision(1), copy -> ((Node) copy).setLastModifiedRevision(1));
+    giveBackThePages();
+    for (int i = 0; i < copies.size(); i++) {
+      final DataRecord copy = copies.get(i);
+      final DataRecord expected = expected(keys.get(i));
+      final String node = expected.getKind() + " " + keys.get(i);
+      for (final Consumer<DataRecord> question : late) {
+        refused(() -> question.accept(copy), node);
+      }
+      switch (copy) {
+        case StringNode text -> {
+          refused(text::getRawValue, node);
+          refused(text::getValue, node);
+          refused(() -> text.rawValueEquals(((StringNode) expected).getRawValue()), node);
+        }
+        case ObjectNamedStringNode text -> {
+          refused(text::getRawValue, node);
+          refused(() -> text.readFusedStringUtf8(new byte[9_000]), node);
+        }
+        case NumberNode number -> {
+          refused(number::getValue, node);
+          refused(() -> primitive(number, new long[3]), node);
+        }
+        case ObjectNamedNumberNode number -> {
+          refused(number::getValue, node);
+          refused(() -> primitive(number, new long[3]), node);
+        }
+        case BooleanNode value -> refused(value::getValue, node);
+        case ObjectNamedBooleanNode value -> refused(value::getValue, node);
+        default -> {
+          // The other kinds have no value.
+        }
+      }
+      final StructNode structure = (StructNode) copy;
+      refused(structure::getParentKey, node);
+      refused(structure::getLeftSiblingKey, node);
+      refused(structure::getRightSiblingKey, node);
+      if (expected instanceof ObjectNode || expected instanceof ArrayNode || expected instanceof ObjectNamedObjectNode
+          || expected instanceof ObjectNamedArrayNode) {
+        refused(structure::getFirstChildKey, node);
+        refused(structure::getLastChildKey, node);
+        refused(structure::getChildCount, node);
+        refused(structure::getDescendantCount, node);
+      }
+      if (copy instanceof NameNode named) {
+        refused(named::getLocalNameKey, node);
+        refused(named::getPathNodeKey, node);
+      }
+      assertEquals(keys.get(i), copy.getNodeKey());
+      assertEquals(expected.getKind(), copy.getKind());
+    }
+  }
+
+  private static void refused(final Runnable question, final String node) {
+    final String message = assertThrows(IllegalStateException.class, question::run, node).getMessage();
+    assertTrue(message.contains("was given back"), node + ": " + message);
+  }
+
+  @Test
+  void aChangeOfACopyLeavesTheRestAsItWas() {
+    for (final long key : keys()) {
+      final Node expected = (Node) expected(key);
+      final Node previous = (Node) record(rows, key);
+      previous.setPreviousRevision(4_711);
+      expected.setPreviousRevision(4_711);
+      assertEquals(RowCursorConformanceTest.answers((DataRecord) expected), RowCursorConformanceTest.answers((DataRecord) previous),
+          "node " + key);
+      final Node last = (Node) record(rows, key);
+      final Node expectedLast = (Node) expected(key);
+      last.setLastModifiedRevision(4_712);
+      expectedLast.setLastModifiedRevision(4_712);
+      changeValue(last);
+      changeValue(expectedLast);
+      assertEquals(RowCursorConformanceTest.answers((DataRecord) expectedLast), RowCursorConformanceTest.answers((DataRecord) last),
+          "node " + key);
+      // The value first: the revisions are still those of the page.
+      final Node changed = (Node) record(rows, key);
+      final Node expectedChanged = (Node) expected(key);
+      changeValue(changed);
+      changeValue(expectedChanged);
+      assertEquals(RowCursorConformanceTest.answers((DataRecord) expectedChanged),
+          RowCursorConformanceTest.answers((DataRecord) changed), "node " + key);
+      assertArrayEquals(image((FlyweightNode) expectedChanged), image((FlyweightNode) changed), "node " + key);
+      // And the page has not changed.
+      assertEquals(RowCursorConformanceTest.answers(expected(key)), RowCursorConformanceTest.answers(record(rows, key)), "node " + key);
+    }
+  }
+
+  private static void changeValue(final Node node) {
+    switch (node) {
+      case ValueNode text -> text.setRawValue("another".getBytes(StandardCharsets.UTF_8));
+      case NumericValueNode number -> number.setValue(12_345);
+      case BooleanNode value -> value.setValue(!value.getValue());
+      case ObjectNamedBooleanNode value -> value.setValue(!value.getValue());
+      default -> {
+        // The other kinds have no value.
+      }
+    }
+  }
+
+  /** Whoever fills a node anew does not want its old page to be read, nor to be asked for. */
+  @Test
+  void aCopyWhoseBindingWasClearedDoesNotReadThePage() {
+    final List<DataRecord> copies = new ArrayList<>();
+    keys().forEach(key -> copies.add(record(rows, key)));
+    giveBackThePages();
+    for (final DataRecord copy : copies) {
+      ((FlyweightNode) copy).clearBinding();
+      assertFalse(((FlyweightNode) copy).isBound());
+      ((Node) copy).setPreviousRevision(21);
+      ((Node) copy).setLastModifiedRevision(22);
+      changeValue((Node) copy);
+      assertEquals(21, ((Node) copy).getPreviousRevisionNumber());
+      assertEquals(22, ((Node) copy).getLastModifiedRevisionNumber());
+    }
+  }
+}

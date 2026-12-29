@@ -94,6 +94,20 @@ public final class FlyweightNodeFactory {
   }
 
   /**
+   * Create a node for a record of a row page that reads the page when it is asked and does not hold it, see
+   * {@link FlyweightNode#referToRow}.
+   *
+   * @param record neither a removed marker nor one with its value in an overflow page
+   * @param hashFunction the hash function from resource config
+   */
+  public static FlyweightNode createForRow(final RowRecord record, final LongHashFunction hashFunction) {
+    final AbstractFlyweightNode node =
+        (AbstractFlyweightNode) createShell(record.kind(), record.nodeKey(), hashFunction);
+    node.referToRow(record);
+    return node;
+  }
+
+  /**
    * Create a minimal flyweight node shell for binding. The shell has only nodeKey and hashFunction
    * initialized. All other fields will be read from page memory after bind().
    */

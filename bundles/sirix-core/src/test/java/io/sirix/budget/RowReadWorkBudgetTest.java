@@ -15,7 +15,9 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.format.ParentPageStores;
 import io.sirix.format.ParentPageStores.StoredPage;
 import io.sirix.index.IndexType;
+import io.sirix.node.NodeKind;
 import io.sirix.node.interfaces.DataRecord;
+import io.sirix.node.json.ObjectNamedNumberNode;
 import io.sirix.page.PageKind;
 import io.sirix.page.RowPagesInStores;
 import io.sirix.service.json.shredder.JsonShredder;
@@ -34,6 +36,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.function.ToLongFunction;
 
@@ -221,6 +224,56 @@ final class RowReadWorkBudgetTest {
       WorkCapture.of(EngineWorkCounters.ROW_READS).call(() -> reader.getRecord(0, IndexType.DOCUMENT, -1)).work()
                  .assertExactly(EngineWorkCounters.ROW_PAGE_LOOKUPS, 1, "the document root")
                  .assertZero(EngineWorkCounters.ROW_LONG_WAYS, "the document root");
+    }
+  }
+
+  private static <T> WorkReport work(final WorkCapture.ThrowingSupplier<T> read) throws Exception {
+    return WorkCapture.of(EngineWorkCounters.ROW_READS).call(read).work();
+  }
+
+  /** A copy reads nothing of its record before it is asked, and then only what it is asked for. */
+  @Test
+  void aCopyReadsWhatItIsAskedFor() throws Exception {
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(rows(VersioningType.FULL));
+        final JsonResourceSession session = database.beginResourceSession("resource");
+        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx()) {
+      final StorageEngineReader reader = cursor.getStorageEngineReader();
+      long key = KEY;
+      while (!cursor.moveTo(key) || cursor.getKind() != NodeKind.OBJECT_NAMED_NUMBER) {
+        key++;
+      }
+      final long number = key;
+      reader.getRecord(KEY - (1L << Constants.NDP_NODE_COUNT_EXPONENT), IndexType.DOCUMENT, -1);
+      final WorkCapture.Captured<DataRecord> made =
+          WorkCapture.of(EngineWorkCounters.ROW_READS).call(() -> reader.getRecord(number, IndexType.DOCUMENT, -1));
+      final ObjectNamedNumberNode copy = (ObjectNamedNumberNode) made.result();
+      made.work().assertExactly(EngineWorkCounters.ROW_LOOKUPS, 1, "the row of the record")
+          // The page says where the row and its shape are, and the shape which kind the record has.
+          .assertExactly(EngineWorkCounters.ROW_SHAPE_LONGS, 1, "nothing but the kind")
+          .assertExactly(EngineWorkCounters.ROW_PAGE_LONGS, 4, "nothing of the record");
+      for (final WorkReport link : List.of(work(copy::getParentKey), work(copy::getLeftSiblingKey),
+          work(copy::getRightSiblingKey), work(copy::getNameKey), work(copy::getPathNodeKey))) {
+        link.assertExactly(EngineWorkCounters.ROW_SHAPE_LONGS, 1, "one field of the shape")
+            .assertExactly(EngineWorkCounters.ROW_PAGE_LONGS, 1, "where the shape is");
+      }
+      for (final WorkReport revision : List.of(work(copy::getPreviousRevisionNumber),
+          work(copy::getLastModifiedRevisionNumber))) {
+        revision.assertExactly(EngineWorkCounters.ROW_SHAPE_LONGS, 0, "a revision is no matter of the shape")
+                .assertExactly(EngineWorkCounters.ROW_PAGE_LONGS, 5, "one revision");
+      }
+      work(copy::getValue).assertExactly(EngineWorkCounters.ROW_SHAPE_LONGS, 1, "which value it is")
+                          .assertExactly(EngineWorkCounters.ROW_PAGE_LONGS, 5, "the value");
+      work(copy::getValue).assertZero(EngineWorkCounters.ROW_PAGE_LONGS, "the copy keeps the value");
+      work(() -> {
+        copy.unbind();
+        return copy;
+      }).assertExactly(EngineWorkCounters.ROW_SHAPE_LONGS, 3, "each long of the shape once")
+        .assertExactly(EngineWorkCounters.ROW_PAGE_LONGS, 10, "where the shape is, and both revisions");
+      for (final WorkReport after : List.of(work(copy::getParentKey), work(copy::getPreviousRevisionNumber),
+          work(copy::getNameKey))) {
+        after.assertZero(EngineWorkCounters.ROW_SHAPE_LONGS, "the copy has everything")
+             .assertZero(EngineWorkCounters.ROW_PAGE_LONGS, "the copy has everything");
+      }
     }
   }
 

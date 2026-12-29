@@ -2793,8 +2793,13 @@ shapes byte for byte with those of a build in which the feature cannot be reache
    not read a link before it is asked for one. A view may read everything when it is asked, from the page that the
    cursor holds. If the cursor has gone to another record of the page by then, the view MUST still speak of its own
    record; if it has left the page, the view MUST fail or answer for its own record. A record whose value is in an
-   overflow page is not on the page: the cursor that goes there holds the page no longer, and nobody may read it. A copy that outlives
-   the position of the cursor MUST NOT refer to the page.
+   overflow page is not on the page: the cursor that goes there holds the page no longer, and nobody may read it.
+
+   A *copy* is a node that a reader gives for a key without a cursor. It has its key and its kind at once.
+   Everything else it MAY read from the page when it is asked, wherever the reader has gone since, as a copy of a slot does. It MUST NOT hold the page for that. If the page was given back by then, the copy MUST
+   fail with an error that says so, and MUST NOT answer from memory that may belong to another page. While a copy refers to a page it MUST
+   say that it is bound. A copy that was unbound, changed, written or taken a snapshot of while the page was there has everything,
+   MUST NOT refer to the page any more, and answers every accessor after the page was given back.
 
 9. *Values.* A number has the type of its tag and the same bits. A text has the bytes it was written with;
    a text that is stored as a time is written from the table of months (FMT-263), and as a number it is what any
@@ -2812,7 +2817,8 @@ shapes byte for byte with those of a build in which the feature cannot be reache
     none, which sends it to the page itself.
 
 *Work.* A move of the cursor, reading a number, a link, a name or a revision allocates nothing. Reading a
-text allocates the text and nothing else. A text that repeats on the page is found without reading the
+text allocates the text and nothing else. A copy of a record allocates the node, and the guard of the page when that is not the page
+the reader holds. It reads nothing of the record before it is asked, and then only what it is asked for. A text that repeats on the page is found without reading the
 descriptor of its dictionary. A reader of row pages reads the pages that a reader of the slotted form reads,
 and once for each opened resource the segments of the shape table. Reading a page of the slotted form takes no instruction, no byte and no
 page read more than in a build without row pages, but for one test of a field where a page is loaded.
@@ -2822,7 +2828,8 @@ when somebody asks for it. A step of an axis asks for the pages that it asks for
 
 **Acceptance criteria.** Rules 1, 7, 8 and 9: for every record kind, value class and link form compare
 every accessor with the view of the slotted form, for pages written by hand and for arbitrary pages, through a page and
-through a cursor over a store. Rule 2: a page with a slot in each state. Rule 3: the memory
+through a cursor over a store. Rule 8 for copies: ask each accessor of each kind first, after the reader has gone to another record
+and to another page, after the page was given back and its memory was written over, unbound and not. Rule 2: a page with a slot in each state. Rule 3: the memory
 of a page before and after opening and closing, tables of two pages that differ only in the records of a shape, and each damaged
 page of FMT-268. Rule 4: a page with the number behind the last one. Rule 5: moves to every slot in random
 order, with 1, 5, 6, 64, 65 and 1,024 rows. Rule 6: arbitrary chains of 1 to 8 fragments of both forms against a model that

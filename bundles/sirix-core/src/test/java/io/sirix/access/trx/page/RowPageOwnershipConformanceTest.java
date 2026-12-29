@@ -21,6 +21,7 @@ import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexType;
 import io.sirix.node.NodeKind;
 import io.sirix.node.interfaces.DataRecord;
+import io.sirix.node.interfaces.FlyweightNode;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.row.ShapeTable;
 import io.sirix.service.json.shredder.JsonShredder;
@@ -41,6 +42,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -220,6 +222,8 @@ final class RowPageOwnershipConformanceTest {
           assertNotNull(record);
           assertEquals(key, record.getNodeKey());
           assertEquals(cursor.getKind(), record.getKind());
+          // Nobody holds the page for it, so it must not need the page.
+          assertFalse(record instanceof FlyweightNode copy && copy.isBound(), "node " + key);
         }
         found[there
             ? 1

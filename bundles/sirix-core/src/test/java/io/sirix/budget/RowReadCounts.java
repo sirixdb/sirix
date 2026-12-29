@@ -13,8 +13,15 @@ import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.index.IndexType;
 import io.sirix.node.NodeKind;
+import io.sirix.node.interfaces.DataRecord;
 import io.sirix.node.interfaces.FlyweightNode;
+import io.sirix.node.interfaces.NameNode;
+import io.sirix.node.interfaces.Node;
+import io.sirix.node.interfaces.NumericValueNode;
+import io.sirix.node.interfaces.StructNode;
+import io.sirix.node.interfaces.ValueNode;
 import io.sirix.node.interfaces.immutable.ImmutableNode;
+import io.sirix.node.json.ObjectNamedBooleanNode;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.Constants;
 import io.sirix.settings.VersioningType;
@@ -32,6 +39,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.SplittableRandom;
 import java.util.concurrent.TimeUnit;
+import java.util.function.ToLongFunction;
 
 /**
  * Counts what a read costs on pages of today's form and on row pages (FMT-272, <em>Work</em>): the
@@ -199,7 +207,25 @@ public final class RowReadCounts {
       }
       return node.getParentKey();
     }, keys(all, order)));
+    // A copy with another field read than a link, for each kind of place where a page of rows has one.
+    works.put("record-previous", copy(Node::getPreviousRevisionNumber, keys(all, order)));
+    works.put("record-changed", copy(Node::getLastModifiedRevisionNumber, keys(all, order)));
+    works.put("record-name", copy(node -> ((NameNode) node).getPathNodeKey(), fields));
+    works.put("record-text", copy(node -> ((ValueNode) node).getRawValue().length, fields));
+    works.put("record-time", copy(node -> ((ValueNode) node).getRawValue().length, keys(times, order)));
+    works.put("record-number", copy(node -> ((NumericValueNode) node).getValue().intValue(),
+        keys(byKind.get(NodeKind.OBJECT_NAMED_NUMBER), order)));
+    works.put("record-boolean", copy(node -> ((ObjectNamedBooleanNode) node).getValue()
+        ? 1
+        : 0, keys(byKind.get(NodeKind.OBJECT_NAMED_BOOLEAN), order)));
+    works.put("record-children", copy(node -> ((StructNode) node).getChildCount(),
+        keys(byKind.get(NodeKind.OBJECT), order)));
     return works;
+  }
+
+  private static Work copy(final ToLongFunction<Node> field, final long[] keys) {
+    return new Work((on, key) -> field.applyAsLong(
+        (Node) on.getStorageEngineReader().<DataRecord>getRecord(key, IndexType.DOCUMENT, -1)), keys);
   }
 
   private static long run(final Work work, final JsonNodeReadOnlyTrx cursor) {

@@ -78,7 +78,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Isolated
 final class RowCursorConformanceTest {
 
-  private static final String RESOURCE = "resource";
+  static final String RESOURCE = "resource";
 
   private static final String[] TEXTS = {"", "x", "same", "same", "2024-02-29", "2024-02-29T23:59:59Z",
       "2024-02-29T23:59:59.123Z", "2023-02-29", "0001-01-01", "9999-12-31T23:59:59.999Z", "4711", "-0", "1e5",
@@ -89,7 +89,7 @@ final class RowCursorConformanceTest {
       BigInteger.TWO.pow(200).negate(), BigInteger.TEN.pow(5_000)};
 
   /** All kinds of FMT-261 but the document root, which every store has. */
-  private static final Set<NodeKind> KINDS = EnumSet.of(NodeKind.JSON_DOCUMENT, NodeKind.OBJECT, NodeKind.ARRAY,
+  static final Set<NodeKind> KINDS = EnumSet.of(NodeKind.JSON_DOCUMENT, NodeKind.OBJECT, NodeKind.ARRAY,
       NodeKind.STRING_VALUE, NodeKind.NUMBER_VALUE, NodeKind.BOOLEAN_VALUE, NodeKind.NULL_VALUE,
       NodeKind.OBJECT_NAMED_OBJECT, NodeKind.OBJECT_NAMED_ARRAY, NodeKind.OBJECT_NAMED_STRING,
       NodeKind.OBJECT_NAMED_NUMBER, NodeKind.OBJECT_NAMED_BOOLEAN, NodeKind.OBJECT_NAMED_NULL);
@@ -113,7 +113,7 @@ final class RowCursorConformanceTest {
     Databases.clearGlobalCaches();
   }
 
-  private static List<Method> accessorsOf(final Class<?> type) {
+  static List<Method> accessorsOf(final Class<?> type) {
     return Stream.of(type.getMethods())
                  .filter(method -> method.getParameterCount() == 0 && !method.isBridge()
                      && !Modifier.isStatic(method.getModifiers()) && method.getReturnType() != void.class
@@ -171,10 +171,10 @@ final class RowCursorConformanceTest {
     writer.insertObjectRecordAsFirstChild("deep", new NumberValue(number / 2.0));
   }
 
-  private static final int REVISIONS = 5;
+  static final int REVISIONS = 5;
 
   /** Revisions of a document over several pages, by operations that a seed decides. */
-  private static void write(final Path path, final VersioningType versioning, final long seed,
+  static void write(final Path path, final VersioningType versioning, final long seed,
       final int revisions) {
     final Random random = new Random(seed);
     try (final Database<JsonResourceSession> database = create(path, versioning);
@@ -234,7 +234,7 @@ final class RowCursorConformanceTest {
 
   // ------------------------------------------------------------------------------------- comparison
 
-  private static Object call(final Method method, final Object receiver) {
+  static Object call(final Method method, final Object receiver) {
     try {
       final Object result = method.invoke(receiver);
       return switch (result) {
@@ -260,7 +260,7 @@ final class RowCursorConformanceTest {
   }
 
   /** What the record itself says, by all accessors of its type whose answers are values. */
-  private static String answers(final DataRecord record) {
+  static String answers(final DataRecord record) {
     final StringBuilder answers = new StringBuilder(record.getClass().getSimpleName()).append('\n');
     for (final Method accessor : accessorsOf(record.getClass())) {
       if (isValue(accessor)) {
@@ -477,7 +477,7 @@ final class RowCursorConformanceTest {
     return ((InternalNodeReadOnlyTrx<?>) cursor).getStructuralNodeView();
   }
 
-  private static boolean isValue(final Method accessor) {
+  static boolean isValue(final Method accessor) {
     final Class<?> type = accessor.getReturnType();
     return (type.isPrimitive() || type == String.class || type == byte[].class || type == Number.class
         || type.isEnum())

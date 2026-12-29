@@ -9,6 +9,7 @@ import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.page.RowPagesSwitch;
 import io.sirix.api.Database;
+import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
@@ -21,6 +22,9 @@ import io.sirix.page.row.RowRecordFixture;
 import io.sirix.page.row.ShapeAppender;
 import io.sirix.page.row.ShapeTable;
 import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.index.IndexType;
+import io.sirix.node.NodeKind;
+import io.sirix.node.interfaces.FlyweightNode;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -29,6 +33,7 @@ import org.junit.jupiter.api.parallel.Isolated;
 import java.lang.management.ManagementFactory;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -46,6 +51,7 @@ final class RowReadAllocationBudgetTest {
 
   private static final int OPERATIONS = 200;
   private static final int SECOND_FRAME = 200;
+  private static final int COPIES = 1_000;
   private static final byte[] TIME = RowRecordFixture.text("2024-02-29T10:11:12Z");
 
   @TempDir
@@ -187,6 +193,81 @@ final class RowReadAllocationBudgetTest {
           });
       assertEquals(once * OPERATIONS, windows.results()[0]);
       assertEquals(expanded, RowLeaf.expandedPages(), "the page made its slotted form");
+    }
+  }
+
+  private static void writeObjects(final Path file) {
+    Databases.createJsonDatabase(new DatabaseConfiguration(file));
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(file)) {
+      database.createResource(ResourceConfiguration.newBuilder("r").build());
+      try (final JsonResourceSession session = database.beginResourceSession("r");
+          final JsonNodeTrx writer = session.beginNodeTrx()) {
+        final StringBuilder document = new StringBuilder("[0");
+        for (int i = 1; i < 800; i++) {
+          document.append(",{\"n\":").append(1_000_000 + i).append(",\"t\":\"text ").append(i).append("\",\"b\":true,\"z\":null}");
+        }
+        writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(document.append(']').toString()));
+      }
+    }
+    Databases.clearGlobalCaches();
+  }
+
+  /**
+   * The bytes of a thousand copies of records of one kind.
+   *
+   * @param kept whether each is unbound, so that it has everything
+   * @param pages how many pages they come from in turn
+   */
+  private static long bytesOfCopies(final Path file, final NodeKind kind, final boolean kept, final int pages) {
+    final ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(file);
+        final JsonResourceSession session = database.beginResourceSession("r");
+        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx()) {
+      final long[] keys = new long[COPIES];
+      for (int i = 0; i < COPIES; i++) {
+        keys[i] = (1 + i % pages) * (long) PageLayout.SLOT_COUNT + i % 100 * 7;
+        while (!cursor.moveTo(keys[i]) || cursor.getKind() != kind) {
+          keys[i]++;
+        }
+      }
+      final StorageEngineReader reader = cursor.getStorageEngineReader();
+      long least = Long.MAX_VALUE;
+      for (int round = 0; round < 10; round++) {
+        long sum = 0;
+        final long before = threads.getCurrentThreadAllocatedBytes();
+        for (final long key : keys) {
+          final FlyweightNode copy = (FlyweightNode) reader.getRecord(key, IndexType.DOCUMENT, -1);
+          if (kept) {
+            copy.unbind();
+          }
+          sum += copy.getNodeKey();
+        }
+        least = Math.min(least, threads.getCurrentThreadAllocatedBytes() - before);
+        assertEquals(Arrays.stream(keys).sum(), sum);
+      }
+      return least;
+    }
+  }
+
+  /** A copy of a row does not cost a byte more than one of a slot, on the page that is held and on another, kept or not. */
+  @Test
+  void aCopyAllocatesNoMoreThanOneOfASlot() {
+    final Path slotted = directory.resolve("slotted");
+    final Path rows = directory.resolve("rows");
+    writeObjects(slotted);
+    try (final RowPagesSwitch _ = RowPagesSwitch.on()) {
+      writeObjects(rows);
+    }
+    for (final NodeKind kind : List.of(NodeKind.OBJECT, NodeKind.OBJECT_NAMED_NUMBER, NodeKind.OBJECT_NAMED_STRING,
+        NodeKind.OBJECT_NAMED_BOOLEAN, NodeKind.OBJECT_NAMED_NULL)) {
+      for (final int pages : new int[] {1, 2}) {
+        for (final boolean kept : new boolean[] {false, true}) {
+          final long today = bytesOfCopies(slotted, kind, kept, pages);
+          final long bytes = bytesOfCopies(rows, kind, kept, pages);
+          assertTrue(bytes <= today, COPIES + " copies of " + kind + " from " + pages + " pages, kept " + kept + ": " + bytes
+              + " bytes, of slots " + today);
+        }
+      }
     }
   }
 

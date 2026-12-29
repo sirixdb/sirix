@@ -163,8 +163,32 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    */
   private static final boolean DEBUG_PATH_SUMMARY = DiagnosticSettings.PATH_SUMMARY_DEBUG;
 
-  private record RecordPage(int index, IndexType indexType, long recordPageKey, int revision,
-      PageReference pageReference, KeyValueLeafPage page) {
+  /**
+   * The page that a reader found last for one index. It is a hint: the page is not held by it, so each use takes a
+   * guard first. The one of the document tree is filled again for each page, because a reader at random keys has a new
+   * one with each record.
+   */
+  private static final class RecordPage {
+    private final int index;
+    private long recordPageKey;
+    private final int revision;
+    private PageReference pageReference;
+    private KeyValueLeafPage page;
+
+    private RecordPage(final int index, final long recordPageKey, final int revision,
+        final PageReference pageReference, final KeyValueLeafPage page) {
+      this.index = index;
+      this.recordPageKey = recordPageKey;
+      this.revision = revision;
+      this.pageReference = pageReference;
+      this.page = page;
+    }
+
+    private void set(final long otherPageKey, final PageReference reference, final KeyValueLeafPage other) {
+      recordPageKey = otherPageKey;
+      pageReference = reference;
+      page = other;
+    }
   }
 
   /**
@@ -676,7 +700,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
           // The page of the last record, whose rows nobody can take away: the rest was looked at when they were kept.
           final RowRecord record = requireNonNull(rowRecord);
           if (record.moveToKey(rows, recordKey) > 0) {
-            return (DataRecord) FlyweightNodeFactory.createFromRow(record, resourceConfig.nodeHashFunction);
+            return copy(record);
           }
         }
       }
@@ -687,14 +711,16 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       }
     }
     RowFormDiagnostics.pageLookup();
-    reusableIndexLogKey.setIndexType(IndexType.DOCUMENT)
-                       .setRecordPageKey(recordPageKey)
-                       .setIndexNumber(index)
-                       .setRevisionNumber(revisionNumber);
-    final KeyValueLeafPage page =
-        pageOfRecord(getRecordPage(reusableIndexLogKey, true), recordKey, recordPageKey, IndexType.DOCUMENT);
+    KeyValueLeafPage page = documentPageInMemory(recordPageKey);
     if (page == null) {
-      return null;
+      reusableIndexLogKey.setIndexType(IndexType.DOCUMENT)
+                         .setRecordPageKey(recordPageKey)
+                         .setIndexNumber(index)
+                         .setRevisionNumber(revisionNumber);
+      page = pageOfRecord(getRecordPage(reusableIndexLogKey, true), recordKey, recordPageKey, IndexType.DOCUMENT);
+      if (page == null) {
+        return null;
+      }
     }
     if (page.holdsRows()) {
       final PageGuard guard = currentPageGuard;
@@ -703,12 +729,66 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         if (rows != null) {
           final RowRecord record = requireNonNull(rowRecord);
           if (record.moveToRow(rows, recordKey) > 0) {
-            return (DataRecord) FlyweightNodeFactory.createFromRow(record, resourceConfig.nodeHashFunction);
+            return copy(record);
           }
         }
       }
     }
     return checkItemIfDeleted(getSlottedValue(page, recordKey));
+  }
+
+  /**
+   * {@link #loadRecordPage} for a document page that is in memory with all indirect pages above it, without what that
+   * asks for other indexes and other states of a page. The guard of this reader is on the page then.
+   *
+   * @return the page, or {@code null} if it has to be found the long way: the writer has its own pages, and a page can
+   *         be absent, not loaded, evicted, or in need of its global strings
+   */
+  private @Nullable KeyValueLeafPage documentPageInMemory(final long recordPageKey) {
+    if (trxIntentLog != null) {
+      return null;
+    }
+    ensureFsstSymbolTablesLoaded(); // it looks for other pages, so before this one is held
+    final PageReference reference = documentPageReferenceInMemory(recordPageKey);
+    if (reference == null || !(reference.getPage() instanceof KeyValueLeafPage page) || !page.tryAcquireGuard()) {
+      return null;
+    }
+    if (!page.isReadable() || page.needsGlobalStringResolution()) {
+      page.releaseGuard();
+      return null;
+    }
+    closeCurrentPageGuard();
+    currentPageGuard = PageGuard.wrapAlreadyGuarded(page);
+    final RecordPage recent = mostRecentDocumentPage;
+    if (recent != null && recent.revision == revisionNumber) {
+      recent.set(recordPageKey, reference, page);
+    } else {
+      mostRecentDocumentPage = new RecordPage(-1, recordPageKey, revisionNumber, reference, page);
+    }
+    return page;
+  }
+
+  /** The reference of a document page if all indirect pages above it are in memory, otherwise {@code null}. */
+  private @Nullable PageReference documentPageReferenceInMemory(final long recordPageKey) {
+    PageReference reference = rootPage.getIndirectDocumentIndexPageReference();
+    final int[] exponents = Constants.INP_LEVEL_PAGE_COUNT_EXPONENT;
+    final int levels = rootPage.getCurrentMaxLevelOfDocumentIndexIndirectPages();
+    if (levels == 0) {
+      return null;
+    }
+    long inLevel = recordPageKey;
+    for (int level = exponents.length - levels; level < exponents.length; level++) {
+      final long offset = inLevel >>> exponents[level];
+      if (offset >= Constants.INP_REFERENCE_COUNT || !(reference.getPage() instanceof IndirectPage indirect)) {
+        return null;
+      }
+      reference = indirect.referenceAt((int) offset);
+      if (reference == null) {
+        return null;
+      }
+      inLevel -= offset << exponents[level];
+    }
+    return reference;
   }
 
   /**
@@ -722,7 +802,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     if (recent == null || guard == null || recent.recordPageKey != recordPageKey || recent.revision != revisionNumber) {
       return null;
     }
-    final KeyValueLeafPage page = recent.page();
+    final KeyValueLeafPage page = recent.page;
     return guard.page() == page && !guard.isClosed() && page.isReadable() && !page.needsGlobalStringResolution()
         ? page
         : null;
@@ -865,7 +945,26 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   }
 
   /**
-   * A record of a page of rows, which does not need the page any more (FMT-272, rules 2 and 8).
+   * A node for the record that the reader of rows has moved to (FMT-272, rule 8). A reader of a revision is asked for a
+   * field or two, so the node reads those when they are wanted. A write transaction makes each of its nodes free of the
+   * page at once, and the reader of rows, which has just been there, gives everything for less.
+   */
+  private DataRecord copy(final RowRecord record) {
+    return (DataRecord) (trxIntentLog == null
+        ? FlyweightNodeFactory.createForRow(record, resourceConfig.nodeHashFunction)
+        : FlyweightNodeFactory.createFromRow(record, resourceConfig.nodeHashFunction));
+  }
+
+  /** The same record, which needs its page no longer. */
+  private static @Nullable DataRecord freeOfPage(final @Nullable DataRecord record) {
+    if (record instanceof FlyweightNode copy) {
+      copy.unbind();
+    }
+    return record;
+  }
+
+  /**
+   * A record of a page of rows (FMT-272, rules 2 and 8).
    *
    * @return {@code null} if the page itself does not have the record, and then its overflow page may
    */
@@ -887,7 +986,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       case RowRecord.REMOVED -> new DeletedNode(
           new NodeDelegate(nodeKey, 0, resourceConfig.nodeHashFunction, 0, 0, (SirixDeweyID) null));
       case RowRecord.OVERFLOW -> null;
-      default -> (DataRecord) FlyweightNodeFactory.createFromRow(record, resourceConfig.nodeHashFunction);
+      default -> copy(record);
     };
   }
 
@@ -1621,10 +1720,10 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     }
   }
 
-  /** The record as an object, because a page of rows has no bytes of it; releases the guard. */
+  /** The record as an object that has everything, because a page of rows has no bytes of it; releases the guard. */
   private SlotOrCachedResult lookupRecordOfRows(final KeyValueLeafPage page, final long recordKey) {
     try {
-      return new SlotOrCachedResult(checkItemIfDeleted(getSlottedValue(page, recordKey)), null);
+      return new SlotOrCachedResult(checkItemIfDeleted(freeOfPage(getSlottedValue(page, recordKey))), null);
     } finally {
       page.releaseGuard();
     }
@@ -2290,7 +2389,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
 
     // First: Check cached pages.
     if (indexLogKey.getIndexType() == IndexType.PATH_SUMMARY && isMostRecentlyReadPathSummaryPage(indexLogKey)) {
-      var page = pathSummaryRecordPage.page();
+      var page = pathSummaryRecordPage.page;
 
       // tryAcquireGuard is synchronized — atomically checks CLOSED_BIT +
       // ORPHANED_BIT and increments guardCount. Split acquireGuard +
@@ -2315,7 +2414,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     var cachedPage = getMostRecentPage(indexLogKey.getIndexType(), indexLogKey.getIndexNumber(),
         indexLogKey.getRecordPageKey(), indexLogKey.getRevisionNumber());
     if (cachedPage != null) {
-      var page = cachedPage.page();
+      var page = cachedPage.page;
 
       // Same page as the guard we already hold: the overwhelmingly common case in a sequential
       // scan, where consecutive records live on the page just read. Releasing the guard only to
@@ -3114,12 +3213,10 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         }
       }
 
-      pathSummaryRecordPage = new RecordPage(indexLogKey.getIndexNumber(), indexLogKey.getIndexType(),
-          indexLogKey.getRecordPageKey(), indexLogKey.getRevisionNumber(), pageReference, recordPage);
+      pathSummaryRecordPage = new RecordPage(indexLogKey.getIndexNumber(), indexLogKey.getRecordPageKey(), indexLogKey.getRevisionNumber(), pageReference, recordPage);
     } else {
       // Set as most recent page for this type/index (auto-unpins previous)
-      var newRecordPage = new RecordPage(indexLogKey.getIndexNumber(), indexLogKey.getIndexType(),
-          indexLogKey.getRecordPageKey(), indexLogKey.getRevisionNumber(), pageReference, recordPage);
+      var newRecordPage = new RecordPage(indexLogKey.getIndexNumber(), indexLogKey.getRecordPageKey(), indexLogKey.getRevisionNumber(), pageReference, recordPage);
       setMostRecentPage(indexLogKey.getIndexType(), indexLogKey.getIndexNumber(), newRecordPage);
     }
   }
@@ -3386,7 +3483,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     DataRecord record = null;
     final MemorySegment slottedPage = page.slottedPageIfPresent();
     if (slottedPage == null && page.holdsRows()) {
-      return checkItemIfDeleted(getSlottedValue(page, recordKey));
+      return checkItemIfDeleted(freeOfPage(getSlottedValue(page, recordKey)));
     }
     if (slottedPage != null && PageLayout.isSlotPopulated(slottedPage, offset)
         && !page.isFusedOverflowDescriptor(offset)) {

@@ -128,6 +128,7 @@ public final class RowPage {
   final int shapesAt;
   private final int shapes;
   private final int slots;
+  private boolean closed;
 
   /**
    * @param frame has the bodies and the table; the page owns it from here on
@@ -166,8 +167,10 @@ public final class RowPage {
     return usedBytes - blocksAt;
   }
 
-  /** Give the page memory back. Nobody may read the page any more. */
+  /** Give the page memory back. Nobody may read the page any more; a copy of a record that does is told so. */
   public void close() {
+    closed = true;
+    VarHandle.fullFence(); // whoever reads what the next owner of the memory writes sees the line above as well
     Allocators.getInstance().release(frame);
   }
 
@@ -464,6 +467,10 @@ public final class RowPage {
         ? likely
         : placeOfListed(here, keys, count, key);
     reader.listedFound(place);
+    return listedValue(here, list, keys, count, place);
+  }
+
+  private static long listedValue(final MemorySegment here, final long list, final long keys, final int count, final int place) {
     final int bytes = 1 << ((int) (list >>> LISTED_SIZE_SHIFT) & 3);
     final int free = Long.SIZE - bytes * Byte.SIZE;
     return here.get(LE.LONG, keys + count * (long) Short.BYTES + place * (long) bytes) << free >> free;
@@ -486,6 +493,383 @@ public final class RowPage {
       }
     }
     return low;
+  }
+
+  // ==================== A COPY OF A RECORD ====================
+
+  // A copy has its node key and the run of its row, and reads a field when somebody asks, long after the reader has gone,
+  // and nobody holds the page for it. So each of these looks last whether the page was still there while it read. Whoever
+  // reads all of a copy takes each long of the shape entry once, gives it to the methods below, which do not look, and
+  // looks at the end with requireOpenAfterCopy.
+
+  private void requireOpen() {
+    VarHandle.loadLoadFence();
+    if (closed) {
+      throw new IllegalStateException(
+          "Page " + pageKey + " was given back. A copy of a record that outlives its page has to be unbound before");
+    }
+  }
+
+  /** What a read of a copy failed of: memory that belongs to another page by now leads anywhere. */
+  private RuntimeException failure(final RuntimeException thrown) {
+    requireOpen();
+    return thrown;
+  }
+
+  /** Where the lanes of the bodies of a row are, in the low half, and its body, in the high half. */
+  public long lanesAt(final long run) {
+    return word(shapeAt(shape(run)) + (long) Long.BYTES);
+  }
+
+  /** The place of the shape entry of the record of a copy. */
+  public int entryAt(final long run, final long key) {
+    return (int) word(shapesAt + (long) shape(run) * SHAPE_BYTES)
+        + ((int) (key - firstKey) - rowSlot(run)) * ShapeEntry.LONGS;
+  }
+
+  /** The first long of a shape entry: the kind, the value and the path node key. */
+  public long headAt(final int entry) {
+    return entryLong(entry, 0);
+  }
+
+  /** The long of a shape entry with the name, the parent and the right sibling. */
+  public long namesAt(final int entry) {
+    return entryLong(entry, ShapeEntry.NAME);
+  }
+
+  /** The long of a shape entry with the left sibling and the children. */
+  public long linksAt(final int entry) {
+    return entryLong(entry, ShapeEntry.LINKS);
+  }
+
+  /** The long of a shape entry with the counts. */
+  public long countsAt(final int entry) {
+    return entryLong(entry, ShapeEntry.COUNTS);
+  }
+
+  private long entryLong(final int entry, final int which) {
+    RowFormDiagnostics.shapeLong();
+    return entries[entry + which];
+  }
+
+  /** All that a copy has read since is right. */
+  public void requireOpenAfterCopy() {
+    requireOpen();
+  }
+
+  /** What to throw when a read of all of a copy failed with this. */
+  public RuntimeException failureOfCopy(final RuntimeException thrown) {
+    return failure(thrown);
+  }
+
+  /**
+   * The previous revision of a row, in the low half, and the revision of its last change, in the high half.
+   *
+   * @param lanesAndBody from {@link #lanesAt}
+   */
+  public long revisions(final long run, final long lanesAndBody) {
+    RowFormDiagnostics.pageLongs(4);
+    final MemorySegment here = frame; // the checks of the segment are made once then
+    final long at = (int) lanesAndBody + (long) LANES_REVISIONS;
+    final long body = lanesAndBody >>> 32;
+    final int row = row(run);
+    final int previous = revision(coded(here, body, here.get(LE.LONG, at), here.get(LE.LONG, at + Long.BYTES), row));
+    final int last = revision(coded(here, body, here.get(LE.LONG, at + LANE_BYTES),
+        here.get(LE.LONG, at + LANE_BYTES + Long.BYTES), row));
+    return previous & 0xFFFF_FFFFL | (long) last << Integer.SIZE;
+  }
+
+  /** The previous revision of a row. */
+  public int previousRevisionOfCopy(final long run) {
+    return revisionOfCopy(run, LANES_REVISIONS);
+  }
+
+  /** The revision of the last change of a row. */
+  public int lastModifiedRevisionOfCopy(final long run) {
+    return revisionOfCopy(run, LANES_REVISIONS + LANE_BYTES);
+  }
+
+  private int revisionOfCopy(final long run, final int lane) {
+    try {
+      RowFormDiagnostics.pageLongs(3);
+      final MemorySegment here = frame; // the checks of the segment are made once then
+      final long lanesAndBody = here.get(LE.LONG, shapeAt(shape(run)) + (long) Long.BYTES);
+      final long at = (int) lanesAndBody + (long) lane;
+      final int revision = revision(
+          coded(here, lanesAndBody >>> 32, here.get(LE.LONG, at), here.get(LE.LONG, at + Long.BYTES), row(run)));
+      requireOpen();
+      return revision;
+    } catch (final RuntimeException thrown) {
+      throw failure(thrown);
+    }
+  }
+
+  /** The name key of the record of a copy. */
+  public int nameKeyOfCopy(final long run, final long key) {
+    try {
+      final int found = ShapeEntry.nameKey(namesAt(entryAt(run, key)));
+      requireOpen();
+      return found;
+    } catch (final RuntimeException thrown) {
+      throw failure(thrown);
+    }
+  }
+
+  /** The path node key of the record of a copy. */
+  public int pathNodeKeyOfCopy(final long run, final long key) {
+    try {
+      final int found = ShapeEntry.pathNodeKey(headAt(entryAt(run, key)));
+      requireOpen();
+      return found;
+    } catch (final RuntimeException thrown) {
+      throw failure(thrown);
+    }
+  }
+
+  /** The node key of the parent of the record of a copy. */
+  public long parentKeyOfCopy(final long run, final long key) {
+    try {
+      final long target = parentKey(namesAt(entryAt(run, key)), run, key);
+      requireOpen();
+      return target;
+    } catch (final RuntimeException thrown) {
+      throw failure(thrown);
+    }
+  }
+
+  /** {@link #parentKeyOfCopy} out of the long from {@link #namesAt}. */
+  public long parentKey(final long names, final long run, final long key) {
+    final int stored = ShapeEntry.parent(names);
+    return stored > ShapeEntry.IN_LANE
+        ? key + stored
+        : farLinkAt(run, key, stored, RowRecords.PARENT);
+  }
+
+  /** The node key of the right sibling of the record of a copy. */
+  public long rightSiblingKeyOfCopy(final long run, final long key) {
+    try {
+      final long target = rightSiblingKey(namesAt(entryAt(run, key)), run, key);
+      requireOpen();
+      return target;
+    } catch (final RuntimeException thrown) {
+      throw failure(thrown);
+    }
+  }
+
+  /** {@link #rightSiblingKeyOfCopy} out of the long from {@link #namesAt}. */
+  public long rightSiblingKey(final long names, final long run, final long key) {
+    final int stored = ShapeEntry.rightSibling(names);
+    return stored > ShapeEntry.IN_LANE
+        ? key + stored
+        : farLinkAt(run, key, stored, RowRecords.RIGHT);
+  }
+
+  /** The node key of the left sibling of the record of a copy. */
+  public long leftSiblingKeyOfCopy(final long run, final long key) {
+    try {
+      final long target = leftSiblingKey(linksAt(entryAt(run, key)), run, key);
+      requireOpen();
+      return target;
+    } catch (final RuntimeException thrown) {
+      throw failure(thrown);
+    }
+  }
+
+  /** {@link #leftSiblingKeyOfCopy} out of the long from {@link #linksAt}. */
+  public long leftSiblingKey(final long links, final long run, final long key) {
+    final int stored = ShapeEntry.leftSibling(links);
+    return stored > ShapeEntry.IN_LANE
+        ? key + stored
+        : farLinkAt(run, key, stored, RowRecords.LEFT);
+  }
+
+  /** The node key of the first child of the record of a copy. */
+  public long firstChildKeyOfCopy(final long run, final long key) {
+    try {
+      final long target = firstChildKey(linksAt(entryAt(run, key)), run, key);
+      requireOpen();
+      return target;
+    } catch (final RuntimeException thrown) {
+      throw failure(thrown);
+    }
+  }
+
+  /** {@link #firstChildKeyOfCopy} out of the long from {@link #linksAt}. */
+  public long firstChildKey(final long links, final long run, final long key) {
+    final int stored = ShapeEntry.firstChild(links);
+    return stored > ShapeEntry.IN_LANE
+        ? key + stored
+        : farLinkAt(run, key, stored, RowRecords.FIRST);
+  }
+
+  /** The node key of the last child of the record of a copy. */
+  public long lastChildKeyOfCopy(final long run, final long key) {
+    try {
+      final long target = lastChildKey(linksAt(entryAt(run, key)), run, key);
+      requireOpen();
+      return target;
+    } catch (final RuntimeException thrown) {
+      throw failure(thrown);
+    }
+  }
+
+  /** {@link #lastChildKeyOfCopy} out of the long from {@link #linksAt}. */
+  public long lastChildKey(final long links, final long run, final long key) {
+    final int stored = ShapeEntry.lastChild(links);
+    return stored > ShapeEntry.IN_LANE
+        ? key + stored
+        : farLinkAt(run, key, stored, RowRecords.LAST);
+  }
+
+  /** The number of children of the record of a copy. */
+  public long childCountOfCopy(final long run, final long key) {
+    try {
+      final long count = childCount(countsAt(entryAt(run, key)), run, key);
+      requireOpen();
+      return count;
+    } catch (final RuntimeException thrown) {
+      throw failure(thrown);
+    }
+  }
+
+  /** {@link #childCountOfCopy} out of the long from {@link #countsAt}. */
+  public long childCount(final long counts, final long run, final long key) {
+    final int stored = ShapeEntry.childCount(counts);
+    return stored == ShapeEntry.COUNT_LISTED
+        ? listedAt(run, key, RowPageLayout.LISTED_CHILDREN)
+        : stored;
+  }
+
+  /** The number of descendants of the record of a copy, -1 in a resource that does not count them. */
+  public long descendantCountOfCopy(final long run, final long key) {
+    try {
+      final long count = descendantCount(countsAt(entryAt(run, key)), run, key);
+      requireOpen();
+      return count;
+    } catch (final RuntimeException thrown) {
+      throw failure(thrown);
+    }
+  }
+
+  /** {@link #descendantCountOfCopy} out of the long from {@link #countsAt}. */
+  public long descendantCount(final long counts, final long run, final long key) {
+    final int stored = ShapeEntry.descendantCount(counts);
+    return stored == ShapeEntry.COUNT_LISTED
+        ? listedAt(run, key, RowPageLayout.LISTED_DESCENDANTS)
+        : stored == ShapeEntry.COUNT_ABSENT
+            ? RowRecords.COUNT_ABSENT
+            : stored;
+  }
+
+  private long farLinkAt(final long run, final long key, final int stored, final int link) {
+    if (stored == ShapeEntry.NONE) {
+      return RowRecords.NO_LINK;
+    }
+    if (stored == ShapeEntry.LISTED) {
+      return key + listedAt(run, key, link);
+    }
+    final long lanesAndBody = word(shapeAt(shape(run)) + (long) Long.BYTES);
+    return rootLink((int) lanesAndBody, lanesAndBody >>> 32, link, row(run), firstKey + rowSlot(run));
+  }
+
+  private long listedAt(final long run, final long key, final int what) {
+    RowFormDiagnostics.pageLongs(3);
+    final MemorySegment here = frame; // the checks of the segment are made once then
+    final long lanesAndBody = here.get(LE.LONG, shapeAt(shape(run)) + (long) Long.BYTES);
+    final long list = here.get(LE.LONG, (int) lanesAndBody + (long) LANES_LISTED);
+    final long keys = (lanesAndBody >>> 32) + (list & PLACE_MASK);
+    final int count = (int) (list >>> LISTED_COUNT_SHIFT) & RowPageLayout.LISTED_COUNT_MASK;
+    final int place = placeOfListed(here, keys, count, (int) (key - firstKey) << RowPageLayout.LISTED_SLOT_SHIFT | what);
+    return listedValue(here, list, keys, count, place);
+  }
+
+  /** What {@link RowRecord#valueReference()} says of the record of a copy. */
+  private long referenceOfCopy(final long run, final long key) {
+    final long at = shapeAt(shape(run));
+    final long places = word(at);
+    return referenceOf(places, headAt((int) places + ((int) (key - firstKey) - rowSlot(run)) * ShapeEntry.LONGS),
+        lanesAt(run), run);
+  }
+
+  /**
+   * What {@link RowRecord#valueReference()} says of the record of a copy.
+   *
+   * @param head from {@link #headAt}
+   * @param lanesAndBody from {@link #lanesAt}
+   */
+  public long referenceAt(final long head, final long lanesAndBody, final long run) {
+    return referenceOf(word(shapeAt(shape(run))), head, lanesAndBody, run);
+  }
+
+  private static long referenceOf(final long places, final long head, final long lanesAndBody, final long run) {
+    return reference(ShapeEntry.valueClass(head), (int) (places >>> 32) + ShapeEntry.valueIndex(head) * VALUE_BYTES,
+        (int) (lanesAndBody >>> 32), rank(run));
+  }
+
+  /** The value of a boolean of a row. */
+  public boolean booleanOfCopy(final long run, final long key) {
+    try {
+      final boolean value = booleanValue(referenceOfCopy(run, key));
+      requireOpen();
+      return value;
+    } catch (final RuntimeException thrown) {
+      throw failure(thrown);
+    }
+  }
+
+  /** The value of a number of a row, of the type it was stored with. */
+  public Number numberOfCopy(final long run, final long key) {
+    try {
+      final Number value = numberValue(referenceOfCopy(run, key));
+      requireOpen();
+      return value;
+    } catch (final RuntimeException thrown) {
+      throw failure(thrown);
+    }
+  }
+
+  /** {@link #readPrimitive} for a copy. */
+  public byte readPrimitiveOfCopy(final long run, final long key, final long[] target, final int index) {
+    try {
+      final byte type = readPrimitive(referenceOfCopy(run, key), target, index);
+      requireOpen();
+      return type;
+    } catch (final RuntimeException thrown) {
+      throw failure(thrown);
+    }
+  }
+
+  /** A text of a row, as the bytes that were stored. */
+  public byte[] textOfCopy(final long run, final long key) {
+    try {
+      final byte[] text = text(referenceOfCopy(run, key));
+      requireOpen();
+      return text;
+    } catch (final RuntimeException thrown) {
+      throw failure(thrown);
+    }
+  }
+
+  /** {@link #copyText(long, byte[])} for a copy. */
+  public int copyTextOfCopy(final long run, final long key, final byte[] target) {
+    try {
+      final int length = copyText(referenceOfCopy(run, key), target);
+      requireOpen();
+      return length;
+    } catch (final RuntimeException thrown) {
+      throw failure(thrown);
+    }
+  }
+
+  /** {@link #isText} for a copy. */
+  public boolean isTextOfCopy(final long run, final long key, final byte[] expected) {
+    try {
+      final boolean same = isText(referenceOfCopy(run, key), expected);
+      requireOpen();
+      return same;
+    } catch (final RuntimeException thrown) {
+      throw failure(thrown);
+    }
   }
 
   SirixIOException damage(final String what) {
@@ -520,6 +904,11 @@ public final class RowPage {
    */
   long number(final long reference) {
     return number(classOf(reference), valueOf(reference), bodyOf(reference), rankOf(reference));
+  }
+
+  /** The value of a boolean, by the reference to it. */
+  public boolean booleanValue(final long reference) {
+    return number(reference) != 0;
   }
 
   /** The number of a value whose place is known, one that its class has. */

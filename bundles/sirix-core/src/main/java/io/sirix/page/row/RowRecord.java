@@ -258,6 +258,11 @@ public final class RowRecord {
     return current;
   }
 
+  /** Where the page has the row, for the methods of {@link RowPage} that a copy of the record asks later. */
+  public long run() {
+    return run;
+  }
+
   /** The node key. */
   public long nodeKey() {
     return nodeKey;

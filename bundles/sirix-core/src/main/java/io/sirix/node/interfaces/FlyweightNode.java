@@ -120,9 +120,19 @@ public interface FlyweightNode extends DataRecord {
   }
 
   /**
-   * Check if this node is currently bound to a page MemorySegment.
+   * {@link #bindRow} for a node of its own that is asked for a field or two. It keeps the page and the row, and reads a
+   * field from them each time somebody asks, as a node does that is bound to a slot, so {@link #isBound()} is
+   * {@code true} until {@link #unbind()} or a setter reads the rest. If the page was given back before that,
+   * the node fails with an {@link IllegalStateException}.
+   */
+  default void referToRow(final RowRecord record) {
+    copyRow(record);
+  }
+
+  /**
+   * Check if this node reads its fields from a page, from the memory of a slot or from a row.
    *
-   * @return true if bound (flyweight mode), false if operating on Java primitives
+   * @return true if it needs the page (flyweight mode), false if everything is in Java fields or a cursor reads it
    */
   boolean isBound();
 
