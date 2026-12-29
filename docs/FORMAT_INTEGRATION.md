@@ -28,20 +28,20 @@ Part 7 waits for its timing, so it came last. It is the easiest to take out.
 
 ### Taking a part out
 
-`git revert -m 1 <merge>` conflicts in these files. Every removal changes the bytes of a page, so both fixture
-archives must be written again afterwards ([VERIFICATION.md](VERIFICATION.md) names the tool). The two
+`git revert -m 1 <merge>` conflicts in these files, counted again on 2026-12-29 with the last code. Every removal
+changes the bytes of a page, so both fixture archives must be written again afterwards ([VERIFICATION.md](VERIFICATION.md) names the tool). The two
 registries under `.github/` and the format chapter conflict nearly always; there the entries of the part go
 and all others stay.
 
 | Part | Conflicts besides the registries and the format chapter |
 |---:|---|
-| 7 | `SerializationType`, `IndirectPageReadBenchmark`, two files of `readers-base-pages`, the budget README, the chapter VER; the changed files of the part itself go. In `SerializationType` take the older side and keep three strict checks: `refuseRetiredReferenceSlot`, more than 4 references, a slot beyond the body |
-| 6 | `HOTLeafSectionsPropertyTest`. FMT-239 depends on this part and then lacks its key form |
-| 5 | `BitUnpackSimd`, `HeapBitsTest`, the two history conformance tests, `node-history-timing.sh`, its study |
-| 4 | `HeapBitsTest`. Slab format number 5 and the shared group keys (`ChangeLogGroupKey`) are also those of part 2 |
-| 3 | none |
-| 2 | `ChangeLogFlagBlock`, `ChangeLogSlabDecoder`, `ChangeLogSlabEncoder`, `BitUnpackSimd`, four change-log tests |
-| 1 | `AbstractHOTIndexWriter`, `PageKind`, two tests. Part 2 then needs its stopgap back: without either, a small commit stores leaves it only passed |
+| 7, after M1 | `SerializationType`, `IndirectPageReadBenchmark`, two files of `readers-base-pages`, the budget README, the chapter VER; the changed files of the part itself go. In `SerializationType` take the older side and keep three strict checks: `refuseRetiredReferenceSlot`, more than 4 references, a slot beyond the body |
+| 6 | `HOTLeafPage`, `HotLeafStoreWork`, `ValidTimeScanWorkTest`, three tests of its leaves, its study, `docs/README.md`, the chapter CONV. FMT-239 depends on this part and then lacks its key form |
+| 5, after its joined lists | its own classes, most of which go; `NodeStorageEngineReader`, `NodeKind`, `PageKind`, `KeyValueLeafPage`, `VersioningType`, `BitUnpackSimd`, five temporal axes, `HeapBitsTest`, its tests, `node-history-timing.sh`, its study. Many repairs came after the merge, so this is work by hand |
+| 4 | `HeapBitsTest`, `temporal-aggregate-timing.sh`, its study. Slab format number 5 and the shared group keys (`ChangeLogGroupKey`) are also those of part 2 |
+| 3 | the build file of the core, `projection-forms-timing.sh`, the chapter CONV |
+| 2 | `ChangeLogFlagBlock`, `ChangeLogSlabDecoder`, `ChangeLogSlabEncoder`, `AbstractHOTIndexWriter`, `BitUnpackSimd`, `ChangeLogCensusMain`, five change-log tests, its study |
+| 1 | none to take: main has the part itself since #1692 |
 
 **Checksums and parent pages together.** The checksum of an older fragment and of an index child (M1, FMT-249) is stored in
 the reference block of part 7. So M1 goes first ([how](FORMAT_FREEZE_AUDIT.md)), then part 7. This order was tried on
@@ -49,10 +49,13 @@ the reference block of part 7. So M1 goes first ([how](FORMAT_FREEZE_AUDIT.md)),
 7 and keep M1, the older form of a reference would need a checksum field, which is a change of the format of its own.
 
 **The joined lists of node history** (FMT-244) came after the seven parts, as three commits of their own: "Let nodes that
-change together share their revisions", the repair of its lookup, "Decode a common list once per loaded page", and
-"Count the repaired lookup of joined lists". No other commit touches their code. `git revert` of the three, the newest
-first, needs no other change and leaves part 5 as it was; they are [accepted](#nodes-that-change-together) under a condition. To take out
-part 5, revert them first.
+change together share their revisions", the repair of its lookup, "Decode a common list once per loaded page", and "Count the
+repaired lookup of joined lists". They are [accepted](#nodes-that-change-together) under a condition. Later repairs of part 5
+touch the same files, so a `git revert` of the three, the newest first, conflicts in `NodeStorageEngineReader`, `NodeKind`,
+`RevisionListCodec`, `NodeHistoryEncoder`, two tests and the documents; the joiner and its tests go. The short way is one
+line: without the call of `joiner.join` in `NodeHistoryEncoder.write` no page gets a joined list. This was tried on
+2026-12-29, and the 101 tests of the node history pages and of the random histories pass. What then is never written can be
+removed later. To take out part 5, revert the three first.
 
 ## Decisions of the maintainer
 

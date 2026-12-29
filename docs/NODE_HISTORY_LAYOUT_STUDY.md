@@ -345,7 +345,7 @@ only what differs: a common change it missed, or a change of its own.
 
 **Decision.** The maintainer accepted the joined lists on 2026-12-26, if a lookup is no slower than on main. The
 [counts](#the-lookup-was-repaired) meet that; the timing on a quiet machine has to confirm it. It is three commits: the form, the [repair of its lookup](#the-lookup-was-repaired) and the counts of the repair.
-Reverting them, the newest first, takes it out again without another change.
+[How to take it out](FORMAT_INTEGRATION.md#taking-a-part-out) again.
 
 ### What it brings
 

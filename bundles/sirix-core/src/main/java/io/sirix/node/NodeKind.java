@@ -1531,7 +1531,7 @@ public enum NodeKind implements DeweyIdSerializer {
     /** A joined list as a slot of a page under modification holds it (FMT-244). */
     private static int[] readJoined(final BytesIn<?> source, final long nodeKey, final int length) {
       final int ownBytes = source.readShort();
-      final byte[] both = new byte[length - Short.BYTES + RevisionListCodec.SLACK];
+      final byte[] both = new byte[length + RevisionListCodec.SLACK];
       source.read(both, 0, length - Short.BYTES);
       return requireDecoded(
           RevisionListCodec.decodeJoined(MemorySegment.ofArray(both), 0, ownBytes, ownBytes, length - Short.BYTES),
