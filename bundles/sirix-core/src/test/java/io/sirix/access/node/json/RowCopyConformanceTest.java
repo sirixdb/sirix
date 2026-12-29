@@ -42,8 +42,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 
+import com.sun.management.ThreadMXBean;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
+import java.lang.management.ManagementFactory;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
@@ -79,7 +81,11 @@ final class RowCopyConformanceTest {
   /** Two pages, with nodes of every kind, and a third to which the reader goes. */
   private static final long KEYS = 2_048;
   private static final int OF_A_KIND = 6;
-  private static final int CLOSED_WITH = 0xA5;
+  private static final long OTHER_BYTES = 0xA5A5_A5A5_A5A5_A5A5L;
+  /** Bits of an entry for a text column that keep its places inside a frame and its codes short, so that it gives a length. */
+  private static final long LEADS_INTO_THE_FRAME = ~(0x3F000L | 0xFL << 31);
+  /** More than any page has, and than an error with its stack trace takes. */
+  private static final long MORE_THAN_A_PAGE = 1 << 20;
 
   @TempDir
   Path directory;
@@ -160,19 +166,21 @@ final class RowCopyConformanceTest {
       pages.add(reader.getCurrentPage());
     }
     record(rows, KEYS + 5);
-    giveBackAllPages();
+    giveBackAllPages(OTHER_BYTES);
     pages.forEach(page -> assertTrue(page.isClosed(), "page " + page.getPageKey() + " is still there"));
   }
 
   /** All pages but that of the last record are given back, and their memory gets other bytes. */
-  private static void giveBackAllPages() {
+  private static void giveBackAllPages(final long content) {
     Databases.clearGlobalCaches();
     final MemorySegmentAllocator allocator = Allocators.getInstance();
     final List<MemorySegment> frames = new ArrayList<>();
     for (int bytes = 1 << 12; bytes <= 1 << 18; bytes <<= 1) {
       for (int i = 0; i < 8; i++) {
         final MemorySegment frame = allocator.allocate(bytes);
-        frame.fill((byte) CLOSED_WITH);
+        for (long at = 0; at < bytes; at += Long.BYTES) {
+          frame.set(ValueLayout.JAVA_LONG_UNALIGNED, at, content);
+        }
         frames.add(frame);
       }
     }
@@ -290,6 +298,18 @@ final class RowCopyConformanceTest {
         copy -> ((FlyweightNode) copy).toSnapshot(), copy -> image((FlyweightNode) copy),
         copy -> ((Node) copy).setPreviousRevision(1), copy -> ((Node) copy).setLastModifiedRevision(1));
     giveBackThePages();
+    // The memory may not even be there any more, so it is not looked at.
+    RowFormDiagnostics.atPageRead(() -> {
+      throw new AssertionError("reads the memory of a page that was given back");
+    });
+    try {
+      requireRefused(keys, copies, late);
+    } finally {
+      RowFormDiagnostics.atPageRead(null);
+    }
+  }
+
+  private void requireRefused(final List<Long> keys, final List<DataRecord> copies, final List<Consumer<DataRecord>> late) {
     for (int i = 0; i < copies.size(); i++) {
       final DataRecord copy = copies.get(i);
       final DataRecord expected = expected(keys.get(i));
@@ -341,8 +361,9 @@ final class RowCopyConformanceTest {
   }
 
   /**
-   * Another thread can give the page back while a copy reads it. The memory has other bytes from then on, so whatever is read
-   * is worth nothing. This gives it back at each place where a question reads the page, one after the other.
+   * Another thread can give the page back while a copy reads it. The memory may have other bytes from then on, so whatever is
+   * read is worth nothing. This gives it back at each place where a question reads the page, one after the other. Once the
+   * memory gets other bytes, and once it still has those of the page, so that nothing but the page itself says that it is gone.
    */
   @Test
   void aCopySaysThatItsPageWasGivenBackWhileItWasRead() {
@@ -353,16 +374,21 @@ final class RowCopyConformanceTest {
       final Set<Object> interrupted = new HashSet<>();
       questions(expected).forEach((name, question) -> {
         final Object answer = question.apply(expected);
-        for (int read = 1; read < 100; read++) {
+        for (int read = 2; read < 200; read++) {
+          final boolean overwritten = (read & 1) == 0;
           final DataRecord copy = record(rows, key);
           record(rows, KEYS + 5);
-          final int[] left = {read};
+          final int[] left = {read / 2};
           RowFormDiagnostics.atPageRead(() -> {
             if (--left[0] == 0) {
-              giveBackAllPages();
+              if (overwritten) {
+                giveBackAllPages(OTHER_BYTES);
+              } else {
+                Databases.clearGlobalCaches();
+              }
             }
           });
-          final String node = expected.getKind() + " " + key + ", " + name + ", given back at read " + read;
+          final String node = expected.getKind() + " " + key + ", " + name + ", given back at read " + read / 2 + ", overwritten " + overwritten;
           final Object found;
           try {
             found = question.apply(copy);
@@ -386,6 +412,47 @@ final class RowCopyConformanceTest {
     assertTrue(seen.containsAll(Set.of("getFirstChildKey", "getLastChildKey", "getLeftSiblingKey", "getChildCount",
         "getDescendantCount", "getLastModifiedRevisionNumber", "getLocalNameKey", "getPathNodeKey", "getValue", "getRawValue",
         "primitive", "bytes", "same")), seen.toString());
+  }
+
+  /** A text is as long as its page says. When other memory says it, no array of that length is made before that is noticed. */
+  @Test
+  void aTextThatIsGivenBackWhileItWasReadMakesNoArrayOfAnyLength() {
+    assertTrue(RowFormDiagnostics.ENABLED, "nobody would be told of a read");
+    final ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+    final Random random = new Random(11);
+    for (final long key : keys()) {
+      if (!(expected(key) instanceof ValueNode)) {
+        continue;
+      }
+      for (int i = 0; i < 25; i++) {
+        final long content = random.nextLong() & LEADS_INTO_THE_FRAME;
+        for (int read = 1; read < 100; read++) {
+          final ValueNode copy = (ValueNode) record(rows, key);
+          record(rows, KEYS + 5);
+          final int[] left = {read};
+          final long[] since = {0};
+          RowFormDiagnostics.atPageRead(() -> {
+            if (--left[0] == 0) {
+              giveBackAllPages(content);
+              since[0] = threads.getCurrentThreadAllocatedBytes();
+            }
+          });
+          try {
+            copy.getRawValue();
+          } catch (final IllegalStateException _) {
+            // As it has to be.
+          } finally {
+            RowFormDiagnostics.atPageRead(null);
+          }
+          if (left[0] > 0) {
+            break;
+          }
+          final long taken = threads.getCurrentThreadAllocatedBytes() - since[0];
+          assertTrue(taken < MORE_THAN_A_PAGE, "node " + key + ", given back at read " + read + ", memory of " + content
+              + ": " + taken + " bytes");
+        }
+      }
+    }
   }
 
   /** What can be asked of a node like this, each with an answer that has an equality. */
