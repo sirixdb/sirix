@@ -5,6 +5,7 @@ package io.sirix.page.row;
 
 import io.sirix.node.NodeKind;
 
+import java.lang.foreign.MemorySegment;
 import java.util.function.Consumer;
 
 /**
@@ -37,7 +38,7 @@ public final class RowPageForms {
   public static void read(final byte[] body, final int length, final long pageKey, final ShapeTable table,
       final Consumer<String> forms) {
     final RowPageDirectory directory = new RowPageDirectory();
-    directory.open(body, length, pageKey, table);
+    directory.open(MemorySegment.ofArray(body), 0, length, pageKey, table);
     final RowPageForms reader = new RowPageForms(body, forms);
     reader.records(directory);
     reader.descriptors(directory);

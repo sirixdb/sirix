@@ -224,10 +224,14 @@ public final class RowPage {
     return frame.get(LE.INT, lanesOf(fragment) + (long) LANES_BODY_BYTES);
   }
 
+  /** Where a body starts in the {@link #frame}. */
+  int bodyAt(final int fragment) {
+    return frame.get(LE.INT, lanesOf(fragment) + (long) LANES_BODY);
+  }
+
   /** Copy a body as it is stored to the front of an array. */
   public void copyBody(final int fragment, final byte[] target) {
-    MemorySegment.copy(frame, ValueLayout.JAVA_BYTE, frame.get(LE.INT, lanesOf(fragment) + (long) LANES_BODY), target, 0,
-        bodyBytes(fragment));
+    MemorySegment.copy(frame, ValueLayout.JAVA_BYTE, bodyAt(fragment), target, 0, bodyBytes(fragment));
   }
 
   /** The body whose row covers a slot, or -1. */

@@ -15,7 +15,7 @@ import static io.sirix.page.row.RowPageLayout.MAX_SHAPES;
 final class RowColumns {
 
   /** The place has no column: the value is in an overflow page. */
-  static final int NO_COLUMN = -1;
+  static final int NO_COLUMN = Character.MAX_VALUE;
 
   private static final int VALUES = RowRecords.SLOTS;
   private static final int TABLE_BITS = 11;
@@ -26,7 +26,7 @@ final class RowColumns {
   int places;
   /** The first place of each shape, and behind the last shape the number of places. */
   final int[] firstPlace = new int[MAX_SHAPES + 1];
-  final int[] columnOfPlace = new int[VALUES];
+  final char[] columnOfPlace = new char[VALUES];
   /** The class of the value, also of one without a column. */
   final int[] classOfPlace = new int[VALUES];
   /** The number of the first value of a place, counted over all columns. */
@@ -96,7 +96,7 @@ final class RowColumns {
         continue;
       }
       final int column = column(ShapeEntry.pathNodeKey(head), valueClass);
-      columnOfPlace[places] = column;
+      columnOfPlace[places] = (char) column;
       firstValueOfPlace[places++] = valuesOfColumn[column];
       valuesOfColumn[column] += rows;
     }
@@ -127,7 +127,7 @@ final class RowColumns {
         classOfColumn[column] = field & ShapeStore.CLASS_MASK;
         valuesOfColumn[column] = 0;
       }
-      columnOfPlace[place++] = column;
+      columnOfPlace[place++] = (char) column;
       valuesOfColumn[column] += rows;
     }
     places = place;

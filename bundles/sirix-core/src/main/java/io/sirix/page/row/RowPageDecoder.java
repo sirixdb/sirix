@@ -6,6 +6,7 @@ package io.sirix.page.row;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.foreign.MemorySegment;
+import java.util.Arrays;
 
 import static io.sirix.page.row.RowRecordKinds.CONTAINER;
 import static io.sirix.page.row.RowRecordKinds.REMOVED;
@@ -28,7 +29,7 @@ public final class RowPageDecoder {
   final RowPageDirectory directory = new RowPageDirectory();
   final RowRecords records = new RowRecords();
   private int nextListed;
-  /** The body, made again only for another array. */
+  /** The array of the texts, made again only for another array. */
   private MemorySegment source = MemorySegment.NULL;
   private byte @Nullable [] arrayOfSource;
 
@@ -42,15 +43,33 @@ public final class RowPageDecoder {
   /**
    * Decode and check every record of a page.
    *
-   * @param body the body, and nothing in front of it
+   * @param body the body, and nothing in front of it. It is copied when it has less than eight bytes behind it
    * @param length the bytes of the body
    * @param pageKey the page key, for the node keys and for messages
    * @param table a shape table that has every shape of the page
    * @throws io.sirix.exception.SirixIOException if the page is damaged, with what is wrong
    */
   public void decode(final byte[] body, final int length, final long pageKey, final ShapeTable table) {
+    final byte[] whole = body.length - length < Long.BYTES
+        ? Arrays.copyOf(body, length + Long.BYTES)
+        : body;
+    decode(MemorySegment.ofArray(whole), 0, length, pageKey, table, whole);
+  }
+
+  /**
+   * Decode every record of a body of a page that the caller holds.
+   *
+   * @param copy gets the body, with its texts, as the records are read when the page may be gone; eight bytes longer
+   */
+  public void decode(final RowPage page, final int fragment, final byte[] copy) {
+    page.copyBody(fragment, copy);
+    decode(page.frame(), page.bodyAt(fragment), page.bodyBytes(fragment), page.pageKey(), page.shapes(), copy);
+  }
+
+  private void decode(final MemorySegment memory, final long from, final int length, final long pageKey,
+      final ShapeTable table, final byte[] body) {
     records.count = 0;
-    directory.open(body, length, pageKey, table);
+    directory.open(memory, from, length, pageKey, table);
     records.firstKey = directory.firstKey;
     records.textArray = body;
     if (arrayOfSource != body) {
@@ -60,6 +79,7 @@ public final class RowPageDecoder {
     for (int shape = 0; shape < directory.shapes; shape++) {
       directory.placeValues(shape, RowPageDirectory.ALL_PLACES);
     }
+    directory.readNumbers();
     nextListed = 0;
     for (int row = 0; row < directory.rows; row++) {
       decodeRow(row);

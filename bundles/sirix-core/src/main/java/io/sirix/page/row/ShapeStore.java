@@ -27,8 +27,11 @@ final class ShapeStore {
   private static final int FIRST_LOADED_RECORDS = 128;
   private static final VarHandle DIRECTORY = MethodHandles.arrayElementVarHandle(long[].class);
 
-  /** Marks a shape of which some record has something in the list of its page. */
-  private static final int LISTED = 1 << 15;
+  // An entry of the directory: up to 1,024 values, records, and records in which something can be listed.
+  private static final int RECORDS_SHIFT = 11;
+  private static final int LISTED_SHIFT = 22;
+  private static final int FIRST_SHIFT = 33;
+  private static final int COUNT_MASK = (1 << RECORDS_SHIFT) - 1;
 
   /** What {@link #fieldOfValue} has for a value in an overflow page, which is in no column. */
   static final int NO_FIELD = -1;
@@ -38,8 +41,8 @@ final class ShapeStore {
   /** {@link ShapeEntry} records of all shapes, one shape behind the other. */
   final long[] entries;
   /**
-   * For each shape: its first record above bit 32, its records above bit 16, its values below, with a mark for a shape
-   * that has something in the list of its pages. It is 0 for a shape that is not loaded.
+   * For each shape: its first record, the number of its records up to the last one that has something in the list of a page,
+   * the number of its records, and that of its values. It is 0 for a shape that is not loaded.
    */
   final long[] directory;
   /**
@@ -177,12 +180,13 @@ final class ShapeStore {
             ? NO_FIELD
             : field(ShapeEntry.pathNodeKey(source[at]), valueClass) << FIELD_SHIFT | valueClass;
       }
-      listed |= ShapeEntry.listed(source, at);
+      if (ShapeEntry.listed(source, at) != 0) {
+        listed = (at - first) / ShapeEntry.LONGS + 1;
+      }
     }
     firstValue[shape] = values;
-    final long found = (long) records << 32 | (long) shapeRecords << 16 | (listed == 0
-        ? 0
-        : LISTED) | next - values;
+    final long found = (long) records << FIRST_SHIFT | (long) listed << LISTED_SHIFT
+        | (long) shapeRecords << RECORDS_SHIFT | next - values;
     values = next;
     records += shapeRecords;
     shapes++;
@@ -255,22 +259,23 @@ final class ShapeStore {
   }
 
   static int recordsOf(final long directoryEntry) {
-    return (int) directoryEntry >>> 16;
+    return (int) (directoryEntry >>> RECORDS_SHIFT) & COUNT_MASK;
   }
 
   static int valuesOf(final long directoryEntry) {
-    return (int) directoryEntry & LISTED - 1;
+    return (int) directoryEntry & COUNT_MASK;
   }
 
-  static boolean hasListed(final long directoryEntry) {
-    return (directoryEntry & LISTED) != 0;
+  /** How many records of a shape somebody has to look at who wants to know what is in the list of a page. */
+  static int listedOf(final long directoryEntry) {
+    return (int) (directoryEntry >>> LISTED_SHIFT) & COUNT_MASK;
   }
 
   static int firstLongOf(final long directoryEntry) {
-    return (int) (directoryEntry >>> 32) * ShapeEntry.LONGS;
+    return (int) (directoryEntry >>> FIRST_SHIFT) * ShapeEntry.LONGS;
   }
 
   static int endOf(final long directoryEntry) {
-    return (int) (directoryEntry >>> 32) + recordsOf(directoryEntry);
+    return (int) (directoryEntry >>> FIRST_SHIFT) + recordsOf(directoryEntry);
   }
 }

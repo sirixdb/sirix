@@ -626,11 +626,9 @@ final class RowLeaf {
     /** @param wanted the slots to take, {@code null} for all */
     private void addRows(final RowPage rows, final long @Nullable [] wanted) {
       for (int fragment = 0; fragment < rows.fragments(); fragment++) {
-        final int bytes = rows.bodyBytes(fragment);
-        body = ScratchBytes.withRoom(body, bytes + Long.BYTES);
-        rows.copyBody(fragment, body);
+        body = ScratchBytes.withRoom(body, rows.bodyBytes(fragment) + Long.BYTES);
         final RowPageDecoder decoder = RowPageDecoder.current();
-        decoder.decode(body, bytes, rows.pageKey(), rows.shapes());
+        decoder.decode(rows, fragment, body);
         for (int i = 0; i < decoder.records(); i++) {
           final int slot = decoder.slot(i);
           if (wanted != null && (wanted[slot >>> 6] >>> slot & 1) == 0 || rows.fragmentOf(slot) != fragment) {
