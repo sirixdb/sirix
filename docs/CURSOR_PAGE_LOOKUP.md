@@ -83,8 +83,14 @@ Where a maintainer could decide differently:
    of three. The check that copy called had been called by every move as well, which kept its larger
    half out of line. Called by copies only, it was inlined, used up the inlining budget of the method,
    and four small calls behind it were made for every record. The copy has read the kind and the place
-   of the record already and hands them to the check that takes them. The price is one more caller that
-   has to name the two kinds itself.
+   of the record already, asks only for a named string or number, and hands both to the check. The
+   price is one more caller that has to name the two kinds itself.
+10. **A move does not ask whether the page it holds is closed.** It asked on every move within a page
+   and on every move to the node it stands on. A held page refuses to be closed, and only closing frees
+   it, so the answer is always no; an assertion still asks in every test. Keeping the question would
+   protect against a guard that somebody else gives back once too often. Its price is a volatile read
+   per move, and room in every compiled caller: the name of an XML element read by a writer took 1.7 %
+   more instructions than before this change, because the call behind the move was not inlined any more.
 
 ## Where this meets neighbouring work
 

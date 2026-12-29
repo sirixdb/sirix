@@ -38,8 +38,12 @@ A tiny run that shows that every stage works, not a measurement:
 export RECORDS=1000 FORMATS=JSON VERSIONINGS=FULL TRANSACTIONS=READ PAIRS=2 WARMUP=5 BATCHES=2 \
   OPERATIONS='move|text' JMH_FLAGS='-wi 1 -w 100ms -i 1 -r 100ms'
 $kit all /tmp/moves-tiny
-TRANSACTIONS=LIFECYCLE $kit counts /tmp/moves-tiny
+TRANSACTIONS=LIFECYCLE WARMUP=20 $kit counts /tmp/moves-tiny
 ```
+
+Opening a cursor needs these 20 rounds. After five it is not compiled to the end in either arm, and the
+arm that calls a method less often per opening gets its fast version later, so a count that starts
+there marks the wrong one. To see what the first openings cost, count from the start: `WARMUP=0`.
 
 The full matrix of `counts` takes hours; with `WARMUP=20 BATCHES=10 RECORDS=4000` a process takes
 about 90 seconds.
