@@ -42,6 +42,8 @@ def callgrind_dumps(directory: Path) -> Figures:
     dumps: Figures = {}
     numbers: dict[str, str] = {}
     for path in sorted(directory.glob("callgrind.out*")):
+        if path.name == "callgrind.out" and path.stat().st_size == 0:
+            continue  # opened at the start; with a file per thread nothing is written to it
         operation, events, totals, compiler = None, None, None, False
         with path.open(encoding="utf-8", errors="replace") as lines:
             for line in lines:

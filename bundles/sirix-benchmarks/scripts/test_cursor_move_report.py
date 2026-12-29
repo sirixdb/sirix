@@ -76,6 +76,16 @@ class CursorMoveReportTest(unittest.TestCase):
         self.assertEqual(0, status)
         self.assertIn("| move | 1000 → 1000 | +0.0 % |", out)
 
+    def test_only_the_empty_file_callgrind_opens_first_is_passed_over(self):
+        self.shapes(101_000, 101_000)
+        shape = self.directory / "candidate-JSON-FULL-READ-RANDOM"
+        (shape / "callgrind.out").touch()
+        self.assertEqual(0, self.run_tool("counts", self.directory)[0])
+        (shape / "callgrind.out.3-02").touch()
+        status, _, err = self.run_tool("counts", self.directory)
+        self.assertEqual(2, status)
+        self.assertIn("callgrind.out.3-02: not a callgrind profile", err)
+
     def test_an_operation_dumped_twice_is_refused(self):
         self.shapes(101_000, 101_000)
         self.dump("candidate-JSON-FULL-READ-RANDOM", 3, "move", 5)
