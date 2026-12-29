@@ -87,9 +87,9 @@ public final class LastExistingTest {
 
   /**
    * QRY-801 reader ownership (spec/QRY-query-execution.md): every reader a run opens it either yields
-   * to its consumer or closes itself. The last revision a removed record changed in no longer holds
-   * it, so the probe opened at that revision is rejected and the answer comes from the revision
-   * before it - a reader of the run's own, which the run must close.
+   * to its consumer or closes itself. The newest revision no longer holds a removed record, so the
+   * probe opened at that revision is rejected and the answer comes from the last revision that holds
+   * it - the rejected probe is a reader of the run's own, which the run must close.
    *
    * <p>
    * The oracle is that ownership rule: a call retains exactly the one reader it yields, the item it

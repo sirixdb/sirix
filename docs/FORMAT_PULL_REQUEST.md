@@ -15,7 +15,8 @@ shorter answer. There is one format: a store written before is refused with a me
 Refs #1360 (the format chapter). **Nothing is closed by this text alone:**
 
 * #1670 (wrong answers after a revert) is finished in part 5 by VER-207, VER-208 and TXN-406, with the three limits the
-  issue names itself. Its own pull request, #1673, is open. Whichever is merged first closes it.
+  issue names itself. Its own pull request, #1673, is part of this branch with its last state and the repairs of what
+  its review had left open; it can be closed when this one is merged.
 * #1395 (the parent keeps the whole fragment chain) is **not** finished. Part 7 stores the chain in fewer bytes and still
   stores it.
 * #1622 (a corpus of released stores) is **not** finished. The two fixture archives are its start, not the frozen corpus.
@@ -121,7 +122,9 @@ Decided already, with their dates, on the condition that nothing gets measurably
 5. **The Dewey ID of a node between two others**, on main too: two siblings can get the same one. Recommended: repair
    `SirixDeweyID.newBetween` before the freeze. The price is none for stores without Dewey IDs; IDs already stored stay as
    they are. This and three more faults are [listed with examples](FORMAT_INTEGRATION.md#found-on-main-as-well).
-6. **Pull request #1673**: part 5 needs its last state. Recommended: merge it first.
+6. **VER-104, VER-207 and TXN-406**, the three requirements of pull request #1673 that are still `proposed`: node keys
+   are allocated once, the history of a node across reverts, and a history copy that carries the last-revert revision.
+   VER-208 was decided on 2026-12-24. The code depends on all three. Recommended: accept them.
 7. **The evidence manifest of part 5** (7 entries), which the script cannot record on a joined branch
    ([why](FORMAT_INTEGRATION.md#left-for-a-pull-request)).
 

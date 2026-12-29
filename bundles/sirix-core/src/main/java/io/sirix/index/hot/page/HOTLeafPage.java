@@ -222,6 +222,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   private static final boolean READ_WORK_DIAG = Boolean.getBoolean("sirix.hot.mergeDiag");
   private static final LongAdder SUFFIX_PROBE_READS = new LongAdder();
   private static final LongAdder PACKED_COMPARISON_READS = new LongAdder();
+  private static final LongAdder CHECKED_WORD_LOADS = new LongAdder();
   private static final LongAdder SIDE_REFERENCE_READS = new LongAdder();
   private static final LongAdder RAW_CANDIDATE_READS = new LongAdder();
   private static final LongAdder SEARCH_KEY_WORD_READS = new LongAdder();
@@ -273,6 +274,20 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
    */
   public static long packedComparisonReads() {
     return PACKED_COMPARISON_READS.sum();
+  }
+
+  /**
+   * Words of the sections of stored leaves that were read with a check of each byte's place instead
+   * of one load: the last words of the memory a leaf lies in, and nothing else (FMT-236).
+   */
+  public static long checkedWordLoads() {
+    return CHECKED_WORD_LOADS.sum();
+  }
+
+  static void countCheckedWordLoad() {
+    if (READ_WORK_DIAG) {
+      CHECKED_WORD_LOADS.increment();
+    }
   }
 
   /** Overflow-reference map probes, including misses. */
