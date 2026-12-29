@@ -9,23 +9,27 @@ import io.sirix.index.IndexType;
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesIn;
 import io.sirix.node.BytesOut;
+import io.sirix.page.row.RowPageDecoder;
 import io.sirix.page.row.RowPageEncoder;
 import io.sirix.page.row.RowRecordFixture;
 import io.sirix.page.row.ShapeAppender;
 import io.sirix.page.row.ShapeFixture;
 import io.sirix.page.row.ShapeTable;
 import io.sirix.spec.Verifies;
+import io.sirix.utils.FSSTCompressor;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.lang.foreign.MemorySegment;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Stream;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -128,6 +132,49 @@ final class RowFormChoiceConformanceTest {
         Arguments.of("an unknown kind", raw(new byte[] {54}, 5, 54), NOT_EXACT),
         Arguments.of("a kind of an XML node", raw(new byte[] {1}, 5, 1), NOT_EXACT),
         Arguments.of("the directory has another kind", raw(plain.image(0), 5, 48), NOT_EXACT));
+  }
+
+  /**
+   * A record that is only short because its text is compressed: the row form has the text as it was, and a reader has
+   * to be able to give the record back in 1,023 bytes.
+   */
+  @Test
+  void aCompressedTextHasTheRowFormUpTo1023BytesOfItsPlainRecord() {
+    final List<byte[]> samples = new ArrayList<>();
+    for (int i = 0; i < 200; i++) {
+      samples.add(("the words of sample " + i + " are often the same words again").getBytes(StandardCharsets.UTF_8));
+    }
+    final byte[] symbols = FSSTCompressor.buildSymbolTable(samples);
+    final String words = "the words are often the same words again ".repeat(30);
+    int rows = 0;
+    int slotted = 0;
+    for (int length = 960; length <= 1_060; length++) {
+      final byte[] bytes = words.substring(0, length).getBytes(StandardCharsets.UTF_8);
+      final byte[] plain = text(RowRecordFixture.text(bytes)).image(0);
+      final byte[] value = RowRecordFixture.text(FSSTCompressor.encode(bytes, FSSTCompressor.parseSymbolTable(symbols)));
+      value[0] = 1;
+      final KeyValueLeafPage page = raw(text(value).image(0), 5, 50);
+      page.setFsstSymbolTable(symbols);
+      page.setFsstSymbolTableId(1);
+      final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+      final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer();
+      final String reason = RowFormChoice.write(sink, RowPageFixture.CONFIG, page, 0, shapes, RowPageRoundTrip.ALWAYS);
+      page.close();
+      if (plain.length > 1_023) {
+        assertEquals(NOT_EXACT, reason, "length " + length);
+        assertEquals(0, sink.writePosition());
+        slotted++;
+        continue;
+      }
+      assertNull(reason, "length " + length);
+      final RowPageDecoder decoder =
+          RowPageCheck.check(sink.toByteArray(), shapes.table()).decode(shapes.table());
+      final byte[] record = new byte[2_048];
+      assertEquals(1, decoder.records());
+      assertArrayEquals(plain, Arrays.copyOf(record, decoder.writeRecord(0, record)), "length " + length);
+      rows++;
+    }
+    assertTrue(rows > 20 && slotted > 20, rows + " and " + slotted);
   }
 
   /** The image of a record with a text, its payload flag changed. */

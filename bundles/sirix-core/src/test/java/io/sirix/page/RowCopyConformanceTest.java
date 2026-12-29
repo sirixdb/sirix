@@ -81,6 +81,12 @@ final class RowCopyConformanceTest {
         wanted[word] = random.nextLong();
         others[word] = ~wanted[word];
       }
+      final long[] slots = new long[WORDS];
+      rows.addRowSlotsTo(slots);
+      for (int word = 0; word < WORDS; word++) {
+        wanted[word] &= slots[word];
+        others[word] &= slots[word];
+      }
       final KeyValueLeafPage target = empty(pageKey, seed + 1);
       assertTrue(target.copyRows(rows, wanted));
       assertSlots(slotted, wanted, target);
@@ -115,6 +121,44 @@ final class RowCopyConformanceTest {
     target.close();
     rows.close();
     slotted.close();
+  }
+
+  /** A transaction that has flushed a page reads it back and puts it over what is older. */
+  @Test
+  void whatAPageHasInTheWantedSlotsIsReplaced() {
+    for (int seed = 1; seed <= 60; seed++) {
+      final Random random = new Random(seed);
+      final KeyValueLeafPage older = RowPageFixture.page(7, 1, RowPageFixture.random(random, 7));
+      final KeyValueLeafPage newer = RowPageFixture.page(7, 2, RowPageFixture.random(random, 7));
+      final KeyValueLeafPage olderRows = rows(older);
+      final KeyValueLeafPage newerRows = rows(newer);
+      final KeyValueLeafPage oneByOne = empty(7, 3);
+      final KeyValueLeafPage target = empty(7, 3);
+      for (int slot = 0; slot < PageLayout.SLOT_COUNT; slot++) {
+        oneByOne.markSlotForPreservation(slot);
+        target.markSlotForPreservation(slot);
+      }
+      for (final KeyValueLeafPage page : List.of(older, newer)) {
+        for (final int slot : page.populatedSlots()) {
+          oneByOne.copySlotFromPage(page, slot);
+        }
+      }
+      final long[] slots = new long[WORDS];
+      olderRows.addRowSlotsTo(slots);
+      assertTrue(target.copyRows(olderRows, slots));
+      Arrays.fill(slots, 0);
+      newerRows.addRowSlotsTo(slots);
+      assertTrue(target.copyRows(newerRows, slots));
+      final long[] all = new long[WORDS];
+      Arrays.fill(all, -1L);
+      assertSlots(oneByOne, all, target);
+      assertEquals(oneByOne.getReferencesMap().keySet(), target.getReferencesMap().keySet());
+      assertArrayEquals(oneByOne.getPreservationBitmap(), target.getPreservationBitmap());
+      assertEquals(PageLayout.getHeapUsed(oneByOne.getSlottedPage()), PageLayout.getHeapUsed(target.getSlottedPage()));
+      for (final KeyValueLeafPage page : List.of(oneByOne, target, olderRows, newerRows, older, newer)) {
+        page.close();
+      }
+    }
   }
 
   /** Pages of texts of 1,000 letters fill a frame before they have 1,024 records. */
@@ -162,7 +206,6 @@ final class RowCopyConformanceTest {
     final KeyValueLeafPage target = empty(0, 2);
     assertThrows(IllegalArgumentException.class, () -> target.copyRows(slotted, slots));
     assertTrue(target.copyRows(rows, slots));
-    assertThrows(IllegalArgumentException.class, () -> target.copyRows(rows, slots));
     assertSlots(slotted, slots, target);
     for (final KeyValueLeafPage page : List.of(other, target, rows, slotted)) {
       page.close();

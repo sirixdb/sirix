@@ -2,12 +2,12 @@
 
 The row form stores the records of a document page as rows with a common shape. The specification is
 [FMT-260 to FMT-273](../spec/FMT-disk-format.md#fmt-260--row-page). This document is for whoever builds
-the writer and the scans: what exists, how to call it, what was decided on the way and what the other
+on it: what exists, how to call it, what was decided on the way and what the other
 choice would have cost.
 
-**Stores can be read with row pages, and no writer makes one.** Every page is still written in the slotted
-form. Row pages exist only in stores that a test wrote with the switch described under
-[The switch of the tests](#the-switch-of-the-tests).
+**The writer chooses the form of each document page by the rule of FMT-265, and stores contain row pages.** There
+is one format and no switch. What the writer does, what it costs and what it saves is in
+[The writer](#the-writer).
 
 ## What is built
 
@@ -21,34 +21,26 @@ form. Row pages exist only in stores that a test wrote with the switch described
 | Page kind 22: read a page, open it with its table | `page/PageKind.ROW_PAGE`, `page/row/RowPageOpener` | FMT-268, FMT-272 |
 | Page in memory, lookup of a record in place | `page/row/RowPage`, `RowRecord` | FMT-272 |
 | Row form inside the page class, merge of fragments, slotted form on demand | `page/RowLeaf`, `page/KeyValueLeafPage` | FMT-272 |
+| Choice at the place where a page is encoded | `page/DocumentPageForms`, `page/RowFormChoice`, `page/row/RowSizeBound`, `PageKind`, `NodeStorageEngineWriter` | FMT-265, FMT-271 |
 | Cursor and node views | `AbstractNodeReadOnlyTrx`, `NodeStorageEngineReader`, `bindRow` of the 13 JSON node classes | FMT-272 |
 
-Not built: the choice at flush, scans that read rows, the second layer (zstd), hashes, DeweyIDs and XML.
+Not built: scans that read rows, the second layer (zstd), hashes, DeweyIDs and XML.
 
 ## Interfaces
 
-### For the writer
+### For whoever writes pages
 
-```java
-String reason = RowFormChoice.write(sink, config, page, salt, writer.shapeAppender(), slottedBytes);
-if (reason != null) {
-  // The sink and the shape table are as before: write the slotted form.
-}
-```
-
-- **Ask before texts are compressed with FSST.** A compressed text keeps the page in the slotted form.
-- **`slottedBytes` is the image of the slotted form before the codec of the page frame**, so the slotted
-  image has to be made first. That is one more encoding for each page that is stored as rows. An
-  estimate from the slotted heap would save it. Its error has to be known first, because the rule of
-  90 % is part of the format's promise and not only a matter of speed.
-- **Ask only for JSON resources.** `ResourceConfiguration` does not say whether a resource is JSON or
-  XML. The kinds of XML records are declined one by one, but a page that has only removed markers has none.
+- A writer gives a `KeyValueLeafPage` its `DocumentPageForms` (`setDocumentPageForms`) before the page is encoded.
+  `PageKind` then asks for the form. A page without it stays slotted, so a page of another index or of an XML resource
+  has none.
+- `DocumentPageForms` has a supplier of the `ShapeAppender`: a transaction whose pages are not asked never opens the table.
+  Before pages are encoded on other threads, `NodeStorageEngineWriter` opens it on its own.
+- `RowFormChoice.write` is the plain way: it takes the size of the slotted form and encodes. The writer uses the object behind
+  `RowFormChoice.begin`, which gives the same answer with less work; `RowFormWriterPropertyTest` compares both.
 - `shapeAppender()` may be used by several threads. `commitShapeTable` writes the new shapes behind the
   last page and in front of the revision root. Rollback, revert and truncation need no call.
-- The numbers of new shapes follow the order in which pages ask for them. With parallel encoders this
-  order, and with it the bytes of the pages, can differ from run to run. A store that has to be the
-  same byte for byte needs the calls of `addShapes` in page order.
-- An overflow value without its reference throws `IllegalStateException`: the commit has to fail.
+- `KeyValueLeafPage.copyRows` puts rows as slots into a page that is changed, without a slotted form of the page that was
+  read.
 - A page is encoded in the memory of its thread: 0.9 MB for each thread that encodes, 0.4 MB for each that decodes.
 
 ### For whoever reads pages
@@ -95,12 +87,13 @@ the class of the page is the only way to its memory, and `RowLeafConformanceTest
 | node views of `node/json` | `bindRow` | in place |
 | `XmlNodeFactoryImpl`, XML node views | all | an XML store has no row page |
 | **Writer** (`sirix-core`) | | |
-| `NodeStorageEngineWriter`: record to change, slot to copy | 1410, 1439, 1456, 1506, 1527 | slotted: the first change makes that form of the whole page |
-| the same: page to write | 3950, 3972, 4041, 5241 | slotted, the only form a writer has today |
+| `NodeStorageEngineWriter`: record to change, slot to copy | 1410, 1439, 1456, 1506, 1527 | reads the page of the transaction, which is slotted |
+| the same: page to write | 3950, 3972, 4041, 5241 | slotted in memory; `PageKind` chooses the form on storage |
 | the same: samples for a symbol table | 4766 | slotted |
-| `VersioningType`: copy of the last pages for a change | 76, 177, 198, 281, 398, 492, 642, 749, 932, 1094 | slotted |
+| `VersioningType`: copy of the last pages for a change | `slotsToTakeAsRuns`, `takeRuns`, `copyAllSlots` | the rows go as slots straight into the page of the transaction; the page that was read stays as it is |
+| the same: merge of slotted fragments for a reader | `combineRecordPages` | not reached with rows: `mergeRows` takes them |
 | the same: merge beside rows | 1110 | in place for the fragments of rows |
-| `PageKind`: write a page | 1855, 1877, 2048, 2140, 2200 | slotted |
+| `PageKind`: write a page | `serializeKeyValueLeafPage` | writes either form |
 | `NodeHistoryEncoder`, `GlobalValueDictionaryWriter`, `ElisionDeriver` | writer only | slotted |
 | `JsonNodeFactoryImpl`, `WorkerPageBuilder`, `ParallelBulkJsonImporter` | new records | see only pages that they made, or slotted through the methods above |
 | `FileChannelWriter` | 1455 to 1459 | takes the image that is there and does not look inside |
@@ -309,7 +302,7 @@ These were open or came up on the way:
 | The header is one 64-bit word | Separate fields: more loads when a page is opened, no smaller page |
 | Widths 57 to 63 become 64 | A value of up to 63 bits that is not on a byte limit needs nine bytes and a second load |
 | No divisor for times with milliseconds | A divisor would keep some columns smaller, and each read would need a multiplication to find the day |
-| Texts with FSST are declined | Taking them needs the symbol table on the page or in the resource, and a second way to read each text |
+| A row page has its texts as they were before FSST | Compressed texts in rows need the symbol table on the page or in the resource, and a second way to read each text. Bit 0 of the text descriptor is reserved for it. See [FSST and rows](#fsst-and-rows) |
 | The eight bytes behind the body are not stored | Storing them costs 0.3 MB for SH1 100k and saves a copy when a page is read into memory of its exact size |
 | A record that is not exactly what the writer gives keeps its page slotted | Bringing it into the usual form would change stored bytes without an order to do so |
 | Working memory for the largest body is taken at once | Growing in steps needs a check in front of each field. The price is about 180 kB for each thread that encodes |
@@ -401,13 +394,12 @@ diffs, and a truncation says so and goes on. Such a file is a cache next to the 
 that can be one: about 20,000 tests, of which about 100 failed and none with a wrong answer. Those that failed ask for bytes of the slotted form, or
 that a scan is served from columns, or need options of the build. The 89 classes of `io.sirix.index.hot` did not run in this way.
 
-### The switch of the tests
+### Forms that a test chooses
 
-No writer makes a row page yet, so the histories need one that does. `NodeStorageEngineWriter.STORAGE_OF_TESTS` is a
-package-private field of a test-only purpose: a test puts a function there that wraps the storage of each new
-writer. `RowPagesInStores` replaces the image of a page that is about to be written by its row form. No property,
-no option and no public method reaches the field, and it is `null` outside tests. **It goes before the format is
-frozen**: the writer takes its place, and the histories then run with the writer's own choice.
+The histories run with the writer's own choice, and with the slotted form, the row form or a random one of both forced
+for each page. `ForcedForms` of the tests puts a `DocumentPageForms.Rule` into a package-private field, which is `null`
+outside tests; no property, no option and no public method reaches it. A rule can only ask for the row form: a page that has none
+stays slotted, and what the writer stores is counted. The storage that replaced finished images is gone.
 
 ## Mutation testing
 
@@ -432,13 +424,6 @@ and the lane will ask for a decision:
 
 ## What the next session must know
 
-- The reader is ready for whatever mixture of forms the writer makes (FMT-272). The first change of a row page in a
-  transaction makes its slotted form in memory, once; the writer decides again when it writes the page.
-- Make the row form from the records **before** texts are compressed or replaced by numbers of the global
-  dictionary: a page with either stays slotted. The switch of the tests replaces finished images and therefore
-  cannot make rows of such pages, nor of encrypted resources.
-- When the writer chooses the form itself, take `STORAGE_OF_TESTS` and `RowPagesInStores` out and run the histories of FMT-273
-  with the writer's choice.
 - The page that a commit leaves in the cache is slotted. The next reader gets the row page only from the
   store. Whether a writer should hand over the row form is open; it would save memory.
 - Take the exception for `FULL` out of `ModelHistory` once the base has main's repair.

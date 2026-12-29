@@ -4854,10 +4854,11 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
   /**
    * Take rows of a page into the slotted form of this one, without making the slotted form of that page. A
-   * transaction that changes a row page does this once, in the page it changes.
+   * transaction that changes a row page does this once, in the page it changes. What this page has in such a slot,
+   * or names for it, is replaced.
    *
    * @param source a page for which {@link #holdsRowsAlone} was true
-   * @param wanted a bitmap of the slots to take, 16 words. This page has none of them
+   * @param wanted a bitmap of the slots to take, 16 words. The source has a row for each
    * @return {@code false} if this page has no room for them all, and has taken none
    */
   public boolean copyRows(final KeyValueLeafPage source, final long[] wanted) {
@@ -4870,17 +4871,15 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       throw new IllegalArgumentException("Source page " + recordPageKey + " does not have rows alone");
     }
     ensureSlottedPage();
-    for (int word = 0; word < BITMAP_WORDS; word++) {
-      if ((PageLayout.getBitmapWord(slottedPage, word) & wanted[word]) != 0) {
-        throw new IllegalArgumentException("Page " + recordPageKey + " has some of the wanted slots");
-      }
-    }
     final int bytes = leaf.take(recordPageKey, wanted);
     if (PageLayout.HEAP_START + (long) cachedHeapEnd + bytes > MAX_SLOTTED_PAGE_CAPACITY) {
       return false;
     }
     while (slottedPageCapacity - PageLayout.HEAP_START - cachedHeapEnd < bytes) {
       growSlottedPage();
+    }
+    for (int word = 0; word < BITMAP_WORDS; word++) {
+      forgetSlots(word, wanted[word]);
     }
     if (!source.references.isEmpty()) {
       final RowPage rows = leaf.rows(recordPageKey);
@@ -4902,6 +4901,23 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     clearSerializedCache();
     addedReferences = false;
     return true;
+  }
+
+  /** Take away whatever this page has or names for some slots of a bitmap word. */
+  private void forgetSlots(final int word, final long slots) {
+    for (long present = PageLayout.getBitmapWord(slottedPage, word) & slots; present != 0; present &= present - 1) {
+      clearInlineSlotForOverflow((word << 6) + Long.numberOfTrailingZeros(present));
+    }
+    final long preservedAt = PageLayout.PRESERVATION_BITMAP_OFF + ((long) word << 3);
+    slottedPage.set(LE.LONG, preservedAt, slottedPage.get(LE.LONG, preservedAt) & ~slots);
+    if (overflowSlotSidecar == null && references.isEmpty()) {
+      return;
+    }
+    for (long rest = slots; rest != 0; rest &= rest - 1) {
+      final int slot = (word << 6) + Long.numberOfTrailingZeros(rest);
+      removeSideSlot(slot);
+      removeOverflowReference((recordPageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slot);
+    }
   }
 
   /** The slots that a page of rows has from fragments in the slotted form, {@code null} without one. */

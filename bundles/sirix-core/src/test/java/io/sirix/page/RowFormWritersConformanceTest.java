@@ -32,6 +32,8 @@ import java.io.IOException;
 import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.Random;
 import java.util.function.UnaryOperator;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -180,6 +182,57 @@ final class RowFormWritersConformanceTest {
     }
     assertTrue(ForcedForms.rowPages() - rows >= 20, "row pages, " + ForcedForms.declined());
     assertEquals(document(), read(path, -1));
+  }
+
+  /** What a transaction flushed as rows it reads back when it changes the page again, over the older fragments. */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void aPageThatIsFlushedAndChangedAgainHasEveryChange(final VersioningType versioning) throws IOException {
+    try (final ForcedForms _ = ForcedForms.rows()) {
+      final Path path = write("again", Way.COMMIT, versioning, builder -> builder);
+      final int pages = StoredDocumentPages.count(resource(path), PageKind.ROW_PAGE);
+      final String[] parts = document().split("\"id\":\\d+", -1);
+      final int[] ids = new int[OBJECTS];
+      Arrays.setAll(ids, i -> i);
+      final Random random = new Random(5);
+      for (int revision = 2; revision <= 4; revision++) {
+        final long stored = ForcedForms.rowPages();
+        try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
+            final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+            final JsonNodeTrx writer = session.beginNodeTrx(300, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)) {
+          final long[] keys = keysOfIds(writer);
+          for (int change = 0; change < 1_500; change++) {
+            final int object = random.nextInt(OBJECTS);
+            ids[object] = random.nextInt(1_000_000);
+            assertTrue(writer.moveTo(keys[object]));
+            writer.setNumberValue(ids[object]);
+          }
+          writer.commit();
+        }
+        assertTrue(ForcedForms.rowPages() - stored > 2L * pages, "no page was flushed and changed again");
+        final StringBuilder expected = new StringBuilder(parts[0]);
+        for (int i = 0; i < OBJECTS; i++) {
+          expected.append("\"id\":").append(ids[i]).append(parts[i + 1]);
+        }
+        assertEquals(expected.toString(), read(path, -1), "revision " + revision);
+      }
+      assertEquals(document(), read(path, 1));
+    }
+  }
+
+  private static long[] keysOfIds(final JsonNodeTrx writer) {
+    final long[] keys = new long[OBJECTS];
+    writer.moveToDocumentRoot();
+    writer.moveToFirstChild();
+    writer.moveToFirstChild();
+    for (int i = 0; i < OBJECTS; i++) {
+      final long object = writer.getNodeKey();
+      writer.moveToFirstChild();
+      keys[i] = writer.getNodeKey();
+      writer.moveTo(object);
+      writer.moveToRightSibling();
+    }
+    return keys;
   }
 
   /** A revert names the pages of the older revision again, and the pages it changes are asked. */
