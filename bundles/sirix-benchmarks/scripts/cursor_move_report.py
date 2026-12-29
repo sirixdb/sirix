@@ -47,7 +47,7 @@ def callgrind_dumps(directory: Path) -> Figures:
                     totals = [int(value) for value in line.split()[1:]]
         if events is None or totals is None:
             raise ReportError(f"{path}: not a callgrind profile")
-        if operation in (None, "termination"):
+        if operation in (None, "termination", "settle"):
             continue
         if operation in dumps:
             raise ReportError(f"{path}: a second dump of {operation}")

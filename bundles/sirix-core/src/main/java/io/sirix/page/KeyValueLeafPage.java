@@ -3012,7 +3012,10 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     if (page == null || getSlotNodeKindId(slotNumber) != FUSED_OBJECT_NAMED_STRING_KIND_ID) {
       return false;
     }
-    final long recordBase = scanRecordBase(page, slotNumber);
+    return isNamedStringValueElsewhere(page, scanRecordBase(page, slotNumber), slotNumber);
+  }
+
+  private boolean isNamedStringValueElsewhere(final MemorySegment page, final long recordBase, final int slotNumber) {
     final int fieldOffset =
         page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDSTR_PAYLOAD) & 0xFF;
     final long payloadStart = recordBase + 1 + NodeFieldLayout.OBJECT_NAMED_STRING_FIELD_COUNT + fieldOffset;
@@ -3033,7 +3036,10 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     if (page == null || getSlotNodeKindId(slotNumber) != FUSED_OBJECT_NAMED_NUMBER_KIND_ID) {
       return false;
     }
-    final long recordBase = scanRecordBase(page, slotNumber);
+    return isNamedNumberValueElsewhere(page, scanRecordBase(page, slotNumber), slotNumber);
+  }
+
+  private boolean isNamedNumberValueElsewhere(final MemorySegment page, final long recordBase, final int slotNumber) {
     final int fieldOffset =
         page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDNUM_PAYLOAD) & 0xFF;
     final long payloadStart = recordBase + 1 + NodeFieldLayout.OBJECT_NAMED_NUMBER_FIELD_COUNT + fieldOffset;
@@ -3053,6 +3059,20 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     final int kindId = getSlotNodeKindId(slotNumber);
     return kindId == FUSED_OBJECT_NAMED_STRING_KIND_ID && isFusedObjectNamedStringOverflowDescriptor(slotNumber)
         || kindId == FUSED_OBJECT_NAMED_NUMBER_KIND_ID && isFusedObjectNamedNumberOverflowDescriptor(slotNumber);
+  }
+
+  /**
+   * The same question for a slot of the slotted page whose chunk is expanded and whose directory
+   * entry the caller has read already: neither the bitmap nor the entry is read again.
+   *
+   * @param recordBase absolute offset of the record in the slotted page
+   * @param nodeKindId the kind the directory entry names
+   */
+  public boolean isFusedOverflowDescriptor(final int slotNumber, final long recordBase, final int nodeKindId) {
+    return nodeKindId == FUSED_OBJECT_NAMED_STRING_KIND_ID
+        && isNamedStringValueElsewhere(slottedPage, recordBase, slotNumber)
+        || nodeKindId == FUSED_OBJECT_NAMED_NUMBER_KIND_ID
+            && isNamedNumberValueElsewhere(slottedPage, recordBase, slotNumber);
   }
 
   private static boolean isFusedObjectNamedStringOverflowDescriptor(final MemorySegment record, final long recordBase,

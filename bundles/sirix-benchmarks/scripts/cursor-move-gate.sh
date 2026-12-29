@@ -107,7 +107,7 @@ count_shape() { # <arm> <format> <versioning> <transaction> <keys>
     --px-default=allregs-at-mem-access \
     --callgrind-out-file="$dir/callgrind.out" "$java" "${flags[@]}" -Xbatch -XX:UseAVX=2 -XX:+UseSerialGC \
     -XX:-UsePerfData -cp "$out/$1.jar" io.sirix.benchmark.CursorMoveCounts callgrind "$2" "$3" "$4" "$5" \
-    "$records" "${WARMUP:-60}" "${BATCHES:-25}" > "$dir/log.txt" 2>&1 \
+    "$records" "${WARMUP:-100}" "${BATCHES:-80}" > "$dir/log.txt" 2>&1 \
     || { tail -n 20 "$dir/log.txt" >&2; return 1; }
 }
 
@@ -116,7 +116,7 @@ stage_counts() {
   need_cmd valgrind
   need_cmd callgrind_control "part of valgrind"
   each_shape count_shape
-  report counts "$out/counts" --operations "$((${BATCHES:-25} * 4096))" | tee "$out/counts.md"
+  report counts "$out/counts" --operations "$((${BATCHES:-80} * 4096))" | tee "$out/counts.md"
 }
 
 allocate_shape() { # <arm> <format> <versioning> <transaction> <keys>

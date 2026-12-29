@@ -59,6 +59,13 @@ public final class CursorMoveCounts {
           sum += benchmark.runByName(operation);
         }
       }
+      if (callgrind) {
+        // The first round with instrumentation also pays for starting the control process.
+        control("--instr=on");
+        sum += benchmark.runByName("nothing");
+        control("--dump=settle");
+        control("--instr=off");
+      }
       for (final String operation : OPERATIONS) {
         if (callgrind) {
           control("--instr=on");

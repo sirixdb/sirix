@@ -886,11 +886,6 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     if (kind == NodeKind.DELETE) {
       return RECORD_ABSENT;
     }
-    // Only a named string or number keeps metadata in its slot while its value is on another page.
-    final boolean namedString = kind == NodeKind.OBJECT_NAMED_STRING;
-    if ((namedString || kind == NodeKind.OBJECT_NAMED_NUMBER) && page.isFusedOverflowDescriptor(slotOffset)) {
-      return RECORD_NOT_INLINE;
-    }
 
     final ImmutableNode singleton = getSingletonForKind(kind);
     if (singleton == null) {
@@ -899,25 +894,61 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
 
     // MUST always be set on the singleton (even null) to clear what its previous record left.
     // setDeweyIDBytes stores raw bytes lazily — no SirixDeweyID parsing until getDeweyID() is called.
-    final byte[] deweyId = resourceConfig.areDeweyIDsStored
+    final boolean storesDeweyIds = resourceConfig.areDeweyIDsStored;
+    final byte[] deweyId = storesDeweyIds
         ? page.getDeweyIdAsByteArray(slotOffset)
         : null;
 
     // Kind 0 marks a record inline in its generic form, because its flyweight form is too long for a
     // slot: those bytes have no offset table to bind to.
-    if (nodeKindId > 0 && singleton instanceof FlyweightNode fn) {
-      final boolean stringValue = kind == NodeKind.STRING_VALUE;
-      final byte[] fsstTable = stringValue || namedString
-          ? resolvedFsstSymbolTable(page, storageEngineReader)
-          : null;
-      // Bind flyweight directly to slotted page (zero-copy, no legacy parsing)
-      fn.bind(slottedPage, PageLayout.heapAbsoluteOffset(heapOffset), nodeKey, slotOffset);
-      if (stringValue) {
-        ((StringNode) fn).setFsstSymbolTable(fsstTable);
-      } else if (namedString) {
-        ((ObjectNamedStringNode) fn).setFsstSymbolTable(fsstTable);
+    if (nodeKindId > 0) {
+      final long recordBase = PageLayout.heapAbsoluteOffset(heapOffset);
+      // Bind to the slotted page (zero-copy, no parsing). A switch and not one call through
+      // FlyweightNode: every move of every cursor comes through here, so that call would see all kinds
+      // and could not be inlined. The kinds a document is made of have a call of their own. The switch
+      // stands in this method because a method that holds it is too large to be inlined itself.
+      //
+      // Two checks belong to single kinds. A named string or number can keep metadata in its slot
+      // while its value is on another page. A string needs the symbol table of its page, resolved
+      // before the bind because that can fail; null is meaningful and clears the previous table.
+      switch (kind) {
+        case OBJECT -> ((ObjectNode) singleton).bind(slottedPage, recordBase, nodeKey, slotOffset);
+        case ARRAY -> ((ArrayNode) singleton).bind(slottedPage, recordBase, nodeKey, slotOffset);
+        case STRING_VALUE -> {
+          final byte[] fsstTable = resolvedFsstSymbolTable(page, storageEngineReader);
+          final StringNode node = (StringNode) singleton;
+          node.bind(slottedPage, recordBase, nodeKey, slotOffset);
+          node.setFsstSymbolTable(fsstTable);
+        }
+        case NUMBER_VALUE -> ((NumberNode) singleton).bind(slottedPage, recordBase, nodeKey, slotOffset);
+        case BOOLEAN_VALUE -> ((BooleanNode) singleton).bind(slottedPage, recordBase, nodeKey, slotOffset);
+        case OBJECT_NAMED_BOOLEAN ->
+          ((ObjectNamedBooleanNode) singleton).bind(slottedPage, recordBase, nodeKey, slotOffset);
+        case OBJECT_NAMED_NUMBER -> {
+          if (page.isFusedOverflowDescriptor(slotOffset, recordBase, nodeKindId)) {
+            return RECORD_NOT_INLINE;
+          }
+          ((ObjectNamedNumberNode) singleton).bind(slottedPage, recordBase, nodeKey, slotOffset);
+        }
+        case OBJECT_NAMED_STRING -> {
+          if (page.isFusedOverflowDescriptor(slotOffset, recordBase, nodeKindId)) {
+            return RECORD_NOT_INLINE;
+          }
+          final byte[] fsstTable = resolvedFsstSymbolTable(page, storageEngineReader);
+          final ObjectNamedStringNode node = (ObjectNamedStringNode) singleton;
+          node.bind(slottedPage, recordBase, nodeKey, slotOffset);
+          node.setFsstSymbolTable(fsstTable);
+        }
+        case OBJECT_NAMED_OBJECT ->
+          ((ObjectNamedObjectNode) singleton).bind(slottedPage, recordBase, nodeKey, slotOffset);
+        case OBJECT_NAMED_ARRAY ->
+          ((ObjectNamedArrayNode) singleton).bind(slottedPage, recordBase, nodeKey, slotOffset);
+        case ELEMENT -> ((ElementNode) singleton).bind(slottedPage, recordBase, nodeKey, slotOffset);
+        case ATTRIBUTE -> ((AttributeNode) singleton).bind(slottedPage, recordBase, nodeKey, slotOffset);
+        case TEXT -> ((TextNode) singleton).bind(slottedPage, recordBase, nodeKey, slotOffset);
+        default -> ((FlyweightNode) singleton).bind(slottedPage, recordBase, nodeKey, slotOffset);
       }
-      if (resourceConfig.areDeweyIDsStored && fn instanceof Node node) {
+      if (storesDeweyIds && singleton instanceof Node node) {
         node.setDeweyIDBytes(deweyId);
       }
     } else {
