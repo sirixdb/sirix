@@ -53,8 +53,6 @@ public final class StoredPageCensus {
     public IndexType index;
     /** The key of a record page or HOT leaf, otherwise -1. */
     public final long pageKey;
-    /** Records a record page holds inline. */
-    public final int inlineRecords;
     /** Overflow pages this record page names. */
     public final int overflowRecords;
     /** How many revision roots stand in the file before this page: the commit that wrote it, from 0. */
@@ -63,14 +61,13 @@ public final class StoredPageCensus {
     private boolean live;
 
     private StoredPage(final long offset, final int bytes, final PageKind kind, final IndexType index,
-        final long pageKey, final int inlineRecords, final int overflowRecords, final int commit,
+        final long pageKey, final int overflowRecords, final int commit,
         final long[] targets) {
       this.offset = offset;
       this.bytes = bytes;
       this.kind = kind;
       this.index = index;
       this.pageKey = pageKey;
-      this.inlineRecords = inlineRecords;
       this.overflowRecords = overflowRecords;
       this.commit = commit;
       this.targets = targets;
@@ -180,18 +177,16 @@ public final class StoredPageCensus {
       }
       IndexType index = null;
       long pageKey = -1;
-      int inline = 0;
       int overflow = 0;
       if (page instanceof KeyValueLeafPage leaf) {
         index = leaf.getIndexType();
         pageKey = leaf.getPageKey();
-        inline = leaf.populatedSlots().length;
         overflow = targets.size();
       } else if (page instanceof HOTLeafPage leaf) {
         index = leaf.getIndexType();
         pageKey = leaf.getPageKey();
       }
-      return new StoredPage(offset, bytes, kind, index, pageKey, inline, overflow, commit, targets.toLongArray());
+      return new StoredPage(offset, bytes, kind, index, pageKey, overflow, commit, targets.toLongArray());
     } finally {
       if (page instanceof AutoCloseable) {
         page.close();

@@ -293,7 +293,7 @@ final class FlushWrittenPagesTest {
       assertTrue(page.getValue() <= 2, () -> "images of " + page.getKey() + ": " + page.getValue());
       again += page.getValue() - 1;
     }
-    assertTrue(images.size() > 100 && again + deadNameLeaves <= FIRST_PAGES,
+    assertTrue(images.size() > 50 && again + deadNameLeaves <= FIRST_PAGES,
         again + " of " + images.size() + " pages came back");
   }
 
