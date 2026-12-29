@@ -155,6 +155,24 @@ changes again is read as every other; its records replace the older ones.
 `RowFormWriterWorkBudgetTest` counts this: 30 row pages with one change each, five times, and no page is expanded, in any
 versioning type.
 
+### Pages that are spilled
+
+A large plain transaction writes pages into a spill file and takes back what it changes again (a storage epoch). A shape cannot be taken
+out of the table once a later page may have a higher number. So a spilled page has no part in the table:
+
+- `DocumentPageForms.ofSpilledPages` gives the transaction a second set of numbers (`SpilledShapes`) that begins with those of the table. A
+  page gets the row form if it saves a tenth, whatever its shapes cost.
+- A reader inside the transaction takes the table by the key of the page: spill keys belong to the second set, all others to the table.
+- The commit copies the image and puts the numbers of the table into it (`RowPageImage.renumber`). All have three bytes, so nothing
+  moves, and the checksum is made anew. If the table lacks one of the shapes, the page is read and asked again. So the shapes of images that
+  nobody stores cost nothing, and `StorageEpochStoreIdentityTest` finds the same bytes with and without epochs.
+- Behind a byte pipeline the numbers cannot be reached: such a row page is read and encoded again. A page that found no room among the
+  numbers of the second set is asked again too.
+
+An earlier state of this branch added the shapes when the page was spilled
+([post-mortem](postmortems/spilled-page-shapes.md)). A flush into the data file (`KEEP_OPEN_ASYNC_FLUSH`, the parallel import) still does:
+its images are stored where they are, so their numbers are final, and a shape of an image that is replaced later stays in the table.
+
 ### What a commit costs
 
 Counts and not times. *Base* is `2e59ba5c`, where every page is slotted.
@@ -241,7 +259,15 @@ second layer exists.
 | Numbers of a global dictionary are given out before the page is asked | Asking first saves the numbers of texts that only row pages have. They cost a dictionary entry each, once, and only in a resource with a projection index. The other order needs the whole slotted form twice |
 | The page that a commit leaves in memory is slotted | Handing over the rows saves memory, but the next change of the page would copy them back |
 | A changed page is asked like a new one | Remembering that it was a row page would save the guess, but a fragment of three records is another page |
+| Spilled pages have shape numbers of their own, exchanged at the commit | Adding shapes when a page is spilled leaves shapes for ever that no page has, and gives other bytes. Spilling every page slotted and asking at the commit reads and encodes each row page a second time |
 | No setting | A switch would be a second format in practice |
+
+### Room for more forms of text
+
+Bit 1 (numbers kept as texts) and bit 6 (letters in bits) of a text descriptor are free: the writer sets neither, and a reader refuses both.
+The form of a text column is chosen in one place, `RowColumnEncoder` (`findDifferent`, `describe` and the static `keepsTextsInRows`).
+`RowSizeBound` asks the same `keepsTextsInRows`. Whoever adds a form that is smaller than the present ones has to lower the bound of the texts there too, or
+the writer keeps pages slotted that would now be rows; `RowSizeBoundPropertyTest` fails then.
 
 ### Shapes that differ only in a value class
 
@@ -288,6 +314,12 @@ flatter or hide a saving. The last columns end at the last byte that is written.
 | SH1, 100,000 contracts, six resources | 255,984,730 | 149,832,795 | 243,237,762 | **144,377,724** | −41 % |
 | ClickBench, the first 200,000 rows | 92,734,364 | 59,179,932 | 85,999,684 | **58,966,543** | −31 % |
 | JSONBench, one million posts | 252,117,914 | 252,117,915 | 246,778,182 | 246,752,505 | 0 |
+
+**Path summaries.** An import with asynchronous flushes stores records of the path summary again at each flush, each on an overflow page of its own
+(another session repairs that on main). **The share of these pages in the stores above is 0**: plain transactions loaded them, which write each
+page once, and no page of a path summary names an overflow page there. All overflow pages together are 0.09 MB of the ClickBench store and
+0.10 MB of the JSONBench store, all of document pages, and 39.9 MB of SH1, of which 28.2 MB are projections and the rest belongs to indexes. They are the
+same before and after. The writer of rows makes no overflow page and stores none twice.
 
 What rows and FSST do together: [FSST and rows](#fsst-and-rows). ClickBench is larger there before and after, because it is
 another loader.
@@ -565,8 +597,8 @@ for each page. `ForcedForms` of the tests puts a `DocumentPageForms.Rule` into a
 outside tests; no property, no option and no public method reaches it. A rule can only ask for the row form: a page that has none
 stays slotted, and what the writer stores is counted. The storage that replaced finished images is gone.
 
-In half of the histories the writer also stores its pages within the transaction, after every few changes, and changes the
-same pages again. Without that the histories did not see that `copyRows` refused a page which had records already
+In a third of the histories the writer also stores its pages in the data file within the transaction, after every few changes, and changes the
+same pages again. In another third it spills them. Without that the histories did not see that `copyRows` refused a page which had records already
 ([post-mortem](postmortems/2026-12-row-copy-over-flushed-page.md)); with it they stop at the first seed.
 
 The long run on the final code of the writer is under way. Its numbers belong here.
