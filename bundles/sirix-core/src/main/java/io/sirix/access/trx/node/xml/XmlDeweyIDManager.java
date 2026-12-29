@@ -52,9 +52,9 @@ final class XmlDeweyIDManager extends AbstractDeweyIDManager<InternalXmlNodeTrx>
     if (root.hasFirstChild()) {
       nodeTrx.moveTo(root.getFirstChildKey());
 
-      // The walk reaches siblings from left to right, so the left one already has its new ID. Attributes
-      // and namespaces
-      // are left to their element: the walk would mix those of all elements of a level.
+      // The walk reaches siblings from left to right, so the left one already has its new ID.
+      // Attributes and namespaces are left to their element: the walk would mix those of all
+      // elements of a level.
       final var axis = LevelOrderAxis.newBuilder(nodeTrx).includeSelf().build();
       while (axis.hasNext()) {
         axis.nextLong();

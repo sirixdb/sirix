@@ -130,6 +130,12 @@ final class XmlImportExactnessTest {
         assertThrows(RuntimeException.class, () -> writer.setName(name));
         assertEquals(root, writer.getNodeKey());
       }
+      writer.moveToNamespace(0);
+      for (final QNm name : new QNm[] {new QNm("urn:\u0001", "p", ""), new QNm("urn:p", "a b", "")}) {
+        assertThrows(RuntimeException.class, () -> writer.setName(name));
+        assertEquals(new QNm("urn:p", "p", ""), writer.getName());
+      }
+      writer.moveTo(root);
       // The prefix is bound to another namespace already.
       assertThrows(SirixUsageException.class, () -> writer.insertNamespace(new QNm("urn:other", "p", "")));
       assertEquals(root, writer.getNodeKey());
