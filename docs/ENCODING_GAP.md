@@ -21,7 +21,7 @@ MB is 10^6 bytes. Work is counted, not timed.
 
 ## Answer
 
-Three encodings save 5 % of a whole store or more on at least one set, and no read or commit that was counted
+Four encodings save 5 % of a whole store or more on at least one set, and no read or commit that was counted
 costs more than today:
 
 1. **Numbers that are stored as texts, packed as numbers**: decimals with a scale (bit 1 of a text descriptor,
@@ -33,14 +33,17 @@ costs more than today:
 3. **The checksum of an older fragment kept in the page behind it**, not again and again in the parent. 16 %, 9 % and
    5.5 % of the three stores with 400 small commits, 0.1 % to 2 % of stores that were loaded.
 
-Everything else is smaller than 5 %, makes a read dearer, or both. The largest of these have a place already:
+4. **Zstandard over the body of a row page, on disk only** (flag `0x04`, codec 5): 7 % to 47 % of a store together with the first
+   two, for bodies of 1 kB and more. This was in the second class at first, because it makes the opening of a row page about 10 % dearer. Against
+   today's main the whole cold opening costs a third to a twenty-sixth of the instructions and fewer bytes, for loaded pages, small ones and merges
+   of three fragments, and with that lower bound fewer lines too ([the count](#a-cold-opening-against-todays-main)). Held pages do not change.
 
-- Zstandard with a trained dictionary (flag `0x04`): the documents of ClickBench in rows go from 40 to 15 MB, but a
-  cold read of such a page costs about 10 % more.
+The first three are decided and being built. Everything else is smaller than 5 %, makes a read dearer, or both. The largest of these has a place already:
+
 - A parent page that stores only the references that changed (FMT-231, flag `0x01`): **59 %** of the ClickBench store
   with 400 small commits, for one more page in a cold read.
 
-`STRATEGY.md` allows such a trade only as a persisted setting that is off by default, so neither has to hold up the
+`STRATEGY.md` allows such a trade only as a persisted setting that is off by default, so it does not have to hold up the
 freeze.
 
 ## Stores and data
@@ -299,10 +302,60 @@ asks for the same text twice.
 ### Opening a page
 
 A row page costs 303,436 instructions to open. Unpacking Zstandard before that costs 31,525 with a dictionary for an average ClickBench page
-of 2.8 kB (+10 %), 68,191 without, and 159,253 with a dictionary for a GitHub page of 28 kB. Every fragment pays it. That is why the second
-layer is not in the first class, whatever it saves.
+of 2.8 kB (+10 %), 68,191 without, and 159,253 with a dictionary for a GitHub page of 28 kB. Every fragment pays it. That is dearer than a plain
+row page. It is not dearer than today's main, as the next section shows.
 
 Packed columns make opening cheaper: fewer bytes to read and check, and the page keeps its columns as they are.
+
+### A cold opening against today's main
+
+The table above compares two row pages. "Slower than today" means today's main, so the whole opening was counted on both sides: the same records
+in a store written and read by main (`b04b5164`, slotted pages with their LZ) and in one of the branch with rows. The caches are empty; a page is found, all its fragments are read
+from the file, checked, decoded and joined, and the first text is returned. What finding the reference costs is not in the numbers.
+
+*Load* is a page of the first load with one fragment, *small* the only fragment of a page that a commit of a few changes began, *merge* a page of three fragments.
+Each cell has **instructions / lines missed in the first cache / bytes read from the file** for one opening. 160 pages of each sort, for *small* all there are (51, 10 and 77).
+
+| Set | Page | Fragments read | Main | Rows, plain | Rows, Zstandard | Rows, Zstandard with dictionary |
+|---|---|---|---|---|---|---|
+| GitHub | load | 1 | 5,476,289 / 9,561 / 16,494 | 432,390 / 5,217 / 27,162 | 621,348 / 5,901 / 6,627 | 587,869 / 6,262 / 5,749 |
+| GitHub | small | 1 | 483,223 / 1,806 / 2,462 | 88,807 / 1,536 / 3,000 | 129,739 / 1,591 / 868 | 109,989 / 1,621 / 643 |
+| GitHub | merge | 3 | 6,537,197 / 16,182 / 18,272 | 615,871 / 7,448 / 26,547 | 806,547 / 7,961 / 7,056 | 775,906 / 8,473 / 6,150 |
+| JSONBench | load | 1 | 4,362,381 / 7,095 / 15,422 | 169,093 / 2,426 / 15,323 | 350,098 / 3,312 / 9,026 | 302,048 / 3,598 / 8,507 |
+| JSONBench | small | 1 | 134,592 / 1,326 / 1,156 | 42,678 / 1,291 / 611 | 65,494 / 1,459 / 448 | 56,618 / 1,467 / 380 |
+| JSONBench | merge | 3 | 4,442,727 / 13,839 / 22,158 | 430,695 / 4,796 / 15,553 | 607,381 / 5,462 / 9,403 | 568,940 / 5,919 / 8,924 |
+| ClickBench | load | 1 | 4,195,042 / 4,670 / 4,299 | 127,635 / 1,424 / 2,905 | 203,479 / 1,649 / 1,879 | 159,585 / 1,614 / 1,130 |
+| ClickBench | small | 1 | 541,182 / 1,626 / 1,875 | 84,355 / 1,481 / 732 | 112,049 / 1,518 / 536 | 96,083 / 1,536 / 336 |
+| ClickBench | merge | 3 | 6,235,977 / 12,283 / 5,974 | 351,057 / 2,727 / 3,339 | 429,108 / 2,783 / 2,202 | 386,886 / 2,923 / 1,364 |
+
+**In instructions and in bytes a row page with Zstandard costs less than main in every one of these cases, with a dictionary and without; in lines in all but one.** The one is the small page of
+JSONBench, with 1,467 lines against 1,326 (without a dictionary 1,459). There are ten such pages in the store, of 611 bytes each, and the native code alone is 170 lines. The same pages are read.
+
+So the second layer **belongs into the first class with one bound: a body of less than 1 kB stays plain.** Then that page costs 1,291 lines, 42,678 instructions and 611 bytes, and every
+case passes the rule of this document. The bound costs 50 kB of the ClickBench store with 400 small commits (0.2 %), 9 kB of that of JSONBench and 24 kB of that of GitHub.
+
+- The last two columns are the opening of the plain row page and the unpacking of its fragments, counted one after the other and added. A real reader reads fewer bytes, so it costs a little less.
+- *Allocated bytes for one opening*, main and then rows: load 3,688 and 1,711 for GitHub, 3,144 and 1,556 for JSONBench, 3,378 and 1,441 for ClickBench; merge 63,515 and 6,617, 50,855 and 6,591, 83,067 and 5,964; small 2,834 and 1,395,
+  2,853 and 1,579, 2,839 and 1,532. Zstandard adds none if a reader keeps its buffer and its native context.
+- Not in the table, for it has nothing to do with the second layer: to begin reading a revision allocates more with rows than on main, 277 against 172 kB for GitHub and 257 against 222 kB for ClickBench, and less for JSONBench (55 against 95 kB).
+- *How exact.* For the small pages every revision was begun and every reference found before the counting started; twelve rounds are within 2 % in instructions and 5 % in lines, and the table has the
+  middle one. For the other two the way to the page was counted alone and taken away; two counts of that differ by 2 % in instructions and 7 % to 10 % in lines.
+- A dictionary is loaded once per resource and reader; that is not in the table.
+- **Held pages stay as they are.** Unpacking gives the same body that is held today, before the page is held. No accessor, no table and no byte of a held page changes, so navigation cannot.
+
+*Commits.* The same pages, written: put into a new page, which was counted alone and taken away, and then encoded. The rows are encoded without trying the slotted form first.
+
+| Set | Page | Main | Rows, plain | Zstandard on top, level 1, without / with dictionary |
+|---|---|---|---|---|
+| GitHub | load | 7,423,316 / 35,684 | 2,588,910 / 11,076 | 502,671 / 2,493 · 649,915 / 6,849 |
+| GitHub | small | 800,836 / 5,974 | 266,737 / 936 | 119,470 / 1,114 · 83,150 / 1,519 |
+| JSONBench | load | 5,484,373 / 25,450 | 2,406,980 / 8,982 | 606,115 / 7,956 · 815,908 / 10,157 |
+| JSONBench | small | 201,671 / 2,489 | 72,643 / 611 | 85,236 / 759 · 51,802 / 1,319 |
+| ClickBench | load | 5,011,794 / 15,298 | 2,037,728 / 5,745 | 203,351 / 1,989 · 151,942 / 4,513 (level 3) |
+| ClickBench | small | 737,310 / 4,165 | 283,181 / 879 | 89,556 / 713 · 47,262 / 1,491 (level 3) |
+
+A commit is cheaper too, **but not with every level**: level 3, which the sizes of this document use, misses 20,869 lines for a loaded page of JSONBench and 41,140 with a dictionary, and then the commit misses more lines than main's.
+Level 1 costs 1 % of the bytes on JSONBench and 3 % to 5 % on GitHub. So the level is 1. And the writer has to know that rows will win before it makes the slotted form, or it pays for both.
 
 ### Encoding a page in a commit
 
@@ -360,12 +413,12 @@ have a second layer.
 | 1 | Decimals and whole numbers written as texts | GSOD 17 %, ClickBench 4.6 % (5.9 % without the dead records), others 0 | every counted read cheaper, no more lines | bit 1 of a text descriptor and what follows it | possible: bit 1 is reserved. Pages written until then keep the old form, and a store needs an `incompat` bit | small; encoder, reader, damaged pages |
 | 2 | Letters in bits | JSONBench 27 %, others 0 | equality 1/18; text equal within the error of the estimate; encoding -8 % | one more bit of a text descriptor, now free | possible, but no bit is named for it; the slotted pages of such a store stay | medium; needs the vector kernel to reach a tie |
 | 3 | Checksum of an older fragment in the page behind it | with 400 small commits 16 %, 9 % and 5.5 %; after a load 0.1 % to 2 % | no page more; fewer bytes in each commit | reference block (FMT-228) and envelope of every page kind that has fragments | possible under flag `0x01` of a parent; pages written until then have no checksum to offer, so parents carry both forms | medium; touches record pages, HOT leaves and all four versioning types |
+| 4 | Zstandard over a row page, level 1, where a body has 1 kB and a page saves 20 %; with a trained dictionary per resource or without | 7 % to 47 % with 1 and 2 | every cold opening that was counted costs less than main, by a factor of 3 to 26 in instructions; commits too, at level 1; held pages untouched | flag `0x04` and codec 5 of FMT-260 and FMT-269; the number of the dictionary is in the envelope | possible under the flag; pages written until then stay plain, and GitHub's stay slotted | medium to large: a native library for every platform or a decoder of our own, the place of the dictionaries, their training, and erasure |
 
 ### After the freeze, room is reserved
 
 | Encoding | Saves | Why not now | Room |
 |---|---|---|---|
-| Zstandard with a trained dictionary, one per resource | 7 % to 47 %, with the forms above | a cold read costs about 10 % more; new dependency | flag `0x04` and codec 5 of FMT-260 and FMT-269; the dictionary number is in the envelope |
 | Parent with only what changed | 59 %, 17 % and 17 % with small commits | one page more in a cold read | FMT-231, flag `0x01` |
 | FSST, one table per path | ClickBench 19 %, GitHub 23 %, with letters in bits JSONBench 35 % | a text costs 3 to 6 times as much | bit 0 of a text descriptor |
 | Denser shape table | 5.1 % of GitHub in rows, 0.02 % of the store as written today | not worth it for today's stores | all flags of page kind 23 |
@@ -475,6 +528,9 @@ For FMT-228 and FMT-249.
 
 | Choice | Recommendation | Price of the other one |
 |---|---|---|
+| The second layer before the freeze | yes, by the rule: no counted read or commit is dearer than on main | after the freeze: the flag is reserved, but the stores keep the plain pages they have, and GitHub's events stay slotted |
+| Smallest body with a second layer | 1 kB | with none, the stores with 400 small commits are 0.05 % to 0.2 % smaller, and opening a page of a few hundred bytes misses a tenth more lines than main |
+| Level of Zstandard | 1 | level 3 saves 1 % to 5 % more and makes the commit of a loaded page miss more lines than main |
 | Which of the first class to build | the repair of the import defect first, then 1 and 2 before the freeze, in this order; 3 only if FMT-231 is not planned for the release after 1.0, because it saves most of the same bytes | without 3 the stores with many small commits stay 5 % to 16 % larger until FMT-231 |
 | Checksums of 4 bytes | no | 21 %, 7 % and 6 % of the stores with small commits, 1 % to 4 % of the others. A damaged page is missed once in 4 * 10^9 and not once in 2 * 10^19 |
 | Letters in bits as a form of its own | yes | waiting for FSST or Zstandard gives similar sizes for JSONBench (114 and 86 against 108 MB of documents), but a read pays for them |
@@ -509,6 +565,7 @@ The statements about CedarDB, FSST+ and OptFSST come from summaries of a web sea
 ## How to get the numbers again
 
 `GapStores` in `bundles/sirix-query/bench/encoding-gap` writes the stores. `GapCensus` (test sources of `sirix-core`, package `io.sirix.page.row`) counts them and can write out the images of all pages. `GapForms` (with `-Dgap.proposal=true` the layouts of section 7),
+`GapColdOpens`, `GapColdCommits` and `GapColdUnpack` count cold openings, commits and the second layer; the first two are compiled against main too.
 `GapShapes`, `GapXml` and `GapPostings` write and read back the forms; `GapCosts` runs one operation for callgrind or counts its allocation. `forms_zstd.py`, `kinds_zstd.py`, `fragment_sizes.py`,
 `parents.py` and `parquet_mark.py` work on the files of these programs. `GapFormsPropertyTest` and `GapProposalPropertyTest` check the forms and kernels against arbitrary values.
 
