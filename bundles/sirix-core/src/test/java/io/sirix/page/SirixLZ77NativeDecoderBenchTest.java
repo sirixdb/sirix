@@ -19,12 +19,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 /**
  * Focused performance + correctness harness for the native LZ77 decoder path. Validates that the C
  * decoder round-trips identically to the Java encoder and measures ns/byte on a realistic 32 KiB
- * page at higher iteration count than the generic {@link SirixLZ77CodecTest}.
+ * page. Keep diagnostic loops short in CI. The dispatch and round-trip assertions are independent.
  */
 @DisplayName("SirixLZ77NativeDecoder — bench")
 final class SirixLZ77NativeDecoderBenchTest {
 
   private static final int PAGE = 32_768;
+  private static final int WARMUP = 10;
+  private static final int SAMPLES = 100;
 
   private record CompressedFrame(byte[] bytes, int length) {
   }
@@ -113,13 +115,13 @@ final class SirixLZ77NativeDecoderBenchTest {
     try (Arena arena = Arena.ofConfined()) {
       final MemorySegment out = arena.allocate(PAGE + 64);
 
-      // Warm up — hit both the JIT and native dlopen cache.
-      for (int i = 0; i < 5_000; i++) {
+      // Exercise the native entry point before sampling.
+      for (int i = 0; i < WARMUP; i++) {
         SirixLZ77NativeDecoder.decode(encoded.bytes(), 0, encoded.length(), out, 0);
       }
 
       // Measure.
-      final int iters = 100_000;
+      final int iters = SAMPLES;
       final long t0 = System.nanoTime();
       for (int i = 0; i < iters; i++) {
         SirixLZ77NativeDecoder.decode(encoded.bytes(), 0, encoded.length(), out, 0);
@@ -176,11 +178,11 @@ final class SirixLZ77NativeDecoderBenchTest {
     try (Arena arena = Arena.ofConfined()) {
       final MemorySegment out = arena.allocate(PAGE + 64);
 
-      for (int i = 0; i < 5_000; i++) {
+      for (int i = 0; i < WARMUP; i++) {
         SirixLZ77Codec.decode(encoded.bytes(), 0, encoded.length(), out, 0);
       }
 
-      final int iters = 100_000;
+      final int iters = SAMPLES;
       final long t0 = System.nanoTime();
       for (int i = 0; i < iters; i++) {
         SirixLZ77Codec.decode(encoded.bytes(), 0, encoded.length(), out, 0);
@@ -205,9 +207,9 @@ final class SirixLZ77NativeDecoderBenchTest {
       final byte[] javaOutBytes = new byte[PAGE];
       final MemorySegment javaOut = MemorySegment.ofArray(javaOutBytes);
 
-      for (int i = 0; i < 5_000; i++)
+      for (int i = 0; i < WARMUP; i++)
         SirixLZ77Codec.decode(encoded.bytes(), 0, encoded.length(), javaOut, 0);
-      final int iters = 100_000;
+      final int iters = SAMPLES;
 
       long t0 = System.nanoTime();
       for (int i = 0; i < iters; i++)
@@ -216,7 +218,7 @@ final class SirixLZ77NativeDecoderBenchTest {
       final double javaNs = (t1 - t0) / ((double) iters * PAGE);
       System.out.printf("[java-path (heap out)] %.3f ns/byte (%.2f GB/s)%n", javaNs, 1.0 / javaNs);
 
-      for (int i = 0; i < 5_000; i++)
+      for (int i = 0; i < WARMUP; i++)
         SirixLZ77Codec.decode(encoded.bytes(), 0, encoded.length(), out, 0);
       t0 = System.nanoTime();
       for (int i = 0; i < iters; i++)

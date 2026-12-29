@@ -226,7 +226,7 @@ benchmarks.
 Each with a recommendation. None is decided.
 
 1. **Freeze the compact block or the fixed-width form.** This reopens the decision recorded under
-   [FMT-221](../spec/FMT-disk-format.md#fmt-221--reserved-reference-form-flag) to keep the
+   [FMT-221](../spec/FMT-disk-format.md#fmt-221--reserved-indirect-page-reference-form-flag) to keep the
    fixed-width form for 1.0. *Recommendation:* decide by the [timing plan](#timing-plan) and its
    rule; confirm the rule before the run.
 2. **A reader check that a stored key lies below the page that stores it.** The block decoder does

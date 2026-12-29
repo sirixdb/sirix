@@ -29,7 +29,9 @@ Part 7 waits for its timing, so it came last. It is the easiest to take out.
 ### Taking a part out
 
 `git revert -m 1 <merge>` conflicts in these files, counted again on 2026-12-29 with the last code. Every removal
-changes the bytes of a page, so both fixture archives must be written again afterwards ([VERIFICATION.md](VERIFICATION.md) names the tool). The two
+changes the bytes of a page, so both fixture archives must be written again afterwards ([VERIFICATION.md](VERIFICATION.md) names the tool). The rows
+of its forms in the [corpus inventory](../spec/FMT-corpus-inventory.md), and what `StoredForms` reads for them, go too; without
+M1 the rows `SerializationType.HASH_FORM_NONE` and `reference:no-checksum` name members instead of "not stored". The two
 registries under `.github/` and the format chapter conflict nearly always; there the entries of the part go
 and all others stay.
 
@@ -127,6 +129,14 @@ what a part adds on top was carried over by hand.
 * **Writes that leave a full page (#1727).** Merged on 2026-12-29, after the counts, without a conflict and without a decision.
   It stores no byte differently: the commits of 1, 200 and 5,000 records, counted again with it on both sides, are the same to
   the byte.
+* **The corpus of stored examples (#1733).** Main `b04b51642`, merged on 2026-12-29 without a conflict; no main source of the
+  format changed. Its [inventory](../spec/FMT-corpus-inventory.md) needs a row for each form, so the parts brought theirs: node
+  histories, sections of index leaves, integer lanes, flag blocks, aggregate parts and reference blocks. The scanner of the
+  corpus reads them from the stored bytes. Four new members hold what no member of main holds: node histories, a projection of
+  few numbers, indexes without an entry and an aggregate with few cells. Two more forms are left out, each with its reason. The three
+  rows that main has open stay open. Main's generator wrote another place into the settings of a member before it packed it.
+  Here no file names a place (CONF-113) and a changed settings file is refused (CONF-114), so the corpus is packed as it was written; two runs are
+  compared without the checksum, which covers the drawn identity. The number of members a test of main names is 66, not 62.
 * **Two inputs of main's restore window test.** It changed the settings file without its checksum (CONF-114) and stored node
   histories that go down (`2004, 1008`), which VER-207 excludes and FMT-241 refuses to write. The test now writes a settings
   file with its checksum and ascending histories. What it asserts is unchanged.

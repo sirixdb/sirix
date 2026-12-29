@@ -251,12 +251,12 @@ been read; require 0 to 4 to read back. Repeat for heap and segment input.
 ### FMT-208 — Composite formats and codecs
 
 - **Level:** MUST
-- **Status:** designed
+- **Status:** partial
 - **Since:** 1.0
 - **Code:** [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java); [RegionCompressionType.java](../bundles/sirix-core/src/main/java/io/sirix/settings/RegionCompressionType.java)
-- **Verified by:** [GoldenCompositePageTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenCompositePageTest.java); [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java) **Planned:** FrozenStoreCorpusConformance: immutable hashes plus a feature/index/config coverage manifest, read every store with independent content/history/index expectations in default CI; deliberately incompatible reader fixture fails without changing corpus bytes.
-- **Evidence class:** code+test (source inspection); decided target has unverified implementation gaps
-- **Gap/note:** Current GoldenFormatTest/GoldenCompositePageTest pin development vectors. They are not a frozen complete 1.0-created store corpus; corpus production, inventory and CI enforcement are pending implementation.
+- **Verified by:** [GoldenCompositePageTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenCompositePageTest.java) and [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java) (the bytes a writer emits); the corpus itself through [FMT-405](#fmt-405--inventory-of-the-frozen-corpus) to [FMT-408](#fmt-408--the-freeze-and-the-frozen-files) **Planned:** the 1.0 archives, produced once with the command of FMT-408 when the format is frozen.
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** The 1.0 format is not frozen yet, so no archive is checked in. Until then the same tests run on stores the current code writes, which proves the inventory, the generator and the reader, and not yet that a later release reads 1.0. The corpus replaces [LegacyPageReadersFixtureTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/LegacyPageReadersFixtureTest.java) at the freeze: its store is a member written before the release, and the settings it lacks are patched into it. Of [FormatCompatibilityFixtureTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/FormatCompatibilityFixtureTest.java) it replaces the rule for an unchanged older store; the rules for unknown optional entries and unknown feature bits stay and then start from a member. The two golden tests stay: they pin what a writer emits and which identifiers are taken, and a corpus only shows that old bytes still read.
 
 The repository MUST keep an immutable frozen corpus of stores created by the 1.0 release, covering every supported feature, index and persisted configuration, including JSON/XML, storage backends, versioning strategies, compression, feature/extension handling and representative revision histories. Every later release MUST read this corpus correctly, enforced in default CI; unsupported-format refusal MUST NOT substitute for reading a supported 1.0 corpus member. Corpus bytes MUST NOT be regenerated to hide a regression. Composite-page and primitive encoding pins MUST cover record/HOT pages, index containers, revision references, delta varints, roaring64 values and supported codecs; new codecs require an explicit wire ID and unsupported-reader behavior before emission.
 
@@ -2349,12 +2349,12 @@ leaf partitioning.
 ### FMT-307 — Contents of the global value dictionary
 
 - **Level:** MUST
-- **Status:** implemented
+- **Status:** partial
 - **Since:** 1.0
 - **Code:** [GlobalValueDictionaryWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/GlobalValueDictionaryWriter.java); [GlobalValueDictionaryRadix.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/GlobalValueDictionaryRadix.java); [GlobalValueDictionary.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/GlobalValueDictionary.java):`probe`; [ValueDictionaryHeaderNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/ValueDictionaryHeaderNode.java):`supportsValueProbe`
 - **Verified by:** [GlobalValueDictionaryHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/GlobalValueDictionaryHistoryTest.java); [GlobalValueDictionaryHistoryPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/GlobalValueDictionaryHistoryPropertyTest.java); [GlobalValueDictionaryHeldIndexTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/GlobalValueDictionaryHeldIndexTest.java); [GlobalValueDictionaryTailCowTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/GlobalValueDictionaryTailCowTest.java)
 - **Evidence class:** code+test
-- **Gap/note:** This requirement writes down the behaviour the 1.0 format already has; no stored byte is new.
+- **Gap/note:** This requirement writes down the behaviour the 1.0 format already has; no stored byte is new. The clauses are implemented and the tests above run in the default core lane, but none of them cites this requirement with `@Verifies`, so the status stays below `enforced` (CONV-402).
 
 A global value dictionary belongs to one string column of one projection. It maps the distinct
 values of that column to ids and back. It has a header, a value index (id to value) and a lookup
@@ -2379,12 +2379,12 @@ index (hash of the value to id).
 ### FMT-308 — Write cost of the global value dictionary
 
 - **Level:** MUST
-- **Status:** implemented
+- **Status:** partial
 - **Since:** 1.0
 - **Code:** [ProjectionIndexBuilder.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexBuilder.java):`StreamingGlobalDictionary`; [ProjectionIndexChangeListener.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexChangeListener.java):`MaintenanceGlobalDictionary`; [GlobalValueDictionaryHeldIndex.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/GlobalValueDictionaryHeldIndex.java); [GlobalValueDictionaryProbeFront.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/GlobalValueDictionaryProbeFront.java):`orderByHash`; [GlobalValueDictionaryRadix.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/GlobalValueDictionaryRadix.java):`appendLookup`
 - **Verified by:** [GlobalValueDictionaryWriteWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/GlobalValueDictionaryWriteWorkBudgetTest.java); [GlobalValueDictionaryHeldIndexTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/GlobalValueDictionaryHeldIndexTest.java); [GlobalValueDictionaryProbeFrontTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/GlobalValueDictionaryProbeFrontTest.java); [ProjectionStreamingGlobalDictionaryTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionStreamingGlobalDictionaryTest.java); [GlobalValueDictionaryWriterBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/GlobalValueDictionaryWriterBudgetTest.java)
 - **Evidence class:** code+test (counted records and store bytes)
-- **Gap/note:** A published node can only be copied, so the cost of a commit that adds few values is dominated by the copied path (clause 4). That is copy-on-write and not repeated work. A load writes its whole lookup index just before the commit. Measured on 2026-12-23 with 1,000,000 distinct values in heaps of 1,200 and 800 MB: the heap peak of the commit was 506 and 499 MiB, against 470 and 474 MiB when each flush wrote its part, and the resident set was 10 and 102 MB larger.
+- **Gap/note:** A published node can only be copied, so the cost of a commit that adds few values is dominated by the copied path (clause 4). That is copy-on-write and not repeated work. A load writes its whole lookup index just before the commit. Measured on 2026-12-23 with 1,000,000 distinct values in heaps of 1,200 and 800 MB: the heap peak of the commit was 506 and 499 MiB, against 470 and 474 MiB when each flush wrote its part, and the resident set was 10 and 102 MB larger. The clauses are implemented and the tests above run in the default core lane, but none of them cites this requirement with `@Verifies`, so the status stays below `enforced` (CONV-402).
 
 What a transaction leaves on disk for a dictionary MUST depend on the values it adds and MUST NOT
 depend on how often the transaction flushed its log. This holds for a load and for the maintenance
@@ -2621,6 +2621,124 @@ The forms removed with this requirement:
 
 **Acceptance criteria.** For each row write, by hand, an image in the removed form and require a
 refusal; write the image a 1.0 writer emits for the same content and require that it reads back.
+
+### FMT-405 — Inventory of the frozen corpus
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [FMT-corpus-inventory.md](FMT-corpus-inventory.md); [CorpusInventory.java](../bundles/sirix-core/src/test/java/io/sirix/format/corpus/CorpusInventory.java); [DeclaredForms.java](../bundles/sirix-core/src/test/java/io/sirix/format/corpus/DeclaredForms.java); [StoredForms.java](../bundles/sirix-core/src/test/java/io/sirix/format/corpus/StoredForms.java)
+- **Verified by:** [FrozenStoreCorpusConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/corpus/FrozenStoreCorpusConformanceTest.java):`everyDeclaredFormHasARowAndEveryRowIsDeclared`, `everyMemberHoldsWhatTheInventorySays`, `anUnlistedFormIsReported`; [CorpusInventoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/corpus/CorpusInventoryTest.java) (each kind of contradiction is reported)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** Three rows are open and block the freeze, four are left out; the inventory gives the reasons. The identifiers of the page-body, region, chunk and overflow codecs, of the projection slot layouts and of the forms the inventory names with a colon are literals in the code, not constants. A new one is found only when a store holds it, not when the code declares it. A form listed as part of another one is not looked for separately.
+
+The [inventory](FMT-corpus-inventory.md) MUST list every form (FMT-404) of every page kind, every
+record kind, index kind and index key type, every versioning type with the restore windows 1, 2, 3
+and 8, every resource setting with each value of a boolean one, and these extremes: a resource
+without a commit, an empty document and an emptied one, a full record page and a full inner page, a
+record and a key too large for their page, a deleted record, more revisions than the ring of a
+beacon holds, a revert, a truncate and valid times. For each it MUST name a member of the corpus that holds it,
+or say why none does.
+
+The check MUST read the identifiers from the compiled code: every constant of an enum and every
+integral constant whose name marks it as an identifier, in the packages that read or write
+persisted bytes. It MUST fail when one of them has no row, when a row names a constant the code no
+longer has, when a member does not hold a form a row says it holds, when a member holds a form
+that has no row or whose row says no store holds it, and when no row needs a member.
+
+**Acceptance criteria.** Add a constant to an enum or a page kind to the code: the check names it.
+Remove a row: the check names the form and, when a member holds it, that member. Name a member that does not hold
+the form: the check names both.
+
+### FMT-406 — Reproducible corpus generator
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [CorpusGenerator.java](../bundles/sirix-core/src/test/java/io/sirix/format/corpus/CorpusGenerator.java); [CorpusMembers.java](../bundles/sirix-core/src/test/java/io/sirix/format/corpus/CorpusMembers.java); [CorpusProfile.java](../bundles/sirix-core/src/test/java/io/sirix/format/corpus/CorpusProfile.java); [CorpusVariation.java](../bundles/sirix-core/src/test/java/io/sirix/format/corpus/CorpusVariation.java); [CorpusFiles.java](../bundles/sirix-core/src/test/java/io/sirix/format/corpus/CorpusFiles.java):`digest`
+- **Verified by:** [FrozenStoreCorpusConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/corpus/FrozenStoreCorpusConformanceTest.java):`twoRunsWriteTheSameFiles`; [format-corpus.yml](../.github/workflows/format-corpus.yml) (the same digests on Linux x86 and ARM, macOS and Windows)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** The four platforms wrote the same files on 2026-12-25. The comparison between them runs weekly and on request, not for each pull request. The scripts state what a user does and no byte of the format, so a format change before the freeze changes the stores and not the generator.
+
+The generator MUST write every member through the public write interface, from a script with a fixed
+seed, fixed identities and commit times that count up from 2026-01-01T00:00:00Z. Two runs MUST
+write the same files on Linux, macOS and Windows and on x86 and ARM, except for the differences in this
+table:
+
+| What may differ | Where | Why |
+|---|---|---|
+| the incarnation id | `ressetting.obj` and the change files | drawn from the random source of the system (FMT-209) |
+| the identity of the hidden resource of a temporal aggregate | its `ressetting.obj` | drawn when the engine creates it |
+| the order of the paths of one index definition | `indexes/*.xml` | the engine keeps them as a set |
+| the checksum of a settings file and of an index catalogue (CONF-114) | `dbsetting.obj`, `ressetting.obj`, `indexes/*.xml` | it covers what the rows above let differ; the comparison checks it and leaves it out |
+| the pages and revision records | members with random page salt, the time of the machine, a vector index, a change log, encryption, or LZ4 or Deflate of the platform | each is that member's subject, or no interface fixes it |
+
+No file of a store names the place of the store, so a member is read wherever it is unpacked.
+
+A member whose pages may differ MUST say so in the generator with its reason. What a member answers
+to a reader MUST NOT differ, except for the commit times of a member that uses the time of the
+machine.
+
+### FMT-407 — Answers of the frozen corpus
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [CorpusReader.java](../bundles/sirix-core/src/test/java/io/sirix/format/corpus/CorpusReader.java); [ExpectedContents.java](../bundles/sirix-core/src/test/java/io/sirix/format/corpus/ExpectedContents.java)
+- **Verified by:** [FrozenStoreCorpusConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/corpus/FrozenStoreCorpusConformanceTest.java):`everyAnswerIsTheRecordedOne`, `aReaderThatDiffersIsReported`, `everyEncodingGivesTheSameAnswers`; [ExpectedContentsPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/corpus/ExpectedContentsPropertyTest.java)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** Before the freeze the recorded answers are those of the process that wrote the store, and the reader is another process with the default process properties. For vectors, for XML indexes and for the ids inside a segment dictionary the recorded answer is the only oracle; contents and every other index are also compared with the model.
+
+Beside each store the generator MUST record what its script put into every revision, kept by a model that
+never reads the store, and what the writer answered after closing and reopening it. A reader MUST
+give the same answers for every member and every revision: the content; author, time and message of the
+commit; key, kind, path, hash, counts and Dewey ID of every node, as far as the resource stores
+them; every path of the path summary with its count; every entry of every PATH, NAME and CAS index
+in the order of the keys; the records valid at an instant; every row of every projection; the
+nearest neighbours of a vector; the groups of a temporal aggregate; the revisions that changed a
+record; and the changes of each revision. The number of entries of each index MUST also equal the number the
+model expects. Reading MUST NOT change a page of the store.
+
+An answer MUST be stated in logical values and not in stored bytes, so that a later release
+gives the same line however it stores new data.
+
+Vector definitions are not catalogued by a store; the corpus reader must know the caller-owned definitions.
+Inner-product search is approximate; its corpus answers record the stable live-candidate count, while tests compare each returned distance with all forty input points.
+Vector corpus histories must supply all three distance definitions and answer all
+sampled queries after reopening. At each sampled aggregate instant the reader must compare the
+complete active group set with the document model, including count, sum and maximum; missing
+groups are errors even when the index returns no callbacks.
+
+### FMT-408 — The freeze and the frozen files
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [CorpusFreeze.java](../bundles/sirix-core/src/test/java/io/sirix/format/corpus/CorpusFreeze.java); [CorpusFiles.java](../bundles/sirix-core/src/test/java/io/sirix/format/corpus/CorpusFiles.java); [frozen_corpus.py](../.github/scripts/frozen_corpus.py); [build.gradle](../bundles/sirix-core/build.gradle):`freezeFormatCorpus`
+- **Verified by:** [CorpusFreezeTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/corpus/CorpusFreezeTest.java); [test_frozen_corpus.py](../.github/scripts/tests/test_frozen_corpus.py); [FrozenStoreCorpusConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/corpus/FrozenStoreCorpusConformanceTest.java):`everyFrozenFileIsUnchanged`; the CI job *Frozen format corpus*
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** The freeze has not happened, so the job guards an empty set today. The guard compares with the base of a pull request; a push to `main` without one is covered only by the digests in `SHA256SUMS`.
+
+One command, run once by the maintainer when the format is final, MUST write the corpus:
+`./gradlew :sirix-core:freezeFormatCorpus -Prelease=1.0`. It MUST generate every member that no
+earlier release froze, check it against the inventory and read it back as FMT-407 says, and then
+write one archive a member and `SHA256SUMS` to
+`bundles/sirix-core/src/test/resources/format/corpus/<release>/`. It MUST refuse, and leave no file
+behind, when that directory exists, when a row of the inventory is open, when a check fails or when the archives
+exceed 8 MiB. No archive may hold a path of the machine it was written on.
+
+From then on a file of that directory MUST NOT change. CI MUST refuse a pull request that adds,
+changes, renames or removes a file below a release directory that exists on its base. A later
+release that adds a form freezes a directory of its own with the members that hold it; the older
+directories stay.
+
+The guard's `check` command MUST take the base commit only from the environment variable
+`BASE_SHA`; there is no `--base-sha` option. Directly before Git runs, it MUST validate that value
+in one place with `re.fullmatch` as exactly 40 lower-case hexadecimal digits and pass only the
+validated match to Git. A missing, empty or invalid value MUST end the check with a clear error
+and a nonzero exit code before starting any process, never with a pass. Branch names, abbreviated
+IDs, leading dashes, trailing newlines and upper-case digits are not accepted. The pull-request
+job sets `BASE_SHA` to `github.event.pull_request.base.sha`; push events skip this job.
 
 ### FMT-501 — Descendant-count field of container records
 
@@ -3013,11 +3131,11 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 - FMT-302: the numeric bound and indirect-level height convention are decided. Enforcing the key-derived bound and rejecting undefined discriminative positions remain implementation/test gaps, not open product choices.
 - FMT-305: the cross-kind/layout-boundary conformance sweep remains planned; see the [requirement and current evidence](#fmt-305--hot-routable-key-bound). Widening the bound later would need the leading-bit field read as unsigned (8192 bytes) or a per-node base for `MULTI_MASK` extraction positions (65536 bytes), so it is a format decision rather than a later addition.
 - FMT-306: exact stored heights and outer-spine continuity are decided and implemented in the writer and in commit-time normalization. The shared invariant validator checks exact stored heights. Refusing an inexact height on decode and the broader planned conformance case remain implementation/test gaps, not open product choices.
-- FMT-208: produce and check in the immutable 1.0-created feature/index/config corpus and CI coverage manifest; the compatibility policy is decided. The corpus MUST include a resource carrying the FMT-209 last-revert entry and one without it, and a resource whose incarnation id was regenerated by a truncate.
+- FMT-208: the inventory, the generator, the checks and the freeze command are implemented ([FMT-405](#fmt-405--inventory-of-the-frozen-corpus) to [FMT-408](#fmt-408--the-freeze-and-the-frozen-files)). The [inventory](FMT-corpus-inventory.md#forms-that-block-the-freeze) owns the remaining blockers; the maintainer freezes the corpus when they are resolved and the format is final.
 - FMT-209: implementation evidence and remaining gaps are owned by [the requirement](#fmt-209--conditional-write-resource-metadata). Review its [tag and feature-bit assignments](#wire-tables-fmt-102-fmt-104-fmt-106-fmt-209) before the format freeze; TXN-311 cannot be retrofitted compatibly afterwards.
 - Node hash defaults are owned by [CONF-104](CONF-configuration.md#conf-104--current-creation-defaults).
 - FMT-224 to FMT-226, FMT-403, FMT-404: the reservations, the compatibility rules after 1.0 and the single-form rule are decided and implemented here. What remains is owned by the requirements: running a released 1.0 reader against stores a later head writes ([FMT-403](#fmt-403--compatibility-after-10)), the frozen corpus (FMT-208), and the lenient readers that [FMT-404](#fmt-404--one-form-of-every-persisted-structure) lists as not changed.
-- FMT-501: the record layout, its encoders, its decoders and its golden vectors are implemented (descendant-count step 2). The frozen-corpus members (FMT-208) are pending: one resource each with descendant counts on and hashing off, counts on with ROLLING hashes, and counts off. The path-summary record follows the same gate, and the corpus members exercise it.
+- FMT-501: the record layout, its encoders, its decoders and its golden vectors are implemented (descendant-count step 2). The corpus has a member for each of its three cases: `json-counts-without-hashes`, `json-counts-with-hashes` and `json-without-counts`. The path-summary record follows the same gate, and these members exercise it.
 
 ## Traceability
 
@@ -3038,7 +3156,7 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-205 | [StoreFeaturesTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/StoreFeaturesTest.java) | partial |
 | FMT-206 | [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`deterministicRecordPageSaltIsPinned`; [RecordPageSaltSourceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RecordPageSaltSourceTest.java); [RecordPageSaltAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RecordPageSaltAllocationTest.java) | partial |
 | FMT-207 | [StrictReferenceFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/StrictReferenceFormatTest.java) **Planned:** StrictReaderFuzzTest: fixed-seed byte mutations, all prefix truncations and differential heap/segment decoders; no unbounded allocation from counts. | partial |
-| FMT-208 | [GoldenCompositePageTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenCompositePageTest.java); [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java) **Planned:** FrozenStoreCorpusConformance: immutable hashes plus a feature/index/config coverage manifest, read every store with independent content/history/index expectations in default CI; deliberately incompatible reader fixture fails without changing corpus bytes. | designed |
+| FMT-208 | See [FMT-208 evidence and remaining gaps](#fmt-208--composite-formats-and-codecs). | partial |
 | FMT-209 | See [FMT-209 evidence and remaining gaps](#fmt-209--conditional-write-resource-metadata). | partial |
 | FMT-210 | See [FMT-210 evidence and remaining gaps](#fmt-210--hot-leaf-envelope). | partial |
 | FMT-211 | See [FMT-211 evidence and remaining gaps](#fmt-211--hot-leaf-framing). | partial |
@@ -3081,11 +3199,17 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-304 | See [HOT mutation leaf lifetime](#fmt-304--hot-mutation-leaf-lifetime) for verification and remaining gaps. | partial |
 | FMT-305 | [Current evidence and planned conformance](#fmt-305--hot-routable-key-bound) | partial |
 | FMT-306 | [HOTSubInsertSpineTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTSubInsertSpineTest.java); [HOTOuterHeightMaintenanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTOuterHeightMaintenanceTest.java); [HOTConstructedShapeIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTConstructedShapeIntegrationTest.java); [HOTStoredHeightSpineTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStoredHeightSpineTest.java); [HOTLookupShapeWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/HOTLookupShapeWorkBudgetTest.java); injected off-by-one height rejected by the invariant validator in `aWrongStoredHeightMisroutesNothingAndIsStillRejected`. **Planned:** HOTStoredHeightConformance: exact stored heights and ancestor continuity after every subtree-replacing mutation shape, growing and shrinking, on every versioning strategy, live and after cold reopen. | partial |
+| FMT-307 | [GlobalValueDictionaryHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/GlobalValueDictionaryHistoryTest.java); [GlobalValueDictionaryHistoryPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/GlobalValueDictionaryHistoryPropertyTest.java); [GlobalValueDictionaryHeldIndexTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/GlobalValueDictionaryHeldIndexTest.java); [GlobalValueDictionaryTailCowTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/GlobalValueDictionaryTailCowTest.java) | partial |
+| FMT-308 | [GlobalValueDictionaryWriteWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/GlobalValueDictionaryWriteWorkBudgetTest.java); [GlobalValueDictionaryHeldIndexTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/GlobalValueDictionaryHeldIndexTest.java); [GlobalValueDictionaryProbeFrontTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/GlobalValueDictionaryProbeFrontTest.java); [ProjectionStreamingGlobalDictionaryTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionStreamingGlobalDictionaryTest.java); [GlobalValueDictionaryWriterBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/GlobalValueDictionaryWriterBudgetTest.java) | partial |
 | FMT-309 | [HOTLargeValueInsertTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTLargeValueInsertTest.java); [HOTLargeValuePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTLargeValuePropertyTest.java); [HOTStraddlingLastChildTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStraddlingLastChildTest.java); [HOTUpperHalfTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTUpperHalfTest.java); [HOTNodeCutPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTNodeCutPropertyTest.java); [HOTSmallValueInsertTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTSmallValueInsertTest.java); [HOTSubInsertAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTSubInsertAllocationTest.java); [HOTStoredNodeSpliceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStoredNodeSpliceTest.java); [HOTKeyInFrontOfUpperHalfTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTKeyInFrontOfUpperHalfTest.java) | partial |
 | FMT-401 | [FormatVersionBaselineTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/FormatVersionBaselineTest.java); [FormatRepairBoundaryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/FormatRepairBoundaryTest.java); [StorageTypeTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/StorageTypeTest.java); [InterruptedFirstCommitProofTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/InterruptedFirstCommitProofTest.java); [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java); [GoldenCompositePageTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenCompositePageTest.java) **Planned:** FormatBaselineConformance: mandatory later-reader compatibility with the frozen 1.0 corpus. | partial |
 | FMT-402 | Evidence and planned conformance: [FMT-402](#fmt-402--history-preserving-export-and-import). | partial |
 | FMT-403 | See [FMT-403 evidence and remaining gaps](#fmt-403--compatibility-after-10). | partial |
 | FMT-404 | See [FMT-404 evidence and remaining gaps](#fmt-404--one-form-of-every-persisted-structure). | partial |
+| FMT-405 | See [FMT-405 evidence and remaining gaps](#fmt-405--inventory-of-the-frozen-corpus). | partial |
+| FMT-406 | See [FMT-406 evidence and remaining gaps](#fmt-406--reproducible-corpus-generator). | partial |
+| FMT-407 | See [FMT-407 evidence and remaining gaps](#fmt-407--answers-of-the-frozen-corpus). | partial |
+| FMT-408 | See [FMT-408 evidence and remaining gaps](#fmt-408--the-freeze-and-the-frozen-files). | partial |
 | FMT-501 | See [FMT-501 verification](#fmt-501--descendant-count-field-of-container-records). | partial |
 | FMT-502 | See [FMT-502 verification](#fmt-502--reference-counts-of-paths-and-names). | partial |
 | FMT-503 | [RemovedNameSlotPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/RemovedNameSlotPropertyTest.java); [RemovedNameStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/RemovedNameStoreConformanceTest.java) | partial |
