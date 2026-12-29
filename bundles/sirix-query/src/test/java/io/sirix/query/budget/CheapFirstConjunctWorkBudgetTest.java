@@ -40,6 +40,8 @@ final class CheapFirstConjunctWorkBudgetTest {
   @TempDir
   Path directory;
 
+  private int runs;
+
   @Test
   void cheapPredicateLimitsTimestampEvaluationToSurvivors() {
     final String query = "for $r in jn:doc('input','rows')[]"
@@ -71,12 +73,15 @@ final class CheapFirstConjunctWorkBudgetTest {
     assertEquals(List.of(0, 20, 20), conjunctCosts(optimized.ast));
   }
 
+  /** Each run stores its input anew, so each has a location of its own. */
   private Reads evaluate(final String query, final boolean cheapFirst) {
     final String previous = System.getProperty(CheapFirstConjunctStage.ENABLED_PROPERTY);
     System.setProperty(CheapFirstConjunctStage.ENABLED_PROPERTY, Boolean.toString(cheapFirst));
     final Reads reads = new Reads();
-    try (final BasicJsonDBStore actual =
-        BasicJsonDBStore.newBuilder().location(directory).storageType(StorageType.FILE_CHANNEL).build()) {
+    try (final BasicJsonDBStore actual = BasicJsonDBStore.newBuilder()
+                                                         .location(directory.resolve("run" + runs++))
+                                                         .storageType(StorageType.FILE_CHANNEL)
+                                                         .build()) {
       actual.create("epochs", "days", "[{\"ts\":\"9999-01-01T00:00:00Z\"},{\"ts\":\"9999-01-01T00:00:00Z\"}]");
       final StringBuilder json = new StringBuilder(ROWS * 48).append('[');
       for (int i = 1; i <= ROWS; i++) {

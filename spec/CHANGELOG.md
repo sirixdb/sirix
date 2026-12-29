@@ -249,7 +249,7 @@
   [FMT-230](FMT-disk-format.md#fmt-230--size-of-a-stored-reference-block): one compact block for
   the child references of every page that stores them, the refusals of its reader, and a bound on
   its bytes. Add [VER-305](VER-versioning-bitemporal.md#ver-305--fragment-chain-rules) and
-  [TXN-617](TXN-transactions-durability.md#txn-617--stored-references-point-backward), which state
+  [TXN-619](TXN-transactions-durability.md#txn-619--stored-references-point-backward), which state
   what the four versioning types and the commit already do and what the block relies on. All five
   are proposed for issue 1395 and not decided: a paired timing against the fixed-width form
   decides which form is frozen. Add four open requirements that choose no behavior:
@@ -268,6 +268,15 @@
   a failed open of a read transaction, a path summary or a storage reader releases everything it
   acquired and leaves the session usable, also after an interrupted read closed a shared file
   channel or a grown file could not be mapped.
+- Add [TXN-206](TXN-transactions-durability.md#txn-206--a-closed-resource-opens-and-creates-nothing).
+  Once a resource is closed, no reader can be opened on it, and an attempt creates no file. The name
+  of a removed database or resource is free when the removal returns.
+- Add [TXN-617](TXN-transactions-durability.md#txn-617--creating-a-database-says-why-it-failed).
+  Creating a database answers `false` only if the target is taken. A filesystem failure is raised
+  with its path and cause, and a store no longer removes a database because of one.
+- Add [TXN-618](TXN-transactions-durability.md#txn-618--a-close-gives-up-only-on-a-worker-that-has-not-ended).
+  Closing a database fails for the sake of its derived-index worker only if that worker has not
+  ended within 30 seconds or the closing thread is interrupted, and can then be repeated.
 - Add [QRY-804](QRY-query-execution.md#qry-804--every-reader-a-query-opens-has-one-owner): in
   sirix-query the database handle owns a resource session, and the code that opens a reader closes
   it on success, refusal and exception unless the value it returns reads through it. Closing one
@@ -310,6 +319,9 @@
 - Add [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact): a copy of an XML subtree
   equals its source node by node, white space, empty comments and attribute order included. Imports
   keep trimming character data; the requirement names the calls that do.
+- Add [JAPI-311](JAPI-java-api.md#japi-311--a-store-creates-only-a-database-that-is-not-there).
+  Every `create` of the library stores refuses the name of an existing database, before it reads its
+  input. It used to remove that database first. A creation that fails leaves its name free.
 - Add XML valid time: [VER-402](VER-versioning-bitemporal.md#ver-402--xml-valid-time-records) and
   [VER-403](VER-versioning-bitemporal.md#ver-403--xml-valid-time-index) (records and index),
   [CONF-112](CONF-configuration.md#conf-112--valid-time-paths-of-an-xml-resource) (paths of an XML

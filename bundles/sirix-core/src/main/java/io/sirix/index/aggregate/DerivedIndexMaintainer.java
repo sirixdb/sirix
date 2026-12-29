@@ -43,12 +43,21 @@ public final class DerivedIndexMaintainer implements AutoCloseable {
   public static final String SUFFIX = "$derived";
   private static final Logger LOGGER = LoggerFactory.getLogger(DerivedIndexMaintainer.class);
   private static final DerivedIndex AGGREGATE = new TemporalAggregateDerivedIndex();
+  /** How long a close waits for the work in progress (TXN-618). */
+  private static final Duration STOP_LIMIT = Duration.ofSeconds(30);
   private final ConcurrentHashMap<Path, Resource> resources = new ConcurrentHashMap<>();
   private final Thread worker;
+  private final Duration stopLimit;
   private volatile boolean stopped;
   private volatile boolean paused;
 
   public DerivedIndexMaintainer(final String databaseName) {
+    this(databaseName, STOP_LIMIT);
+  }
+
+  /** For tests that need a close to give up sooner. */
+  DerivedIndexMaintainer(final String databaseName, final Duration stopLimit) {
+    this.stopLimit = Objects.requireNonNull(stopLimit);
     worker = Thread.ofPlatform().daemon().name("sirix-derived-" + databaseName).unstarted(this::run);
     worker.start();
   }
@@ -154,17 +163,26 @@ public final class DerivedIndexMaintainer implements AutoCloseable {
     }
   }
 
+  /**
+   * Ends the worker, then releases what it used. A close that fails has released nothing and can be
+   * repeated.
+   *
+   * @throws IllegalStateException if the worker has not ended in time, or the caller was interrupted
+   */
   @Override
   public synchronized void close() {
     stopped = true;
     LockSupport.unpark(worker);
+    final boolean ended;
     try {
-      worker.join(Duration.ofSeconds(30));
+      // spec: TXN-618 -- the wait itself answers. A thread that has ended can still be isAlive() for a
+      // moment: the JVM sets its state before it clears what isAlive reads.
+      ended = worker.join(stopLimit);
     } catch (final InterruptedException e) {
       Thread.currentThread().interrupt();
       throw new IllegalStateException("Interrupted stopping derived maintainer", e);
     }
-    if (worker.isAlive()) {
+    if (!ended) {
       throw new IllegalStateException("Derived maintainer did not stop; sessions remain open");
     }
     for (final Resource resource : resources.values()) {
