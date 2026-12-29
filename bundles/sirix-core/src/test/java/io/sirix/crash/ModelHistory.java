@@ -91,15 +91,6 @@ final class ModelHistory {
       Float.MIN_VALUE, new BigDecimal("1.50"), new BigDecimal("1.5"), new BigDecimal("1E+400"), new BigDecimal("-1E-400"),
       new BigInteger("9223372036854775808"), BigInteger.TWO.pow(700).negate(), BigInteger.TEN.pow(3_000)};
 
-  /**
-   * Texts of these lengths can have a record just above the inline limit, which is stored whole in an
-   * overflow page. A writer of a resource with FULL versioning misreads such a record on the branch this
-   * was written for. Main has the repair (#1682, TXN-202); with it this exception has to go.
-   */
-  private static final int FIRST_MISREAD_LENGTH = 990;
-  private static final int LAST_MISREAD_LENGTH = 1_030;
-
-  private final boolean avoidMisreadTexts;
   private final Random random;
   /** Element r is revision r; element 0 is the empty resource. */
   final List<@Nullable Revision> revisions = new ArrayList<>();
@@ -110,7 +101,6 @@ final class ModelHistory {
 
   ModelHistory(final long seed, final VersioningType versioning, final int window) {
     random = new Random(seed * 1_000 + versioning.ordinal() * 100L + window);
-    avoidMisreadTexts = versioning == VersioningType.FULL;
     revisions.add(null);
   }
 
@@ -445,16 +435,11 @@ final class ModelHistory {
   private String text() {
     return switch (random.nextInt(8)) {
       case 0, 1 -> ODD_TEXTS[random.nextInt(ODD_TEXTS.length)];
-      case 2 -> "x".repeat(length(random.nextInt(20_000)));
-      case 3 -> "z".repeat(length(1_000 + random.nextInt(50)));
+      case 2 -> "x".repeat(random.nextInt(20_000));
+      // About as long as a record in its page may be.
+      case 3 -> "z".repeat(1_000 + random.nextInt(50));
       default -> key();
     };
-  }
-
-  private int length(final int length) {
-    return avoidMisreadTexts && length >= FIRST_MISREAD_LENGTH && length <= LAST_MISREAD_LENGTH
-        ? LAST_MISREAD_LENGTH + 1
-        : length;
   }
 
   /** One of few texts, so that an index has several nodes for it. */
