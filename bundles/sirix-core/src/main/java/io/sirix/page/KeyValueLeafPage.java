@@ -1824,7 +1824,11 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       throw new IllegalStateException("Source slot has invalid length " + srcTotalLen + ": " + slotIndex);
     }
     final long recordKey = (recordPageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slotIndex;
-    final boolean sourceOverflowDescriptor = sourcePage.isFusedOverflowDescriptor(slotIndex);
+    // With what is read above: the check that reads the entry again takes so much of the inlining
+    // budget of this method that the small calls below it are no longer inlined.
+    final boolean sourceOverflowDescriptor =
+        (srcNodeKindId == FUSED_OBJECT_NAMED_STRING_KIND_ID || srcNodeKindId == FUSED_OBJECT_NAMED_NUMBER_KIND_ID)
+            && sourcePage.isFusedOverflowDescriptor(slotIndex, srcAbs, srcNodeKindId);
     final PageReference sourceCompanion;
     if (sourceOverflowDescriptor) {
       sourceCompanion = sourcePage.getPageReference(recordKey);

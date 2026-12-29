@@ -77,6 +77,13 @@ Where a maintainer could decide differently:
 8. **A record of a kind no document has makes the move throw.** It used to read as an absent node.
    Going on with `false` would keep a cursor usable on a damaged store, at the price that damage looks
    like missing data. A kind that does not exist already threw.
+9. **`KeyValueLeafPage.copySlotFromPage` uses the overflow check of the cursor.** The counts of a
+   commit asked for it: INCREMENTAL took 7.5 % more instructions than before this change, in three runs
+   of three. The check that copy called had been called by every move as well, which kept its larger
+   half out of line. Called by copies only, it was inlined, used up the inlining budget of the method,
+   and four small calls behind it were made for every record. The copy has read the kind and the place
+   of the record already and hands them to the check that takes them. The price is one more caller that
+   has to name the two kinds itself.
 
 ## Where this meets neighbouring work
 
