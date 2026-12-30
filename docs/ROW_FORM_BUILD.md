@@ -325,10 +325,10 @@ The measurement that led to these forms, with the ones that were not built, is `
 
 - **Encoder.** `PackedColumnEncoder.choose` is asked by `RowColumnEncoder` for every column of texts and answers in bits. `RowSizeBound` asks the same method, so
   the bound follows the forms by itself.
-- **Reader.** The texts of class 3 are packed on disk only. `RowPageOpener.open` writes each different text of a packed column behind the body, all of a column at one distance, and
+- **Reader.** The texts of class 3 are packed on disk only. Each different text of a packed column is written behind the body with the places of the values, all of a column at one distance, and
   a read copies from there. The body stays as it was stored. Decimals (class 9) stay packed and are decoded in place, which is cheaper than what main does.
 - **Two longs of a value record** say how to read a packed column; `PackedTexts` has their bits. Bit 63 of the second one says that the column is packed. **Whoever reads these longs directly
-  has to ask that bit first**, and hand the column to `PackedLane` when it is set.
+  has to ask that bit first.**
 - **`PackedLane`** is the view for scans, reused from column to column: `find` codes a constant once and says whether to compare codes or bytes, `selectText` does both,
   `textOfRow` gives place and length without decoding, `numbers` and `decimals` give numbers without a text in between.
 
@@ -336,14 +336,7 @@ The measurement that led to these forms, with the ones that were not built, is `
 64 bits with foreign bytes when its page has a symbol table of FSST, and such a page cannot be read afterwards
 ([post-mortem](postmortems/row-page-number-among-compressed-texts.md)).
 
-**What the scans have to change.** The head of `claude/row-form-scans-kdilzk` that this was compared with is `06e45dfa`. It holds no code of packed columns. Three places there misread a packed column, **and Git reports none of them**:
-
-- `RowLanes` reads both longs itself where it opens a column (`texts` and `where`). With `where < 0` the column is packed, and a `PackedLane` has to answer instead: text columns, and decimals of class 9 too.
-- `RowComparison` compares values of class 9 by the place that `RowPage.findText` gives. A packed decimal has no place in the frame, and the answer is `PackedTexts.PACKED`; one side can be packed and the
-  other not. `PackedTexts.write` puts the stored bytes of such a value into an array that the comparison can keep, without an allocation.
-- `RowSlots.placeOfBytes` gives the same answer for a decimal to its callers. They need `PackedTexts.write` too.
-
-Texts of class 3 have a place in both forms and need nothing.
+**The scans know packed columns** since the merge at `f0b0736f4`: [what it did](#the-scans-on-packed-columns).
 
 **What the merge with the reader did here.** Moves and fields are those of the reader. `RowPage.findText` asks `where < 0` first, and so does the reader of a number that is
 stored as bytes. The two nodes and the cursor take, copy and compare a text by `RowRecord.text`, `copyText` and `isText`, which need no reference. `RowRecord.findOfRow`, which
@@ -357,7 +350,7 @@ dictionary, and a divisor (`row-text:*` in the [inventory](../spec/FMT-corpus-in
 
 | Choice | Other choice and its price |
 |---|---|
-| Texts are written out when the page is opened | Decoding at each read: the best kernel without vectors takes about 37 instructions for eight letters, main copies them with one or two. The page would be smaller in memory and every read of such a text dearer than on main |
+| Texts are written out when the first value of the page, or of the column for a scan, is asked for | Decoding at each read: the best kernel without vectors takes about 37 instructions for eight letters, main copies them with one or two. The page would be smaller in memory and every read of such a text dearer than on main |
 | Decimals stay packed on a held page | Writing them out too: as long in memory as today, and a read would not get cheaper |
 | A constant part in the middle of the texts | Leaving it out: `subject/uri` of JSONBench is then 16.7 and not about 9 MB. It costs nothing at reading |
 | Letters only for texts of one length, 8 to 128 | Several lengths need an offset for each text or a length in front of it. Not measured further |
