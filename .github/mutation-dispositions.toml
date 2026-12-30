@@ -1664,6 +1664,47 @@ justification = """The mutant differs only at left == codes, a last block that i
 codes * width ones, at most 63, which are all the bits sumOfBlock takes from it. The sum is the same;
 the difference is one shift and one AND per call, as only the last block can have left == codes."""
 
+# FMT-249: bounds that no input of the contract can reach.
+[[mutant]]
+class = "io.sirix.io.filechannel.FileChannelReader"
+method = "readRegionsFromChunk"
+descriptor = "(Lio/sirix/page/PageReference;Lio/sirix/access/ResourceConfiguration;II)Lio/sirix/page/RegionsOnlyPage;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [27]
+description = "Replaced integer addition with subtraction"
+kind = "equivalent"
+checked_at = "2cbf87ffffe14ef3f94ea71e5776998c14cbfddd"
+justification = """The sum is the least capacity asked of borrow(), which takes the larger one of it and BUFFER_BYTES.
+BUFFER_BYTES is at least 64 KiB for every value of its property. regionProbeBytes() is at most
+256 + 8 * (255 - 4) = 2,264, so 4 + probe is at most 2,268 and 4 - probe is negative: both borrow
+BUFFER_BYTES, the same buffer at the same cost. The limit of the read is set from its own sum."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "buildPextIndex"
+descriptor = "()V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [259]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "2cbf87ffffe14ef3f94ea71e5776998c14cbfddd"
+justification = """The comparison is bits > 32. The mask gets at most one bit for each of the entryCount - 1
+neighbouring pairs, and the only caller, the constructor, builds the index for 16 to PEXT_MAX_ENTRIES = 32
+entries. So bits is at most 31, and bits > 32 and bits >= 32 are both false for every leaf."""
+
+[[mutant]]
+class = "io.sirix.page.OlderFragmentChecksums"
+method = "mismatch"
+descriptor = "(II)Ljava/lang/String;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [14]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "2cbf87ffffe14ef3f94ea71e5776998c14cbfddd"
+justification = """The method words the refusal of a list whose length is not the expected one. It is private and each of its
+callers calls it only for actual != expected (requireNone: 0 against a count of at least 1, which readCount
+checks). The two comparisons differ only for equal numbers."""
+
 [[mutant]]
 class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec"
 method = "unpackInto"
@@ -3597,44 +3638,3 @@ BUILD FAILED in 4s
 [[mutant.evidence.sources]]
 path = "bundles/sirix-core/src/main/java/io/sirix/node/RevisionListCodec.java"
 sha256 = "8c2b62754b82eb8d2f858d2ced7911c809397e9785d00ede69138fb5ed1653cd"
-
-# FMT-249: bounds that no input of the contract can reach.
-[[mutant]]
-class = "io.sirix.io.filechannel.FileChannelReader"
-method = "readRegionsFromChunk"
-descriptor = "(Lio/sirix/page/PageReference;Lio/sirix/access/ResourceConfiguration;II)Lio/sirix/page/RegionsOnlyPage;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
-indexes = [27]
-description = "Replaced integer addition with subtraction"
-kind = "equivalent"
-checked_at = "2cbf87ffffe14ef3f94ea71e5776998c14cbfddd"
-justification = """The sum is the least capacity asked of borrow(), which takes the larger one of it and BUFFER_BYTES.
-BUFFER_BYTES is at least 64 KiB for every value of its property. regionProbeBytes() is at most
-256 + 8 * (255 - 4) = 2,264, so 4 + probe is at most 2,268 and 4 - probe is negative: both borrow
-BUFFER_BYTES, the same buffer at the same cost. The limit of the read is set from its own sum."""
-
-[[mutant]]
-class = "io.sirix.index.hot.page.HOTLeafPage"
-method = "buildPextIndex"
-descriptor = "()V"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [259]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "2cbf87ffffe14ef3f94ea71e5776998c14cbfddd"
-justification = """The comparison is bits > 32. The mask gets at most one bit for each of the entryCount - 1
-neighbouring pairs, and the only caller, the constructor, builds the index for 16 to PEXT_MAX_ENTRIES = 32
-entries. So bits is at most 31, and bits > 32 and bits >= 32 are both false for every leaf."""
-
-[[mutant]]
-class = "io.sirix.page.OlderFragmentChecksums"
-method = "mismatch"
-descriptor = "(II)Ljava/lang/String;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [14]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "2cbf87ffffe14ef3f94ea71e5776998c14cbfddd"
-justification = """The method words the refusal of a list whose length is not the expected one. It is private and each of its
-callers calls it only for actual != expected (requireNone: 0 against a count of at least 1, which readCount
-checks). The two comparisons differ only for equal numbers."""
