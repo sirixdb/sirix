@@ -96,10 +96,13 @@ final class WholeFormatHistoryDifferentialTest {
   /** Fields that no index has. Their values are of the kinds that the columns of a page pack (FMT-278), or leave the page. */
   private static final List<String> MORE =
       List.of("digest", "account", "steps", "amount", "group", "branch", "rate", "note");
+  private static final String LONGER = " \u00e4\u4e16\ud83d\ude00";
   private static final int AMOUNT = 3;
   private static final int RATE = 6;
   private static final int BRANCH = 5;
   private static final int NOTE = 7;
+  /** A text that has no room in its page. One record of the first revision has it, so that every history has such a text. */
+  private static final String LARGE_NOTE = "note" + LONGER.repeat(1_200);
   /** What every history has to have stored, whatever its versioning. */
   private static final Set<String> FORMS = Set.of("PageKind.KEYVALUELEAFPAGE", "PageKind.OVERFLOWPAGE",
       "PageKind.HOT_LEAF_PAGE", "PageKind.HOT_INDIRECT_PAGE", "PageKind.NODE_HISTORY_PAGE");
@@ -230,7 +233,10 @@ final class WholeFormatHistoryDifferentialTest {
       final StringBuilder json = new StringBuilder("[");
       final List<Rec> values = new ArrayList<>();
       for (int recordIndex = 0; recordIndex < RECORDS; recordIndex++) {
-        final Rec value = value(random);
+        final Rec chosen = value(random);
+        final Rec value = recordIndex == RECORDS / 2
+            ? chosen.with(NOTE, LARGE_NOTE)
+            : chosen;
         values.add(value);
         json.append(recordIndex == 0
             ? ""
@@ -434,7 +440,7 @@ final class WholeFormatHistoryDifferentialTest {
       case RATE -> BigDecimal.valueOf(9_876_543_210_123L >>> repeated, 4).toString();
       // Now and then the text is too long for its page.
       default -> "note " + random.nextInt() + (random.nextInt(60) == 0
-          ? " \u00e4\u4e16\ud83d\ude00".repeat(900 + random.nextInt(900))
+          ? LONGER.repeat(900 + random.nextInt(900))
           : "");
     };
   }
