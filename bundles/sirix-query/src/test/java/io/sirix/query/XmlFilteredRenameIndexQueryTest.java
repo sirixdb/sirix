@@ -53,8 +53,7 @@ final class XmlFilteredRenameIndexQueryTest {
       }
 
       final String head = "let $d := xn:doc('rename','res') ";
-      assertAll(
-          () -> assertEquals("1", run(context, new CompileChain(), head + "return count($d/r/a/x)")),
+      assertAll(() -> assertEquals("1", run(context, new CompileChain(), head + "return count($d/r/a/x)")),
           () -> assertEquals("1", run(context, chain, head + "return count(xn:scan-path-index($d,1,'/r/a/x'))")),
           () -> assertEquals("1", run(context, chain, head + "return count(xn:scan-path-index($d,0,'/r/a/x'))")));
     }

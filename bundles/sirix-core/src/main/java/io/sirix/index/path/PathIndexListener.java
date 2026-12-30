@@ -63,7 +63,8 @@ public final class PathIndexListener {
             hotWriter.remove(pathNodeKey, nodeKey);
           }
         }
-        default -> { }
+        default -> {
+        }
       }
     } catch (final PathException e) {
       throw new SirixIOException(e);
@@ -71,7 +72,9 @@ public final class PathIndexListener {
   }
 
   public @Nullable LongSet matchedPathClasses() {
-    return paths.isEmpty() ? null : pathSummaryReader.getPCRsForPaths(paths);
+    return paths.isEmpty()
+        ? null
+        : pathSummaryReader.getPCRsForPaths(paths);
   }
 
   public void changeMembership(final IndexController.ChangeType type, final long nodeKey, final long pathNodeKey) {

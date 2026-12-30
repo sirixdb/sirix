@@ -191,7 +191,8 @@ final class XmlRenameIndexTest {
       final List<Set<String>> restrictions, final int offset) {
     final var controller = session.getWtxIndexController(writer.getRevisionNumber());
     for (int i = 0; i < restrictions.size(); i++) {
-      final var paths = new HashSet<>(restrictions.get(i).stream().map(path -> parse(path, PathParser.Type.XML)).toList());
+      final var paths =
+          new HashSet<>(restrictions.get(i).stream().map(path -> parse(path, PathParser.Type.XML)).toList());
       controller.createIndexes(Set.of(IndexDefs.createPathIdxDef(paths, offset + i, IndexDef.DbType.XML),
           IndexDefs.createCASIdxDef(false, Type.STR, paths, offset + i, IndexDef.DbType.XML)), writer);
     }
@@ -199,7 +200,9 @@ final class XmlRenameIndexTest {
 
   private static void compareRestricted(final XmlNodeReadOnlyTrx trx, final int offset) {
     final var storage = trx.getStorageEngineReader();
-    final var view = storage.hasTrxIntentLog() ? storage.getTransactionView() : storage;
+    final var view = storage.hasTrxIntentLog()
+        ? storage.getTransactionView()
+        : storage;
     for (int i = 0; i < 3; i++) {
       comparePathAndCas(view, i, offset + i);
     }
@@ -209,8 +212,10 @@ final class XmlRenameIndexTest {
     assertAll(
         () -> assertEquals(entries(HOTLongIndexReader.create(view, IndexType.PATH, fresh).iterator()),
             entries(HOTLongIndexReader.create(view, IndexType.PATH, maintained).iterator()), "PATH " + maintained),
-        () -> assertEquals(entries(HOTIndexReader.create(view, CASKeySerializer.INSTANCE, IndexType.CAS, fresh).iterator()),
-            entries(HOTIndexReader.create(view, CASKeySerializer.INSTANCE, IndexType.CAS, maintained).iterator()), "CAS " + maintained));
+        () -> assertEquals(
+            entries(HOTIndexReader.create(view, CASKeySerializer.INSTANCE, IndexType.CAS, fresh).iterator()),
+            entries(HOTIndexReader.create(view, CASKeySerializer.INSTANCE, IndexType.CAS, maintained).iterator()),
+            "CAS " + maintained));
   }
 
   @Property(tries = 24)
@@ -230,8 +235,15 @@ final class XmlRenameIndexTest {
           final StringBuilder document = new StringBuilder("<r>");
           for (int i = 0, count = 2 + random.nextInt(5); i < count; i++) {
             final String name = name(random);
-            document.append('<').append(name).append("><x v=\"").append(random.nextInt(3))
-                    .append("\">").append(random.nextInt(3)).append("</x></").append(name).append('>');
+            document.append('<')
+                    .append(name)
+                    .append("><x v=\"")
+                    .append(random.nextInt(3))
+                    .append("\">")
+                    .append(random.nextInt(3))
+                    .append("</x></")
+                    .append(name)
+                    .append('>');
           }
           shred(writer, document.append("</r>").toString());
           for (int revision = 1; revision <= 4; revision++) {
@@ -301,7 +313,8 @@ final class XmlRenameIndexTest {
   }
 
   private static void createIndexes(final XmlResourceSession session, final XmlNodeTrx writer, final int id) {
-    session.getWtxIndexController(writer.getRevisionNumber()).createIndexes(Set.of(path(id), cas(id), name(id)), writer);
+    session.getWtxIndexController(writer.getRevisionNumber())
+           .createIndexes(Set.of(path(id), cas(id), name(id)), writer);
   }
 
   private static void compareFresh(final XmlResourceSession session, final XmlNodeTrx writer, final int id) {
@@ -317,14 +330,21 @@ final class XmlRenameIndexTest {
 
   private static void compare(final XmlNodeReadOnlyTrx trx, final int id) {
     final var storage = trx.getStorageEngineReader();
-    final var view = storage.hasTrxIntentLog() ? storage.getTransactionView() : storage;
+    final var view = storage.hasTrxIntentLog()
+        ? storage.getTransactionView()
+        : storage;
     assertAll(
         () -> assertEquals(entries(HOTLongIndexReader.create(view, IndexType.PATH, id).iterator()),
             entries(HOTLongIndexReader.create(view, IndexType.PATH, 0).iterator()), "PATH"),
-        () -> assertEquals(entries(HOTIndexReader.create(view, CASKeySerializer.INSTANCE, IndexType.CAS, id).iterator()),
+        () -> assertEquals(
+            entries(HOTIndexReader.create(view, CASKeySerializer.INSTANCE, IndexType.CAS, id).iterator()),
             entries(HOTIndexReader.create(view, CASKeySerializer.INSTANCE, IndexType.CAS, 0).iterator()), "CAS"),
-        () -> assertEquals(entries(HOTIndexReader.create(view, NameKeySerializer.INSTANCE, IndexType.NAME, name(id).getID()).iterator()),
-            entries(HOTIndexReader.create(view, NameKeySerializer.INSTANCE, IndexType.NAME, name(0).getID()).iterator()), "NAME"));
+        () -> assertEquals(
+            entries(
+                HOTIndexReader.create(view, NameKeySerializer.INSTANCE, IndexType.NAME, name(id).getID()).iterator()),
+            entries(
+                HOTIndexReader.create(view, NameKeySerializer.INSTANCE, IndexType.NAME, name(0).getID()).iterator()),
+            "NAME"));
   }
 
   private static <K> Map<K, String> entries(final Iterator<Map.Entry<K, NodeReferences>> iterator) {

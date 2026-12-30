@@ -20,26 +20,31 @@ final class XmlPathIndexRemap {
     this.rootKey = rootKey;
     listeners = controller.getChangeListenerSnapshot();
     // A value inherits its parent's path. The mapping is per distinct class, not per record.
-    oldElementPaths = controller.hasCASIndex() ? new Long2LongOpenHashMap() : null;
+    oldElementPaths = controller.hasCASIndex()
+        ? new Long2LongOpenHashMap()
+        : null;
     if (oldElementPaths != null) {
       oldElementPaths.defaultReturnValue(-1);
     }
   }
 
-  void remapNamedNode(final NodeReadOnlyTrx trx, final long nodeKey, final NodeKind kind,
-      final long oldPath, final long newPath) {
+  void remapNamedNode(final NodeReadOnlyTrx trx, final long nodeKey, final NodeKind kind, final long oldPath,
+      final long newPath) {
     if (oldElementPaths != null && kind == NodeKind.ELEMENT) {
       oldElementPaths.put(newPath, oldPath);
     }
     // The transaction's original rename notification already maintains the root's postings.
     if (nodeKey != rootKey && oldPath != newPath) {
-      final Str value = oldElementPaths != null && (kind == NodeKind.ATTRIBUTE || kind == NodeKind.PROCESSING_INSTRUCTION)
-          ? new Str(trx.getValue()) : null;
+      final Str value =
+          oldElementPaths != null && (kind == NodeKind.ATTRIBUTE || kind == NodeKind.PROCESSING_INSTRUCTION)
+              ? new Str(trx.getValue())
+              : null;
       remap(nodeKey, kind, oldPath, newPath, value);
     }
   }
 
-  <R extends NodeReadOnlyTrx & NodeCursor> void remapInheritedValue(final R trx, final long nodeKey, final NodeKind kind) {
+  <R extends NodeReadOnlyTrx & NodeCursor> void remapInheritedValue(final R trx, final long nodeKey,
+      final NodeKind kind) {
     if (oldElementPaths == null || (kind != NodeKind.TEXT && kind != NodeKind.COMMENT)) {
       return;
     }

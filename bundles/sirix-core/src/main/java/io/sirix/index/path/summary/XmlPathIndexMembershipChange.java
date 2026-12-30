@@ -19,13 +19,15 @@ import static java.util.Objects.requireNonNull;
 
 /** Updates restricted postings when an exclusively referenced class retains its key on rename. */
 final class XmlPathIndexMembershipChange {
-  private record Match(XmlPathDependentIndexListener listener, LongSet classes) { }
+  private record Match(XmlPathDependentIndexListener listener, LongSet classes) {
+  }
 
-  private record Delta(XmlPathDependentIndexListener listener, LongSet removed, LongSet added) { }
+  private record Delta(XmlPathDependentIndexListener listener, LongSet removed, LongSet added) {
+  }
 
   private final List<Match> before = new ArrayList<>();
 
-  private XmlPathIndexMembershipChange() { }
+  private XmlPathIndexMembershipChange() {}
 
   static @Nullable XmlPathIndexMembershipChange capture(final IndexController<?, ?> controller) {
     XmlPathIndexMembershipChange membership = null;
@@ -87,7 +89,8 @@ final class XmlPathIndexMembershipChange {
               updateNode(trx, deltas, path, kind);
             }
           }
-          default -> { }
+          default -> {
+          }
         }
       }
       if (kind == NodeKind.ELEMENT) {
@@ -108,7 +111,8 @@ final class XmlPathIndexMembershipChange {
 
   private static void updateNode(final XmlNodeReadOnlyTrx trx, final List<Delta> deltas, final long path,
       final NodeKind kind) {
-    @Nullable Str value = null;
+    @Nullable
+    Str value = null;
     for (int i = 0, count = deltas.size(); i < count; i++) {
       final Delta delta = deltas.get(i);
       if (!delta.listener().acceptsKind(kind)) {

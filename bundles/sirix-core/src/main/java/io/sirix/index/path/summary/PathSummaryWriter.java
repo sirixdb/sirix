@@ -738,7 +738,9 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
     final LongArrayList oldPaths = new LongArrayList();
     final Long2IntOpenHashMap oldReferences = new Long2IntOpenHashMap();
     final NodeKind rootKind = nodeRtx.getKind();
-    final XmlPathIndexRemap indexRemap = renameIndexes == null ? null : new XmlPathIndexRemap(rootNodeKey, renameIndexes);
+    final XmlPathIndexRemap indexRemap = renameIndexes == null
+        ? null
+        : new XmlPathIndexRemap(rootNodeKey, renameIndexes);
     if (rootKind == NodeKind.ATTRIBUTE || rootKind == NodeKind.NAMESPACE) {
       // A renamed attribute or namespace is a subtree of its own, which the structural walk never
       // visits.
@@ -856,7 +858,8 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
   }
 
   public void adaptPathForChangedNode(final ImmutableNameNode node, final QNm name, final int uriKey,
-      final int prefixKey, final int localNameKey, final OPType type, final @Nullable IndexController<?, ?> renameIndexes) {
+      final int prefixKey, final int localNameKey, final OPType type,
+      final @Nullable IndexController<?, ?> renameIndexes) {
     // The path nodes this creates and removes report their count deltas together (TXN-901).
     beginCountedChange();
     try {
@@ -867,7 +870,8 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
   }
 
   private void adaptPathForRenamedOrMovedNode(final ImmutableNameNode node, final QNm name, final int uriKey,
-      final int prefixKey, final int localNameKey, final OPType type, final @Nullable IndexController<?, ?> renameIndexes) {
+      final int prefixKey, final int localNameKey, final OPType type,
+      final @Nullable IndexController<?, ?> renameIndexes) {
     if (type != OPType.SETNAME) {
       adaptPathForMovedSubtree(node.getNodeKey());
       return;

@@ -2025,7 +2025,9 @@ final class XmlNodeTrxImpl extends
           // Adapt path summary.
           if (buildPathSummary) {
             pathSummaryWriter.adaptPathForChangedNode(node, name, uriKey, prefixKey, localNameKey,
-                PathSummaryWriter.OPType.SETNAME, maintainDescendantIndexes ? indexController : null);
+                PathSummaryWriter.OPType.SETNAME, maintainDescendantIndexes
+                    ? indexController
+                    : null);
           }
 
           // Re-acquire the record: adaptPathForChangedNode may have rebound the write
