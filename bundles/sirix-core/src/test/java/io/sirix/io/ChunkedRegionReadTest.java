@@ -232,7 +232,10 @@ final class ChunkedRegionReadTest {
       "SLIDING_SNAPSHOT, 5, 256", "SLIDING_SNAPSHOT, 6, 264", "INCREMENTAL, 6, 264", "INCREMENTAL, 32, 472",
       "SLIDING_SNAPSHOT, 256, 2264", "SLIDING_SNAPSHOT, 1000, 2264"})
   void theFirstReadGrowsWithTheLongestChecksumList(final VersioningType versioning, final int window, final int bytes) {
-    assertEquals(bytes, AbstractReader.regionProbeBytes(
-        ResourceConfiguration.newBuilder("r").versioningApproach(versioning).maxNumberOfRevisionsToRestore(window).build()));
+    assertEquals(bytes,
+        AbstractReader.regionProbeBytes(ResourceConfiguration.newBuilder("r")
+                                                             .versioningApproach(versioning)
+                                                             .maxNumberOfRevisionsToRestore(window)
+                                                             .build()));
   }
 }

@@ -41,9 +41,9 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * A long transaction writes a page ahead of its commit, reads it back and changes it again. The page
- * that the commit stores then still has the checksums of its older fragments, and its reference
- * still has the checksum of the page that was written ahead.
+ * A long transaction writes a page ahead of its commit, reads it back and changes it again. The
+ * page that the commit stores then still has the checksums of its older fragments, and its
+ * reference still has the checksum of the page that was written ahead.
  */
 @Verifies("FMT-249")
 final class OwnedFragmentChecksumsTest {
@@ -58,7 +58,9 @@ final class OwnedFragmentChecksumsTest {
     Databases.clearGlobalCaches();
   }
 
-  /** Every second transaction changes all records of the pages, so one fragment holds a whole page. */
+  /**
+   * Every second transaction changes all records of the pages, so one fragment holds a whole page.
+   */
   @ParameterizedTest
   @EnumSource(value = VersioningType.class, names = {"DIFFERENTIAL", "INCREMENTAL", "SLIDING_SNAPSHOT"})
   void pagesThatWereWrittenAheadAreReadInEveryRevision(final VersioningType versioning) {
@@ -66,8 +68,10 @@ final class OwnedFragmentChecksumsTest {
     assertTrue(Databases.createJsonDatabase(new DatabaseConfiguration(path)));
     final int revisions = 7;
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
-      assertTrue(database.createResource(
-          ResourceConfiguration.newBuilder("r").versioningApproach(versioning).maxNumberOfRevisionsToRestore(3).build()));
+      assertTrue(database.createResource(ResourceConfiguration.newBuilder("r")
+                                                              .versioningApproach(versioning)
+                                                              .maxNumberOfRevisionsToRestore(3)
+                                                              .build()));
       try (JsonResourceSession session = database.beginResourceSession("r")) {
         try (JsonNodeTrx nodes = session.beginNodeTrx()) {
           nodes.insertSubtreeAsFirstChild(JsonShredder.createStringReader(numbers()));

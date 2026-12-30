@@ -202,12 +202,16 @@ final class HOTLeafPageRoutingIndexWorkTest {
     }
   }
 
-  /** The bits that tell the keys apart are held in 8, 16 or 32 bits per entry: each width up to its last bit. */
+  /**
+   * The bits that tell the keys apart are held in 8, 16 or 32 bits per entry: each width up to its
+   * last bit.
+   */
   @ParameterizedTest
   @ValueSource(ints = {5, 8, 9, 16, 17, 31})
   @Verifies("FMT-236")
   void aLeafFindsItsKeysForEveryNumberOfBitsThatTellThemApart(final int bits) {
-    // The keys 0..0, 10..0, 110..0 up to 1..1 need each of the bits; further ones fill the leaf up to 16.
+    // The keys 0..0, 10..0, 110..0 up to 1..1 need each of the bits; further ones fill the leaf up to
+    // 16.
     final TreeSet<Integer> values = new TreeSet<>(Integer::compareUnsigned);
     for (int ones = 0; ones <= bits; ones++) {
       values.add((int) (-1L << Integer.SIZE - ones));

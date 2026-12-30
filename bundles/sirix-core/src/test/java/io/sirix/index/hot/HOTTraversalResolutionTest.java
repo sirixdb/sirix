@@ -524,9 +524,9 @@ final class HOTTraversalResolutionTest {
   /**
    * That copy has no older fragments under its new slot. The commit therefore stores all its entries,
    * also when the insert changed one of them or none: a posting that is there already must not make
-   * the commit fail, and the entries nobody touched must not get lost. The leaf that was merged away and
-   * the page that absorbed it each had older fragments; the copy names none and lists no checksum of
-   * them (FMT-249).
+   * the commit fail, and the entries nobody touched must not get lost. The leaf that was merged away
+   * and the page that absorbed it each had older fragments; the copy names none and lists no checksum
+   * of them (FMT-249).
    */
   @ParameterizedTest
   @CsvSource({"DIFFERENTIAL, 7", "DIFFERENTIAL, 9", "INCREMENTAL, 7", "INCREMENTAL, 9", "SLIDING_SNAPSHOT, 7",
