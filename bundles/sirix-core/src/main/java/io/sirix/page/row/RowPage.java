@@ -149,6 +149,8 @@ public final class RowPage {
   private volatile int nextValue;
   /** Whether a scan has come to the page. It decides what is done and not what is answered, so it may be lost. */
   private boolean scanned;
+  /** Whether a scan has found that the page is one body with all rows live, which does not change. It may be lost as well. */
+  private boolean whole;
   private boolean hasNoBlocks;
 
   /**
@@ -335,6 +337,17 @@ public final class RowPage {
     }
   }
 
+  /** Whether some scan has found that the page is one body with all rows live. */
+  public boolean isWhole() {
+    return whole;
+  }
+
+  void foundWhole() {
+    if (!whole) {
+      whole = true;
+    }
+  }
+
   boolean wasScanned() {
     return scanned;
   }
@@ -352,7 +365,7 @@ public final class RowPage {
     return load(frame, at);
   }
 
-  private static long load(final MemorySegment here, final long at) {
+  static long load(final MemorySegment here, final long at) {
     RowFormDiagnostics.pageLongs(1);
     return here.get(LE.LONG, at);
   }

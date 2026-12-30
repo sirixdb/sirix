@@ -468,9 +468,9 @@ final class RowPredicateConformanceTest {
     assertEquals("2", answer("count(for $u in " + DOCUMENT + "[] where $u.z eq 5 and $u.a lt 400 return $u)"));
   }
 
-  /** A row that has the field twice is read record by record, which needs the whole page and not one fragment. */
+  /** The objects of a list have rows of their own, and a later change of one is in another fragment than the others. */
   @Test
-  void aFieldThatComesTwiceInARowIsCountedInAPageOfFragments() {
+  void theObjectsOfAListAreCountedInAPageOfFragments() {
     final StringBuilder json = new StringBuilder("[");
     for (int i = 0; i < 400; i++) {
       json.append(i == 0
@@ -481,6 +481,30 @@ final class RowPredicateConformanceTest {
         "let $d := " + DOCUMENT + " return replace json value of $d[3].a with 9000",
         "let $d := " + DOCUMENT + " return replace json value of $d[7].list[0].x with 2"));
     assertEquals("401", answer("count(for $u in " + DOCUMENT + "[].list[] where $u.x eq 2 return $u)"));
+  }
+
+  /** Who asks one fragment for its records gets no number for a field that has to be read one by one, and none below what it has. */
+  @Test
+  void aFragmentWithAFieldTwiceInARowHasNoNumberOfItsOwn() {
+    final StringBuilder json = new StringBuilder("[");
+    for (int i = 0; i < 150; i++) {
+      json.append(i == 0
+          ? "{"
+          : ",{").append("\"a\":").append(i).append(",\"b\":{\"x\":1},\"c\":{\"x\":2}}");
+    }
+    write(List.of("jn:store('db','r','" + json + "]')"));
+    read((cursor, executor) -> {
+      final KeyValueLeafPage page = page(cursor, 0);
+      final RowPredicate twice = RowPredicate.of(executor.compile(new PredicateNode.NumCmp("x", "ge", 0)), -1);
+      assertNotNull(twice);
+      assertEquals(-1, twice.countFragment(page, new long[16]));
+      final RowPredicate once = RowPredicate.of(executor.compile(new PredicateNode.NumCmp("a", "ge", 0)), -1);
+      assertNotNull(once);
+      final long[] taken = new long[16];
+      final int all = once.countFragment(page, taken);
+      assertTrue(all > 100, all + " records");
+      assertEquals(0, once.countFragment(page, taken), "each record was in a newer fragment");
+    });
   }
 
   /** A page of one shape after one of two: the second shape of the page in front is not counted again. */

@@ -210,6 +210,66 @@ final class RowLanesConformanceTest {
     checkTextsOfPage(lanes, groups, records);
   }
 
+  /**
+   * A scan has one view for all pages. What a page answers does not depend on the one in front of it, whose column can have been packed,
+   * have had no dictionary, or have had numbers, nor on what the scan has read of that one last.
+   */
+  @Test
+  void thePageInFrontDoesNotChangeTheTextsOfTheNext() {
+    final Random random = new Random(11);
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final int[] answeredWhole = new int[1];
+    for (int number = 0; number < 3_000; number++) {
+      final List<RowRecordFixture> stored = PackedColumnFixture.random(random);
+      final Map<Integer, RowRecordFixture> records = new TreeMap<>();
+      stored.forEach(record -> records.put(record.slot(), record));
+      final KeyValueLeafPage page = RowPageReaderPropertyTest.open(RowPageReaderConformanceTest.image(0, stored, shapes), shapes.table());
+      final RowPage rows = page.rows();
+      new RowRecord().moveToRow(rows, stored.getFirst().slot()); // has the places of all values written
+      stored.stream().filter(record -> record.kind() >= 48).map(RowRecordFixture::path).distinct().forEach(path -> {
+        final RowRecordFixture field = stored.stream().filter(record -> record.path() == path).findFirst().orElseThrow();
+        final RowLanes lanes = view(field.name(), path);
+        requireTextsOfWholePage(lanes, rows, path, stored);
+        final int groups = lanes.open(rows);
+        checkTextsOfPage(lanes, groups, records);
+        if (requireTextsOfWholePage(lanes, rows, path, stored)) {
+          answeredWhole[0]++;
+        }
+        lanes.open(rows);
+        if (random.nextBoolean()) {
+          lanes.lane(random.nextInt(groups), 0);
+        }
+      });
+      page.close();
+    }
+    assertTrue(groupsInOnePass > 3_000, groupsInOnePass + " groups");
+    assertTrue(answeredWhole[0] > 800, answeredWhole[0] + " columns without their groups");
+  }
+
+  /** @return whether the page answered, which it does for a path with texts only when it has a dictionary of them */
+  private static boolean requireTextsOfWholePage(final RowLanes lanes, final RowPage rows, final long path,
+      final List<RowRecordFixture> stored) {
+    final long[] places = new long[1_024];
+    final int count = lanes.textsOfWholePage(rows, places);
+    if (count < 0) {
+      return false;
+    }
+    final List<String> found = new ArrayList<>();
+    for (int i = 0; i < count; i++) {
+      found.add(new String(textAt(lanes, places[i]), StandardCharsets.ISO_8859_1));
+    }
+    final Set<String> expected = new HashSet<>();
+    for (final RowRecordFixture record : stored) {
+      if (record.path() == path) {
+        assertEquals(50, record.kind(), "a number is no text");
+        expected.add(new String(RowRecordFixture.textOf(record.value()), StandardCharsets.ISO_8859_1));
+      }
+    }
+    assertEquals(expected, new HashSet<>(found));
+    assertEquals(expected.size(), found.size(), "a text twice");
+    return true;
+  }
+
   /** The texts of one pass are those that the rows of the groups have that it says it took, and no group is without a text. */
   private void checkTextsOfPage(final RowLanes lanes, final int groups, final Map<Integer, RowRecordFixture> records) {
     final long[] taken = new long[16];
