@@ -21,6 +21,7 @@
 # This is a latency measurement, not a test: it never runs in CI or in a test suite. Run it alone on a quiet machine. A pair whose
 # machine was busy before either of its processes is recorded as rejected and replaced. Results go into the ledger named by
 # SIRIX_BENCH_LEDGER, and the machine needs an entry in docs/bench/CONDITIONS.md (CONV-303).
+# Where timed processes belong on chosen cores, start the kit itself under `taskset -c`: 0-11 on the laptop of that file.
 #
 # Environment:
 #   CLICKBENCH, JSONBENCH   the files that ClickBenchLoadMain and JsonBenchLoadMain read. Without one of them its queries are left out

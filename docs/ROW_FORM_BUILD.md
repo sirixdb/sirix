@@ -1386,7 +1386,7 @@ their numbers, which must not make a list of them. A condition in `RowPageImage.
 ## Timing it
 
 ```
-SIRIX_BENCH_LEDGER=<ledger> CLICKBENCH=<hits.json> JSONBENCH=<bluesky.json> \
+SIRIX_BENCH_LEDGER=<ledger> CLICKBENCH=<hits.json> JSONBENCH=<bluesky.json> taskset -c <performance cores> \
   bundles/sirix-benchmarks/scripts/row-form-timing.sh <old SHA> <new SHA> <output directory> [stage...]
 ```
 
