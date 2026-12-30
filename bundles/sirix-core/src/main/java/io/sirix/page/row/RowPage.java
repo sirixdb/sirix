@@ -274,6 +274,11 @@ public final class RowPage {
         : frame.get(LE.CHAR, sourcesAt + (long) shape * Character.BYTES);
   }
 
+  /** Whether the page has one body whose codes name the shapes of the page: a merge can have given them other numbers. */
+  boolean hasShapesAsInBody() {
+    return sourcesAt == SHAPES_AS_IN_BODY;
+  }
+
   /** The number of a shape in the shape table. The frame has something behind each body, so four bytes can be read. */
   int shapeNumber(final int shape) {
     return frame.get(LE.INT, bodyOfShape(shape) + RowPageLayout.HEADER_BYTES

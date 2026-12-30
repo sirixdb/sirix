@@ -366,12 +366,12 @@ public final class RowLanes {
    * of the body: one cache line for most pages, where the runs of a page of a few large rows are in
    * as many lines as it has blocks.
    *
-   * @return false if a row of the page is not live, or the page has several bodies
+   * @return false if a row of the page is not live, or the shapes have not the numbers of one body
    */
   private boolean takeAllRows(final int usedShapes, final int recordsOfShapes) {
     final RowPage page = page();
-    if (page.fragments() != 1 || hidden != null) {
-      return false;
+    if (!page.hasShapesAsInBody() || hidden != null) {
+      return false; // the codes of the body would count for other shapes
     }
     final long bodyAt = page.word(page.shapeAt(0) + (long) Long.BYTES) >>> 32;
     final long header = page.word(bodyAt);
