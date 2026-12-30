@@ -117,6 +117,39 @@ final class RowCopyConformanceTest {
     }
   }
 
+  /** A page may have a record beside its frame and name no overflow page. The row takes the place of that record, too. */
+  @Test
+  void aRowTakesThePlaceOfARecordBesideTheFrame() {
+    final KeyValueLeafPage slotted = RowPageFixture.page(2, 1, RowPageFixture.random(new Random(5), 2));
+    final KeyValueLeafPage rows = rows(slotted);
+    final long[] slots = new long[WORDS];
+    rows.addRowSlotsTo(slots);
+    final int[] covered = Arrays.stream(slotted.populatedSlots())
+                                .filter(slot -> has(slots, slot) && slotted.getPageReference((2L << 10) + slot) == null)
+                                .toArray();
+    final int replaced = covered[0];
+    final int kept = covered[covered.length - 1];
+    final KeyValueLeafPage target = empty(2, 2);
+    for (final int slot : new int[] {replaced, kept}) {
+      // The record of another node: whoever finds it in place of the row reads a wrong one.
+      final byte[] other = slotted.getSlotAsByteArray(covered[1]);
+      target.publishSideSlot(slot,
+          target.prepareSideSlot(slotted.getSlotNodeKindId(covered[1]), MemorySegment.ofArray(other), other.length));
+    }
+    assertTrue(target.getReferencesMap().isEmpty());
+    final long[] wanted = new long[WORDS];
+    wanted[replaced >>> 6] |= 1L << replaced;
+    assertTrue(target.copyRows(rows, wanted));
+    assertFalse(target.hasSideSlot(replaced));
+    assertTrue(target.hasSideSlot(kept));
+    assertEquals(1, target.getSideSlotCount());
+    assertArrayEquals(slotted.getSlotAsByteArray(replaced), target.getSlotAsByteArray(replaced));
+    assertEquals(slotted.getSlotNodeKindId(replaced), target.getSlotNodeKindId(replaced));
+    target.close();
+    rows.close();
+    slotted.close();
+  }
+
   @Test
   void aCopyCanBeWrittenAndReadAgain() {
     final Random random = new Random(3);

@@ -6,6 +6,14 @@ package io.sirix.page;
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesIn;
 import io.sirix.node.NodeKind;
+import io.sirix.node.interfaces.FlyweightNode;
+import io.sirix.node.interfaces.NameNode;
+import io.sirix.node.interfaces.NumericValueNode;
+import io.sirix.node.interfaces.StructNode;
+import io.sirix.node.interfaces.ValueNode;
+import io.sirix.node.json.ArrayNode;
+import io.sirix.node.json.BooleanNode;
+import io.sirix.node.json.ObjectNamedBooleanNode;
 import io.sirix.page.row.RowPage;
 import io.sirix.page.row.RowRecord;
 import io.sirix.page.row.RowRecordFixture;
@@ -131,6 +139,54 @@ final class RowPageReaderPropertyTest {
     }
     if (expected.value() != null) {
       requireValue(rows, reader, expected);
+    }
+    requireCopy(FlyweightNodeFactory.createForRow(reader, null), expected, firstKey);
+    final FlyweightNode free = FlyweightNodeFactory.createForRow(reader, null);
+    free.unbind();
+    assertFalse(free.isBound());
+    requireCopy(free, expected, firstKey);
+    requireCopy(FlyweightNodeFactory.createFromRow(reader, null), expected, firstKey);
+  }
+
+  /** Rule 8: a copy says what the record is, by the page or by itself. */
+  private static void requireCopy(final FlyweightNode copy, final RowRecordFixture expected, final long firstKey) {
+    assertEquals(expected.kind(), ((NodeKind) copy.getKind()).getId());
+    assertEquals(firstKey + expected.slot(), copy.getNodeKey());
+    final StructNode node = (StructNode) copy;
+    if (expected.kind() != 31) { // the document root as a node has neither
+      assertEquals(expected.previous(), node.getPreviousRevisionNumber());
+      assertEquals(expected.last(), node.getLastModifiedRevisionNumber());
+      assertEquals(expected.links()[0], node.getParentKey());
+      assertEquals(expected.links()[1], node.getRightSiblingKey());
+      assertEquals(expected.links()[2], node.getLeftSiblingKey());
+    }
+    if (expected.kind() == 24 || expected.kind() == 25 || expected.kind() == 31 || expected.kind() >= 52) {
+      assertEquals(expected.links()[3], node.getFirstChildKey());
+      assertEquals(expected.links()[4], node.getLastChildKey());
+      assertEquals(expected.children(), node.getChildCount());
+      assertEquals(expected.descendants(), node.getDescendantCount());
+    }
+    if (copy instanceof NameNode named) {
+      assertEquals(expected.name(), named.getLocalNameKey());
+      assertEquals(expected.path(), named.getPathNodeKey());
+    }
+    if (copy instanceof ArrayNode array) {
+      assertEquals(expected.path(), array.getPathNodeKey());
+    }
+    final byte[] stored = expected.value();
+    if (stored == null) {
+      return;
+    }
+    switch (copy) {
+      case BooleanNode value -> assertEquals(stored[0] != 0, value.getValue());
+      case ObjectNamedBooleanNode value -> assertEquals(stored[0] != 0, value.getValue());
+      case ValueNode text -> assertArrayEquals(RowRecordFixture.textOf(stored), text.getRawValue());
+      case NumericValueNode number -> {
+        if (stored[0] != 1 && stored[0] != 4 && stored[0] != 5) { // see requireNumber
+          assertEquals(NodeKind.deserializeNumber(Bytes.wrapForRead(stored)), number.getValue());
+        }
+      }
+      default -> throw new AssertionError("a value of " + copy.getKind());
     }
   }
 

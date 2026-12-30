@@ -27,8 +27,11 @@ here, so the index stays a complete map of the directory. A new document needs a
 
 | Doc | Status | What it covers |
 |-----|--------|----------------|
+| [FIRST_PROGRAM.md](FIRST_PROGRAM.md) | Guide | Your first Java program: store a document, change it, see what changed, ask with both dates; JSON and XML, Maven and Gradle. |
+| [examples/first-program](examples/first-program/README.md) | Guide | The project of that page, ready to copy: commands and what each program shows. |
 | [QUICKSTART.md](QUICKSTART.md) | Guide | Start the REST server, query versioned data, diff and revert an edit. |
 | [AGENT_QUICKSTART.md](AGENT_QUICKSTART.md) | Guide | Reversible JVM, REST and JSONiq workflows, timestamp selection and retention. |
+| [FIRST_HOUR.md](FIRST_HOUR.md) | Report | How far a stranger gets in one hour, which start options are needed, and open decisions. |
 | [DIFF_READ.md](DIFF_READ.md) | Guide | The diff-annotated JSON resource read: requesting two revisions at once, navigating collapsed subtrees and grouped changes, the three change sources and what this staged delivery does and does not verify. |
 | [WHY-SIRIX.md](WHY-SIRIX.md) | Guide | Why a versioned document store: history as the data model, what it buys a caller, and where the trade-offs sit. |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Guide | How SirixDB works: the node-tree encoding, copy-on-write page layout, sliding-snapshot versioning, indexes, and the bitemporal model. The best single doc for understanding the system. |
@@ -57,6 +60,7 @@ reports help readers understand and use those contracts.
 | [NODE_HISTORY_LAYOUT_STUDY.md](NODE_HISTORY_LAYOUT_STUDY.md) | Report | The counts behind the node-history page: sizes and work before and after, what costs more than before and why, and the accepted choices. |
 | [HOT_INDEX_SPECIFICATION.md](HOT_INDEX_SPECIFICATION.md) | Spec | The HOT index as the code stands, and which of the older HOT documents are stale. |
 | [FORMAT_INTEGRATION.md](FORMAT_INTEGRATION.md) | Report | The seven parts of the 1.0 format joined: merges, decisions where parts met, how to take one out, counted bytes and work against `main`, and what costs more. |
+| [ROW_FORM_EXPLAINED.md](ROW_FORM_EXPLAINED.md) | Guide | The row form of document pages in plain words, for a reader who knows no database: rows and shapes, a worked example byte by byte, reading, writing, old versions, safety. FMT-260 to FMT-273 are the rules. |
 | [ROW_FORM_BUILD.md](ROW_FORM_BUILD.md) | Report | The row form of document pages (FMT-260 to FMT-273): what is built and not yet used, the interfaces for its reader and writer, sizes, allocation, choices with the price of the other one. |
 | [FORMAT_PULL_REQUEST.md](FORMAT_PULL_REQUEST.md) | Report | The text for the pull request of the joined 1.0 format: a section per part, contract class, vision check, and what needs the maintainer's decision. |
 | [HOT_LEAF_SECTIONS.md](HOT_LEAF_SECTIONS.md) | Design | The layout of a HOT leaf by example, its limits, and the choices still open. |
@@ -93,6 +97,7 @@ proposals alongside the descriptions of implemented designs.
 | [JSON_MOVE_LAST_CHILD_FOLLOWUP.md](JSON_MOVE_LAST_CHILD_FOLLOWUP.md) | Design | The child-chain invariant for moving a node in `JsonNodeTrxImpl`, and the regression test that holds it. |
 | [LET_MATERIALIZATION_VERIFICATION.md](LET_MATERIALIZATION_VERIFICATION.md) | Report | Evidence that a repeatedly referenced, pure let-bound FLWOR result is materialised once. |
 | [UPDATE_DIFF_INGEST_POSITIONS.md](UPDATE_DIFF_INGEST_POSITIONS.md) | Report | The measurement, and then the design, of transient ingest positions for update diffs. |
+| [CURSOR_PAGE_LOOKUP.md](CURSOR_PAGE_LOOKUP.md) | Design | How a node cursor finds and holds the page of its record, what the lookup no longer does, and the counts before and after. |
 | [RECORD_PATH_DEPINNING.md](RECORD_PATH_DEPINNING.md) | Design | Replacing page pinning on the record path with the stamp-validated optimistic reads the HOT readers already use. |
 | [WRITER_HEAP_RETENTION.md](WRITER_HEAP_RETENTION.md) | Design | How a closed storage engine stays reachable through a revision's cached index controller, and the bound that prevents it. |
 | [ASYNC_COMMIT_DESIGN.md](ASYNC_COMMIT_DESIGN.md) | Design | Asynchronous durable commits: the phase 1 pipeline, ownership of buffers and teardown, and what phase 2 would background. |

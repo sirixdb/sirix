@@ -48,6 +48,21 @@ final class SirixDeweyIDRelationsTest {
   }
 
   @Test
+  void boundedInsertionStaysStrictlyBetweenAdjacentRefinedBounds() {
+    // Ordered sibling bounds are the oracle, including each nonstructural prefix.
+    for (final String prefix : new String[] {"1.", "1.17.", "1.0.", "1.1.", "1.1.0."}) {
+      for (int division = 3; division < 32; division += 2) {
+        final SirixDeweyID left = new SirixDeweyID(prefix + division);
+        final SirixDeweyID right = new SirixDeweyID(prefix + (division + 3) + ".17");
+        final SirixDeweyID between = SirixDeweyID.newBetween(left, right);
+        assertTrue(left.compareTo(between) < 0, () -> left + " < " + between);
+        assertTrue(between.compareTo(right) < 0, () -> between + " < " + right);
+        assertEquals(left.getParent(), between.getParent());
+      }
+    }
+  }
+
+  @Test
   void siblingInsertionRejectsEmptyAndStructuralMarkerBounds() {
     final SirixDeweyID sibling = new SirixDeweyID("1.7");
     final SirixDeweyID[] invalidBounds =

@@ -123,6 +123,7 @@ fresh, isolated JUnit reports with that inventory; Python tooling checks agreeme
 | `sirix-core` `CommitTimestampProbeAllocationBudgetTest` | instant to epoch-microsecond conversion, the per-commit and per-open-by-time probe | the conversion allocates in any window of [CONV-306](../../../../../../../../spec/CONV-conventions.md#conv-306--exact-zero-allocation-budgets); the reverse conversion is the domain control that keeps the zero bound from being vacuous |
 | `sirix-core` `XmlHashFoldAllocationBudgetTest` | ROLLING import and removal over writable records, including the surviving neighbour's left link, one element close, one text and both ancestor walks | any measured byte after warmup in the no-top-tier fork, or any failure to restore the parent hash. Parsing, node creation and initial stack growth are outside the measured region |
 | `sirix-core` `OwnHashAllocationBudgetTest` | the own hash of an XML element, text, comment and processing instruction bound to its page, bound again before every computation as the engine's reusable record is | computing an own hash allocates in any window of [CONV-306](../../../../../../../../spec/CONV-conventions.md#conv-306--exact-zero-allocation-budgets): the hash buffer asks its segment for the backing array, which allocates an `Optional` per hash, or a leaf copies its stored value to the heap before hashing it (24 bytes and more per leaf hash); a text stored compressed, which must be decompressed, is the domain control that keeps the zero bound from being vacuous |
+| `sirix-core` `RuntimeRequirementsAllocationBudgetTest` | the JVM option check that creating and opening a database make, after the first call of the process | the check allocates in any window of [CONV-306](../../../../../../../../spec/CONV-conventions.md#conv-306--exact-zero-allocation-budgets): it looks the module up again or builds its message although nothing is missing |
 | `sirix-core` `InlineSlotCopyAllocationBudgetTest` | inline slot reconstruction and empty overflow-reference lookups | empty-map operations allocate boxed keys in any window of [CONV-306](../../../../../../../../spec/CONV-conventions.md#conv-306--exact-zero-allocation-budgets), or copying an inline slot fails to retire its stale overflow reference while preserving unrelated references |
 | `sirix-core` `DerivedMaintainerWorkBudgetTest` | 20-row publication beside 256/4096 rows with the daemon deterministically paused | source writes any aggregate slots; derived replay rereads slab chunks or untouched groups, opens projection row groups, folds old parts during catch-up, or writes document pages/catalogue files |
 | `sirix-core` `TemporalAggregateMaintenanceWorkBudgetTest` | explicit internal aggregate-kernel mode: 20-row publication, 528 one-row publications/barriers beside 256/4096 rows, and 4096 publications through the large fixture's checkpoint cascade | first-delta chunk/page work exceeds changed-record bounds or opens a reader; cumulative tier-fold chunk/endpoint/node work exceeds changed-record bounds; tiers carry or checkpoints cascade more than once per boundary; historical summaries change |
@@ -190,6 +191,10 @@ fresh, isolated JUnit reports with that inventory; Python tooling checks agreeme
 | `sirix-core` `GlobalValueDictionaryWriteWorkBudgetTest` | the records and bytes a load, and a transaction on an existing projection, leave in the store for a string column's global value dictionary, whether a reader can still reach them or not (FMT-308) | the lookup index is copied at each flush instead of being written once: 59,404 radix nodes for 40,000 values over 80 flushes, where the bound allows 40,267 lookup nodes beside the 40,000 buckets; 8,443 against 6,370 radix nodes for 3,000 values added over 17 flushes; each test asserts how often its loads flushed |
 | `sirix-core` `WriterListenerRetentionBudgetTest` | writer retirement across commits | revision-cached index listeners retain superseded writers: 130 listeners at 64 commits on the baseline versus two at 64 and 256 commits, then zero after close (measurement: `docs/WRITER_HEAP_RETENTION.md`) |
 | `sirix-core` `ConditionalWritePreconditionBudgetTest` | the TXN-311 conditional-write check on a scalar target, each insertion point, the resource target and a 300-record subtree in a 1,000-sibling, 32-revision resource | the check stops being bounded by its target: a record-sized target, an insertion point or the resource target costs more than a constant number of record visits, or a subtree target costs more than its head-revision size; the stale deep subtree is the positive control that the walk is real |
+| `sirix-core` `RowAxisWorkBudgetTest` | each axis over a complete store of row pages, read-only and in a write transaction that has changed nothing (FMT-272) | a step looks for a row that the cursor is on or comes to next, reads links that nobody asked for, or loads from the page where the shape in memory has the answer; it asks for other pages than the same axis over slotted pages |
+| `sirix-core` `RowReadWorkBudgetTest` | page reads of a cold store of row pages (FMT-272) | a row page needs more reads than the slotted form of the same page, or the shape table is read more than once for an opened resource |
+| `sirix-core` `RowRecordWorkBudgetTest` | one record of a row page (FMT-272) | a move inside a row or to the next one like it loads from the page; a short text takes more than one load for eight bytes; the revisions of a page or row are read again; a far link beside the last one read, or the first of the page, needs a search |
+| `sirix-core` `RowLaneWorkBudgetTest` | the choice of the form of a link lane (FMT-262) | the writer compares widths whose codes alone take as many bytes as the best form so far; the bytes of the page stay the same, so no other test sees it |
 | `sirix-query` `NativeImageDowncallConfigTest` | native-image configuration | see below |
 
 The original budgets were checked **by mutation**: the defect it guards was put back, the test was seen
@@ -329,6 +334,10 @@ maintains, so a budget quotes the same numbers an investigation would:
   listener while reconstructing bounds. It shares the `sirix.replay.workDiag` gate and counts scans
   of old and final objects. Unrelated identity edits require zero; a direct bound update must scan
   both versions as a positive control. Full replay record/path counters remain separate diagnostics.
+- `EngineWorkCounters.ROW_READS` and `ROW_LANE_WIDTHS` (`rowform.*`): document pages asked for by a cursor or for a
+  record, in either form; searches for the row of a slot; longs read from shapes in memory; loads of up to eight bytes
+  from an opened row page, but for texts; and widths of a link lane that the writer compares. `sirix.rowform.workDiag`
+  is static-final and off in production; the core test fork enables it.
 - `QueryWorkCounters` (`sirix-query`): the served-route counters, named as the benchmark runners
   print them on `# served:` (`groupAggregates`, `groupSummary`, `groupSliced`, `sortedGroupBys`,
   `predicateScans`, ...). What each route reads is section 7.3 of
@@ -388,7 +397,8 @@ bounded cardinality pass, heads decoded after admission, and aggregate part chun
 The historical populated dictionary supplies the nonzero control for every counter; oversized
 current dictionaries must decode no heads and request no parts.
 Identity replay additionally
-uses `sirix.replay.workDiag`, enabled by the core test fork.
+uses `sirix.replay.workDiag`, enabled by the core test fork. Row pages use
+`sirix.rowform.workDiag` in the same way.
 The query test block also provides `sirix.json.registryDiag`; its classification getter fails
 if the gate is off, so a zero-work assertion cannot pass on a disabled counter.
 
@@ -468,6 +478,12 @@ lock and close-admission primitive to zero allocated bytes in every window of [C
 in the `zeroAllocationBudgetTest` fork. It does not bound total commit allocations, contention or callback delivery.
 The normative fixture and bounds are in `spec/CONV-conventions.md`; no elapsed-time assertions
 or changes to existing bounds are involved.
+
+`CursorMoveAllocationBudgetTest` bounds the moves of a read cursor to zero allocated bytes for JSON
+and XML and all four versioning types: to random records, to records of one page, and to siblings,
+first child and parent ([JAPI-119](../../../../../../../../spec/JAPI-java-api.md#japi-119--a-cursor-holds-the-page-of-its-record)).
+It runs in the `zeroAllocationBudgetTest` fork. Every page is in memory before a window starts; it
+does not bound a move that loads a page, nor the copies listed in `docs/CURSOR_PAGE_LOOKUP.md`.
 
 1. **Name the regression** in a sentence. If you cannot, there is nothing to budget.
 2. **Build a fixture at fixture scale** (seconds, not minutes) on a schema of your own; nothing here

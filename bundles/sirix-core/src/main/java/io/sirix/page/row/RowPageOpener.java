@@ -299,7 +299,7 @@ public final class RowPageOpener {
     blockShift = runs > ROWS_OF_LARGE_BLOCKS
         ? 5
         : 6;
-    lanesAt = RowPage.lanesBehind(blocksAt, blockShift);
+    lanesAt = blocksAt + (RowRecords.SLOTS >>> blockShift) * BLOCK_BYTES;
     shapesAt = lanesAt + fragments * LANES_BYTES;
     valuesAt = shapesAt + (shapes + 1) * SHAPE_BYTES;
     runsAt = valuesAt + values * VALUE_BYTES;
@@ -319,17 +319,35 @@ public final class RowPageOpener {
         ? word
         : (block & 1) == 0
             ? word & 0xFFFF_FFFFL
-            : word >>> 32;
+            : word & 0xFFFF_FFFF_0000_0000L;
+  }
+
+  /** Say in each run how many times it repeats behind itself, from the last run to the first. */
+  private void countRepeats() {
+    long behind = 0;
+    long repeats = 0;
+    for (int word = WORDS - 1; word >= 0; word--) {
+      for (long rest = starts[word]; rest != 0; rest &= ~Long.highestOneBit(rest)) {
+        final int slot = (word << 6) + Long.SIZE - 1 - Long.numberOfLeadingZeros(rest);
+        final long run = runAt[slot];
+        final long one = 1L << RowPage.RUN_REPEATS_SHIFT;
+        repeats = behind == run + RowPage.toNextRun(RowPage.last(run) - slot + 1) + one
+            ? Math.min(repeats + 1, RowPage.THREE_BITS)
+            : 0;
+        runAt[slot] = run + repeats * one;
+        behind = run;
+      }
+    }
   }
 
   private void writeBlocks() {
+    countRepeats();
     long inFront = 0;
     int next = runsAt;
     for (int block = 0; block < RowRecords.SLOTS >>> blockShift; block++) {
       final long at = blocksAt + (long) block * BLOCK_BYTES;
       final long here = startsOf(block);
       frame.set(LE.LONG, at, here);
-      frame.set(LE.LONG, at + RowPage.BLOCK_ELSEWHERE, 0);
       final int count = Long.bitCount(here);
       long to = at + RowPage.BLOCK_RUNS;
       if (count > RUNS_IN_BLOCK) {
@@ -340,7 +358,7 @@ public final class RowPageOpener {
       frame.set(LE.LONG, to, inFront);
       for (long rest = here; rest != 0; rest &= rest - 1) {
         to += Long.BYTES;
-        inFront = runAt[(block << blockShift) + Long.numberOfTrailingZeros(rest)];
+        inFront = runAt[(block << blockShift & -Long.SIZE) + Long.numberOfTrailingZeros(rest)];
         frame.set(LE.LONG, to, inFront);
       }
     }
@@ -371,6 +389,6 @@ public final class RowPageOpener {
   private RowPage page(final int used, final long pageKey, final ShapeTable table, final int fragments) {
     final MemorySegment made = frame;
     frame = MemorySegment.NULL; // the page owns it
-    return new RowPage(made, used, pageKey, table, blocksAt, blockShift, fragments, shapesAt, shapes, slots);
+    return new RowPage(made, used, pageKey, table, blocksAt, blockShift, lanesAt, fragments, shapesAt, shapes, slots);
   }
 }

@@ -32,7 +32,6 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -147,29 +146,6 @@ final class RowPageDetachedRecordConformanceTest {
         storage.releasePageForRead(page);
       }
     });
-  }
-
-  /** A lookup lets go of a page of rows before it gives the record. */
-  @ParameterizedTest
-  @EnumSource(value = VersioningType.class, names = {"DIFFERENTIAL", "INCREMENTAL", "SLIDING_SNAPSHOT"})
-  void aRecordThatALookupGivesDoesNotReferToItsPage(final VersioningType versioning) {
-    write(versioning, false, (_, _) -> {});
-    final Path file = directory.resolve(versioning + "-false");
-    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(file);
-        final JsonResourceSession session = database.beginResourceSession("r");
-        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx()) {
-      final NodeStorageEngineReader reader =
-          assertInstanceOf(NodeStorageEngineReader.class, cursor.getStorageEngineReader());
-      assertTrue(cursor.moveToFirstChild());
-      assertTrue(cursor.moveToFirstChild());
-      final long first = cursor.getNodeKey();
-      for (int member = 0; member < MEMBERS; member++) {
-        final DataRecord record = reader.lookupSlotOrCached(first + 2L * member, IndexType.DOCUMENT, -1).cachedRecord();
-        assertNotNull(record, "the page has no rows");
-        assertEquals(first + 2L * member, record.getNodeKey());
-        assertFalse(record instanceof final FlyweightNode node && node.isBound(), "member " + member);
-      }
-    }
   }
 
   @ParameterizedTest

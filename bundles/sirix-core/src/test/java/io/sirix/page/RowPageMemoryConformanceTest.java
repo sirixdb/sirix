@@ -4,10 +4,11 @@
 package io.sirix.page;
 
 import io.sirix.node.BytesIn;
-import io.sirix.node.Bytes;
 import io.sirix.cache.Allocators;
 import io.sirix.cache.FrameSlotAllocator;
 import io.sirix.exception.SirixIOException;
+import io.sirix.node.BytesIn;
+import io.sirix.node.MemorySegmentBytesIn;
 import io.sirix.page.row.RowPage;
 import io.sirix.page.row.RowPageOpener;
 import io.sirix.page.row.RowRecord;
@@ -22,7 +23,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import java.lang.reflect.Proxy;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.util.ArrayList;
@@ -246,25 +246,26 @@ final class RowPageMemoryConformanceTest {
     }
   }
 
-  /** The file can end, or its device fail, when a page is read. */
+  /** The bytes of a page can end before the page does, or their storage can fail while they are taken over. */
   @Test
-  void aReadThatFailsGivesItsFrameBack() {
-    final byte[] image = RowPageReaderConformanceTest.image(0, RowPageReaderConformanceTest.objects(1, 2),
+  void aPageWhoseBytesCannotBeReadGivesItsFrameBack() {
+    final byte[] image = RowPageReaderConformanceTest.image(0, RowPageReaderConformanceTest.objects(40, 9),
         new ShapeAppender(ShapeTable.EMPTY));
-    final BytesIn<?> bytes = Bytes.wrapForRead(image);
-    bytes.readByte();
-    final BytesIn<?> failing = (BytesIn<?>) Proxy.newProxyInstance(BytesIn.class.getClassLoader(),
-        new Class<?>[] {BytesIn.class}, (_, method, arguments) -> {
-          if (arguments != null && arguments.length > 0 && arguments[0] instanceof MemorySegment) {
-            throw new SirixIOException("the file cannot be read");
+    for (final Throwable failure : List.of(new IllegalStateException("the storage fails"), new OutOfMemoryError("no buffer"))) {
+      final BytesIn<MemorySegment> source = new MemorySegmentBytesIn(MemorySegment.ofArray(image)) {
+        @Override
+        public void read(final MemorySegment target, final long offset, final int length) {
+          if (failure instanceof final Error error) {
+            throw error;
           }
-          return method.invoke(bytes, arguments);
-        });
-    final int[] before = liveFrames();
-    final String message = String.valueOf(assertThrows(SirixIOException.class,
-        () -> RowPageImage.readPage(RowPageFixture.CONFIG, failing)).getMessage());
-    assertEquals("the file cannot be read", message);
-    assertArrayEquals(before, liveFrames());
+          throw (RuntimeException) failure;
+        }
+      };
+      source.readByte(); // the page kind
+      final int[] before = liveFrames();
+      assertSame(failure, assertThrows(Throwable.class, () -> RowPageImage.readPage(RowPageFixture.CONFIG, source)));
+      assertArrayEquals(before, liveFrames());
+    }
   }
 
   @Test

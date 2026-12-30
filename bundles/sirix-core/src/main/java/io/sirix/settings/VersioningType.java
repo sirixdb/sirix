@@ -1054,7 +1054,7 @@ public enum VersioningType {
    * chain no longer says which records are missing, so combining it could return or store a page
    * without them. An error rather than an assertion for that reason. One comparison per combine.
    */
-  private static void requireWithinRestoreWindow(final List<? extends KeyValuePage<?>> pages, final int revToRestore) {
+  public static void requireWithinRestoreWindow(final List<? extends KeyValuePage<?>> pages, final int revToRestore) {
     if (pages.size() > revToRestore) {
       final KeyValuePage<?> newest = pages.getFirst();
       throw new SirixIOException(newest.getIndexType() + " page " + newest.getPageKey() + " of revision "

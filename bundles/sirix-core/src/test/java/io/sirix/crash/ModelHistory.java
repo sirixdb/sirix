@@ -580,6 +580,7 @@ final class ModelHistory {
     return switch (random.nextInt(8)) {
       case 0, 1 -> ODD_TEXTS[random.nextInt(ODD_TEXTS.length)];
       case 2 -> "x".repeat(random.nextInt(20_000));
+      // About as long as a record in its page may be.
       case 3 -> "z".repeat(1_000 + random.nextInt(50));
       default -> key();
     };

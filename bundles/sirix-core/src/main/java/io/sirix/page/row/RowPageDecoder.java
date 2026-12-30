@@ -132,9 +132,9 @@ public final class RowPageDecoder {
     if (stored == ShapeEntry.NONE) {
       return RowRecords.NO_LINK;
     }
-    return directory.requireKey(records.key(record) + (stored == ShapeEntry.LISTED
+    return records.key(record) + (stored == ShapeEntry.LISTED
         ? directory.listedValue(nextListed++)
-        : stored));
+        : stored);
   }
 
   private long count(final int stored) {

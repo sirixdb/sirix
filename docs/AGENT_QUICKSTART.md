@@ -61,9 +61,9 @@ home/data directory opens different storage.
 
 ## JVM: explicit transaction ownership
 
-Use JDK 25 with the preview/native-access flags described in the
-[REST quickstart](QUICKSTART.md), and the `sirix-core` dependency for the following
-Java program. It creates a fresh local JSON database, writes two revisions,
+Use JDK 25 with the option `--add-modules=jdk.incubator.vector`
+([where to add it](operations.md#2-jvm-options)) and the `sirix-core` dependency for the following
+Java program. [Your first program](FIRST_PROGRAM.md) is a ready project with both. It creates a fresh local JSON database, writes two revisions,
 resolves an as-of timestamp, computes a diff and reverts under the writer lock.
 The example owns and closes every handle. Use a fresh path when running again.
 

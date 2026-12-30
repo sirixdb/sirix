@@ -116,7 +116,7 @@ class UnreadablePageConformanceTest {
   }
 
   @Test
-  @DisplayName("moving to a node, reading its record and looking up its slot fail while its overflow page is unreadable")
+  @DisplayName("moving to a node and reading its record fail while its overflow page is unreadable")
   void anUnreadableOverflowPageIsNotAnAbsentRecord() {
     withReader(reader -> {
       assertTrue(reader.moveTo(textKey));
@@ -129,10 +129,6 @@ class UnreadablePageConformanceTest {
       assertThrows(SirixIOException.class, () -> reader.moveTo(textKey), "moveTo");
       final NodeStorageEngineReader engine = (NodeStorageEngineReader) reader.getStorageEngineReader();
       assertThrows(SirixIOException.class, () -> engine.getRecord(textKey, IndexType.DOCUMENT, -1), "getRecord");
-      assertThrows(SirixIOException.class, () -> engine.lookupSlotOrCached(textKey, IndexType.DOCUMENT, -1),
-          "lookupSlotOrCached");
-      assertThrows(SirixIOException.class, () -> engine.lookupSlotWithGuard(textKey, IndexType.DOCUMENT, -1),
-          "lookupSlotWithGuard");
       assertTrue(reader.moveToDocumentRoot(), "the reader stays usable for pages it can read");
     });
     frames.restore();

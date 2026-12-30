@@ -118,6 +118,86 @@ final class RowFragmentMergePropertyTest {
     }
   }
 
+  /**
+   * What a reader finds in a slot does not depend on where it comes from. The pages here are like those of a
+   * collection, in which a row is often like the one before it, for such a page has more to say of the next row than
+   * others. Some have gaps, rows of other shapes, removed records and rows that a newer fragment has changed in part.
+   */
+  @Property(tries = 1_000)
+  void anyStepOfAReaderLeadsToTheRecordOfItsSlot(@ForAll final long seed) {
+    final Random random = new Random(seed);
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final Map<Integer, Said> model = new TreeMap<>();
+    final int size = 1 + random.nextInt(12);
+    final int regular = 1 + random.nextInt(12);
+    for (int slot = 0, row = 0; slot < 1_000; row++) {
+      final List<RowRecordFixture> object = RowPageReaderConformanceTest.objects(1, random.nextInt(regular) == 0
+          ? random.nextInt(12)
+          : size - 1);
+      final int removed = random.nextInt(4 * regular) == 0
+          ? random.nextInt(object.size())
+          : -1;
+      for (final RowRecordFixture template : object) {
+        final RowRecordFixture record = RowPageReaderConformanceTest.moved(template, slot);
+        model.put(record.slot(), new Said(template.slot() == removed
+            ? RowRecordFixture.removed(record.slot())
+            : changed(record, row), -1));
+      }
+      slot += object.size() + (random.nextInt(3 * regular) == 0
+          ? random.nextInt(3)
+          : 0);
+    }
+    final List<KeyValueLeafPage> pages = new ArrayList<>();
+    pages.add(page(shapes, true, records(model)));
+    for (int fragment = random.nextInt(3); fragment > 0; fragment--) {
+      final Map<Integer, Said> newer = new TreeMap<>();
+      for (int i = 1 + random.nextInt(8); i > 0; i--) {
+        final int slot = random.nextInt(1_000);
+        final Said said = model.get(slot);
+        if (said != null && said.record().kind() != RowRecord.REMOVED) {
+          newer.put(slot, new Said(changed(said.record(), 5_000 + slot), -1));
+        }
+      }
+      if (!newer.isEmpty()) {
+        model.putAll(newer);
+        pages.addFirst(page(shapes, true, records(newer)));
+      }
+    }
+    final KeyValueLeafPage merged = RowLeaf.merge(pages, 9, shapes.table());
+    pages.forEach(KeyValueLeafPage::close);
+    final RowPage rows = merged.rows();
+    final RowRecord reader = new RowRecord();
+    int slot = 0;
+    for (int step = 0; step < 1_500; step++) {
+      final Said said = model.get(slot);
+      if (said == null) {
+        assertEquals(RowRecord.NO_ROW, reader.moveTo(rows, slot), "slot " + slot);
+      } else {
+        RowPageReaderPropertyTest.requireRecord(rows, reader, said.record(), 0);
+      }
+      slot = switch (random.nextInt(8)) {
+        case 0 -> random.nextInt(1_024);
+        case 1 -> slot + 1024 - 1 - random.nextInt(20);
+        case 2, 3 -> slot + 1;
+        case 4 -> slot + random.nextInt(3 * size);
+        default -> slot + size;
+      } % 1_024;
+    }
+    merged.close();
+  }
+
+  /** The record with revisions and a value of its own. */
+  private static RowRecordFixture changed(final RowRecordFixture record, final int row) {
+    return new RowRecordFixture(record.slot(), record.kind(), record.links(), record.children(), record.descendants(),
+        record.name(), record.path(), row, row + 1, record.value() == null
+            ? null
+            : RowRecordFixture.number(2, 1_000L * row + record.slot()));
+  }
+
+  private static RowRecordFixture[] records(final Map<Integer, Said> model) {
+    return model.values().stream().map(Said::record).toArray(RowRecordFixture[]::new);
+  }
+
   private static void requireModel(final KeyValueLeafPage merged, final Map<Integer, Said> model) {
     final RowPage rows = merged.rows();
     final KeyValueLeafPage rest = merged.slottedRest();

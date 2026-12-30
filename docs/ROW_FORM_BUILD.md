@@ -3,7 +3,7 @@
 The row form stores the records of a document page as rows with a common shape. The specification is
 [FMT-260 to FMT-273](../spec/FMT-disk-format.md#fmt-260--row-page) and [FMT-278](../spec/FMT-disk-format.md#fmt-278--packed-text-columns). This document is for whoever builds
 on it: what exists, how to call it, what was decided on the way and what the other
-choice would have cost.
+choice would have cost. [ROW_FORM_EXPLAINED.md](ROW_FORM_EXPLAINED.md) explains the form to a reader who knows no database.
 
 **The writer chooses the form of each document page by the rule of FMT-265, and stores contain row pages.** There
 is one format and no switch. What the writer does, what it costs and what it saves is in
@@ -54,8 +54,19 @@ Not built: scans that read rows, the second layer (zstd), hashes, DeweyIDs and X
   method that nobody sorted into one of its lists.
 - A row page is read in two steps. `PageKind.ROW_PAGE` reads the envelope and leaves `needsShapes()`; the
   reader calls `openRows(shapes)` before a cache or another thread sees the page.
-- `RowRecord.moveTo(rows, slot)` is the lookup: a bit in the bitmap of row starts, a population count, the
-  shape of the row and its entry. A record of the same row as the last one skips all of that.
+- `RowRecord` is where a reader stands. `moveToKey(rows, key)` goes to any record. A cursor that holds the page calls the
+  parts itself, because small methods are compiled into the caller: `isInRow` and `moveInRow` for the row on which it stands, `isInNextRow` and
+  `moveInNextRow` for the next one, `moveToRow` for all others. Only the last one reads the page: a bit in the bitmap of row
+  starts, a population count, the run of the row, its shape. `moveTo(rows, slot)` is the same with a slot.
+- The bits 60 to 62 of a run in an **opened** page say how many runs behind it (at most 7) are the same but for their place.
+  The opener writes them; no stored byte has them.
+- **A copy of a record (`getRecord`) in a read transaction reads the page when it is asked.** It has its key and kind, and keeps the page and
+  the place of its row (`FlyweightNode.referToRow`, made by `FlyweightNodeFactory.createForRow`). It is bound (`isBound()`) until `unbind()`,
+  a change, a snapshot or its serialization takes everything out of the page. It does not hold the page. When the page was given back, each
+  question fails with `IllegalStateException` ("Page N was given back …"): **whoever keeps a copy longer than the page has to unbind it
+  first**, as with a slot. A write transaction still gets copies that have everything (`createFromRow`), because it unbinds each one anyway.
+- `RowPage` answers a single question about a record from its key and run (`…OfCopy`), or gives the places of a row once for a caller
+  that wants all of it (`entryAt`, `lanesAt`, `headAt`, …). `RowRecord.run()` gives the run.
 - `slottedRest()` has the records of a merged page that came from fragments in the slotted form.
   A row gives a record of its own, but a record from there is a view of the page. Who releases the page first takes a
   copy (`NodeStorageEngineReader.withoutPage`).
@@ -79,15 +90,15 @@ the class of the page is the only way to its memory, and `RowLeafConformanceTest
 | Code | Lines | With a row page |
 |---|---|---|
 | **Reader and cursor** (`sirix-core`) | | |
-| `NodeStorageEngineReader`: record by key | 682, 732, 3298 | in place; a value in an overflow page is read from there |
-| the same: slot for a cursor on another page | 1608, 1712 | in place; `SlotLocation.data()` is `null` for rows and the cursor binds the row |
-| the same: open a page, all fragments of a chain | 1867, 3126, 3703 | opens the rows with the shape table of the revision, merges them in place |
-| the same: is the cached page alive | 2214, 2242, 2248, 3361 | asks for a form of any kind |
-| the same: columns without the page | 2445, 2612 | refused: `null` when a page or a fragment is of rows, so the caller reads the page (FMT-272, rule 12) |
-| the same: columns of a page in memory | 2484, 2513 | slotted: made from all records of the page |
-| the same: symbol tables, texts that are numbers in a dictionary | 1124, 1238, 2157, 3266 | a row page has neither, and says so |
-| `AbstractNodeReadOnlyTrx`: move | 800, 949, 1081 | in place |
-| the same: move of a writer | 1338 | slotted, for its pages are changed |
+| `NodeStorageEngineReader`: record by key | 678, 699, 782, 832, 3394 | in place; a value in an overflow page is read from there |
+| the same: page for a cursor on another page | `acquireDocumentPage` | in place; the cursor asks the page for its rows and binds the row |
+| the same: open a page, all fragments of a chain | 1963, 3222, 3799 | opens the rows with the shape table of the revision, merges them in place |
+| the same: is the cached page alive | 2310, 2338, 2344, 3457 | asks for a form of any kind |
+| the same: columns without the page | 2541, 2708 | refused: `null` when a page or a fragment is of rows, so the caller reads the page (FMT-272, rule 12) |
+| the same: columns of a page in memory | 2580, 2609 | slotted: made from all records of the page |
+| the same: symbol tables, texts that are numbers in a dictionary | 1220, 1334, 2253, 3362 | a row page has neither, and says so |
+| `AbstractNodeReadOnlyTrx`: move | 817, 827, 973, 1100, 1259 | in place |
+| the same: move of a writer | 1431 | slotted, for its pages are changed |
 | node views of `node/json` | `bindRow` | in place |
 | `XmlNodeFactoryImpl`, XML node views | all | an XML store has no row page |
 | **Writer** (`sirix-core`) | | |
@@ -522,71 +533,233 @@ table takes room for 512 records, 18 kB, and the table doubles from there.
 
 Reading, after the first use of a thread:
 
-| Operation | Slotted, before | Slotted, now | Rows | Test |
-|---|---:|---:|---:|---|
-| cursor that stays on its page: move, links, name, path, revisions | 0 | 0 | 0 | `RowReadAllocationBudgetTest` |
-| the same, and a text of the record | 100.8 | 100.8 | 81.6 | counted |
-| the same, and a time as text | 115.2 | 115.2 | 96.0 | counted |
-| the same, and a number as an object | 28.9 | 28.9 | 7.3 | counted |
-| a copy of a record (`getRecord`) | 167.0 | 167.0 | 176.3 | counted |
-| cursor that goes to another page that is in the cache | 180.5 | 180.5 | 141.3 | counted |
-| open a page with 4 to 512 records, or with 1,024 | | | 832, 984 | `RowReadAllocationBudgetTest` |
-| open a page of the store, with all that a transaction adds | 4,469.9 | 4,472.2 | 2,159.3 | counted |
+| Operation | Slotted, today | Slotted, now | Rows, before | Rows, now | Test |
+|---|---:|---:|---:|---:|---|
+| cursor that stays on its page: move, links, name, path, revisions | 0 | 0 | 0 | 0 | `RowReadAllocationBudgetTest` |
+| the same, and a text of the record | 100.8 | 100.8 | 81.6 | 56.1 | counted |
+| the same, and a time as text | 115.2 | 115.2 | 96.0 | 64.1 | counted |
+| the same, and a number as an object | 28.9 | 28.9 | 7.3 | 8.3 | counted |
+| a copy of a record (`getRecord`) on a held page, one field read | 167.0 | 143.0 | 176.3 | **143.0** | `RowReadAllocationBudgetTest` |
+| the same, and the copy is kept | 184.1 | 160.1 | 176.3 | **152.3** | `RowReadAllocationBudgetTest` |
+| the same, a text is read | 232.1 | 208.1 | | **184.1** | `RowReadAllocationBudgetTest` |
+| the same, a number is read | 200.3 | 176.3 | | **152.3** | `RowReadAllocationBudgetTest` |
+| cursor that goes to another page that is in the cache | 180.5 | 180.5 | 141.3 | 141.3 | counted |
+| a copy of a record on another page, one field read | 230.8 | 167.6 | | **167.6** | `RowReadAllocationBudgetTest` |
+| the same, and the copy is kept | 248.1 | 184.9 | | **177.4** | `RowReadAllocationBudgetTest` |
+| open a page with 4 to 512 records, or with 1,024 | | | 784, 936 | 784, 936 | `RowReadAllocationBudgetTest` |
+| open a page of the store, with all that a transaction adds | 4,458.2 | 4,461.1 | 2,159.3 | 2,131.5 | counted |
 
-*Counted* is exact: the program below with the interpreter, which removes no allocation. The 2 bytes in the last line
-belong to a transaction and not to a page.
+By kind, a copy of which one field is read takes 128 bytes (boolean, null) to 176 (object) on a held page and 24 more on another one. The test holds each
+copy of a row to the bytes of the same copy of a slot, and to 231 bytes, the average of today.
+
+*Counted* is exact: the program below with the interpreter, which removes no allocation. The averages are over the kinds of records of
+the store. The 3 bytes in the last line belong to a transaction and not to a page.
+A number took 7.3 bytes before, because its view still had it when the same record was read twice in a row; now it is made again.
 
 ## Counts
 
 `RowReadCounts` in the tests runs one operation on 2,048 records again and again under `callgrind`, on a store of about
-40 pages in the cache, `SLIDING_SNAPSHOT` with three fragments. Instructions for each operation, one process at a time.
-*Before* is `daf6a9c6`, the last commit without a reader. Nothing here is a time.
+40 pages in the cache, with three fragments for a page. `RowAxisCounts` goes along whole axes. Both count instructions of compiled code, one process
+at a time. *Today* is `daf6a9c6`, the last commit without a reader of rows. *Before* is `2e59ba5c`, the first reader. *Now* is the
+reader of this document, counted at `9ac0fa35`. The single operations with `SLIDING_SNAPSHOT` and the axes over the first store were counted again at `1aa1fd87`, whose code differs in a few lines:
+no number differs by more than 2, except for opening a page, where the newer one stands here. *Today* reads slotted pages, *before* and *now* read rows. Nothing here is a time.
 
-| Operation | Random key: before, now, rows | 64 keys: before, now, rows | Whole page in order: before, now, rows |
+### On a page that the cursor holds
+
+| Operation | 64 keys: today, before, now | Whole page in order: today, before, now |
+|---|---:|---:|
+| move to any record | 339 · 507 · **181** | 340 · 415 · **110** |
+| to a field with a boolean | 248 · 414 · **175** | 302 · 506 · **153** |
+| to a text in an array | 279 · 416 · **175** | 344 · 509 · **152** |
+| to a boolean in an array | 246 · 413 · **176** | 301 · 505 · **153** |
+| to a field with an array | 247 · 439 · **176** | 303 · 538 · **152** |
+| to a field with an object | 239 · 415 · **167** | 303 · 529 · **153** |
+| to a field with null | 247 · 414 · **176** | 301 · 505 · **153** |
+| to a number in an array | 247 · 414 · **175** | 302 · 508 · **152** |
+| to null in an array | 246 · 421 · **176** | 302 · 516 · **151** |
+| to an object | 194 · 668 · **175** | 234 · 824 · **152** |
+| to a field with a text | 411 · 434 · **180** | 455 · 426 · **132** |
+| to a field with a number | 369 · 453 · **179** | 409 · 455 · **131** |
+| move, then parent and siblings | 1,172 · 1,322 · **514** | 1,173 · 1,227 · **452** |
+| move, then the name | 608 · 751 · **236** | 694 · 905 · **212** |
+| a text | 755 · 891 · **645** | 880 · 1,051 · **624** |
+| a time as text | 771 · 884 · **651** | 896 · 1,034 · **629** |
+| a number | 550 · 661 · **313** | 594 · 650 · **269** |
+| an object and all its fields | 4,096 · 4,490 · **1,716** | 4,081 · 4,507 · **1,708** |
+| a copy of a record, one field read | 589 · 1,049 · **588** | 588 · 952 · **530** |
+| a copy of a record that is kept | 1,072 · 1,113 · **652** | 1,073 · 1,017 · **595** |
+
+The *64 keys* are taken at random from one page. For the whole page in order, the numbers that this document had before were a third
+too low: they counted 20 rounds and divided by 30. They are corrected here.
+
+Every line is at or below today. The closest is a copy of a record of which one field is read; at random keys, further down, it is the only
+line above today. See [The copy at a random key](#the-copy-at-a-random-key).
+
+### What the first reader did too much
+
+The same move of the first reader, by cause: today → rows, in instructions, without the loop around it. 64 keys on a held page.
+
+| Cause | field with a number | field with an object | field with a text | number in an array | object | any record |
+|---|---:|---:|---:|---:|---:|---:|
+| find the row | 0 → 134 | 0 → 128 | 0 → 135 | 0 → 133 | 0 → 133 | 0 → 136 |
+| cursor and page | 145 → 132 | 124 → 118 | 144 → 114 | 128 → 121 | 103 → 121 | 149 → 138 |
+| slot: bitmap, directory, overflow, symbol table | 168 → 1 | 64 → 1 | 210 → 1 | 67 → 1 | 67 → 1 | 127 → 1 |
+| links | 0 → 41 | 0 → 47 | 0 → 37 | 0 → 33 | 0 → 286 | 0 → 70 |
+| bind the view | 38 → 53 | 32 → 46 | 38 → 55 | 34 → 47 | 19 → 48 | 40 → 59 |
+| call through an interface | 38 → 38 | 35 → 35 | 38 → 38 | 36 → 36 | 18 → 36 | 38 → 40 |
+| record in the shape | 0 → 41 | 0 → 32 | 0 → 41 | 0 → 34 | 0 → 34 | 0 → 48 |
+| state of the cursor for rows | 0 → 30 | 0 → 25 | 0 → 30 | 0 → 26 | 0 → 26 | 0 → 33 |
+| **sum** | **389 → 470** | **255 → 432** | **430 → 451** | **265 → 431** | **207 → 685** | **354 → 525** |
+| of it, checks of memory segments | 76 → 41 | 35 → 39 | 76 → 41 | 37 → 40 | 36 → 92 | 58 → 46 |
+
+Fields with a boolean or null, and a boolean, null or text in an array, are like the number in an array: 264 to 298 → 430 to 438. A
+field with an array is 265 → 456.
+
+So the page form was not the cause, and neither were the checks of memory segments, which cost about the same in both forms. The
+reader did four things at each move that the prototype did not:
+
+1. **It searched for the row again**, although the cursor stood in it or beside it: 133.
+2. **It read all five links**, although a move asks for none: 33 to 57, and 286 for an object, whose links stand in the lanes.
+3. **It bound a view** and called it through an interface: about 80.
+4. **It set the state of the cursor for rows** each time: 26.
+
+What replaced them:
+
+- A move inside the row is an addition to a place in the shape. A move to the next row is one too, when that row has the same
+  shape and length: an opened run says for how many rows this holds. Only other moves search.
+- Links are computed when somebody asks. A damaged link must still fail the move and not give a wrong key, so **every link of a page is checked
+  once, when it is opened** (FMT-268). A page with a damaged link is refused whole. FMT-272, rule 8, says so now.
+- The cursor has no view of a record until somebody asks for the node.
+- Places of the lanes and values are kept for the rows of a shape, and the revisions for the page if all rows have the same.
+- A link or count that leads far stands in a sorted list on the page. The reader looks first behind the last one it read, then at the
+  first of the list, and searches only after that. This matters most for going up the tree in a write transaction, where each step copies a
+  record: 4,906 today, 5,002 with the first reader and 4,444 now for the first of the three stores below.
+
+### The copy at a random key
+
+This was the one read above the slotted form: with the reader of `1aa1fd87` a copy of which one field is read took 1,339 instructions with
+`SLIDING_SNAPSHOT` and 1,458 with `FULL`, against 1,041 and 1,038. It took everything along, so that it was free of the page. A copy of a slot takes its
+address and reads later. Now both read later, and the way to a page in memory is shorter for both.
+
+COPYTABLE
+
+**Taking the row's own bytes along was looked at first and does not close the gap.** The bytes of a record do not lie side by side. Its value is in
+a column of the shape, its revisions and hash are in the lanes or once on the page, its name is in the shape and its links are nowhere. To copy
+these bytes one has to find them, and finding them is the work: of the 247 instructions for the revisions with `FULL`, 40 to 60 turn bits
+into a number. The rest are the places and the loads, which a copy of the bytes needs as well.
+
+So the copy keeps where it is, not what it is:
+
+- It takes the key, the kind, the page and the run of the row: 4 longs of the page and 1 of the shape. A question then reads 1 to 6 longs.
+  `RowReadWorkBudgetTest.aCopyReadsWhatItIsAskedFor` holds each number.
+- **It cannot give the value of another page.** Closing a page marks it before its memory goes back. A question looks at the mark before
+  it reads and again after it has read, and fails if it is set. A copy of a slot has no such check today.
+- The page that a reader looks for is most often in memory. Asking for that first, before anything else is prepared, saves about 290 instructions for
+  each copy, of rows and of slots.
+- **A long text** is not read before somebody asks, whatever its length, and `unbind()` reads it: the copy of a slot does the same today. A
+  text in an overflow page is read whole by `getRecord` in both forms, as before.
+- A copy that is kept on a held page takes more than it did before this change, when it read everything in one go. It is below today.
+
+### Along whole axes
+
+Instructions for each node that an axis gives. Read-only, over a complete store:
+
+| Axis | SH1: today, before, now | ClickBench: today, before, now | JSONBench: today, before, now |
 |---|---:|---:|---:|
-| move | 1,397 · 1,398 · **1,330** | 340 · 338 · **508** | 226 · 225 · **279** |
-| move, then parent and siblings | 2,229 · 2,242 · **2,145** | 1,183 · 1,171 · **1,322** | 781 · 780 · **820** |
-| move, then the name | 1,814 · 1,816 · **1,707** | 611 · 612 · **749** | 462 · 463 · **605** |
-| a text | 2,007 · 2,004 · **1,852** | 757 · 758 · **891** | 586 · 592 · **702** |
-| a time as text | 2,017 · 2,020 · **1,835** | 773 · 774 · **884** | 602 · 599 · **696** |
-| a number | 1,721 · 1,726 · **1,510** | 552 · 557 · **638** | 396 · 396 · **435** |
-| an object and all its fields | 5,157 · 5,148 · **5,311** | 4,098 · 4,084 · **4,489** | 2,721 · 2,718 · **3,014** |
-| a copy of a record | 1,040 · 1,039 · **1,394** | 588 · 590 · **1,057** | 391 · 391 · **636** |
+| child | 761 · 821 · **364** | 687 · 564 · **308** | 861 · 946 · **452** |
+| descendant | 763 · 748 · **397** | 753 · 622 · **376** | 743 · 734 · **423** |
+| following | 1,590 · 1,634 · **676** | 1,590 · 1,278 · **644** | 1,469 · 1,537 · **695** |
+| preceding | 1,281 · 1,334 · **643** | 1,252 · 1,033 · **589** | 1,387 · 1,452 · **755** |
+| following-sibling | 776 · 779 · **365** | 681 · 549 · **300** | 969 · 981 · **490** |
+| preceding-sibling | 904 · 935 · **417** | 708 · 579 · **321** | 1,342 · 1,420 · **645** |
+| ancestor | 1,679 · 1,947 · **1,357** | 1,631 · 1,900 · **1,292** | 1,266 · 1,558 · **1,025** |
+| post-order | 1,709 · 1,745 · **805** | 1,730 · 1,415 · **784** | 1,591 · 1,631 · **844** |
+| level-order | 777 · 774 · **421** | 766 · 636 · **400** | 764 · 791 · **466** |
 
-| | Before | Now | Rows |
+Read-only, on one held page:
+
+| Axis | SH1: today, before, now | ClickBench: today, before, now | JSONBench: today, before, now |
 |---|---:|---:|---:|
-| Open a page of the store: instructions | 4,070,656 | 4,096,213 | **303,436** |
-| the same: lines missed in the first level cache | 14,745 | 14,704 | **3,833** |
-| the same: lines that are in no cache | 959 | 922 | **190** |
-| Random move: lines missed in the first level cache | 9.0 | 9.2 | **5.6** |
-| Random move: lines that are in no cache | 2.80 | 2.78 | **1.87** |
+| child | 781 · 794 · **357** | 678 · 528 · **296** | 878 · 956 · **445** |
+| descendant | 858 · 866 · **455** | 761 · 611 · **380** | 852 · 883 · **487** |
+| following | 1,592 · 1,604 · **670** | 1,594 · 1,221 · **644** | 1,459 · 1,575 · **686** |
+| preceding | 1,287 · 1,320 · **652** | 1,313 · 1,050 · **611** | 1,333 · 1,432 · **752** |
+| following-sibling | 790 · 728 · **352** | 675 · 517 · **291** | 980 · 967 · **466** |
+| preceding-sibling | 924 · 894 · **400** | 702 · 545 · **310** | 1,367 · 1,434 · **631** |
+| ancestor | 1,362 · 1,665 · **834** | 1,352 · 1,484 · **833** | 874 · 1,096 · **532** |
+| post-order | 1,848 · 1,839 · **853** | 1,747 · 1,366 · **796** | 1,708 · 1,780 · **914** |
+| level-order | 711 · 1,166 · **616** | 878 · 1,420 · **787** | 782 · 1,290 · **653** |
 
-The simulation takes the caches of the machine, and its last one has 512 MB. The whole store fits in there, so the lines
-that are in no cache are mostly new memory (180 bytes for a move are 2.8 lines). On a machine with a smaller cache
-they would be more.
+In a write transaction that has changed nothing, over a complete store:
 
-Move by kind of record, 64 keys on a page (before, now, rows): object 195 · 191 · **668**; array field 250 · 247 · **439**;
-object field 241 · 239 · **415**; string field 412 · 413 · **437**; number field 372 · 375 · **453**; boolean, null and
-values of arrays 249 to 282 · 247 to 280 · **414 to 421**.
+| Axis | SH1: today, before, now | ClickBench: today, before, now | JSONBench: today, before, now |
+|---|---:|---:|---:|
+| child | 3,305 · 3,179 · **2,539** | 2,708 · 2,531 · **2,049** | 3,945 · 3,715 · **3,079** |
+| descendant | 2,863 · 2,729 · **2,175** | 2,658 · 2,479 · **2,004** | 2,693 · 2,601 · **2,171** |
+| following | 8,043 · 7,642 · **5,982** | 7,484 · 6,948 · **5,523** | 7,543 · 7,264 · **5,975** |
+| preceding | 5,967 · 5,709 · **4,565** | 5,396 · 5,040 · **4,086** | 6,673 · 6,411 · **5,370** |
+| following-sibling | 3,350 · 3,203 · **2,543** | 2,702 · 2,523 · **2,038** | 4,338 · 4,228 · **3,515** |
+| preceding-sibling | 4,146 · 3,967 · **3,163** | 2,869 · 2,687 · **2,191** | 6,803 · 6,484 · **5,373** |
+| ancestor | 4,906 · 5,002 · **4,444** | 4,547 · 4,641 · **4,186** | 4,079 · 4,100 · **3,577** |
+| post-order | 8,279 · 7,877 · **6,220** | 7,690 · 7,155 · **5,729** | 7,776 · 7,497 · **6,212** |
+| level-order | 2,963 · 2,843 · **2,282** | 2,746 · 2,569 · **2,093** | 2,816 · 2,764 · **2,322** |
 
-- **Rows against today.** A random read is cheaper, because fewer cache lines are touched. Reading on a page that the cursor
-  already holds costs more instructions, because the shape stands between the slot and the record: 5 to 50 % for most
-  operations, 60 to 80 % for a copy of a record, and 3.4 times as many for a move to an object, which reads its
-  five links. That is a slowdown in instructions; whether it can be measured in time is not known. Opening costs a
-  fourteenth. Read once from the store, a page of 1,024
-  records takes 0.59 million instructions with a move to each, and 4.33 million in the slotted form.
-- **Today's pages before and after.** All operations lie between −1.0 and +1.0 % (`FULL`: a move −5 %). Two runs of the
-  same build differ by as much: a number at a random key took 1,661 and 1,721 instructions before the change, depending
-  on how long the compiler had warmed up, and a recount of 64 keys on the final code gave −0.4 to +1.4 %. A number of
-  one run alone means nothing below that. With the compiler stopped at its first level, which leaves less to
-  chance, a random key takes 0.1 to 0.7 % fewer instructions than before for every operation, and opening a page 0.09 %
-  more (21,606,194 and 21,626,382).
+The same on one held page:
+
+| Axis | SH1: today, before, now | ClickBench: today, before, now | JSONBench: today, before, now |
+|---|---:|---:|---:|
+| child | 3,386 · 3,253 · **2,593** | 2,689 · 2,498 · **2,013** | 4,053 · 3,777 · **3,144** |
+| descendant | 3,788 · 3,652 · **2,887** | 2,736 · 2,543 · **2,050** | 3,758 · 3,565 · **2,958** |
+| following | 8,022 · 7,667 · **5,968** | 7,454 · 6,888 · **5,460** | 7,569 · 7,263 · **5,968** |
+| preceding | 6,010 · 5,782 · **4,595** | 5,710 · 5,321 · **4,299** | 6,578 · 6,299 · **5,266** |
+| following-sibling | 3,360 · 3,206 · **2,514** | 2,683 · 2,490 · **2,004** | 4,420 · 4,271 · **3,542** |
+| preceding-sibling | 4,209 · 4,019 · **3,165** | 2,847 · 2,650 · **2,151** | 6,971 · 6,583 · **5,444** |
+| ancestor | 6,050 · 5,912 · **4,788** | 5,606 · 5,394 · **4,473** | 4,042 · 3,755 · **3,150** |
+| post-order | 8,851 · 8,453 · **6,639** | 7,788 · 7,213 · **5,777** | 8,441 · 8,084 · **6,708** |
+| level-order | 3,050 · 3,167 · **2,592** | 3,417 · 3,662 · **3,055** | 3,115 · 3,263 · **2,763** |
+
+All 108 lines are below today: 10 to 60 % for reading, 8 to 27 % in a write transaction. Before, 38 of them were above. `RowAxisWorkBudgetTest` keeps each axis there: it counts, for
+each step, the page lookups (as many as with slots), the searches for a row, the longs read from shapes and those read
+from the page. `RowRecordWorkBudgetTest` does the same for one record.
+
+### Random keys, and opening a page
+
+| Operation | Random key, `SLIDING_SNAPSHOT`: today, before, now | Random key, `FULL`: today, before, now |
+|---|---:|---:|
+| move to any record | 1,395 · 1,469 · **1,165** | 1,396 · 1,385 · **1,186** |
+| to a field with a boolean | 1,318 · 1,439 · **1,163** | 1,316 · 1,352 · **1,183** |
+| to a text in an array | 1,348 · 1,445 · **1,162** | 1,347 · 1,354 · **1,183** |
+| to a boolean in an array | 1,319 · 1,442 · **1,161** | 1,316 · 1,351 · **1,182** |
+| to a field with an array | 1,319 · 1,473 · **1,163** | 1,318 · 1,387 · **1,182** |
+| to a field with an object | 1,319 · 1,464 · **1,164** | 1,317 · 1,377 · **1,183** |
+| to a field with null | 1,319 · 1,440 · **1,163** | 1,316 · 1,351 · **1,182** |
+| to a number in an array | 1,320 · 1,442 · **1,165** | 1,318 · 1,355 · **1,183** |
+| to null in an array | 1,320 · 1,450 · **1,164** | 1,316 · 1,361 · **1,182** |
+| to an object | 1,301 · 1,759 · **1,163** | 1,297 · 1,631 · **1,184** |
+| to a field with a text | 1,569 · 1,428 · **1,164** | 1,567 · 1,367 · **1,184** |
+| to a field with a number | 1,537 · 1,446 · **1,163** | 1,533 · 1,360 · **1,183** |
+| move, then parent and siblings | 2,230 · 2,286 · **1,603** | 2,227 · 2,254 · **1,787** |
+| move, then the name | 1,815 · 1,847 · **1,230** | 1,810 · 1,719 · **1,251** |
+| a text | 2,001 · 1,993 · **1,680** | 1,998 · 1,941 · **1,734** |
+| a time as text | 2,016 · 1,975 · **1,688** | 2,014 · 1,933 · **1,703** |
+| a number | 1,720 · 1,647 · **1,353** | 1,718 · 1,562 · **1,363** |
+| an object and all its fields | 5,156 · 5,450 · **2,728** | 5,154 · 5,005 · **2,763** |
+| a copy of a record, one field read | 1,041 · 1,519 · **1,339** | 1,038 · 1,559 · **1,458** |
+| a copy of a record that is kept | 1,530 · 1,584 · **1,403** | 1,529 · 1,624 · **1,501** |
+
+- **Opening a page** of a store, with all that a transaction adds: 4,085,188 with slots, 263,517 with the first reader, **359,631** now. The first
+  reader did not check the links and did not count equal rows.
+
+- **Slotted pages today and now.** On a held page a copy takes 468 (today 589), and `text`, `name` and `time` differ by 2; the rest is at or below today. At a random key
+  everything is below today, a copy with 1,005 (today 1,041). In a write transaction over the first store the axes take 7 to 9 % less. Opening a page takes 4,109,663 with 4,085,188 today, 0.6 %
+  more. No single place causes it: the copy of a slot in a merge is compiled another way, and whether a page has slots is asked with a call now. Two
+  builds of the same source differed by 0.2 %.
 - **Page reads** are the same in both forms (`RowReadWorkBudgetTest`). A reader of rows also reads the segments of the
   shape table, once for each opened resource: two or three pages in the test.
-
-`FULL`, random key (before, now, rows): move 1,476 · 1,397 · **1,412**; name 1,813 · 1,815 · **1,720**; text 2,000 · 2,003 ·
-**1,941**; time 2,017 · 2,022 · **1,934**; number 1,659 · 1,665 · **1,564**; links 2,227 · 2,229 · **2,255**; fields 5,159 · 5,148 ·
-**5,006**; copy 1,039 · 1,038 · **1,560**.
+- The walk level by level over one ClickBench page has 45 nodes. It was counted after 6,000 rounds instead of 800, because the compiler had not
+  finished with it before; the other axes of that page were counted the same way.
+- Two builds of the same source differ by up to 12 instructions for an operation, depending on what the compiler puts into which caller. A
+  difference below that means nothing.
 
 ### Memory of an open page
 
@@ -667,9 +840,12 @@ These were open or came up on the way:
 | Choice | Other choice and its price |
 |---|---|
 | One page class with two forms inside; a row page is asked for only where the slotted frame is absent | A second class: every call on a page gets a second receiver, so today's reads would pay for a form that they do not use |
-| The view of the cursor has its links when the cursor arrives, and reads names, counts, revisions and values when asked | *Everything at the move*, as first built: a move inside 64 keys took 746 instructions and not 508. *Links on demand as well*: about 100 less for a move that asks for no link, up to 350 for an object, but each getter of a link would test once more on nodes that are not on a page, which writers use, and a damaged link would fail where it is asked for and not at the move |
+| All links of a page are checked when it is opened (FMT-268), and a link is computed when somebody asks for it. A damaged link then refuses the page and not one move | *At the move*, as first built: a damaged link fails only the moves to its record, and the page stays readable; but each move pays for five links, 33 to 286 instructions, whether anybody asks or not. The check and the count of equal rows cost about 96,000 instructions when a page of a store is opened |
+| The cursor has no view of a record before somebody asks for a node: links, name, path and values come from the row | A view at each move: 46 to 59 instructions more, and a call through the interface of the views |
+| An opened run says how many rows behind it are the same but for their place, so the step to the next row reads nothing | A lookup for each row: about 75 instructions, once for each object of a list |
 | One `RowRecord` for each cursor, which the views share; a view that is asked after the cursor went on finds its record again, or fails if the page was left | One for each view: no such case, but the place of the row would be read again for each kind |
-| `getRecord` gives a copy that is free of the page | A view would save the copy and would have to hold the page |
+| A copy of a record in a read transaction reads its page when it is asked, checks that the page is still there, and fails if not | *Everything at once*, as built before: a copy is free of the page from the start, and code that forgets `unbind()` works. It costs about 300 instructions more with `SLIDING_SNAPSHOT` and 420 with `FULL` at a random key, more than the slotted form. *Holding the page:* no copy ever fails, but nobody says when a copy is done, so pages would stay in memory. *Its own bytes:* nearly the price of everything at once, see [the copy at a random key](#the-copy-at-a-random-key) |
+| A write transaction still gets copies that have everything | Late copies there too: each is unbound at once, so the work is the same and is done twice in part. The axes of a write transaction would read four times as many longs of the page |
 | A merge keeps the bodies of older fragments and only cuts their rows | Building one body: one copy of all rows for each merged page, and new shapes for cut rows |
 | A merged page takes the shape table of its reader | The largest table of its fragments, as first built: no argument, but after a truncation a cached fragment can bring a table of the old history, and the newest rows would be read with wrong shapes |
 | Whoever needs slots gets them of the whole page, once | Single records on demand: less work for one record, but a second state for each slot, and each method on slots would have to know it |
@@ -688,25 +864,47 @@ of them in a tree and in a chain of fragments reads the same (FMT-272, rules 1 a
 with a random choice for each page (`MIXED`) for this reason. A store written twice can therefore differ in
 bytes but not in content.
 
-### Where the lean page lookup meets this
+### The writer's choices are accepted
 
-The branch `claude/lean-page-lookup-cursors-4qmunu` (its document is `docs/CURSOR_PAGE_LOOKUP.md`; read at `1b088b90`, not merged) replaces the page
-lookup of a cursor. Both fit together. These places will conflict, all in the cursor and the reader:
+The project owner accepted these choices of the writer on 2026-12-29 as they stand: the form of a new page is guessed first, a bound takes the
+place of the exact size, a page stays slotted in memory after a commit, spilled pages have shape numbers of their own, and shapes with a
+varying type are not built. [Choices of the writer](#choices-of-the-writer) has the price of each other way.
 
-- **`AbstractNodeReadOnlyTrx.bindRecord`** takes the place of `moveToSingleton`, `moveToSingletonFromPage` and
-  `bindWritePageSlot`. It begins with `page.getSlottedPage()`. On a row page that call answers correctly but
-  **expands the page**. It has to become `slottedPageIfPresent()`, and its branch for `null` has to call
-  `bindRow` first. The outcomes are the same three: `ROW_BOUND`, `ROW_REMOVED` and `ROW_ELSEWHERE` are its
-  `RECORD_BOUND`, `RECORD_ABSENT` and `RECORD_NOT_INLINE`. A write cursor keeps `getSlottedPage()`.
-- **`NodeStorageEngineReader.acquireDocumentPage`** gives the page and not a slot. The row branch in
-  `lookupSlotWithGuard`, where `SlotLocation.data()` is `null`, is then not needed.
-- **`moveToOtherPage`** holds the new page before it gives the old one back. `bindRow` takes a guard as an
-  argument for the same reason; there it needs none.
-- **After a failed move** both bind the old record again: the branch in its own way, and `stayAfterDamage` through
-  `moveToSingleton`, which the branch replaces.
-- **The bind by a switch over the kind** saves the call through `FlyweightNode`. `bindRow` has that call today and
-  can take the same switch.
-- `RowCursorConformanceTest` counts expanded pages. It fails if the first point is forgotten.
+### For the session of the reader: what the writer changed
+
+The branch of the reader was merged at `9a183c91b`. In code that reads, its decisions stand; in code that writes, those of the writer.
+Whoever goes on with the reader takes this branch first. It differs from the reader's own branch in these points:
+
+- **No switch.** `RowPagesInStores`, `RowPagesSwitch` and `NodeStorageEngineWriter.STORAGE_OF_TESTS` are gone, for the writer chooses
+  the form itself. A test that needs one form asks for it: `ForcedForms.rows()`, `ForcedForms.slotted()` or
+  `ForcedForms.on(choice)` ([Forms that a test chooses](#forms-that-a-test-chooses)). A test whose subject is the slotted form has
+  `@SlottedPages("why")`. `MergedPageFieldColumnConformanceTest` got it, because the writer stores its pages as rows.
+- **`withDamagedLink(pageKey, image, shapes)`** moved to `ForcedForms` unchanged.
+- **The shapes of a page depend on its reference.** `NodeStorageEngineReader.shapesOfPage(reference)` takes the place of
+  `shapesOfPages()`: a page that a transaction has spilled has shape numbers of its own ([Pages that are spilled](#pages-that-are-spilled)).
+- **`VersioningType.requireCompleteChain`** asks for the window before `mergeRows`; the condition on the type is in it.
+- **A record that `lookupRecordOfRows` and `getValue(page, key)` give is free of its page** through the reader's `freeOfPage`, also when it
+  comes from the slotted fragment beside the rows. The writer's `withoutPage` is left for the slotted form only.
+- **FMT-272, rule 8** has the reader's text and one sentence more, about a page that is given back before the record is used.
+
+### The lean page lookup on pages of rows
+
+The lean page lookup of a cursor ([CURSOR_PAGE_LOOKUP.md](CURSOR_PAGE_LOOKUP.md), merged at `4e662aa80`) and the cursor on rows are one now:
+
+- **One place changes pages: `AbstractNodeReadOnlyTrx.moveToOtherPage`.** It gets the page with a guard from `acquireDocumentPage` and asks it for
+  its rows. With rows `moveOnRows` binds the record, else `bindRecord`. Their three outcomes are the same, `RECORD_BOUND`, `RECORD_ABSENT` and
+  `RECORD_NOT_INLINE`. The old page is given back last, so a move that fails leaves the cursor and its row as they are.
+- **A move inside a page asks for one form only.** A held page of rows has `ROWS` for its key, so the comparison of the page key that every move
+  makes sends it to `moveFromRows`. A move on slots does not ask for rows.
+- **A write cursor makes slots.** `bindRecord` takes `getSlottedPage()`, which expands a page of rows. `RowCursorConformanceTest` counts expanded pages and
+  fails if a read-only cursor comes there with rows.
+- **The guards have no object.** `NodeStorageEngineReader.guardedRows` belongs to `guardedPage`; whoever gives the page up forgets the rows.
+- **The first record.** A new cursor stands on the row of the document root and holds its page, as it does with slots. Before the merge it kept a late copy
+  of the root, whose page nobody held.
+- **A record in an overflow page of the page that is held** is read as an object at once. The reader looked for the page again before.
+- **`acquireDocumentPage` takes the short way of the reader to a page in memory** (`documentPageReferenceInMemory`) before the long one. The other choice is the long
+  way each time, which was measured against `main` as it is; it asks for each indirect page through the page cache.
+- `lookupSlotWithGuard` and `lookupSlotOrCached` are gone, and with them two tests of the reader that asked only `lookupSlotOrCached`. No code of the product called it.
 
 ## Proof that nothing is lost
 
@@ -731,17 +929,22 @@ page. The encoder declines such a page, as it has to, and the check of the test 
 case is now a test of its own (`aFragmentThatOnlyNamesAnOverflowPage`), and the numbers are those of the run after that.
 
 The histories clear the caches after a truncation: what a process keeps in memory about revisions that a truncation
-touched has a task of its own. The runs of this part left out one length of text, because a writer misread a text of 1,009 to 1,014 bytes on
-the base they ran on. Main repaired that (#1682). Since the merge of the joined format branch the histories have texts of every length.
+touched has a task of its own. Until the merge of the joined format branch they left out texts of 1,009 to 1,014 bytes, which the base misread;
+#1682 repaired that, and the histories take every length now.
 
 The same with row pages in the store, which the reader reads. Each setting runs twice: once in the slotted form, and once with
-every page as rows that can be (1 and 3 revisions to restore) or with a random choice for each page (2 and 8).
+every page as rows that can be (1 and 3 revisions to restore) or with a random choice for each page and revision (2 and 8).
+In the first three runs that choice was not random: it took the first value of `java.util.Random`, which is the same for seeds that follow each
+other, so nearly every page had one form in all its revisions
+([write-up](postmortems/histories-that-never-mixed.md)). The last two mix both forms in one chain.
 
 | Run | Seeds | Histories | Revisions | Crashes | Complete reads of a revision | Row pages, slotted pages | Time |
 |---|---|---:|---:|---:|---:|---:|---:|
 | default suite | 1 | 76 | 653 | 384 | 9,548 | 487, 500 | 75 s |
 | long runs | 2 to 51 | 3,800 | 33,875 | 87,626 | 746,993 | 18,826, 32,605 | 41 min |
-| again, after the last change of the reader | 201 to 212 | 912 | 7,890 | 21,024 | 178,506 | 5,081, 6,512 | 6.7 min |
+| again, after the last change of the first reader | 201 to 212 | 912 | 7,890 | 21,024 | 178,506 | 5,081, 6,512 | 6.7 min |
+| both forms in one chain, at `9ac0fa35` | 401 to 440 | 3,040 | 27,116 | 69,648 | 594,544 | 16,204, 25,216 | 41 min, two processes |
+| the same again, at `1aa1fd87`, the last change of the code | 401 to 440 | 3,040 | 27,116 | 69,648 | 594,544 | 16,204, 25,216 | 21 min, two processes |
 
 No difference was found. The log of a long run has errors of `JsonDiffSidecar`: a power loss can leave half of a file of update
 diffs, and a truncation says so and goes on. Such a file is a cache next to the store, and its reader refuses it. In addition, the tests of `sirix-core` and `sirix-query` ran once with a storage that writes every page as rows
@@ -804,17 +1007,32 @@ these members no longer show their form without hashes. The other choice, a seco
 The suite of the joined branch also found that rows were joined without the refusal of a chain that is longer than the restore window (VER-307;
 [post-mortem](postmortems/row-pages-longer-chain-than-window.md)).
 
+### The suites on the final code
+
+All test classes of `sirix-core` and `sirix-query` ran on the final code of the writer, in 40 and 30 processes: 26,030 and 6,498 tests passed. This way has none of the
+options that the build gives to some lanes. The tests that need them failed there, and passed in Gradle: all 17 lanes of the core with allocation budgets, startup options and
+the identity of stores, and those of the query module. Two more depend on the machine or the order:
+
+- `ResourceReplacementTest`, one name, needs a locale with UTF-8.
+- `LoadIntegrationTest` (2) fails when certain other classes ran in its process before, passes alone, and does the same on the joined format branch without the writer.
+
 ## Mutation testing
 
-PIT over the classes of the row form made about 2,425 mutants. All but 18 are found by a test.
-17 of these change nothing that can be observed; each has an entry with its reason in
-[`.github/mutation-dispositions.toml`](../.github/mutation-dispositions.toml). The entries were checked against
-a local report, and only the lane of a pull request can confirm them.
+PIT over all classes that write the row form made about 2,425 mutants when they were built; all but 18 were found by a test. Those that changed
+since were measured again, together with the reader:
 
-The reader adds `RowPage`, `RowPageOpener`, `RowRecord` and `RowLeaf` (764 mutants, 758 found) and, in the classes that were there
-before, its own methods: engine, cursor, page class and node views (99 mutants, 98 found with the allocation test in its
-lane and a chain of three fragments; the one without coverage is the merge of node histories, which is older than the reader and has
-its own tests). `RowRecords` was measured again (295, 292 found). Four of the reader's survivors have an entry.
+| Classes | Mutants | Found by a test | What is left |
+|---|---:|---:|---|
+| `RowPage`, `RowPageOpener`, `RowRecord` | 792 | 789 | 3 with an entry |
+| `RowPageDirectory`, `RowLaneEncoder`, `RowPageDecoder`, `ShapeEntry` | 811 | 808 | 3 with an entry |
+| `TimestampText` | 240 | 240 | |
+| Node views and their factory, the methods for rows | 54 | 54 | |
+| Record path of the engine, on the lines of this change | 43 | 41, and 1 by a test written after the run | a condition inside a debug message |
+| Cursor, on the lines of this change | 70 | 68, and 2 by tests of this change | |
+
+The first two lines are from repeated runs. In the runs before, one test of `RowLeafConformanceTest` failed by chance and claimed mutants that no test had found
+([write-up](postmortems/test-read-behind-the-record.md)). The numbers that this document had for the first reader and these classes had the same
+fault. With the test repaired, eleven more survivors came to light; tests find ten of them now, and one has an entry. The other lines did not use that test.
 
 **Packed columns.** The lines that this part changed gave 1,475 mutants. 1,466 were found, 11 of them by the time limit. The other nine:
 
@@ -824,14 +1042,20 @@ its own tests). `RowRecords` was measured again (295, 292 found). Four of the re
 - One was a value that no page could return; the branch is gone.
 - One, in `RowPage.findText`, changes nothing that can be observed and has its entry.
 
-Four are open, because their answers are the same but not their work, and that is not equivalent. No test counts it,
-and the lane will ask for a decision:
+Mutants that tests found only after a run were also put into the source by hand, one after the other, and a test failed for each. One of
+them is found by an allocation test that cannot run in PIT.
 
-- `RowRecord.moveTo`, two bounds: `<=` for `<` enters a row again when the record is the first or the last of the row at
-  which the reader stands.
-- `RowRecord.key`: `>` for `>=` calls the check of a key for the document root, which passes.
-- `RowLaneEncoder.choose`: `<=` for `<` compares one more width of a lane before it stops, or a few in a page with less
-  than eight rows. The bytes are the same.
+Four of the survivors were more than work; the code was right, but no test held it. Three belong to the check of the links at opening: a parent in front of
+node 0 in a damaged shape table, a link behind the largest node key, and a row of the page that was opened before. The fourth is a listed link. A reader that has read the last listed value looks behind it first; a bound that is off by one would read the
+first value as a key and could give a wrong link. The code was right, but no test held it. `aListedValueThatLooksLikeItsKeyIsNotTakenForOne` does now.
+
+Four mutants of the first reader were open, because their answers are the same but not their work. That work is counted now, by
+`RowRecordWorkBudgetTest` for a record and `RowLaneWorkBudgetTest` for the widths of a lane, and the runs find all four. The way of a
+record from the page to its row is counted by `RowReadWorkBudgetTest`, with a control for its budgets of zero.
+
+Mutants that change nothing that can be observed have an entry with the reason in
+[`.github/mutation-dispositions.toml`](../.github/mutation-dispositions.toml). The entries were checked against local reports, and only the
+lane of a pull request can confirm them.
 
 ### Mutants of the writer
 
@@ -845,17 +1069,23 @@ and the changed methods of `KeyValueLeafPage` and `StringRegion`. The survivors 
 - The class of a number behind a payload of any length, and texts of four letters at the end of their store.
 - A row page with an optional extension keeps its salt and its references.
 
-754 mutants were made on the final code, those of `RowRecords`, `copyRows` and the methods next to it included, and 741 are found.
-11 of the others change nothing that can be observed: nine have a new entry in the dispositions, and two had one. One belongs to the reader:
-`RowPageImage.readPage` releases its frame when the source fails, and no test lets a source fail there.
+754 mutants were made on the final code, those of `RowRecords`, `copyRows` and the methods next to it included, and 743 are found.
+The other 11 change nothing that can be observed: nine have a new entry in the dispositions, and two had one.
 
-One is open, for the same reason as the four above: `KeyValueLeafPage.forgetSlots` leaves early if a page has no record outside its frame and no
-reference. A program that does not leave asks each slot for both, up to 1,024 times, and gives the same page. No test counts that.
+Two were open until 2026-12-29. Both are found by a test of the behaviour now, which failed on the changed program:
+
+- `RowPageImage.readPage` gives its frame back when the bytes of the page cannot be read
+  (`RowPageMemoryConformanceTest.aPageWhoseBytesCannotBeReadGivesItsFrameBack`).
+- `KeyValueLeafPage.forgetSlots` leaves early only if a page has no record beside its frame **and** no reference. This document said that the changed
+  condition only costs more. That was wrong: a page with a record beside its frame and no reference would have kept it in place of
+  the row (`RowCopyConformanceTest.aRowTakesThePlaceOfARecordBesideTheFrame`).
 
 ## What the next session must know
 
 - The page that a commit leaves in the cache is slotted. The next reader gets the row page only from the
   store. A writer that handed over the rows would save memory and pay for it at the next change of the page.
+- A copy of a record that outlives its page has to be unbound first, in the row form as in the slotted one. With rows a forgotten `unbind()`
+  is an error that names the page; with slots it can be a wrong value.
 - The regions of the slotted form serve today's scans. Until scans can read rows, a store in
   the row form loses them.
 - `RowPageEncoder.encodeAgain` throws when a decoded record cannot be read back from its own image. No page reaches
@@ -864,7 +1094,8 @@ reference. A program that does not leave asks each slot for both, up to 1,024 ti
   `PartialGroupAggregationTest`, `GroupTableSpillPassPlanTest` (aggregation grant) and `JacksonJsonShredderTest.testLarge`
   (page slots). The base branch stops there in the same way. Gradle then skips the classes that are left, so look at
   which classes ran and not only at the failures. With a heap of 3 GB in a process of their own they pass.
-- Nothing here has been timed. The counts are above; the paired timing needs a quiet machine. Time three operations on a held page
-  first, because they count the most above the slotted form: a move to an object (3.4 times the instructions), a copy of a
-  record (up to 1.8 times) and any move (1.5 times). A store has row pages now, so
-  this is owed before the format is frozen, and so is the timing of the commits in [What a commit costs](#what-a-commit-costs).
+- Nothing here has been timed. The counts are above; the paired timing needs a quiet machine. A store has row pages now, so
+  this is owed before the format is frozen, for the reads of a held page and for the commits in [What a commit costs](#what-a-commit-costs).
+- The two examples of [ROW_FORM_EXPLAINED.md](ROW_FORM_EXPLAINED.md) are held by tests of `RowPageConformanceTest`; change both or none.
+- A reader that wants to go through a page row by row can stand on a `RowRecord` like the cursor does. The counters of
+  `RowFormDiagnostics` say what it reads (`-Dsirix.rowform.workDiag=true`, on in the tests of `sirix-core`).

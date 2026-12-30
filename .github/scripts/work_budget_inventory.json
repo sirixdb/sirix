@@ -62,6 +62,7 @@
     "io.sirix.budget.ReferenceBlockWriteAllocationBudgetTest",
     "io.sirix.access.trx.page.RefusedOverflowLeafTableTest",
     "io.sirix.budget.ResourceReplacementRetirementWorkBudgetTest",
+    "io.sirix.budget.RuntimeRequirementsAllocationBudgetTest",
     "io.sirix.budget.ScratchBufferWorkBudgetTest",
     "io.sirix.budget.SparseRevisionIndexWorkBudgetTest",
     "io.sirix.budget.StreamingImportReReadBudgetTest",
@@ -75,7 +76,14 @@
     "io.sirix.access.trx.node.WriterCatalogueHandoffTest",
     "io.sirix.budget.WriterListenerRetentionBudgetTest",
     "io.sirix.access.trx.node.xml.XmlHashFoldAllocationBudgetTest",
-    "io.sirix.budget.XmlHashRefreshWorkBudgetTest"
+    "io.sirix.budget.XmlHashRefreshWorkBudgetTest",
+    "io.sirix.budget.RowAxisWorkBudgetTest",
+    "io.sirix.budget.RowReadWorkBudgetTest",
+    "io.sirix.budget.ShapeTableUnusedWorkBudgetTest",
+    "io.sirix.page.RowRecordWorkBudgetTest",
+    "io.sirix.page.row.RowLaneWorkBudgetTest",
+    "io.sirix.page.row.ShapeTableAllocationBudgetTest",
+    "io.sirix.page.row.TimestampTextAllocationTest"
   ],
   "sirix-query": [
     "io.sirix.query.bench.bitemporal.BitemporalLoaderBudgetTest",

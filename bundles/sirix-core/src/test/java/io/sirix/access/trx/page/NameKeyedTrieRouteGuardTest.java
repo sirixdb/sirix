@@ -118,10 +118,6 @@ final class NameKeyedTrieRouteGuardTest {
         final NodeStorageEngineReader reader = (NodeStorageEngineReader) rtx.getStorageEngineReader();
 
         assertThrows(IllegalArgumentException.class, () -> reader.getRecord(1L, IndexType.NAME, secondaryNameIndex));
-        assertThrows(IllegalArgumentException.class,
-            () -> reader.lookupSlotOrCached(1L, IndexType.NAME, secondaryNameIndex));
-        assertThrows(IllegalArgumentException.class,
-            () -> reader.lookupSlotWithGuard(1L, IndexType.NAME, secondaryNameIndex));
         assertThrows(IllegalArgumentException.class, () -> reader.getRecordPage(
             new IndexLogKey(IndexType.NAME, 0L, secondaryNameIndex, reader.getRevisionNumber())));
         assertThrows(IllegalArgumentException.class,

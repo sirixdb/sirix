@@ -36,8 +36,8 @@ public final class JsonFMSEVisitor extends AbstractJsonNodeVisitor {
   /**
    * Constructor.
    *
-   * @param rtx         the read-only transaction cursor
-   * @param inOrder     map tracking whether nodes are "in order"
+   * @param rtx the read-only transaction cursor
+   * @param inOrder map tracking whether nodes are "in order"
    * @param descendants map tracking descendant counts per node
    */
   public JsonFMSEVisitor(final JsonNodeReadOnlyTrx rtx, final Long2BooleanOpenHashMap inOrder,
@@ -138,8 +138,9 @@ public final class JsonFMSEVisitor extends AbstractJsonNodeVisitor {
   }
 
   /**
-   * Count descendants of the current inner node. Inner node children (OBJECT, ARRAY, OBJECT_KEY)
-   * get +1 for themselves, mirroring the XML pattern where ELEMENT children get +1.
+   * Count descendants of the current inner node. A child that is an inner node itself adds 1 for
+   * itself; a leaf is already counted by its own entry. A named primitive such as {@code "price":100}
+   * is one leaf: name and value share a record.
    */
   private void countDescendants() {
     long desc = 0;
@@ -149,7 +150,8 @@ public final class JsonFMSEVisitor extends AbstractJsonNodeVisitor {
       do {
         desc += descendants.get(rtx.getNodeKey());
         final NodeKind kind = rtx.getKind();
-        if (kind == NodeKind.OBJECT || kind == NodeKind.ARRAY || kind.playsObjectKeyRole()) {
+        if (kind == NodeKind.OBJECT || kind == NodeKind.ARRAY || kind == NodeKind.OBJECT_NAMED_OBJECT
+            || kind == NodeKind.OBJECT_NAMED_ARRAY) {
           desc += 1;
         }
       } while (rtx.hasRightSibling() && rtx.moveToRightSibling());

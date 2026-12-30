@@ -33,8 +33,6 @@ import java.util.Arrays;
  */
 public final class RowPage {
 
-  private static final VarHandle LONG = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
-
   // A run, one long. The highest bit is always set, so 0 is no run.
   static final long RUN_PRESENT = Long.MIN_VALUE;
   static final int RUN_ROW_SLOT_SHIFT = 0;
@@ -44,6 +42,12 @@ public final class RowPage {
   static final int RUN_ROW_SHIFT = 40;
   static final int RUN_FIRST_SHIFT = 50;
   static final int TEN_BITS = 0x3FF;
+  /**
+   * How many of the runs behind this one are the same but for their place: the same shape, the next row, as many slots.
+   * It is a lower bound, for there is room for seven only.
+   */
+  static final int RUN_REPEATS_SHIFT = 60;
+  static final int THREE_BITS = 7;
 
   // A block: where rows start, which is its first long, where its runs are if they are not here, the run in front, five runs.
   static final int BLOCK_BYTES = 64;
@@ -76,6 +80,7 @@ public final class RowPage {
   /** Where the texts end that the page has behind the body, or the body if it has none. */
   static final int LANES_TEXTS_END = 104;
 
+
   static final int SIX_BITS = 0x3F;
   static final int SEVEN_BITS = 0x7F;
   static final int BIT_MASK = 0x1F_FFFF;
@@ -107,22 +112,25 @@ public final class RowPage {
   /** So large may a frame be, for the references. */
   static final int MAX_FRAME_BYTES = 1 << 26;
 
-  // A move to a record of another page loads this object from memory. What it reads comes last of each type and the
-  // object has no field that follows from others, so that these fields seldom stand on two cache lines.
+  private static final int SHORT_TEXT = 64;
+  private static final VarHandle LONG_LE = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
+
+  // The fields without an access modifier are read by RowRecord#moveToRow, which has to be one piece.
+  /** What the page owns, to read it. */
+  final MemorySegment frame;
   private final int usedBytes;
+  private final long pageKey;
+  final long firstKey;
+  private final ShapeTable table;
+  final long[] entries;
+  final int blocksAt;
+  final int blockShift;
+  private final int lanesAt;
   private final int fragments;
+  final int shapesAt;
   private final int shapes;
   private final int slots;
-  private final long firstKey;
-  private final int blocksAt;
-  private final int blockShift;
-  /** The bits of a slot that say where it is in its block. */
-  private final int slotsOfBlock;
-  private final int shapesAt;
-  /** What the page owns, to read it. */
-  private final MemorySegment frame;
-  private final long[] entries;
-  private final ShapeTable table;
+  private boolean closed;
   private final MemorySegment owned;
 
   /**
@@ -130,17 +138,18 @@ public final class RowPage {
    * @param slots how many slots its runs have
    */
   RowPage(final MemorySegment frame, final int usedBytes, final long pageKey, final ShapeTable table,
-      final int blocksAt, final int blockShift, final int fragments, final int shapesAt, final int shapes,
-      final int slots) {
+      final int blocksAt, final int blockShift, final int lanesAt, final int fragments, final int shapesAt,
+      final int shapes, final int slots) {
     this.owned = frame;
     this.frame = RowFrames.toRead(frame);
     this.usedBytes = usedBytes;
+    this.pageKey = pageKey;
     this.firstKey = pageKey << Integer.numberOfTrailingZeros(RowRecords.SLOTS);
     this.table = table;
     this.entries = table.entries();
     this.blocksAt = blocksAt;
     this.blockShift = blockShift;
-    this.slotsOfBlock = (1 << blockShift) - 1;
+    this.lanesAt = lanesAt;
     this.fragments = fragments;
     this.shapesAt = shapesAt;
     this.shapes = shapes;
@@ -162,19 +171,26 @@ public final class RowPage {
     return usedBytes - blocksAt;
   }
 
-  /** Give the page memory back. Nobody may read the page any more. */
+  /** Give the page memory back. Nobody may read the page any more; a copy of a record that does is told so. */
   public void close() {
+    closed = true;
+    VarHandle.fullFence(); // whoever reads what the next owner of the memory writes sees the line above as well
     RowFrames.release(owned);
   }
 
   /** The page key. */
   public long pageKey() {
-    return firstKey >> Integer.numberOfTrailingZeros(RowRecords.SLOTS);
+    return pageKey;
   }
 
   /** The node key of slot 0. */
   long firstKey() {
     return firstKey;
+  }
+
+  /** Whether a node key belongs to one of the slots of this page. */
+  public boolean isPageOf(final long nodeKey) {
+    return (nodeKey & -RowRecords.SLOTS) == firstKey;
   }
 
   long[] entries() {
@@ -210,17 +226,12 @@ public final class RowPage {
   public int fragmentOf(final int slot) {
     final long run = run(slot);
     return run < 0
-        ? ((int) word(shapeAt(shape(run)) + (long) Long.BYTES) - lanesOf(0)) / LANES_BYTES
+        ? ((int) word(shapeAt(shape(run)) + (long) Long.BYTES) - lanesAt) / LANES_BYTES
         : -1;
   }
 
   int lanesOf(final int fragment) {
-    return lanesBehind(blocksAt, blockShift) + fragment * LANES_BYTES;
-  }
-
-  /** Where the lanes start that follow the blocks. */
-  static int lanesBehind(final int blocksAt, final int blockShift) {
-    return blocksAt + (RowRecords.SLOTS >>> blockShift) * BLOCK_BYTES;
+    return lanesAt + fragment * LANES_BYTES;
   }
 
   int usedShapes() {
@@ -237,7 +248,12 @@ public final class RowPage {
   }
 
   long word(final long at) {
-    return frame.get(LE.LONG, at);
+    return load(frame, at);
+  }
+
+  private static long load(final MemorySegment here, final long at) {
+    RowFormDiagnostics.pageLongs(1);
+    return here.get(LE.LONG, at);
   }
 
   /**
@@ -248,25 +264,37 @@ public final class RowPage {
    * @return the run, which is negative, or a number that is not when no row covers the slot
    */
   long run(final int slot) {
-    final long block = blocksAt + (long) (slot >>> blockShift) * BLOCK_BYTES;
-    // Bits behind the slot are shifted out. A shift takes its count modulo 64, and so does a block.
-    final int upToSlot = Long.bitCount(word(block) << ~slotInBlock(slot));
-    final long elsewhere = word(block + BLOCK_ELSEWHERE);
-    final long run = word((elsewhere == 0
+    final long block = block(slot);
+    final long starts = word(block);
+    // Bits behind the slot are shifted out. A shift takes its count modulo 64, and so do the bits.
+    final int upToSlot = Long.bitCount(starts << ~slot);
+    final long runs = Long.bitCount(starts) <= RUNS_IN_BLOCK
         ? block + BLOCK_RUNS
-        : elsewhere) + (long) upToSlot * Long.BYTES);
+        : word(block + BLOCK_ELSEWHERE);
+    final long run = word(runs + (long) upToSlot * Long.BYTES);
     return slot <= ((int) (run >>> RUN_LAST_SHIFT) & TEN_BITS)
         ? run
         : 0;
   }
 
-  private int slotInBlock(final int slot) {
-    return slot & slotsOfBlock;
+  /** Where the block of a slot is. The bit of a slot in it is its number modulo 64, in a block of 32 slots, too. */
+  long block(final int slot) {
+    return blocksAt + (long) (slot >>> blockShift) * BLOCK_BYTES;
   }
 
   /** Whether a row covers a slot, be it one of removed markers. */
   public boolean covers(final int slot) {
     return run(slot) < 0;
+  }
+
+  /**
+   * The difference between a run that repeats and the one behind it.
+   *
+   * @param slots how many slots each of them has
+   */
+  static long toNextRun(final long slots) {
+    return slots * (1L << RUN_ROW_SLOT_SHIFT | 1L << RUN_LAST_SHIFT | 1L << RUN_FIRST_SHIFT)
+        + ((1L << RUN_RANK_SHIFT | 1L << RUN_ROW_SHIFT) - (1L << RUN_REPEATS_SHIFT));
   }
 
   static int rowSlot(final long run) {
@@ -279,10 +307,6 @@ public final class RowPage {
 
   static int last(final long run) {
     return (int) (run >>> RUN_LAST_SHIFT) & TEN_BITS;
-  }
-
-  static boolean isOfOneShape(final long run, final long other) {
-    return ((run ^ other) & (long) TEN_BITS << RUN_SHAPE_SHIFT) == 0;
   }
 
   static int shape(final long run) {
@@ -329,12 +353,12 @@ public final class RowPage {
     return run < 0 && ValueClass.isOverflow(ShapeEntry.valueClass(entries[entry(run, slot)]));
   }
 
-  private int entry(final long run, final int slot) {
+  int entry(final long run, final int slot) {
     return (int) word(shapeAt(shape(run))) + (slot - rowSlot(run)) * ShapeEntry.LONGS;
   }
 
-  private long bits(final long body, final long bit, final int width) {
-    return word(body + (bit >>> 3)) >>> (bit & 7) & (1L << width) - 1;
+  private static long bits(final MemorySegment here, final long body, final long bit, final int width) {
+    return load(here, body + (bit >>> 3)) >>> (bit & 7) & (1L << width) - 1;
   }
 
   private long signed(final long at, final int bytes) {
@@ -343,28 +367,30 @@ public final class RowPage {
   }
 
   /**
-   * A link of the root of a row.
+   * A link of the root of a row. That it is a node key was checked when the page was opened, and so it is with every
+   * other link (FMT-268).
    *
    * @param lanes where the lanes of the fragment are
    * @param root the node key of the root
    * @return the node key, or {@link RowRecords#NO_LINK}
    */
   long rootLink(final int lanes, final long body, final int link, final int row, final long root) {
+    final MemorySegment here = frame; // the checks of the segment are made once then
     final long at = lanes + (long) link * LANE_BYTES;
-    final long lane = word(at + Long.BYTES);
-    final long code = bits(body, (lane & BIT_MASK) + (long) row * ((int) (lane >>> LANE_STRIDE_SHIFT) & SIX_BITS),
+    final long lane = load(here, at + Long.BYTES);
+    final long code = bits(here, body, (lane & BIT_MASK) + (long) row * ((int) (lane >>> LANE_STRIDE_SHIFT) & SIX_BITS),
         (int) (lane >>> LANE_WIDTH_SHIFT) & SIX_BITS);
     final int marks = (int) (lane >>> LANE_MARKS_SHIFT) & 3;
     if (code < marks) {
       if ((lane & LANE_NULL) != 0 && code == 0) {
         return RowRecords.NO_LINK;
       }
-      return requireKey(root + outlier(body, lane, row));
+      return root + outlier(body, lane, row);
     }
-    final long target = word(at) + code - marks;
-    return requireKey((lane & LANE_RELATIVE) != 0
+    final long target = load(here, at) + code - marks;
+    return (lane & LANE_RELATIVE) != 0
         ? root + target
-        : target);
+        : target;
   }
 
   private long outlier(final long body, final long lane, final int row) {
@@ -385,51 +411,489 @@ public final class RowPage {
     return signed(rows + count * (long) Short.BYTES + low * (long) bytes, bytes);
   }
 
-  /** The previous (0) or the last-modified (1) revision of a row that is not one of removed markers. */
-  int revision(final int lanes, final long body, final int which, final int row) {
-    final long at = lanes + LANES_REVISIONS + (long) which * LANE_BYTES;
-    final long lane = word(at + Long.BYTES);
-    final long code = bits(body, (lane & BIT_MASK) + (long) row * ((int) (lane >>> LANE_STRIDE_SHIFT) & SIX_BITS),
-        (int) (lane >>> LANE_WIDTH_SHIFT) & SIX_BITS);
-    final int bytes = 1 << ((int) (lane >>> LANE_SIZE_SHIFT) & 3);
-    final long revision = (lane & LANE_DICTIONARY) == 0
-        ? word(at) + code
-        : signed(body + ((lane >>> LANE_LIST_SHIFT) & PLACE_MASK) + code * bytes, bytes);
-    if (revision != (int) revision) {
-      throw damage("a row has revision " + revision);
+  /**
+   * Give a reader both revisions of a row that is not one of removed markers, and say whether every row of the body has
+   * the same: their codes have no bits then.
+   */
+  void revisions(final int lanes, final long body, final int row, final RowRecord reader) {
+    RowFormDiagnostics.pageLongs(4);
+    final MemorySegment here = frame; // the checks of the segment are made once then
+    final long at = lanes + (long) LANES_REVISIONS;
+    final long previousBase = here.get(LE.LONG, at);
+    final long previousLane = here.get(LE.LONG, at + Long.BYTES);
+    final long lastBase = here.get(LE.LONG, at + LANE_BYTES);
+    final long lastLane = here.get(LE.LONG, at + LANE_BYTES + Long.BYTES);
+    if (((previousLane | lastLane) & (LANE_DICTIONARY | (long) SIX_BITS << LANE_WIDTH_SHIFT)) == 0) {
+      reader.revisionsFound(revision(previousBase), revision(lastBase), true);
+    } else {
+      reader.revisionsFound(revision(coded(here, body, previousBase, previousLane, row)),
+          revision(coded(here, body, lastBase, lastLane, row)), false);
     }
-    return (int) revision;
   }
 
-  /** The listed value of a record: {@code what} is a link or a count, as FMT-262 numbers them. */
-  long listed(final int lanes, final long body, final int slot, final int what) {
-    final long list = word(lanes + LANES_LISTED);
+  private static long coded(final MemorySegment here, final long body, final long base, final long lane, final int row) {
+    RowFormDiagnostics.pageLongs(2);
+    final int width = (int) (lane >>> LANE_WIDTH_SHIFT) & SIX_BITS;
+    final long bit = (lane & BIT_MASK) + (long) row * ((int) (lane >>> LANE_STRIDE_SHIFT) & SIX_BITS);
+    final long code = width == 0
+        ? 0
+        : here.get(LE.LONG, body + (bit >>> 3)) >>> (bit & 7) & (1L << width) - 1;
+    if ((lane & LANE_DICTIONARY) == 0) {
+      return base + code;
+    }
+    final int bytes = 1 << ((int) (lane >>> LANE_SIZE_SHIFT) & 3);
+    final int free = Long.SIZE - bytes * Byte.SIZE;
+    return here.get(LE.LONG, body + ((lane >>> LANE_LIST_SHIFT) & PLACE_MASK) + code * bytes) << free >> free;
+  }
+
+  private int revision(final long found) {
+    if (found != (int) found) {
+      throw damage("a row has revision " + found);
+    }
+    return (int) found;
+  }
+
+  /**
+   * A listed value of the record of a reader. The reader keeps its place in the list of the body: the values of a record
+   * stand side by side, and those of the next record follow, so the entry behind is the likely one for the next question.
+   *
+   * @param what a link or a count, as FMT-262 numbers them
+   * @param likely a place to look at first, not negative
+   */
+  long listed(final int lanes, final long body, final int slot, final int what, final int likely, final RowRecord reader) {
+    RowFormDiagnostics.pageLongs(3);
+    final MemorySegment here = frame; // the checks of the segment are made once then
+    final long list = here.get(LE.LONG, lanes + (long) LANES_LISTED);
     final long keys = body + (list & PLACE_MASK);
     final int count = (int) (list >>> LISTED_COUNT_SHIFT) & RowPageLayout.LISTED_COUNT_MASK;
     final int key = slot << RowPageLayout.LISTED_SLOT_SHIFT | what;
-    int low = 0;
+    final int place = likely < count && here.get(LE.CHAR, keys + likely * (long) Short.BYTES) == key
+        ? likely
+        : placeOfListed(here, keys, count, key);
+    reader.listedFound(place);
+    return listedValue(here, list, keys, count, place);
+  }
+
+  private static long listedValue(final MemorySegment here, final long list, final long keys, final int count, final int place) {
+    final int bytes = 1 << ((int) (list >>> LISTED_SIZE_SHIFT) & 3);
+    final int free = Long.SIZE - bytes * Byte.SIZE;
+    return here.get(LE.LONG, keys + count * (long) Short.BYTES + place * (long) bytes) << free >> free;
+  }
+
+  private static int placeOfListed(final MemorySegment here, final long keys, final int count, final int key) {
+    RowFormDiagnostics.pageLongs(1);
+    if (here.get(LE.CHAR, keys) == key) { // who goes up the tree comes back to the root of the document each time
+      return 0;
+    }
+    int low = 1;
     int high = count - 1;
     while (low < high) {
+      RowFormDiagnostics.pageLongs(1);
       final int middle = low + high >>> 1;
-      if (frame.get(LE.CHAR, keys + middle * (long) Short.BYTES) < key) {
+      if (here.get(LE.CHAR, keys + middle * (long) Short.BYTES) < key) {
         low = middle + 1;
       } else {
         high = middle;
       }
     }
-    final int bytes = 1 << ((int) (list >>> LISTED_SIZE_SHIFT) & 3);
-    return signed(keys + count * (long) Short.BYTES + low * (long) bytes, bytes);
+    return low;
   }
 
-  long requireKey(final long target) {
-    if (target < 0) {
-      throw damage("a link leads to node key " + target);
+  // ==================== A COPY OF A RECORD ====================
+
+  // A copy has its node key and the run of its row, and reads a field when somebody asks, long after the reader has gone,
+  // and nobody holds the page for it. So each of these looks first whether the page is there, because its memory may not
+  // even be that of this process any more, and last whether it still was while it read. Whoever
+  // reads all of a copy takes each long of the shape entry once, gives it to the methods below, which do not look, and
+  // looks at the end with requireOpenAfterCopy.
+
+  private void requireOpen() {
+    VarHandle.loadLoadFence();
+    if (closed) {
+      throw new IllegalStateException(
+          "Page " + pageKey + " was given back. A copy of a record that outlives its page has to be unbound before");
     }
-    return target;
+  }
+
+  /** What a read of a copy failed of: memory that belongs to another page by now leads anywhere. */
+  private RuntimeException failure(final RuntimeException thrown) {
+    requireOpen();
+    return thrown;
+  }
+
+  /** Where the lanes of the bodies of a row are, in the low half, and its body, in the high half. */
+  public long lanesAt(final long run) {
+    return word(shapeAt(shape(run)) + (long) Long.BYTES);
+  }
+
+  /** The place of the shape entry of the record of a copy. */
+  public int entryAt(final long run, final long key) {
+    requireOpen();
+    return (int) word(shapesAt + (long) shape(run) * SHAPE_BYTES)
+        + ((int) (key - firstKey) - rowSlot(run)) * ShapeEntry.LONGS;
+  }
+
+  /** The first long of a shape entry: the kind, the value and the path node key. */
+  public long headAt(final int entry) {
+    return entryLong(entry, 0);
+  }
+
+  /** The long of a shape entry with the name, the parent and the right sibling. */
+  public long namesAt(final int entry) {
+    return entryLong(entry, ShapeEntry.NAME);
+  }
+
+  /** The long of a shape entry with the left sibling and the children. */
+  public long linksAt(final int entry) {
+    return entryLong(entry, ShapeEntry.LINKS);
+  }
+
+  /** The long of a shape entry with the counts. */
+  public long countsAt(final int entry) {
+    return entryLong(entry, ShapeEntry.COUNTS);
+  }
+
+  private long entryLong(final int entry, final int which) {
+    RowFormDiagnostics.shapeLong();
+    return entries[entry + which];
+  }
+
+  /** All that a copy has read since is right. */
+  public void requireOpenAfterCopy() {
+    requireOpen();
+  }
+
+  /** What to throw when a read of all of a copy failed with this. */
+  public RuntimeException failureOfCopy(final RuntimeException thrown) {
+    return failure(thrown);
+  }
+
+  /**
+   * The previous revision of a row, in the low half, and the revision of its last change, in the high half.
+   *
+   * @param lanesAndBody from {@link #lanesAt}
+   */
+  public long revisions(final long run, final long lanesAndBody) {
+    RowFormDiagnostics.pageLongs(4);
+    final MemorySegment here = frame; // the checks of the segment are made once then
+    final long at = (int) lanesAndBody + (long) LANES_REVISIONS;
+    final long body = lanesAndBody >>> 32;
+    final int row = row(run);
+    final int previous = revision(coded(here, body, here.get(LE.LONG, at), here.get(LE.LONG, at + Long.BYTES), row));
+    final int last = revision(coded(here, body, here.get(LE.LONG, at + LANE_BYTES),
+        here.get(LE.LONG, at + LANE_BYTES + Long.BYTES), row));
+    return previous & 0xFFFF_FFFFL | (long) last << Integer.SIZE;
+  }
+
+  /** The previous revision of a row. */
+  public int previousRevisionOfCopy(final long run) {
+    return revisionOfCopy(run, LANES_REVISIONS);
+  }
+
+  /** The revision of the last change of a row. */
+  public int lastModifiedRevisionOfCopy(final long run) {
+    return revisionOfCopy(run, LANES_REVISIONS + LANE_BYTES);
+  }
+
+  private int revisionOfCopy(final long run, final int lane) {
+    requireOpen();
+    try {
+      RowFormDiagnostics.pageLongs(3);
+      final MemorySegment here = frame; // the checks of the segment are made once then
+      final long lanesAndBody = here.get(LE.LONG, shapeAt(shape(run)) + (long) Long.BYTES);
+      final long at = (int) lanesAndBody + (long) lane;
+      final int revision = revision(
+          coded(here, lanesAndBody >>> 32, here.get(LE.LONG, at), here.get(LE.LONG, at + Long.BYTES), row(run)));
+      requireOpen();
+      return revision;
+    } catch (final RuntimeException thrown) {
+      throw failure(thrown);
+    }
+  }
+
+  /** The name key of the record of a copy. */
+  public int nameKeyOfCopy(final long run, final long key) {
+    try {
+      final int found = ShapeEntry.nameKey(namesAt(entryAt(run, key)));
+      requireOpen();
+      return found;
+    } catch (final RuntimeException thrown) {
+      throw failure(thrown);
+    }
+  }
+
+  /** The path node key of the record of a copy. */
+  public int pathNodeKeyOfCopy(final long run, final long key) {
+    try {
+      final int found = ShapeEntry.pathNodeKey(headAt(entryAt(run, key)));
+      requireOpen();
+      return found;
+    } catch (final RuntimeException thrown) {
+      throw failure(thrown);
+    }
+  }
+
+  /** The node key of the parent of the record of a copy. */
+  public long parentKeyOfCopy(final long run, final long key) {
+    try {
+      final long target = parentKey(namesAt(entryAt(run, key)), run, key);
+      requireOpen();
+      return target;
+    } catch (final RuntimeException thrown) {
+      throw failure(thrown);
+    }
+  }
+
+  /** {@link #parentKeyOfCopy} out of the long from {@link #namesAt}. */
+  public long parentKey(final long names, final long run, final long key) {
+    final int stored = ShapeEntry.parent(names);
+    return stored > ShapeEntry.IN_LANE
+        ? key + stored
+        : farLinkAt(run, key, stored, RowRecords.PARENT);
+  }
+
+  /** The node key of the right sibling of the record of a copy. */
+  public long rightSiblingKeyOfCopy(final long run, final long key) {
+    try {
+      final long target = rightSiblingKey(namesAt(entryAt(run, key)), run, key);
+      requireOpen();
+      return target;
+    } catch (final RuntimeException thrown) {
+      throw failure(thrown);
+    }
+  }
+
+  /** {@link #rightSiblingKeyOfCopy} out of the long from {@link #namesAt}. */
+  public long rightSiblingKey(final long names, final long run, final long key) {
+    final int stored = ShapeEntry.rightSibling(names);
+    return stored > ShapeEntry.IN_LANE
+        ? key + stored
+        : farLinkAt(run, key, stored, RowRecords.RIGHT);
+  }
+
+  /** The node key of the left sibling of the record of a copy. */
+  public long leftSiblingKeyOfCopy(final long run, final long key) {
+    try {
+      final long target = leftSiblingKey(linksAt(entryAt(run, key)), run, key);
+      requireOpen();
+      return target;
+    } catch (final RuntimeException thrown) {
+      throw failure(thrown);
+    }
+  }
+
+  /** {@link #leftSiblingKeyOfCopy} out of the long from {@link #linksAt}. */
+  public long leftSiblingKey(final long links, final long run, final long key) {
+    final int stored = ShapeEntry.leftSibling(links);
+    return stored > ShapeEntry.IN_LANE
+        ? key + stored
+        : farLinkAt(run, key, stored, RowRecords.LEFT);
+  }
+
+  /** The node key of the first child of the record of a copy. */
+  public long firstChildKeyOfCopy(final long run, final long key) {
+    try {
+      final long target = firstChildKey(linksAt(entryAt(run, key)), run, key);
+      requireOpen();
+      return target;
+    } catch (final RuntimeException thrown) {
+      throw failure(thrown);
+    }
+  }
+
+  /** {@link #firstChildKeyOfCopy} out of the long from {@link #linksAt}. */
+  public long firstChildKey(final long links, final long run, final long key) {
+    final int stored = ShapeEntry.firstChild(links);
+    return stored > ShapeEntry.IN_LANE
+        ? key + stored
+        : farLinkAt(run, key, stored, RowRecords.FIRST);
+  }
+
+  /** The node key of the last child of the record of a copy. */
+  public long lastChildKeyOfCopy(final long run, final long key) {
+    try {
+      final long target = lastChildKey(linksAt(entryAt(run, key)), run, key);
+      requireOpen();
+      return target;
+    } catch (final RuntimeException thrown) {
+      throw failure(thrown);
+    }
+  }
+
+  /** {@link #lastChildKeyOfCopy} out of the long from {@link #linksAt}. */
+  public long lastChildKey(final long links, final long run, final long key) {
+    final int stored = ShapeEntry.lastChild(links);
+    return stored > ShapeEntry.IN_LANE
+        ? key + stored
+        : farLinkAt(run, key, stored, RowRecords.LAST);
+  }
+
+  /** The number of children of the record of a copy. */
+  public long childCountOfCopy(final long run, final long key) {
+    try {
+      final long count = childCount(countsAt(entryAt(run, key)), run, key);
+      requireOpen();
+      return count;
+    } catch (final RuntimeException thrown) {
+      throw failure(thrown);
+    }
+  }
+
+  /** {@link #childCountOfCopy} out of the long from {@link #countsAt}. */
+  public long childCount(final long counts, final long run, final long key) {
+    final int stored = ShapeEntry.childCount(counts);
+    return stored == ShapeEntry.COUNT_LISTED
+        ? listedAt(run, key, RowPageLayout.LISTED_CHILDREN)
+        : stored;
+  }
+
+  /** The number of descendants of the record of a copy, -1 in a resource that does not count them. */
+  public long descendantCountOfCopy(final long run, final long key) {
+    try {
+      final long count = descendantCount(countsAt(entryAt(run, key)), run, key);
+      requireOpen();
+      return count;
+    } catch (final RuntimeException thrown) {
+      throw failure(thrown);
+    }
+  }
+
+  /** {@link #descendantCountOfCopy} out of the long from {@link #countsAt}. */
+  public long descendantCount(final long counts, final long run, final long key) {
+    final int stored = ShapeEntry.descendantCount(counts);
+    return stored == ShapeEntry.COUNT_LISTED
+        ? listedAt(run, key, RowPageLayout.LISTED_DESCENDANTS)
+        : stored == ShapeEntry.COUNT_ABSENT
+            ? RowRecords.COUNT_ABSENT
+            : stored;
+  }
+
+  private long farLinkAt(final long run, final long key, final int stored, final int link) {
+    if (stored == ShapeEntry.NONE) {
+      return RowRecords.NO_LINK;
+    }
+    if (stored == ShapeEntry.LISTED) {
+      return key + listedAt(run, key, link);
+    }
+    final long lanesAndBody = word(shapeAt(shape(run)) + (long) Long.BYTES);
+    return rootLink((int) lanesAndBody, lanesAndBody >>> 32, link, row(run), firstKey + rowSlot(run));
+  }
+
+  private long listedAt(final long run, final long key, final int what) {
+    RowFormDiagnostics.pageLongs(3);
+    final MemorySegment here = frame; // the checks of the segment are made once then
+    final long lanesAndBody = here.get(LE.LONG, shapeAt(shape(run)) + (long) Long.BYTES);
+    final long list = here.get(LE.LONG, (int) lanesAndBody + (long) LANES_LISTED);
+    final long keys = (lanesAndBody >>> 32) + (list & PLACE_MASK);
+    final int count = (int) (list >>> LISTED_COUNT_SHIFT) & RowPageLayout.LISTED_COUNT_MASK;
+    final int place = placeOfListed(here, keys, count, (int) (key - firstKey) << RowPageLayout.LISTED_SLOT_SHIFT | what);
+    return listedValue(here, list, keys, count, place);
+  }
+
+  /** What {@link RowRecord#valueReference()} says of the record of a copy. */
+  private long referenceOfCopy(final long run, final long key) {
+    requireOpen();
+    final long at = shapeAt(shape(run));
+    final long places = word(at);
+    return referenceOf(places, headAt((int) places + ((int) (key - firstKey) - rowSlot(run)) * ShapeEntry.LONGS),
+        lanesAt(run), run);
+  }
+
+  /**
+   * What {@link RowRecord#valueReference()} says of the record of a copy.
+   *
+   * @param head from {@link #headAt}
+   * @param lanesAndBody from {@link #lanesAt}
+   */
+  public long referenceAt(final long head, final long lanesAndBody, final long run) {
+    return referenceOf(word(shapeAt(shape(run))), head, lanesAndBody, run);
+  }
+
+  private static long referenceOf(final long places, final long head, final long lanesAndBody, final long run) {
+    return reference(ShapeEntry.valueClass(head), (int) (places >>> 32) + ShapeEntry.valueIndex(head) * VALUE_BYTES,
+        (int) (lanesAndBody >>> 32), rank(run));
+  }
+
+  /** The value of a boolean of a row. */
+  public boolean booleanOfCopy(final long run, final long key) {
+    try {
+      final boolean value = booleanValue(referenceOfCopy(run, key));
+      requireOpen();
+      return value;
+    } catch (final RuntimeException thrown) {
+      throw failure(thrown);
+    }
+  }
+
+  /** The value of a number of a row, of the type it was stored with. */
+  public Number numberOfCopy(final long run, final long key) {
+    try {
+      final Number value = numberValue(referenceOfCopy(run, key));
+      requireOpen();
+      return value;
+    } catch (final RuntimeException thrown) {
+      throw failure(thrown);
+    }
+  }
+
+  /** {@link #readPrimitive} for a copy. */
+  public byte readPrimitiveOfCopy(final long run, final long key, final long[] target, final int index) {
+    try {
+      final byte type = readPrimitive(referenceOfCopy(run, key), target, index);
+      requireOpen();
+      return type;
+    } catch (final RuntimeException thrown) {
+      throw failure(thrown);
+    }
+  }
+
+  /** A text of a row, as the bytes that were stored. */
+  public byte[] textOfCopy(final long run, final long key) {
+    try {
+      final byte[] text = textAt(referenceOfCopy(run, key));
+      requireOpen();
+      return text;
+    } catch (final RuntimeException thrown) {
+      throw failure(thrown);
+    }
+  }
+
+  /** {@link #text(long)} for a copy, which does not make an array as long as other memory says. */
+  public byte[] textAt(final long reference) {
+    if (classOf(reference) != ValueClass.TEXT) {
+      return text(reference);
+    }
+    final long found = findText(reference);
+    requireOpen();
+    final byte[] text = new byte[(int) (found >>> 32)];
+    copy((int) found, text, text.length);
+    return text;
+  }
+
+  /** {@link #copyText(long, byte[])} for a copy. */
+  public int copyTextOfCopy(final long run, final long key, final byte[] target) {
+    try {
+      final int length = copyText(referenceOfCopy(run, key), target);
+      requireOpen();
+      return length;
+    } catch (final RuntimeException thrown) {
+      throw failure(thrown);
+    }
+  }
+
+  /** {@link #isText} for a copy. */
+  public boolean isTextOfCopy(final long run, final long key, final byte[] expected) {
+    try {
+      final boolean same = isText(referenceOfCopy(run, key), expected);
+      requireOpen();
+      return same;
+    } catch (final RuntimeException thrown) {
+      throw failure(thrown);
+    }
   }
 
   SirixIOException damage(final String what) {
-    return damage(pageKey(), what);
+    return damage(pageKey, what);
   }
 
   static SirixIOException damage(final long pageKey, final String what) {
@@ -463,14 +927,22 @@ public final class RowPage {
    * @param reference from {@link RowRecord#valueReference()}
    */
   long number(final long reference) {
-    final int valueClass = classOf(reference);
-    final long at = valueOf(reference);
-    final long body = bodyOf(reference);
-    final long where = word(at + Long.BYTES);
+    return number(classOf(reference), valueOf(reference), bodyOf(reference), rankOf(reference));
+  }
+
+  /** The value of a boolean, by the reference to it. */
+  public boolean booleanValue(final long reference) {
+    return number(reference) != 0;
+  }
+
+  /** The number of a value whose place is known, one that its class has. */
+  long number(final int valueClass, final long at, final long body, final int rank) {
+    final MemorySegment here = frame; // the checks of the segment are made once then
+    final long where = load(here, at + Long.BYTES);
     final int width = (int) (where >>> VALUE_WIDTH_SHIFT) & SEVEN_BITS;
-    final long bit = (where & BIT_MASK) + (long) rankOf(reference) * ((int) (where >>> VALUE_STRIDE_SHIFT) & SEVEN_BITS);
+    final long bit = (where & BIT_MASK) + (long) rank * ((int) (where >>> VALUE_STRIDE_SHIFT) & SEVEN_BITS);
     // A value of 64 bits starts at a whole byte, every other has at most 56.
-    long code = word(body + (bit >>> 3)) >>> (bit & 7) & ((1L << width) - 1 | -(long) (width >>> 6));
+    long code = load(here, body + (bit >>> 3)) >>> (bit & 7) & ((1L << width) - 1 | -(long) (width >>> 6));
     final long divisor = where >>> VALUE_DIVISOR_SHIFT;
     if (divisor != 0) {
       if (Long.compareUnsigned(code, Long.MAX_VALUE / divisor) > 0) {
@@ -478,7 +950,7 @@ public final class RowPage {
       }
       code *= divisor;
     }
-    final long number = word(at) + code;
+    final long number = load(here, at) + code;
     final boolean possible = switch (valueClass) {
       case ValueClass.INTEGER -> number == (int) number;
       case ValueClass.BOOLEAN -> number >>> 1 == 0;
@@ -501,16 +973,18 @@ public final class RowPage {
    * {@link PackedTexts#PACKED} for a number that the page has only as a number.
    */
   private long findText(final long reference) {
-    final long at = valueOf(reference);
-    final long body = bodyOf(reference);
-    final int rank = rankOf(reference);
-    final long texts = word(at);
-    final long where = word(at + Long.BYTES);
+    return findText(valueOf(reference), bodyOf(reference), rankOf(reference));
+  }
+
+  private long findText(final long at, final long body, final int rank) {
+    final MemorySegment here = frame; // the checks of the segment are made once then
+    final long texts = load(here, at);
+    final long where = load(here, at + Long.BYTES);
     if (where < 0) {
-      return PackedTexts.find(frame, body, texts, where, rank, pageKey());
+      return PackedTexts.find(here, body, texts, where, rank, pageKey);
     }
     final long bit = (where & BIT_MASK) + (long) rank * ((int) (where >>> VALUE_STRIDE_SHIFT) & SEVEN_BITS);
-    final long code = bits(body, bit, (int) (where >>> VALUE_WIDTH_SHIFT) & SEVEN_BITS);
+    final long code = bits(here, body, bit, (int) (where >>> VALUE_WIDTH_SHIFT) & SEVEN_BITS);
     if (texts < 0) {
       final long different = texts >>> DIFFERENT_SHIFT & TEN_BITS;
       if (code >= different) {
@@ -518,13 +992,16 @@ public final class RowPage {
       }
       final int width = (int) (texts >>> OFFSET_WIDTH_SHIFT) & FIVE_BITS;
       final long offset = ((texts & PLACE_MASK) << 3) + code * width;
-      final long start = bits(body, offset, width);
-      return body + (texts >>> TEXTS_SHIFT & PLACE_MASK) + start | bits(body, offset + width, width) - start << 32;
+      // Two offsets have 36 bits at most, so one load has both wherever they start.
+      final long offsets = load(here, body + (offset >>> 3)) >>> (offset & 7);
+      final long mask = (1L << width) - 1;
+      final long start = offsets & mask;
+      return body + (texts >>> TEXTS_SHIFT & PLACE_MASK) + start | (offsets >>> width & mask) - start << 32;
     }
-    final long group = bits(body, bit - (texts >>> OWN_START_BACK_SHIFT & SIX_BITS),
+    final long group = bits(here, body, bit - (texts >>> OWN_START_BACK_SHIFT & SIX_BITS),
         (int) (where >>> OWN_START_WIDTH_SHIFT) & FIVE_BITS);
     // The text in front in the same group ends where this one starts; its width is 0 when there is none.
-    final long start = group + bits(body, bit - (where >>> OWN_FRONT_BACK_SHIFT & SIX_BITS),
+    final long start = group + bits(here, body, bit - (where >>> OWN_FRONT_BACK_SHIFT & SIX_BITS),
         (int) (where >>> OWN_FRONT_WIDTH_SHIFT) & FIVE_BITS);
     final long end = group + code;
     if (start > end || end > (texts >>> OWN_BYTES_SHIFT & PLACE_MASK)) {
@@ -539,19 +1016,37 @@ public final class RowPage {
    * @param reference from {@link RowRecord#valueReference()} of a record with a text
    */
   public byte[] text(final long reference) {
-    final int valueClass = classOf(reference);
-    if (valueClass != ValueClass.TEXT) {
-      final byte[] text = new byte[TimestampText.length(valueClass)];
-      TimestampText.write(number(reference), valueClass, text, 0);
-      return text;
-    }
-    return textAt(findText(reference));
+    return text(classOf(reference), valueOf(reference), bodyOf(reference), rankOf(reference));
   }
 
-  byte[] textAt(final long found) {
+  byte[] text(final int valueClass, final long at, final long body, final int rank) {
+    if (valueClass != ValueClass.TEXT) {
+      final byte[] text = new byte[TimestampText.length(valueClass)];
+      TimestampText.writeChecked(number(valueClass, at, body, rank), valueClass, text, 0);
+      return text;
+    }
+    return textOfPlace(findText(at, body, rank));
+  }
+
+  byte[] textOfPlace(final long found) {
     final byte[] text = new byte[(int) (found >>> 32)];
-    MemorySegment.copy(frame, ValueLayout.JAVA_BYTE, (int) found, text, 0, text.length);
+    copy((int) found, text, text.length);
     return text;
+  }
+
+  /** Most texts are short, and for those the call of a copy costs more than the bytes: eight are taken at a time. */
+  private void copy(final long from, final byte[] target, final int length) {
+    if (length < Long.BYTES || length > SHORT_TEXT) {
+      MemorySegment.copy(frame, ValueLayout.JAVA_BYTE, from, target, 0, length);
+      return;
+    }
+    final MemorySegment here = frame; // the checks of the segment are made once then
+    // The last eight overlap those in front of them.
+    final int last = length - Long.BYTES;
+    for (int i = 0; i < last; i += Long.BYTES) {
+      LONG_LE.set(target, i, load(here, from + i));
+    }
+    LONG_LE.set(target, last, load(here, from + last));
   }
 
   /**
@@ -561,22 +1056,25 @@ public final class RowPage {
    * @return its length, or -1 - length when {@code target} has fewer bytes, and then nothing is written
    */
   public int copyText(final long reference, final byte[] target) {
-    final int valueClass = classOf(reference);
+    return copyText(classOf(reference), valueOf(reference), bodyOf(reference), rankOf(reference), target);
+  }
+
+  int copyText(final int valueClass, final long at, final long body, final int rank, final byte[] target) {
     if (valueClass != ValueClass.TEXT) {
       final int length = TimestampText.length(valueClass);
       return length > target.length
           ? -1 - length
-          : TimestampText.write(number(reference), valueClass, target, 0);
+          : TimestampText.writeChecked(number(valueClass, at, body, rank), valueClass, target, 0);
     }
-    return copyTextAt(findText(reference), target);
+    return copyTextOfPlace(findText(at, body, rank), target);
   }
 
-  int copyTextAt(final long found, final byte[] target) {
+  int copyTextOfPlace(final long found, final byte[] target) {
     final int length = (int) (found >>> 32);
     if (length > target.length) {
       return -1 - length;
     }
-    MemorySegment.copy(frame, ValueLayout.JAVA_BYTE, (int) found, target, 0, length);
+    copy((int) found, target, length);
     return length;
   }
 
@@ -586,18 +1084,19 @@ public final class RowPage {
     if (valueClass != ValueClass.TEXT) {
       return TimestampText.length(valueClass) == expected.length && Arrays.equals(text(reference), expected);
     }
-    return isTextAt(findText(reference), expected);
+    return isTextOfPlace(findText(reference), expected);
   }
 
-  boolean isTextAt(final long found, final byte[] expected) {
+  boolean isTextOfPlace(final long found, final byte[] expected) {
     return (int) (found >>> 32) == expected.length && hasBytes((int) found, expected);
   }
 
   /** Whether these bytes stand at a place of the frame. Eight are compared at a time, the last ones twice. */
   private boolean hasBytes(final long at, final byte[] expected) {
+    final MemorySegment here = frame; // the checks of the segment are made once then
     if (expected.length >>> 3 == 0) {
       for (int i = 0; i < expected.length; i++) {
-        if (frame.get(ValueLayout.JAVA_BYTE, at + i) != expected[i]) {
+        if (here.get(ValueLayout.JAVA_BYTE, at + i) != expected[i]) {
           return false;
         }
       }
@@ -605,12 +1104,12 @@ public final class RowPage {
     }
     int from = 0;
     for (int words = expected.length - 1 >>> 3; words != 0; words--, from += Long.BYTES) {
-      if (word(at + from) != (long) LONG.get(expected, from)) {
+      if (load(here, at + from) != (long) LONG_LE.get(expected, from)) {
         return false;
       }
     }
     final int last = expected.length - Long.BYTES;
-    return word(at + last) == (long) LONG.get(expected, last);
+    return load(here, at + last) == (long) LONG_LE.get(expected, last);
   }
 
   /**
@@ -619,21 +1118,23 @@ public final class RowPage {
    * @param reference from {@link RowRecord#valueReference()} of a record with a number
    */
   public Number numberValue(final long reference) {
-    return switch (classOf(reference)) {
-      case ValueClass.INTEGER -> (int) number(reference);
-      case ValueClass.LONG -> number(reference);
-      case ValueClass.DOUBLE -> Double.longBitsToDouble(number(reference));
-      default -> bytesNumber(reference);
+    return numberValue(classOf(reference), valueOf(reference), bodyOf(reference), rankOf(reference));
+  }
+
+  Number numberValue(final int valueClass, final long at, final long body, final int rank) {
+    return switch (valueClass) {
+      case ValueClass.INTEGER -> (int) number(valueClass, at, body, rank);
+      case ValueClass.LONG -> number(valueClass, at, body, rank);
+      case ValueClass.DOUBLE -> Double.longBitsToDouble(number(valueClass, at, body, rank));
+      default -> bytesNumber(at, body, rank);
     };
   }
 
   /** A number that is stored as its tag and its bytes. */
-  private Number bytesNumber(final long reference) {
-    final long found = findText(reference);
+  private Number bytesNumber(final long at, final long body, final int rank) {
+    final long found = findText(at, body, rank);
     if (found == PackedTexts.PACKED) {
-      final long at = valueOf(reference);
-      return PackedTexts.decimalNumber(frame, bodyOf(reference), word(at), word(at + Long.BYTES), rankOf(reference),
-          pageKey());
+      return PackedTexts.decimalNumber(frame, body, word(at), word(at + Long.BYTES), rank, pageKey);
     }
     final int length = (int) (found >>> 32);
     if (!RowRecords.isNumberOfBytes(frame, (int) found, length)) {

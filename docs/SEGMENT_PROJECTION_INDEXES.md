@@ -2078,6 +2078,8 @@ That catalogue also defines the document-only lifecycle refinement;
 The retained-order proof is documented at
 [`ProjectionIndexChangeListener.collectIdentityOrderChanges`](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexChangeListener.java).
 
+The same catalogue owns the counters of row pages, `rowform.*`, which `sirix.rowform.workDiag` switches on.
+
 **Work-budget tests** assert on these counters and on the `# served:` route counters (§7.3): a load or query may not
 start doing materially more work, where a result check would see nothing. The catalog of counters, the tests, and the
 rules for adding or changing a budget are in `bundles/sirix-core/src/test/java/io/sirix/budget/README.md`.
