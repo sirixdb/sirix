@@ -8445,9 +8445,10 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     // A reused frame must not retain native payload or metadata from its previous logical page.
     clearSideSlots();
 
-    // Clear references
+    // Clear references and restore history
     references.clear();
     addedReferences = false;
+    olderFragmentChecksums = null;
 
     // Clear cached data
     clearSerializedCache();

@@ -147,4 +147,33 @@ final class XmlImportExactnessTest {
     }
     assertEquals(document, print(1));
   }
+
+  @Test
+  @Verifies("TXN-921")
+  void aRefusedNameOrNamespaceDoesNotTriggerAutoCommit() {
+    final String document = "<r xmlns:p=\"urn:p\">text</r>";
+    try (final XmlNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader(document), XmlNodeTrx.Commit.No);
+      writer.commit();
+    }
+    try (final XmlNodeTrx writer = session.beginNodeTrx(1)) {
+      final int revision = session.getMostRecentRevisionNumber();
+      writer.moveToFirstChild();
+      final long root = writer.getNodeKey();
+      writer.moveToFirstChild();
+      writer.setValue("pending");
+      final long sequence = writer.getMutationSequence();
+      assertThrows(SirixUsageException.class, () -> writer.setValue("\u0001"));
+      assertEquals(sequence, writer.getMutationSequence());
+      writer.moveTo(root);
+      assertThrows(RuntimeException.class, () -> writer.setName(new QNm("a b")));
+      assertEquals(sequence, writer.getMutationSequence());
+      assertThrows(SirixUsageException.class, () -> writer.insertNamespace(new QNm("urn:other", "p", "")));
+      assertEquals(revision, session.getMostRecentRevisionNumber());
+      assertEquals(sequence, writer.getMutationSequence());
+      assertEquals(root, writer.getNodeKey());
+      writer.rollback();
+      assertEquals(document, print(session.getMostRecentRevisionNumber()));
+    }
+  }
 }

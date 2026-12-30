@@ -19,6 +19,7 @@ import net.jqwik.api.Arbitrary;
 import net.jqwik.api.ForAll;
 import net.jqwik.api.Property;
 import net.jqwik.api.Provide;
+import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -219,6 +220,23 @@ final class OlderFragmentChecksumsWireTest {
         assertArrayEquals(checksums, forRead.getOlderFragmentChecksums());
         assertArrayEquals(checksums, forRevision.getOlderFragmentChecksums());
         assertNull(fresh.getOlderFragmentChecksums());
+      }
+    }
+  }
+
+  @Test
+  void aReusedRecordPageHasNoOlderFragments() {
+    try (final KeyValueLeafPage leaf = (KeyValueLeafPage) Kind.RECORD.page()) {
+      leaf.setOlderFragmentChecksums(new long[] {13L, 17L});
+      assertEquals(LIST_FLAG, write(leaf)[2] & LIST_FLAG);
+
+      leaf.reset();
+      leaf.setSlot(new byte[] {11, 12, 13}, 7);
+      OlderFragmentChecksums.requireStorable(new PageReference(), leaf);
+      final byte[] reused = write(leaf);
+      assertEquals(0, reused[2] & LIST_FLAG);
+      try (final Page reopened = read(new ByteArrayBytesIn(reused))) {
+        assertNull(reopened.getOlderFragmentChecksums());
       }
     }
   }

@@ -37,6 +37,7 @@ import io.sirix.io.StorageType;
 import io.sirix.io.bytepipe.ByteHandlerPipeline;
 import io.sirix.io.fault.PageReadCounts;
 import io.sirix.node.NodeKind;
+import io.sirix.node.SegmentDictionaryDirectoryNode;
 import io.sirix.node.ValueDictionaryEntryNode;
 import io.sirix.node.interfaces.DataRecord;
 import io.sirix.page.ChunkedBodyConfig;
@@ -382,6 +383,54 @@ final class ValuePageStoreConformanceTest {
             assertEquals(expected, value(reader, key), "value " + key + " of revision " + revision);
           }
         }
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void theDirectoryReservationSurvivesSeveralStorageEpochs(final boolean spill) {
+    create(DatabaseType.JSON, VersioningType.FULL);
+    final long reserved = SegmentDictionaryDirectoryNode.RESERVED_KEYS;
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(store());
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        final JsonNodeTrx trx = session.beginNodeTrx()) {
+      trx.insertObjectAsFirstChild();
+      final NodeStorageEngineWriter writer = (NodeStorageEngineWriter) trx.getStorageEngineWriter();
+      assertEquals(1, ValuePage.reserveProjectionValueKeys(reserved, writer));
+      for (int epoch = 0; epoch < 3; epoch++) {
+        final long key = reserved + 1 + epoch * 2L;
+        if (spill) {
+          writer.asyncFlushStorageEpoch();
+        } else {
+          writer.asyncFlush();
+        }
+        writer.awaitPendingAsyncFlush();
+        final ValuePage page = writer.getValuePage(writer.getActualRevisionRootPage());
+        assertNotNull(page);
+        assertEquals(key - 1, page.getLargestKey(ValuePage.PROJECTION_VALUES));
+        assertEquals(key, ValuePage.reserveProjectionValueKeys(2, writer));
+        ValuePage.putProjectionValue(new ValueDictionaryEntryNode(key, bytes("epoch " + epoch)), writer);
+      }
+      // The late directory write cannot collide with any of the intervening reservations.
+      assertNull(value(writer, SegmentDictionaryDirectoryNode.DIRECTORY_KEY));
+      ValuePage.putProjectionValue(new ValueDictionaryEntryNode(SegmentDictionaryDirectoryNode.DIRECTORY_KEY,
+          bytes("directory")), writer);
+      trx.commit();
+    }
+    Databases.clearGlobalCaches();
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(store());
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        final StorageEngineReader reader = session.beginStorageEngineReader(1)) {
+      final ValuePage page = reader.getValuePage(reader.getActualRevisionRootPage());
+      assertNotNull(page);
+      assertEquals(reserved + 6, page.getLargestKey(ValuePage.PROJECTION_VALUES));
+      assertEquals("directory", value(reader, SegmentDictionaryDirectoryNode.DIRECTORY_KEY));
+      assertNull(value(reader, reserved));
+      for (int epoch = 0; epoch < 3; epoch++) {
+        final long key = reserved + 1 + epoch * 2L;
+        assertEquals("epoch " + epoch, value(reader, key));
+        assertNull(value(reader, key + 1));
       }
     }
   }
@@ -786,6 +835,29 @@ final class ValuePageStoreConformanceTest {
     try (final var database = open(type, store()); final var session = database.beginResourceSession(RESOURCE)) {
       assertNull(place(session, 1));
       assertNotNull(place(session, 2));
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(DatabaseType.class)
+  void anUnreservedProjectionKeyDoesNotPrepareAValuePage(final DatabaseType type) {
+    create(type, VersioningType.FULL);
+    commit(type, transaction -> {
+      final StorageEngineWriter writer = transaction.getStorageEngineWriter();
+      assertThrows(IllegalArgumentException.class,
+          () -> ValuePage.putProjectionValue(new ValueDictionaryEntryNode(1, bytes("unreserved")), writer));
+      assertNull(writer.getValuePage(writer.getActualRevisionRootPage()));
+      addName(transaction, 0);
+    }, transaction -> assertEquals(1, addValue(transaction, "reserved")), transaction -> {
+      final StorageEngineWriter writer = transaction.getStorageEngineWriter();
+      assertThrows(IllegalArgumentException.class,
+          () -> ValuePage.putProjectionValue(new ValueDictionaryEntryNode(2, bytes("unreserved")), writer));
+      changeText(transaction, "changed");
+    });
+    try (final var database = open(type, store()); final var session = database.beginResourceSession(RESOURCE)) {
+      assertNull(place(session, 1));
+      assertNotNull(place(session, 2));
+      assertEquals(place(session, 2), place(session, 3));
     }
   }
 

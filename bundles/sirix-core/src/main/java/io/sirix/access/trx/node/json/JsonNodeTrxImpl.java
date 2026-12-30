@@ -248,7 +248,8 @@ final class JsonNodeTrxImpl extends
   private final ObjectNameQNmCache nameToQNm = new ObjectNameQNmCache();
 
   /**
-   * Transaction-local, bounded cache for the immutable {@link QNm}s used by path-summary lookups.
+   * Transaction-local, bounded cache of validated immutable {@link QNm}s used by object-key writes
+   * and path-summary lookups.
    *
    * <p>
    * The cache deliberately remains valid across commits: a {@code QNm} depends only on the JSON field
@@ -268,6 +269,7 @@ final class JsonNodeTrxImpl extends
       requireNonNull(name);
 
       if (name.length() > MAX_CACHED_NAME_LENGTH) {
+        Utf8.check(name);
         return new QNm(name);
       }
 
@@ -276,6 +278,7 @@ final class JsonNodeTrxImpl extends
         return cachedName;
       }
 
+      Utf8.check(name);
       if (names.size() >= MAX_CACHED_NAMES) {
         names.clear();
       }
@@ -1083,6 +1086,7 @@ final class JsonNodeTrxImpl extends
       if (kind != NodeKind.OBJECT && kind != NodeKind.OBJECT_NAMED_OBJECT) {
         throw new SirixUsageException("Insert is not allowed if current node is not an object node!");
       }
+      final QNm name = nameToQNm.qNmFor(key);
       checkAccessAndCommitForInsert();
 
       final StructNode structNode = nodeReadOnlyTrx.getStructuralNodeView();
@@ -1090,7 +1094,7 @@ final class JsonNodeTrxImpl extends
       final long leftSibKey = Fixed.NULL_NODE_KEY.getStandardProperty();
       final long rightSibKey = structNode.getFirstChildKey();
 
-      final long objectKeyPathNodeKey = getPathNodeKey(parentKey, key, NodeKind.OBJECT_NAMED_OBJECT);
+      final long objectKeyPathNodeKey = getPathNodeKey(parentKey, name, NodeKind.OBJECT_NAMED_OBJECT);
       // OBJECT_NAMED_ARRAY plays both OBJECT_KEY and ARRAY roles.
       // The path summary still needs the anonymous-array (`__array__/ARRAY`) layer so user paths
       // like `/features/[]/...` resolve. Anchor the fused node's pathNodeKey at the ARRAY layer
@@ -1231,20 +1235,13 @@ final class JsonNodeTrxImpl extends
    * @param kind the node kind
    * @return the path node key, or 0 if path summary is not built
    */
-  private long getPathNodeKey(final long restoreNodeKey, final String name, final NodeKind kind) {
-    if (!buildPathSummary) {
-      return 0;
-    }
-    return getPathNodeKey(restoreNodeKey, nameToQNm.qNmFor(name), kind);
-  }
-
   private long getPathNodeKey(final long restoreNodeKey, final QNm name, final NodeKind kind) {
     if (buildPathSummary) {
       moveToParentObjectKeyArrayOrDocumentRoot();
       try {
         return pathSummaryWriter.getPathNodeKey(name, kind);
       } finally {
-        // Also when the name is refused: a call that fails leaves the cursor where it was.
+        // A failed lookup must leave the cursor where it was.
         nodeReadOnlyTrx.moveTo(restoreNodeKey);
       }
     }
@@ -1256,15 +1253,6 @@ final class JsonNodeTrxImpl extends
    * the document cursor. The fallback retains legacy-record support for a sibling without a usable
    * path node key.
    */
-  private long getPathNodeKeyForNamedSibling(final long restoreNodeKey, final String name, final NodeKind siblingKind,
-      final long siblingPathNodeKey, final NodeKind pathKind) {
-    if (!buildPathSummary) {
-      return 0;
-    }
-    return getPathNodeKeyForNamedSibling(restoreNodeKey, nameToQNm.qNmFor(name), siblingKind, siblingPathNodeKey,
-        pathKind);
-  }
-
   private long getPathNodeKeyForNamedSibling(final long restoreNodeKey, final QNm name, final NodeKind siblingKind,
       final long siblingPathNodeKey, final NodeKind pathKind) {
     if (!buildPathSummary) {
@@ -1435,6 +1423,7 @@ final class JsonNodeTrxImpl extends
       if (!kind.playsObjectKeyRole()) {
         throw new SirixUsageException("Insert is not allowed if current node is not an object key node!");
       }
+      final QNm name = nameToQNm.qNmFor(key);
       checkAccessAndCommitForInsert();
 
       final StructNode currentNode = nodeReadOnlyTrx.getStructuralNodeView();
@@ -1444,7 +1433,7 @@ final class JsonNodeTrxImpl extends
       final long siblingPathNodeKey = nodeReadOnlyTrx.getPathNodeKey();
 
       final long objectKeyPathNodeKey =
-          getPathNodeKeyForNamedSibling(rightSibKey, key, kind, siblingPathNodeKey, NodeKind.OBJECT_NAMED_OBJECT);
+          getPathNodeKeyForNamedSibling(rightSibKey, name, kind, siblingPathNodeKey, NodeKind.OBJECT_NAMED_OBJECT);
       // array-valued field needs the `__array__/ARRAY` path-summary layer
       // anchored under the OBJECT_KEY layer the field name created. Anchor the fused node's
       // pathNodeKey at the ARRAY layer so child fields (`/foo/[]/bar`) resolve correctly.
@@ -1680,6 +1669,7 @@ final class JsonNodeTrxImpl extends
       if (!kind.playsObjectKeyRole()) {
         throw new SirixUsageException("Insert is not allowed if current node is not an object key node!");
       }
+      final QNm name = nameToQNm.qNmFor(key);
       checkAccessAndCommitForInsert();
 
       final StructNode currentNode = nodeReadOnlyTrx.getStructuralNodeView();
@@ -1689,7 +1679,7 @@ final class JsonNodeTrxImpl extends
       final long siblingPathNodeKey = nodeReadOnlyTrx.getPathNodeKey();
 
       final long objectKeyPathNodeKey =
-          getPathNodeKeyForNamedSibling(leftSibKey, key, kind, siblingPathNodeKey, NodeKind.OBJECT_NAMED_OBJECT);
+          getPathNodeKeyForNamedSibling(leftSibKey, name, kind, siblingPathNodeKey, NodeKind.OBJECT_NAMED_OBJECT);
       // array-valued field needs the `__array__/ARRAY` path-summary layer
       // anchored under the OBJECT_KEY layer the field name created.
       final long pathNodeKey = (valueKind == NodeKind.ARRAY && buildPathSummary)
@@ -1746,6 +1736,7 @@ final class JsonNodeTrxImpl extends
       }
 
       final byte[] text = textOf(value);
+      final QNm name = nameToQNm.qNmFor(key);
       checkAccessAndCommitForInsert();
 
       final StructNode structNode = nodeReadOnlyTrx.getStructuralNodeView();
@@ -1754,7 +1745,7 @@ final class JsonNodeTrxImpl extends
       final long leftSibKey = Fixed.NULL_NODE_KEY.getStandardProperty();
       final long rightSibKey = structNode.getFirstChildKey();
 
-      final long pathNodeKey = getPathNodeKey(parentKey, key, NodeKind.OBJECT_NAMED_OBJECT);
+      final long pathNodeKey = getPathNodeKey(parentKey, name, NodeKind.OBJECT_NAMED_OBJECT);
 
       final SirixDeweyID id = deweyIDManager.newFirstChildID();
 
@@ -1808,6 +1799,7 @@ final class JsonNodeTrxImpl extends
       }
 
       final byte[] text = textOf(value);
+      final QNm name = nameToQNm.qNmFor(key);
       checkAccessAndCommitForInsert();
 
       final StructNode currentNode = nodeReadOnlyTrx.getStructuralNodeView();
@@ -1818,7 +1810,7 @@ final class JsonNodeTrxImpl extends
       final long siblingPathNodeKey = nodeReadOnlyTrx.getPathNodeKey();
 
       final long pathNodeKey =
-          getPathNodeKeyForNamedSibling(leftSibKey, key, kind, siblingPathNodeKey, NodeKind.OBJECT_NAMED_OBJECT);
+          getPathNodeKeyForNamedSibling(leftSibKey, name, kind, siblingPathNodeKey, NodeKind.OBJECT_NAMED_OBJECT);
 
       final SirixDeweyID id = deweyIDManager.newRightSiblingID();
 
@@ -1982,6 +1974,7 @@ final class JsonNodeTrxImpl extends
       }
 
       final byte[] text = textOf(value);
+      final QNm name = nameToQNm.qNmFor(key);
       checkAccessAndCommitForInsert();
 
       final StructNode currentNode = nodeReadOnlyTrx.getStructuralNodeView();
@@ -1991,7 +1984,7 @@ final class JsonNodeTrxImpl extends
       final long siblingPathNodeKey = nodeReadOnlyTrx.getPathNodeKey();
 
       final long pathNodeKey =
-          getPathNodeKeyForNamedSibling(rightSibKey, key, kind, siblingPathNodeKey, NodeKind.OBJECT_NAMED_OBJECT);
+          getPathNodeKeyForNamedSibling(rightSibKey, name, kind, siblingPathNodeKey, NodeKind.OBJECT_NAMED_OBJECT);
 
       final SirixDeweyID id = deweyIDManager.newLeftSiblingID();
       final long nodeKey =
@@ -2322,9 +2315,6 @@ final class JsonNodeTrxImpl extends
       if (!kind.playsObjectKeyRole())
         throw new SirixUsageException("Replacing is only permitted for record object key nodes.");
 
-      checkAccessAndCommit();
-      final long nodeKey = getNodeKey();
-
       // Phase 4: every record reaching this point is a fused OBJECT_NAMED_* (kindIds 48-53).
       // The fused record IS both the field name and the value (primitive leaves carry inline
       // payload; structural variants carry a name + nested subtree). Replacing the value means
@@ -2342,6 +2332,8 @@ final class JsonNodeTrxImpl extends
       final ObjectRecordValue<?> newValue = text == null
           ? value
           : new ByteStringValue(text);
+      checkAccessAndCommit();
+      final long nodeKey = getNodeKey();
       final String keyName = getName().getLocalName();
       final DiffTuple pending = updateOperationsUnordered.get(nodeKey);
       final long oldValueNodeKey = pending != null && pending.getDiff() == DiffFactory.DiffType.REPLACEDNEW
@@ -2394,6 +2386,7 @@ final class JsonNodeTrxImpl extends
       return true;
     }
     if (kind == NodeKind.OBJECT_NAMED_NULL && value instanceof NullValue) {
+      checkAccessAndCommit();
       return true;
     }
     return false;
@@ -3994,15 +3987,13 @@ final class JsonNodeTrxImpl extends
       if (!currentKind.playsObjectKeyRole()) {
         throw new SirixUsageException("Not allowed if current node is not an object key node!");
       }
-      checkAccessAndCommit();
-
       final QNm renamed = nameToQNm.qNmFor(key);
+      checkAccessAndCommit();
       if (renamed.equals(nodeReadOnlyTrx.getName())) {
         // No-op rename: nothing changes, so no listener may observe a structural episode —
         // notifying here would (correctly) reject the call during an append-only bulk load.
         return this;
       }
-      Utf8.check(key);
       final JsonHashingMutation hashes = ((JsonNodeHashing) nodeHashing).mutation();
       final boolean updateHashes = (!nodeHashing.isBulkInsert() || nodeHashing.isAutoCommit()) && hashes.begin();
       final ImmutableJsonNode node = (ImmutableJsonNode) nodeReadOnlyTrx.getStructuralNode();
