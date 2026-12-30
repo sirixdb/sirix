@@ -94,6 +94,11 @@ public final class FaultInjectingStorage implements IOStorage {
   }
 
   @Override
+  public boolean mayRefuseToShortenFiles() {
+    return delegate.mayRefuseToShortenFiles();
+  }
+
+  @Override
   public RevisionIndexHolder getRevisionIndexHolder() {
     return delegate.getRevisionIndexHolder();
   }

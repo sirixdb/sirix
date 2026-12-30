@@ -3922,3 +3922,23 @@ records use the structural sibling/child generators instead. Thus no admissible 
 reaches the guard with a zero final division. The two comparisons execute the same branch and the
 same encoding and refusal operations, with identical persisted bytes, work and allocation. The
 protected helper is internal to the two node transaction implementations."""
+
+# TXN-404: the order of a truncation's announcement and its look at the open readers.
+[[mutant]]
+class = "io.sirix.access.trx.node.TruncationFence"
+method = "beginRemoval"
+descriptor = "(I)Lio/sirix/access/trx/node/InternalResourceSession$RevisionRemoval;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [21]
+description = "removed call to java/lang/invoke/VarHandle::fullFence"
+kind = "equivalent"
+checked_at = "ab062d4974f641a9008c9494cd7fc3e8ac86ca40"
+justification = """TXN-404 needs the write of the volatile field admission to precede the reads
+of the reader maps that follow it. The fence states this order, because the Java memory model does
+not promise it for the acquire reads with which ConcurrentHashMap iterates. The runtimes SirixDB
+supports give the same order without it: HotSpot follows a volatile store on x86-64 with a full
+barrier, and on AArch64 it uses STLR, which a later LDAR (its acquire read) cannot overtake. Every
+interleaving therefore has the same outcome with and without the call: the truncation finds the
+registered reader, or the reader finds the changed admission. No result, error or persisted state
+differs, and the call runs once per truncation, never when a reader opens. It stays as the
+documented guarantee for a runtime that orders less."""

@@ -8,6 +8,7 @@ import io.sirix.api.StorageEngineWriter;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.exception.SirixRevisionInUseException;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexDefs;
 import io.sirix.index.IndexType;
@@ -117,7 +118,7 @@ public final class DerivedIndexMaintainer implements AutoCloseable {
     if (resources.putIfAbsent(source.getResourcePath(), resource) != null) {
       throw new IllegalStateException("Source is already registered with the derived maintainer");
     }
-    ((InternalResourceSession<?, ?>) source).addRevisionListener(resource);
+    ((InternalResourceSession<?, ?>) source).addRevisionSignal(resource);
     LockSupport.unpark(worker);
     return resource;
   }
@@ -527,7 +528,8 @@ public final class DerivedIndexMaintainer implements AutoCloseable {
       return advance(true, maxRevisions);
     }
 
-    private boolean advance(final boolean manual) {
+    /** Whether a pass made progress; after one that did not, the worker waits before it tries again. */
+    boolean advance(final boolean manual) {
       return advance(manual, 8);
     }
 
@@ -538,12 +540,19 @@ public final class DerivedIndexMaintainer implements AutoCloseable {
           return false;
         }
         return maintain(manual, maxRevisions);
+      } catch (final SirixRevisionInUseException refused) {
+        // Only the rewind truncates. It stays pending and maintenance healthy: the next pass retries,
+        // as someone still reads a derived revision that has to go.
+        if (manual) {
+          throw refused;
+        }
+        LOGGER.debug("Derived rewind postponed for {}", source.getResourcePath(), refused);
       } catch (final RuntimeException | Error exception) {
         poison(exception);
-        return false;
       } finally {
         historyLock.unlock();
       }
+      return false;
     }
 
     private boolean maintain(final boolean manual, final int maxRevisions) {
@@ -855,7 +864,7 @@ public final class DerivedIndexMaintainer implements AutoCloseable {
       try {
         closed = true;
         progress.signalAll();
-        ((InternalResourceSession<?, ?>) source).removeRevisionListener(this);
+        ((InternalResourceSession<?, ?>) source).removeRevisionSignal(this);
         if (writer != null) {
           // spec: TXN-706 clause 7 -- a writer that a failed cleanup or barrier ended refuses a rollback.
           ((InternalNodeTrx<?>) writer).abort();

@@ -204,6 +204,13 @@
   An XML collection answers a selection by revision or instant with the document that exists when
   the selection is evaluated. A document kept from before a truncation, or whose reader is closed,
   is not answered again, and an instant is resolved for every selection.
+- Settle [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate). The entry names what
+  can hold a removed revision, the error that names the holders (`SirixRevisionInUseException`), how
+  opening a reader and the check of a truncate are coordinated without a lock on the read path, how
+  the engine's own truncations behave, and that another process is not covered. The decided rule is
+  unchanged. It also says that state a process derived from a revision is never used for another
+  revision with the same number, that the refusal names the remedy, and that a query compile chain
+  holds the readers it keeps.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every
