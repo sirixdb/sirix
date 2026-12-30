@@ -330,7 +330,11 @@ The measurement that led to these forms, with the ones that were not built, is `
 - **Two longs of a value record** say how to read a packed column; `PackedTexts` has their bits. Bit 63 of the second one says that the column is packed. **Whoever reads these longs directly
   has to ask that bit first.**
 - **`PackedLane`** is the view for scans, reused from column to column: `find` codes a constant once and says whether to compare codes or bytes, `selectText` does both,
-  `textOfRow` gives place and length without decoding, `numbers` and `decimals` give numbers without a text in between.
+  `textOfRow` gives place and length without decoding, `numbers` and `decimals` give numbers without a text in between. Nothing uses it at the moment: the
+  scans read packed columns through `RowLanes`, which compares codes where there is a dictionary and the written texts elsewhere. It stays for a scan that wants numbers from a text
+  column without a text, and goes if the scans are finished without that.
+- **Tests of the scans on packed columns.** `RowLanesConformanceTest.aFieldOfAPageWithPackedColumns` reads 1,000 random pages with every packed form through `RowLanes`, alone and merged with others, against the model.
+  The pages of its other tests have hardly any packed column.
 
 **For whoever puts the row form together.** The writer's branch has the repair of `RowRecords.readNumber` since `3cb4327c`. Every state before it stores a decimal, a float or a whole number of more than
 64 bits with foreign bytes when its page has a symbol table of FSST, and such a page cannot be read afterwards
@@ -1113,7 +1117,7 @@ This branch puts the row form together as one change. It has the reader (`de26e0
 joined format with main (`8c9db4a3a`). Whoever goes on with one of them takes this branch first. What is different here:
 
 - **Reader.** Its tables of counts stand; those of the writer for the same reads are gone. The test of the slot lookup that no longer exists was not taken over.
-- **Scans.** The requirement of the scans is FMT-279 here. The branch calls it FMT-274, a number that the value page has. `RowLanes.textsOfPage` opens packed columns:
+- **Scans.** The requirement of the scans is FMT-279 here. The branch had another number for it, which the value page has. `RowLanes.textsOfPage` opens packed columns:
   a lane without a dictionary gives its own texts, and a dictionary that several shapes share is gone through once. `RowPage.isOfOneShape` had no user left and is gone, with its test.
 - **Packed columns.** The page writes their texts out with the places of the values, when the first reader needs one, and not when it is opened (FMT-272, rule 3). `RowPage` keeps the leaner fields of the reader, without `pageKey` and `lanesAt`. The reads of `PackedTexts` are counted by `RowFormDiagnostics`.
 - **Tests.** `ArrayContainsScopeDifferentialTest` has `@SlottedPages` on three more tests, which look into the slotted column route.

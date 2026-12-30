@@ -100,6 +100,19 @@ final class RowLanesConformanceTest {
     checkFields(random, fragments, shapes);
   }
 
+  /** The same with columns that are packed in every form, alone and beside fragments without them. */
+  @Property(tries = 1_000)
+  void aFieldOfAPageWithPackedColumns(@ForAll final long seed) {
+    final Random random = new Random(seed);
+    final List<List<RowRecordFixture>> fragments = new ArrayList<>();
+    for (int i = random.nextInt(3); i >= 0; i--) {
+      fragments.add(random.nextInt(4) == 0
+          ? objects(random)
+          : PackedColumnFixture.random(random));
+    }
+    checkFields(random, fragments, new ShapeAppender(ShapeTable.EMPTY));
+  }
+
   private void checkFields(final Random random, final List<List<RowRecordFixture>> fragments,
       final ShapeAppender shapes) {
     final Map<Integer, RowRecordFixture> inRows = new TreeMap<>();
