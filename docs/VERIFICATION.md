@@ -821,9 +821,10 @@ The opt-in [Gradle configuration](../gradle/pr-mutation.gradle) uses the existin
 executes `:sirix-pit-changed-lines:test`, including its adversarial tests and ordering proof
 against the pinned PIT release, without allocating another runner.
 
-Each module is analysed by exactly one PIT invocation, so its slow test scope is covered once per
-run. The single-use daemon described [above](#pr-mutation-testing) has a bounded heap
-(`-Dorg.gradle.jvmargs=-Xmx3g`), rather than the workstation-sized heap in `gradle.properties`.
+Each module is analysed by one PIT invocation per part, collecting its complete selected coverage
+baseline each time. The single-use daemon described [above](#pr-mutation-testing) uses the heap
+limit owned by [CONV-207](../spec/CONV-conventions.md#conv-207--a-mutation-analysis-divided-over-jobs),
+rather than the workstation-sized heap in `gradle.properties`.
 The PR mutation job uses the Build job's Error Prone compiler
 inputs and restores its compiled output plus project-local Gradle task history. The existing
 output cache remains shared as before; a separate PR-only history archive supplies `.gradle`
