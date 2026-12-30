@@ -325,10 +325,6 @@ final class ImportLines {
     return true;
   }
 
-  boolean isString() {
-    return at('"');
-  }
-
   long integer() {
     final String number = number();
     try {
