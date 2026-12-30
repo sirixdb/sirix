@@ -2499,16 +2499,16 @@ class = "io.sirix.index.aggregate.TemporalAggregateParts$Part"
 method = "endpointsThrough"
 descriptor = "(J)I"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [51]
+indexes = [62]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "7c799e0a47e4d3ace2b26a5e29f79fff9f4f75ba"
-justification = """FMT-604: a part repeats eight bytes between neighbouring chunks, so an endpoint of at most 64 bits
-that starts with chunk 1 is whole in chunk 0, too. lastStart > STRIDE_BITS becomes >=, which differs
-only when the last endpoint starts exactly with chunk 1. The last chunk to look at is then
-(STRIDE_BITS - 1) / STRIDE_BITS = 0, so the mutant selects chunk 0, which is already open, and counts
-in all endpoints as the original does. No other chunk is read and the answer is the same; at this
-single boundary input the mutant makes one extra constant-time step, the selection of the open chunk."""
+checked_at = "778e471a7159906af988d531a5bec900a187a17f"
+justification = """FMT-604: last is the last chunk in which an endpoint can start, and never more than the last chunk
+of the part. last > 0 becomes last >= 0, which differs only for last == 0, a part whose endpoints all
+start in chunk 0. The mutant then looks for the chunk among chunk 0 alone, where the search loop does
+not run, takes all endpoints because the chunk is the last one, and selects chunk 0, which is already
+open. No other chunk is read and the answer is the same; for this input the mutant makes one extra
+constant-time step, the selection of the open chunk."""
 
 [[mutant]]
 class = "io.sirix.index.aggregate.TemporalAggregateParts$TreeVectors"

@@ -17,7 +17,7 @@
 #   cold    timed pairs behind an eviction of the stores
 #   write   timed pairs of commits and loads
 #   checksums  what the checksums of FMT-249 cost alone. Not part of a run without a stage. The arms are
-#           the commit before them and the candidate, in <directory>/checksums; counts, cold and write runs
+#           the commit that added them and its parent, in <directory>/checksums; counts, cold and write runs
 #           of the kits that read index leaves, older fragments and overflow pages
 #
 #   kit                 part of the format                 warm            cold   write
@@ -276,15 +276,14 @@ for stage in "${stages[@]}"; do
   case $stage in warm* | cold* | write* | checksums) require_conditions && break ;; esac
 done
 
-# The driver itself on a pair of its own, so that nothing but the checksums differs.
+# The commit that added the checksums against its parent, with the driver and the kits of that commit, so that
+# nothing but the checksums differs: the commits behind it change the same reads and commits.
 checksums() {
-  local before=${BEFORE_CHECKSUMS:-} added kit chosen=() parts=()
-  if [[ -z $before ]]; then
-    added=$(git -C "$root" log --diff-filter=A --format=%H "$candidate" -- \
-      bundles/sirix-core/src/main/java/io/sirix/page/OverflowReferences.java | tail -1)
-    [[ -n $added ]] || die "$candidate has no checksums of FMT-249; name BEFORE_CHECKSUMS"
-    before=$added^
-  fi
+  local before=${BEFORE_CHECKSUMS:-} added kit chosen=() parts=() tree=$out/checksums-driver
+  added=$(git -C "$root" log --diff-filter=A --format=%H "$candidate" -- \
+    bundles/sirix-core/src/main/java/io/sirix/page/OverflowReferences.java | tail -1)
+  [[ -n $added ]] || die "$candidate has no checksums of FMT-249"
+  [[ -n $before ]] || before=$added^
   for kit in hot-leaf projection-forms node-history parent-page; do
     [[ " ${kits[*]} " == *" $kit "* ]] || continue
     chosen+=("$kit")
@@ -294,8 +293,12 @@ checksums() {
     [[ " ${chosen[*]} " != *" $kit "* ]] || parts+=("write-$kit")
   done
   ((${#parts[@]})) || die "none of the kits ${kits[*]} reads what FMT-249 changes"
-  env -u BEFORE_CHECKSUMS BASELINE="$before" CANDIDATE="$candidate" KITS="${chosen[*]}" \
-    "$scripts/format-integration-timing.sh" "$out/checksums" "${parts[@]}"
+  if [[ ! -d $tree ]]; then
+    git clone --quiet --shared --no-checkout "$root" "$tree"
+    git -C "$tree" checkout --quiet --detach "$added"
+  fi
+  (cd "$tree" && env -u BEFORE_CHECKSUMS BASELINE="$before" CANDIDATE="$added" KITS="${chosen[*]}" \
+    bundles/sirix-benchmarks/scripts/format-integration-timing.sh "$out/checksums" "${parts[@]}")
 }
 
 failed=()

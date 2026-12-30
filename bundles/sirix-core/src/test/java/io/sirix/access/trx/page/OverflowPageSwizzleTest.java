@@ -8,35 +8,45 @@ import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.cache.IndexLogKey;
+import io.sirix.index.IndexType;
 import io.sirix.index.projection.GlobalValueDictionary;
 import io.sirix.index.projection.GlobalValueDictionaryWriter;
 import io.sirix.node.ValueDictionaryValueBlockNode;
+import io.sirix.page.KeyValueLeafPage;
+import io.sirix.page.OverflowPage;
+import io.sirix.page.PageReference;
 import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Overflow records of a DOCUMENT page are swizzled onto their reference (sibling walks over large
- * values re-resolve them on every step, #1076); overflow records of an INDEX page are not. A
- * swizzled page lives as long as the record page owning the reference stays cached, and that cache
- * weighs slot memory only — on the projection value dictionary, whose 64 KiB blocks are all
- * overlong, the swizzle pinned every block ever walked (3.9 GB after two 100M-row dictionary walks)
- * beside the weighed dictionary record cache that exists to bound exactly that retention.
+ * Document overflow pages stay on their references within the shared budget. The dictionary has its
+ * own weighed record cache and reads index pages unpinned.
  */
+@Verifies("MEM-204")
+@Isolated
 final class OverflowPageSwizzleTest {
 
   private static final String RESOURCE_NAME = "overflowSwizzleResource";
   private static final Path DATABASE_PATH = JsonTestHelper.PATHS.PATH1.getFile();
 
-  /** Enough dictionary entries for several 64 KiB value blocks, every one an overlong NAME record. */
+  /** Enough dictionary entries for several 64 KiB value blocks, every one an overlong VALUE record. */
   private static final int ENTRIES = 3_000;
 
   /** A string value far past the inline record limit, so the DOCUMENT record is overlong too. */
@@ -79,17 +89,16 @@ final class OverflowPageSwizzleTest {
   }
 
   @Test
-  @DisplayName("dictionary blocks are read without being pinned; the document's overflow record is swizzled")
-  void indexOverflowPagesAreNotPinned() {
+  @DisplayName("dictionary reads are unpinned and document overflow reads reuse their payload")
+  void documentOverflowPagesReuseTheirPayload() {
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(DATABASE_PATH);
         final JsonResourceSession session = database.beginResourceSession(RESOURCE_NAME)) {
       final long headerKey = build(session);
       try (final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx()) {
         final var reader = rtx.getStorageEngineReader();
 
-        // Every dictionary value, so every value block (an overlong NAME record) is read from storage
+        // Every dictionary value, so every value block (an overlong VALUE record) is read from storage
         // at least once — through the bounded record cache, never pinned on the page's reference.
-        final long swizzledBefore = NodeStorageEngineReader.overflowPagesSwizzled();
         final long unpinnedBefore = NodeStorageEngineReader.overflowPagesReadUnpinned();
         long totalBytes = 0;
         for (int id = 1; id <= ENTRIES; id++) {
@@ -101,12 +110,8 @@ final class OverflowPageSwizzleTest {
             "the fixture must span more than one value block: " + totalBytes + " B");
         final long unpinnedByDictionary = NodeStorageEngineReader.overflowPagesReadUnpinned() - unpinnedBefore;
         assertTrue(unpinnedByDictionary >= 1,
-            "dictionary blocks are overlong NAME records and must have been read unpinned: " + unpinnedByDictionary);
-        assertEquals(0L, NodeStorageEngineReader.overflowPagesSwizzled() - swizzledBefore,
-            "no NAME-index overflow page may be swizzled onto its reference");
-
-        // The document's over-long string: an overflow DOCUMENT record, swizzled for navigation.
-        final long swizzledBeforeDocument = NodeStorageEngineReader.overflowPagesSwizzled();
+            "dictionary blocks are overlong VALUE records and must have been read unpinned: " + unpinnedByDictionary);
+        // Document reads can retain the carrier within the byte budget.
         final long unpinnedBeforeDocument = NodeStorageEngineReader.overflowPagesReadUnpinned();
         rtx.moveToDocumentRoot();
         assertTrue(rtx.moveToFirstChild(), "object");
@@ -115,11 +120,65 @@ final class OverflowPageSwizzleTest {
         // as its child. Either way the record carrying the value is the overlong one.
         rtx.moveToFirstChild();
         assertEquals(BIG_VALUE_CHARS, rtx.getValue().length(), "the over-long value round-trips");
-        assertTrue(NodeStorageEngineReader.overflowPagesSwizzled() - swizzledBeforeDocument >= 1,
-            "an overflow DOCUMENT record must be swizzled onto its reference");
-        assertEquals(0L, NodeStorageEngineReader.overflowPagesReadUnpinned() - unpinnedBeforeDocument,
-            "a DOCUMENT overflow read is never the unpinned kind");
+        assertEquals(unpinnedBeforeDocument, NodeStorageEngineReader.overflowPagesReadUnpinned());
+        final long nodeKey = rtx.getNodeKey();
+        final var pageKey = new IndexLogKey(IndexType.DOCUMENT, reader.pageKey(nodeKey, IndexType.DOCUMENT), -1,
+            rtx.getRevisionNumber());
+        final var page = (KeyValueLeafPage) ((NodeStorageEngineReader) reader).getRecordPage(pageKey, true).page();
+        final var reference = page.getPageReference(nodeKey);
+        assertNotNull(reference, "the fixture uses an overflow reference");
+        assertTrue(reference.getKey() >= 0, "the overflow record is stored");
+        final OverflowPage payload = assertInstanceOf(OverflowPage.class, reference.getPage());
+        rtx.moveToDocumentRoot();
+        assertTrue(rtx.moveTo(nodeKey));
+        assertEquals(BIG_VALUE_CHARS, rtx.getValue().length());
+        assertSame(payload, reference.getPage());
+        final var manager = reader.getBufferManager();
+        assertTrue(page.tryAcquireGuard());
+        try {
+          manager.getRecordPageCache().clear();
+          manager.getRecordPageFragmentCache().clear();
+          assertFalse(page.isClosed());
+          assertNull(reference.getPage(), "eviction releases the retained carrier even with a guard");
+          assertEquals(BIG_VALUE_CHARS, rtx.getValue().length());
+        } finally {
+          page.releaseGuard();
+        }
       }
     }
   }
+
+  @Test
+  void closingLastResourceSessionDetachesStoredPayload() {
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(DATABASE_PATH)) {
+      final String value = "x".repeat(BIG_VALUE_CHARS);
+      final long nodeKey;
+      final PageReference reference;
+      try (final JsonResourceSession session = database.beginResourceSession(RESOURCE_NAME)) {
+        try (final JsonNodeTrx writer = session.beginNodeTrx()) {
+          writer.insertArrayAsFirstChild();
+          nodeKey = writer.insertStringValueAsFirstChild(value).getNodeKey();
+          writer.commit();
+        }
+        try (final JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
+          assertTrue(reader.moveTo(nodeKey));
+          assertEquals(value, reader.getValue());
+          final var storage = reader.getStorageEngineReader();
+          final var key = new IndexLogKey(IndexType.DOCUMENT, storage.pageKey(nodeKey, IndexType.DOCUMENT), -1,
+              reader.getRevisionNumber());
+          final var page = (KeyValueLeafPage) ((NodeStorageEngineReader) storage).getRecordPage(key, true).page();
+          reference = page.getPageReference(nodeKey);
+          assertNotNull(reference);
+          assertInstanceOf(OverflowPage.class, reference.getPage());
+        }
+      }
+      assertNull(reference.getPage());
+      try (final JsonResourceSession session = database.beginResourceSession(RESOURCE_NAME);
+          final JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
+        assertTrue(reader.moveTo(nodeKey));
+        assertEquals(value, reader.getValue());
+      }
+    }
+  }
+
 }
