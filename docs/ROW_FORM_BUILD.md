@@ -667,15 +667,20 @@ since were measured again, together with the reader:
 | `RowPageDirectory`, `RowLaneEncoder`, `RowPageDecoder`, `ShapeEntry` | 811 | 808 | 3 with an entry |
 | `TimestampText` | 240 | 240 | |
 | Node views and their factory, the methods for rows | 54 | 54 | |
-| Record path of the engine, on the lines of this change | 43 | 41, and 1 by a test written after the run | a condition inside a debug message |
-| Cursor, on the lines of this change | 70 | 68, and 2 by tests of this change | |
+| Record path of the engine, on the lines of the reader | 43 | 41, and 1 by a test written after the run | a condition inside a debug message |
+| Cursor, on the lines of the reader | 70 | 68, and 2 by tests of this change | |
+| **Late copies, on the lines that changed since:** `RowPage`, `RowRecord` | 139 | 135 | 2 with an entry, 2 open |
+| the same: the 12 node views | 501 | 497, and 4 by tests written after the run | |
+| the same: cursor | 59 | 58, and 1 by a test written after the run | |
+| the same: record path of the engine and node factory | 35 | 35 | |
+| the same: `KeyValueLeafPage` | 9 | 9 | |
 
 The first two lines are from repeated runs. In the runs before, one test of `RowLeafConformanceTest` failed by chance and claimed mutants that no test had found
 ([write-up](postmortems/test-read-behind-the-record.md)). The numbers that this document had for the first reader and these classes had the same
 fault. With the test repaired, eleven more survivors came to light; tests find ten of them now, and one has an entry. The other lines did not use that test.
 
-Mutants that tests found only after a run were also put into the source by hand, one after the other, and a test failed for each. One of
-them is found by an allocation test that cannot run in PIT.
+Mutants that tests found only after a run were also put into the source by hand, one after the other, and a test failed for each. Those that
+only cost memory are found by `RowReadAllocationBudgetTest`, which has a process of its own and cannot run in PIT.
 
 Four of the survivors were more than work; the code was right, but no test held it. Three belong to the check of the links at opening: a parent in front of
 node 0 in a damaged shape table, a link behind the largest node key, and a row of the page that was opened before. The fourth is a listed link. A reader that has read the last listed value looks behind it first; a bound that is off by one would read the
@@ -689,6 +694,8 @@ The run over the late copies found 138 mutants of the node views that no test ca
 fault: a copy that gets another key read another record ([write-up](postmortems/late-copy-with-another-key.md)). A test gives a page back at each single read of a copy,
 through `RowFormDiagnostics.atPageRead`, once with other bytes in the memory and once with the same, so that every check for a page that is gone is found. The shorter way to a page in memory
 costs only work when it is not taken; `ROW_LONG_WAYS_TO_PAGES` counts that.
+
+Five entries for `setParentKey` are confirmed again: the setters have a line for late copies now, behind the branch that the entries are about.
 
 **Two mutants are open and have no entry:** the fences in `RowPage.close` and `RowPage.requireOpen`. They order the reads of a copy and the look whether its page is still there
 between threads. No test can show their absence on this processor, and they are not without effect on others, so neither kind of entry of CONV-201 says the truth. The lane of a pull request

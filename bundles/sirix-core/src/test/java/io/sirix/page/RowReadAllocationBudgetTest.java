@@ -25,12 +25,14 @@ import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.index.IndexType;
 import io.sirix.node.NodeKind;
 import io.sirix.node.interfaces.FlyweightNode;
+import io.sirix.node.json.StringNode;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 
 import java.lang.management.ManagementFactory;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -269,6 +271,77 @@ final class RowReadAllocationBudgetTest {
           assertTrue(bytes <= 231L * COPIES, COPIES + " copies of " + kind + " take " + bytes + " bytes");
         }
       }
+    }
+  }
+
+  /** Whether a text is the one that is looked for can be said without taking it out of the page. */
+  @Test
+  void aCopyComparesItsTextWhereItStands() {
+    final Path file = directory.resolve("compared");
+    final byte[] text = "t".repeat(200).getBytes(StandardCharsets.UTF_8);
+    Databases.createJsonDatabase(new DatabaseConfiguration(file));
+    try (final RowPagesSwitch _ = RowPagesSwitch.on();
+        final Database<JsonResourceSession> database = Databases.openJsonDatabase(file)) {
+      database.createResource(ResourceConfiguration.newBuilder("r").build());
+      try (final JsonResourceSession session = database.beginResourceSession("r");
+          final JsonNodeTrx writer = session.beginNodeTrx()) {
+        final String element = ",\"" + new String(text, StandardCharsets.UTF_8) + '"';
+        writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[0" + element.repeat(800) + ']'));
+      }
+    }
+    Databases.clearGlobalCaches();
+    final ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(file);
+        final JsonResourceSession session = database.beginResourceSession("r");
+        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx()) {
+      final StorageEngineReader reader = cursor.getStorageEngineReader();
+      final long[] least = {Long.MAX_VALUE, Long.MAX_VALUE};
+      for (int round = 0; round < 20; round++) {
+        int same = 0;
+        final long before = threads.getCurrentThreadAllocatedBytes();
+        for (int i = 0; i < 700; i++) {
+          final StringNode copy = (StringNode) reader.getRecord(3 + i, IndexType.DOCUMENT, -1);
+          if (round % 2 == 0 || copy.rawValueEquals(text)) {
+            same++;
+          }
+        }
+        least[round % 2] = Math.min(least[round % 2], threads.getCurrentThreadAllocatedBytes() - before);
+        assertEquals(700, same);
+      }
+      assertEquals(least[0], least[1], "bytes of 700 copies, and of 700 whose text was compared");
+    }
+  }
+
+  /** A record of another page that is in memory costs one small object more than one of the same page: the hold on the page. */
+  @Test
+  void aCopyFromAnotherPageAllocatesNothingButTheHold() {
+    final Path file = directory.resolve("pages");
+    Databases.createJsonDatabase(new DatabaseConfiguration(file));
+    try (final RowPagesSwitch _ = RowPagesSwitch.on();
+        final Database<JsonResourceSession> database = Databases.openJsonDatabase(file)) {
+      database.createResource(ResourceConfiguration.newBuilder("r").build());
+      try (final JsonResourceSession session = database.beginResourceSession("r");
+          final JsonNodeTrx writer = session.beginNodeTrx()) {
+        writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[0" + ",\"text\"".repeat(3_000) + ']'));
+      }
+    }
+    Databases.clearGlobalCaches();
+    final ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(file);
+        final JsonResourceSession session = database.beginResourceSession("r");
+        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx()) {
+      final StorageEngineReader reader = cursor.getStorageEngineReader();
+      final long[] keys = {5, 1_500};
+      final long[] least = {Long.MAX_VALUE, Long.MAX_VALUE};
+      for (int round = 0; round < 20; round++) {
+        final long before = threads.getCurrentThreadAllocatedBytes();
+        for (int i = 0; i < COPIES; i++) {
+          assertTrue(reader.getRecord(keys[i & round & 1], IndexType.DOCUMENT, -1) instanceof StringNode);
+        }
+        least[round & 1] = Math.min(least[round & 1], threads.getCurrentThreadAllocatedBytes() - before);
+      }
+      assertTrue(least[1] - least[0] <= COPIES * 32,
+          "for a page: " + (least[1] - least[0]) / (double) COPIES + " bytes");
     }
   }
 
