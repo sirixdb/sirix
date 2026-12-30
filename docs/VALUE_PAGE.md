@@ -239,10 +239,12 @@ repaired in this change.
   is descheduled in between has ended and is alive. Without any code of this project: 19 of 218,314 threads,
   only with more threads than processors. Repair: `if (!worker.join(Duration.ofSeconds(30)))` in place of the
   second question. The database stays open and a second `close` succeeds.
-- **Moving an XML record can fail with `projection Dewey order labels are not strictly increasing`**, if the
+- **Moving an XML record could fail with `projection Dewey order labels are not strictly increasing`**, if the
   resource has a projection and a value of the record was changed earlier in the same transaction. One of 60
-  random histories, the same one with and without the value page. The transaction fails and nothing is stored.
-  The XML histories above therefore move no record when they have a projection.
+  random histories, the same one with and without the value page. The transaction failed and nothing was stored.
+  The histories move such records again. In 400 with a projection it did not come back, about half of them
+  without Dewey IDs, but nobody has shown which change ended it. Main #1713 (FMT-310) states and repairs the order of moved rows and
+  is not part of this branch yet.
 - **The mutation lane never passes a change of more than 400 lines that has a `for` loop.** The filter of the
   changed lines runs before the filters of PIT, which drop mutants that cannot matter: the counter of a loop,
   the loop over a collection, `return null` for `return null`. A part therefore records such a mutant of
