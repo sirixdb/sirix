@@ -27,6 +27,7 @@ import io.sirix.cache.ScratchUse;
 import com.github.benmanes.caffeine.cache.AsyncCache;
 import io.sirix.HftBoundaryTelemetry;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.io.DurabilityFence;
 import io.sirix.exception.SirixIOException;
 import io.sirix.io.AbstractForwardingReader;
 import io.sirix.io.HashAlgorithm;
@@ -238,34 +239,31 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
   private long hftDataAllocationGrowNanos;
 
   /**
-   * Shared durability state for every writer borrowing the same data channel. A pooled writer must
-   * not own this marker locally: its close-time metadata force can fail while its finally block
-   * correctly returns the channel, and the successor must inherit the still-dirty requirement.
-   * Owned/MM writers receive a private instance.
+   * Shared allocation-metadata state for every writer borrowing the same data channel. A pooled
+   * writer must not own this marker locally: a writer may be closed, and its channel handed to a
+   * successor, before the freshly allocated range reached a metadata barrier, and the successor must
+   * inherit the still-dirty requirement. Owned/MM writers receive a private instance.
+   *
+   * <p>
+   * A force that failed is not remembered here as something to do again ({@code spec: TXN-705}): the
+   * resource's {@link DurabilityFence} records the failure and its channels refuse every later force.
    */
   static final class DataAllocationDurability {
     private boolean metadataDirty;
-    private boolean dataDirty;
 
     synchronized void markMetadataDirty() {
       metadataDirty = true;
     }
 
     synchronized boolean isDirty() {
-      return dataDirty || metadataDirty;
+      return metadataDirty;
     }
 
     /** Force now; clear a pending metadata requirement only after a successful metadata force. */
     synchronized void force(final FileChannel channel, final boolean forceMetadata) throws IOException {
       final boolean metadata = forceMetadata || metadataDirty;
       DATA_FILE_FORCES.increment();
-      try {
-        channel.force(metadata);
-      } catch (final IOException e) {
-        dataDirty = true;
-        throw e;
-      }
-      dataDirty = false;
+      channel.force(metadata);
       if (metadata) {
         metadataDirty = false;
       }
@@ -470,6 +468,16 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
 
   @Override
   public Writer truncateTo(final int revision) {
+    truncateTo(revision, false);
+    return this;
+  }
+
+  @Override
+  public void recoverTo(final int revision) {
+    truncateTo(revision, true);
+  }
+
+  private void truncateTo(final int revision, final boolean rewriteBoth) {
     try {
       ResourceFormatCompatibility.verifyRepair(dataFileChannel, revisionsFileChannel, reader);
       requireCompatibleRevisionRoots(revision);
@@ -484,6 +492,9 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
           "truncateTo(" + revision + ")");
       final long newSize = frame.frameEnd();
 
+      // A failed truncateTo may have left only the cached primary pointing at this lower revision.
+      // Settle both beacons before removing any page the on-device primary might still reference.
+      alignBeaconSlots(revision, rewriteBoth);
       RevisionRecordDurability.invalidateFor(revisionsFilePath);
 
       dataAllocationDurability.markMetadataDirty();
@@ -514,8 +525,6 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
         highestWrittenRevision = revision;
       }
 
-      alignBeaconSlots(revision);
-
       if (preallocatedCommit) {
         // Recovery seeds the frontier from the revision we trimmed back to, so subsequent
         // preallocated writes resume at the recovered data end (not past the crashed garbage).
@@ -527,51 +536,47 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
     } catch (IOException e) {
       throw new IllegalStateException(e);
     }
-
-    return this;
   }
 
   /**
-   * After truncating to {@code revision}, or before a writer first risks the beacons of a frontier it
-   * derived on its own, both beacon slots must advertise exactly that revision. The crash this
-   * recovery handles (died between the secondary and primary beacon writes) leaves the SECONDARY
-   * advertising the truncated-away revision — harmless for the happy path (the primary wins), but
-   * until the next commit rewrote the slots, a primary corruption made fallback dereference the
-   * stale-forward secondary and the resource unopenable although every surviving revision was intact.
-   * Repair by copying the slot that matches the truncated-to revision over the one that doesn't
-   * (which also heals a torn primary right at recovery instead of at the next commit).
+   * Repair a torn or stale slot from the one that names the validated revision. On first recovery
+   * even matching slots may be cached only. Force the other copy before touching the source, so a
+   * crash at any step leaves one whole copy. {@code spec: TXN-705} clause 5
    */
-  private void alignBeaconSlots(final int revision) throws IOException {
+  private void alignBeaconSlots(final int revision, final boolean rewriteBoth) throws IOException {
     final int primaryRevision = reader.beaconRevisionOrMinusOne(IOStorage.PRIMARY_BEACON_OFFSET);
     final int secondaryRevision = reader.beaconRevisionOrMinusOne(IOStorage.SECONDARY_BEACON_OFFSET);
-    if (primaryRevision == revision && secondaryRevision == revision) {
+    if (!rewriteBoth && primaryRevision == revision && secondaryRevision == revision) {
       return;
     }
-    final long goodOffset;
-    final long staleOffset;
+    final long source;
+    final long other;
     if (primaryRevision == revision) {
-      goodOffset = IOStorage.PRIMARY_BEACON_OFFSET;
-      staleOffset = IOStorage.SECONDARY_BEACON_OFFSET;
+      source = IOStorage.PRIMARY_BEACON_OFFSET;
+      other = IOStorage.SECONDARY_BEACON_OFFSET;
     } else if (secondaryRevision == revision) {
-      goodOffset = IOStorage.SECONDARY_BEACON_OFFSET;
-      staleOffset = IOStorage.PRIMARY_BEACON_OFFSET;
+      source = IOStorage.SECONDARY_BEACON_OFFSET;
+      other = IOStorage.PRIMARY_BEACON_OFFSET;
+    } else if (rewriteBoth) {
+      throw new SirixIOException("Neither beacon names the recovery revision " + revision);
     } else {
-      // Crash recovery always truncates to the revision one of the slots was opened from, so
-      // one slot matches and the other gets repaired above. An EXPLICIT rollback
-      // (StorageEngineWriter.truncateTo to an older revision) instead truncates AWAY the
-      // revision both slots advertise — no slot carries the target revision's uber page, and
-      // the caller's subsequent commit rewrites both slots. Leave them alone in that flow.
+      // An explicit rollback to an older revision may have no matching slot.
       return;
     }
 
     try (ScratchLease lease = ScratchLease.of(IOStorage.BEACON_SLOT_BYTES, ScratchUse.WRITE_IO)) {
-      // A borrowed buffer is larger than the slot: the limit, not the capacity, bounds the copy.
       final ByteBuffer slot = lease.buffer().limit(IOStorage.BEACON_SLOT_BYTES);
-      readFully(dataFileChannel, slot, goodOffset);
+      readFully(dataFileChannel, slot, source);
       slot.flip();
       unforcedDataWrites = true;
-      writeFully(dataFileChannel, slot, staleOffset);
+      writeFully(dataFileChannel, slot, other);
       forceDataFile(false);
+      if (rewriteBoth) {
+        slot.rewind();
+        unforcedDataWrites = true;
+        writeFully(dataFileChannel, slot, source);
+        forceDataFile(false);
+      }
     }
   }
 
@@ -839,7 +844,7 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
       // copy naming this frontier and fall back to an older revision. Give it a durable twin first.
       // Free when the slots agree; the handoff adopted above only establishes that the
       // primary-selected durable revision equals the cached one, not that both slots name it.
-      alignBeaconSlots(lastRevision);
+      alignBeaconSlots(lastRevision, false);
     }
     frontiersInitialised = true;
   }
@@ -1095,6 +1100,9 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
   private void ensureRevisionsCapacity(final long needed) throws IOException {
     if (needed > revisionsPreallocEnd) {
       final long target = Math.max(needed, revisionsPreallocEnd + REVISIONS_PREALLOC_CHUNK_BYTES);
+      // Growth ends in a force. After a failed barrier that force is refused, so the zero-fill it
+      // would make durable is not written either. spec: TXN-705
+      DurabilityFence.guarding(dataFileChannel, revisionsFilePath).requireIntact();
       allocateFileRange(revisionsFileChannel, revisionsPreallocEnd, target);
       // Keep revisions-file semantics unchanged. Its deterministic record may be needed for
       // recovery independently of a later data-file write-ahead barrier.
@@ -1521,6 +1529,8 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
     return pageHash;
   }
 
+  // Not split: the order of force and release is the contract, and this runs for every commit.
+  @SuppressWarnings("java:S3776")
   @Override
   public void close() {
     // Idempotent: a second close must not force again, and — when the channels are POOLED — must
@@ -1554,6 +1564,10 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
         // recovers exactly like a crash before it: salvage + heal.
         revisionsFileChannel.force(metaData);
       }
+    } catch (final DurabilityFence.BarrierRefusedException _) {
+      // spec: TXN-705 clause 4 -- a barrier of this resource failed before: this close forces
+      // nothing, because a second force could report bytes durable that the failed one lost, and it
+      // still succeeds. Recovery after the reopen decides what is committed.
     } catch (final IOException e) {
       throw new SirixIOException(e);
     } finally {

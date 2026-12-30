@@ -2,14 +2,21 @@ package io.sirix.index.aggregate;
 
 import io.sirix.page.pax.HeapBits;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
+import java.nio.ByteOrder;
 
 /**
- * The numbers around the packed fields of aggregate slots (FMT-601, FMT-602): shortest LEB128
- * numbers and an append-only output. The packed fields themselves are those of {@link HeapBits}.
+ * The numbers around the packed fields of aggregate slots: the numbers of a part, each in its
+ * fewest bytes with its length stored apart (FMT-601), the shortest LEB128 numbers of a group head
+ * (FMT-602), and an append-only output. The packed fields themselves are those of {@link HeapBits}.
  */
 final class TemporalAggregatePacking {
+  private static final VarHandle LONG_LE = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
   /** The bit of every byte that says that the number goes on. */
   private static final long CONTINUATIONS = 0x8080808080808080L;
+  private static final long LOW_HALVES = 0x0F0F0F0F0F0F0F0FL;
+  private static final long ONES = 0x0101010101010101L;
   private static final String NOT_SHORTEST = "Temporal aggregate number is not in its shortest form";
 
   private TemporalAggregatePacking() {}
@@ -88,6 +95,38 @@ final class TemporalAggregatePacking {
     throw new IllegalStateException(NOT_SHORTEST);
   }
 
+  /** The eight bytes from {@code offset} on, least significant first. */
+  static long wordAt(final byte[] bytes, final int offset) {
+    return (long) LONG_LE.get(bytes, offset);
+  }
+
+  /** Bytes of a part's number: the fewest that hold it, none for 0. */
+  static int numberSize(final long value) {
+    return bits(value) + 7 >>> 3;
+  }
+
+  /**
+   * The number of {@code size} bytes that ends before {@code end}, which lies at least eight bytes
+   * into the slot: one load that never passes the number, and none for a number without bytes.
+   */
+  static long numberBefore(final byte[] bytes, final int end, final int size) {
+    if (size == 0) {
+      return 0;
+    }
+    final long word = (long) LONG_LE.get(bytes, end - Long.BYTES);
+    // The last byte of the number is the highest of the word. In the one form of a number it is not
+    // zero.
+    if (word >>> Long.SIZE - Byte.SIZE == 0) {
+      throw new IllegalStateException(NOT_SHORTEST);
+    }
+    return word >>> Long.SIZE - (size << 3);
+  }
+
+  /** The sum of the sixteen half bytes of a word, each of which is at most 15. */
+  static int halfSum(final long word) {
+    return (int) (((word & LOW_HALVES) + (word >>> 4 & LOW_HALVES)) * ONES >>> Long.SIZE - Byte.SIZE);
+  }
+
   /** The signed number behind a zigzag-encoded one. */
   static long signed(final long zigzag) {
     return (zigzag >>> 1) ^ -(zigzag & 1);
@@ -133,6 +172,14 @@ final class TemporalAggregatePacking {
 
     Output signed(final long value) {
       return unsigned(zigzag(value));
+    }
+
+    /** A number of a part in its fewest bytes, least significant first; its length is stored apart. */
+    Output number(final long value) {
+      for (long rest = value; rest != 0; rest >>>= Byte.SIZE) {
+        bytes[at++] = (byte) rest;
+      }
+      return this;
     }
 
     /**

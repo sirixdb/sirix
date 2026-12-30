@@ -238,11 +238,13 @@ public final class TemporalAggregateRoute {
     final long coordinate = DomainHolder.DOMAIN.point(point.instant());
     final TemporalAggregateParts parts = new TemporalAggregateParts(spec, DomainHolder.DOMAIN.height());
     final PointReader points = parts.reader(storage.parts());
+    final Asked asked = Asked.of(request, lanes);
     final boolean admitted = storage.groups(sourceRows, (key, group) -> {
       if (group.rows() == 0) {
         return;
       }
-      final AggregateSummary summary = points.point(group.parts(), coordinate);
+      final AggregateSummary summary =
+          points.point(group.parts(), coordinate, null, asked.counted, asked.added, asked.extremes);
       if (summary.count() == 0) {
         return;
       }
@@ -301,11 +303,13 @@ public final class TemporalAggregateRoute {
     final long[] keys = new long[groups.length];
     final boolean[] present = new boolean[groups.length];
     final boolean[] supported = {true};
+    final Asked asked = Asked.of(request, lanes);
     final boolean admitted = storage.groups(sourceRows, (key, group) -> {
       if (!supported[0] || group.rows() == 0) {
         return;
       }
-      final AggregateSummary summary = points.point(group.parts(), coordinate);
+      final AggregateSummary summary =
+          points.point(group.parts(), coordinate, null, asked.counted, asked.added, asked.extremes);
       if (summary.count() == 0) {
         return;
       }
@@ -397,11 +401,13 @@ public final class TemporalAggregateRoute {
       final long sourceRows = point.document().getResourceSession().getResourceConfig().storeChildCount()
           ? array.getChildCount()
           : ((JsonDBArray) point.document()).length().longValue();
+      final Asked asked = Asked.of(request, lanes);
       final boolean admitted = storage.groups(sourceRows, (key, group) -> {
         if (group.rows() == 0 && !tail.contains(key)) {
           return;
         }
-        final AggregateSummary summary = tail.point(storage.parts(), group.parts(), key, coordinate);
+        final AggregateSummary summary =
+            tail.point(storage.parts(), group.parts(), key, coordinate, asked.counted, asked.added, asked.extremes);
         collectGroup(results, summary, key, spec, groups);
       });
       if (!admitted) {
@@ -409,10 +415,43 @@ public final class TemporalAggregateRoute {
       }
       for (final byte[] key : tail.keys()) {
         if (storage.get(key) == null) {
-          collectGroup(results, tail.point(storage.parts(), new long[0], key, coordinate), key, spec, groups);
+          collectGroup(results,
+              tail.point(storage.parts(), new long[0], key, coordinate, asked.counted, asked.added, asked.extremes),
+              key, spec, groups);
         }
       }
       return servedGroups(request, groups, lanes, results);
+    }
+  }
+
+  /**
+   * What a request asks of the lanes, one bit for each lane: the stored parts are read for nothing
+   * else (FMT-605).
+   *
+   * @param counted the lanes whose number of present values is returned
+   * @param added the lanes whose sum is returned
+   * @param extremes the lanes whose minimum or maximum is returned
+   */
+  private record Asked(long counted, long added, long extremes) {
+    private static Asked of(final RoutedGroupRequest request, final int[] lanes) {
+      long counted = 0;
+      long added = 0;
+      long extremes = 0;
+      for (int index = 0; index < lanes.length; index++) {
+        final int lane = lanes[index];
+        if (lane < 0) {
+          // The number of records, which every answer has.
+          continue;
+        }
+        final long bit = 1L << lane;
+        switch (request.funcs()[index]) {
+          case "count" -> counted |= bit;
+          case "sum" -> added |= bit;
+          case "min", "max" -> extremes |= bit;
+          default -> throw new IllegalStateException("Unadmitted aggregate function");
+        }
+      }
+      return new Asked(counted, added, extremes);
     }
   }
 

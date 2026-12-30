@@ -498,7 +498,7 @@ final class TakenDatabaseNameTest {
     final var configuration = new DatabaseConfiguration(path);
     try (var created = NewDatabase.create(NAME, configuration, Databases::createAndOpenJsonDatabase, () -> {
       Databases.removeDatabase(path);
-    })) {
+    }, new CreationRollback(NAME))) {
       created.expectResources(List.of(RESOURCE));
       Files.createDirectory(path.resolve("resources").resolve(RESOURCE));
       created.expectResources(List.of("next"));
