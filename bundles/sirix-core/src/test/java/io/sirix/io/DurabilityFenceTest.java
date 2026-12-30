@@ -379,6 +379,23 @@ final class DurabilityFenceTest {
   }
 
   /**
+   * A writer is bound to the fence of its resource whether or not a storage guarded its channel, and
+   * read-ahead advice reaches the channel that has the operating system's descriptor.
+   */
+  @Test
+  void aWriterFindsItsFenceAndAnAdviceItsDescriptorWithAndWithoutAGuard() {
+    final Path file = directory.resolve("resource").resolve("sirix.data");
+    final FileChannel channel = mock(FileChannel.class);
+    final DurabilityFence fence = DurabilityFence.of(directory.resolve("resource"));
+    final FileChannel guarded = fence.guard(channel, false);
+
+    assertSame(fence, DurabilityFence.guarding(channel, file));
+    assertSame(fence, DurabilityFence.guarding(guarded, file));
+    assertSame(channel, DurabilityFence.readAdviceTarget(channel));
+    assertSame(channel, DurabilityFence.readAdviceTarget(guarded));
+  }
+
+  /**
    * Clause 1: a barrier on a channel that is already closed is never issued, so nothing failed and
    * the next channel of the resource works. An interrupt closes the channel inside a read or a write.
    */

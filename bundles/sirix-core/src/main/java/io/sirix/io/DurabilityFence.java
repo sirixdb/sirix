@@ -312,11 +312,9 @@ public final class DurabilityFence {
    * @return a root of its own with the published values, or {@code beaconRoot} without a fence
    */
   public static UberPage openingRoot(final Path resourceDirectory, final UberPage beaconRoot) {
-    if (KEPT_ROOTS.get() == 0) {
-      return beaconRoot;
-    }
-    final PublishedRoot published =
-        publishedRoot(resourceDirectory.resolve(ResourceConfiguration.ResourcePaths.DATA.getPath()));
+    final PublishedRoot published = KEPT_ROOTS.get() == 0
+        ? null
+        : publishedRoot(resourceDirectory.resolve(ResourceConfiguration.ResourcePaths.DATA.getPath()));
     return published == null
         ? beaconRoot
         : published.toUberPage();

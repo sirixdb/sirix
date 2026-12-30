@@ -351,10 +351,11 @@ final class FileChannelWriterDeferredMetadataForceTest {
     config.resourcePath = tempDir;
 
     try (MemorySegmentBytesOut appendBuffer = new MemorySegmentBytesOut(4_096)) {
-      assertThrows(SirixIOException.class,
-          () -> fixture.writer().write(config, new PageReference(), new RevisionRootPage(), appendBuffer));
-      assertThrows(SirixIOException.class,
-          () -> fixture.writer().write(config, new PageReference(), new RevisionRootPage(), appendBuffer));
+      final FileChannelWriter writer = fixture.writer();
+      final PageReference reference = new PageReference();
+      final RevisionRootPage root = new RevisionRootPage();
+      assertThrows(SirixIOException.class, () -> writer.write(config, reference, root, appendBuffer));
+      assertThrows(SirixIOException.class, () -> writer.write(config, reference, root, appendBuffer));
     }
 
     assertEquals(
