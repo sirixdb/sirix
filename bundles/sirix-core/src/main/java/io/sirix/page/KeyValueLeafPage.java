@@ -3690,9 +3690,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     final MemorySegment sp = scanRecordSegment(slotNumber);
     if (sp == null) {
       final RowLeaf rows = rowsAsSlots();
-      return rows == null
-          ? false
-          : rows.booleanValue(slotNumber);
+      return rows != null && rows.booleanValue(slotNumber);
     }
     final long recordBase = scanRecordBase(sp, slotNumber);
     final int fieldOff = sp.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDBOOL_VALUE) & 0xFF;
@@ -3836,9 +3834,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     final MemorySegment sp = scanRecordSegment(slotNumber);
     if (sp == null) {
       final RowLeaf rows = rowsAsSlots();
-      return rows == null
-          ? false
-          : rows.isDecimal(slotNumber);
+      return rows != null && rows.isDecimal(slotNumber);
     }
     final long recordBase = scanRecordBase(sp, slotNumber);
     final int fieldOff = sp.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDNUM_PAYLOAD) & 0xFF;
@@ -3932,9 +3928,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     final MemorySegment sp = scanRecordSegment(slotNumber);
     if (sp == null) {
       final RowLeaf rows = rowsAsSlots();
-      return rows == null
-          ? false
-          : rows.isCompressed(slotNumber);
+      return rows != null && rows.isCompressed(slotNumber);
     }
     final long recordBase = scanRecordBase(sp, slotNumber);
     final int fieldOff = sp.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDSTR_PAYLOAD) & 0xFF;
