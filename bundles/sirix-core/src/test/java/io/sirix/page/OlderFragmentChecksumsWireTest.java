@@ -3,8 +3,10 @@
  */
 package io.sirix.page;
 
+import io.sirix.exception.SirixCorruptionException;
 import io.sirix.index.IndexType;
 import io.sirix.index.hot.page.HOTLeafPage;
+import io.sirix.index.hot.page.HOTProjectionRead;
 import io.sirix.node.ByteArrayBytesIn;
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesIn;
@@ -162,6 +164,29 @@ final class OlderFragmentChecksumsWireTest {
     final BytesIn<?> skipped = Bytes.wrapForRead(list);
     assertEquals(checksums.length, OlderFragmentChecksums.skip(skipped, LIST_FLAG));
     assertEquals(end, skipped.position());
+  }
+
+  /** A selective read of an index takes a leaf that its reference names as whole: a list is one too many. */
+  @Property(tries = 30)
+  void aSelectiveReadRefusesALeafWithAList(@ForAll("lists") final long[] checksums, @ForAll final boolean retained) {
+    final HOTLeafPage leaf = new HOTLeafPage(42, 4, IndexType.PROJECTION);
+    final byte[] key = {7, 11};
+    assertTrue(leaf.put(key, new byte[] {13, 17}));
+    final byte[] plain = write(leaf);
+    leaf.setOlderFragmentChecksums(checksums);
+    final byte[] listed = write(leaf);
+    leaf.close();
+
+    assertArrayEquals(new byte[] {13, 17}, select(plain, key, retained).entry().value());
+    final SirixCorruptionException refusal =
+        assertThrows(SirixCorruptionException.class, () -> select(listed, key, retained));
+    assertTrue(refusal.getMessage().contains("too long: " + checksums.length + " checksums for 0"),
+        refusal.getMessage());
+  }
+
+  private static HOTProjectionRead select(final byte[] image, final byte[] key, final boolean retained) {
+    return PERSISTER.deserializeHOTProjectionEntry(UNSALTED, new ByteArrayBytesIn(image), SerializationType.DATA, key,
+        0, retained);
   }
 
   /** The writer takes 1 to 255 checksums. */

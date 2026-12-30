@@ -241,7 +241,7 @@ Bytes, exact, the same in each run (without the optimising compiler).
 | Writing the checksum list of a page; comparing its length; stepping over it | - | 0 | `OlderFragmentChecksumsAllocationBudgetTest` |
 | Decoding a page with c older fragments: its list | - | 16 + 8 · c | the same |
 | Making the list of a page that follows another | - | 16 + 8 · c | the same |
-| Side map of an index leaf that is decoded or copied | 16 places | 2, or the size of the copied one | `HOTLeafSideTrailerDecodeTest` |
+| Side map of an index leaf that is decoded or copied | 16 places | 2, or the size of the copied one | `HOTLeafSideTrailerDecodeTest`, `OlderFragmentChecksumsAllocationBudgetTest` |
 | Whole commits and reads | | | in the tables above |
 
 No existing work or allocation budget was widened.

@@ -1486,7 +1486,7 @@ tests = ["io.sirix.access.XmlValidTimePathTest"]
 # FMT-241: the first page of the node history is read without older fragments.
 [[association]]
 class = "io.sirix.page.PageUtils"
-tests = ["io.sirix.budget.NodeHistoryFirstPageWorkBudgetTest", "io.sirix.budget.ReferenceBlockWriteAllocationBudgetTest"]
+tests = ["io.sirix.budget.NodeHistoryFirstPageWorkBudgetTest", "io.sirix.budget.ReferenceBlockWriteAllocationBudgetTest", "io.sirix.page.CompactReferenceBlockTest"]
 
 # The entry of an older fragment is tested through the reference block that stores it and the chains that hold it.
 [[association]]
