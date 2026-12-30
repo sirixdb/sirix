@@ -308,6 +308,7 @@ class PartRunTest(unittest.TestCase):
             work.select(output, CHANGED)
             test = work.root / 'bundles/sirix-core/src/test/java/a/RequirementTest.java'
             test.write_text('package a;\nclass RequirementTest {}\n')
+            (test.parent / 'OtherTest.java').write_text('package a;\nclass OtherTest {}\n')
             (output / mutation.REQUIREMENT_TESTS_FILE).write_text('{"a.Foo": ["a.RequirementTest"]}')
             mutation.run(work.root, output, 60, True)
             for number in (1, 2, 3):
@@ -315,7 +316,7 @@ class PartRunTest(unittest.TestCase):
             self.assertEqual(len(work.commands), 4)
             expected = [['a.Foo', 'a.Other'], ['a.Foo'], ['a.Foo', 'a.Other'], ['a.Other']]
             for command in work.commands:
-                self.assertIn('-PprMutationTests=a.FooAllocationTest*,a.RequirementTest*', command)
+                self.assertIn('-PprMutationTests=a.FooAllocationTest*,a.OtherTest*,a.RequirementTest*', command)
             self.assertEqual(work.target_files, expected)
 
     def test_part_targets_follow_source_attributes_including_nested_and_kotlin_classes(self):
@@ -604,6 +605,16 @@ class JudgePartsTest(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn('sirix-core (part 2 of 3)', summary)
             self.assertIn('report count differs from the completed part', summary)
+
+    def test_a_part_with_a_truncated_but_valid_report_is_incomplete(self):
+        def lose_one_mutant(work):
+            report = work.evidence / 'pr-mutation-part-1/sirix-core/report/mutations.xml'
+            report.write_text('<mutations>' + mutant('KILLED', 10, indexes=(10,)) + '</mutations>')
+
+        code, results, summary = self.spoiled(lose_one_mutant)
+        self.assertEqual(code, 1)
+        self.assertEqual(results['modules'][0]['state'], 'error')
+        self.assertIn('report count differs from the completed part', summary)
 
     def test_a_part_with_only_filtered_equivalents_is_a_completed_measurement(self):
         with checkout() as work:
