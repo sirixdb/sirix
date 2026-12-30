@@ -24,10 +24,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
 /**
- * FMT-274, rules 2 to 4: a loop over a lane gives what a plain loop over bits gives, for every
+ * FMT-279, rules 2 to 4: a loop over a lane gives what a plain loop over bits gives, for every
  * width and stride.
  */
-@Verifies("FMT-274")
+@Verifies("FMT-279")
 final class LaneKernelsPropertyTest {
 
   private static final long UNTOUCHED = 0x5A5A_5A5A_5A5A_5A5AL;

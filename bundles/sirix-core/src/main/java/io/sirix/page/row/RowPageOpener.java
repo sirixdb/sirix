@@ -182,7 +182,7 @@ public final class RowPageOpener {
   }
 
   /**
-   * A scan wants lanes of a page whose places are not written (FMT-274, rule 9). Pages that are read again and again get
+   * A scan wants lanes of a page whose places are not written (FMT-279, rule 9). Pages that are read again and again get
    * all of them the second time, but not if this is a second scan of the page that was just opened.
    */
   void beginScan(final RowPage page) {

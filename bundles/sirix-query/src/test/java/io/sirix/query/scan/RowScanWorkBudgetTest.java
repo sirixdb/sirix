@@ -27,10 +27,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * FMT-274, <em>Work</em>: a scan of a store with row pages reads no more pages than one of a store
+ * FMT-279, <em>Work</em>: a scan of a store with row pages reads no more pages than one of a store
  * without, but for the shape table that opening it reads, and makes the slotted form of none.
  */
-@Verifies("FMT-274")
+@Verifies("FMT-279")
 @Isolated
 final class RowScanWorkBudgetTest {
 

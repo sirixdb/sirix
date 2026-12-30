@@ -1,7 +1,7 @@
 # The row form of document pages: what is built
 
 The row form stores the records of a document page as rows with a common shape. The specification is
-[FMT-260 to FMT-274](../spec/FMT-disk-format.md#fmt-260--row-page) and [FMT-278](../spec/FMT-disk-format.md#fmt-278--packed-text-columns). This document is for whoever builds
+[FMT-260 to FMT-273](../spec/FMT-disk-format.md#fmt-260--row-page), [FMT-278](../spec/FMT-disk-format.md#fmt-278--packed-text-columns) and [FMT-279](../spec/FMT-disk-format.md#fmt-279--scans-read-rows). This document is for whoever builds
 on it: what exists, how to call it, what was decided on the way and what the other
 choice would have cost. [ROW_FORM_EXPLAINED.md](ROW_FORM_EXPLAINED.md) explains the form to a reader who knows no database.
 
@@ -95,7 +95,7 @@ the class of the page is the only way to its memory, and `RowLeafConformanceTest
 | the same: open a page, all fragments of a chain | 1963, 3222, 3799 | opens the rows with the shape table of the revision, merges them in place |
 | the same: is the cached page alive | 2310, 2338, 2344, 3457 | asks for a form of any kind |
 | the same: columns without the page | 2541, 2708 | refused: `null` when a page or a fragment is of rows, so the caller reads the page (FMT-272, rule 12); at once, without a read, when the page is in the cache |
-| the same: columns of a page in memory | 2580, 2609 | a row page has none, and says so; its lanes take their place (`RowLanes`, FMT-274) |
+| the same: columns of a page in memory | 2580, 2609 | a row page has none, and says so; its lanes take their place (`RowLanes`, FMT-279) |
 | the same: symbol tables, texts that are numbers in a dictionary | 1220, 1334, 2253, 3362 | a row page has neither, and says so |
 | `AbstractNodeReadOnlyTrx`: move | 817, 827, 973, 1100, 1259 | in place |
 | the same: move of a writer | 1431 | slotted, for its pages are changed |
@@ -763,7 +763,7 @@ from the page. `RowRecordWorkBudgetTest` does the same for one record.
 
 ### Scans
 
-What scans must do with rows is FMT-274. `RowLanes` is the view of the columns of a page: for each field that is asked for
+What scans must do with rows is FMT-279. `RowLanes` is the view of the columns of a page: for each field that is asked for
 and each shape that has it, a *lane*, that is a first bit, a stride, a width, a base and a divisor. It is one final
 class for numbers, texts and times, so no call per value goes through an interface. `LaneKernels` reads the
 codes of a lane, four at a time where the machine has vectors of 32 bytes, and one by one else. `RowFieldScan` counts, sums and groups one

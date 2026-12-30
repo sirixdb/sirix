@@ -43,11 +43,11 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * FMT-272, rule 3, and FMT-274, rule 9: a page that is read for a few columns does not get the places of its other
+ * FMT-272, rule 3, and FMT-279, rule 9: a page that is read for a few columns does not get the places of its other
  * values, and nobody can see from an answer who came to the page first.
  */
 @Verifies("FMT-272")
-@Verifies("FMT-274")
+@Verifies("FMT-279")
 @Isolated
 final class RowPagePlacesConformanceTest {
 

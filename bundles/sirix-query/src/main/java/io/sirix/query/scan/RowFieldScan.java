@@ -16,7 +16,7 @@ import org.jspecify.annotations.Nullable;
 import java.util.Arrays;
 
 /**
- * What a scan needs from pages of rows (FMT-274), for one worker: the lanes of its fields, and the
+ * What a scan needs from pages of rows (FMT-279), for one worker: the lanes of its fields, and the
  * slots of all records that no lane gives. The scan takes from the lanes what it can and goes on
  * with {@link #slots} as it does on a page of slots. So each record of the first field is seen
  * once, whatever the page is made of.

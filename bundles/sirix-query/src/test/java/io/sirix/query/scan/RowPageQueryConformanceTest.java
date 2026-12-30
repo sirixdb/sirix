@@ -30,12 +30,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * FMT-272, rule 11, and FMT-274, rules 1 and 3: a store with row pages answers each query as the
+ * FMT-272, rule 11, and FMT-279, rules 1 and 3: a store with row pages answers each query as the
  * same store without, whichever of the executor's ways the query takes, and no scan makes the
  * slotted form of a row page.
  */
 @Verifies("FMT-272")
-@Verifies("FMT-274")
+@Verifies("FMT-279")
 @Isolated
 final class RowPageQueryConformanceTest {
 

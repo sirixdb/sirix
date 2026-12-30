@@ -22,7 +22,7 @@ import java.math.BigDecimal;
 import java.util.Arrays;
 
 /**
- * Evaluates a predicate over the rows of a page (FMT-274, rules 4 to 6), for one worker. A leaf
+ * Evaluates a predicate over the rows of a page (FMT-279, rules 4 to 6), for one worker. A leaf
  * becomes a bitmap with a bit for each row of a group: a comparison of numbers and times is a range
  * of codes, a text is compared once for each entry of the dictionary, a field that the group does
  * not have or that is of another type matches no row. AND, OR and NOT work on the bitmaps, which is

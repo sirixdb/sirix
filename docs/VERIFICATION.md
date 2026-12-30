@@ -1123,7 +1123,7 @@ run in two further forks, both also started by the normal core task:
 that compiles in the requesting call, for the suites whose zero, or whose sibling budget in the same
 JVM, holds only in top-tier code. CONV-306 carries the inventory of which suite is in which fork and
 why, and its instrument refuses any other JVM, so a suite run outside its fork fails and says so.
-`:sirix-query:topTierAllocationBudgetTest` is the same for the scans of row pages (FMT-274).
+`:sirix-query:topTierAllocationBudgetTest` is the same for the scans of row pages (FMT-279).
 For only the HOT commit allocation checks, add
 `:sirix-core:topTierAllocationBudgetTest --tests 'io.sirix.index.hot.HOTCommitAllocationBudgetTest'`;
 the [HOT specification §2.6](HOT_INDEX_SPECIFICATION.md#26-partial-keys-and-routing) owns their

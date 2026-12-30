@@ -43,10 +43,10 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * FMT-274: the lanes of a page and the records beside them are the records of the page, once each
+ * FMT-279: the lanes of a page and the records beside them are the records of the page, once each
  * and with their values.
  */
-@Verifies("FMT-274")
+@Verifies("FMT-279")
 final class RowLanesConformanceTest {
 
   /** One view is kept for all pages of a run, as a scan does. */

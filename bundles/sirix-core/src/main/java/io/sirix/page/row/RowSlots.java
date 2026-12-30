@@ -14,7 +14,7 @@ import java.util.Arrays;
 
 /**
  * What a page of rows says of one slot, for a scan that goes from slot to slot and stands on none
- * (FMT-274, rule 1). A caller asks for the run of a slot once and then for as much of the record as
+ * (FMT-279, rule 1). A caller asks for the run of a slot once and then for as much of the record as
  * it needs; nothing is allocated but a text that is handed out. The answers are those of the
  * slotted form, also where a record has not what is asked for: a slot with a removed marker is
  * there and has kind 0.

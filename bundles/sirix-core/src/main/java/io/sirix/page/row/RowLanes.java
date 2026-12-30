@@ -16,7 +16,7 @@ import java.util.Arrays;
 import java.util.Objects;
 
 /**
- * The column view of a page of rows (FMT-274): the values of a few fields as lanes. A scan keeps
+ * The column view of a page of rows (FMT-279): the values of a few fields as lanes. A scan keeps
  * one of these for each of its threads, says which fields it wants, and goes from page to page with
  * {@link #open}.
  *

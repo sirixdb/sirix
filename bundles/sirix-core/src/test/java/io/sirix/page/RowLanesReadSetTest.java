@@ -29,10 +29,10 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * FMT-274, rule 6 and <em>Work</em>: which bytes of a loaded page a scan depends on. Each byte is
+ * FMT-279, rule 6 and <em>Work</em>: which bytes of a loaded page a scan depends on. Each byte is
  * changed in turn; those that change the answer lie in the few lines that the table allows.
  */
-@Verifies("FMT-274")
+@Verifies("FMT-279")
 final class RowLanesReadSetTest {
 
   private static final int NUMBER = 1;

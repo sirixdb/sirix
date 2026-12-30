@@ -8,7 +8,7 @@ import org.jspecify.annotations.Nullable;
 import java.lang.foreign.MemorySegment;
 
 /**
- * Whether two pages, one of rows and another of either form, have the same record at a slot (FMT-274,
+ * Whether two pages, one of rows and another of either form, have the same record at a slot (FMT-279,
  * rule 1): two revisions of one page, most of whose records did not change. Keeps its place in the
  * pages of rows, so slots are best asked for in their order. For one thread.
  */

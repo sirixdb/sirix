@@ -47,11 +47,11 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * FMT-274, rules 3 to 5: which rows a predicate takes from the lanes, against a model that has the
+ * FMT-279, rules 3 to 5: which rows a predicate takes from the lanes, against a model that has the
  * records as plain values. Values and literals are few and close to each other, so that equal ones
  * and neighbours meet.
  */
-@Verifies("FMT-274")
+@Verifies("FMT-279")
 final class RowPredicateConformanceTest {
 
   private static final int RECORDS = 1_200;

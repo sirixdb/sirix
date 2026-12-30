@@ -16,7 +16,7 @@ import java.nio.ByteOrder;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 
 /**
- * The loops over one lane of a row page (FMT-274, rule 2): the code of row <em>r</em> starts at bit
+ * The loops over one lane of a row page (FMT-279, rule 2): the code of row <em>r</em> starts at bit
  * <em>b + r · s</em> and has <em>w</em> bits. Four codes that follow each other always lie in 32
  * bytes, because a word of FMT-264 has at most 56 bits, or 64 and then starts at a whole byte. So
  * one load, one permutation of bytes, one shift and one mask give four codes. Which bytes they are
