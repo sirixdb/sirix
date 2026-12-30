@@ -114,6 +114,9 @@
   revision and after every edit. A move renumbers the moved subtree and nothing else, wherever it
   falls between commits, rollbacks and reverts. An edit whose DeweyID is longer than a page holds
   fails in that call, not at the commit.
+- Add [JAPI-313](JAPI-java-api.md#japi-313--a-move-keeps-the-indexes-in-step): after a move in a JSON
+  resource the NAME, PATH and CAS index hold what the document holds, also for a value directly below
+  the document root. No stored byte changes its form.
 - Add [JAPI-312](JAPI-java-api.md#japi-312--a-refused-move-changes-nothing): a move that is refused,
   such as one below the moved node or beside the document root, leaves the document, the cursor and
   the transaction as they were.
