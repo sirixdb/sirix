@@ -4782,8 +4782,8 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       final long key = entry.getKey();
       final long storageKey = entry.getValue().getKey();
       // Stored carriers are canonical raw and independent of the leaf's FSST table. Restore
-      // spills, or resident carriers on pages that still need a table, for final encoding.
-      if ((!IOStorage.isSpillKey(storageKey) && (storageKey != Constants.NULL_ID_LONG || carriesSymbolTable(page)))
+      // spills and missing unwritten records for final encoding.
+      if ((!IOStorage.isSpillKey(storageKey) && storageKey != Constants.NULL_ID_LONG)
           || page.getRecord(StorageEngineReader.recordPageOffset(key)) != null) {
         continue;
       }

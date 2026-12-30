@@ -885,7 +885,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
    * the reader's lookupSlotWithGuard with guard management.
    */
   private boolean moveToSingletonSlowPath(final long nodeKey, final NodeStorageEngineReader reader) {
-    var slotLocation = reader.lookupSlotWithGuard(nodeKey, IndexType.DOCUMENT, -1, false);
+    var slotLocation = reader.lookupSlotWithGuard(nodeKey, IndexType.DOCUMENT, -1);
     if (slotLocation == null) {
       return false;
     }

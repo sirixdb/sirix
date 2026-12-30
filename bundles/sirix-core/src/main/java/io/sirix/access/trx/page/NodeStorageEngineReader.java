@@ -1541,18 +1541,10 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * @param recordKey the node key to lookup
    * @param indexType the index type (typically DOCUMENT for regular nodes)
    * @param index the index number (-1 for DOCUMENT)
-   * @return SlotLocation with page guard, or null if not found
+   * @return SlotLocation with page guard, or null if not found; overflow slots carry
+   *         {@link MemorySegment#NULL} without loading their payload
    */
   public SlotLocation lookupSlotWithGuard(long recordKey, IndexType indexType, int index) {
-    return lookupSlotWithGuard(recordKey, indexType, index, true);
-  }
-
-  /**
-   * Lookup with the guard ownership contract of {@link #lookupSlotWithGuard(long, IndexType, int)}.
-   * When {@code resolveOverflow} is false, an overflow slot returns {@link MemorySegment#NULL}
-   * without loading its payload; the caller must still close the returned guard.
-   */
-  public SlotLocation lookupSlotWithGuard(long recordKey, IndexType indexType, int index, boolean resolveOverflow) {
     requireNonNull(indexType);
     assertNotClosed();
     validateKeyedTrieRoute(this, indexType, index);
@@ -1603,9 +1595,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       try {
         final PageReference reference = page.getPageReference(recordKey);
         if (isReadableOverflowReference(reference)) {
-          data = resolveOverflow
-              ? readOverflowPage(reference, page, recordKey).getData()
-              : MemorySegment.NULL;
+          data = MemorySegment.NULL;
         }
       } catch (final SirixIOException e) {
         page.releaseGuard();

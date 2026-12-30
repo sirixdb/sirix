@@ -37,16 +37,16 @@ public final class StoredOverflowPages {
     final long weight = weight(loaded);
     if (key < 0 || IOStorage.isSpillKey(key) || reference.hasPendingPageWrite()
         || reference.getLogKey() != Constants.NULL_ID_INT || !loaded.isHeapBacked()
-        || !ownsReference(owner, recordKey, reference) || weight > maxBytes) {
+        || weight > maxBytes) {
       return loaded;
     }
     if (weight > maxBytes - retainedBytes) {
       final var iterator = entries.entrySet().iterator();
-      while (weight > maxBytes - retainedBytes) {
+      do {
         final var oldest = iterator.next();
         detach(oldest.getKey(), oldest.getValue());
         iterator.remove();
-      }
+      } while (weight > maxBytes - retainedBytes);
     }
     entries.put(loaded, new Entry(reference, databaseId, resourceId));
     retainedBytes += weight;

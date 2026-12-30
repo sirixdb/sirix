@@ -275,6 +275,21 @@ final class OverflowRecordOwnershipTest {
         assertValue(spilled, unchangedKey, UNCHANGED);
         assertValue(held, unchangedKey, UNCHANGED);
       }
+      // MEM-204 / TXN-912: replacing an overflow value with an inline value must retire
+      // its old representation, without changing a reader of an earlier revision.
+      try (NodeTrx writer = session.beginNodeTrx()) {
+        setValue(writer, key, "small");
+        setValue(writer, unchangedKey, "short sibling");
+        assertValue(writer, key, "small");
+        assertValue(writer, unchangedKey, "short sibling");
+        writer.commit();
+      }
+      try (NodeReadOnlyTrx latest = session.beginNodeReadOnlyTrx()) {
+        assertValue(latest, key, "small");
+        assertValue(latest, unchangedKey, "short sibling");
+      }
+      assertValue(held, key, FIRST);
+      assertValue(held, unchangedKey, UNCHANGED);
     }
   }
 

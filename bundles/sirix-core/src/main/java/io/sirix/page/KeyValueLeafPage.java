@@ -1532,6 +1532,8 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * <b>HFT note</b>: Zero allocations. Uses {@link MemorySegment#copy} (AVX/SSE intrinsics). Cold
    * path — only called on varint width change, which is rare (~5% of mutations).
    *
+   * The flyweight describes a complete inline record; overflow descriptors are resolved before binding.
+   *
    * @param fn the bound flyweight node (must be bound to this page's slotted page)
    * @param nodeKey the node's key
    * @param slotIndex the slot index within the page (0-1023)
@@ -1629,7 +1631,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     if (overflowSlotSidecar != null) {
       removeSideSlot(slotIndex);
     }
-    removeOverflowReference(nodeKey);
+    if (!references.isEmpty()) {
+      references.remove(nodeKey);
+    }
   }
 
   /**
@@ -1689,7 +1693,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       if (overflowSlotSidecar != null) {
         removeSideSlot(slotIndex);
       }
-      removeOverflowReference(nodeKey);
+      if (!references.isEmpty()) {
+        references.remove(nodeKey);
+      }
       return;
     }
 
@@ -1748,7 +1754,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     if (overflowSlotSidecar != null) {
       removeSideSlot(slotIndex);
     }
-    removeOverflowReference(nodeKey);
+    if (!references.isEmpty()) {
+      references.remove(nodeKey);
+    }
     objectKeySlotsByName = null;
     addedReferences = false;
     clearSerializedCache();
