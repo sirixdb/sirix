@@ -50,6 +50,8 @@ final class ForeignColumnPageReleaseTest {
     final Reader disk = mock(Reader.class);
     when(disk.readRegionsOnly(any(PageReference.class), any(ResourceConfiguration.class), anyInt(),
         anyInt())).thenReturn(new RegionsOnlyPage(1, 1, 0, 0L, columns));
+    when(disk.readRegionsOnly(any(PageReference.class), any(ResourceConfiguration.class), anyInt(), anyInt(),
+        any())).thenCallRealMethod(); // which asks for the columns alone
     final NodeStorageEngineReader reader = spy(new NodeStorageEngineReader(1, session, new UberPage(), 1, disk, buffers,
         mock(RevisionRootPageReader.class), null));
     doReturn(new PageReference().setKey(4_096)).when(reader).getLeafPageReference(2, -1, IndexType.DOCUMENT);
