@@ -64,16 +64,13 @@ internal fun <T : ResourceSession<*, *>> Database<T>.beginSessionOrNotFound(reso
 
 /**
  * Refuses a revision whose content retention pruned, as opening it would, without opening it: the
- * session holds the index of its revisions in memory, so this reads no page. A session that another
- * one wraps does not offer that check and is asked by opening the revision.
+ * session holds the index of its revisions in memory, so this reads no page. Both engine session
+ * implementations provide this check.
  */
 internal fun requireReadable(manager: ResourceSession<*, *>, revisions: IntArray) {
+    val session = manager as InternalResourceSession<*, *>
     for (revision in revisions) {
-        if (manager is InternalResourceSession<*, *>) {
-            manager.assertAccess(revision)
-        } else {
-            manager.beginNodeReadOnlyTrx(revision).close()
-        }
+        session.assertAccess(revision)
     }
 }
 

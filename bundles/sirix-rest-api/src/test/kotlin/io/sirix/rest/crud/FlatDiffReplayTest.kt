@@ -10,6 +10,7 @@ import io.sirix.diff.JsonDiffReplay
 import io.sirix.diff.JsonDiffReplay.Tree
 import io.sirix.diff.JsonRandomEdits
 import io.sirix.diff.JsonRandomEdits.Edit
+import io.sirix.rest.RouteProbe
 import io.sirix.service.json.shredder.JsonShredder
 import io.sirix.spec.Verifies
 import io.vertx.ext.web.client.WebClient
@@ -21,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import net.jqwik.api.Arbitrary
+import net.jqwik.api.Example
 import net.jqwik.api.ForAll
 import net.jqwik.api.Property
 import net.jqwik.api.Provide
@@ -42,6 +44,13 @@ import java.util.concurrent.atomic.AtomicInteger
 @Verifies("JAPI-306")
 @Verifies("REST-208")
 class FlatDiffReplayTest {
+
+    @Example
+    fun aFreshContainerServesRequests() = runBlocking {
+        val (client, port) = endpoint.await()
+        val response = client.get(port, RouteProbe.HOST, "/health").timeout(RouteProbe.LIMIT_MS).send().coAwait()
+        assertEquals(200, response.statusCode())
+    }
 
     @Provide
     fun documents(): Arbitrary<String> = JsonRandomEdits.documents()
@@ -113,8 +122,8 @@ class FlatDiffReplayTest {
     private companion object {
         const val DATABASE = "db"
         val resources = AtomicInteger()
-        val endpoint = CompletableDeferred<Pair<WebClient, Int>>()
-        val finished = CompletableDeferred<Unit>()
+        lateinit var endpoint: CompletableDeferred<Pair<WebClient, Int>>
+        lateinit var finished: CompletableDeferred<Unit>
         lateinit var directory: Path
         lateinit var server: Deferred<Unit>
         val databasePath: Path get() = directory.resolve("sirix-data/$DATABASE")
@@ -123,6 +132,8 @@ class FlatDiffReplayTest {
         @JvmStatic
         @BeforeContainer
         fun startServer() {
+            endpoint = CompletableDeferred()
+            finished = CompletableDeferred()
             directory = Files.createTempDirectory("flat-diff-replay")
             Files.createDirectories(databasePath.parent)
             Databases.createJsonDatabase(DatabaseConfiguration(databasePath))
