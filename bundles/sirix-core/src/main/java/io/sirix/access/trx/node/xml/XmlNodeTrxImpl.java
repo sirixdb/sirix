@@ -43,6 +43,7 @@ import io.sirix.axis.PostOrderAxis;
 import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixUsageException;
+import io.sirix.exception.XmlNameConflictException;
 import io.sirix.index.IndexType;
 import io.sirix.index.path.summary.PathSummaryWriter;
 import io.sirix.node.NodeKind;
@@ -387,12 +388,17 @@ final class XmlNodeTrxImpl extends
       if (hasLeftSibling() && getLeftSiblingKey() == fromKey) {
         return this;
       }
-      if (nodeReadOnlyTrx.getStructuralNode().hasLeftSibling()) {
-        moveToLeftSibling();
-        return moveSubtreeToRightSibling(fromKey);
-      } else {
+      final long anchorKey = getNodeKey();
+      try {
+        if (nodeReadOnlyTrx.getStructuralNode().hasLeftSibling()) {
+          moveToLeftSibling();
+          return moveSubtreeToRightSibling(fromKey);
+        }
         moveToParent();
         return moveSubtreeToFirstChild(fromKey);
+      } catch (final RuntimeException failure) {
+        moveTo(anchorKey);
+        throw failure;
       }
     } finally {
       if (lock != null) {
@@ -934,71 +940,68 @@ final class XmlNodeTrxImpl extends
     requireNonNull(reader);
     assert insertionPosition != null;
 
-    try {
-      if (insertionPosition != InsertPosition.AS_FIRST_CHILD && !reader.peek().isStartElement() && reader.hasNext()) {
-        reader.next();
-      }
-    } catch (XMLStreamException e) {
-      throw new IllegalArgumentException(e);
-    }
-
     if (lock != null) {
       lock.lock();
     }
 
     boolean mutationStarted = false;
     try {
-      final NodeKind currentKind = getKind();
-      if (currentKind != NodeKind.ATTRIBUTE && currentKind != NodeKind.NAMESPACE) {
-        checkAccessAndCommit();
-        // Maintained per insert where a revision can be published before the pass below would run,
-        // as the JSON import does and for the same reason (see maintainsPerInsert()).
-        final boolean perInsert = maintainsPerInsert();
-        // With no intermediate commits ROLLING folds hashes and counts as the shredder runs.
-        // Counts alone use the postorder pass below.
-        final boolean countImported = countMaintenance.isEnabled() && !perInsert;
-        final long frontier = getMaxNodeKey();
-        mutationStarted = true;
-        nodeHashing.setBulkInsert(true);
-        if (perInsert) {
-          nodeHashing.setAutoCommit(true);
+      validateCopyPosition(NodeKind.ELEMENT, insertionPosition);
+      try {
+        if (insertionPosition != InsertPosition.AS_FIRST_CHILD && !reader.peek().isStartElement() && reader.hasNext()) {
+          reader.next();
         }
-        final StructNode currentNode = nodeReadOnlyTrx.getStructuralNode();
-        final long nodeKey = currentNode.getNodeKey();
-        final XmlShredder shredder = new XmlShredder.Builder(this, reader, insertionPosition).build();
-        // The path nodes the import creates report their count deltas together (TXN-901).
-        beginCountedOperation();
-        try {
-          shredder.call();
-        } finally {
-          endCountedOperation();
-        }
-        xmlHashing().finishImport();
+      } catch (XMLStreamException e) {
+        throw new IllegalArgumentException(e);
+      }
+      checkAccessAndCommit();
+      // Maintained per insert where a revision can be published before the pass below would run,
+      // as the JSON import does and for the same reason (see maintainsPerInsert()).
+      final boolean perInsert = maintainsPerInsert();
+      // With no intermediate commits ROLLING folds hashes and counts as the shredder runs.
+      // Counts alone use the postorder pass below.
+      final boolean countImported = countMaintenance.isEnabled() && !perInsert;
+      final long frontier = getMaxNodeKey();
+      mutationStarted = true;
+      nodeHashing.setBulkInsert(true);
+      if (perInsert) {
+        nodeHashing.setAutoCommit(true);
+      }
+      final StructNode currentNode = nodeReadOnlyTrx.getStructuralNode();
+      final long nodeKey = currentNode.getNodeKey();
+      final XmlShredder shredder = new XmlShredder.Builder(this, reader, insertionPosition).build();
+      // The path nodes the import creates report their count deltas together (TXN-901).
+      beginCountedOperation();
+      try {
+        shredder.call();
+      } finally {
+        endCountedOperation();
+      }
+      xmlHashing().finishImport();
+      moveTo(nodeKey);
+      if (countImported) {
+        storeImportedCounts(insertionPosition, frontier);
         moveTo(nodeKey);
-        if (countImported) {
-          storeImportedCounts(insertionPosition, frontier);
-          moveTo(nodeKey);
-        }
+      }
 
-        switch (insertionPosition) {
-          case AS_FIRST_CHILD -> {
-            moveToFirstChild();
-            while (getKind() != NodeKind.ELEMENT && moveToRightSibling()) {
-              // Skip the leading non-element records.
-            }
+      switch (insertionPosition) {
+        case AS_FIRST_CHILD -> {
+          moveToFirstChild();
+          while (getKind() != NodeKind.ELEMENT && moveToRightSibling()) {
+            // Skip the leading non-element records.
           }
-          case AS_RIGHT_SIBLING -> moveToRightSibling();
-          case AS_LEFT_SIBLING -> moveToLeftSibling();
-          default -> {
-          }
-          // May not happen.
         }
-
-        nodeHashing.setBulkInsert(false);
-
-        if (commit == XmlNodeTrx.Commit.Implicit) {
-          commit();
+        case AS_RIGHT_SIBLING -> moveToRightSibling();
+        case AS_LEFT_SIBLING -> moveToLeftSibling();
+        default -> {
         }
+        // May not happen.
+      }
+
+      nodeHashing.setBulkInsert(false);
+
+      if (commit == XmlNodeTrx.Commit.Implicit) {
+        commit();
       }
       return this;
     } catch (final RuntimeException | Error failure) {
@@ -1079,6 +1082,16 @@ final class XmlNodeTrxImpl extends
   private record PositionKeys(long parentKey, long leftSibKey, long rightSibKey, SirixDeweyID id) {
   }
 
+  private static void validateStructuralInsertPosition(final NodeKind anchorKind, final InsertPosition insert) {
+    if (insert == InsertPosition.AS_FIRST_CHILD) {
+      if (anchorKind != NodeKind.ELEMENT && anchorKind != NodeKind.XML_DOCUMENT) {
+        throw new SirixUsageException("Inserting a child requires an element or document node!");
+      }
+    } else if (anchorKind == NodeKind.XML_DOCUMENT || anchorKind == NodeKind.ATTRIBUTE || anchorKind == NodeKind.NAMESPACE) {
+      throw new SirixUsageException("Inserting a sibling requires a structural node with a parent!");
+    }
+  }
+
   private PositionKeys calculatePositionKeys(final StructNode currentNode, final InsertPosition insert) {
     return switch (insert) {
       case AS_FIRST_CHILD -> new PositionKeys(currentNode.getNodeKey(), Fixed.NULL_NODE_KEY.getStandardProperty(),
@@ -1112,9 +1125,7 @@ final class XmlNodeTrxImpl extends
 
     try {
       final NodeKind currentKind = getKind();
-      if (currentKind == NodeKind.ATTRIBUTE || currentKind == NodeKind.NAMESPACE) {
-        throw new SirixUsageException("Current node must be a structural node!");
-      }
+      validateStructuralInsertPosition(currentKind, insert);
 
       checkAccessAndCommitForInsert();
       final StructNode currentNode = nodeReadOnlyTrx.getStructuralNode();
@@ -1180,10 +1191,7 @@ final class XmlNodeTrxImpl extends
 
     try {
       final NodeKind currentKind = getKind();
-      if (currentKind == NodeKind.ATTRIBUTE || currentKind == NodeKind.NAMESPACE
-          || (currentKind == NodeKind.XML_DOCUMENT && insert != InsertPosition.AS_FIRST_CHILD)) {
-        throw new SirixUsageException("Current node must be a structural node!");
-      }
+      validateStructuralInsertPosition(currentKind, insert);
 
       checkAccessAndCommitForInsert();
       final StructNode currentNode = nodeReadOnlyTrx.getStructuralNode();
@@ -1220,8 +1228,8 @@ final class XmlNodeTrxImpl extends
 
     try {
       final NodeKind currentKind = getKind();
-      if (value.isEmpty() || currentKind == NodeKind.ATTRIBUTE || currentKind == NodeKind.NAMESPACE) {
-        throw new SirixUsageException("Insert is not allowed if current node is not an ElementNode or TextNode!");
+      if (value.isEmpty() || currentKind != NodeKind.ELEMENT) {
+        throw new SirixUsageException("Inserting text as first child requires an element and nonempty text!");
       }
 
       checkAccessAndCommitForInsert();
@@ -1634,13 +1642,17 @@ final class XmlNodeTrxImpl extends
   private void checkAncestors(final Node node) {
     assert node != null;
     final long startNodeKey = getNodeKey();
-    while (hasParent()) {
-      moveToParent();
-      if (getNodeKey() == node.getNodeKey()) {
-        throw new IllegalStateException("Moving one of the ancestor nodes is not permitted!");
+    final long movedNodeKey = node.getNodeKey();
+    try {
+      while (hasParent()) {
+        moveToParent();
+        if (getNodeKey() == movedNodeKey) {
+          throw new IllegalStateException("Moving one of the ancestor nodes is not permitted!");
+        }
       }
+    } finally {
+      moveTo(startNodeKey);
     }
-    moveTo(startNodeKey);
   }
 
   @Override
@@ -1653,12 +1665,11 @@ final class XmlNodeTrxImpl extends
     try {
       // Inside the lock, like every other mutator: running the count/auto-commit check unlocked
       // raced against the delay-scheduled commit thread (#1062).
-      checkAccessAndCommit();
-
       final NodeKind kind = getKind();
       if (kind == NodeKind.XML_DOCUMENT) {
         throw new SirixUsageException("Document root can not be removed.");
       }
+      checkAccessAndCommit();
       // One count bracket for the whole removal: the removed subtree, a text record merged away and
       // every path node the removal drops are applied once per ancestor (TXN-901, TXN-902). It opens
       // after the last refusal; a failure from here on leaves the removal half done and marks the
@@ -1964,7 +1975,14 @@ final class XmlNodeTrxImpl extends
         } else {
           checkNodeName(name);
         }
-        if (!getName().equals(name)) {
+        final QNm oldName = getName();
+        final boolean bindingChanged = !oldName.getPrefix().equals(name.getPrefix())
+            || !oldName.getNamespaceURI().equals(name.getNamespaceURI());
+        if (!oldName.equals(name) || bindingChanged) {
+          if (currentKind == NodeKind.ATTRIBUTE || currentKind == NodeKind.NAMESPACE
+              || (currentKind == NodeKind.ELEMENT && bindingChanged)) {
+            validateOwnedName(name, currentKind);
+          }
           checkAccessAndCommit();
 
           if (currentKind == NodeKind.ELEMENT) {
@@ -2306,7 +2324,6 @@ final class XmlNodeTrxImpl extends
     }
 
     try {
-      checkAccessAndCommit();
       final long nodeKey = getNodeKey();
       copy(rtx, InsertPosition.AS_FIRST_CHILD);
       moveTo(nodeKey);
@@ -2327,7 +2344,6 @@ final class XmlNodeTrxImpl extends
     }
 
     try {
-      checkAccessAndCommit();
       final long nodeKey = getNodeKey();
       copy(rtx, InsertPosition.AS_LEFT_SIBLING);
       // The copied subtree root is the anchor's LEFT SIBLING, not its first child — the old
@@ -2351,7 +2367,6 @@ final class XmlNodeTrxImpl extends
     }
 
     try {
-      checkAccessAndCommit();
       final long nodeKey = getNodeKey();
       copy(rtx, InsertPosition.AS_RIGHT_SIBLING);
       moveTo(nodeKey);
@@ -2378,8 +2393,9 @@ final class XmlNodeTrxImpl extends
     // JAPI-303: the reader is this copy's own, so every exit closes it, a refused source included.
     try {
       assert rtx.getRevisionNumber() == trx.getRevisionNumber();
-      rtx.moveTo(trx.getNodeKey());
-      assert rtx.getNodeKey() == trx.getNodeKey();
+      if (!rtx.moveTo(trx.getNodeKey())) {
+        throw new IllegalStateException("Copy source node does not exist in the source revision");
+      }
       if (rtx.getKind() == NodeKind.XML_DOCUMENT) {
         rtx.moveToFirstChild();
       }
@@ -2387,6 +2403,9 @@ final class XmlNodeTrxImpl extends
         throw new IllegalStateException(
             "Node to insert must be a structural node (Text, PI, Comment, Document root or Element)!");
       }
+
+      validateCopyPosition(rtx.getKind(), insert);
+      checkAccessAndCommit();
 
       // One publication scope and one count bracket: the copy inserts its records one at a time, and
       // a count-based auto-commit between two of them would publish half of the copied subtree and
@@ -2408,6 +2427,21 @@ final class XmlNodeTrxImpl extends
     }
   }
 
+  private void validateCopyPosition(final NodeKind sourceKind, final InsertPosition insert) {
+    if (sourceKind == NodeKind.XML_DOCUMENT) {
+      // An empty document has no record to copy.
+      return;
+    }
+    validateStructuralInsertPosition(getKind(), insert);
+    if (sourceKind == NodeKind.ELEMENT && insert != InsertPosition.AS_FIRST_CHILD
+        && getParentKey() == Fixed.DOCUMENT_NODE_KEY.getStandardProperty()) {
+      throw new IllegalStateException("Subtree can not be inserted as sibling of the root-element!");
+    }
+    if (sourceKind == NodeKind.TEXT && insert == InsertPosition.AS_FIRST_CHILD && getKind() != NodeKind.ELEMENT) {
+      throw new SirixUsageException("Inserting text as first child requires an element!");
+    }
+  }
+
   /**
    * Copies the subtree the source cursor stands on, node by node (JAPI-303). The import parser must
    * not take part: it trims texts and drops empty ones, as an import needs and a copy must not. The
@@ -2418,11 +2452,6 @@ final class XmlNodeTrxImpl extends
    * @param insert where to insert the root relative to this transaction's cursor
    */
   private void copyNode(final XmlNodeReadOnlyTrx rtx, final InsertPosition insert) {
-    if (rtx.getKind() == NodeKind.ELEMENT && insert != InsertPosition.AS_FIRST_CHILD
-        && (getKind() == NodeKind.XML_DOCUMENT || getParentKey() == Fixed.DOCUMENT_NODE_KEY.getStandardProperty())) {
-      throw new IllegalStateException("Subtree can not be inserted as sibling of document root or the root-element!");
-    }
-
     final long rootKey = rtx.getNodeKey();
     copyRecord(rtx, insert);
     while (true) {
@@ -2499,15 +2528,17 @@ final class XmlNodeTrxImpl extends
     }
 
     try {
-      checkAccessAndCommit();
-
       final NodeKind currentKind = getKind();
-      if (currentKind != NodeKind.ATTRIBUTE && currentKind != NodeKind.NAMESPACE) {
+      if (currentKind != NodeKind.ATTRIBUTE && currentKind != NodeKind.NAMESPACE
+          && currentKind != NodeKind.XML_DOCUMENT) {
         final StructNode currentNode = nodeReadOnlyTrx.getStructuralNode();
 
         final InsertPosition pos;
         final long anchorNodeKey;
         if (currentNode.hasLeftSibling()) {
+          if (currentNode.getParentKey() == Fixed.DOCUMENT_NODE_KEY.getStandardProperty()) {
+            throw new IllegalStateException("Subtree can not be inserted as sibling of the root-element!");
+          }
           anchorNodeKey = getLeftSiblingKey();
           pos = InsertPosition.AS_RIGHT_SIBLING;
         } else {
@@ -2515,18 +2546,22 @@ final class XmlNodeTrxImpl extends
           pos = InsertPosition.AS_FIRST_CHILD;
         }
 
+        checkAccessAndCommit();
         // Compound operation: insert + remove must not be split by an auto-commit (#1062) —
         // a mid-replace commit would durably persist both the old and the new subtree, and
         // wipe the update-operation maps between the two steps.
         beginCompoundOperation();
         try {
           insertAndThenRemove(reader, pos, anchorNodeKey);
+        } catch (final RuntimeException | Error failure) {
+          markRollbackOnly(failure);
+          throw failure;
         } finally {
           endCompoundOperation();
         }
         return this;
       } else {
-        throw new IllegalArgumentException("Not supported for attributes / namespaces.");
+        throw new IllegalArgumentException("Replacing a document, attribute or namespace with an XML stream is not supported.");
       }
     } finally {
       if (lock != null) {
@@ -2576,6 +2611,19 @@ final class XmlNodeTrxImpl extends
         switch (rtx.getKind()) {
           case ELEMENT, TEXT, COMMENT, PROCESSING_INSTRUCTION -> {
             checkCurrentNode();
+            // Validate the copy position before either replacement order can change the target.
+            final long replacedKey = getNodeKey();
+            try {
+              if (hasLeftSibling()) {
+                moveToLeftSibling();
+                validateCopyPosition(rtx.getKind(), InsertPosition.AS_RIGHT_SIBLING);
+              } else {
+                moveToParent();
+                validateCopyPosition(rtx.getKind(), InsertPosition.AS_FIRST_CHILD);
+              }
+            } finally {
+              moveTo(replacedKey);
+            }
             if (isText()) {
               removeAndThenInsert(rtx);
             } else {
@@ -2583,18 +2631,17 @@ final class XmlNodeTrxImpl extends
             }
           }
           case ATTRIBUTE -> {
-            if (getKind() != NodeKind.ATTRIBUTE) {
-              throw new IllegalStateException("Current node must be an attribute node!");
-            }
-            remove();
-            insertAttribute(rtx.getName(), rtx.getValue());
+            replaceAttributeInternal(rtx.getName(), rtx.getValue());
           }
           case NAMESPACE -> {
             if (getKind() != NodeKind.NAMESPACE) {
               throw new IllegalStateException("Current node must be a namespace node!");
             }
+            final QNm name = rtx.getName();
+            checkName(name);
+            validateOwnedName(name, NodeKind.NAMESPACE);
             remove();
-            insertNamespace(rtx.getName());
+            insertNamespace(name);
           }
           default -> throw new UnsupportedOperationException("Node type not supported!");
         }
@@ -2609,13 +2656,98 @@ final class XmlNodeTrxImpl extends
     }
   }
 
+  @Override
+  public XmlNodeTrx replaceAttribute(final QNm name, final String value) {
+    if (lock != null) {
+      lock.lock();
+    }
+    try {
+      beginCompoundOperation();
+      try {
+        replaceAttributeInternal(name, value);
+      } finally {
+        endCompoundOperation();
+      }
+      return this;
+    } finally {
+      if (lock != null) {
+        lock.unlock();
+      }
+    }
+  }
+
+  private void replaceAttributeInternal(final QNm name, final String value) {
+    if (getKind() != NodeKind.ATTRIBUTE) {
+      throw new IllegalStateException("Current node must be an attribute node!");
+    }
+    checkNodeName(name);
+    checkXmlCharacters(requireNonNull(value));
+    validateOwnedName(name, NodeKind.ATTRIBUTE);
+    remove();
+    insertAttribute(name, value);
+  }
+
+  /** Check expanded attribute names and prefix bindings of the same XML start tag. */
+  private void validateOwnedName(final QNm name, final NodeKind kind) {
+    final long targetKey = getNodeKey();
+    if (kind != NodeKind.ELEMENT) {
+      moveToParent();
+    }
+    final long ownerKey = getNodeKey();
+    try {
+      final boolean usesPrefix = kind != NodeKind.ATTRIBUTE || !name.getPrefix().isEmpty();
+      if (kind != NodeKind.ELEMENT && usesPrefix && conflictsWithCurrentBinding(name)) {
+        throw new XmlNameConflictException("Prefix conflicts with the owning element: " + name.getPrefix());
+      }
+      final int attributes = getAttributeCount();
+      for (int i = 0; i < attributes; i++) {
+        moveToAttribute(i);
+        if (getNodeKey() != targetKey) {
+          if (kind == NodeKind.ATTRIBUTE && name.getLocalName().equals(storageEngineWriter.getName(getLocalNameKey(), NodeKind.ATTRIBUTE))
+              && name.getNamespaceURI().equals(getNamespaceURI())) {
+            throw new XmlNameConflictException("Attribute already exists: " + name);
+          }
+          // Unprefixed attributes do not use the default namespace.
+          if (usesPrefix && getPrefixKey() != -1 && conflictsWithCurrentBinding(name)) {
+            throw new XmlNameConflictException("Prefix conflicts with an attribute: " + name.getPrefix());
+          }
+        }
+        moveTo(ownerKey);
+      }
+      if (usesPrefix) {
+        final int namespaces = getNamespaceCount();
+        for (int i = 0; i < namespaces; i++) {
+          moveToNamespace(i);
+          if (getNodeKey() != targetKey) {
+            if (samePrefix(name.getPrefix())
+                && (kind == NodeKind.NAMESPACE || !name.getNamespaceURI().equals(getNamespaceURI()))) {
+              throw new XmlNameConflictException("Prefix conflicts with an existing namespace: " + name.getPrefix());
+            }
+          }
+          moveTo(ownerKey);
+        }
+      }
+    } finally {
+      moveTo(targetKey);
+    }
+  }
+
+  private boolean samePrefix(final String prefix) {
+    final int prefixKey = getPrefixKey();
+    return prefixKey == -1 ? prefix.isEmpty() : prefix.equals(storageEngineWriter.getName(prefixKey, getKind()));
+  }
+
+  private boolean conflictsWithCurrentBinding(final QNm name) {
+    return samePrefix(name.getPrefix()) && !name.getNamespaceURI().equals(getNamespaceURI());
+  }
+
   /**
    * Check current node type (must be a structural node).
    */
   private void checkCurrentNode() {
     final NodeKind currentKind = getKind();
-    if (currentKind == NodeKind.ATTRIBUTE || currentKind == NodeKind.NAMESPACE) {
-      throw new IllegalStateException("Current node must be a structural node!");
+    if (currentKind == NodeKind.ATTRIBUTE || currentKind == NodeKind.NAMESPACE || currentKind == NodeKind.XML_DOCUMENT) {
+      throw new IllegalStateException("Current node must be a structural node with a parent!");
     }
   }
 

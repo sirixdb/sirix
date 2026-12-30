@@ -820,11 +820,16 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
   }
 
   @Override
-  public void beforeStructuralChange(final long movedNodeKey) {
+  public void validateStructuralChange() {
     if (activeBulkLoad() != null) {
       throw new IllegalStateException("Subtree move rejected: projection index " + indexDef.getID()
           + " is being built by the running load; load-time projection construction is append-only");
     }
+  }
+
+  @Override
+  public void beforeStructuralChange(final long movedNodeKey) {
+    validateStructuralChange();
     if (invalidated) {
       return;
     }
