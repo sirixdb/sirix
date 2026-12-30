@@ -253,8 +253,8 @@ final class StoredOverflowPagesTest {
       final var payload = new OverflowPage(new byte[32]);
       StoredOverflowPages.GLOBAL.retain(reference, payload, owner, key, 1, 1);
       final long absent = Fixed.NULL_NODE_KEY.getStandardProperty();
-      final var replacement = new StringNode(key, 0, 0, 1, absent, absent, 0, new byte[100_000],
-          LongHashFunction.xx3(), (byte[]) null);
+      final var replacement =
+          new StringNode(key, 0, 0, 1, absent, absent, 0, new byte[100_000], LongHashFunction.xx3(), (byte[]) null);
       owner.resizeRecord(replacement, key, slot);
       assertNull(reference.getPage());
       assertNull(owner.getPageReference(key));

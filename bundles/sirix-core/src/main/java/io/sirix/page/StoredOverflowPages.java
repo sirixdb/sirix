@@ -36,8 +36,7 @@ public final class StoredOverflowPages {
     final long key = reference.getKey();
     final long weight = weight(loaded);
     if (key < 0 || IOStorage.isSpillKey(key) || reference.hasPendingPageWrite()
-        || reference.getLogKey() != Constants.NULL_ID_INT || !loaded.isHeapBacked()
-        || weight > maxBytes) {
+        || reference.getLogKey() != Constants.NULL_ID_INT || !loaded.isHeapBacked() || weight > maxBytes) {
       return loaded;
     }
     if (weight > maxBytes - retainedBytes) {

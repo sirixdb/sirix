@@ -60,8 +60,8 @@ final class KeyValueLeafPageSlotInstallationTest {
         fullTarget.copySlotFromPage(page, slot);
         assertSame(companion, fullTarget.getPageReference(nodeKey), "a full target preserves the companion");
         assertTrue(fullTarget.hasSideSlot(slot));
-        assertArrayEquals(data, fullTarget.getSideSlotImage(slot).asSlice(0, data.length)
-                                        .toArray(ValueLayout.JAVA_BYTE));
+        assertArrayEquals(data,
+            fullTarget.getSideSlotImage(slot).asSlice(0, data.length).toArray(ValueLayout.JAVA_BYTE));
       }
 
       final var retained = new OverflowPage(new byte[32]);
@@ -89,8 +89,9 @@ final class KeyValueLeafPageSlotInstallationTest {
   private static void saturateTail(final KeyValueLeafPage page) {
     final int slot = 900;
     final long key = (page.getPageKey() << Constants.NDP_NODE_COUNT_EXPONENT) + slot;
-    final int padding = PageConstants.MAX_RECORD_SIZE
-        - (page.areDeweyIDsStored() ? PageLayout.DEWEY_ID_TRAILER_SIZE : 0);
+    final int padding = PageConstants.MAX_RECORD_SIZE - (page.areDeweyIDsStored()
+        ? PageLayout.DEWEY_ID_TRAILER_SIZE
+        : 0);
     while (true) {
       final long offset = page.prepareHeapForDirectWriteOrOverflow(padding, 0);
       if (offset == KeyValueLeafPage.DIRECT_WRITE_OVERFLOW) {
@@ -99,9 +100,11 @@ final class KeyValueLeafPageSlotInstallationTest {
       page.getSlottedPage().asSlice(offset, padding).fill((byte) 0);
       page.completeDirectWrite(0, key, slot, padding, null);
     }
-    final int remaining = (int) (page.getSlottedPage().byteSize() - PageLayout.HEAP_START
-        - PageLayout.getHeapEnd(page.getSlottedPage()));
-    final int bytes = remaining - (page.areDeweyIDsStored() ? PageLayout.DEWEY_ID_TRAILER_SIZE : 0);
+    final int remaining =
+        (int) (page.getSlottedPage().byteSize() - PageLayout.HEAP_START - PageLayout.getHeapEnd(page.getSlottedPage()));
+    final int bytes = remaining - (page.areDeweyIDsStored()
+        ? PageLayout.DEWEY_ID_TRAILER_SIZE
+        : 0);
     if (bytes >= 0 && remaining > 0) {
       final long offset = page.prepareHeapForDirectWriteOrOverflow(bytes, 0);
       page.getSlottedPage().asSlice(offset, bytes).fill((byte) 0);

@@ -1532,7 +1532,8 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * <b>HFT note</b>: Zero allocations. Uses {@link MemorySegment#copy} (AVX/SSE intrinsics). Cold
    * path — only called on varint width change, which is rare (~5% of mutations).
    *
-   * The flyweight describes a complete inline record; overflow descriptors are resolved before binding.
+   * The flyweight describes a complete inline record; overflow descriptors are resolved before
+   * binding.
    *
    * @param fn the bound flyweight node (must be bound to this page's slotted page)
    * @param nodeKey the node's key

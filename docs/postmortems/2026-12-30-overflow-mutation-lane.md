@@ -17,6 +17,10 @@
   without the boundary cases. The deterministic storage-epoch store-identity oracle was excluded
   with the clean allocation forks, so PIT could not observe changes to FSST spill restoration.
   Select that oracle with the deterministic codec policy its regular fork requires.
+  The follow-up CI run also caught missing lesson front matter, a lesson link written relative
+  to the fragment instead of its collected destination, and Java formatting violations. The scoped
+  mutation and runtime checks did not consume those documentation and formatting contracts;
+  the existing fragment, document-reference and Spotless checks reproduce these failures.
 - Regression tests: `StoredOverflowPagesTest`, `OverflowRecordOwnershipTest`,
   `KeyValueLeafPageSlotInstallationTest`, and `OverflowPageSwizzleTest`; the cache tests use MEM-204's byte bound and ownership contract as
   their oracle. Existing ownership suites exercise commit, rollback, spill and failed-write paths;
@@ -40,6 +44,9 @@
   --tests io.sirix.access.trx.page.OverflowRecordOwnershipTest
   --tests io.sirix.access.trx.node.OverflowHistoryHeapTest`; the lane commands are in
   [VERIFICATION.md](../VERIFICATION.md#pr-mutation-testing).
+  The CI follow-up passed the 72-task compile/package invocation, 1,055 Python tooling tests,
+  267 specification-tool tests, the combined 85% coverage gate (99% measured), fragment validation
+  and document-reference validation (859 documents, no faults).
 - Lesson: [lesson fragment](../lessons.d/overflow-mutation-lane.md), collected into
   [LESSONS.md](../LESSONS.md): mutation baselines need repeatable behavior tests, including the
   resource-cost contract, rather than random exploration.
