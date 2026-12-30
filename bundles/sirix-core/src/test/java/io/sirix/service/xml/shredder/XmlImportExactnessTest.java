@@ -166,9 +166,11 @@ final class XmlImportExactnessTest {
       assertThrows(SirixUsageException.class, () -> writer.setValue("\u0001"));
       assertEquals(sequence, writer.getMutationSequence());
       writer.moveTo(root);
-      assertThrows(RuntimeException.class, () -> writer.setName(new QNm("a b")));
+      final QNm noName = new QNm("a b");
+      assertThrows(RuntimeException.class, () -> writer.setName(noName));
       assertEquals(sequence, writer.getMutationSequence());
-      assertThrows(SirixUsageException.class, () -> writer.insertNamespace(new QNm("urn:other", "p", "")));
+      final QNm secondOfThePrefix = new QNm("urn:other", "p", "");
+      assertThrows(SirixUsageException.class, () -> writer.insertNamespace(secondOfThePrefix));
       assertEquals(revision, session.getMostRecentRevisionNumber());
       assertEquals(sequence, writer.getMutationSequence());
       assertEquals(root, writer.getNodeKey());
