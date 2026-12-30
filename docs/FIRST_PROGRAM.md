@@ -79,10 +79,9 @@ It commits the text as the next revision and returns the difference in the forma
 {"database":"shop","resource":"orders","old-revision":1,"new-revision":2,"diffs":[{"update":{"nodeKey":3,"path":"/price","type":"number","value":95}},{"update":{"nodeKey":4,"path":"/status","type":"string","value":"shipped"}}]}
 ```
 
-A field that keeps its name and its type keeps its history. Elements of an array have no name. They are
-matched by what they contain, and an element of which little is left by its place between two elements that
-stayed ([JAPI-309](../spec/JAPI-java-api.md#japi-309--an-import-keeps-the-identity-of-what-did-not-change)). A
-field that moved to another
+A field that keeps its name and its type keeps its history. The
+[import identity rules](../spec/JAPI-java-api.md#japi-309--an-import-keeps-the-identity-of-what-did-not-change)
+determine which array elements retain their history. A field that moved to another
 place in its object is reported as `delete` and `insert`. If you know what to change, an update as in
 step 2 is cheaper: this call reads both documents completely.
 

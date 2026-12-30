@@ -14,9 +14,9 @@ import static java.util.Objects.requireNonNull;
  *
  * <p>
  * An index of the words of the stored nodes proposes the candidates, so nodes that share no word
- * are never compared. Words shared by very many nodes are left out of candidate selection unless
- * a node has only such words, when its rarest word proposes at most 64 nodes. The work grows with
- * the number of words and not with the product of the two sets.
+ * are never compared. Words shared by very many nodes are left out of candidate selection unless a
+ * node has only such words, when its rarest word proposes at most 64 nodes. The work grows with the
+ * number of words and not with the product of the two sets.
  */
 final class SimilarPairs {
 
@@ -27,9 +27,9 @@ final class SimilarPairs {
   private static final int CANDIDATES = 4;
 
   /**
-   * Bags.MAX_WORDS words of weight at most 4 bound both weights together by 2^15, so distinct
-   * shares differ by at least 2^-30. This scale preserves their order after rounding down.
-   * The numerator stays below 2^46 and the packed pair score stays nonnegative below 2^63.
+   * Bags.MAX_WORDS words of weight at most 4 bound both weights together by 2^15, so distinct shares
+   * differ by at least 2^-30. This scale preserves their order after rounding down. The numerator
+   * stays below 2^46 and the packed pair score stays nonnegative below 2^63.
    */
   private static final int ONE = 1 << 30;
 
@@ -207,8 +207,8 @@ final class SimilarPairs {
       }
     }
     if (!proposed && rarest != Long.MAX_VALUE) {
-      score((int) rarest, (int) rarest + COMMON_WORD,
-          WordHashes.weight((int) (postings[(int) rarest] >> 32)), rarestCount);
+      score((int) rarest, (int) rarest + COMMON_WORD, WordHashes.weight((int) (postings[(int) rarest] >> 32)),
+          rarestCount);
     }
   }
 

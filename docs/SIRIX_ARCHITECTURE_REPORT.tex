@@ -4252,12 +4252,8 @@ can later reproduce.
 
 \textbf{Phase~1, the match}, is done by \code{TreeMatcher}, which XML and JSON share. Both trees are read
 once into primitive arrays (\code{TreeSnapshot}) with a hash of every node and of every subtree. The
-matching then goes from strong to weak evidence, and no step takes back what a stronger one decided:
-elements with the same unique \code{id} attribute, if one is given; equal subtrees that occur once in
-each document, the largest first; the members of matched JSON objects by name; the children of matched
-parents, equal ones beside a kept neighbour first and then those with the most words in common, which an
-index of the words proposes; and last the place between two kept neighbours. Parents that are still open
-are matched by the share of their matched content. The rules that a caller can rely on are owned by
+matching uses subtree hashes and an index of words to find content evidence before falling back to
+names and positions. The evidence order, JSON member priority and identity guarantees are owned by
 \href{../spec/JAPI-java-api.md\#japi-308--a-new-version-keeps-the-identity-of-its-fields}{JAPI-308} and
 \href{../spec/JAPI-java-api.md\#japi-309--an-import-keeps-the-identity-of-what-did-not-change}{JAPI-309}.
 Work and memory grow with the number of nodes and not with the product of the two documents.

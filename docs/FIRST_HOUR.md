@@ -56,8 +56,8 @@ beta7: no message names a missing option, `sirix-core` has to be added by hand, 
 the XML dates do not exist. The project hides the first two. The functions for XML had the prefix `xml:`
 in beta7 and have `xn:` now; a program that runs `xml:diff` on beta7 also does not end, because a thread
 stays alive. On this branch it ends. Four lines of JVM warnings remain, two reasons for them are in the
-decisions below. An object in an array that changes by more
-than half loses its history on import.
+decisions below. Import identity now follows
+[JAPI-309](../spec/JAPI-java-api.md#japi-309--an-import-keeps-the-identity-of-what-did-not-change).
 
 ## Start options
 
@@ -164,7 +164,7 @@ Each row names what was done and the price of the alternative.
 | The `sun.misc.Unsafe` warning | It stays. It comes from `zero-allocation-hashing`, which computes the page checksums. | Another XXH3 library or an own one. The warning goes, and so does the risk that a later JDK removes the methods. The checksum is on the path of every page read and write, so the change needs a measurement on a quiet machine. |
 | Signing | A local publication is unsigned, except in the release rehearsal, which asks for signatures. | Sign always. Nobody without a key can try `main` in another project. |
 | Which node is a changed field? | A field of a kept object keeps its node if name and JSON type stay. | Similarity only, as on `main`. Shorter code, but the answer to "what changed" is a deletion and an insertion, and the history of the field ends. |
-| Elements of an array | Matched by what they contain, then by the place between kept neighbours ([JAPI-309](../spec/JAPI-java-api.md#japi-309--an-import-keeps-the-identity-of-what-did-not-change)). | A key named by the caller, such as `id`. Orders in a list would keep their history whatever changes. It needs an option on the resource or the call, and rules for missing and repeated keys. |
+| Elements of an array | Follow [JAPI-309](../spec/JAPI-java-api.md#japi-309--an-import-keeps-the-identity-of-what-did-not-change). | A key named by the caller, such as `id`. Orders in a list would keep their history whatever changes. It needs an option on the resource or the call, and rules for missing and repeated keys. |
 | A stable method for a new version | `JsonNewVersion.store` is listed as expert: its name and its answer can still change. | List it as stable. A program could rely on it for all of 1.x, and a better name or a second argument would have to come beside it. |
 | The difference of XML in Java | Not built. | (a) Move the update script to `sirix-core`: quick, but the caller gets a program, not data. (b) A format like the one of JSON, with paths for attributes and mixed text: useful to every client, and a new contract to specify and keep. Recommended: (b), after 1.0. |
 | A REST route for a new version | Not built. | `PUT` with a parameter that keeps the history. One request for clients of any language; it needs its own rules for conditional writes. |
