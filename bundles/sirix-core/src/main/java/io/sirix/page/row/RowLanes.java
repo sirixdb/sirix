@@ -94,8 +94,9 @@ public final class RowLanes {
   private long[] liveRows = new long[FIRST_GROUPS * WORDS];
   private int[] groupOfShape = new int[FIRST_GROUPS];
   private int[] recordsOfShape = new int[FIRST_GROUPS];
-  private final long[] runs = new long[RowRecords.SLOTS];
-  private final int[] others = new int[RowRecords.SLOTS];
+  // These three get their room from who needs them first: many queries never do, and each of their threads has a view.
+  private long[] runs = LongArrays.EMPTY_ARRAY;
+  private int[] others = IntArrays.EMPTY_ARRAY;
   private int otherCount;
   private boolean hasName;
   /** Whether the page has one body, all of whose rows are live and have their fields in lanes. */
@@ -125,7 +126,7 @@ public final class RowLanes {
   private int scaleBits;
   private long reference;
 
-  private final long[] codes = new long[RowRecords.SLOTS];
+  private long[] codes = LongArrays.EMPTY_ARRAY;
 
   /**
    * A view for one field, whose values are taken wherever the field itself is live.
@@ -417,6 +418,7 @@ public final class RowLanes {
       }
       return covered;
     }
+    runs = LongArrays.grow(runs, RowRecords.SLOTS, 0);
     LaneKernels.decode(page.frame(), codesAt << 3, codeWidth, codeWidth, all, runs);
     for (int row = 0; row < all; row++) {
       covered += countRow((int) runs[row]);
@@ -437,6 +439,8 @@ public final class RowLanes {
     Arrays.fill(rows, 0, groups, 0);
     Arrays.fill(live, 0, groups, 0);
     Arrays.fill(liveRows, 0, groups * WORDS, 0);
+    others = IntArrays.grow(others, RowRecords.SLOTS, 0);
+    runs = LongArrays.grow(runs, RowRecords.SLOTS, 0);
     final int count = page.copyRuns(runs);
     for (int i = 0; i < count; i++) {
       final long run = runs[i];
@@ -528,6 +532,7 @@ public final class RowLanes {
     if (record == MISSING) {
       return;
     }
+    runs = LongArrays.grow(runs, RowRecords.SLOTS, 0);
     final int count = page.copyRuns(runs);
     for (int i = 0; i < count; i++) {
       final long run = runs[i];
@@ -1093,6 +1098,7 @@ public final class RowLanes {
       return;
     }
     final int all = rows[group];
+    codes = LongArrays.grow(codes, RowRecords.SLOTS, 0);
     codes(group, codes);
     clear(group, target);
     for (int row = 0; row < all; row++) {

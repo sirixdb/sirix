@@ -73,14 +73,20 @@ final class RowFieldScan {
     final RowLanes made = nameKeys.length == 1
         ? RowLanes.ofField(nameKeys[0], pathNodeKey)
         : RowLanes.ofObject(nameKeys, pathNodeKey);
-    slots = new int[Constants.NDP_NODE_COUNT];
-    slotsOfRows = new int[Constants.NDP_NODE_COUNT];
-    values = new long[Constants.NDP_NODE_COUNT];
     rowsTaken = new long[Constants.NDP_NODE_COUNT >>> 6];
     counted = new long[Constants.NDP_NODE_COUNT >>> 6];
-    counts = new int[Constants.NDP_NODE_COUNT];
     lanes = made;
     return made;
+  }
+
+  // A filter needs neither of them, and has a scan for each of its threads.
+
+  private void makeRoomForSlots() {
+    slots = IntArrays.grow(slots, Constants.NDP_NODE_COUNT, 0);
+  }
+
+  private void makeRoomForValues() {
+    values = LongArrays.grow(values, Constants.NDP_NODE_COUNT, 0);
   }
 
   /**
@@ -106,6 +112,7 @@ final class RowFieldScan {
     hasName = view.hasName();
     slotCount = view.otherCount();
     if (slotCount != 0) {
+      makeRoomForSlots();
       System.arraycopy(view.others(), 0, slots, 0, slotCount);
     }
     final KeyValueLeafPage rest = page.slottedRest();
@@ -113,6 +120,7 @@ final class RowFieldScan {
       // Slots of older or newer fragments in the slotted form. No row covers any of them.
       final int[] besideRows = rest.getObjectKeySlotsForNameKey(nameKeys[0]);
       hasName |= besideRows.length != 0;
+      makeRoomForSlots();
       System.arraycopy(besideRows, 0, slots, slotCount, besideRows.length);
       slotCount += besideRows.length;
     }
@@ -158,6 +166,8 @@ final class RowFieldScan {
 
   /** Have the first field of some rows of a group read one by one. */
   void leave(final int group, final long[] rows) {
+    makeRoomForSlots();
+    slotsOfRows = IntArrays.grow(slotsOfRows, Constants.NDP_NODE_COUNT, 0);
     lanes.slots(group, 0, slotsOfRows);
     final int count = lanes.rows(group);
     for (int row = 0; row < count; row++) {
@@ -172,6 +182,7 @@ final class RowFieldScan {
    * front of {@link #values}.
    */
   int decode(final int group) {
+    makeRoomForValues();
     lanes.numbers(group, values);
     return keepLive(group);
   }
@@ -181,6 +192,7 @@ final class RowFieldScan {
    * memory of the lanes, and in the high 32 bits their lengths.
    */
   int ownTexts(final int group) {
+    makeRoomForValues();
     lanes.ownTexts(group, values);
     return keepLive(group);
   }
@@ -192,6 +204,7 @@ final class RowFieldScan {
    * @return how many
    */
   int textsOfPage() {
+    makeRoomForValues();
     return lanes.textsOfPage(values, counted);
   }
 
@@ -215,6 +228,7 @@ final class RowFieldScan {
     if (any == 0) {
       return 0;
     }
+    makeRoomForValues();
     lanes.numbers(group, values);
     return compress(lanes.rows(group));
   }
@@ -263,6 +277,7 @@ final class RowFieldScan {
   int countTexts(final int group) {
     final int different = lanes.different();
     final long dictionary = lanes.dictionary();
+    counts = IntArrays.grow(counts, Constants.NDP_NODE_COUNT, 0);
     Arrays.fill(counts, 0, different, 0);
     addCounts(group);
     boolean moved = false;
@@ -287,6 +302,7 @@ final class RowFieldScan {
   }
 
   private void addCounts(final int group) {
+    makeRoomForValues();
     lanes.codes(group, values);
     final int count = lanes.rows(group);
     if (lanes.liveCount(group) == count) {
