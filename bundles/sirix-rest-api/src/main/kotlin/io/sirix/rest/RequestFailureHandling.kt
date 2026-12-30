@@ -2,6 +2,7 @@ package io.sirix.rest
 
 import io.brackit.query.QueryException
 import io.netty.handler.codec.http.HttpResponseStatus
+import io.sirix.exception.CommitOutcomeUnknownException
 import io.sirix.rest.crud.PreconditionFailureException
 import io.vertx.core.Handler
 import io.vertx.core.http.HttpHeaders
@@ -94,6 +95,25 @@ internal fun routerFailureHandler(): Handler<RoutingContext> = Handler { failure
     // the type-based client-error branches below unreachable and every QueryException /
     // IllegalArgumentException surfaced as a 500. An explicit non-500 code still wins.
     val httpFailure = generateSequence(failure) { it.cause }.filterIsInstance<HttpException>().firstOrNull()
+    // REST-209 / TXN-705: a commit whose durability is unknown is found anywhere in the cause chain
+    // and outranks every other mapping. Wrapped in a query error it would otherwise answer 400,
+    // which a client reads as "nothing happened", and an explicit status of a handler must not
+    // hide it either: the revision may or may not exist.
+    val unknownOutcome = CommitOutcomeUnknownException.findIn(failure)
+    if (unknownOutcome != null) {
+        endWithErrorResponse(
+            failureRoutingContext.response(),
+            HttpResponseStatus.INTERNAL_SERVER_ERROR.code(),
+            if (unknownOutcome.isRefusal) COMMIT_OUTCOME_REFUSED_MESSAGE else COMMIT_OUTCOME_UNKNOWN_MESSAGE,
+            JsonObject()
+                .put("commitOutcome", if (unknownOutcome.isRefusal) "refused" else "unknown")
+                .put("database", unknownOutcome.databaseName)
+                .put("resource", unknownOutcome.resourceName)
+                .put("revision", unknownOutcome.revision)
+                .put("commitTimestamp", unknownOutcome.commitTimestamp.toString())
+        )
+        return@Handler
+    }
     // REST-211: a refused conditional write, 412 or 428, never reported as 400.
     val preconditionFailure =
         generateSequence(failure) { it.cause }.filterIsInstance<PreconditionFailureException>().firstOrNull()
@@ -136,14 +156,42 @@ internal fun routerFailureHandler(): Handler<RoutingContext> = Handler { failure
     endWithErrorResponse(response, resolvedStatus, safeMessage)
 }
 
-internal fun endWithErrorResponse(response: HttpServerResponse, statusCode: Int, message: String?) {
+/**
+ * What a client is told when a commit's durability is unknown (TXN-705): not that the request
+ * failed, and not to send it again without looking. The server opens the database per request, so the
+ * history of the resource shows which outcome occurred as soon as no overlapping request holds the
+ * database open. Until then the history itself says that it cannot tell.
+ */
+internal const val COMMIT_OUTCOME_UNKNOWN_MESSAGE =
+    "The outcome of the commit is unknown: the revision may or may not exist. Do not repeat the request " +
+        "before reading the history of the resource: once the history has no commitOutcome member, the " +
+        "commit happened only if it lists this revision with this commit timestamp."
+
+/**
+ * What a client is told whose write was refused because the commit of an earlier request has an unknown
+ * outcome (TXN-705): the revision in the answer is not one of its own.
+ */
+internal const val COMMIT_OUTCOME_REFUSED_MESSAGE =
+    "The write was refused and changed nothing in this resource, because the outcome of an earlier commit " +
+        "of this resource is unknown. The revision and the commit timestamp are those of that earlier " +
+        "commit. The write may be sent again once the history of the resource has no commitOutcome member."
+
+internal fun endWithErrorResponse(
+    response: HttpServerResponse,
+    statusCode: Int,
+    message: String?,
+    details: JsonObject? = null
+) {
     if (response.ended() || response.headWritten()) {
         return
     }
     response.setStatusCode(statusCode)
         .putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
-    response.end(JsonObject()
+    val body = JsonObject()
         .put("statusCode", statusCode)
         .put("message", message ?: "An error occurred")
-        .encode())
+    if (details != null) {
+        body.mergeIn(details)
+    }
+    response.end(body.encode())
 }

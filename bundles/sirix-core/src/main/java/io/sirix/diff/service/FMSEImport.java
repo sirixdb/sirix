@@ -90,6 +90,8 @@ public final class FMSEImport {
       try (final var session = db.beginResourceSession("shredded"); final var writer = session.beginNodeTrx()) {
         new XmlShredder.Builder(writer, reader, InsertPosition.AS_FIRST_CHILD).commitAfterwards().build().call();
       }
+    } catch (final RuntimeException failure) {
+      throw StagedDatabase.settle(newRev, failure);
     }
   }
 

@@ -7,6 +7,8 @@ import org.jspecify.annotations.Nullable;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.ResourceAccessScope;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.query.CreationRollback;
+import io.sirix.query.DocumentFailures;
 import io.sirix.query.ImplicitRevisionResolver;
 import io.sirix.query.MutationAuthorization;
 import io.sirix.query.NewDatabase;
@@ -17,6 +19,7 @@ import io.sirix.access.trx.node.HashType;
 import io.sirix.api.Database;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
+import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixRuntimeException;
 import io.sirix.io.StorageType;
@@ -372,7 +375,7 @@ public final class BasicXmlDBStore implements XmlDBStore {
         collections.put(database, collection);
         return collection;
       } catch (final SirixRuntimeException e) {
-        throw new DocumentException(e.getCause());
+        throw DocumentFailures.of(e);
       }
     }
     return null;
@@ -382,7 +385,7 @@ public final class BasicXmlDBStore implements XmlDBStore {
   public XmlDBCollection create(final String name) {
     final DatabaseConfiguration dbConf = new DatabaseConfiguration(resolveForCreate(location.resolve(name)));
     try (var gate = MutationGate.acquireDatabase(dbConf.getDatabaseFile());
-        final var created = createNew(name, dbConf)) {
+        final var created = createNew(name, dbConf, new CreationRollback(name))) {
       final XmlDBCollection collection =
           new XmlDBCollectionImpl(name, created.database(), resourceOptions, implicitRevisions);
       collections.put(created.database(), collection);
@@ -428,7 +431,8 @@ public final class BasicXmlDBStore implements XmlDBStore {
     final Instant commitTimestamp = options.commitTimestamp();
     final Path dbPath = resolveForCreate(location.resolve(collName));
     final DatabaseConfiguration dbConf = new DatabaseConfiguration(dbPath);
-    try (var gate = MutationGate.acquireDatabase(dbPath); final var created = createNew(collName, dbConf)) {
+    final var rollback = new CreationRollback(collName);
+    try (var gate = MutationGate.acquireDatabase(dbPath); final var created = createNew(collName, dbConf, rollback)) {
       final var database = created.database();
       final String resName = optResName != null
           ? optResName
@@ -444,8 +448,10 @@ public final class BasicXmlDBStore implements XmlDBStore {
         wtx.commit(commitMessage, commitTimestamp);
       }
       return created.keep(collection);
+    } catch (final CommitOutcomeUnknownException | DocumentException e) {
+      throw rollback.keep(e);
     } catch (final SirixException e) {
-      throw NewDatabase.translateFailure(e);
+      throw rollback.translate(e);
     }
   }
 
@@ -468,7 +474,8 @@ public final class BasicXmlDBStore implements XmlDBStore {
     }
     final Path dbPath = resolveForCreate(location.resolve(collName));
     final DatabaseConfiguration dbConf = new DatabaseConfiguration(dbPath);
-    try (var gate = MutationGate.acquireDatabase(dbPath); final var created = createNew(collName, dbConf)) {
+    final var rollback = new CreationRollback(collName);
+    try (var gate = MutationGate.acquireDatabase(dbPath); final var created = createNew(collName, dbConf, rollback)) {
       final var database = created.database();
       final XmlDBCollection collection =
           new XmlDBCollectionImpl(collName, database, resourceOptions, implicitRevisions);
@@ -506,8 +513,10 @@ public final class BasicXmlDBStore implements XmlDBStore {
         }
       }
       return created.keep(collection);
+    } catch (final CommitOutcomeUnknownException | DocumentException e) {
+      throw rollback.keep(e);
     } catch (final ExecutionException e) {
-      throw NewDatabase.translateFailure(e);
+      throw rollback.translate(e);
     } catch (final SirixRuntimeException e) {
       throw new DocumentException(e);
     }
@@ -543,9 +552,10 @@ public final class BasicXmlDBStore implements XmlDBStore {
    * Create the database {@code name}, which removes itself on close unless the caller keeps it
    * (JAPI-311).
    */
-  private NewDatabase<XmlResourceSession> createNew(final String name, final DatabaseConfiguration configuration) {
+  private NewDatabase<XmlResourceSession> createNew(final String name, final DatabaseConfiguration configuration,
+      final CreationRollback rollback) {
     final NewDatabase<XmlResourceSession> created = NewDatabase.create(name, configuration,
-        Databases::createAndOpenXmlDatabase, () -> removeDatabase(configuration));
+        Databases::createAndOpenXmlDatabase, () -> removeDatabase(configuration), rollback);
     databases.add(created.database());
     return created;
   }
@@ -580,7 +590,7 @@ public final class BasicXmlDBStore implements XmlDBStore {
     try {
       Files.createDirectory(Paths.get(path));
     } catch (final IOException e) {
-      throw new DocumentException(e.getCause());
+      throw DocumentFailures.of(e);
     }
   }
 
@@ -591,7 +601,7 @@ public final class BasicXmlDBStore implements XmlDBStore {
         database.close();
       }
     } catch (final SirixException e) {
-      throw new DocumentException(e.getCause());
+      throw DocumentFailures.of(e);
     }
   }
 }

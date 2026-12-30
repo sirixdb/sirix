@@ -29,13 +29,16 @@ public final class NewDatabase<S extends ResourceSession<?, ?>> implements AutoC
   private final String name;
   private final Database<S> database;
   private final Runnable removal;
+  private final CreationRollback rollback;
   private final Set<String> ownResources = new HashSet<>();
   private boolean kept;
 
-  private NewDatabase(final String name, final Database<S> database, final Runnable removal) {
+  private NewDatabase(final String name, final Database<S> database, final Runnable removal,
+      final CreationRollback rollback) {
     this.name = requireNonNull(name);
     this.database = requireNonNull(database);
     this.removal = requireNonNull(removal);
+    this.rollback = requireNonNull(rollback);
   }
 
   /**
@@ -46,12 +49,13 @@ public final class NewDatabase<S extends ResourceSession<?, ?>> implements AutoC
    * @param configuration names the path
    * @param creation creates and opens the database, or answers {@code null} if the path is taken
    * @param removal removes the database and everything its store knows of it
+   * @param rollback learns whether a creation that failed left nothing behind
    * @return the open, empty database
    * @throws DocumentException if the path is taken or the filesystem refuses the creation
    */
   public static <S extends ResourceSession<?, ?>> NewDatabase<S> create(final String name,
       final DatabaseConfiguration configuration, final Function<DatabaseConfiguration, @Nullable Database<S>> creation,
-      final Runnable removal) {
+      final Runnable removal, final CreationRollback rollback) {
     final Database<S> database;
     try {
       database = creation.apply(configuration);
@@ -61,7 +65,7 @@ public final class NewDatabase<S extends ResourceSession<?, ?>> implements AutoC
     if (database == null) {
       throw TakenDatabasePath.refusal(name, configuration.getDatabaseFile());
     }
-    return new NewDatabase<>(name, database, removal);
+    return new NewDatabase<>(name, database, removal, rollback);
   }
 
   public static DocumentException translateFailure(final Throwable failure) {
@@ -167,6 +171,7 @@ public final class NewDatabase<S extends ResourceSession<?, ?>> implements AutoC
         stored.retainAll(ownResources);
         stored.forEach(database::removeResource);
       }
+      rollback.complete();
     } finally {
       if (interrupted) {
         Thread.currentThread().interrupt();

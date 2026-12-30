@@ -2,10 +2,12 @@ package io.sirix.api;
 
 import io.sirix.access.User;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
+import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixPreconditionFailedException;
 import io.sirix.exception.SirixRevisionPrunedException;
+import io.sirix.exception.SirixUsageException;
 import io.sirix.index.path.summary.PathSummaryReader;
 
 import org.jspecify.annotations.Nullable;
@@ -53,21 +55,31 @@ public interface NodeTrx extends NodeReadOnlyTrx {
    * implementation attempts to log the failure and flag the resource for repair; this transaction is
    * then terminal — further mutations and commits are rejected, it cannot be retried or rolled back
    * into a usable state. {@code close()} is clean when no uncommitted successor edits remain;
-   * otherwise it refuses dirty close, and closing the resource session discards those edits after
-   * fencing the worker. {@code spec: TXN-307}</li>
+   * otherwise it discards those edits, releases the writer and reports their loss with a
+   * {@link SirixUsageException}. {@code spec: TXN-307}</li>
    * <li><b>Known pre-commit-point failure</b> — an exception for a failure known to precede the
    * commit point means nothing was committed. No revision number is consumed and uncommitted work is
-   * retained. Recoverable pre-hook failures permit retry; late storage failures can leave the writer
-   * unsafe to reuse even after rollback, so close and reopen the resource session before retrying.
-   * See the current implementation gaps under TXN-305 in the transaction specification.</li>
-   * <li><b>Uncertain outcome</b> — a beacon-write error can throw even though revision N may be
-   * durable. Recovery on reopen determines whether N exists; the application must not assume its work
-   * was lost or retry the commit while the outcome is unknown. {@code spec: TXN-705}</li>
+   * retained. Recoverable pre-hook failures permit retry; after a late pre-point storage-write
+   * failure, roll back before retrying, once storage is writable again (TXN-706). See the remaining
+   * immediate-reuse gap under TXN-305 in the transaction specification.</li>
+   * <li><b>Unknown outcome</b> — a {@link CommitOutcomeUnknownException} means that revision N may or
+   * may not be durable: a force of the resource's files failed, or the commit failed after hardening
+   * had started and before the commit point was known to be crossed. It is not a commit failure, and
+   * it is not a {@link SirixIOException}. Do not retry: this transaction and every other writer of
+   * the resource refuse to write, commit and roll back with an exception naming the same revision,
+   * timestamp and cause; the failed force is never issued again; {@code close()} succeeds and
+   * discards the uncommitted work. Close the database, open it again and call
+   * {@link ResourceSession#resolveCommitOutcome} with the revision and commit timestamp the exception
+   * carries. With an asynchronous auto-commit the exception is thrown by the first operation that
+   * waits for the failed commit, which can be a later mutation, {@code commit()} or {@code close()}.
+   * After a timed auto-commit it is thrown by the next operation; a {@code close()} completes first.
+   * {@code spec: TXN-705}</li>
    * </ul>
    *
    * @param commitMessage optional message
    * @param commitTimeStamp optional configured custom timestamp
    * @return this transaction
+   * @throws CommitOutcomeUnknownException if the durability of the commit could not be determined
    */
   NodeTrx commit(@Nullable String commitMessage, @Nullable Instant commitTimeStamp);
 
@@ -177,7 +189,10 @@ public interface NodeTrx extends NodeReadOnlyTrx {
   }
 
   /**
-   * Wait until a predecessor asynchronous commit has published its durable append frontier.
+   * Wait until a predecessor asynchronous commit has published its durable append frontier. A normal
+   * return says that it has.
+   *
+   * @throws CommitOutcomeUnknownException on every call while the outcome of that commit is unknown
    */
   void awaitPendingAsyncCommit();
 
@@ -207,6 +222,11 @@ public interface NodeTrx extends NodeReadOnlyTrx {
    * {@link #runLocked(Runnable)} scope. The cursor still refers to the truncated revision afterwards;
    * close or roll back the transaction without committing through it.
    *
+   * <p>
+   * If a durability barrier fails, close and reopen the database before retrying. The published
+   * history remains readable, but further writes are refused while the history is in doubt.
+   * {@code spec: TXN-705} clauses 1 and 3
+   *
    * @param revision the revision to truncate to
    * @return NodeTrx return current instance
    * @throws SirixRevisionPrunedException if retention has pruned the target revision
@@ -225,7 +245,8 @@ public interface NodeTrx extends NodeReadOnlyTrx {
    * Close the write transaction after fencing asynchronous storage work. Post notifications use
    * independent session-owned views and are not awaited here. Writer-lock acquisition is bounded;
    * timeout retains ownership for retry. Uncommitted modifications must first be committed or rolled
-   * back.
+   * back, except for terminal writers, whose cleanup follows the outcomes described by
+   * {@link #commit(String, Instant)}.
    *
    * @throws IllegalStateException if invoked from a same-database commit callback (see
    *         {@link PostCommitHook#postCommit(NodeReadOnlyTrx)}) or an enclosing execution scope (see

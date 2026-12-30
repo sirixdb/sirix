@@ -24,14 +24,17 @@ import io.sirix.api.WritePrecondition;
 import io.sirix.api.Transaction;
 import io.sirix.api.TransactionManager;
 import io.sirix.cache.BufferManager;
+import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixPreconditionFailedException;
 import io.sirix.exception.SirixRuntimeException;
 import io.sirix.exception.SirixUsageException;
 import io.sirix.exception.UnsupportedStoreFeatureException;
+import io.sirix.io.DurabilityFence;
 import io.sirix.io.DurableFiles;
 import io.sirix.io.InterruptedFirstCommitRecovery;
+import io.sirix.page.UberPage;
 import io.sirix.io.IOStorage;
 import io.sirix.io.ResourceFormatCompatibility;
 import io.sirix.page.StoreFeatures;
@@ -549,6 +552,16 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
         removeFailedResourceCreation(path);
       } catch (final RuntimeException | Error cleanupFailure) {
         failure.addSuppressed(cleanupFailure);
+        throw failure;
+      }
+      // spec: TXN-705 clause 5 -- the creation is removed, so the outcome of its first commit is no
+      // longer unknown: the resource does not exist. Report that, not an outcome to resolve.
+      final CommitOutcomeUnknownException unknown = CommitOutcomeUnknownException.findIn(failure);
+      if (unknown != null) {
+        final SirixIOException removed = new SirixIOException("Could not create resource '" + resourceConfig.getName()
+            + "': its first commit could not be made durable. The resource was removed.", unknown.getCause());
+        removed.addSuppressed(failure);
+        throw removed;
       }
       throw failure;
     }
@@ -787,6 +800,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
     } else if (Files.notExists(resourceFile)) {
       DurableFiles.syncDirectory(resourceFile.getParent());
       AbstractResourceSession.forgetCommitRecovery(resourceFile);
+      DurabilityFence.discardUnder(resourceFile);
       forgetResource(resourceFile, canonicalName);
     }
 
@@ -807,11 +821,8 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
    */
   private void removePersistentResourceDirectory(final Path resourceFile) {
     final Path tombstone = resourceFile.resolveSibling(InMemoryResources.RETIRED_MARKER + UUID.randomUUID());
-    try {
-      DurableFiles.rename(resourceFile, tombstone);
-    } catch (final IOException e) {
-      throw new SirixIOException("Could not remove resource " + resourceFile, e);
-    }
+    moveDirectory(resourceFile, tombstone);
+    DurabilityFence.discardUnder(tombstone);
     SirixFiles.recursiveRemove(tombstone);
   }
 
@@ -944,6 +955,10 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
         }
         closeResourceFamily(stagedPath);
         requirePersistentStaging(stagedPath);
+        requirePublishableResource(stagedPath);
+        if (Files.exists(derivedCompanion(stagedPath))) {
+          requirePublishableResource(derivedCompanion(stagedPath));
+        }
         closeResourceFamily(resourceDirectory(target));
         ReplacementNames.writePublishMarker(resourceDirectory(target), target);
         ReplacementNames.writePublishMarker(stagedPath, target);
@@ -955,15 +970,20 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
   /**
    * Refuse a conditional publish whose target moved on since the precondition was decided (REST-217).
    * Both values are read from the target's own durable state — the incarnation id from its settings,
-   * the most recent revision from its uber-page beacon — which is what a session would report and
-   * what survives this process. The caller holds the monitor, so nothing can commit between the
-   * comparison and the publish; once per conditional publish, never per node.
+   * the most recent revision from its uber-page beacon, or from the fence while its last commit or
+   * truncation is uncertain (TXN-705 clause 3) — which is what a session would report. The caller
+   * holds the monitor, so nothing can commit between the comparison and the publish; once per
+   * conditional publish, never per node.
    */
   private void requireUnchangedTarget(final String target, final long expectedIncarnationId,
       final int expectedHeadRevision) {
     final ResourceConfiguration config = ResourceConfiguration.deserialize(resourceDirectory(target));
     final long incarnationId = config.getIncarnationId();
-    final int headRevision = InterruptedFirstCommitRecovery.probeUberPage(config).getRevisionNumber();
+    final int headRevision;
+    try (final UberPage beaconRoot = InterruptedFirstCommitRecovery.probeUberPage(config);
+        final UberPage publishedRoot = DurabilityFence.openingRoot(config.resourcePath, beaconRoot)) {
+      headRevision = publishedRoot.getRevisionNumber();
+    }
     if (incarnationId == expectedIncarnationId && headRevision == expectedHeadRevision) {
       return;
     }
@@ -1060,12 +1080,21 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
       if (DerivedIndexMaintainer.isDerivedResourceName(candidate.getFileName().toString())
           && record.companion().equals(ResourceConfiguration.deserialize(candidate).resourceUuid)) {
         forgetResourcePath(candidate, candidate.getFileName().toString());
-        // moveResource retires the destination path before admitting the relocated source.
         moveDirectory(candidate, companion);
         return;
       }
     }
     throw new SirixIOException("Missing replacement companion for " + source);
+  }
+
+  private void requirePublishableResource(final Path resource) {
+    final DurabilityFence fence =
+        DurabilityFence.of(resource.resolve(ResourceConfiguration.ResourcePaths.DATA.getPath()));
+    final CommitOutcomeUnknownException unknown = fence.unknownOutcome(true);
+    if (unknown != null) {
+      throw unknown;
+    }
+    fence.requireSettledHistory();
   }
 
   private void requirePersistentStaging(final Path stagedPath) {
@@ -1139,7 +1168,13 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
    */
   private void moveDirectory(final Path from, final Path to) {
     try {
-      DurableFiles.rename(from, to);
+      try {
+        DurableFiles.rename(from, to);
+      } finally {
+        if (Files.notExists(from) && Files.exists(to)) {
+          DurabilityFence.moveUnder(from, to);
+        }
+      }
     } catch (final IOException e) {
       throw new SirixIOException("Could not move resource " + from + " to " + to, e);
     }
@@ -1310,7 +1345,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
     this.writeLocks.removeWriteLock(resourceFile);
 
     // Construct the path used as key in the cache repositories
-    // This matches StorageType.getIntegerRevisionFileDataAsyncCache and getRevisionIndexHolder
+    // This matches the key StorageType uses for both repositories
     final var cacheKey =
         resourceFile.resolve(ResourceConfiguration.ResourcePaths.DATA.getPath()).resolve(IOStorage.FILENAME);
 
@@ -1787,6 +1822,10 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
       }
       throw teardownFailure;
     }
+    // spec: TXN-705 clause 5 -- every session and writer of this open instance has ended, and with
+    // them every fence of an unknown commit outcome: the next open takes the outcome from the files.
+    DurabilityFence.discardUnder(
+        dbConfig.getDatabaseFile().resolve(DatabaseConfiguration.DatabasePaths.DATA.getFile()));
     notifications.close();
 
     // TXN-615 clauses 3 and 7: no session is live any more. Discard every IN_MEMORY resource and its

@@ -12,12 +12,15 @@ import io.sirix.access.DatabaseType
 import io.sirix.access.Databases.getDatabaseType
 import io.sirix.access.Databases.openJsonDatabase
 import io.sirix.access.Databases.openXmlDatabase
+import io.sirix.api.CommitOutcome
 import io.sirix.api.Database
+import io.sirix.api.ResourceSession
 import io.sirix.rest.Auth
 import io.sirix.rest.AuthRole
 import io.sirix.service.json.serialize.StringValue
 import java.nio.charset.StandardCharsets
 import java.nio.file.Path
+import java.time.Instant
 
 class HistoryHandler(private val location: Path, private val authz: AuthorizationProvider) {
     suspend fun handle(ctx: RoutingContext): Route {
@@ -91,7 +94,14 @@ class HistoryHandler(private val location: Path, private val authz: Authorizatio
                             buffer.append(",")
                     }
 
-                    buffer.append("]}")
+                    buffer.append("]")
+                    // TXN-705 clause 7: while an overlapping request keeps the failed instance open, the
+                    // revision after the head may be on the device. A client must not take its absence
+                    // for an answer.
+                    if (isNextRevisionUnknown(manager)) {
+                        buffer.append(",\"commitOutcome\":\"unknown\"")
+                    }
+                    buffer.append("}")
                 }
             }
             buffer.toString()
@@ -107,4 +117,8 @@ class HistoryHandler(private val location: Path, private val authz: Authorizatio
 
         return ctx.currentRoute()!!
     }
+
+    /** Whether a commit with an unknown outcome fences the resource: its candidate follows the head. */
+    private fun isNextRevisionUnknown(session: ResourceSession<*, *>): Boolean =
+        session.resolveCommitOutcome(session.mostRecentRevisionNumber + 1, Instant.EPOCH) == CommitOutcome.UNKNOWN
 }

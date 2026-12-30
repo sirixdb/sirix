@@ -53,6 +53,9 @@ If the target was pruned, select an available target explicitly.
 A timeout does not prove the commit failed. Inspect history before retrying;
 revert is not idempotent. Retry with the original `expectedHead` to avoid
 silently appending a second restoration after a successful first request.
+If history carries `commitOutcome`, follow the
+[OpenAPI outcome-resolution contract](../bundles/sirix-rest-api/src/main/resources/openapi.yaml)
+before retrying.
 
 For a cold reopen, close the server normally and start it again with the same
 configuration and persistent data directory. Repeat the explicit revision 2 and
