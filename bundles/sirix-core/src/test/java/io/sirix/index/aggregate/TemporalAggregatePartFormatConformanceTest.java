@@ -7,11 +7,16 @@ import io.sirix.index.aggregate.TemporalAggregatePartImage.Lane;
 import io.sirix.index.aggregate.TemporalAggregatePartImage.Node;
 import io.sirix.index.changelog.TemporalAggregateCatchUpBudget.Budget;
 import io.sirix.spec.Verifies;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.lang.foreign.Arena;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
 import java.math.BigInteger;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -84,6 +89,64 @@ final class TemporalAggregatePartFormatConformanceTest {
           ? TemporalAggregateParts.chunk(bytes, chunk)
           : null;
     };
+  }
+
+  /** The same store, which also lends the first chunk of a part in memory outside the heap. */
+  static Lending lending(final byte[]... stored) {
+    return new Lending(stored);
+  }
+
+  /**
+   * Lends first chunks as the page store does. Content given to {@link #changeHands} is lent first,
+   * one for each call, and denied afterwards: a leaf that was given to other content while it was
+   * read.
+   */
+  static final class Lending implements TemporalAggregateParts.LendingStore {
+    private final byte[][] stored;
+    private final ArrayDeque<byte[]> others = new ArrayDeque<>();
+    private boolean other;
+    private int lent;
+
+    private Lending(final byte[][] stored) {
+      this.stored = stored;
+    }
+
+    Lending changeHands(final byte[] content, final int times) {
+      for (int i = 0; i < times; i++) {
+        others.add(content);
+      }
+      return this;
+    }
+
+    int lent() {
+      return lent;
+    }
+
+    @Override
+    public byte[] read(final long part, final int chunk) {
+      final byte[] bytes = stored[(int) part - 1];
+      return chunk < TemporalAggregateParts.chunkCount(bytes.length)
+          ? TemporalAggregateParts.chunk(bytes, chunk)
+          : null;
+    }
+
+    @Override
+    public MemorySegment lend(final long part) {
+      lent++;
+      final byte[] content = others.poll();
+      other = content != null;
+      final byte[] bytes = other
+          ? content
+          : TemporalAggregateParts.chunk(stored[(int) part - 1], 0);
+      final MemorySegment segment = Arena.ofAuto().allocate(bytes.length);
+      MemorySegment.copy(bytes, 0, segment, ValueLayout.JAVA_BYTE, 0, bytes.length);
+      return segment;
+    }
+
+    @Override
+    public boolean lentIsStored() {
+      return !other;
+    }
   }
 
   private static AggregateSummary point(final TemporalAggregateParts parts, final long point, final byte[]... stored) {
@@ -252,6 +315,9 @@ final class TemporalAggregatePartFormatConformanceTest {
     final long[] ids = new long[stored.length];
     Arrays.setAll(ids, index -> index + 1L);
     assertTotals(parts.point(store(stored), ids, point, null, TemporalAggregateParts.ALL_LANES,
+        TemporalAggregateParts.ALL_LANES, 0), live, lanes, point);
+    // And read where the chunk is stored, from a store that lends it.
+    assertTotals(parts.point(lending(stored), ids, point, null, TemporalAggregateParts.ALL_LANES,
         TemporalAggregateParts.ALL_LANES, 0), live, lanes, point);
   }
 
@@ -926,6 +992,52 @@ final class TemporalAggregatePartFormatConformanceTest {
     assertThrows(IllegalStateException.class, () -> point(parts, point, stored));
   }
 
+  /**
+   * A read of totals borrows the chunk from its leaf. If the leaf was given to other content
+   * meanwhile, what was read counts for nothing: neither a refusal nor a row of that content reaches
+   * the answer.
+   */
+  @Test
+  @Verifies("FMT-605")
+  void aLentChunkThatChangedHandsIsReadAgain() {
+    final List<Lane> lanes = List.of(SUM);
+    final TemporalAggregateParts parts = parts(8, lanes);
+    final List<Change> live =
+        List.of(new Change(10, 20, Arrays.asList(7L), 1), new Change(12, 30, Arrays.asList(5L), 1));
+    final byte[] stored = TemporalAggregatePartImage.of(8, lanes, live, true).encode();
+    final byte[] another = TemporalAggregatePartImage
+                                                     .of(8, lanes,
+                                                         List.of(new Change(0, 200, Arrays.asList(1_000L), 1),
+                                                             new Change(1, 201, Arrays.asList(2_000L), 1)),
+                                                         true)
+                                                     .encode();
+    final List<byte[]> others = List.of(new byte[0], new byte[] {1}, new byte[64], another, hex(CANDIDATES),
+        Arrays.copyOf(stored, stored.length - 1), Arrays.copyOf(stored, stored.length + 1),
+        changed(stored, bytes -> bytes[1] ^= 1));
+    for (final byte[] other : others) {
+      for (final int times : new int[] {1, 15}) {
+        final Lending store = lending(stored).changeHands(other, times);
+        assertTotals(parts.point(store, new long[] {1}, 15, null, 1, 1, 0), live, lanes, 15);
+        assertEquals(times + 1, store.lent());
+      }
+      // A leaf that never holds still is given up, with nothing of it in an answer.
+      final Lending restless = lending(stored).changeHands(other, 16);
+      assertEquals("Temporal aggregate leaf did not stabilize", assertThrows(IllegalStateException.class,
+          () -> parts.point(restless, new long[] {1}, 15, null, 1, 1, 0)).getMessage());
+      assertEquals(16, restless.lent());
+    }
+    // A part of several chunks is copied where it was lent, and read as before.
+    final List<Change> many = new ArrayList<>();
+    for (int i = 0; i < 255; i++) {
+      many.add(new Change(i, 255, Arrays.asList((long) i << 50), 1));
+    }
+    final byte[] large = TemporalAggregatePartImage.of(8, lanes, many, true).encode();
+    assertTrue(large.length > TemporalAggregateParts.CHUNK_BYTES, large.length + " bytes");
+    final Lending chunks = lending(large).changeHands(another, 2);
+    assertTotals(parts.point(chunks, new long[] {1}, 100, null, 1, 1, 0), many, lanes, 100);
+    assertEquals(3, chunks.lent());
+  }
+
   /** Refused by a read of every lane and by a read of totals only. */
   private static void refusedHeader(final byte[] stored) {
     refused(stored);
@@ -937,6 +1049,9 @@ final class TemporalAggregatePartFormatConformanceTest {
     final TemporalAggregateParts parts = parts(8, List.of(ALL));
     final var storeValue = store(stored);
     assertThrows(IllegalStateException.class, () -> parts.point(storeValue, new long[] {1}, 15, null, 1, 1, 0));
+    final Lending lending = lending(stored);
+    assertThrows(IllegalStateException.class, () -> parts.point(lending, new long[] {1}, 15, null, 1, 1, 0));
+    assertEquals(1, lending.lent(), "stored bytes are refused at once");
   }
 
   private static void refusedByFold(final byte[] stored) {
@@ -1189,6 +1304,7 @@ final class TemporalAggregatePartFormatConformanceTest {
             for (final long point : new long[] {0, 10, 15, 30, 255}) {
               point(parts, point, damaged);
               parts.point(store(damaged), new long[] {1}, point, null, 1, 1, 0);
+              parts.point(lending(damaged), new long[] {1}, point, null, 1, 1, 0);
             }
             final TemporalAggregateParts.Builder folded = parts.builder();
             folded.merge(store(damaged), 1);
@@ -1309,6 +1425,243 @@ final class TemporalAggregatePartFormatConformanceTest {
         image.sums.getFirst().add(BigInteger.valueOf(row));
       }
       refusedByFold(image.encode());
+    }
+  }
+
+  /**
+   * The last endpoint of a part may start in its last eight bytes. The place of a further chunk
+   * begins there, but nothing of one is stored: the endpoint is read in the last chunk that there is.
+   * A part of one chunk of exactly 2,048 bytes and one of two chunks, 4,088 bytes, each with 18 bytes
+   * in front of endpoints of 14 and of 12 bits.
+   */
+  @Test
+  @Verifies("FMT-604")
+  void anEndpointInTheLastEightBytesOfAPartIsReadInItsLastChunk() {
+    for (final int[] shape : new int[][] {{14, 1160, 2048}, {12, 2713, 4088}}) {
+      final int height = shape[0];
+      final int endpoints = shape[1];
+      final List<Lane> lanes = List.of(EXTREMA);
+      final TemporalAggregatePartImage image = new TemporalAggregatePartImage(height, lanes);
+      for (int row = 0; row < endpoints; row++) {
+        // The last coordinate of the domain makes the width of the column the smallest one.
+        image.endpoints.add(row == endpoints - 1
+            ? (1L << height) - 1
+            : row);
+        image.counts.add(0L);
+        image.missing.getFirst().add(0L);
+      }
+      final byte[] stored = image.encode();
+      assertEquals(shape[2], stored.length);
+      assertEquals(height, stored[4], "bits of a coordinate");
+      assertEquals(TemporalAggregateParts.chunkCount(stored.length), 1 + (stored.length - 1) / 2048);
+      final long lastStart = 18L * Byte.SIZE + (endpoints - 1L) * height;
+      assertTrue(lastStart >= (stored.length - 8L) * Byte.SIZE, "the last endpoint starts at bit " + lastStart);
+      final TemporalAggregateParts parts = parts(height, lanes);
+      for (final long point : new long[] {0, endpoints - 5, endpoints - 2, endpoints, (1L << height) - 1}) {
+        final AggregateSummary answer = point(parts, point, stored);
+        assertEquals(0, answer.count(), "point " + point);
+        assertEquals(0, answer.present(0), "point " + point);
+        assertEquals(0, parts.point(lending(stored), new long[] {1}, point, null, 1, 0, 0).count());
+      }
+      final TemporalAggregateParts.Builder folded = parts.builder();
+      folded.merge(store(stored), 1);
+      assertTrue(folded.isEmpty(), "endpoints at which nothing changes");
+    }
+  }
+
+  /**
+   * A fold turns the prefixes of a part into differences again and adds those. The difference of two
+   * prefixes of one part fits where the part was built from it; a prefix added before the one in
+   * front of it is taken away can pass the limit of a count that the sum keeps.
+   */
+  @Test
+  @Verifies("FMT-604")
+  void aFoldAddsTheDifferenceOfTwoPrefixesAndNotOneAfterTheOther() {
+    final List<Lane> lanes = List.of();
+    final TemporalAggregateParts parts = parts(8, lanes);
+    final byte[][] stored = new byte[2][];
+    final long[][] prefixes = {{-2, Long.MAX_VALUE - 2, 0}, {2, 1, 0}};
+    for (int part = 0; part < 2; part++) {
+      final TemporalAggregatePartImage image = new TemporalAggregatePartImage(8, lanes);
+      image.tree = false;
+      for (int row = 0; row < 3; row++) {
+        image.endpoints.add(10L * (row + 1));
+        image.counts.add(prefixes[part][row]);
+      }
+      stored[part] = image.encode();
+    }
+    final TemporalAggregateParts.Builder folded = parts.builder();
+    folded.merge(store(stored), 1);
+    folded.merge(store(stored), 2);
+    final byte[] checkpoint = folded.encode(true);
+    assertEquals(0, point(parts, 9, checkpoint).count());
+    assertEquals(0, point(parts, 10, checkpoint).count());
+    assertEquals(Long.MAX_VALUE - 1, point(parts, 20, checkpoint).count());
+    assertEquals(Long.MAX_VALUE - 1, point(parts, 29, checkpoint).count());
+    assertEquals(0, point(parts, 30, checkpoint).count());
+    // A count that does not fit is still refused: twice the first part.
+    final TemporalAggregateParts.Builder beyond = parts.builder();
+    beyond.merge(store(stored), 1);
+    final var first = store(stored);
+    assertThrows(ArithmeticException.class, () -> beyond.merge(first, 1));
+  }
+
+  /**
+   * A stored coordinate is a difference to a base, shifted. A fold shifts it back, and a coordinate
+   * beyond the domain would lose its upper bits there and come back inside the domain. One record in
+   * [4, 5) of a domain of 2^62: with a shift of 62 the base lies beyond the domain, with a shift of
+   * 60 only the second endpoint does.
+   */
+  @Test
+  @Verifies("FMT-604")
+  void aShiftThatTakesAnEndpointOutOfTheDomainIsRefused() {
+    final List<Lane> lanes = List.of(new Lane(false, false));
+    final TemporalAggregateParts parts = parts(62, lanes);
+    final TemporalAggregateParts.Builder builder = parts.builder();
+    builder.add(4, 5, new long[1], 1, 1);
+    final byte[] stored = builder.encode(true);
+    assertEquals(0, stored[3], "the shift");
+    assertEquals(1, point(parts, 4, stored).count());
+    for (final int shift : new int[] {60, 61, 62}) {
+      final byte[] damaged = changed(stored, bytes -> bytes[3] = (byte) shift);
+      final var storeValue = store(damaged);
+      final TemporalAggregateParts.Builder folded = parts.builder();
+      assertEquals("Temporal aggregate endpoint outside the domain",
+          assertThrows(IllegalStateException.class, () -> folded.merge(storeValue, 1)).getMessage(), "shift " + shift);
+      if (shift > 60) {
+        // The base itself is beyond the domain: every read of the header refuses it.
+        for (final long point : new long[] {0, 4, 1L << 61, (1L << 62) - 1}) {
+          assertThrows(IllegalStateException.class, () -> point(parts, point, damaged));
+          final Lending lending = lending(damaged);
+          assertThrows(IllegalStateException.class, () -> parts.point(lending, new long[] {1}, point, null, 1, 0, 0));
+        }
+      }
+    }
+    // A shift above the height of the domain leaves the coordinate 0 alone, and these start at 10.
+    final TemporalAggregateParts narrow = parts(8, List.of(ALL));
+    for (final Fixed fixed : List.of(treeFixed(), candidateFixed())) {
+      for (final int shift : new int[] {9, 62, 63}) {
+        refusedHeader(changed(fixed.stored(), bytes -> bytes[3] = (byte) shift));
+        final var storeValue = store(changed(fixed.stored(), bytes -> bytes[3] = (byte) shift));
+        final TemporalAggregateParts.Builder folded = narrow.builder();
+        assertThrows(IllegalStateException.class, () -> folded.merge(storeValue, 1));
+      }
+    }
+  }
+
+  /** What one reader makes of a part at some coordinates, or null where it refuses the part. */
+  private static long @Nullable [] meaning(final TemporalAggregateParts parts, final List<Lane> lanes,
+      final long[] points, final TemporalAggregateParts.Store store, final boolean extrema) {
+    final long[] meaning = new long[points.length * (1 + 5 * lanes.size())];
+    int at = 0;
+    try {
+      for (final long point : points) {
+        final AggregateSummary answer = extrema
+            ? parts.point(store, new long[] {1}, point)
+            : parts.point(store, new long[] {1}, point, null, TemporalAggregateParts.ALL_LANES,
+                TemporalAggregateParts.ALL_LANES, 0);
+        meaning[at++] = answer.count();
+        for (int lane = 0; lane < lanes.size(); lane++) {
+          meaning[at++] = answer.present(lane);
+          final BigInteger sum = answer.sum(lane);
+          meaning[at++] = sum.longValue();
+          meaning[at++] = sum.shiftRight(64).longValue();
+          final boolean present = extrema && lanes.get(lane).extrema() && answer.present(lane) > 0;
+          meaning[at++] = present
+              ? answer.min(lane)
+              : 0;
+          meaning[at++] = present
+              ? answer.max(lane)
+              : 0;
+        }
+      }
+    } catch (final IllegalStateException | ArithmeticException _) {
+      return null;
+    }
+    return meaning;
+  }
+
+  /**
+   * The record counts, present values and sums of two meanings are the same; the extrema are left
+   * out.
+   */
+  private static void assertSameTotals(final long[] expected, final long[] actual, final int row, final String where) {
+    for (int at = 0; at < expected.length; at++) {
+      final int field = at % row;
+      if (field == 0 || (field - 1) % 5 < 3) {
+        assertEquals(expected[at], actual[at], where + ", number " + at);
+      }
+    }
+  }
+
+  /**
+   * A changed byte before the packed region that no reader refuses gives the part another meaning.
+   * Every reader then reads the same one: the totals taken from the chunk where it lies, the answer
+   * through an open part, and the checkpoint that a fold makes of the damaged part.
+   */
+  @Test
+  @Verifies("FMT-604")
+  void aChangedByteBeforeThePackedRegionMeansTheSameToEveryReader() {
+    final List<Lane> counted = List.of(new Lane(false, false));
+    // One record in [4, 5) of a domain of 2^62: a shift of 62 would bring both endpoints back into it.
+    final TemporalAggregateParts.Builder wide = parts(62, counted).builder();
+    wide.add(4, 5, new long[1], 1, 1);
+    final TemporalAggregateParts.Builder spread = parts(62, counted).builder();
+    spread.add(4, 5, new long[1], 1, 1);
+    spread.add(1L << 40, 3L << 40, new long[1], 1, 1);
+    final TemporalAggregateParts.Builder shifted = parts(14, List.of(ALL)).builder();
+    shifted.add(64, 4096, new long[] {7}, 1, 1);
+    shifted.add(1024, 16384, new long[] {-9}, 1, 1);
+    final Object[][] cases = {{8, List.of(ALL), treeFixed(), new long[] {0, 9, 10, 11, 12, 19, 20, 39, 40, 255}},
+        {8, List.of(ALL), candidateFixed(), new long[] {0, 9, 10, 11, 12, 19, 20, 39, 40, 255}},
+        {62, counted, new Fixed(wide.encode(true), 3 + 4, 4),
+            new long[] {0, 3, 4, 5, 1L << 40, 1L << 61, (1L << 62) - 1}},
+        {62, counted, new Fixed(spread.encode(true), 3 + 4, 4),
+            new long[] {0, 3, 4, 5, 1L << 40, (3L << 40) - 1, 3L << 40, 1L << 61, (1L << 62) - 1}},
+        {14, List.of(ALL), new Fixed(shifted.encode(true), 3 + 9, 11),
+            new long[] {0, 63, 64, 1023, 1024, 4095, 4096, 16383}}};
+    for (final Object[] one : cases) {
+      @SuppressWarnings("unchecked")
+      final List<Lane> lanes = (List<Lane>) one[1];
+      final TemporalAggregateParts parts = parts((int) one[0], lanes);
+      final Fixed fixed = (Fixed) one[2];
+      final long[] points = (long[]) one[3];
+      final int totals = 1 + 5 * lanes.size();
+      int same = 0;
+      for (int at = 0; at < fixed.behind(fixed.numbers() - 1); at++) {
+        for (int value = 0; value < 256; value++) {
+          if (value == (fixed.stored()[at] & 255)) {
+            continue;
+          }
+          final int index = at;
+          final int changedTo = value;
+          final byte[] damaged = changed(fixed.stored(), bytes -> bytes[index] = (byte) changedTo);
+          final String where = "byte " + at + " changed to " + value;
+          final long[] inPlace = meaning(parts, lanes, points, lending(damaged), false);
+          final long[] fromArray = meaning(parts, lanes, points, store(damaged), false);
+          final long[] open = meaning(parts, lanes, points, store(damaged), true);
+          assertArrayEquals(fromArray, inPlace, where);
+          long[] folded = null;
+          try {
+            final TemporalAggregateParts.Builder builder = parts.builder();
+            builder.merge(store(damaged), 1);
+            folded = meaning(parts, lanes, points, store(builder.encode(true)), true);
+          } catch (final IllegalStateException | ArithmeticException _) {
+            // Refused by the fold, which reads every number.
+          }
+          if (open != null && inPlace != null) {
+            assertSameTotals(inPlace, open, totals, where + ": the open part against the chunk");
+          }
+          if (folded != null && open != null) {
+            assertArrayEquals(open, folded, where + ": the fold against the open part");
+            same++;
+          }
+          if (folded != null && inPlace != null) {
+            assertSameTotals(inPlace, folded, totals, where + ": the fold against the chunk");
+          }
+        }
+      }
+      assertTrue(same > 0, "no changed byte was read by a fold and by a point read");
     }
   }
 

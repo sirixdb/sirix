@@ -3052,7 +3052,7 @@ number is the smallest or the largest of that length returns every value exactly
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [TemporalAggregateStorage.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateStorage.java):`GroupHead`
-- **Verified by:** [TemporalAggregateHeadFormatConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateHeadFormatConformanceTest.java):`headBytesArePinned`, `headsRoundTripWithTheBytesOfThePlainModel`, `aTierFollowsTheWeightInStepsOfSixteen`, `damagedHeadsAreRefused`, `aHeadInTheEightByteFormIsRefused`; [TemporalAggregateMaintenanceWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/TemporalAggregateMaintenanceWorkBudgetTest.java):`tierCascadesBoundTotalWorkAcrossPublicationsAndBarriers` (the tiers that follow the weight).
+- **Verified by:** [TemporalAggregateHeadFormatConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateHeadFormatConformanceTest.java):`headBytesArePinned`, `headsRoundTripWithTheBytesOfThePlainModel`, `aTierFollowsTheWeightInStepsOfSixteen`, `damagedHeadsAreRefused`, `aHeadWhoseBaseOrWidthIsNotTheSmallestIsRefused`, `everyChangedByteOfAHeadIsRefusedOrIsTheHeadOfWhatItSays`, `aHeadInTheEightByteFormIsRefused`; [TemporalAggregateMaintenanceWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/TemporalAggregateMaintenanceWorkBudgetTest.java):`tierCascadesBoundTotalWorkAcrossPublicationsAndBarriers` (the tiers that follow the weight).
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Decoding a head of few parts and encoding any head take more instructions than the eight-byte form; the counts and how often they occur are in [Work compared with main](../docs/TEMPORAL_AGGREGATE_BYTES.md#work-compared-with-main). Timing is still to come.
 
@@ -3077,10 +3077,13 @@ NOT follow the stored bytes: narrower columns would then merge checkpoints after
 read and write more numbers for the same history.
 
 A reader MUST refuse a head whose length differs from the length its fields give, whose unused bits are
-not zero, or whose fields break one of these limits.
+not zero, or whose fields break one of these limits. That includes a base that is not the smallest
+part id and a width that is not the smallest: a head has one form, so the bytes of a head that is
+read are the bytes that writing it gives.
 
 **Acceptance criteria.** Pin the bytes of a head with one part and of one with several. Every head
-round-trips against a plain model. Every truncation and every extension of a head is refused.
+round-trips against a plain model. Every truncation and every extension of a head is refused. Every
+changed byte of a head is refused, or the head that is read encodes to the same bytes.
 
 ### FMT-603 — Aggregate slot keys
 
@@ -3125,22 +3128,34 @@ integers the order of the keys is the order of the values. Every key in the repl
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [TemporalAggregateParts.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateParts.java); [TemporalAggregateStorage.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateStorage.java); [TemporalAggregateIndexes.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateIndexes.java):`header`
-- **Verified by:** [TemporalAggregatePartFormatConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartFormatConformanceTest.java):`chunkCountsAndOverlapFollowTheRule`, `fieldsAroundChunkBoundariesReadOneChunkEach`, `fieldsInTheLastBytesOfThePartReadBack`, `aPartLongerThanTheLargestArrayIsRefused`, `aValueOutsideTheRangeOfAColumnWidensIt`, `countsBeyond64BitsFailInsteadOfWrapping`, `headersThatDoNotFitTheDeclarationAreRefused`, `everyTruncationAndExtensionIsRefused`, `aMissingOrShortLaterChunkIsRefused`, `countsOutsideTheirLimitsAreRefused`, `octetsAboveTheirLimitsAreRefused`, `everyChangedBitOfThePreludeAndTheLengthsIsRefused`, `lengthsOutsideTheirFormAreRefused`, `noChangedByteBeforeThePackedRegionFailsInAnotherWayThanARefusal`, `candidatesOutsideTheirLimitsAreRefused`, `damagedTreeNodesAreRefused`, `damagedVectorsAreRefused`, `endpointsOutOfOrderOrOutsideTheDomainAreRefusedByAFold`, `combinedTotalsBelowZeroAreRefused`; [TemporalAggregateStorageStrategyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateStorageStrategyTest.java):`everyRevisionKeepsItsAnswers`.
+- **Verified by:** [TemporalAggregatePartFormatConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartFormatConformanceTest.java):`chunkCountsAndOverlapFollowTheRule`, `fieldsAroundChunkBoundariesReadOneChunkEach`, `fieldsInTheLastBytesOfThePartReadBack`, `aPartLongerThanTheLargestArrayIsRefused`, `aValueOutsideTheRangeOfAColumnWidensIt`, `countsBeyond64BitsFailInsteadOfWrapping`, `headersThatDoNotFitTheDeclarationAreRefused`, `everyTruncationAndExtensionIsRefused`, `aMissingOrShortLaterChunkIsRefused`, `countsOutsideTheirLimitsAreRefused`, `octetsAboveTheirLimitsAreRefused`, `everyChangedBitOfThePreludeAndTheLengthsIsRefused`, `lengthsOutsideTheirFormAreRefused`, `noChangedByteBeforeThePackedRegionFailsInAnotherWayThanARefusal`, `candidatesOutsideTheirLimitsAreRefused`, `damagedTreeNodesAreRefused`, `damagedVectorsAreRefused`, `endpointsOutOfOrderOrOutsideTheDomainAreRefusedByAFold`, `anEndpointInTheLastEightBytesOfAPartIsReadInItsLastChunk`, `aFoldAddsTheDifferenceOfTwoPrefixesAndNotOneAfterTheOther`, `aShiftThatTakesAnEndpointOutOfTheDomainIsRefused`, `aChangedByteBeforeThePackedRegionMeansTheSameToEveryReader`, `combinedTotalsBelowZeroAreRefused`; [TemporalAggregateStorageStrategyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateStorageStrategyTest.java):`everyRevisionKeepsItsAnswers`.
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** The reader's length limit is pinned with the first chunk of such a part. No test builds a part of more than 2^31 - 1 bytes; the writer's refusal is checked by reading the code.
 
 **Chunks.** A part of `L` bytes MUST be stored in `max(1, ceil((L - 8) / 2040))` chunks. Chunk `i`
 holds the bytes from `2040 * i` up to `2040 * i + 2048` or the end of the part. Neighbouring chunks
 therefore repeat 8 bytes, and every packed field that starts in the first 2,040 bytes of a chunk also
-ends in it. A read of one field MUST read one chunk only. The octets, the lengths and the numbers
+ends in it. A read of one field MUST read one chunk only. A field that starts in the last 8 bytes of a
+part lies in its last chunk, and a reader MUST NOT ask for a chunk behind that one. The octets, the lengths and the numbers
 always lie in chunk 0: with 16 lanes they take at most 818 bytes.
+
+**Size of a leaf.** If a slot would give its leaf of the aggregate tree an ordinary size (FMT-211) of
+more than 4,128 bytes, the insert MUST split the leaf first, unless the leaf has one slot only. A half
+that the new slot joins may be larger by that slot. A value that replaces one at least as long splits
+no leaf. The limit is twice a full chunk with 16 bytes for its key and lengths. A commit stores the
+slots of its leaves again that are about to leave the versioning window, so what the publication of
+one changed record stores grows with the leaf it ends in: 6,117 bytes with this limit and 22,978
+without it in a store of 1,500 rows, where the eight-byte form stored 15,402. A reader reads a leaf
+of any size.
 
 **Overflow of a narrow column.** No value is ever cut, rounded or saturated. A writer computes base and
 width from the values it stores, and takes the width they need: up to 64 bits for a number and up to
 128 bits for a sum. If a later change needs more bits, the part that holds it has a wider column; a
 stored part never changes. The arithmetic on record counts and on frequencies stays checked in 64
 bits: a count that would exceed it fails the maintenance transaction with `ArithmeticException` and
-nothing of that transaction is published. A sum is exact in 128 bits. A part whose packed region would
+nothing of that transaction is published. A fold MUST add the difference of two neighbouring rows of
+a part, and MUST NOT add one row and take the other away afterwards: the differences fit wherever the
+folded counts do, the rows in between need not. A sum is exact in 128 bits. A part whose packed region would
 need more than 2^31 - 1 bytes is refused by the writer in the same way.
 
 **Refusals.** A reader MUST throw `IllegalStateException`, and MUST NOT return an answer, when it meets
@@ -3152,6 +3167,8 @@ need more than 2^31 - 1 bytes is refused by the writer in the same way.
 - an octet above its limit: 62 for `shift`, 63 for the widths of coordinates and identities, 31 for
   vector sizes, 128 for sums, and 64 for every other width and for the candidates of a lane;
 - a number it reads whose last byte is zero, or a base of coordinates or identities of 2^63 or more;
+- a base of the coordinates above `2^height >> shift`, the last coordinate of the domain as it is
+  stored. A shift above the height therefore leaves the base 0 alone;
 - an endpoint count or a node count above 2^31 - 1, or more vector bits than 2^31 - 1 bytes hold;
 - a candidate part with fewer than two endpoints;
 - a chunk that is missing, or whose length differs from the one the header gives;
@@ -3160,7 +3177,9 @@ need more than 2^31 - 1 bytes is refused by the writer in the same way.
 - a vector that ends outside the vector table, or has more than one entry in a table that stores no
   bit per entry; candidates whose values do not ascend, and a candidate whose
   from rank is not below its to rank or whose to rank is not below `endpoints`;
-- while a part is folded, endpoints that do not ascend strictly or lie outside the domain;
+- while a part is folded, endpoints that do not ascend strictly or lie outside the domain. An
+  endpoint is compared with the domain as it is stored, before the shift: shifted, a coordinate
+  beyond the domain loses its upper bits and lies inside it again;
 - a combined record count, presence or frequency below zero.
 
 A reader checks the kind, the height, the lane count, every octet, every length and the length of the
@@ -3174,7 +3193,13 @@ source (TXN-612). Rebuilding the derived resource replaces the damaged part.
 field that starts at each of the last bits before a chunk boundary reads back. For each refusal, one
 damaged image is refused. Every changed bit of the kind, the height, the lane count and the lengths of
 a part of each kind is refused, and no changed byte before the packed region gives anything but an
-answer or this refusal. A value one above the range of a column widens it and reads back.
+answer or this refusal. Where such a byte is not refused, the totals read from the chunk, the answer
+through an open part and the checkpoint that a fold makes of the damaged part are the same at every
+coordinate tried. A part of exactly 2,048 bytes and one of 4,088 whose last endpoint starts in the last
+8 bytes are read. Two parts whose rows pass the limit of a count between them, and whose sum does not,
+are folded. A value one above the range of a column widens it and reads back. After a
+history whose parts take many times the limit of a leaf, under every versioning strategy, no leaf with
+several slots takes more than 4,128 bytes and the largest takes more than half of that.
 
 ### FMT-605 — Answers and read work of the aggregate structure
 
@@ -3182,7 +3207,7 @@ answer or this refusal. A value one above the range of a column widens it and re
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [TemporalAggregateParts.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateParts.java):`PointReader`; [TemporalAggregateIndexes.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateIndexes.java)
-- **Verified by:** [TemporalAggregatePartPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartPropertyTest.java):`partsHaveTheBytesAndAnswersOfThePlainModel`; [TemporalAggregatePartFormatConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartFormatConformanceTest.java):`aDeltaIsEmptyOnlyIfItsChangesCancelInEveryLane`, `aTailCountsAValueInItsOwnLane`, `tailIntervalsOutsideTheDomainAreRefused`, `aFoldLooksUpAChunkOncePerRowAndVector`, `anAnswerForSomeLanesIsThePartOfTheWholeAnswer`, `aPointReadReadsNoNumberItWasNotAskedFor`; [TemporalAggregateStorageStrategyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateStorageStrategyTest.java):`everyRevisionKeepsItsAnswers`; [TemporalAggregatePointWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/TemporalAggregatePointWorkBudgetTest.java):`smallGroupsOverWholeDays`, `largeGroupsOverTimesOfDay`.
+- **Verified by:** [TemporalAggregatePartPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartPropertyTest.java):`partsHaveTheBytesAndAnswersOfThePlainModel`; [TemporalAggregatePartFormatConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartFormatConformanceTest.java):`aDeltaIsEmptyOnlyIfItsChangesCancelInEveryLane`, `aTailCountsAValueInItsOwnLane`, `tailIntervalsOutsideTheDomainAreRefused`, `aFoldLooksUpAChunkOncePerRowAndVector`, `anAnswerForSomeLanesIsThePartOfTheWholeAnswer`, `aPointReadReadsNoNumberItWasNotAskedFor`, `aLentChunkThatChangedHandsIsReadAgain`; [TemporalAggregatePackingTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePackingTest.java):`aLentChunkGivesTheWordsOctetsAndNumbersOfItsBytes`, `aFieldOfALentChunkIsTheFieldOfItsBytes`, `theFieldsOfALentChunkAreCountedAsInItsBytes`; [TemporalAggregateStorageStrategyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateStorageStrategyTest.java):`everyRevisionKeepsItsAnswers`; [TemporalAggregatePointWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/TemporalAggregatePointWorkBudgetTest.java):`smallGroupsOverWholeDays`, `largeGroupsOverTimesOfDay`.
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** The limits of the work budget are the counts of format 5 for the same histories. Timings are not evidence of this requirement; a paired measurement on a quiet machine is still to come. [Work compared with main](../docs/TEMPORAL_AGGREGATE_BYTES.md#work-compared-with-main) lists what is known to cost more.
 
@@ -3204,6 +3229,18 @@ histories of the acceptance criteria, point reads MUST NOT read more chunks than
 eight-byte form (format 5), and MUST NOT allocate more bytes. A fold MUST NOT look up a chunk for every
 field: at most twice for each endpoint, once and once more for each extrema lane for each node, and twice
 for each chunk. The rules for lag, admission and refusal (TXN-612) do not depend on the form.
+
+**Chunks read where they are stored.** A store can lend the first chunk of a part: the bytes where its
+leaf holds them, which another writer of the page cache can replace while they are read. A point read
+that asks for no extrema MUST take the totals of a part of one chunk from lent bytes if the store
+lends: it MUST NOT copy the chunk and MUST NOT allocate for it. After the read it MUST ask the store
+whether the lent bytes were the stored ones. Before the store has confirmed them, the read MUST NOT add
+their row to the answer and MUST NOT refuse the part: bytes of other content can break any rule of
+FMT-604. If they were not the stored ones, it MUST read the chunk again, at most 16 times in all, and
+then fail with an error that says that the leaf did not stabilize. Lent bytes are read with the
+checks of FMT-604 and give the answer of the same bytes in an array. A part of several chunks and a
+read that asks for extrema take a copy of each chunk, as before; a first chunk of 2,048 bytes belongs
+to a part of several chunks and is not read where it is stored.
 
 **Acceptance criteria.** Compare every answer with a plain list of records over random histories. Count
 chunk reads and allocated bytes of point reads over the same parts in both forms.

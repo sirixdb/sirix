@@ -207,7 +207,8 @@
   A part states its widths and counts as octets and the lengths of its numbers as half bytes, all at
   places that its kind and the declared lanes fix, so a reader checks them eight bytes at a time and
   finds a number by adding lengths. A point read names the lanes it asks for and reads no base, sum,
-  vector or candidate of another.
+  vector or candidate of another, and it takes the totals of a part of one chunk where the leaf holds
+  the chunk, without a copy. A leaf of the aggregate tree splits at 4,128 bytes of slots.
 - Add [FMT-241](FMT-disk-format.md#fmt-241--node-history-page),
   [FMT-242](FMT-disk-format.md#fmt-242--refusal-of-a-damaged-node-history-page) and
   [FMT-243](FMT-disk-format.md#fmt-243--node-history-is-read-in-place).

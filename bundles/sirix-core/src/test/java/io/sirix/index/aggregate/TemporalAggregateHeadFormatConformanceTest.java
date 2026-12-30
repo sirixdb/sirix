@@ -14,6 +14,7 @@ import java.util.SplittableRandom;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** The stored bytes of aggregate group heads and the refusal of damaged ones (FMT-602). */
 final class TemporalAggregateHeadFormatConformanceTest {
@@ -158,6 +159,79 @@ final class TemporalAggregateHeadFormatConformanceTest {
     // A base and a difference whose sum leaves the range of part ids.
     refused(HexFormat.of().parseHex("01" + "19" + "ac02" + "00" + "ffffffffffffffff7f" + "01" + "03"));
     refused(HexFormat.of().parseHex("01" + "80808080808080808001" + "ac02" + "00" + "e807" + "00" + "01"));
+  }
+
+  /**
+   * A head has one form: its base is the smallest part id and its width the smallest that holds the
+   * largest difference. The part with the id 2 is base 2 and no bit, and not base 1 and one bit.
+   */
+  @Test
+  @Verifies("FMT-602")
+  void aHeadWhoseBaseOrWidthIsNotTheSmallestIsRefused() {
+    final HexFormat hex = HexFormat.of();
+    assertEquals("01000100020001", hex.formatHex(new GroupHead(0, 1, new long[] {2}, new byte[] {1}, 1, 0).encode()));
+    assertArrayEquals(new long[] {2}, GroupHead.decode(hex.parseHex("01000100020001")).parts());
+    final String refusal = "Temporal aggregate group head whose base or width is not the smallest";
+    assertEquals(refusal,
+        assertThrows(IllegalStateException.class, () -> GroupHead.decode(hex.parseHex("01000100010103"))).getMessage());
+    // Ids 1000, 1003 and 1010 in the tiers 2, 0 and 1: from the base 1000 in four bits.
+    assertEquals("03" + "19" + "8827" + "8101" + "e807" + "04" + "a08106",
+        hex.formatHex(new GroupHead(25, 2, new long[] {1000, 1003, 1010}, new byte[] {2, 0, 1}, 5000, 129).encode()));
+    // The same ids from the base 999, and from the base 1000 in five bits.
+    assertEquals(refusal, assertThrows(IllegalStateException.class,
+        () -> GroupHead.decode(hex.parseHex("03" + "19" + "8827" + "8101" + "e707" + "04" + "21c206"))).getMessage());
+    assertEquals(refusal, assertThrows(IllegalStateException.class,
+        () -> GroupHead.decode(hex.parseHex("03" + "19" + "8827" + "8101" + "e807" + "05" + "40032a"))).getMessage());
+    // A base of 2^64 - 1 and a difference of 3: the id wraps around and comes back as 2.
+    assertEquals(refusal, assertThrows(IllegalStateException.class,
+        () -> GroupHead.decode(hex.parseHex("01000100" + "ffffffffffffffffff01" + "02" + "07"))).getMessage());
+  }
+
+  /**
+   * Any byte of a head may be damaged. The head is then refused, or it is the head of what it says:
+   * encoding what was read gives the same bytes back.
+   */
+  @Test
+  @Verifies("FMT-602")
+  void everyChangedByteOfAHeadIsRefusedOrIsTheHeadOfWhatItSays() {
+    final SplittableRandom random = new SplittableRandom(6021);
+    int accepted = 0;
+    int refused = 0;
+    for (int run = 0; run < 60; run++) {
+      final int tier = 1 + random.nextInt(3);
+      final int count = 1 + random.nextInt(15 * tier + 1);
+      final long[] ids = new long[count];
+      final byte[] tiers = new byte[count];
+      final long origin = 1 + (random.nextLong() >>> (1 + random.nextInt(62)));
+      for (int at = 0; at < count; at++) {
+        ids[at] = Math.max(1, origin + (random.nextLong() >>> 1 + random.nextInt(63)) & Long.MAX_VALUE);
+        tiers[at] = (byte) (at == 0
+            ? tier
+            : (at - 1) / 15);
+      }
+      final byte[] bytes = new GroupHead(random.nextLong() >>> 1 + random.nextInt(63), tier, ids, tiers,
+          1 + (random.nextLong() >>> 2 + random.nextInt(62)), random.nextLong() >>> 1 + random.nextInt(63)).encode();
+      for (int at = 0; at < bytes.length; at++) {
+        for (int value = 0; value < 256; value++) {
+          if (value == (bytes[at] & 255)) {
+            continue;
+          }
+          final byte[] damaged = bytes.clone();
+          damaged[at] = (byte) value;
+          final GroupHead head;
+          try {
+            head = GroupHead.decode(damaged);
+          } catch (final IllegalStateException _) {
+            refused++;
+            continue;
+          }
+          accepted++;
+          assertArrayEquals(damaged, head.encode(),
+              "byte " + at + " of " + HexFormat.of().formatHex(bytes) + " changed to " + value);
+        }
+      }
+    }
+    assertTrue(accepted > 0 && refused > 0, accepted + " heads read and " + refused + " refused");
   }
 
   @Test
