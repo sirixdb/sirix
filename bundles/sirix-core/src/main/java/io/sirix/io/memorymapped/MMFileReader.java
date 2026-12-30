@@ -51,6 +51,7 @@ import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
 import java.time.Instant;
+import java.util.function.Consumer;
 
 import static java.util.Objects.requireNonNull;
 
@@ -382,8 +383,21 @@ public final class MMFileReader extends AbstractReader {
   }
 
   @Override
-  public RegionsOnlyPage readRegionsOnly(final PageReference reference,
+  public @Nullable RegionsOnlyPage readRegionsOnly(final PageReference reference,
       final ResourceConfiguration resourceConfiguration, final int regionKindMask, final int regionDeferMask) {
+    return regionsOnly(reference, resourceConfiguration, regionKindMask, regionDeferMask, null);
+  }
+
+  @Override
+  public @Nullable RegionsOnlyPage readRegionsOnly(final PageReference reference,
+      final ResourceConfiguration resourceConfiguration, final int regionKindMask, final int regionDeferMask,
+      final Consumer<Page> ofRows) {
+    return regionsOnly(reference, resourceConfiguration, regionKindMask, regionDeferMask, ofRows);
+  }
+
+  private @Nullable RegionsOnlyPage regionsOnly(final PageReference reference,
+      final ResourceConfiguration resourceConfiguration, final int regionKindMask, final int regionDeferMask,
+      final @Nullable Consumer<Page> ofRows) {
     try {
       if (IOStorage.isSpillKey(reference.getKey()) || !byteHandler.supportsMemorySegments()) {
         return null; // caller falls back to the full read path
@@ -393,7 +407,8 @@ public final class MMFileReader extends AbstractReader {
       checkDataLength(dataLength);
       final MemorySegment pageSlice = dataFileSegment.asSlice(offset, dataLength);
       verifyChecksumIfNeeded(pageSlice, reference, resourceConfiguration);
-      return deserializeRegionsOnlyFromSegment(resourceConfiguration, pageSlice, regionKindMask, regionDeferMask);
+      return deserializeRegionsOnlyFromSegment(resourceConfiguration, pageSlice, regionKindMask, regionDeferMask,
+          ofRows);
     } catch (final IOException e) {
       throw new SirixIOException(e);
     }
