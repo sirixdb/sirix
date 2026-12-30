@@ -358,6 +358,12 @@ public final class TemporalAggregateIndexes {
         final long coordinate) {
       return parts.point(store, stored, coordinate, groups.get(key));
     }
+
+    /** One answer, as far as it is asked for; see {@link TemporalAggregateParts.PointReader}. */
+    public AggregateSummary point(final TemporalAggregateParts.Store store, final long[] stored, final byte[] key,
+        final long coordinate, final long counted, final long added, final long extremes) {
+      return parts.point(store, stored, coordinate, groups.get(key), counted, added, extremes);
+    }
   }
 
   /** Mutable prefix owned by one coordinating query thread; snapshots never borrow its arrays. */

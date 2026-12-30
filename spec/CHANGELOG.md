@@ -188,6 +188,10 @@
   difference of 0 to 64 bits, sums of up to 128 bits. This replaces the eight-byte form (format 5) and
   the integer and string items of group keys, which the change log shares;
   [FMT-404](FMT-disk-format.md#fmt-404--one-form-of-every-persisted-structure) lists both as removed.
+  A part states its widths and counts as octets and the lengths of its numbers as half bytes, all at
+  places that its kind and the declared lanes fix, so a reader checks them eight bytes at a time and
+  finds a number by adding lengths. A point read names the lanes it asks for and reads no base, sum,
+  vector or candidate of another.
 - Add [FMT-241](FMT-disk-format.md#fmt-241--node-history-page),
   [FMT-242](FMT-disk-format.md#fmt-242--refusal-of-a-damaged-node-history-page) and
   [FMT-243](FMT-disk-format.md#fmt-243--node-history-is-read-in-place).
