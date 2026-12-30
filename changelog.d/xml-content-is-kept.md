@@ -11,7 +11,9 @@ section: Fixed
   white space only and never the ends of other texts. An indented document therefore stores more
   records than before. XML answers over REST are no longer indented unless the request has
   `prettyPrint`, and pretty printing no longer adds white space inside sentences. A document that is
-  not well-formed behind its root element is refused. Documents stored before keep the text they
+  not well-formed behind its root element is refused. A document given as a string is read by its
+  characters, whatever encoding it declares, and the body of a REST update by the encoding it
+  declares; both used to change letters outside ASCII. Documents stored before keep the text they
   have; load them again to get theirs back
   ([what is kept](docs/XML_FIDELITY.md),
   [write-up](docs/postmortems/2026-12-30-xml-load-changed-the-text.md)).

@@ -223,7 +223,8 @@ class XmlContentPropertyTest {
           try (final XmlNodeTrx writer = session.beginNodeTrx()) {
             clear(writer);
             writer.moveToDocumentRoot();
-            assertThrows(refusal, () -> writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader(damaged)));
+            assertThrows(refusal, () -> writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader(damaged)),
+                damaged);
             writer.rollback();
           }
           assertEquals(1, session.getMostRecentRevisionNumber());
@@ -242,14 +243,21 @@ class XmlContentPropertyTest {
       factory.newSAXParser().parse(new InputSource(new StringReader(text)), new DefaultHandler() {
         @Override
         public void startElement(final String uri, final String local, final String name, final Attributes values) {
-          // The parser takes <:a/>, which Namespaces in XML 1.0 forbids; the store does not.
-          if (name.startsWith(":")) {
+          // The parser takes <:a/> and :x="", which Namespaces in XML 1.0 forbids; the store does not.
+          boolean valid = !name.startsWith(":");
+          for (int i = 0; i < values.getLength(); i++) {
+            valid &= !values.getQName(i).startsWith(":");
+          }
+          if (!valid) {
             names.set(false);
           }
         }
       });
     } catch (final SAXException _) {
-      return SirixIOException.class;
+      // Of two faults the first one counts, as in the load.
+      return names.get()
+          ? SirixIOException.class
+          : IllegalArgumentException.class;
     } catch (final IOException | ParserConfigurationException failure) {
       throw new AssertionError(failure);
     }

@@ -506,7 +506,9 @@ REST-221 requires for name indexes. The OpenAPI description MUST stop calling th
 
 Every route that takes an XML document (`POST /{database}`, `PUT /{database}/{resource}` and
 `POST /{database}/{resource}`) MUST store its content as JAPI-313 defines it, and
-`GET /{database}/{resource}` and the query routes MUST answer with it as JAPI-314 defines it. The
+`GET /{database}/{resource}` and the query routes MUST answer with it as JAPI-314 defines it. Every
+one of these routes MUST decode the body as the document itself declares; a `charset` in the
+`Content-Type` header is not read. The
 three routes accept the query parameter `dropWhitespaceOnlyText`, which is JAPI-313's option to leave
 out texts of white space only. Its values are `true` and `false`, and the default is `false`. The
 creating routes MUST answer any other value with 400, naming the parameter, before anything is created

@@ -122,6 +122,26 @@ class XmlContentRestTest {
         }
     }
 
+    /** The document says how it is decoded, on the update as on the creation. */
+    @ParameterizedTest
+    @ValueSource(strings = ["ISO-8859-1", "UTF-16", "UTF-8"])
+    @Verifies("REST-226")
+    fun aDocumentIsDecodedAsItDeclares(encoding: String) = runBlocking {
+        OfflineRestServer.withHttp(directory) { client, port ->
+            val sentence = "<p>\u00A7 5 f\u00FCr <b>\u00E4</b> </p>"
+            val body = Buffer.buffer("<?xml version='1.0' encoding='$encoding'?>$sentence".toByteArray(charset(encoding)))
+            val created = client.put(port, "localhost", "/$DB/doc").putHeader("Content-Type", XML)
+                .putHeader("Accept", XML).sendBuffer(body).coAwait()
+            assertEquals(201, created.statusCode(), created.bodyAsString())
+            assertEquals(XmlContent.of(sentence), stored("doc"))
+            val updated = client.post(port, "localhost", "/$DB/doc?nodeId=1&insert=asFirstChild")
+                .putHeader("Content-Type", XML).putHeader("Accept", XML).putHeader("If-Match", "*")
+                .sendBuffer(body).coAwait()
+            assertEquals(200, updated.statusCode(), updated.bodyAsString())
+            assertEquals(XmlContent.of(sentence.replace("<p>\u00A7", "<p>$sentence\u00A7")), stored("doc"))
+        }
+    }
+
     @Test
     @Verifies("REST-226")
     fun anAnswerIsIndentedOnRequestOnly() = runBlocking {

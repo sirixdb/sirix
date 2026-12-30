@@ -13,6 +13,7 @@ import io.sirix.rest.crud.SirixDBUser
 import io.sirix.rest.crud.checkWritePrecondition
 import io.sirix.service.xml.serialize.XmlSerializer
 import io.sirix.service.xml.shredder.XmlShredder
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.nio.file.Path
 import java.time.Instant
@@ -70,7 +71,7 @@ class XmlUpdate(location: Path) : AbstractUpdateHandler(location) {
 
     override suspend fun update(
         databaseName: String, resPathName: String, nodeId: Long?, insertionMode: String?,
-        resFileToStore: String, ctx: RoutingContext
+        document: Buffer, ctx: RoutingContext
     ) {
         val vertxContext = ctx.vertx().orCreateContext
 
@@ -113,7 +114,8 @@ class XmlUpdate(location: Path) : AbstractUpdateHandler(location) {
                         if (wtx.isDocumentRoot && wtx.hasFirstChild())
                             wtx.moveToFirstChild()
 
-                        val content = XmlShredder.createStringReader(resFileToStore)
+                        // The document itself says how its bytes are decoded (JAPI-313).
+                        val content = XmlShredder.createStreamReader(ByteArrayInputStream(document.bytes))
                         val xmlReader =
                             if (dropWhitespaceOnlyText) XmlShredder.dropWhitespaceOnlyText(content) else content
 

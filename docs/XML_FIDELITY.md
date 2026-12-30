@@ -85,6 +85,9 @@ Every way in and out follows the same rule. *Kept* means every character of the 
 | Namespace declarations, used or not, `xmlns=""` | kept | kept, in another order |
 | Line endings CR LF and CR | changed to LF: XML 1.0, 2.11 | the same |
 | `<p></p>` and `<p/>` | the same element | the same |
+| Encoding of a file or a REST body | as the document declares | the same |
+| Encoding declared in a document given as a string | no effect: a string is decoded already | the same |
+| Half of a surrogate pair, which is no character | refused | refused |
 | XML declaration, document type declaration | not kept | not kept |
 
 Which way uses which loader is said under [Ways in](#ways-in). `XmlSerializer`, `XmlDBSerializer`,
@@ -100,6 +103,8 @@ text of its own and is not inside one that has.
 - A document stored by a program through Brackit's own `DocumentParser` goes through that parser's
   rules: it joins neighbouring comments and leaves out empty ones. `XmlDocumentParser` does not.
   Brackit's query function `bit:parse` cuts the ends of texts; it builds a tree in memory.
+- REST does not read a `charset` in the `Content-Type` header of an XML body. The document's own
+  declaration decides.
 - An XML node inside a JSON value of a query result is written by Brackit, not by SirixDB.
 - `xn:import` changes the stored document into the given one with the edit script of `FMSE`. The
   given document is read by the same loader. The script itself fails on this branch, with an
@@ -168,6 +173,9 @@ that can be reached from a Java program. *Kept* means the item comes back with e
 | Namespace declarations, used or not, `xmlns=""` | kept | kept, in another order |
 | Line endings CR LF and CR | changed to LF: XML 1.0, 2.11 | the same |
 | `<p></p>` and `<p/>` | the same element | the same element |
+| Letters outside ASCII in a string that declares another encoding than UTF-8, `§ 5 für` | **changed**: stored as `Â§ 5 fÃ¼r` | kept |
+| The same in the body of a REST update | **changed or lost**: the body was decoded as UTF-8 | not used |
+| Half of a surrogate pair in a string | **changed** to `?` | refused |
 | XML declaration (version, encoding, standalone) | not kept | not kept |
 | Document type declaration | not kept | not kept |
 | Attribute default from the internal subset | **lost** | kept as an attribute |

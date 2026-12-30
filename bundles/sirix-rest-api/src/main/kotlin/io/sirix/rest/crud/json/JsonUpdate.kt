@@ -298,7 +298,7 @@ class JsonUpdate(location: Path) :
 
     override suspend fun update(
         databaseName: String, resPathName: String, nodeId: Long?, insertionMode: String?,
-        resFileToStore: String, ctx: RoutingContext
+        document: Buffer, ctx: RoutingContext
     ) {
         val vertxContext = ctx.vertx().orCreateContext
 
@@ -338,7 +338,7 @@ class JsonUpdate(location: Path) :
                             wtx.moveToFirstChild()
                         }
 
-                        val jsonReader = JsonShredder.createStringReader(resFileToStore)
+                        val jsonReader = JsonShredder.createStringReader(document.toString(Charsets.UTF_8))
 
                         if (jsonReader.peek() != JsonToken.BEGIN_ARRAY && jsonReader.peek() != JsonToken.BEGIN_OBJECT) {
                             insertScalar(insertionModeByName, wtx, jsonReader, commitMessage, commitTimestamp)

@@ -16,6 +16,11 @@
   refuses anything beside the root. A copy of a document node took its first child for the document.
   Query results were written by Brackit's serializer, which prints only the root element of a
   document. Pretty printing, which the REST server always used, put line breaks into sentences.
+- Second fault, found by loading damaged random documents: the string reader of `XmlShredder` turned
+  its string into UTF-8 bytes and gave these to the parser, which then followed the encoding the
+  document declares. `§ 5 für` in a string that declares ISO-8859-1 was stored as `Â§ 5 fÃ¼r`, and half
+  of a surrogate pair as `?`. The REST update decoded every body as UTF-8 before the parser saw the
+  declaration. Now a string is read by its characters and a body by its bytes.
 - Why tests missed it: the rule was known and the tests were built around it. Test documents had no
   spaces at the ends of their texts, the generator of the random documents trimmed its own texts,
   and round trips compared two loads with each other, never the stored content with the document.

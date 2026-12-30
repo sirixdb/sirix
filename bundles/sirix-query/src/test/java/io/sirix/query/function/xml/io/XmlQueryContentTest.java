@@ -147,6 +147,26 @@ final class XmlQueryContentTest {
     }
   }
 
+  /** The text of a query is decoded already; an encoding declared in it says nothing about it. */
+  @ParameterizedTest
+  @ValueSource(strings = {"<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>", "\uFEFF"})
+  @Verifies("JAPI-313")
+  void aDocumentInAStringIsReadByItsCharacters(final String declaration) {
+    final String document = "<p>\u00A7 5 f\u00FCr <b>\u00E4</b> </p>";
+    if (declaration.startsWith("<")) { // an argument that starts otherwise names a file
+      run("xn:store('db','r',<p/>)");
+      run("xn:import('db','r','" + declaration + document + "')");
+      assertEquals(XmlContent.of(document), stored("db", "r"));
+    }
+    try (final BasicXmlDBStore store = BasicXmlDBStore.newBuilder().location(directory.resolve("parsed")).build()) {
+      store.create("db", "r", new XmlDocumentParser(declaration + document));
+    }
+    try (final var database = Databases.openXmlDatabase(directory.resolve("parsed").resolve("db"));
+        final var session = database.beginResourceSession("r")) {
+      assertEquals(XmlContent.of(document), XmlContent.of(session));
+    }
+  }
+
   @Test
   @Verifies("JAPI-313")
   void anImportHasTheSameOption() throws IOException {

@@ -556,6 +556,7 @@ What a load stores is the content of the document by the [XML Information Set](h
 5. **Changes XML 1.0 demands** are no loss: CR LF and CR become LF (2.11), a literal tab or line break in an attribute value becomes a space (3.3.3). One written as a character reference MUST be kept.
 6. **Not stored,** because the data model has no place for them: the XML declaration, the document type declaration, the division of a text into CDATA sections and references, the order of the attributes of an element, and the difference between `<p></p>` and `<p/>`.
 7. **An entity reference** that the loader does not replace MUST make the load fail. It MUST NOT vanish.
+8. **Encoding.** Bytes, a file for one, MUST be decoded as the document says (XML 1.0, 4.3.3). A string is already decoded: its characters are the document, an encoding it declares MUST NOT change them, and a byte order mark at its start is skipped. A character XML 1.0 does not allow, half of a surrogate pair among them, MUST make the load fail. It MUST NOT be replaced by another.
 
 **How much is read.** From a reader that starts at the start of a document the load MUST read to its end. A document that is not well-formed after its root element therefore fails and stores nothing. From a reader that starts elsewhere the load takes the items before the next element, that element, and stops behind its end tag, so a caller can load one element out of a longer stream.
 

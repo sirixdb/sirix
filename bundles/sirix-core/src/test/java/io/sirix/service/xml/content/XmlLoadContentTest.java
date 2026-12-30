@@ -37,6 +37,7 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.StringReader;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -56,6 +57,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class XmlLoadContentTest {
 
   private static final String RESOURCE = "document";
+
+  private static final String SENTENCE = "<p>\u00A7 5 f\u00FCr <b>\u00E4</b> </p>";
 
   @TempDir
   Path directory;
@@ -112,6 +115,44 @@ final class XmlLoadContentTest {
     final Path target = directory.resolve("loaded");
     XmlShredder.main(source.toString(), target.toString());
     assertStored(document, target, "shredded");
+  }
+
+  /** A string is decoded already, so what its declaration says about bytes has no meaning. */
+  @ParameterizedTest
+  @ValueSource(strings = {"<?xml version='1.0' encoding='ISO-8859-1'?>", "<?xml version='1.0' encoding='UTF-16'?>",
+      "<?xml version='1.0' encoding='US-ASCII'?>", "\uFEFF", "\uFEFF<?xml version='1.0' encoding='UTF-8'?>"})
+  void aStringIsReadByItsCharacters(final String declaration) {
+    withResource(session -> {
+      try (final XmlNodeTrx writer = session.beginNodeTrx()) {
+        writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader(declaration + SENTENCE));
+      }
+      assertEquals(XmlContent.of(SENTENCE), XmlContent.of(session));
+    });
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"ISO-8859-1", "UTF-16", "UTF-8"})
+  void aFileIsReadByTheEncodingItDeclares(final String encoding) throws IOException, XMLStreamException {
+    final Path source = Files.writeString(directory.resolve("source.xml"),
+        "<?xml version='1.0' encoding='" + encoding + "'?>" + SENTENCE, Charset.forName(encoding));
+    final Path target = directory.resolve("loaded");
+    XmlShredder.main(source.toString(), target.toString());
+    assertStored(SENTENCE, target, "shredded");
+  }
+
+  /** Half of a surrogate pair is no character. It is refused and not replaced by a question mark. */
+  @ParameterizedTest
+  @ValueSource(strings = {"<p>a\uD83D</p>", "<p>\uDE00a</p>", "<p a='\uD83D'/>", "<p><!--\uD83D--></p>",
+      "<p><?a \uD83D?></p>", "<p><![CDATA[\uD83D]]></p>"})
+  void halfACharacterIsRefused(final String document) {
+    withResource(session -> {
+      try (final XmlNodeTrx writer = session.beginNodeTrx()) {
+        assertThrows(SirixIOException.class,
+            () -> writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader(document)));
+        writer.rollback();
+      }
+      assertEquals(List.of(), XmlContent.of(session));
+    });
   }
 
   /** An update compares sentences, and a sentence keeps the white space at its ends. */

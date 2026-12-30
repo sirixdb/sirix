@@ -35,7 +35,6 @@ import io.sirix.node.xml.ElementNode;
 import io.sirix.service.InsertPosition;
 import io.sirix.service.ShredderCommit;
 import io.sirix.service.ShredderTarget;
-import io.sirix.settings.Constants;
 import io.sirix.utils.LogWrapper;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.LoggerFactory;
@@ -53,10 +52,10 @@ import javax.xml.stream.events.Namespace;
 import javax.xml.stream.events.ProcessingInstruction;
 import javax.xml.stream.events.StartElement;
 import javax.xml.stream.events.XMLEvent;
-import java.io.ByteArrayInputStream;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.StringReader;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Iterator;
@@ -79,6 +78,8 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
 
   /** {@link LogWrapper} reference. */
   private static final LogWrapper LOGWRAPPER = new LogWrapper(LoggerFactory.getLogger(XmlShredder.class));
+
+  private static final char BYTE_ORDER_MARK = '\uFEFF';
 
   /** {@link XmlNodeTrx}. */
   private final XmlNodeTrx wtx;
@@ -373,11 +374,23 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
    * @throws SirixException if creating the xml event reader fails.
    */
   public static XMLEventReader createFileReader(final FileInputStream fis) {
-    requireNonNull(fis);
+    return createStreamReader(fis);
+  }
+
+  /**
+   * Create a new {@link XMLEventReader} instance on the bytes of a document, which are decoded as the
+   * document declares.
+   *
+   * @param in the bytes; the caller closes them
+   * @return an {@link XMLEventReader}
+   * @throws SirixException if creating the xml event reader fails.
+   */
+  public static XMLEventReader createStreamReader(final InputStream in) {
+    requireNonNull(in);
     final XMLInputFactory factory = XMLInputFactory.newInstance();
     setProperties(factory);
     try {
-      return factory.createXMLEventReader(fis);
+      return factory.createXMLEventReader(in);
     } catch (XMLStreamException e) {
       throw new SirixException(e.getMessage(), e);
     }
@@ -390,7 +403,8 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
   }
 
   /**
-   * Create a new {@link XMLEventReader} instance on a string.
+   * Create a new {@link XMLEventReader} instance on a string. Its characters are the document: an
+   * encoding it declares does not change them, and a byte order mark at its start is skipped.
    *
    * @param xmlString the XML file as a string to parse
    * @return an {@link XMLEventReader}
@@ -401,9 +415,12 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
     final XMLInputFactory factory = XMLInputFactory.newInstance();
     setProperties(factory);
     try {
-      final InputStream in = new ByteArrayInputStream(xmlString.getBytes(Constants.DEFAULT_ENCODING));
-      return factory.createXMLEventReader(in);
-    } catch (XMLStreamException e) {
+      final StringReader characters = new StringReader(xmlString);
+      if (!xmlString.isEmpty() && xmlString.charAt(0) == BYTE_ORDER_MARK) {
+        characters.skip(1);
+      }
+      return factory.createXMLEventReader(characters);
+    } catch (IOException | XMLStreamException e) {
       throw new SirixException(e.getMessage(), e);
     }
   }

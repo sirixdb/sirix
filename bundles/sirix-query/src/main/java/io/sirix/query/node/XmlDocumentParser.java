@@ -54,7 +54,13 @@ public final class XmlDocumentParser implements NodeSubtreeParser {
    * @param dropWhitespaceOnlyText whether texts of white space only are left out (JAPI-313)
    */
   public XmlDocumentParser(final String xml, final boolean dropWhitespaceOnlyText) {
-    this(new InputSource(new StringReader(requireNonNull(xml))), dropWhitespaceOnlyText);
+    this(new InputSource(new StringReader(withoutByteOrderMark(requireNonNull(xml)))), dropWhitespaceOnlyText);
+  }
+
+  private static String withoutByteOrderMark(final String xml) {
+    return xml.startsWith("\uFEFF")
+        ? xml.substring(1)
+        : xml;
   }
 
   /**
