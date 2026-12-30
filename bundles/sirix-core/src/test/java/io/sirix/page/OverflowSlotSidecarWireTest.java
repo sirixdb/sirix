@@ -30,8 +30,12 @@ import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
+import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import net.openhft.hashing.LongHashFunction;
 import org.junit.jupiter.api.BeforeAll;
@@ -114,6 +118,13 @@ final class OverflowSlotSidecarWireTest {
       assertArrayEquals(new int[] {COMPLETE_BOOLEAN_SLOT}, read.getObjectKeySlotsForNameKey(BOOLEAN_NAME_KEY));
       assertArrayEquals(new int[] {STRING_DESCRIPTOR_SLOT}, read.getObjectKeySlotsForNameKey(STRING_NAME_KEY));
       assertArrayEquals(new int[] {NUMBER_DESCRIPTOR_SLOT}, read.getObjectKeySlotsForNameKey(NUMBER_NAME_KEY));
+
+      final List<Integer> slots = new ArrayList<>();
+      assertEquals(3, read.forEachPopulatedSlot(slots::add), "each record counts once, though it has a reference as well");
+      assertEquals(List.of(COMPLETE_BOOLEAN_SLOT, STRING_DESCRIPTOR_SLOT, NUMBER_DESCRIPTOR_SLOT), slots);
+      assertEquals(
+          Set.of(referenceKey(COMPLETE_BOOLEAN_SLOT), referenceKey(STRING_DESCRIPTOR_SLOT), referenceKey(NUMBER_DESCRIPTOR_SLOT)),
+          read.getReferences().stream().map(PageReference::getKey).collect(Collectors.toSet()));
 
       assertEquals(3, regionsOnly.getPopulatedSlotCount(),
           "column-only decoding must count the logical side slots, not just the empty row heap");

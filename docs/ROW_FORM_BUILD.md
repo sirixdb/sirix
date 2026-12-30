@@ -873,7 +873,24 @@ store of `main` (`6257a6bfa`) with the classes of `main`, and on stores of this 
 in which every page is rows that can be, and one of slotted pages. *Cold* starts with empty caches, *warm* is a run after others.
 All answers are the same, and **no query expands a row page**.
 
-@@ALLOC@@
+Bytes allocated, all queries of a workload together, as a part of `main`; in brackets the lowest and the highest part of one query:
+
+| Workload | Queries | | Main, all queries | Writer's choice | All pages rows | Slotted | Page reads, main → writer's choice |
+|---|---:|---|---:|---:|---:|---:|---:|
+| ClickBench | 43 | cold | 2197.0 MB | 0.84 (0.27 to 0.99) | 0.85 (0.29 to 0.99) | 0.93 (0.53 to 1.00) | 155,322 → 131,174 |
+|  |  | warm | 1722.0 MB | 0.95 (0.07 to 1.00) | 0.95 (0.04 to 1.00) | 0.97 (0.55 to 1.00) | 9,401 → 140 |
+| JSONBench | 5 | cold | 299.8 MB | 0.96 (0.96 to 0.97) | – | 0.97 (0.97 to 0.98) | 9,695 → 4,765 |
+|  |  | warm | 280.9 MB | 0.98 (0.98 to 0.99) | – | 0.99 (0.98 to 0.99) | 10 → 10 |
+| Supply History 1 | 12 | cold | 256.2 MB | 0.71 (0.30 to 0.96) | – | 0.74 (0.28 to 0.96) | 8,383 → 7,163 |
+|  |  | warm | 143.7 MB | 0.65 (0.29 to 1.00) | – | 0.65 (0.29 to 1.00) | 2,170 → 2,020 |
+| `NUMBERS`, `FULL` | 4 | cold | 4.4 MB | 1.03 (1.02 to 1.05) | 0.97 (0.74 to 1.14) | 0.99 (0.98 to 1.00) | 1,644 → 1,652 |
+|  |  | warm | 3.8 MB | 1.00 (1.00 to 1.00) | 0.27 (0.26 to 0.28) | 0.99 (0.98 to 1.01) | 1,608 → 1,600 |
+| `NUMBERS`, `DIFFERENTIAL` | 4 | cold | 79.7 MB | 0.14 (0.13 to 0.88) | 0.12 (0.09 to 0.86) | 1.00 (1.00 to 1.00) | 3,256 → 3,260 |
+|  |  | warm | 2.4 MB | 0.84 (0.72 to 0.90) | 0.43 (0.26 to 0.78) | 0.99 (0.95 to 1.01) | 808 → 809 |
+| `NUMBERS`, `INCREMENTAL` | 4 | cold | 86.5 MB | 0.18 (0.15 to 0.82) | 0.15 (0.13 to 0.83) | 0.99 (0.96 to 0.99) | 6,448 → 6,452 |
+|  |  | warm | 3.7 MB | 0.29 (0.15 to 0.77) | 0.29 (0.15 to 0.79) | 0.97 (0.95 to 0.97) | 1,607 → 12 |
+| `NUMBERS`, `SLIDING_SNAPSHOT` | 4 | cold | 87.6 MB | 0.18 (0.16 to 0.82) | 0.16 (0.12 to 0.81) | 1.00 (1.00 to 1.02) | 6,460 → 5,263 |
+|  |  | warm | 3.7 MB | 0.28 (0.15 to 0.75) | 0.29 (0.15 to 0.77) | 1.02 (0.94 to 1.04) | 1,607 → 12 |
 
 **Instructions and cache lines.** `RowScanCounts callgrind` under valgrind, one processor, of six runs the one with the smallest cost, on both sides, after 40 others for a warm query and 12
 for a cold one. Threads are counted apart and those of the compiler of the JVM left out. First-level data cache of the machine, last level of
@@ -882,7 +899,82 @@ misses. Last-level misses of one query differ by up to 25 % between two runs, fi
 cold 6,000, and JSONBench 60,000 posts. `NUMBERS` has 10,000 records of 20 numbers and 20 texts, and five commits after the first, each of which changes a number in
 one of 23 records: Q1 is the average of a field, Q3 the sum of one, and Q2 counts with a filter.
 
-@@TABLE@@
+| Query | Main: instructions · L1 · LL | Writer's choice | All pages rows | Slotted |
+|---|---:|---:|---:|---:|
+| ClickBench Q0 cold | 19.3 M · 236 k · 28 k | 0.66 · 0.97 · 1.27 · **0.76** | 0.68 · 0.99 · 1.35 · **0.78** | 0.92 · 0.99 · 0.81 · **0.92** |
+| ClickBench Q1 cold | 2,664.4 M · 3,102 k · 623 k | 0.06 · 0.22 · 0.25 · **0.06** | 0.03 · 0.17 · 0.21 · **0.03** | 0.99 · 0.98 · 0.99 · **0.99** |
+| ClickBench Q2 cold | 128.0 M · 560 k · 253 k | 0.94 · 1.18 · 0.52 · **0.88** | 0.94 · 1.10 · 0.52 · **0.88** | 0.97 · 1.05 · 0.99 · **0.98** |
+| ClickBench Q3 cold | 73.7 M · 433 k · 153 k | 0.94 · 1.16 · 0.76 · **0.92** | 0.93 · 1.09 · 0.76 · **0.91** | 0.97 · 1.03 · 0.95 · **0.97** |
+| ClickBench Q20 cold | 3,036.2 M · 3,421 k · 590 k | 0.05 · 0.20 · 0.21 · **0.06** | 0.02 · 0.16 · 0.19 · **0.03** | 0.97 · 0.98 · 1.00 · **0.97** |
+| ClickBench Q0 warm | 6.7 M · 110 k · 8 k | 1.03 · 1.09 · 1.23 · **1.06** | 1.03 · 1.07 · 1.31 · **1.07** | 1.01 · 1.02 · 1.11 · **1.02** |
+| ClickBench Q1 warm | 25.3 M · 302 k · 205 k | 0.87 · 0.79 · 0.51 · **0.71** | 0.82 · 0.75 · 0.47 · **0.67** | 1.00 · 1.04 · 1.03 · **1.02** |
+| ClickBench Q3 warm | 275.8 M · 837 k · 517 k | 0.08 · 0.27 · 0.15 · **0.09** | 0.07 · 0.26 · 0.13 · **0.08** | 1.00 · 1.19 · 1.00 · **1.00** |
+| ClickBench Q4 warm | 66.7 M · 764 k · 215 k | 1.03 · 0.95 · 0.74 · **0.96** | – | 0.99 · 1.00 · 1.05 · **1.01** |
+| ClickBench Q5 warm | 13.6 M · 231 k · 87 k | 1.20 · 0.87 · 0.72 · **1.00** | 1.16 · 0.85 · 0.72 · **0.97** | 0.87 · 0.98 · 1.08 · **0.95** |
+| ClickBench Q6 warm | 4,275.8 M · 4,919 k · 4,486 k | 0.33 · 0.22 · 0.08 · **0.30** | – | 0.81 · 1.00 · 1.00 · **0.83** |
+| ClickBench Q7 warm | 1,079.8 M · 1,207 k · 997 k | 0.45 · 0.41 · 0.25 · **0.43** | – | 0.82 · 0.99 · 0.99 · **0.84** |
+| ClickBench Q8 warm | 638.6 M · 2,039 k · 1,086 k | 0.52 · 0.77 · 0.45 · **0.51** | – | 0.81 · 0.94 · 0.88 · **0.83** |
+| ClickBench Q12 warm | 1,065.0 M · 1,244 k · 1,020 k | 0.45 · 0.46 · 0.28 · **0.44** | – | 0.83 · 0.98 · 0.99 · **0.84** |
+| ClickBench Q20 warm | 1,996.2 M · 2,193 k · 1,910 k | 0.02 · 0.12 · 0.07 · **0.03** | – | 0.80 · 0.96 · 1.00 · **0.82** |
+| ClickBench Q24 warm | 1,094.4 M · 1,262 k · 1,032 k | 0.46 · 0.47 · 0.30 · **0.45** | – | 0.83 · 0.99 · 0.99 · **0.84** |
+| ClickBench Q29 warm | 4,116.4 M · 57,890 k · 20,056 k | 0.93 · 0.97 · 0.98 · **0.95** | – | 0.98 · 0.99 · 1.00 · **0.98** |
+| JSONBench Q1 warm | 611.2 M · 1,469 k · 1,229 k | 0.70 · 0.72 · 0.67 · **0.70** | – | 0.91 · 0.98 · 1.00 · **0.92** |
+| JSONBench Q2 warm | 1,152.6 M · 2,993 k · 2,377 k | 0.72 · 0.83 · 0.79 · **0.74** | – | 0.91 · 1.00 · 0.99 · **0.93** |
+| JSONBench Q3 warm | 1,017.7 M · 1,772 k · 1,549 k | 0.71 · 0.76 · 0.74 · **0.71** | – | 0.90 · 1.03 · 1.00 · **0.92** |
+| JSONBench Q4 warm | 619.9 M · 1,524 k · 1,268 k | 0.67 · 0.72 · 0.69 · **0.67** | – | 0.89 · 0.97 · 0.99 · **0.91** |
+| JSONBench Q5 warm | 629.0 M · 1,522 k · 1,289 k | 0.67 · 0.74 · 0.68 · **0.68** | – | 0.90 · 0.99 · 0.99 · **0.92** |
+| SH1 Q1 warm | 20.2 M · 266 k · 87 k | 0.89 · 0.85 · 0.88 · **0.89** | – | 0.93 · 0.91 · 0.87 · **0.91** |
+| SH1 Q2 warm | 18.5 M · 245 k · 69 k | 0.91 · 0.91 · 1.12 · **0.96** | – | 0.90 · 0.89 · 1.03 · **0.93** |
+| SH1 Q3 warm | 19.6 M · 260 k · 66 k | 0.99 · 0.90 · 1.05 · **0.99** | – | 0.96 · 0.90 · 1.18 · **1.00** |
+| SH1 Q6 warm | 33.2 M · 553 k · 157 k | 0.72 · 0.54 · 0.64 · **0.68** | – | 0.70 · 0.52 · 0.63 · **0.66** |
+| SH1 Q7 warm | 14.9 M · 226 k · 52 k | 1.08 · 1.04 · 0.93 · **1.04** | – | 1.03 · 0.99 · 1.00 · **1.02** |
+| SH1 Q9 warm | 144.0 M · 801 k · 279 k | 0.98 · 0.98 · 1.05 · **0.99** | – | 0.97 · 0.96 · 0.98 · **0.98** |
+| SH1 Q11 warm | 26.0 M · 328 k · 108 k | 0.95 · 0.94 · 0.89 · **0.93** | – | 0.91 · 0.88 · 0.94 · **0.92** |
+| `NUMBERS` `FULL` Q1 cold | 42.5 M · 322 k · 96 k | 1.05 · 1.05 · 1.06 · **1.05** | 0.97 · 1.25 · 0.94 · **0.98** | 1.00 · 1.01 · 1.06 · **1.01** |
+| `NUMBERS` `FULL` Q2 cold | 50.3 M · 386 k · 154 k | 1.01 · 1.01 · 0.97 · **1.00** | 0.87 · 1.20 · 0.74 · **0.86** | 0.97 · 1.02 · 0.94 · **0.97** |
+| `NUMBERS` `FULL` Q3 cold | 42.6 M · 336 k · 97 k | 1.04 · 1.02 · 1.03 · **1.04** | 0.98 · 1.24 · 0.94 · **0.99** | 1.00 · 0.97 · 0.96 · **0.99** |
+| `NUMBERS` `DIFFERENTIAL` Q1 cold | 2,543.2 M · 4,044 k · 1,056 k | 0.81 · 0.70 · 0.59 · **0.80** | 0.03 · 0.16 · 0.16 · **0.04** | 0.91 · 0.97 · 0.99 · **0.91** |
+| `NUMBERS` `DIFFERENTIAL` Q2 cold | 63.1 M · 425 k · 138 k | 0.86 · 1.06 · 0.98 · **0.90** | 0.86 · 1.10 · 0.66 · **0.84** | 0.87 · 1.02 · 1.01 · **0.90** |
+| `NUMBERS` `DIFFERENTIAL` Q3 cold | 2,543.2 M · 4,032 k · 1,055 k | 0.81 · 0.71 · 0.58 · **0.80** | 0.03 · 0.16 · 0.16 · **0.04** | 0.91 · 0.97 · 0.99 · **0.91** |
+| `NUMBERS` `INCREMENTAL` Q1 cold | 2,589.3 M · 4,193 k · 1,099 k | 0.80 · 0.70 · 0.60 · **0.79** | 0.03 · 0.17 · 0.19 · **0.04** | 0.91 · 0.95 · 0.99 · **0.91** |
+| `NUMBERS` `INCREMENTAL` Q2 cold | 71.3 M · 462 k · 158 k | 0.87 · 0.99 · 0.95 · **0.89** | 0.86 · 1.03 · 0.76 · **0.85** | 0.88 · 0.95 · 1.00 · **0.90** |
+| `NUMBERS` `INCREMENTAL` Q3 cold | 2,590.5 M · 4,187 k · 1,096 k | 0.80 · 0.70 · 0.60 · **0.79** | 0.03 · 0.17 · 0.19 · **0.04** | 0.91 · 0.96 · 0.99 · **0.91** |
+| `NUMBERS` `SLIDING_SNAPSHOT` Q1 cold | 2,597.1 M · 4,944 k · 1,205 k | 0.79 · 0.60 · 0.55 · **0.78** | 0.03 · 0.15 · 0.17 · **0.04** | 0.91 · 0.95 · 0.99 · **0.92** |
+| `NUMBERS` `SLIDING_SNAPSHOT` Q2 cold | 71.0 M · 472 k · 160 k | 0.90 · 1.03 · 0.99 · **0.92** | 0.90 · 1.04 · 0.67 · **0.86** | 0.91 · 0.98 · 1.02 · **0.93** |
+| `NUMBERS` `SLIDING_SNAPSHOT` Q3 cold | 2,597.8 M · 4,927 k · 1,205 k | 0.79 · 0.60 · 0.55 · **0.78** | 0.03 · 0.15 · 0.18 · **0.04** | 0.91 · 0.96 · 0.99 · **0.92** |
+
+**With the first compiler only** (`TieredStopAtLevel=1`), a step that each method goes through before the top compiler has it. It folds no bounds check of a memory
+segment and no call of the vector interface, so a loop over bytes costs it many times what it costs in the end. Queries that are not listed were not counted there:
+
+| Query | Main: instructions · L1 · LL | Writer's choice | All pages rows | Slotted |
+|---|---:|---:|---:|---:|
+| ClickBench Q0 cold | 41.1 M · 222 k · 20 k | 0.43 · 0.83 · 0.89 · **0.47** | – | 0.79 · 0.82 · 1.04 · **0.80** |
+| ClickBench Q2 cold | 923.8 M · 1,615 k · 274 k | 0.39 · 0.64 · 0.40 · **0.39** | – | 0.92 · 1.02 · 0.98 · **0.92** |
+| ClickBench Q3 cold | 486.1 M · 946 k · 154 k | 0.42 · 0.90 · 0.70 · **0.44** | – | 0.91 · 1.00 · 0.94 · **0.91** |
+| ClickBench Q0 warm | 5.6 M · 95 k · 4 k | 1.00 · 1.03 · 1.12 · **1.01** | – | 0.99 · 1.02 · 1.07 · **1.00** |
+| ClickBench Q1 warm | 110.9 M · 281 k · 185 k | 0.41 · 0.66 · 0.44 · **0.42** | – | 0.99 · 0.98 · 0.99 · **0.99** |
+| ClickBench Q3 warm | 2,209.5 M · 3,520 k · 577 k | 0.03 · 0.06 · 0.10 · **0.03** | – | 0.92 · 1.03 · 1.00 · **0.93** |
+| ClickBench Q4 warm | 138.6 M · 736 k · 181 k | 1.09 · 0.93 · 0.81 · **1.05** | – | 1.00 · 0.99 · 0.98 · **0.99** |
+| ClickBench Q5 warm | 29.9 M · 193 k · 60 k | 1.02 · 0.82 · 0.82 · **0.98** | – | 0.81 · 1.08 · 1.03 · **0.86** |
+| JSONBench Q1 warm | 2,947.7 M · 3,590 k · 1,253 k | 0.49 · 0.45 · 0.67 · **0.50** | – | 0.79 · 0.85 · 1.01 · **0.80** |
+| JSONBench Q4 warm | 2,899.4 M · 3,109 k · 1,300 k | 0.44 · 0.47 · 0.66 · **0.45** | – | 0.77 · 0.76 · 0.99 · **0.78** |
+| JSONBench Q5 warm | 2,944.1 M · 4,204 k · 1,339 k | 0.44 · 0.39 · 0.66 · **0.45** | – | 0.77 · 0.58 · 0.98 · **0.78** |
+| SH1 Q1 warm | 26.9 M · 213 k · 56 k | 1.01 · 0.98 · 0.84 · **0.98** | – | 1.01 · 0.97 · 0.85 · **0.98** |
+| SH1 Q3 warm | 27.8 M · 208 k · 51 k | 1.00 · 0.99 · 1.06 · **1.01** | – | 1.01 · 1.00 · 0.90 · **0.99** |
+| SH1 Q9 warm | 354.7 M · 857 k · 271 k | 0.98 · 1.02 · 1.00 · **0.98** | – | 0.98 · 1.03 · 1.00 · **0.98** |
+| `NUMBERS` `FULL` Q2 cold | 308.6 M · 693 k · 145 k | 0.93 · 1.05 · 1.04 · **0.94** | – | 0.92 · 1.03 · 1.01 · **0.93** |
+| `NUMBERS` `DIFFERENTIAL` Q1 cold | 13,922.9 M · 6,393 k · 1,064 k | 0.73 · 0.68 · 0.60 · **0.72** | – | – |
+| `NUMBERS` `DIFFERENTIAL` Q2 cold | 301.1 M · 819 k · 139 k | 0.99 · 1.04 · 1.00 · **1.00** | – | 1.02 · 1.07 · 1.01 · **1.02** |
+| `NUMBERS` `DIFFERENTIAL` Q3 cold | 13,930.2 M · 6,428 k · 1,064 k | 0.73 · 0.67 · 0.59 · **0.72** | – | 0.86 · 0.88 · 1.00 · **0.86** |
+| `NUMBERS` `INCREMENTAL` Q2 cold | 329.6 M · 948 k · 162 k | 0.99 · 1.01 · 0.96 · **0.99** | – | 1.03 · 1.13 · 1.02 · **1.03** |
+| `NUMBERS` `SLIDING_SNAPSHOT` Q2 cold | 329.8 M · 979 k · 166 k | 1.00 · 0.98 · 0.95 · **1.00** | – | 1.05 · 1.12 · 1.02 · **1.05** |
+
+Three things of this table are above `main`, and none of them is left when the top compiler is through:
+
+- *Slotted pages of several fragments, `NUMBERS` Q2 cold, 1.02 to 1.05.* It is the checksum of older fragments (FMT-249), which `main` does not have. Function by function, with `SLIDING_SNAPSHOT`: 35.1 million
+  instructions are in `SegmentXxh3.hash` and 0 on `main`, while the whole query has 15.8 million more, so the scan itself takes less. With the top compiler the same query is at 0.93, checksums included.
+- *ClickBench Q4 warm over rows, 1.05 (9 % more instructions, 7 % fewer first-level and 19 % fewer last-level misses).* The more is in what opens the lanes of a page (`RowLanes.open`, `lane`, `countRows`). The top compiler has it at 0.96.
+- *ClickBench Q0 and SH1 Q3 warm, 1.01.* Neither reads a row.
 
 What was above the slotted form before, and what repaired it:
 
@@ -919,11 +1011,15 @@ The checksums of older fragments (FMT-249) are part of these counts: about 5.7 m
 - *Allocation of `NUMBERS` with `FULL` when every page is forced to rows, cold, up to 1.14 for the first query.* Only the switch of the tests makes such a store.
 - *Cost of `NUMBERS` Q1 and Q3 with `FULL`, 1.04 to 1.06.* The queries in front of a count are few there, so the code for the six pages of rows still runs in the interpreter. After
   600 queries in front the costs of Q1, Q2 and Q3 are 1.006, 0.998 and 1.005 of `main`, the mean of six runs, which is inside what two runs differ by.
-- *Queries that cost little, as ClickBench Q0 warm (8.6 to 9.2 million) and SH1 Q7 warm (22 to 24 million), 1.06.* Neither reads a row. One count of the same program differs by as much: over five processes on each side the
-  mean of ClickBench Q0 is 1.00 of `main` and that of SH1 Q7 is 1.02 by the smallest run of each process and 0.97 by the median of its runs.
+- *Queries that cost little, as ClickBench Q0 warm (8.6 to 9.2 million) and SH1 Q7 warm (22 to 24 million), 1.06 and 1.04.* Neither reads a row. One count of the same program differs by as much. Over four processes
+  with rows and five of `main` ClickBench Q0 is at 1.01 by the smallest run of each process and at 0.98 by the median of its runs, SH1 Q7 at 1.02 and 1.01. The instructions of SH1 Q7 alone go from 14.5 to 15.6 million
+  between processes, on either side.
 
-ClickBench Q5 warm is at 1.00 by the smallest run, which has one of `main` with far fewer last-level misses than its other five, and at 0.87 by the median of six. It has 1.2 times the
-instructions of `main`, 0.87 times the first-level misses and 0.72 times the last-level misses.
+ClickBench Q5 warm is at 0.99 by the smallest run and at 0.87 by the median, over four processes on each side. It has 1.2 times the instructions of `main`, 0.87 times the first-level misses and 0.72 times the
+last-level misses.
+
+**What a filter of several fields still does more than it has to.** The few records that no lane decides, which are those cut by the end of a page, are read through `collectColumns`, and that looks for the
+name in the whole page: 47,000 words for 6,000 records. It is far below what `main` does for the same query, so it was left.
 
 **The other tests on row stores.** The tests of `sirix-query` (443 classes) and of `sirix-core` (1,285 classes, 22,400
 tests) ran once each with the switch on for every store. No test got another answer. What failed asserts something of the slotted form

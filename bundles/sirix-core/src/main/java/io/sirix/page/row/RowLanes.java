@@ -946,8 +946,8 @@ public final class RowLanes {
       }
     }
     final MemorySegment frame = page.frame();
+    // All rows are live, so they are of one body, and a dictionary is known by its lane.
     long dictionary = 0;
-    long bodyOfDictionary = 0;
     long whereOfDictionary = 0;
     int count = 0;
     for (int group = 0; group < groups; group++) {
@@ -972,17 +972,15 @@ public final class RowLanes {
       if (different() == 0) {
         count = addTextsOfRows(frame, rows[group], target, count);
       } else {
-        if (lane != dictionary || body != bodyOfDictionary) {
-          final long bodyOfLane = body;
+        if (lane != dictionary) {
           final long whereOfLane = where;
           if (dictionary != 0) {
-            toDictionary(bodyOfDictionary, dictionary, whereOfDictionary);
+            toDictionary(body, dictionary, whereOfDictionary);
             count = addTextsInUse(target, count);
           }
           dictionary = lane;
-          bodyOfDictionary = bodyOfLane;
           whereOfDictionary = whereOfLane;
-          toDictionary(bodyOfLane, lane, whereOfLane);
+          toDictionary(body, lane, whereOfLane);
         }
         useTexts(frame, rows[group]);
       }
@@ -991,7 +989,7 @@ public final class RowLanes {
     if (dictionary == 0) {
       return count;
     }
-    toDictionary(bodyOfDictionary, dictionary, whereOfDictionary);
+    toDictionary(body, dictionary, whereOfDictionary);
     return addTextsInUse(target, count);
   }
 

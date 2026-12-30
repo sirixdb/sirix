@@ -4641,3 +4641,66 @@ leading 1 or throws. Encoding that division uses at least one byte. Both writers
 positive byte count or its negative if short, bounded well below integer overflow. Invalid input
 fails before the comparison. The retry therefore runs for precisely the same rows, with identical
 results, errors, persisted bytes, work, allocation and latency."""
+
+[[mutant]]
+class = "io.sirix.page.KeyValueLeafPage"
+method = "isFusedObjectNamedNumberOverflowDescriptor"
+descriptor = "(I)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanTrueReturnValsMutator"
+indexes = [104]
+description = "replaced boolean return with true for io/sirix/page/KeyValueLeafPage::isFusedObjectNamedNumberOverflowDescriptor"
+kind = "equivalent"
+checked_at = "504ea4686096eefe4843d15ed14107d1a2872d80"
+justification = """The value that is replaced is what requireOverflowReference returned. That method returns true or throws, and
+the mutant still calls it, so the answer, the refusal and the work are the same for every page."""
+
+[[mutant]]
+class = "io.sirix.page.KeyValueLeafPage"
+method = "isFusedObjectNamedStringOverflowDescriptor"
+descriptor = "(I)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanTrueReturnValsMutator"
+indexes = [104]
+description = "replaced boolean return with true for io/sirix/page/KeyValueLeafPage::isFusedObjectNamedStringOverflowDescriptor"
+kind = "equivalent"
+checked_at = "504ea4686096eefe4843d15ed14107d1a2872d80"
+justification = """The value that is replaced is what requireOverflowReference returned. That method returns true or throws, and
+the mutant still calls it, so the answer, the refusal and the work are the same for every page."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowLanes"
+method = "makeTemplate"
+descriptor = "(II)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [43]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "504ea4686096eefe4843d15ed14107d1a2872d80"
+justification = """The loop starts at the place of the name in the first record of a shape and goes on by the length of a record,
+and the end is a whole number of records behind the start of the shape. The place of a name is the second of the four longs of a
+record, so the variable is never equal to the end, and only then would the two differ."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowPageDirectory"
+method = "bitsAt"
+descriptor = "(JI)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [32]
+description = "Replaced integer subtraction with addition"
+kind = "equivalent"
+checked_at = "504ea4686096eefe4843d15ed14107d1a2872d80"
+justification = """The two differ only for a value that does not end in the eight bytes at its first one. No checked page has such a
+value (FMT-264): a group of fields has at most 56 bits, which with the up to 7 bits in front of them are 63, and a wider field, which has 64
+bits, is a group of its own that starts at a whole byte. A width from 57 to 63 is refused when the page is opened. So both take the first
+way for every value, with the same load."""
+
+[[mutant]]
+class = "io.sirix.query.scan.SirixVectorizedExecutor"
+method = "collectColumns"
+descriptor = "(Lio/sirix/page/KeyValueLeafPage;J[IILio/sirix/query/scan/SirixVectorizedExecutor$CompiledPredicate;JLio/sirix/query/scan/SirixVectorizedExecutor$SourcePathMatcher;Lio/sirix/query/scan/SirixVectorizedExecutor$EvalBatch;Lio/sirix/api/json/JsonNodeReadOnlyTrx;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [23]
+description = "removed call to io/sirix/query/scan/SirixVectorizedExecutor$EvalBatch::ensureCapacity"
+kind = "equivalent"
+checked_at = "504ea4686096eefe4843d15ed14107d1a2872d80"
+justification = """The call refuses a batch with less room than the page has records of the anchor. A page has at most 1,024 slots, and every batch
+is made with room for as many, so the call does nothing but compare two ints for any page. It is there for who makes a smaller batch one day."""

@@ -852,4 +852,27 @@ final class RowLeafConformanceTest {
       }
     });
   }
+
+  /** A page is full when each of its slots has a record, whatever its form is, and not when one is missing. */
+  @Test
+  void aPageIsFullWithARecordInEachSlot() {
+    final List<RowRecordFixture> records = new ArrayList<>();
+    for (int slot = 0; slot < 1_024; slot++) {
+      records.add(new RowRecordFixture(slot, 49, new long[] {5_000 + slot, -1, -1, -1, -1}, 0, 0, 1, 1, -1, 1,
+          RowRecordFixture.number(2, slot)));
+    }
+    for (final boolean full : new boolean[] {true, false}) {
+      final List<RowRecordFixture> stored = full
+          ? records
+          : records.subList(0, 1_023);
+      final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+      try (KeyValueLeafPage slotted = RowPageFixture.page(0, 1, stored);
+          KeyValueLeafPage ofRows =
+              RowPageReaderPropertyTest.open(RowPageReaderConformanceTest.image(0, stored, shapes), shapes.table())) {
+        assertEquals(full, slotted.isFullyPopulated());
+        assertEquals(full, ofRows.isFullyPopulated());
+        assertTrue(ofRows.holdsRows());
+      }
+    }
+  }
 }

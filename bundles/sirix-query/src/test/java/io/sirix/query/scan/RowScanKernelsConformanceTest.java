@@ -17,12 +17,15 @@ import io.brackit.query.jdm.Sequence;
 import io.brackit.query.jsonitem.object.ArrayObject;
 import io.brackit.query.util.serialize.StringSerializer;
 import io.sirix.access.Databases;
+import io.sirix.access.trx.node.json.objectvalue.NumberValue;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.index.IndexType;
 import io.sirix.node.NodeKind;
 import io.sirix.page.ForcedForms;
+import io.sirix.page.KeyValueLeafPage;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 
@@ -49,6 +52,7 @@ import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -457,6 +461,158 @@ final class RowScanKernelsConformanceTest {
           executor -> executor.executePredicateCount(null, SOURCE, new PredicateNode.StrEq("text", "name 1")))));
       assertEquals(Integer.toString(RECORDS / 200 + 1), text(run(session, 2, "count of the large text",
           executor -> executor.executePredicateCount(null, SOURCE, new PredicateNode.StrEq("text", large)))));
+    }
+  }
+
+  /** An object can have a key twice, and then a row has the field twice, in no lane. Pages of several fragments with such rows lose none. */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void aKeyThatAnObjectHasTwiceIsCountedAsInSlots(final VersioningType versioning) {
+    final StringBuilder json = new StringBuilder(RECORDS * 30);
+    for (int recordIndex = 0; recordIndex < RECORDS; recordIndex++) {
+      json.append(recordIndex == 0
+          ? '['
+          : ',').append("{\"id\":").append(recordIndex).append(",\"x\":").append(recordIndex % 3).append(",\"x\":")
+          .append(recordIndex % 5).append('}');
+    }
+    json.append(']');
+    final List<String> answers = new ArrayList<>();
+    for (final boolean rows : new boolean[] {false, true}) {
+      final Path location = directory.resolve(rows
+          ? "rows"
+          : "slotted");
+      try (final ForcedForms _ = ForcedForms.on((_, _) -> rows)) {
+        RowScanStores.write(location, json.toString(), versioning, 3, true);
+      }
+      try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(location.resolve("db"));
+          final JsonResourceSession session = database.beginResourceSession("r")) {
+        final int revision = session.getMostRecentRevisionNumber();
+        assertEquals(4, revision);
+        answers.add(text(run(session, revision, "count of x",
+            executor -> executor.executePredicateCount(null, SOURCE, new PredicateNode.NumCmp("x", "ge", 1L)))));
+      }
+    }
+    assertTrue(Integer.parseInt(answers.get(0)) > RECORDS / 2, answers.toString());
+    assertEquals(answers.get(0), answers.get(1), "rows say something else than slots");
+  }
+
+  /**
+   * One object has a key twice and another one has a number there. There are as many texts as objects, and still the number is no text and MUST
+   * be in the answer.
+   */
+  @Test
+  void aNumberAmongTextsIsAGroupOfItsOwn() {
+    final StringBuilder json = new StringBuilder(RECORDS * 30);
+    for (int recordIndex = 0; recordIndex < RECORDS; recordIndex++) {
+      json.append(recordIndex == 0
+          ? '['
+          : ',').append("{\"id\":").append(recordIndex).append(switch (recordIndex) {
+            case 500 -> ",\"x\":\"text 1\",\"x\":\"text 2\"}";
+            case 900 -> ",\"x\":4711}";
+            default -> ",\"x\":\"text " + recordIndex % 3 + "\"}";
+          });
+    }
+    json.append(']');
+    final List<String> answers = new ArrayList<>();
+    for (final boolean rows : new boolean[] {false, true}) {
+      final Path location = directory.resolve(rows
+          ? "rows"
+          : "slotted");
+      try (final ForcedForms _ = ForcedForms.on((_, _) -> rows)) {
+        RowScanStores.write(location, json.toString(), VersioningType.FULL, 3, true);
+      }
+      try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(location.resolve("db"));
+          final JsonResourceSession session = database.beginResourceSession("r")) {
+        answers.add(text(run(session, 1, "groups of x", executor -> executor.executeGroupByCount(null, SOURCE, "x"))));
+      }
+    }
+    assertTrue(answers.get(0).contains("4711"), answers.get(0));
+    assertEquals(answers.get(0), answers.get(1), "rows say something else than slots");
+  }
+
+  /**
+   * Somebody who asks a page of rows for its slots gets them, and the page keeps both from there on. A scan MUST take each record once.
+   */
+  @Test
+  void aPageWithBothFormsIsCountedOnce() {
+    final StringBuilder json = new StringBuilder(RECORDS * 250);
+    final List<Map<String, Object>> records = records(new Random(17), json);
+    write(json.toString(), ForcedForms.on((_, _) -> true), 10, true);
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(directory.resolve("db"));
+        final JsonResourceSession session = database.beginResourceSession("r")) {
+      run(session, 1, "the first scan", executor -> executor.executeCountDistinct(null, SOURCE, "title"));
+      int both = 0;
+      for (final KeyValueLeafPage page : Databases.getGlobalBufferManager().getRecordPageCache().asMap().values()) {
+        if (page.getIndexType() == IndexType.DOCUMENT && page.holdsRows()) {
+          assertNotNull(page.getSlottedPage());
+          both++;
+        }
+      }
+      assertTrue(both > 10, both + " pages with both forms");
+      requireAnswersOfTheModel(records);
+    }
+  }
+
+  /** The sum of a field that has numbers first and objects later is not the sum of its numbers. */
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void aSumOfNumbersAndObjectsIsLeftToAnotherKernel(final boolean rows) {
+    final StringBuilder json = new StringBuilder(RECORDS * 20);
+    for (int recordIndex = 0; recordIndex < RECORDS; recordIndex++) {
+      json.append(recordIndex == 0
+          ? '['
+          : ',').append("{\"late\":").append(recordIndex < RECORDS - 9
+              ? "2"
+              : "{\"in\":3}").append('}');
+    }
+    write(json.append(']').toString(), ForcedForms.on((_, _) -> rows), 0, true);
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(directory.resolve("db"));
+        final JsonResourceSession session = database.beginResourceSession("r")) {
+      final SirixVectorizedExecutor executor = new SirixVectorizedExecutor(session, 1, 2);
+      try {
+        assertNull(sumOrNull(executor, "late"), "a sum without the objects");
+      } finally {
+        executor.close();
+      }
+    }
+  }
+
+  private static Sequence sumOrNull(final SirixVectorizedExecutor executor, final String field) {
+    try {
+      return executor.executeAggregate(null, SOURCE, "sum", field);
+    } catch (final VectorizedRouteRefusedException _) {
+      return null;
+    }
+  }
+
+  /** A field that all objects got later fills pages of 1,024 rows, which is the most, with numbers that no word holds. */
+  @Test
+  void aPageFullOfLargeNumbersIsSummed() {
+    final int records = 2_500;
+    final BigDecimal large = new BigDecimal("12345678901234567890.25");
+    final StringBuilder json = new StringBuilder(records * 12);
+    for (int recordIndex = 0; recordIndex < records; recordIndex++) {
+      json.append(recordIndex == 0
+          ? '['
+          : ',').append("{\"id\":").append(recordIndex).append('}');
+    }
+    try (final ForcedForms _ = ForcedForms.on((_, _) -> true)) {
+      RowScanStores.write(directory, json.append(']').toString(), VersioningType.FULL, 0, true);
+      try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(directory.resolve("db"));
+          final JsonResourceSession session = database.beginResourceSession("r");
+          final JsonNodeTrx writer = session.beginNodeTrx()) {
+        for (int recordIndex = 0; recordIndex < records; recordIndex++) {
+          assertTrue(writer.moveTo(2L + 2L * recordIndex) && writer.getKind() == NodeKind.OBJECT);
+          writer.insertObjectRecordAsLastChild("large", new NumberValue(large.add(BigDecimal.valueOf(recordIndex))));
+        }
+        writer.commit();
+      }
+    }
+    RowScanStores.clearCaches();
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(directory.resolve("db"));
+        final JsonResourceSession session = database.beginResourceSession("r")) {
+      requireNumber(large.multiply(BigDecimal.valueOf(records)).add(BigDecimal.valueOf(records * (records - 1L) / 2)),
+          run(session, 2, "sum of large", executor -> executor.executeAggregate(null, SOURCE, "sum", "large")), "sum of large");
     }
   }
 

@@ -41,6 +41,7 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -250,7 +251,9 @@ final class RowLanesConformanceTest {
   private static boolean requireTextsOfWholePage(final RowLanes lanes, final RowPage rows, final long path,
       final List<RowRecordFixture> stored) {
     final long[] places = new long[1_024];
+    Arrays.fill(places, -1);
     final int count = lanes.textsOfWholePage(rows, places);
+    assertTrue(Arrays.stream(places, Math.max(count, 0), places.length).allMatch(place -> place == -1), "something behind the last text");
     if (count < 0) {
       return false;
     }
@@ -274,7 +277,9 @@ final class RowLanesConformanceTest {
   private void checkTextsOfPage(final RowLanes lanes, final int groups, final Map<Integer, RowRecordFixture> records) {
     final long[] taken = new long[16];
     final long[] places = new long[1_024];
+    Arrays.fill(places, -1);
     final int count = lanes.textsOfPage(places, taken);
+    assertTrue(Arrays.stream(places, count, places.length).allMatch(place -> place == -1), "something behind the last text");
     final Set<String> found = new HashSet<>();
     for (int i = 0; i < count; i++) {
       found.add(new String(textAt(lanes, places[i]), StandardCharsets.ISO_8859_1));
@@ -1224,5 +1229,148 @@ final class RowLanesConformanceTest {
       }
     }
     page.close();
+  }
+
+  /** A record in a slot that a newer fragment has is gone from the older one, and all others of its row are still there. */
+  @Property(tries = 500)
+  void aFieldOfAFragmentBelowNewerSlots(@ForAll final long seed) {
+    final Random random = new Random(seed);
+    final List<RowRecordFixture> stored = objects(random);
+    if (stored.isEmpty()) {
+      return;
+    }
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final long[] newer = new long[16];
+    for (int i = random.nextInt(1 << random.nextInt(9)); i >= 0; i--) {
+      final int slot = random.nextInt(1_024);
+      newer[slot >>> 6] |= 1L << slot;
+    }
+    try (KeyValueLeafPage page =
+        RowPageReaderPropertyTest.open(RowPageReaderConformanceTest.image(0, stored, shapes), shapes.table())) {
+      final int[] slots = new int[1_024];
+      for (int name = 1; name < 7; name++) {
+        final int field = name;
+        final Set<Integer> expected = new TreeSet<>();
+        stored.stream()
+              .filter(record -> record.kind() >= 48 && record.name() == field && (newer[record.slot() >>> 6] >>> record.slot() & 1) == 0)
+              .forEach(record -> expected.add(record.slot()));
+        final RowLanes lanes = view(name, -1);
+        final int groups = lanes.open(page.rows(), newer);
+        final Set<Integer> seen = new TreeSet<>();
+        for (int i = 0; i < lanes.otherCount(); i++) {
+          assertTrue(seen.add(lanes.others()[i]), "a record twice");
+        }
+        for (int group = 0; group < groups; group++) {
+          final long[] live = new long[16];
+          lanes.fill(group, live);
+          lanes.keepLive(group, live);
+          lanes.slots(group, 0, slots);
+          for (int row = 0; row < lanes.rows(group); row++) {
+            assertEquals((live[row >>> 6] >>> row & 1) != 0, slots[row] >= 0, "a row that is live has a slot");
+            if (slots[row] >= 0) {
+              assertTrue(seen.add(slots[row]), "a record twice");
+            }
+          }
+        }
+        assertEquals(expected, seen, "name " + name);
+      }
+    }
+  }
+
+  private static List<RowRecordFixture> twoNamesWithoutPath(final int textsOfFirst) {
+    final List<RowRecordFixture> records = new ArrayList<>();
+    for (int root = 0; root < 300; root += 3) {
+      records.add(new RowRecordFixture(root, 24, new long[] {5_000, root + 3, -1, root + 1, root + 2}, 2, 2, -1, 0, -1, 1, null));
+      records.add(new RowRecordFixture(root + 1, 50, new long[] {root, root + 2, -1, -1, -1}, 0, 0, 1, 0, -1, 1,
+          RowRecordFixture.text("word " + root % textsOfFirst)));
+      records.add(new RowRecordFixture(root + 2, 50, new long[] {root, -1, root + 1, -1, -1}, 0, 0, 2, 0, -1, 1,
+          RowRecordFixture.text("word " + root / 3 % 7)));
+    }
+    return records;
+  }
+
+  /**
+   * Fields without a path share one column whatever their names are (FMT-262), so its dictionary says nothing about one name. And a page
+   * that is refused in the middle leaves nothing behind in the view that the next one could show.
+   */
+  @Test
+  void theTextsOfANameThatHasNoPath() {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] image = RowPageReaderConformanceTest.image(0, twoNamesWithoutPath(3), shapes);
+    final byte[] other = RowPageReaderConformanceTest.image(0, twoNamesWithoutPath(15), shapes);
+    int refused = 0;
+    try (KeyValueLeafPage page = RowPageReaderPropertyTest.open(image, shapes.table())) {
+      final RowPage rows = page.rows();
+      new RowRecord().moveToRow(rows, 0); // has the places of all values written
+      for (final int path : new int[] {-1, 0}) {
+        final RowLanes lanes = RowLanes.ofField(1, path);
+        for (int bit = 0; bit < other.length * 8; bit = Math.max(8, bit + 1)) {
+          final byte[] damaged = other.clone();
+          if (bit > 0) {
+            damaged[bit >>> 3] ^= (byte) (1 << (bit & 7));
+          }
+          final KeyValueLeafPage before = openIfItCanBe(damaged, shapes.table());
+          if (before == null) {
+            continue;
+          }
+          try (before) {
+            new RowRecord().moveToRow(before.rows(), 0);
+            lanes.open(before.rows());
+            lanes.textsOfPage(new long[1_024], new long[16]);
+          } catch (final SirixIOException | IndexOutOfBoundsException _) {
+            refused++;
+          }
+          assertEquals(1, lanes.open(rows));
+          final long[] places = new long[1_024];
+          final long[] taken = new long[16];
+          final int count = lanes.textsOfPage(places, taken);
+          final String what = "path " + path + ", behind a page with bit " + bit;
+          assertEquals(1, taken[0], what);
+          assertEquals(1, count, what);
+          assertEquals("word 0", new String(textAt(lanes, places[0]), StandardCharsets.UTF_8), what);
+        }
+        assertTrue(lanes.textsOfWholePage(rows, new long[1_024]) < 0, "the dictionary has texts of the other name");
+      }
+    }
+    assertTrue(refused > 50, refused + " pages refused");
+  }
+
+  /** A page has a record in each of its slots, each a text, and nearly every one is a text of its own that the dictionary has. */
+  @Test
+  void theTextsOfTheLargestDictionary() {
+    final int different = 970;
+    final Random random = new Random(3);
+    // Letters of so many kinds that packing them gains nothing, and a long text that comes so often that a dictionary does.
+    final String longText = random.ints(300, 0x21, 0x2FF).mapToObj(Character::toString).collect(Collectors.joining());
+    final List<RowRecordFixture> records = new ArrayList<>();
+    final Set<String> expected = new HashSet<>();
+    for (int slot = 0; slot < 1_024; slot++) {
+      final String text = slot < different
+          ? slot + random.ints(6, 0x21, 0x2FF).mapToObj(Character::toString).collect(Collectors.joining())
+          : longText;
+      expected.add(text);
+      // Each has a parent of its own on another page, so it is a row of its own.
+      records.add(new RowRecordFixture(slot, 50, new long[] {5_000 + slot, -1, -1, -1, -1}, 0, 0, 1, 1, -1, 1,
+          RowRecordFixture.text(text)));
+    }
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    try (KeyValueLeafPage page =
+        RowPageReaderPropertyTest.open(RowPageReaderConformanceTest.image(0, records, shapes), shapes.table())) {
+      final RowPage rows = page.rows();
+      new RowRecord().moveToRow(rows, 0); // has the places of all values written
+      for (final int path : new int[] {-1, 1}) {
+        final RowLanes lanes = RowLanes.ofField(1, path);
+        assertEquals(1, lanes.open(rows));
+        final long[] places = new long[1_024];
+        final int count = lanes.textsOfPage(places, new long[16]);
+        assertEquals(different + 1, lanes.different());
+        assertEquals(different + 1, count);
+        final Set<String> found = new HashSet<>();
+        for (int i = 0; i < count; i++) {
+          found.add(new String(textAt(lanes, places[i]), StandardCharsets.UTF_8));
+        }
+        assertEquals(expected, found);
+      }
+    }
   }
 }

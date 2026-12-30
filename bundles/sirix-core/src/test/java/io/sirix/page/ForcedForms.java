@@ -217,6 +217,11 @@ public final class ForcedForms implements AutoCloseable {
     return page.objectKeySlotsByName != null;
   }
 
+  /** Whether somebody has asked a loaded page for the records of this name. */
+  public static boolean isSearchedByName(final KeyValueLeafPage page, final int nameKey) {
+    return page.objectKeySlotsByName != null && page.objectKeySlotsByName.containsKey(nameKey);
+  }
+
   /** Whether a stored image is a row page, for tests that look into a file. */
   public static boolean isRowPage(final Page page) {
     return page instanceof KeyValueLeafPage leaf && leaf.holdsRows();

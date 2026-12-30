@@ -203,6 +203,9 @@ final class RowFieldScanConformanceTest {
         scan.textsOfPage();
         assertTrue(scan.open(leaf)); // the second scan writes the places of all values
         scan.textsOfPage();
+        final RowFieldScan beginner = RowFieldScan.ofField(cursor.keyForName("text"), path);
+        assertTrue(beginner.open(leaf));
+        assertEquals(scan.textsOfPage(), beginner.textsOfPage(), "a scan that starts with page " + number);
         final int texts = scan.textsOfWholePage(leaf);
         if (leaf.slottedRest() != null) {
           beside++;

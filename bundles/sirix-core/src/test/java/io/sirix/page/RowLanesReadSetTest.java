@@ -3,6 +3,7 @@
  */
 package io.sirix.page;
 
+import io.sirix.page.row.RowFormDiagnostics;
 import io.sirix.page.row.RowLanes;
 import io.sirix.page.row.RowPage;
 import io.sirix.page.row.RowRecord;
@@ -23,7 +24,9 @@ import java.lang.foreign.ValueLayout;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.LongSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -49,6 +52,7 @@ final class RowLanesReadSetTest {
   private RowPage rows;
   private MemorySegment memory;
   private long rowsOfNumber;
+  private long rowsOfTexts;
 
   /**
    * Rows of three shapes: an object with a number and two texts, one without the number, one with the
@@ -76,6 +80,7 @@ final class RowLanesReadSetTest {
         rowsOfNumber++;
       }
       if (texts) {
+        rowsOfTexts++;
         records.add(field(slot, 50, root, last, TEXT, RowRecordFixture.text("word " + row % 4)));
         slot++;
         records.add(field(slot, 50, root, last, OWN, RowRecordFixture.text("own text " + row)));
@@ -324,5 +329,58 @@ final class RowLanesReadSetTest {
     assertTrue(!read.isEmpty() && !ofOthers.isEmpty(), "nothing was read");
     read.and(ofOthers);
     assertEquals(new BitSet(), read, "bytes of texts that rows have for themselves");
+  }
+
+  private long textsAtOnce(final int name, final int path, final Set<Long> found) {
+    final RowLanes texts = RowLanes.ofField(name, path);
+    texts.open(rows);
+    final long[] places = new long[1_024];
+    final long[] taken = new long[16];
+    final long before = RowFormDiagnostics.pageLongs();
+    final int count = texts.textsOfPage(places, taken);
+    final long loaded = RowFormDiagnostics.pageLongs() - before;
+    assertEquals(0b11, taken[0]);
+    for (int i = 0; i < count; i++) {
+      assertTrue(found.add(places[i]), "a text twice");
+    }
+    return loaded;
+  }
+
+  /** <em>Work</em>: a row costs one word at most, a path with a dictionary costs none, and a dictionary of two shapes gives its texts once. */
+  @Test
+  void theTextsOfAPageCostOneWordOfEachRowAtMost() {
+    assertTrue(RowFormDiagnostics.ENABLED, "run with -Dsirix.rowform.workDiag=true");
+    new RowRecord().moveToRow(rows, 0); // the places of the values are written
+    final long wordsOfShapes = 2 * 4;
+    final Set<Long> own = new HashSet<>();
+    assertEquals(wordsOfShapes + rowsOfTexts, textsAtOnce(OWN, -1, own));
+    assertEquals(rowsOfTexts, own.size());
+    final Set<Long> ofRows = new HashSet<>();
+    final long wordsOfTexts = 4 * 2; // an end and the one in front of it
+    assertEquals(wordsOfShapes + rowsOfTexts + wordsOfTexts, textsAtOnce(TEXT, -1, ofRows));
+    final Set<Long> ofPath = new HashSet<>();
+    assertEquals(wordsOfShapes / 2 + 4 + 1, textsAtOnce(TEXT, TEXT, ofPath)); // of one shape, and each end once
+    assertEquals(4, ofPath.size());
+    assertEquals(ofPath, ofRows);
+  }
+
+  /** Rule 5 for a page whose rows all have one shape: its first scan has found out that they are live, without any code of a shape. */
+  @Test
+  void aPageOfOneShapeIsKnownToBeWholeAfterItsFirstScan() {
+    final List<RowRecordFixture> records = new ArrayList<>();
+    for (int root = 0; root < 400; root += 2) {
+      records.add(new RowRecordFixture(root, 24, new long[] {5_000, root + 2, -1, root + 1, root + 1}, 1, 1, 0, 0, -1, 3, null));
+      records.add(field(root + 1, 50, root, root + 1, TEXT, RowRecordFixture.text("word " + root % 6)));
+    }
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    try (KeyValueLeafPage ofOneShape =
+        RowPageReaderPropertyTest.open(RowPageReaderConformanceTest.image(0, records, shapes), shapes.table())) {
+      final RowPage opened = ofOneShape.rows();
+      new RowRecord().moveToRow(opened, 0); // the places of the values are written
+      final long[] found = new long[1_024];
+      assertTrue(RowLanes.ofField(TEXT, TEXT).textsOfWholePage(opened, found) < 0, "nobody has looked at the rows");
+      assertEquals(1, RowLanes.ofField(TEXT, TEXT).open(opened));
+      assertEquals(3, RowLanes.ofField(TEXT, TEXT).textsOfWholePage(opened, found));
+    }
   }
 }
