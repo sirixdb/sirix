@@ -85,8 +85,9 @@ final class RowFieldScan {
     slots = IntArrays.grow(slots, Constants.NDP_NODE_COUNT, 0);
   }
 
-  private void makeRoomForValues() {
-    values = LongArrays.grow(values, Constants.NDP_NODE_COUNT, 0);
+  /** For a value of each row of a group, or of so many as the rows of a page have together. */
+  private void makeRoomForValues(final int most) {
+    values = LongArrays.grow(values, most, 0);
   }
 
   /**
@@ -167,7 +168,7 @@ final class RowFieldScan {
   /** Have the first field of some rows of a group read one by one. */
   void leave(final int group, final long[] rows) {
     makeRoomForSlots();
-    slotsOfRows = IntArrays.grow(slotsOfRows, Constants.NDP_NODE_COUNT, 0);
+    slotsOfRows = IntArrays.grow(slotsOfRows, lanes.rows(group), 0);
     lanes.slots(group, 0, slotsOfRows);
     final int count = lanes.rows(group);
     for (int row = 0; row < count; row++) {
@@ -182,7 +183,7 @@ final class RowFieldScan {
    * front of {@link #values}.
    */
   int decode(final int group) {
-    makeRoomForValues();
+    makeRoomForValues(lanes.rows(group));
     lanes.numbers(group, values);
     return keepLive(group);
   }
@@ -192,7 +193,7 @@ final class RowFieldScan {
    * memory of the lanes, and in the high 32 bits their lengths.
    */
   int ownTexts(final int group) {
-    makeRoomForValues();
+    makeRoomForValues(lanes.rows(group));
     lanes.ownTexts(group, values);
     return keepLive(group);
   }
@@ -204,7 +205,7 @@ final class RowFieldScan {
    * @return how many
    */
   int textsOfPage() {
-    makeRoomForValues();
+    makeRoomForValues(Constants.NDP_NODE_COUNT);
     return lanes.textsOfPage(values, counted);
   }
 
@@ -228,7 +229,7 @@ final class RowFieldScan {
     if (any == 0) {
       return 0;
     }
-    makeRoomForValues();
+    makeRoomForValues(lanes.rows(group));
     lanes.numbers(group, values);
     return compress(lanes.rows(group));
   }
@@ -277,7 +278,7 @@ final class RowFieldScan {
   int countTexts(final int group) {
     final int different = lanes.different();
     final long dictionary = lanes.dictionary();
-    counts = IntArrays.grow(counts, Constants.NDP_NODE_COUNT, 0);
+    counts = IntArrays.grow(counts, different, 0);
     Arrays.fill(counts, 0, different, 0);
     addCounts(group);
     boolean moved = false;
@@ -302,7 +303,7 @@ final class RowFieldScan {
   }
 
   private void addCounts(final int group) {
-    makeRoomForValues();
+    makeRoomForValues(lanes.rows(group));
     lanes.codes(group, values);
     final int count = lanes.rows(group);
     if (lanes.liveCount(group) == count) {

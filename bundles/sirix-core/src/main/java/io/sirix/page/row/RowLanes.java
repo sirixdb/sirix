@@ -45,9 +45,9 @@ public final class RowLanes {
   public static final int MISSING = -1;
 
   private static final int WORDS = RowRecords.SLOTS >>> 6;
-  private static final int FIRST_TEMPLATES = 64;
+  private static final int FIRST_TEMPLATES = 16;
   /** Room for a few shapes; the arrays grow with what is found. */
-  private static final int FIRST_RECORDS = 256;
+  private static final int FIRST_RECORDS = 64;
   private static final int FIRST_GROUPS = 16;
   private static final long UNKNOWN = Long.MIN_VALUE;
   /**
@@ -91,7 +91,7 @@ public final class RowLanes {
   private int[] template = new int[FIRST_GROUPS];
   private int[] rows = new int[FIRST_GROUPS];
   private int[] live = new int[FIRST_GROUPS];
-  private long[] liveRows = new long[FIRST_GROUPS * WORDS];
+  private long[] liveRows = LongArrays.EMPTY_ARRAY;
   private int[] groupOfShape = new int[FIRST_GROUPS];
   private int[] recordsOfShape = new int[FIRST_GROUPS];
   // These three get their room from who needs them first: many queries never do, and each of their threads has a view.
@@ -234,7 +234,6 @@ public final class RowLanes {
       template = IntArrays.grow(template, usedShapes, 0);
       rows = IntArrays.grow(rows, usedShapes, 0);
       live = IntArrays.grow(live, usedShapes, 0);
-      liveRows = LongArrays.grow(liveRows, shapes.length * WORDS, 0);
     }
   }
 
@@ -426,7 +425,7 @@ public final class RowLanes {
       }
       return covered;
     }
-    runs = LongArrays.grow(runs, RowRecords.SLOTS, 0);
+    runs = LongArrays.grow(runs, all, 0);
     LaneKernels.decode(page.frame(), codesAt << 3, codeWidth, codeWidth, all, runs);
     for (int row = 0; row < all; row++) {
       covered += countRow((int) runs[row]);
@@ -446,10 +445,9 @@ public final class RowLanes {
     final RowPage page = page();
     Arrays.fill(rows, 0, groups, 0);
     Arrays.fill(live, 0, groups, 0);
+    liveRows = LongArrays.grow(liveRows, groups * WORDS, 0);
     Arrays.fill(liveRows, 0, groups * WORDS, 0);
-    others = IntArrays.grow(others, RowRecords.SLOTS, 0);
-    runs = LongArrays.grow(runs, RowRecords.SLOTS, 0);
-    final int count = page.copyRuns(runs);
+    final int count = takeRuns(page);
     for (int i = 0; i < count; i++) {
       final long run = runs[i];
       final int group = groupOfShape[RowPage.shape(run)];
@@ -457,6 +455,18 @@ public final class RowLanes {
         addRun(run, group, RowPage.first(run), RowPage.last(run));
       }
     }
+  }
+
+  /** Copy the runs of a page to the front of {@link #runs}. */
+  private int takeRuns(final RowPage page) {
+    // There can be more than the page has rows: fragments cut each other's rows in pieces, and a removed marker repeats.
+    runs = LongArrays.grow(runs, RowRecords.SLOTS, 0);
+    return page.copyRuns(runs);
+  }
+
+  private void addOther(final int slot) {
+    others = IntArrays.grow(others, otherCount + 1, otherCount);
+    others[otherCount++] = slot;
   }
 
   private void addRun(final long run, final int group, final int from, final int last) {
@@ -476,7 +486,7 @@ public final class RowLanes {
     } else {
       final int slot = rowSlot + templateRecords[at + 2];
       if (from <= slot && slot <= last && !isAnyHidden(slot, slot)) {
-        others[otherCount++] = slot;
+        addOther(slot);
       }
     }
   }
@@ -500,7 +510,7 @@ public final class RowLanes {
     final int rowSlot = RowPage.rowSlot(run);
     for (int slot = from; slot <= last; slot++) {
       if (isField(firstLong, slot - rowSlot, 0) && !isAnyHidden(slot, slot)) {
-        others[otherCount++] = slot;
+        addOther(slot);
       }
     }
   }
@@ -540,8 +550,7 @@ public final class RowLanes {
     if (recordIndex == MISSING) {
       return;
     }
-    runs = LongArrays.grow(runs, RowRecords.SLOTS, 0);
-    final int count = page.copyRuns(runs);
+    final int count = takeRuns(page);
     for (int i = 0; i < count; i++) {
       final long run = runs[i];
       final int rowSlot = RowPage.rowSlot(run);
@@ -1110,7 +1119,7 @@ public final class RowLanes {
       return;
     }
     final int all = rows[group];
-    codes = LongArrays.grow(codes, RowRecords.SLOTS, 0);
+    codes = LongArrays.grow(codes, all, 0);
     codes(group, codes);
     clear(group, target);
     for (int row = 0; row < all; row++) {

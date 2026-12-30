@@ -47,6 +47,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class RowScanAllocationBudgetTest {
 
   private static final int RECORDS = 1_500;
+  /** Of a page: a record has more than five nodes. */
+  private static final int MOST_ROWS = 200;
   /** How often each page is read in the smaller window. One operation reads one page. */
   private static final int ROUNDS = 40;
 
@@ -181,9 +183,32 @@ final class RowScanAllocationBudgetTest {
         assertTrue(filter.count() > 0);
         least = Math.min(least, threads.getCurrentThreadAllocatedBytes() - before);
       }
-      // An array of a long for each record of a page takes 8,208 bytes. One is needed, for the rows of a page with several
-      // shapes. The arrays of a filter that needs all of them take 57,000 more than what is left.
-      assertTrue(least <= 8_208 + 9_500, least + " bytes for a filter of one number and its first page");
+      // One array is needed, for the rows of a page with several shapes. The arrays of a filter that needs all of them take
+      // 57,000 more than what is left.
+      assertTrue(least <= MOST_ROWS * Long.BYTES + 9_500, least + " bytes for a filter of one number and its first page");
+    });
+  }
+
+  /** An array of a long for each of the 1,024 slots of a page takes 8,208 bytes; no page here has more than a fifth of so many rows. */
+  @Test
+  void theNumbersOfAFieldTakeRoomForTheRowsOfThePageAndNotForItsSlots() throws Exception {
+    final ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+    withPages((executor, pages) -> {
+      final int id = executor.compile(new PredicateNode.NumCmp("id", "lt", 0)).fieldNameKeys[0];
+      long least = Long.MAX_VALUE;
+      for (int run = 0; run < 20; run++) {
+        long numbers = 0;
+        final long before = threads.getCurrentThreadAllocatedBytes();
+        final RowFieldScan scan = RowFieldScan.ofField(id, -1);
+        assertTrue(scan.open(pages.get(run % 2)));
+        for (int group = 0; group < scan.groups(); group++) {
+          scan.lanes().lane(group, 0);
+          numbers += scan.decode(group);
+        }
+        least = Math.min(least, threads.getCurrentThreadAllocatedBytes() - before);
+        assertTrue(numbers > 0 && numbers <= MOST_ROWS, numbers + " numbers");
+      }
+      assertTrue(least < 8_208, least + " bytes for the numbers of a first page");
     });
   }
 
