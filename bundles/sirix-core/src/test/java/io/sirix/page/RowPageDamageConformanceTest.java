@@ -22,6 +22,8 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.foreign.MemorySegment;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HexFormat;
@@ -603,5 +605,65 @@ final class RowPageDamageConformanceTest {
     assertFalse(Arrays.equals(image, damaged));
     assertEquals("Damaged row page 1: a link leads to node key " + Long.MIN_VALUE, assertThrows(SirixIOException.class,
         () -> RowPageReaderPropertyTest.open(damaged, shapes.table())).getMessage());
+  }
+
+  /**
+   * A link lane has at most 56 bits, and a code begins at any bit of a byte. Links that are further from each other are outliers
+   * (FMT-262). The page has each link as it was written, and as long as the lane has all of them, the first one that a
+   * damaged base leads behind the largest node key is named.
+   */
+  @ParameterizedTest
+  @ValueSource(ints = {49, 50, 51, 52, 53, 54, 55, 56, 57, 60, 62})
+  void linksThatAreFarFromEachOtherAreReadWhole(final int bits) {
+    final int rows = 24;
+    final Random random = new Random(bits);
+    final long largest = Long.MAX_VALUE - 1;
+    final long smallest = largest - (1L << bits);
+    final long[] parents = new long[rows];
+    final List<RowRecordFixture> records = new ArrayList<>();
+    for (int row = 0; row < rows; row++) {
+      parents[row] = row == 1
+          ? smallest
+          : row == rows - 1
+              ? largest
+              : largest - (random.nextLong() & (1L << bits) - 1);
+      records.add(new RowRecordFixture(2 * row, 25, new long[] {parents[row], -1, -1, -1, -1}, 0, 0, 0, 1, -1, 1, null));
+    }
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] image = image(1, records, shapes);
+    final KeyValueLeafPage page = RowPageReaderPropertyTest.open(image, shapes.table());
+    try {
+      final RowRecord reader = new RowRecord();
+      for (int row = 0; row < rows; row++) {
+        reader.moveTo(page.rows(), 2 * row);
+        assertEquals(parents[row], reader.parentKey(), "row " + row);
+      }
+    } finally {
+      page.close();
+    }
+    final String whole = HexFormat.of().formatHex(image);
+    // Two forms of the same length: the one that counts from the root of the row goes first.
+    final long counted = smallest - (1_024 + 2);
+    final String base = HexFormat.of().formatHex(littleEndian(counted));
+    if (bits > 55) { // the largest links are outliers, which do not count from the base
+      return;
+    }
+    assertTrue(whole.contains(base));
+    assertEquals(whole.indexOf(base), whole.lastIndexOf(base));
+    for (final long further : new long[] {2, 1L << bits - 1, (1L << bits) - 1}) {
+      final byte[] damaged =
+          HexFormat.of().parseHex(whole.replace(base, HexFormat.of().formatHex(littleEndian(counted + further))));
+      int first = 0;
+      while (parents[first] <= Long.MAX_VALUE - further) {
+        first++;
+      }
+      assertEquals("Damaged row page 1: a link leads to node key " + (parents[first] + further),
+          assertThrows(SirixIOException.class, () -> RowPageReaderPropertyTest.open(damaged, shapes.table()))
+              .getMessage());
+    }
+  }
+
+  private static byte[] littleEndian(final long number) {
+    return ByteBuffer.allocate(Long.BYTES).order(ByteOrder.LITTLE_ENDIAN).putLong(number).array();
   }
 }
