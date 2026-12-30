@@ -100,6 +100,7 @@ public final class RowLanes {
   private boolean hasName;
   /** Whether the page has one body, all of whose rows are live and have their fields in lanes. */
   private boolean allLive;
+  private long @Nullable [] hidden;
   /** For {@link #textsOfPage} the texts of a dictionary that rows have. */
   private final long[] textsInUse = new long[WORDS];
 
@@ -168,7 +169,18 @@ public final class RowLanes {
    * @return how many groups have the first field
    */
   public int open(final RowPage next) {
+    return open(next, null);
+  }
+
+  /**
+   * Go to a page that is one fragment of several.
+   *
+   * @param hiddenSlots a bit for each slot that a newer fragment has, whose records are as good as gone here; {@code null} for none
+   * @return how many groups have the first field
+   */
+  public int open(final RowPage next, final long @Nullable [] hiddenSlots) {
     opened = next;
+    hidden = hiddenSlots;
     otherCount = 0;
     if (entries != next.entries()) {
       // Another table can have other shapes at the same place, and one that has loaded shapes stands in a larger array.
@@ -358,7 +370,7 @@ public final class RowLanes {
    */
   private boolean takeAllRows(final int usedShapes, final int recordsOfShapes) {
     final RowPage page = page();
-    if (page.fragments() != 1) {
+    if (page.fragments() != 1 || hidden != null) {
       return false;
     }
     final long bodyAt = page.word(page.shapeAt(0) + (long) Long.BYTES) >>> 32;
@@ -443,17 +455,30 @@ public final class RowLanes {
       addOthers(run, from, last);
       return;
     }
-    if (from <= rowSlot + first && last >= rowSlot + templateRecords[at + 1]) {
+    if (from <= rowSlot + first && last >= rowSlot + templateRecords[at + 1]
+        && !isAnyHidden(rowSlot + first, rowSlot + templateRecords[at + 1])) {
       final int rank = RowPage.rank(run);
       liveRows[group * WORDS + (rank >>> 6)] |= 1L << rank;
       live[group]++;
       rows[group] = Math.max(rows[group], rank + 1);
     } else {
       final int slot = rowSlot + templateRecords[at + 2];
-      if (from <= slot && slot <= last) {
+      if (from <= slot && slot <= last && !isAnyHidden(slot, slot)) {
         others[otherCount++] = slot;
       }
     }
+  }
+
+  private boolean isAnyHidden(final int from, final int last) {
+    final long[] slots = hidden;
+    if (slots != null) {
+      for (int slot = from; slot <= last; slot++) {
+        if ((slots[slot >>> 6] >>> slot & 1) != 0) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   /** The records of the first field in a run whose shape has it more than once, or not in a lane. */
@@ -462,7 +487,7 @@ public final class RowLanes {
     final int firstLong = (int) page.word(page.shapeAt(RowPage.shape(run)));
     final int rowSlot = RowPage.rowSlot(run);
     for (int slot = from; slot <= last; slot++) {
-      if (isField(firstLong, slot - rowSlot, 0)) {
+      if (isField(firstLong, slot - rowSlot, 0) && !isAnyHidden(slot, slot)) {
         others[otherCount++] = slot;
       }
     }
@@ -508,7 +533,7 @@ public final class RowLanes {
       final long run = runs[i];
       final int rowSlot = RowPage.rowSlot(run);
       if (RowPage.shape(run) == shapes[group] && RowPage.first(run) <= rowSlot + firstRecord
-          && RowPage.last(run) >= rowSlot + lastRecord) {
+          && RowPage.last(run) >= rowSlot + lastRecord && !isAnyHidden(rowSlot + firstRecord, rowSlot + lastRecord)) {
         target[RowPage.rank(run)] = rowSlot + record;
       }
     }
