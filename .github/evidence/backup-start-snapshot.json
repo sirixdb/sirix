@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "id": "fail-before-sirix-core-test-io.sirix.backup.backupstartsnapshotconformancetest",
+      "kind": "fail-before",
+      "commit": "c36db824412a6ce4b7daa1e635729389b7c52ab7",
+      "base": "6d4d4afa1f8fbec04bf1c12edae80bfcd204404f",
+      "task": ":sirix-core:test",
+      "filter": "io.sirix.backup.BackupStartSnapshotConformanceTest",
+      "verdict": "proven",
+      "head_exit": 0,
+      "base_exit": 1,
+      "head_tests": 40,
+      "head_failed": 0,
+      "head_skipped": 0,
+      "base_tests": 40,
+      "base_failed": 32
+    },
+    {
+      "id": "fail-before-sirix-core-test-io.sirix.backup.backupstartsnapshotpropertytest",
+      "kind": "fail-before",
+      "commit": "c36db824412a6ce4b7daa1e635729389b7c52ab7",
+      "base": "6d4d4afa1f8fbec04bf1c12edae80bfcd204404f",
+      "task": ":sirix-core:test",
+      "filter": "io.sirix.backup.BackupStartSnapshotPropertyTest",
+      "verdict": "proven",
+      "head_exit": 0,
+      "base_exit": 1,
+      "head_tests": 1,
+      "head_failed": 0,
+      "head_skipped": 0,
+      "base_tests": 1,
+      "base_failed": 1
+    }
+  ]
+}

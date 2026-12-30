@@ -204,6 +204,13 @@
   An XML collection answers a selection by revision or instant with the document that exists when
   the selection is evaluated. A document kept from before a truncation, or whose reader is closed,
   is not answered again, and an instant is resolved for every selection.
+- Implement [TXN-614](TXN-transactions-durability.md#txn-614--backup-start-snapshot-and-fail-fast-resource-drop),
+  moving its status from `designed` to `partial`. The requirement paragraph is unchanged. New clauses
+  say when the start instant is, who holds the pins and for how long, what counts as a drop (removing
+  or replacing the resource, removing its database), how the pinned bytes stay available while writers
+  go on, and what is not covered. A pin is an open reader, so TXN-404 refuses to truncate below it.
+  The target of an unfinished backup or restore never passes for a database: its settings enter last.
+  TXN-613 now refers to the common start instant.
 - Settle [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate). The entry names what
   can hold a removed revision, the error that names the holders (`SirixRevisionInUseException`), how
   opening a reader and the check of a truncate are coordinated without a lock on the read path, how

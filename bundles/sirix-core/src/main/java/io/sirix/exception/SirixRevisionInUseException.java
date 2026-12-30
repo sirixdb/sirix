@@ -91,7 +91,7 @@ public final class SirixRevisionInUseException extends SirixRuntimeException {
     }
     return message.append(
         ". Nothing was changed. Close them, or the sessions and query compile chains that opened them, ")
-                  .append("and repeat the call.")
+                  .append("or let a running backup end, and repeat the call.")
                   .toString();
   }
 

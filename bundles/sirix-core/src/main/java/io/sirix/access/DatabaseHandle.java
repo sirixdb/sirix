@@ -35,6 +35,12 @@ final class DatabaseHandle<T extends ResourceSession<? extends NodeReadOnlyTrx, 
     return owner.database;
   }
 
+  /** The open instance this handle shares; refused once the handle closes. */
+  LocalDatabase<?, ?> localDatabase() {
+    database();
+    return owner.localDatabase;
+  }
+
   @Override
   public boolean isOpen() {
     return !closed && owner.database.isOpen();
