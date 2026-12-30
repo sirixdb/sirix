@@ -148,8 +148,7 @@ final class FlushWrittenPagesTest {
     try (final var db = Databases.openJsonDatabase(database)) {
       db.createResource(configuration(VersioningType.SLIDING_SNAPSHOT));
       try (final var session = db.beginResourceSession(RESOURCE);
-          final JsonNodeTrx wtx =
-              session.beginNodeTrx(Integer.MAX_VALUE, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)) {
+          final JsonNodeTrx wtx = session.beginNodeTrx(Integer.MAX_VALUE, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)) {
         final NodeStorageEngineWriter writer = (NodeStorageEngineWriter) wtx.getStorageEngineWriter();
         wtx.insertArrayAsFirstChild();
         wtx.insertStringValueAsFirstChild("a");
@@ -180,8 +179,7 @@ final class FlushWrittenPagesTest {
     try (final var db = Databases.openJsonDatabase(database)) {
       db.createResource(ResourceConfiguration.newBuilder(RESOURCE).storeNodeHistory(false).build());
       try (final var session = db.beginResourceSession(RESOURCE);
-          final JsonNodeTrx wtx =
-              session.beginNodeTrx(Integer.MAX_VALUE, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)) {
+          final JsonNodeTrx wtx = session.beginNodeTrx(Integer.MAX_VALUE, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)) {
         final NodeStorageEngineWriter writer = (NodeStorageEngineWriter) wtx.getStorageEngineWriter();
         wtx.insertArrayAsFirstChild();
         final long text = wtx.insertStringValueAsFirstChild("a").getNodeKey();
@@ -223,8 +221,7 @@ final class FlushWrittenPagesTest {
     try (final var db = Databases.openJsonDatabase(database)) {
       db.createResource(ResourceConfiguration.newBuilder(RESOURCE).storeNodeHistory(false).build());
       try (final var session = db.beginResourceSession(RESOURCE);
-          final JsonNodeTrx wtx =
-              session.beginNodeTrx(Integer.MAX_VALUE, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)) {
+          final JsonNodeTrx wtx = session.beginNodeTrx(Integer.MAX_VALUE, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)) {
         final NodeStorageEngineWriter writer = (NodeStorageEngineWriter) wtx.getStorageEngineWriter();
         wtx.insertArrayAsFirstChild();
         final long text = wtx.insertStringValueAsFirstChild(large + 0).getNodeKey();

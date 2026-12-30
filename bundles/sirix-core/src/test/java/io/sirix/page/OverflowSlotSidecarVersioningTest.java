@@ -224,8 +224,8 @@ final class OverflowSlotSidecarVersioningTest {
           writer.pageKey(fixture.touchNodeKey(), IndexType.DOCUMENT), IndexType.DOCUMENT, -1);
       assertNotNull(page);
       for (int slot = FIRST_PADDING_SLOT; slot < Constants.NDP_NODE_COUNT; slot++) {
-        page.setRecord(new DeletedNode(new NodeDelegate(nodeKey(page, slot), -1, null, -1,
-            writer.getRevisionNumber(), (SirixDeweyID) null)));
+        page.setRecord(new DeletedNode(
+            new NodeDelegate(nodeKey(page, slot), -1, null, -1, writer.getRevisionNumber(), (SirixDeweyID) null)));
       }
       wtx.commit();
     }
