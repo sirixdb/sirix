@@ -370,10 +370,20 @@ Each number is the mean of three to five runs, with a first cache of 32 kB and 6
 merged (`cc15a295`) the instructions are the same within five and the random order touches up to 0.7 lines more than here. Every packed form takes fewer instructions and fewer lines than main in
 both orders: 2 % to 19 % fewer instructions in order and 18 % to 26 % in random order, 2.0 to 3.8 fewer lines. With the first reader of rows the random order was a tie.
 
-A **plain** text costs 58 instructions (5 %) more than on main when one record follows the other, and touches two lines less. This is the row form and not packed columns. A quiet machine has to say what it is in time.
+A **plain** text of the last line cost 58 instructions more than on main, one record after the other. The method that finds a text was too large for the compiler to put it where it is
+called, it made three loads where [FMT-264](../spec/FMT-disk-format.md) allows one, and a text of 25 to 64 bytes was copied by loads of eight bytes, which is dearer than the copy of the platform. With
+these three repaired, and without a look at the kind of the record when it has a text, no read of a text is above main. The table above was made before; this one after, with a cache of 32 kB and
+64 ways and one kind of read for each move, so that its numbers are smaller:
 
-The other ways of the same reads, instructions in order and in random order: a string takes 1,124 to 1,312 and 1,785 to 1,964 (main 1,275 to 1,327 and 2,271 to 2,323), a comparison with the same text 833 to 842 and 1,484 to
-1,493 (main 1,110 to 1,144 and 2,105 to 2,140), each form below its own on main and with fewer lines. Of the plain text the string in order is dearer as well, 1,407 to 1,329.
+| Instructions / lines | In order, main | now | Random order, main | now |
+|---|---|---|---|---|
+| plain text of 40 to 79 letters, bytes | 574 / 5.73 | 547 / 3.78 | 1,464 / 17.97 | 1,097 / 15.24 |
+| the same, string | 727 / 7.35 | 707 / 4.14 | 1,619 / 19.86 | 1,267 / 15.57 |
+| the same, compared | 619 / 5.74 | 400 / 1.60 | 1,512 / 18.16 | 954 / 12.27 |
+| packed text of 59 letters, bytes | 580 / 5.69 | 493 / 3.65 | 1,473 / 18.16 | 1,041 / 14.11 |
+| the same, string | 725 / 7.32 | 648 / 4.03 | 1,618 / 19.87 | 1,208 / 14.54 |
+
+The strings and comparisons of the other packed forms were below main before as well.
 
 Nothing in it uses vectors, so a machine without them has the same counts. `GapTextReads` makes these numbers.
 
