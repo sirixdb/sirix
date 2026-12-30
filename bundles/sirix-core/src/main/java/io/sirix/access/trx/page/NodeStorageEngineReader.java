@@ -97,6 +97,7 @@ import io.sirix.page.IndirectPage;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.NamePage;
 import io.sirix.page.OverflowPage;
+import io.sirix.page.StoredOverflowPages;
 import io.sirix.page.PageLayout;
 import io.sirix.page.PageReference;
 import io.sirix.page.PathPage;
@@ -649,7 +650,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       try {
         final PageReference reference = page.getPageReference(nodeKey);
         if (isReadableOverflowReference(reference)) {
-          final var data = readOverflowPage(reference, page).getData();
+          final var data = readOverflowPage(reference, page, nodeKey).getData();
           record = getDataRecord(nodeKey, offset, data, page);
         } else {
           if (KeyValueLeafPage.DEBUG_MEMORY_LEAKS && page instanceof KeyValueLeafPage kvl) {
@@ -720,69 +721,42 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     }
   }
 
-  /**
-   * Whether overflow records of INDEX pages (everything but {@link IndexType#DOCUMENT}) are swizzled
-   * onto their reference too. Off by default — see {@link #readOverflowPage}; the switch restores the
-   * previous behaviour for an A/B, it does not change what a read returns.
-   */
-  private static final boolean SWIZZLE_INDEX_OVERFLOW_PAGES = Boolean.getBoolean("sirix.overflow.swizzleIndexPages");
-
-  private static final LongAdder OVERFLOW_PAGES_SWIZZLED = new LongAdder();
   private static final LongAdder OVERFLOW_PAGES_READ_UNPINNED = new LongAdder();
 
-  /** Overflow pages read from storage and swizzled onto their reference (DOCUMENT pages). */
-  public static long overflowPagesSwizzled() {
-    return OVERFLOW_PAGES_SWIZZLED.sum();
-  }
-
-  /** Overflow pages read from storage and handed back WITHOUT being pinned on the reference. */
+  /** Overflow pages read from storage without pinning their payload on the reference. */
   public static long overflowPagesReadUnpinned() {
     return OVERFLOW_PAGES_READ_UNPINNED.sum();
   }
 
-  /**
-   * Read an {@link OverflowPage} through its reference. For a {@link IndexType#DOCUMENT} page the
-   * deserialized page is swizzled onto the reference so subsequent lookups reuse it: overflow records
-   * are re-resolved on every navigation step (they have no slot), so without the swizzle each
-   * {@code moveTo} would pay a full page read + decompression — quadratic cost for sibling walks over
-   * large values (#1076). The page wraps an immutable byte[], so racy swizzles by concurrent readers
-   * are benign.
-   *
-   * <p>
-   * Index pages are deliberately NOT swizzled. A swizzled page lives as long as the record page
-   * owning the reference stays cached, and the record-page cache weighs slot memory only — so on an
-   * index whose records are mostly overlong (the projection value dictionary's 64 KiB blocks) the
-   * swizzle was an unbounded on-heap copy of everything ever walked: 181,737 blocks, 3.9 GB, after
-   * two 100M-row dictionary walks, never released, starving every heap-derived budget for the rest of
-   * the process. The dictionary already has its weighed cross-transaction record cache
-   * ({@code BufferManager#getGlobalDictionaryRecordCache}) for exactly this retention, and the
-   * navigation argument above does not apply to index reads. Same rule as
-   * {@link #readSideOverflowPage} states for projection side pages.
-   * </p>
-   */
-  private OverflowPage readOverflowPage(final PageReference reference, final KeyValuePage<?> owner) {
+  /** Written document carriers may be swizzled within the shared heap budget (MEM-204). */
+  private OverflowPage readOverflowPage(final PageReference reference, final KeyValuePage<?> owner,
+      final long recordKey) {
     if (reference.getPage() instanceof OverflowPage overflowPage) {
       return overflowPage;
     }
-    final OverflowPage overflowPage = (OverflowPage) pageReader.read(reference, resourceConfig);
-    if (SWIZZLE_INDEX_OVERFLOW_PAGES || owner.getIndexType() == IndexType.DOCUMENT) {
-      reference.setPage(overflowPage);
-      OVERFLOW_PAGES_SWIZZLED.increment();
-    } else {
+    final OverflowPage loaded = (OverflowPage) pageReader.read(reference, resourceConfig);
+    if (owner instanceof KeyValueLeafPage leaf && owner.getIndexType() == IndexType.DOCUMENT) {
+      final OverflowPage retained =
+          StoredOverflowPages.GLOBAL.retain(reference, loaded, leaf, recordKey, databaseId, resourceId);
+      if (reference.getPage() == retained) {
+        return retained;
+      }
       OVERFLOW_PAGES_READ_UNPINNED.increment();
+      return retained;
     }
-    return overflowPage;
+    OVERFLOW_PAGES_READ_UNPINNED.increment();
+    return loaded;
   }
 
   /**
    * {@inheritDoc}
    *
    * <p>
-   * Unlike record overflow, projection side pages are deliberately <em>not</em> swizzled onto their
-   * HOT-leaf reference. HOT cache weight accounts for the leaf's slot memory, not arbitrary side-map
-   * byte arrays; swizzling a scan's segments would therefore bypass the configured cache byte bound
-   * and regrow old generation after a bounded ingest. Projection scans use the coalesced batch path
-   * for locality instead.
+   * Like index record overflow, projection side pages are deliberately <em>not</em> swizzled onto
+   * their HOT-leaf reference. HOT cache weight accounts for the leaf's slot memory, not arbitrary
+   * side-map byte arrays; swizzling a scan's segments would therefore bypass the configured cache
+   * byte bound and regrow old generation after a bounded ingest. Projection scans use the coalesced
+   * batch path for locality instead.
    * </p>
    */
   @Override
@@ -1519,7 +1493,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       try {
         final PageReference reference = page.getPageReference(recordKey);
         if (isReadableOverflowReference(reference)) {
-          data = readOverflowPage(reference, page).getData();
+          data = readOverflowPage(reference, page, recordKey).getData();
         }
       } catch (final SirixIOException e) {
         page.releaseGuard();
@@ -1567,7 +1541,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * @param recordKey the node key to lookup
    * @param indexType the index type (typically DOCUMENT for regular nodes)
    * @param index the index number (-1 for DOCUMENT)
-   * @return SlotLocation with page guard, or null if not found
+   * @return SlotLocation with page guard, or null if not found; overflow slots carry
+   *         {@link MemorySegment#NULL} without loading their payload
    */
   public SlotLocation lookupSlotWithGuard(long recordKey, IndexType indexType, int index) {
     requireNonNull(indexType);
@@ -1620,7 +1595,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       try {
         final PageReference reference = page.getPageReference(recordKey);
         if (isReadableOverflowReference(reference)) {
-          data = readOverflowPage(reference, page).getData();
+          data = MemorySegment.NULL;
         }
       } catch (final SirixIOException e) {
         page.releaseGuard();
@@ -3090,7 +3065,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     if (record == null) {
       final PageReference overflowReference = page.getPageReference(recordKey);
       if (isReadableOverflowReference(overflowReference)) {
-        final byte[] data = readOverflowPage(overflowReference, page).getDataBytes();
+        final byte[] data = readOverflowPage(overflowReference, page, recordKey).getDataBytes();
         record = deserializeDetachedRecord(data, recordKey, offset, page);
       }
     }
