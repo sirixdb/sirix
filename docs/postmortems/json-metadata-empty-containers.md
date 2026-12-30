@@ -35,7 +35,9 @@
     the right, so the answer grew with the square of the number of empty members: 4,000 records
     `{"a":{},"b":[]}` took 1.09 GB, now 3.4 MB. An answer that parses hid this too. The start of a
     read at a member and the entries of a revision envelope had the same imbalance. `JsonReadModel`
-    now checks the whole layout of every pretty-printed answer.
+    now checks the whole layout of every pretty-printed answer, and
+    `JsonReadTableTest.aPrettyPrintedAnswerGrowsWithTheNumberOfRecords` holds its length: 500 records
+    take at most about twice what 250 take. Before the fix they took 3.9 times as much.
   - The layout check found two more in plain reads with `prettyPrint`: a read at an empty member was
     written on one line, `{"a": {}}`, and an object whose first member `numberOfNodes` cut was
     `{`, a blank line and `}` instead of `{}`.

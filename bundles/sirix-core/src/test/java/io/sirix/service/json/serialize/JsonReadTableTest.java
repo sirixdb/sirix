@@ -5,13 +5,16 @@ import io.sirix.service.json.serialize.JsonReadModel.Read;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.FieldSource;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** REST-224: every combination of the read parameters over every node of a small document. */
 @Verifies("REST-224")
@@ -116,6 +119,30 @@ final class JsonReadTableTest {
           }
         }
       }
+    }
+  }
+
+  /**
+   * Twice the records make a pretty-printed answer about twice as long, also when each record holds
+   * members that are empty or cut off by {@code maxLevel}.
+   */
+  @ParameterizedTest
+  @EnumSource(Metadata.class)
+  void aPrettyPrintedAnswerGrowsWithTheNumberOfRecords(final Metadata metadata) {
+    for (final Long level : new Long[] {null, 2L}) {
+      final long shorter = prettyPrintedLength(metadata, level, 250);
+      final long longer = prettyPrintedLength(metadata, level, 500);
+      // A tenth more than twice leaves room for the longer node keys of the later records.
+      assertTrue(longer * 10 <= shorter * 21,
+          "maxLevel " + level + ": 250 records take " + shorter + " characters, 500 take " + longer);
+    }
+  }
+
+  private long prettyPrintedLength(final Metadata metadata, final Long maxLevel, final int records) {
+    final String element = "{\"a\":{},\"b\":[],\"c\":{\"d\":1}}";
+    final String document = "[" + String.join(",", Collections.nCopies(records, element)) + "]";
+    try (final var stored = new JsonReadFixture(directory.resolve("db"), document)) {
+      return stored.answer(Read.of(metadata, 0, maxLevel, null, null, true), true, 1).length();
     }
   }
 
