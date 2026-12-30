@@ -166,7 +166,10 @@ final class OlderFragmentChecksumsWireTest {
     assertEquals(end, skipped.position());
   }
 
-  /** A selective read of an index takes a leaf that its reference names as whole: a list is one too many. */
+  /**
+   * A selective read of an index takes a leaf that its reference names as whole: a list is one too
+   * many.
+   */
   @Property(tries = 30)
   void aSelectiveReadRefusesALeafWithAList(@ForAll("lists") final long[] checksums, @ForAll final boolean retained) {
     final HOTLeafPage leaf = new HOTLeafPage(42, 4, IndexType.PROJECTION);

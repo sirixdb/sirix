@@ -313,7 +313,10 @@ final class OlderFragmentChecksumsColumnReadTest {
     });
   }
 
-  /** Read through a storage reader alone: a node transaction reads the records of document page 0 when it opens. */
+  /**
+   * Read through a storage reader alone: a node transaction reads the records of document page 0 when
+   * it opens.
+   */
   private static int read(final Path path, final PageReference head,
       final ToIntFunction<NodeStorageEngineReader> read) {
     Databases.clearGlobalCaches();

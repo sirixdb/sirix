@@ -174,7 +174,10 @@ final class PageReferenceCommitTest {
     assertFalse(page.isClosed(), "refusal must happen before serialization releases the page");
   }
 
-  /** The same for a page that waits in the spill file and is encoded again for the commit; it has one older fragment. */
+  /**
+   * The same for a page that waits in the spill file and is encoded again for the commit; it has one
+   * older fragment.
+   */
   @Test
   @Verifies("FMT-249")
   void aSpilledPageWithoutAllChecksumsOfItsOlderFragmentsIsNotStored() {
@@ -184,9 +187,8 @@ final class PageReferenceCommitTest {
       nodes.insertStringValueAsFirstChild("spilled ".repeat(4_096));
       final StorageEngineWriter engine = nodes.getStorageEngineWriter();
       final RevisionRootPage root = engine.getActualRevisionRootPage();
-      final PageReference spilled =
-          engine.getReferenceToLeafOfSubtree(root.getIndirectDocumentIndexPageReference(), 0, -1, IndexType.DOCUMENT,
-              root);
+      final PageReference spilled = engine.getReferenceToLeafOfSubtree(root.getIndirectDocumentIndexPageReference(), 0,
+          -1, IndexType.DOCUMENT, root);
       // The first epoch writes the side page, a later one the page that names it.
       for (int epoch = 0; epoch < 4 && engine.getLog().get(spilled) != null; epoch++) {
         engine.asyncFlushStorageEpoch();
@@ -197,8 +199,7 @@ final class PageReferenceCommitTest {
 
       final PageReference withOlder = new PageReference(spilled);
       withOlder.addPageFragment(new PageFragmentKeyImpl(1, 4_096));
-      final IllegalStateException refusal =
-          assertThrows(IllegalStateException.class, () -> engine.commit(withOlder));
+      final IllegalStateException refusal = assertThrows(IllegalStateException.class, () -> engine.commit(withOlder));
       assertTrue(refusal.getMessage().contains("too short: 1 checksums for 2"), refusal.getMessage());
       assertEquals(spilled.getKey(), withOlder.getKey());
 
@@ -209,7 +210,9 @@ final class PageReferenceCommitTest {
     writer = session.beginStorageEngineWriter();
   }
 
-  /** The same for pages that a long transaction writes ahead of its commit, on this thread or another. */
+  /**
+   * The same for pages that a long transaction writes ahead of its commit, on this thread or another.
+   */
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
   @Verifies("FMT-249")
